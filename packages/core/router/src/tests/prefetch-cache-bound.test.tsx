@@ -43,7 +43,7 @@ describe('the prefetch cache is bounded and evicts oldest-first', () => {
   } {
     let count = 0
     const routes: RouteRecord[] = [
-      { path: '/p/:id', component: Page, loader: async () => ((count++), 'x') },
+      { path: '/p/:id', component: Page, prefetchLoader: true, loader: async () => ((count++), 'x') },
     ]
     const router = createRouter({ routes, url: '/' }) as unknown as RouterInstance
     setActiveRouter(router as never)

@@ -281,6 +281,7 @@ interface MiddlewareContext {
    * routes against it directly: an EXACT comparison (`ctx.path === '/admin'`)
    * is bypassed by any query string. Use `ctx.url.pathname` for exact/segment
    * matching; `ctx.path.startsWith(...)` is safe for prefix checks either way.
+   * Already canonical: see "The path middleware sees" below.
    */
   path: string
   /** Response headers — middleware can set custom headers */
@@ -291,6 +292,29 @@ interface MiddlewareContext {
 
 type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 ```
+
+### The path middleware sees
+
+Middleware and the router read the same path. Before the first middleware runs, `createHandler` makes the path canonical: runs of `/` become one, and encoded letters, digits, `-`, `.`, `_` and `~` are decoded (`//about` and `/%61bout` are `/about`). A `GET` or `HEAD` for another spelling is answered with a `308` to the canonical path on the same origin; for any other method `ctx.url` and `ctx.path` are rewritten and the request goes on. `ctx.req.url` stays what was sent.
+
+Three differences remain, so write a path rule with them in mind:
+
+- a trailing slash is kept (`/about/` is served as `/about`): compare a prefix, or both forms;
+- letter case is kept, and the router is case-sensitive: `/About` is not `/about`;
+- your middleware runs again when the page has a second URL: with `base: '/app'`, a request for `/about` runs it for `/about` and then for `/app/about`; `/users/%40me` under `/users/:id` runs it for that path and then for `/users/@me`, and `/docs/a%2Fb` under a catch-all `/docs/:slug*` for that path and then for `/docs/a/b`: that is how the router reads the param. Write a path rule with the character itself, not its encoded form. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left. An object an earlier one put there is the same object in every run, and `ctx.headers.append` adds its value once per URL (`ctx.headers.set` does not). Wrap one that uses something up in `oncePerRequest`:
+
+```ts
+import { createHandler, oncePerRequest } from '@pyreon/server'
+
+// `/verify/YWJj%3D%3D` runs middleware for that path and for `/verify/YWJj==`.
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\/verify\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+```
+
+It runs for the first URL, and what it puts in `ctx.locals` is there for the others. Do not wrap a rule that admits or refuses by path: it has to see every URL. The same goes for middleware that copies such a decision to another key of `ctx.locals`.
 
 ### Short-circuiting
 
@@ -307,6 +331,53 @@ const authMiddleware: Middleware = async (ctx) => {
   if (user) ctx.locals.user = user
 }
 ```
+
+### What a middleware returns
+
+| Returned | What happens |
+| --- | --- |
+| a `Response` | it answers the request |
+| nothing (`undefined` or `null`) | the next middleware runs, then the page |
+| a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+| `false`, a string, an object with its own `redirect` (a string or a `URL`) | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
+| any other value | the request continues, with one development warning per middleware |
+
+One process logs at most 20 of these lines.
+
+`false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:
+
+```ts
+const requireUser: Middleware = (ctx) => {
+  if (!ctx.locals.user) return Response.redirect(new URL('/login', ctx.url), 302)
+}
+
+const requireAdmin: Middleware = (ctx) => {
+  if (!isAdmin(ctx.locals.user)) return new Response('Forbidden', { status: 403 })
+}
+```
+
+An arrow function without braces returns its expression, also when it is no answer:
+
+```ts
+// Returns `false` for every other path, and the language as a string.
+const gate = (ctx) => isAdminPath(ctx) && new Response('Sign in', { status: 401 })
+const language = (ctx) => (ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en')
+```
+
+Return nothing instead:
+
+```ts
+const gate: Middleware = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Sign in', { status: 401 })
+}
+const language: Middleware = (ctx) => {
+  ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en'
+}
+```
+
+With a `base`, a redirect names it: `new URL('/app/login', ctx.url)`.
+
+`prerender()` stops with the message of a refused request when its `handler` gets the `Request` that `prerender()` made. A handler that builds a new `Request` first gets the refusal as one error per path.
 
 ### Setting headers
 
@@ -364,7 +435,7 @@ The page receives a **frozen snapshot** of `ctx.locals`, taken when its render s
 - a key middleware adds later (an un-awaited continuation) never reaches the page;
 - writing to it throws (`[Pyreon] useRequestLocals() is read-only`).
 
-**Locals make the page per-visitor.** When the snapshot has any key whose value is not `undefined` or `null`, the request is per-visitor: every response it sends gets `Cache-Control: private` (added when absent; `public`, `s-maxage` and `proxy-revalidate` removed), loses every shared-cache header (`CDN-Cache-Control`, any `*-Cache-Control` such as `Vercel-CDN-Cache-Control` or `Akamai-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`) and carries `x-pyreon-per-visitor: locals`; zero's ISR never serves it from the cache, never stores it and never shares its render. Framework keys with no visitor data (`cspNonce`, the island signing helper, zero's routing flags, an empty zero session) do not count.
+**Locals make the page per-visitor.** When the snapshot has any key whose value is not `undefined` or `null`, the request is per-visitor: every response it sends gets `Cache-Control: private` (`private, no-cache` when it had none; `public`, `s-maxage` and `proxy-revalidate` removed), loses every shared-cache header (`CDN-Cache-Control`, any `*-Cache-Control` such as `Vercel-CDN-Cache-Control` or `Akamai-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`) and carries `x-pyreon-per-visitor: locals`; zero's ISR never serves it from the cache, never stores it and never shares its render. Framework keys with no visitor data (`cspNonce`, the island signing helper, zero's routing flags, an empty zero session) do not count. A page behind a route guard (`beforeEnter` or `middleware` on its route or a parent) is per-visitor in the same way, with the same headers.
 
 So **leave a key unset for anonymous visitors**. `ctx.locals.user = null` would also do (null counts as absent), but an anonymous visitor's page stays shared-cacheable only if every key is absent.
 
@@ -440,32 +511,26 @@ const handler = createHandler({
 
 ### Static file middleware example
 
-```ts
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+Serve files from a folder before the page renders. The file handling comes from [Hono](https://hono.dev), so there is no path code to write yourself (`npm install hono @hono/node-server`):
 
-const MIME_TYPES: Record<string, string> = {
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.html': 'text/html',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-}
+```ts
+import { serveStatic } from '@hono/node-server/serve-static'
+import { createHandler, type Middleware } from '@pyreon/server'
+import { Hono } from 'hono'
+
+const files = new Hono().get('*', serveStatic({ root: './public' }))
 
 const staticMiddleware: Middleware = async (ctx) => {
-  const filePath = join('public', ctx.path)
-  if (existsSync(filePath)) {
-    const ext = ctx.path.slice(ctx.path.lastIndexOf('.'))
-    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream'
-    const body = await readFile(filePath)
-    return new Response(body, {
-      headers: { 'Content-Type': contentType },
-    })
-  }
+  const response = await files.fetch(ctx.req)
+
+  // Not a file: continue with the next middleware, then the page.
+  return response.status === 404 ? undefined : response
 }
+
+const handler = createHandler({ App, routes, middleware: [staticMiddleware] })
 ```
+
+Point `root` at a folder that holds nothing but public files.
 
 ---
 
@@ -1100,23 +1165,18 @@ Deno.serve({ port: 3000 }, handler)
 export default { fetch: handler }
 ```
 
-### Node.js (with adapter)
+### Node.js
+
+`getRequestListener` turns Node's request into the standard `Request`, body included (`npm install @hono/node-server`):
 
 ```ts
 import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
 
-createServer(async (req, res) => {
-  const url = new URL(req.url!, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.writeHead(response.status, Object.fromEntries(response.headers))
-  res.end(await response.text())
-}).listen(3000)
+createServer(getRequestListener(handler)).listen(3000)
 ```
+
+This server renders pages and nothing else. To serve your client build as well, copy [the complete Node server](/docs/vite-plugin#production-with-node).
 
 ### Express
 

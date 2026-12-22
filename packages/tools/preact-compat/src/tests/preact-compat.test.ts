@@ -110,10 +110,11 @@ describe('@pyreon/preact-compat', () => {
     expect(isValidElement(null)).toBe(false)
     expect(isValidElement('string')).toBe(false)
     expect(isValidElement(42)).toBe(false)
-    expect(isValidElement({ type: 'div', props: {}, children: [] })).toBe(true)
+    expect(isValidElement({ ...vnode })).toBe(true)
   })
 
-  test('isValidElement returns false for objects missing required keys', () => {
+  test('isValidElement returns false for plain objects, whatever their keys are', () => {
+    expect(isValidElement({ type: 'div', props: {}, children: [], key: null })).toBe(false)
     expect(isValidElement({ type: 'div' })).toBe(false)
     expect(isValidElement({ type: 'div', props: {} })).toBe(false)
     expect(isValidElement({})).toBe(false)

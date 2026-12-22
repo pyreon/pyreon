@@ -349,6 +349,7 @@ The first time a Suspense boundary is encountered, a small inline `<script>` is 
       l.remove()
     }
   }
+  document.currentScript && document.currentScript.remove()
 </script>
 ```
 
@@ -497,9 +498,10 @@ import { runWithRequestContext } from '@pyreon/runtime-server'
 
 app.get('/page', async (req, res) => {
   const html = await runWithRequestContext(async () => {
-    // Set up context, prefetch data, etc.
+    // The router is created at the URL it renders
+    const router = createRouter({ routes, url: req.url })
     await preloadRoute(router, req.url)
-    return renderToString(<App />)
+    return renderToString(<App router={router} />)
   })
   res.end(html)
 })
@@ -722,7 +724,7 @@ CamelCase prop names are converted to kebab-case HTML attributes. Two special ca
 
 ### URL Injection Protection
 
-URL-bearing attributes (`href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href`) are checked for `javascript:` and `vbscript:` URI schemes (after the URL parser's own control-character normalisation), and for `data:` schemes that aren't a safe image payload. If detected, the attribute is silently omitted to prevent XSS. This guard is the exact same logic the client `h()` path and the compiled-template path use (one shared module), so a URL blocked on one is blocked everywhere — an SSR page can never emit raw markup that the client would have refused to render:
+URL-bearing attributes (`href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href`) are checked for `javascript:` and `vbscript:` URI schemes (after the URL parser's own control-character normalisation), and for `data:` schemes that aren't a safe image payload. If detected, the attribute is silently omitted to prevent XSS. The value is converted to a string once and the guard decides on that string, so an array or an object is judged by the text it becomes. This guard is the exact same logic the client `h()` path and the compiled-template path use (one shared module), so a URL blocked on one is blocked everywhere — an SSR page can never emit raw markup that the client would have refused to render:
 
 ```tsx
 <a href="javascript:alert(1)" />
@@ -1101,8 +1103,9 @@ Use `runWithRequestContext` to prefetch all necessary data before calling `rende
 ```tsx
 const html = await runWithRequestContext(async () => {
   // One prefetch call, not N component-level fetches
-  await preloadRoute(router, url)
-  return renderToString(<App />)
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path)
+  return renderToString(<App router={router} />)
 })
 ```
 

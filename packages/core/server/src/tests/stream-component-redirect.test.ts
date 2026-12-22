@@ -1,8 +1,10 @@
-import type { ComponentFn } from '@pyreon/core'
-import { ErrorBoundary, h, lazy, Suspense } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { ErrorBoundary, For, h, lazy, Suspense } from '@pyreon/core'
 import { redirect, RouterView } from '@pyreon/router'
+import { _escSole, _ssr, _ssrAttr, _ssrAttrGen, _ssrDeferred, _ssrNode } from '@pyreon/runtime-server'
+import { type DefaultTreeAdapterTypes, parse } from 'parse5'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { createHandler } from '../handler'
+import { clientRedirectMarkup, createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 
 // #5209: in stream mode a component that throws `redirect()` is answered with
@@ -108,9 +110,15 @@ describe('createHandler stream mode — a component redirect()', () => {
 
     test('the target is escaped for the attribute and the script', async () => {
       const html = await (await get('/escaped')).text()
-      expect(html).toContain('content="0;url=/q?a=&quot;&lt;/script&gt;&lt;b&gt;&amp;x=\u2028"')
-      expect(html).toContain('location.replace("/q?a=\\"\\u003c/script>\\u003cb>&x=\\u2028")')
+      expect(html).toContain('content="0;url=/q?a=&quot;&lt;/script&gt;&lt;b&gt;&amp;x=%E2%80%A8"')
+      expect(html).toContain('location.replace("/q?a=\\"\\u003c/script>\\u003cb>&x=%E2%80%A8")')
       expect(html).not.toContain('</script><b>')
+    })
+
+    // `safeRedirectLocation` percent-encodes both; the script text does not rely on it.
+    test.each(['2028', '2029'])('the line separator U+%s in a target is escaped in the script', (code) => {
+      const html = clientRedirectMarkup(`/q?a=${String.fromCodePoint(Number.parseInt(code, 16))}b`, '')
+      expect(html).toContain(`<script>location.replace("/q?a=\\u${code}b")</script>`)
     })
 
     test('the script carries the request CSP nonce', async () => {
@@ -119,6 +127,107 @@ describe('createHandler stream mode — a component redirect()', () => {
       }
       const html = await (await handler([setNonce])(new Request('http://localhost/after'))).text()
       expect(html).toContain('<script nonce="n0nce42">location.replace("/login")</script>')
+    })
+  })
+
+  // A batch goes to the client as soon as 4 KB are there, and the redirect follows
+  // the last one. The text moves that limit over every piece of the element.
+  describe('a redirect behind a full batch: the browser leaves', () => {
+    const Wait = (async () => {
+      await new Promise((resolve) => setTimeout(resolve))
+
+      return null
+    }) as unknown as ComponentFn
+    const Rest: ComponentFn = () => h('b', null, 'rest')
+    /** The page whose component redirects after `content` and a little more. */
+    const answer = async (content: () => VNodeChild): Promise<string> => {
+      const Page: ComponentFn = () =>
+        h('main', null, h(Wait, null), content(), h(Rest, null), h(Rest, null), h(Rest, null), h(to('/next'), null))
+      const handle = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', clientEntry: '/entry-client.js' })
+
+      return (await handle(new Request('http://localhost/'))).text()
+    }
+    /** What a browser finds in `html` that leaves the page. */
+    const redirectsIn = (html: string): string[] => {
+      const found: string[] = []
+      const walk = (node: DefaultTreeAdapterTypes.ParentNode): void => {
+        for (const child of node.childNodes) {
+          if (!('tagName' in child)) continue
+          const text = child.childNodes[0]
+          if (child.tagName === 'meta' && child.attrs.some((attr) => attr.value === 'refresh')) found.push('refresh')
+          if (child.tagName === 'script' && text && 'value' in text && text.value.startsWith('location')) found.push(text.value)
+          walk(child)
+        }
+      }
+      walk(parse(html))
+
+      return found
+    }
+    const leaves = ['refresh', 'location.replace("/next")']
+    const elements: [string, (text: string) => VNodeChild][] = [
+      [
+        // `<div><p>{text}</p><section class={…} title={…}><Rest /></section></div>` as the compiler writes it.
+        'a compiled tag',
+        (text) =>
+          _ssrDeferred(
+            () =>
+              _ssr(
+                ['<div><p>', '</p><section', '', '>', '</section></div>'],
+                _escSole(text),
+                _ssrAttr('section', 'class', 'big'),
+                _ssrAttrGen('title', 'T'),
+                _ssrNode(h(Rest, null)),
+              ) as never,
+          ) as unknown as VNodeChild,
+      ],
+      ['a title', (text) => h('title', null, text)],
+      ['a textarea', (text) => h('textarea', { defaultValue: text })],
+      ['a script', (text) => h('script', { type: 'application/json', dangerouslySetInnerHTML: { __html: text } })],
+    ]
+
+    test.each(elements)('%s', async (_name, element) => {
+      let sent = 0
+      for (let length = 4030; length <= 4100; length++) {
+        const html = await answer(() => element('x'.repeat(length)))
+        if (html.includes('xxx')) sent++
+        expect(redirectsIn(html), `${length} characters`).toEqual(leaves)
+      }
+      // Otherwise no batch went out before the redirect, and the loop proves nothing.
+      expect(sent).toBeGreaterThan(0)
+    })
+
+    // The component is in an element that takes no other elements, or not all of them.
+    const inside: [string, string, string][] = [
+      ['colgroup', '<table><colgroup>', '</colgroup></table>'],
+      ...['math', 'noscript', 'select', 'svg', 'template', 'textarea', 'title'].map(
+        (tag) => [tag, `<${tag}>`, `</${tag}>`] as [string, string, string],
+      ),
+    ]
+    test.each(inside)('a component in a <%s>', async (tag, open, close) => {
+      const parts = () => [h(Rest, null), h(later(to('/next')), null)]
+      const ways: (() => VNodeChild)[] = [
+        () => (tag === 'colgroup' ? h('table', null, h(tag, null, ...parts())) : h(tag, null, ...parts())),
+        () => _ssrDeferred(() => _ssr([open, '', close], ...parts().map((part) => _ssrNode(part))) as never) as unknown as VNodeChild,
+      ]
+      for (const content of ways) expect(redirectsIn(await answer(content))).toEqual(leaves)
+    })
+
+    // The closing marker of a list names the key of every row, in one comment.
+    // The rows move the end of the batch over it.
+    test.each([
+      ['number', (i: number) => i],
+      ['string', (i: number) => `row-${i}`],
+    ] as [string, (i: number) => string | number][])('a list with %s keys', async (_name, keyOf) => {
+      let sent = 0
+      for (let rows = 100; rows <= 1000; rows += 10) {
+        const each = Array.from({ length: rows }, (_, i) => keyOf(i))
+        const html = await answer(() =>
+          h('ul', null, h(For<string | number>, { each, by: (key) => key, children: (key) => h('li', null, key) })),
+        )
+        if (html.includes('<li>')) sent++
+        expect(redirectsIn(html), `${rows} rows`).toEqual(leaves)
+      }
+      expect(sent).toBeGreaterThan(0)
     })
   })
 

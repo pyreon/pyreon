@@ -16,21 +16,30 @@
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { EffectScope, registerSingleton } from '@pyreon/reactivity'
-import { _setRequestOwnerReader, _setStoppedScopeAddHook } from '@pyreon/reactivity/internal'
+import {
+  _computedsPerRequest,
+  _ownRequestSource,
+  _setRequestOwnerReader,
+  _setStoppedScopeAddHook,
+} from '@pyreon/reactivity/internal'
 import {
   _childText,
+  _isVNode,
   _isVNodeLike,
   _requestIdFrame,
   _isFlowControl,
+  _jsxToJson,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
-  isSafeImageDataUri,
+  isElementReplacingProp,
+  safeAttrText,
   getContextStackLength,
   runWithHooks,
   setContextStackProvider,
 } from '@pyreon/core/internal'
 import { serverFallback } from './server-fallback'
 import { _setRenderPositionReader } from './render-position'
+import { RequestStore } from './request-store'
 import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
@@ -53,13 +62,11 @@ import {
   cx,
   ForSymbol,
   Fragment,
-  isUnsafeUrl,
   makeReactiveProps,
   normalizeStyleValue,
   popContext,
   reportError,
   Suspense,
-  isUrlAttr,
   isEventHandlerAttr,
   UNSAFE_ATTR_NAME_RE,
 } from '@pyreon/core'
@@ -109,7 +116,7 @@ class RawHtml {
   /**
    * `el` — the HTML is exactly ONE element. Set only by `_ssr`, which the
    * compiler emits for a single JSX element; `<For>` uses it to leave a
-   * component row's per-row marker out (see `isSingleElementRow`).
+   * component row's per-row marker out (see `isElementVNode`).
    */
   constructor(
     readonly value: string,
@@ -119,6 +126,11 @@ class RawHtml {
   /** See `decorateRootTag`. A multi-node value is returned unchanged. */
   withRootAttrs(extra: Record<string, unknown>): RawHtml {
     return this.el ? new RawHtml(decorateRootTag(this.value, extra), true) : this
+  }
+
+  /** JSX is not data: in JSON (state or loader data that holds some) it is `null`. */
+  toJSON(): null {
+    return _jsxToJson()
   }
 }
 
@@ -245,6 +257,11 @@ class DeferredHtml {
       return r.withRootAttrs(extra) as RawHtml
     })
   }
+
+  /** See `RawHtml.toJSON`. */
+  toJSON(): null {
+    return _jsxToJson()
+  }
 }
 
 /**
@@ -278,7 +295,11 @@ const noop = (): void => {}
 
 /** Ordered output of an `_ssr(...)` call that contains a `StreamHole`. */
 class StreamParts {
-  constructor(readonly parts: readonly unknown[]) {}
+  /** `whole`: the parts are one element of `WHOLE_ELEMENTS`. */
+  constructor(
+    readonly parts: readonly unknown[],
+    readonly whole = false,
+  ) {}
 
   /**
    * See `decorateRootTag`. The root's opening tag is in the leading STRING
@@ -286,11 +307,13 @@ class StreamParts {
    * hole cannot sit inside a tag, so the join below always reaches the `>`.
    */
   withRootAttrs(extra: Record<string, unknown>): StreamParts {
-    let head = this.parts[0] as string
+    const [root, ...rest] = this.parts
+    if (root instanceof StreamParts) return new StreamParts([root.withRootAttrs(extra), ...rest])
+    let head = root as string
     let i = 1
     while (!head.includes('>')) head += this.parts[i++] as string
 
-    return new StreamParts([decorateRootTag(head, extra), ...this.parts.slice(i)])
+    return new StreamParts([decorateRootTag(head, extra), ...this.parts.slice(i)], this.whole)
   }
 }
 
@@ -530,7 +553,7 @@ function groupOf(mark: VisitorMark): RequestGroup {
 }
 
 ;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
-  const active = _contextAls.getStore()
+  const active = _requests.read()
 
   return active === undefined ? undefined : groupOf(active.mark)
 }
@@ -626,35 +649,50 @@ function scopeInFallback(scope: PositionScope | undefined): boolean {
   return false
 }
 
-const _contextAls = new AsyncLocalStorage<RequestCtx>()
+const _requests = new RequestStore<RequestCtx>()
+/** The request each owner scope belongs to (`_computedsPerRequest` runs a request's node inside it). */
+const _requestOfScope = new WeakMap<EffectScope, RequestCtx>()
 const _fallbackStack: Map<symbol, unknown>[] = []
 
 // `?? _fallbackStack` only fires when the provider is called with no active ALS
 // run (a bare `provide()` at module scope, outside any render) — defensive; all
-// render paths run inside `_contextAls.run(...)`.
+// render paths run inside `_requests.run(...)`.
 /* v8 ignore next */
-setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
-_setRequestOwnerReader(() => _contextAls.getStore()?.scope)
+setContextStackProvider(() => _requests.read()?.stack ?? _fallbackStack)
+_setRequestOwnerReader(
+  () => _requests.read()?.scope,
+  _computedsPerRequest({
+    current: () => _requests.renderer()?.scope ?? null,
+    runIn(scope, fn) {
+      const req = scope === null ? undefined : _requestOfScope.get(scope)
+
+      return req === undefined ? _requests.exit(fn) : _requests.run(req, fn)
+    },
+  }),
+)
 
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
   mark.live++
-
-  return {
+  const scope = new EffectScope()
+  const req: RequestCtx = {
     kind,
     request,
     mark,
     styles: kind === 'handler' ? {} : undefined,
     stack: [_requestIdFrame()],
-    scope: new EffectScope(),
+    scope,
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
   }
+  _requestOfScope.set(scope, req)
+
+  return req
 }
 
 /** The active RENDER frame, or `undefined` (none, or a handler frame: a render never inherits one). */
 function activeRender(): RequestCtx | undefined {
-  const active = _contextAls.getStore()
+  const active = _requests.renderer()
 
   return active !== undefined && active.kind === 'render' ? active : undefined
 }
@@ -667,7 +705,7 @@ function takePosition(req: RequestCtx): readonly number[] {
 // `@pyreon/runtime-server/internal`'s `_renderPosition` reads the request's
 // tree-order position through this.
 _setRenderPositionReader(() => {
-  const req = _contextAls.getStore()
+  const req = _requests.read()
   if (req === undefined) return undefined
   const { scope } = req.position
 
@@ -729,7 +767,7 @@ function releaseRequest(req: RequestCtx): void {
     try {
       // Inside the request, so a disposer that looks itself up (a store
       // deleting its entry) finds this request's map.
-      _contextAls.run(req, dispose, map)
+      _requests.run(req, dispose, map)
     } catch (err) {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
@@ -770,7 +808,7 @@ const REGISTRY_DISPOSERS: Readonly<Record<string, string>> = {
 
 /** The active request's map for registry `name`, created on first use; `undefined` outside a request. */
 function requestRegistry(name: string): Map<string, unknown> | undefined {
-  const req = _contextAls.getStore()
+  const req = _requests.read()
   if (req === undefined) return undefined
   let map = req.registries.get(name)
   if (map === undefined) {
@@ -794,7 +832,7 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
  * included (it calls this through `__PYREON_CURRENT_REQUEST__`, #5132).
  */
 function currentRequestOfFrame(): Request | undefined {
-  const active = _contextAls.getStore()
+  const active = _requests.read()
   if (active === undefined || active.request === undefined) return undefined
   if (active.kind === 'render') active.mark.perVisitor = true
 
@@ -806,7 +844,7 @@ function currentRequestOfFrame(): Request | undefined {
 // modules through it, so a module's top-level code never runs in the request
 // that happened to load it.
 ;(globalThis as { __PYREON_LOAD_OUTSIDE_REQUEST__?: <T>(load: () => Promise<T>) => Promise<T> }).__PYREON_LOAD_OUTSIDE_REQUEST__ =
-  (load) => _contextAls.exit(() => _stylerSSRAls.exit(load))
+  (load) => _requests.exit(() => _stylerBags.exit(load))
 
 // Client-safe packages that cannot import this module (`@pyreon/storage`'s
 // `useCookie`) read the request through this, as they read the registries
@@ -814,6 +852,10 @@ function currentRequestOfFrame(): Request | undefined {
 // browser), they have no request.
 ;(globalThis as { __PYREON_CURRENT_REQUEST__?: () => Request | undefined }).__PYREON_CURRENT_REQUEST__ =
   currentRequestOfFrame
+
+// For a package that tracks requests by itself and does not depend on
+// `@pyreon/reactivity` (`@pyreon/http/server`): wrap its accessor.
+;(globalThis as { __PYREON_OWN_REQUEST_SOURCE__?: typeof _ownRequestSource }).__PYREON_OWN_REQUEST_SOURCE__ = _ownRequestSource
 
 // ─── A server loader's `ctx.request` (#5132) ────────────────────────────────
 // The router hands a loader its request through `__PYREON_LOADER_REQUEST__`
@@ -868,7 +910,7 @@ function linkedVisitorRequest(request: Request): Request {
 }
 
 function attachLoaderRequest(ctx: object, request: Request): void {
-  const owner = _contextAls.getStore()
+  const owner = _requests.renderer()
   const ownerMark = owner !== undefined && owner.kind === 'render' ? owner.mark : undefined
   let current = request
   const mark = (): void => {
@@ -885,7 +927,8 @@ function attachLoaderRequest(ctx: object, request: Request): void {
       // like a read and asks about that request itself.
       const previewSet = (globalThis as Record<symbol, unknown>)[PREVIEW_REQUESTS]
       const preview = set === previewSet && current === request
-      if (!preview) mark()
+      if (preview) _requests.read()
+      else mark()
 
       return _weakSetHas.call(set, preview ? linkedVisitorRequest(current) : current)
     },
@@ -938,10 +981,10 @@ function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // visitor data this render receives marks the response that frame sends,
   // and serves the same `Request` (its cookies are this visitor's, never a
   // module slot's: #5068).
-  const active = _contextAls.getStore()
+  const active = _requests.renderer()
   const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? newMark())
 
-  return _contextAls.run(req, fn, req)
+  return _requests.run(req, fn, req)
 }
 
 // ─── Handler frames (#5012) ──────────────────────────────────────────────────
@@ -958,11 +1001,11 @@ function handlerScope(req: RequestCtx): HandlerScope {
     held = false
     // Inside the request, so release-time lookups (a store disposing itself)
     // resolve to it.
-    _contextAls.run(req, releaseRequest, req)
+    _requests.run(req, releaseRequest, req)
   }
 
   return {
-    run: (fn) => _stylerSSRAls.run(bag, () => _contextAls.run(req, fn)),
+    run: (fn) => _stylerBags.run(bag, () => _requests.run(req, fn)),
     get perVisitor() {
       return req.mark.perVisitor
     },
@@ -985,7 +1028,7 @@ function handlerScope(req: RequestCtx): HandlerScope {
 
 _setRequestScopeImpl({
   openHandler(request) {
-    const active = _contextAls.getStore()
+    const active = _requests.renderer()
     // The same `Request` while its handler frame is open: zero's inner
     // `createHandler` behind its ISR gate. Anything else gets its own frame.
     if (active !== undefined && active.kind === 'handler' && active.request === request && active.holds > 0) {
@@ -995,40 +1038,40 @@ _setRequestScopeImpl({
     return handlerScope(newRequestCtx('handler', request, newMark()))
   },
   holdActive() {
-    const active = _contextAls.getStore()
+    const active = _requests.renderer()
     if (active === undefined || active.kind !== 'handler' || active.holds <= 0) return undefined
 
     return handlerScope(holdRequest(active))
   },
   markPerVisitor() {
-    const active = _contextAls.getStore()
+    const active = _requests.read()
     if (active !== undefined) active.mark.perVisitor = true
   },
   perVisitor() {
-    return _contextAls.getStore()?.mark.perVisitor === true
+    return _requests.read()?.mark.perVisitor === true
   },
   showedFallback() {
-    return _contextAls.getStore()?.mark.showedFallback === true
+    return _requests.read()?.mark.showedFallback === true
   },
   fallbackStatus() {
     let status: number | undefined
-    for (const entry of _contextAls.getStore()?.mark.statuses ?? []) {
+    for (const entry of _requests.read()?.mark.statuses ?? []) {
       if (scopeLive(entry.scope) && (status === undefined || entry.status > status)) status = entry.status
     }
 
     return status
   },
   onCaughtError(listener) {
-    const mark = _contextAls.getStore()?.mark
+    const mark = _requests.read()?.mark
     // The outermost handler of the request listens (zero's inner handler
     // shares its `onError`).
     if (mark !== undefined && mark.onCaught === undefined) mark.onCaught = listener
   },
   reportedError(err) {
-    return _contextAls.getStore()?.mark.reported?.has(err) === true
+    return _requests.read()?.mark.reported?.has(err) === true
   },
   currentRequest: currentRequestOfFrame,
-  outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
+  outside: (fn) => _requests.exit(() => _stylerBags.exit(fn)),
 })
 
 // Dev: an effect / computed created after its request ended (an un-awaited
@@ -1037,7 +1080,7 @@ _setRequestScopeImpl({
 if (process.env.NODE_ENV !== 'production') {
   let warned = false
   _setStoppedScopeAddHook((scope) => {
-    if (warned || _contextAls.getStore()?.scope !== scope) return
+    if (warned || _requests.renderer()?.scope !== scope) return
     warned = true
     console.warn(
       '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
@@ -1076,10 +1119,10 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
 // stashes its own state inside it and falls back to its instance state when no
 // scope is active (unchanged behaviour for direct callers). Additive: existing
 // paths keep working; concurrent streams now get isolated buffers.
-const _stylerSSRAls = new AsyncLocalStorage<Record<string, unknown>>()
+const _stylerBags = new RequestStore<Record<string, unknown>>()
 ;(
   globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }
-).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerSSRAls.getStore()
+).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerBags.read()
 
 /**
  * Establish a fresh styler SSR scope, inheriting an active one (nested renders).
@@ -1105,8 +1148,8 @@ function withStylerSSRScope<T>(fn: () => T): T {
   // Reuse the active bag only inside a render frame (a nested render). A
   // handler frame's bag holds the rules ITS renders inserted (an email built
   // in an API route); the page render must never see them.
-  if (_stylerSSRAls.getStore() !== undefined && activeRender() !== undefined) return fn()
-  return _stylerSSRAls.run({}, fn)
+  if (_stylerBags.renderer() !== undefined && activeRender() !== undefined) return fn()
+  return _stylerBags.run({}, fn)
 }
 
 // ─── <select value> SSR support (PZ-09) ─────────────────────────────────────
@@ -1208,14 +1251,12 @@ function collectOptionText(children: VNodeChild[], acc: { text: string }): boole
 export async function renderToString(root: VNode | null): Promise<string> {
   if (root === null) return ''
   _count('runtime-server.render')
-  // Inside an active request context, INHERIT it — request-level `provide()`
-  // frames (middleware locals, request-scoped DI) must be visible to the rendered
-  // components. Pre-fix this always opened a FRESH `_contextAls` run with an empty
-  // stack, so the nested scope silently DISCARDED every request-level provide and
-  // `useRequestLocals()` could never resolve anything but the default.
-  // Per-component trims restore the stack to each component's entry length, so
-  // inherited request frames survive the render untouched. Bare calls (no
-  // surrounding request context) keep the fresh isolated stack.
+  // Inside an active request context, INHERIT it: request-level `provide()`
+  // frames (middleware locals, request-scoped DI) are visible to the rendered
+  // components, so `useRequestLocals()` resolves. Per-component trims restore
+  // the stack to each component's entry length, so inherited request frames
+  // survive the render untouched. Bare calls (no surrounding request context)
+  // get a fresh isolated stack.
   // Only a RENDER frame is inherited: called from a handler frame (an email
   // rendered by an API route) this opens a fresh request, as on a server with
   // no handler frame, so the render never sees the handler's state (#5012).
@@ -1439,7 +1480,7 @@ function createStreamOutput(
     if (shellHeld) {
       // A boundary's own wait (or its swap, landing before the shell's
       // first flush point) leaves the shell held: the shell is not waiting.
-      if (_contextAls.getStore()?.inBoundary) return
+      if (_requests.renderer()?.inBoundary) return
       releaseShell()
     }
     if (pendingOut === '') return
@@ -1493,7 +1534,7 @@ export function renderToStream(
         nonceAttr,
         flush: () => {
           // A real wait of the shell (not a late Suspense boundary's own).
-          if (_contextAls.getStore()?.inBoundary !== true) releaseHeld(held)
+          if (_requests.renderer()?.inBoundary !== true) releaseHeld(held)
           flush()
         },
         held,
@@ -1642,11 +1683,8 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     // when the For COMPONENT runs, which flips `props.each` to the resolved
     // array on the re-emitted ForSymbol vnode. Accept both forms.
     const items = typeof each === 'function' ? each() : (each as Iterable<unknown>)
-    // Same block shape as `renderForItems` (see `isSingleElementRow`) — the two
+    // Same block shape as `renderForItems` (see `isElementVNode`) — the two
     // must agree byte for byte, or a streamed page hydrates differently.
-    // Kept as a list (not one concatenated string) so the closing marker can
-    // be enqueued key by key — a single multi-KB write would blow through the
-    // stream's chunk cap on a large list.
     const leadKeys: string[] = []
     let marked = false
     // A row that throws still closes the list's range (see `streamElementNode`).
@@ -1654,10 +1692,10 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
       for (const item of items) {
         const key = by(item)
         const row = children(item)
-        if (!marked && isSingleElementRow(row)) {
+        if (!marked && isElementVNode(row)) {
           leadKeys.push(safeKeyForMarker(key))
-        } else if (!marked && isComponentRow(row)) {
-          const { single, html } = await bufferComponentRow(row as VNode)
+        } else if (!marked && isComponentVNode(row)) {
+          const { single, html } = await bufferComponentRow(row)
           if (single) leadKeys.push(safeKeyForMarker(key))
           else {
             marked = true
@@ -1685,7 +1723,8 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     return
   }
 
-  await streamElementNode(vnode, enqueue)
+  if (isWhole(vnode.type as string)) await inOneString(enqueue, (write) => streamElementNode(vnode, write))
+  else await streamElementNode(vnode, enqueue)
 }
 
 /**
@@ -1709,15 +1748,13 @@ async function bufferComponentRow(row: VNode): Promise<{ single: boolean; html: 
   }
 }
 
-/** `<For>`'s closing marker, naming the keys of its leading single-element rows. */
+/**
+ * `<For>`'s closing marker, naming the keys of its leading single-element rows.
+ * Everything between `<` and `>` goes out as one string (see `streamPart`),
+ * however many keys there are: a chunk may be longer than a batch.
+ */
 function closeForRange(leadKeys: string[], enqueue: (s: string) => void): void {
-  if (leadKeys.length === 0) {
-    enqueue('<!--/pyreon-for-->')
-    return
-  }
-  enqueue(`<!--/pyreon-for:${leadKeys[0]}`)
-  for (let i = 1; i < leadKeys.length; i++) enqueue(` ${leadKeys[i]}`)
-  enqueue('-->')
+  enqueue(leadKeys.length === 0 ? '<!--/pyreon-for-->' : `<!--/pyreon-for:${leadKeys.join(' ')}-->`)
 }
 
 /**
@@ -1771,9 +1808,8 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
     } else if (output !== null) {
-      const t = typeof output === 'object' ? (output as VNode).type : undefined
-      if (typeof t === 'function' && t !== Suspense) {
-        const inner = await streamComponentNode(output as VNode, enqueue)
+      if (isComponentVNode(output)) {
+        const inner = await streamComponentNode(output, enqueue)
         single = classify && inner
       } else {
         await streamNode(output, enqueue)
@@ -1798,6 +1834,41 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
   return single
 }
 
+/**
+ * The elements that go out as one string, tags included. Whatever the shell does not
+ * place itself (a late boundary with its styles, a redirect) has to be read as elements
+ * of the page. In these it is not: their content is text, or SVG or MathML, the parser
+ * drops some tags or ends the element (`<select>`, `<colgroup>`), or the content is no
+ * part of the document (`<template>`). HTML has a closed list of such elements, and
+ * `stream-whole-elements.test.ts` compares this one with a parser.
+ */
+const WHOLE_ELEMENTS = [
+  'colgroup', 'iframe', 'math', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'select', 'style', 'svg',
+  'template', 'textarea', 'title', 'xmp',
+]
+const _wholeElements = new Set(WHOLE_ELEMENTS)
+const isWhole = (tag: string): boolean => _wholeElements.has(tag.toLowerCase())
+
+/** Render into one string, and write it when it is complete, or when the render threw. */
+async function inOneString(
+  enqueue: (s: string) => void,
+  render: (write: (s: string) => void) => Promise<void>,
+): Promise<void> {
+  let html = ''
+  // A `<Suspense>` in there has its target in the document only then.
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  try {
+    await _bufferFrameAls.run(frame, () =>
+      render((s) => {
+        html += s
+      }),
+    )
+  } finally {
+    if (html !== '') enqueue(html)
+    frame.release()
+  }
+}
+
 async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Promise<void> {
   const tag = vnode.type as string
   warnIfUnsafeTag(tag)
@@ -1817,14 +1888,12 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
   enqueue(`${open}>`)
   try {
     await streamElementContent(tag, props, vnode.children, enqueue)
-  } catch (err) {
-    // Its opening tag went out: close it, so what a throw leaves behind is
-    // balanced markup (a released boundary's range, the shell around a
-    // component left out). Where nothing went out it is thrown away anyway.
+  } finally {
+    // Closed on a throw too, so what it leaves behind is balanced markup (a
+    // released boundary's range, the shell around a component left out). Where
+    // nothing went out it is thrown away anyway.
     enqueue(`</${tag}>`)
-    throw err
   }
-  enqueue(`</${tag}>`)
   // Back in HTML content after an `<svg>`/`<math>` root: late swaps written
   // inside it can run now.
   const ctx = nsCode(tag) !== undefined ? _streamCtxAls.getStore() : undefined
@@ -1961,7 +2030,7 @@ async function streamNode(
   }
   // Any other non-VNode value is TEXT by the shared child-text rule — see the
   // same branch in `renderNode`.
-  if (typeof node !== 'object' || !_isVNodeLike(node)) {
+  if (!_isVNodeLike(node)) {
     enqueue(escapeHtml(_childText(node)))
     return
   }
@@ -1986,9 +2055,27 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     return
   }
   if (p instanceof StreamParts) {
+    if (p.whole) {
+      await inOneString(enqueue, (write) => streamPart(new StreamParts(p.parts), write))
+      return
+    }
     let i = 0
+    let text = ''
     try {
-      for (; i < p.parts.length; i++) await streamPart(p.parts[i], enqueue)
+      // Nothing is awaited between `<` and `>`, and a tag goes out as one string:
+      // a late boundary is written wherever the render waits, and a redirect
+      // behind the last chunk, which can end after any string.
+      for (; i < p.parts.length; i++) {
+        const part = p.parts[i]
+        if (typeof part === 'string') {
+          text += part
+          continue
+        }
+        if (text !== '') enqueue(text)
+        text = ''
+        await streamPart(part, enqueue)
+      }
+      if (text !== '') enqueue(text)
     } catch (err) {
       // Close what the statics before the throw opened (see `streamElementNode`).
       enqueue(closersOf(p.parts, i))
@@ -2036,7 +2123,7 @@ type BoundaryAccessor = { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender }
  */
 class BoundaryAttempt {
   private readonly stackLen = getContextStackLength()
-  private readonly req = _contextAls.getStore()
+  private readonly req = _requests.renderer()
   private readonly outer = this.req?.position
   private readonly slot = this.req === undefined ? undefined : takePosition(this.req)
   private readonly content: PositionScope = { dead: false, fallback: false, parent: this.outer?.scope }
@@ -2138,7 +2225,7 @@ function logStreamComponentError(vnode: VNode, err: unknown): void {
  * hears of it.
  */
 function reportStreamContained(err: unknown, component: string): void {
-  const mark = _contextAls.getStore()?.mark
+  const mark = _requests.renderer()?.mark
   // The page has a hole where the component failed: like a page that showed a
   // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
   if (mark !== undefined) mark.showedFallback = true
@@ -2228,7 +2315,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   const attempt = new BoundaryAttempt()
   const frame = openBufferFrame(_bufferFrameAls.getStore())
   const ctx = _streamCtxAls.getStore()
-  const releasable = ctx !== undefined && _contextAls.getStore()?.inBoundary !== true
+  const releasable = ctx !== undefined && _requests.renderer()?.inBoundary !== true
   let buf = ''
   let write = (chunk: string): void => {
     buf += chunk
@@ -2431,10 +2518,13 @@ function closersOf(parts: readonly unknown[], end: number): string {
   return open.reverse().join('')
 }
 
-// Inline swap helper emitted once per stream, before the first <template>
+// Inline swap helper emitted once per stream, before the first <template>. The
+// script removes itself: it sits right before the first late boundary, where
+// hydration would otherwise find it in place of the boundary's content.
 const SUSPENSE_SWAP_BODY =
   'function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);' +
-  'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}'
+  'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}' +
+  'document.currentScript&&document.currentScript.remove()'
 
 /**
  * A boundary's slot, taken where it sits in the tree: its fallback renders
@@ -2555,9 +2645,9 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const placedIn = _bufferFrameAls.getStore()
 
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
-  // inside an active `_contextAls` run, so `getStore()` is defined here.
+  // inside an active `_requests` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, newMark())
+  const req = _requests.renderer() ?? newRequestCtx('render', undefined, newMark())
 
   // The subtree this boundary sits in: when it leaves the document before the
   // children resolve (an enclosing `<ErrorBoundary>` rendered its fallback
@@ -2592,7 +2682,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const suspenseTimeoutMs = ctx.suspenseTimeoutMs
 
   ctx.pending.push(
-    _catchAls.run(CATCHING, () => _contextAls.run(ctxStore, async () => {
+    _catchAls.run(CATCHING, () => _requests.run(ctxStore, async () => {
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)
@@ -2831,7 +2921,7 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // (`_childText` in @pyreon/core): a bigint, or an object such as a `Date`
   // renders its `String()`, as the client does. These used to fall through to
   // `renderElement` and throw a TypeError from inside it.
-  if (typeof node !== 'object' || !_isVNodeLike(node)) return escapeHtml(_childText(node))
+  if (!_isVNodeLike(node)) return escapeHtml(_childText(node))
 
   const vnode = node as VNode
 
@@ -2871,10 +2961,9 @@ function outputIsSingleElement(output: unknown, inner: boolean): boolean {
   if (typeof output !== 'object' || output === null) return false
   if (output instanceof RawHtml) return output.el
   if (output instanceof DeferredHtml || output instanceof StreamParts) return true
-  const t = (output as VNode).type
-  if (typeof t === 'string') return true
+  if (isElementVNode(output)) return true
 
-  return typeof t === 'function' && t !== Suspense ? inner : false
+  return isComponentVNode(output) ? inner : false
 }
 
 /**
@@ -2914,14 +3003,12 @@ let _recordSingleEl = false
  * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` or
  * percent-escaped), so the space separator can never occur inside one.
  */
-function isComponentRow(row: unknown): boolean {
-  if (row === null || typeof row !== 'object') return false
-  const t = (row as VNode).type
-  return typeof t === 'function' && t !== Suspense
+function isComponentVNode(row: unknown): row is VNode {
+  return _isVNode(row) && typeof row.type === 'function' && row.type !== Suspense
 }
 
-function isSingleElementRow(row: unknown): boolean {
-  return row !== null && typeof row === 'object' && typeof (row as VNode).type === 'string'
+function isElementVNode(row: unknown): row is VNode {
+  return _isVNode(row) && typeof row.type === 'string'
 }
 
 function forCloseMarker(leadKeys: string | null): string {
@@ -2945,11 +3032,11 @@ function renderForItems(
     const key = by(item)
     const row = children(item)
     let r: MaybeAsync
-    if (!marked && isSingleElementRow(row)) {
+    if (!marked && isElementVNode(row)) {
       const k = safeKeyForMarker(key)
       leadKeys = leadKeys === null ? k : `${leadKeys} ${k}`
       r = renderNode(row as VNodeChild)
-    } else if (!marked && isComponentRow(row)) {
+    } else if (!marked && isComponentVNode(row)) {
       // A component row is classified by what it RENDERED, so start the render
       // first. A single-element result joins the bare run; anything else
       // starts the marked region, with the marker placed before it.
@@ -3295,24 +3382,20 @@ export function _ssrAttrGen(name: string, value: unknown): string {
 /**
  * Lean fast-path for a LOWERCASE URL-bearing attribute (`href`/`src`/`action`/
  * `formaction`/`poster`/`cite`/`data`). BYTE-IDENTICAL to `renderProp` for
- * those names — it runs the SAME url-guard (`UNSAFE_URL_RE` /
- * `isSafeImageDataUri`) then the generic branch — but skips the class/style/
+ * those names — the SAME `safeAttrText` converts the value, decides on the
+ * string and returns what may be written — but skips the class/style/
  * aria/name-map branches. Emitted by the compiler only for the lowercase URL
  * names (camelCase / other names still take `_ssrAttr`).
  */
 export function _ssrAttrUrl(tag: string, name: string, value: unknown): string {
-  // See `_ssrAttrGen` — same missing branch, same reason. Resolving BEFORE the
-  // url-guard is load-bearing: the guard only inspects strings, so an accessor
-  // returning `javascript:…` would otherwise sail past it as a function and be
-  // stringified into an href.
+  // See `_ssrAttrGen` — same missing branch, same reason. Resolved BEFORE the
+  // guard: what is written is the accessor's result, so that is what it judges.
   if (typeof value === 'function') return _ssrAttrUrl(tag, name, (value as () => unknown)())
   if (value == null || value === false) return ''
   if (value === true) return ` ${name}`
-  if (typeof value === 'string' && isUnsafeUrl(value) && !isSafeImageDataUri(tag, name, value)) {
-    return ''
-  }
+  const text = safeAttrText(tag, name, value)
 
-  return ` ${name}="${escapeHtml(String(value))}"`
+  return text === null ? '' : ` ${name}="${escapeHtml(text)}"`
 }
 
 /** Normalize a resolved hole (string / RawHtml / else) to a raw HTML string. */
@@ -3320,6 +3403,64 @@ function holeToString(h: unknown): string {
   if (typeof h === 'string') return h
   if (h instanceof RawHtml) return h.value
   return String(h)
+}
+
+const WHOLE_TAG = new RegExp(`<(/?)(${WHOLE_ELEMENTS.join('|')})(?![\\w-])`, 'gi')
+
+/**
+ * Interleave statics and holes as-is: `streamPart` resolves each hole exactly as
+ * `_ssrConcat` would, streaming `StreamHole`s in place. An element of
+ * `WHOLE_ELEMENTS` that has a hole becomes a list of its own. Only the statics
+ * are read for that: they hold every tag of the template, with `<` escaped in
+ * text and attributes, and a hole is balanced on its own.
+ */
+function streamPartsOf(statics: readonly string[], holes: readonly unknown[]): StreamParts {
+  const template: unknown[] = []
+  let parts = template
+  // The outermost such element that is open, and how many of that name are.
+  let open = ''
+  let depth = 0
+  for (let i = 0; i <= holes.length; i++) {
+    const html = statics[i] ?? ''
+    let from = 0
+    let start = 0
+    let m: RegExpExecArray | null
+    while ((m = WHOLE_TAG.exec(html)) !== null) {
+      const close = m[1] !== ''
+      const tag = m[2]!.toLowerCase()
+      if (open === '' && !close) {
+        open = tag
+        start = m.index
+      }
+      if (tag !== open) continue
+      depth += close ? -1 : 1
+      if (depth > 0) continue
+      open = ''
+      if (parts === template) continue
+      // The end of one that has a hole.
+      const end = html.indexOf('>', m.index) + 1
+      parts.push(html.slice(from, end))
+      from = end
+      parts = template
+    }
+    if (open !== '' && parts === template) {
+      if (start > from) parts.push(html.slice(from, start))
+      from = start
+      parts = []
+      template.push(new StreamParts(parts, true))
+    }
+    parts.push(html.slice(from))
+    if (i === holes.length) break
+    const hole = holes[i]
+    // An async hole is already running, and is awaited only when the stream
+    // reaches it: a rejection before that (or a part before it that throws,
+    // so it is never reached) must not be an unhandled rejection. Awaiting
+    // it still rejects.
+    if (hole instanceof Promise) hole.catch(noop)
+    parts.push(hole)
+  }
+
+  return new StreamParts(template)
 }
 
 /**
@@ -3347,19 +3488,7 @@ export function _ssr(
   // oxlint-disable-next-line prefer-rest-params
   const holes = _collectHoles(arguments.length - 1, a, b, c, d, e, f, rest)
   if (_streamHoleMode && holes.some((x) => x instanceof StreamHole)) {
-    // Interleave statics and holes as-is; `streamParts` resolves each hole
-    // exactly as `_ssrConcat` would, streaming `StreamHole`s in place.
-    const parts: unknown[] = [statics[0] ?? '']
-    for (let i = 0; i < holes.length; i++) {
-      const hole = holes[i]
-      // An async hole is already running, and is awaited only when the stream
-      // reaches it: a rejection before that (or a part before it that throws,
-      // so it is never reached) must not be an unhandled rejection. Awaiting
-      // it still rejects.
-      if (hole instanceof Promise) hole.catch(noop)
-      parts.push(hole, statics[i + 1] ?? '')
-    }
-    return new StreamParts(parts) as unknown as RawHtml
+    return streamPartsOf(statics, holes) as unknown as RawHtml
   }
   const r = _ssrConcat(statics, holes, 0, statics[0] ?? '')
 
@@ -3742,7 +3871,7 @@ function _ssrChildrenFrom(
 }
 
 // The URL-attribute injection guard is single-sourced in `@pyreon/core/url-guard`
-// and shared with runtime-dom's client `setStaticProp`. Deliberate: the
+// (`safeAttrText`) and shared with runtime-dom's client sinks. Deliberate: the
 // placeholder-stripping bug (`data:image/*` allowed on the client but stripped
 // from SSG HTML) came from the two renderers carrying copies that drifted.
 
@@ -3754,6 +3883,8 @@ function renderPropSkipped(key: string): boolean {
   if (key === 'innerHTML' || key === 'dangerouslySetInnerHTML') return true
   // Content too, emitted by `contentFromProps` (see there).
   if (key === 'textContent' || key === 'innerText') return true
+  // Not a prop on either renderer (see there).
+  if (isElementReplacingProp(key)) return true
   // `on*` event props — charCode probe (no regex machinery per prop).
   //
   // BOTH cases, deliberately. The camelCase form is the one Pyreon documents,
@@ -3786,7 +3917,7 @@ function renderPropSkipped(key: string): boolean {
   return isEventHandlerAttr(key)
 }
 
-function renderPropValue(key: string, value: unknown): string | null {
+function renderPropValue(tag: string, key: string, value: unknown): string | null {
   // ARIA state/property attributes are STRING enums ("true"/"false"/"mixed"), not
   // presence-based, so a boolean must serialize to its literal string or
   // assistive tech won't read the state. Mirrors runtime-dom's client
@@ -3817,10 +3948,11 @@ function renderPropValue(key: string, value: unknown): string | null {
     return style ? `style="${escapeHtml(style)}"` : null
   }
 
-  {
-    const name = toAttrName(key)
-    return name === null ? null : `${name}="${escapeHtml(String(value))}"`
-  }
+  const text = safeAttrText(tag, key, value)
+  if (text === null) return null
+  const name = toAttrName(key)
+
+  return name === null ? null : `${name}="${escapeHtml(text)}"`
 }
 
 /**
@@ -3895,16 +4027,7 @@ function renderProp(tag: string, key: string, value: unknown): string | null {
     return renderProp(tag, key, (value as () => unknown)())
   }
 
-  if (
-    isUrlAttr(key) &&
-    typeof value === 'string' &&
-    isUnsafeUrl(value) &&
-    !isSafeImageDataUri(tag, key, value)
-  ) {
-    return null
-  }
-
-  return renderPropValue(key, value)
+  return renderPropValue(tag, key, value)
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

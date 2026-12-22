@@ -42,6 +42,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { packPublished } from './emulate-published-install'
 import { removeOnExit } from './remove-on-exit'
+import { type SmokeBackend, startDashboardBackend } from './scaffold-smoke-dashboard'
 
 interface Cell {
   /** Stable slug used as the example dir name. */
@@ -86,6 +87,8 @@ interface Cell {
    * route and to drive a real browser against the deployed shape.
    */
   serverSmoke?: (origin: string) => Promise<void>
+  /** Like `serverSmoke`, for a check that brings the services the app talks to. */
+  serverBackend?: (projectDir: string) => Promise<SmokeBackend>
   /**
    * Run the compat-mode runtime suite (`e2e/cpa-app-compat.spec.ts`) in real
    * Chromium against this scaffold's DEV server. Dev, not preview: the bug
@@ -153,7 +156,7 @@ function assertPackageDep(projectDir: string, depName: string): void {
 
 const MATRIX: Cell[] = [
   // app + vercel — the canonical default scaffold. Catches breakage in the
-  // hot path (most users will land here on `bunx create-pyreon-app my-app`).
+  // hot path (most users will land here on `bun create @pyreon/zero my-app`).
   // ALSO exercises `bun run preview` against the built SSR output —
   // guards against the dist/client outDir regression in `zero preview`.
   {
@@ -294,13 +297,14 @@ const MATRIX: Cell[] = [
     name: 'cpa-smoke-dashboard-node-supabase',
     template: 'dashboard',
     adapter: 'node',
-    integrations: ['supabase'],
+    integrations: ['supabase', 'email'],
     smoke: (dir) => {
       assertDirNonEmpty(join(dir, 'dist'))
       assertFileContains(join(dir, 'Dockerfile'), 'FROM node:')
       assertFileContains(join(dir, '.dockerignore'), 'node_modules')
       assertFileContains(join(dir, 'vite.config.ts'), 'nodeAdapter')
     },
+    serverBackend: startDashboardBackend,
   },
 
   // app + node — the PRODUCTION RUNTIME cell (audit A3). Every other cell
@@ -434,13 +438,14 @@ async function freePort(): Promise<number> {
 async function runServerSmoke(
   projectDir: string,
   fn: (origin: string) => Promise<void>,
+  env: Record<string, string> = {},
 ): Promise<void> {
   const entry = join(projectDir, 'dist', 'index.js')
   assertFileExists(entry)
   const port = await freePort()
   const child = spawn('node', [entry], {
     cwd: projectDir,
-    env: { ...process.env, PORT: String(port), NODE_ENV: 'production' },
+    env: { ...process.env, ...env, PORT: String(port), NODE_ENV: 'production' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let log = ''
@@ -931,6 +936,12 @@ async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult>
       await runDoctorCiIsolated(projectDir)
     }
     if (cell.serverSmoke) await runServerSmoke(projectDir, cell.serverSmoke)
+    const backend = await cell.serverBackend?.(projectDir)
+    try {
+      if (backend) await runServerSmoke(projectDir, backend.check, backend.env)
+    } finally {
+      await backend?.close()
+    }
     if (cell.compatRuntime) runCompatRuntimeE2e(cell)
 
     // Optional second pass: assert `bun run preview` actually serves the

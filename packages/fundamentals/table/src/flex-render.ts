@@ -1,4 +1,5 @@
 import type { VNodeChild, VNodeChildAtom } from '@pyreon/core'
+import { _isVNodeLike } from '@pyreon/core/internal'
 import { untrack } from '@pyreon/reactivity'
 import type { Cell, CellContext, Row, RowData, Table, TableFeatures } from '@tanstack/table-core'
 import { _getRowSignalBridge } from './use-table'
@@ -10,20 +11,6 @@ import { _getRowSignalBridge } from './use-table'
  *  already-resolved content, never an accessor — this narrower type says so,
  *  and it is exactly `ReturnType<VNodeChildAccessor>`. */
 type RenderedChild = VNodeChildAtom | VNodeChild[]
-
-/**
- * Check whether a value is a Pyreon VNode (has type, props, children, key).
- */
-function isVNode(value: unknown): boolean {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    'type' in (value as Record<string, unknown>) &&
-    'props' in (value as Record<string, unknown>) &&
-    'children' in (value as Record<string, unknown>)
-  )
-}
 
 /**
  * Renders a TanStack Table column def template (header, cell, footer).
@@ -42,8 +29,8 @@ export function flexRender<TValue>(
   if (component == null) return null
   if (typeof component === 'string' || typeof component === 'number') return component
   if (typeof component === 'function') return (component as (p: TValue) => RenderedChild)(props)
-  // Pass through VNodes and other objects as-is (the renderer handles them)
-  if (isVNode(component)) return component as RenderedChild
+  // JSX written directly in the column def: an element or a compiled template.
+  if (_isVNodeLike(component)) return component as VNodeChildAtom
   return null
 }
 

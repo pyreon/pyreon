@@ -160,7 +160,7 @@ const Heavy = lazy(() => import('./Heavy'))
 </Suspense>
 ```
 
-`lazy()` integrates with `Suspense` — async work inside the lazy module pauses rendering until resolved. SSR streams the fallback then patches in the resolved subtree. The chunk is requested on first use (render, or `Heavy.preload()`), not when `lazy()` is called, and a failed load is retried on the next render (for example an `ErrorBoundary` reset).
+`lazy()` integrates with `Suspense` — async work inside the lazy module pauses rendering until resolved. SSR streams the fallback then patches in the resolved subtree. The chunk is requested on first use (render, or `Heavy.preload()`), not when `lazy()` is called, and a failed load is retried on the next render (for example an `ErrorBoundary` reset). Several places on a page that wait for the same load share its failure: each shows it, and the module is not requested again for that.
 
 ## Async data
 

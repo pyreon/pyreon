@@ -226,7 +226,7 @@ import { redirect } from '@pyreon/router'
 import type { LoaderContext } from '@pyreon/router'
 
 export async function serverLoader({ request }: LoaderContext) {
-  const sid = /(?:^|;\s*)sid=([^;]+)/.exec(request?.headers.get('cookie') ?? '')?.[1]
+  const sid = /(?:^|; ?)sid=([^;]+)/.exec(request?.headers.get('cookie') ?? '')?.[1]
   // Look the session up in your own session service.
   const res = sid ? await fetch(`http://127.0.0.1:4000/sessions/${encodeURIComponent(sid)}`) : null
   const session = res?.ok ? ((await res.json()) as { name: string; role: string }) : null

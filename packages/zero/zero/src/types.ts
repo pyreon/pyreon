@@ -266,14 +266,14 @@ export interface ISRConfig {
    * isr: {
    *   revalidate: 60,
    *   cacheKey: (req) => {
-   *     const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
+   *     const session = req.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1] ?? 'anon'
    *     return `${new URL(req.url).pathname}::${session}`
    *   },
    *   revalidateRequest: (req) => {
    *     // Anonymous entries re-revalidate as anonymous (safe default).
    *     // Authenticated entries skip revalidation — the user's next
    *     // hit will re-render with their current cookies on cache miss.
-   *     const hasAuth = /session=(?!anon)/.test(req.headers.get('cookie') ?? '')
+   *     const hasAuth = /(?:^|; ?)session=(?!anon)/.test(req.headers.get('cookie') ?? '')
    *     return hasAuth ? null : new Request(req.url, { method: 'GET' })
    *   },
    * }
@@ -496,9 +496,12 @@ export interface ZeroConfig {
     /**
      * Phase 6 — emit a `<script type="speculationrules">` block into every
      * prerendered page (Chrome's Speculation Rules API: near-instant
-     * navigations by prefetching/prerendering same-origin links). Values:
-     * `'prefetch'` (fetch likely next documents), `'prerender'` (fully
-     * prerender them — highest impact, highest resource use). Progressive
+     * navigations). It lists the page's links to OTHER PRERENDERED pages
+     * only, so a speculative fetch is always a static file and never makes a
+     * server run a route's middleware, guards or loaders. Values:
+     * `'prefetch'` (fetch those documents on hover), `'prerender'` (also run
+     * their client code in a hidden tab, router guards included — choose it
+     * only for pages whose client code is safe to run unseen). Progressive
      * enhancement — unsupported browsers ignore the block. Default: off.
      */
     speculationRules?: 'prefetch' | 'prerender' | false
@@ -752,10 +755,15 @@ export interface ZeroConfig {
   i18n?: I18nRoutingConfig
 
   /**
-   * NOT applied by the `zero()` plugin. Middleware is code, and the plugin's
-   * config reaches the production server only as serialized data, so a
-   * non-empty array here is dropped with a build warning. Pass middleware to
-   * `createServer({ middleware })` in `src/entry-server.ts` instead.
+   * Middleware for `createServer({ config })`, in front of its `middleware`.
+   *
+   * Not for `zero({ … })` in vite.config.ts: that file is not part of the
+   * server, so a function there does not run, in `zero dev` or in production.
+   * Put it in the `config.middleware` that `src/entry-server.ts` passes to
+   * `createServer`. Without it there, the build stops and names the lines to
+   * add. A list of only `loggerMiddleware()`, `corsMiddleware()`,
+   * `compressionMiddleware()` or `varyEncoding()`, without which an app is no
+   * less protected, gives a build warning instead.
    */
   middleware?: Middleware[]
 
@@ -886,6 +894,8 @@ export interface RouteFileExports {
   hasDefault?: boolean
   /** Has a named `layout` export (the `_layout` convention). */
   hasLayoutExport?: boolean
+  /** The specifiers of `export * from '…'`: the scan does not see what they export. */
+  starExports?: string[]
   /** `export const loader = <literal>` — not callable. */
   loaderIsLiteral?: boolean
   /** Pure-literal `gcTime` initializer, inlined so it needs no static import. */
@@ -998,6 +1008,13 @@ export interface RouteFileExports {
    * as a literal expression. Same inlining strategy as `metaLiteral`.
    */
   renderModeLiteral?: string
+  /**
+   * `export const prefetchLoader = true | false`: the route's opt-in for a
+   * link prefetch to run its `loader`. `'invalid'` when the export is not a
+   * `true` / `false` literal (the generator rejects it); absent without the
+   * export.
+   */
+  prefetchLoader?: boolean | 'invalid'
   /** Has `export const hydrate` (`'islands' | 'app'`, #4371). */
   hasHydrate?: boolean
   /**
@@ -1071,12 +1088,18 @@ export interface RouteMiddlewareEntry {
    */
   patterns?: string[]
   /**
-   * Generated for a `_layout` middleware: the id the routes module tags on
-   * that layout's RECORD. The request gate also runs this entry when the
-   * router's resolved chain contains the record — a URL under the layout
-   * that matches no page still renders the layout (its not-found chain).
+   * Generated: the id of the route file, which the routes module tags on that
+   * page's or layout's RECORD. The request gate also runs the entry when the
+   * chain the router resolves contains the record: for a page whose first
+   * segment is also a locale, and for a URL under a layout that matches no
+   * page (its not-found chain).
    */
   gate?: string
+  /**
+   * Generated: `middleware` guards nothing, it names the page's `action`
+   * export for a form post. Only the page the router serves decides it.
+   */
+  action?: boolean
   middleware: Middleware | Middleware[]
 }
 

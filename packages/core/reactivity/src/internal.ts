@@ -12,6 +12,7 @@
  * `_bind` is compiler ABI (compiled code imports it) and stays on the main
  * `@pyreon/reactivity` entry.
  */
+export type { KeepingEffect } from './effect'
 export {
   _abortOwnerFrame,
   _captureRun,
@@ -47,11 +48,15 @@ export {
   _devOwner,
   _hasRequestOwnerReader,
   _onRequestOwnerReader,
+  _ownRequestSource,
   _requestOwner,
   _setRequestOwnerReader,
   _setStoppedScopeAddHook,
   _swapPendingOwner,
 } from './scope'
+// Server only: one value per request (see ./request-computeds).
+export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
+export { _isPlainRecord } from './mergeable'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export { _closeBatch, _openBatch } from './batch'
 export {

@@ -31,20 +31,21 @@ describe('prefetchRoute — warms the chunk via router.preloadComponents, never 
     expect(preloadComponents).toHaveBeenCalledWith('/threats/detections')
   })
 
-  it('injects the document prefetch but NO modulepreload link', async () => {
+  it('injects NO document prefetch and NO modulepreload link', async () => {
+    // A `<link rel="prefetch" as="document">` is a credentialed GET of the
+    // page: the server runs the route's middleware, guards and loaders for a
+    // page the visitor may never open. A prefetch never runs a loader on its
+    // own authority, so the hover warms code only.
     const { prefetchRoute } = await import('../link')
     prefetchRoute('/reports')
-    expect(
-      document.head.querySelector('link[rel="prefetch"][href="/reports"][as="document"]'),
-    ).toBeTruthy()
-    expect(document.head.querySelectorAll('link[rel="modulepreload"]').length).toBe(0)
+    expect(document.head.querySelectorAll('link').length).toBe(0)
   })
 
-  it('deduplicates — a repeated href does not re-preload', async () => {
+  it('keeps no module-level cache: a repeat asks the router again (its component cache answers)', async () => {
     const { prefetchRoute } = await import('../link')
     prefetchRoute('/dedup')
     prefetchRoute('/dedup')
-    expect(preloadComponents).toHaveBeenCalledTimes(1)
+    expect(preloadComponents).toHaveBeenCalledTimes(2)
   })
 
   it('swallows a rejected preload (best-effort — never surfaces to the user)', async () => {
@@ -54,16 +55,13 @@ describe('prefetchRoute — warms the chunk via router.preloadComponents, never 
     await Promise.resolve()
   })
 
-  it('no active router → document prefetch only, no throw (null-router guard)', async () => {
+  it('no active router → nothing happens, no throw (null-router guard)', async () => {
     // Regression for the `?.catch` fix: with no router, `router?.preloadComponents(...)`
-    // short-circuits to undefined; a bare `.catch` on it would throw. The
-    // standalone helper must degrade to the document hint without erroring.
+    // short-circuits to undefined; a bare `.catch` on it would throw.
     setActiveRouter(null)
     const { prefetchRoute } = await import('../link')
     expect(() => prefetchRoute('/no-router')).not.toThrow()
-    expect(
-      document.head.querySelector('link[rel="prefetch"][href="/no-router"][as="document"]'),
-    ).toBeTruthy()
+    expect(document.head.querySelectorAll('link').length).toBe(0)
     expect(preloadComponents).not.toHaveBeenCalled()
   })
 })

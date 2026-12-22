@@ -52,7 +52,7 @@ describe('ssgPlugin', () => {
       expect(_internal.renderSsrEntrySource()).toContain('virtual:zero/routes')
       expect(_internal.renderSsrEntrySource()).toContain('@pyreon/zero/server')
       expect(_internal.renderSsrEntrySource()).toContain('createApp')
-      expect(_internal.renderSsrEntrySource()).toContain('url: path')
+      expect(_internal.renderSsrEntrySource()).toContain('+ path,')
       expect(_internal.renderSsrEntrySource()).toContain('renderPage')
       expect(_internal.renderSsrEntrySource()).toContain('"@pyreon/server"')
       expect(_internal.renderSsrEntrySource()).toContain('export default')
@@ -1514,6 +1514,91 @@ describe('ssgPlugin', () => {
         '/blog/welcome': 3600,
         '/blog/2025/why-signals': 3600,
       })
+    })
+
+    it('a param is one segment, a catch-all the rest, and other characters are literal', () => {
+      const claimed = (pattern: string, paths: string[]) =>
+        Object.keys(_internal.buildRevalidateManifest([route(pattern, '60')], paths))
+      expect(claimed('/posts/:id', ['/posts/1', '/posts/1/edit', '/posts', '/other/1'])).toEqual(['/posts/1'])
+      expect(claimed('/a.b/:id/(c)', ['/a.b/1/(c)', '/axb/1/(c)', '/a.b/1/c'])).toEqual(['/a.b/1/(c)'])
+      expect(claimed('/:lang/docs/:rest*', ['/en/docs/a/b', '/en/docs', '/en/blog/a'])).toEqual(['/en/docs/a/b'])
+      // The router needs a segment for it, so `/` is not its page.
+      expect(claimed('/:rest*', ['/', '/a', '/a/b'])).toEqual(['/a', '/a/b'])
+      // The parameter is the whole segment, whatever its name starts with.
+      expect(claimed('/:2fa', ['/on', '/:2fa/x'])).toEqual(['/on'])
+    })
+
+    it('a param never matches an empty segment', () => {
+      const claimed = (pattern: string, paths: string[]) =>
+        Object.keys(_internal.buildRevalidateManifest([route(pattern, '60')], paths))
+      expect(claimed('/:slug', ['/', '/a', '/a/'])).toEqual(['/a', '/a/'])
+      expect(claimed('/posts/:id', ['/posts/', '/posts/1', '/posts/1/'])).toEqual(['/posts/1', '/posts/1/'])
+      expect(claimed('/:lang/docs/:rest*', ['//docs/a', '/en/docs/a', '/en/docs/'])).toEqual(['/en/docs/a'])
+    })
+
+    it('the home page keeps its own value next to a dynamic route', () => {
+      const home = (value: string | undefined, other: ReturnType<typeof route>) => [
+        _internal.buildRevalidateManifest([route('/', value), other], ['/']),
+        // The order of the files does not matter.
+        _internal.buildRevalidateManifest([other, route('/', value)], ['/']),
+      ]
+      for (const pattern of ['/:slug', '/:rest*', '/:lang/:slug*']) {
+        expect(home('3600', route(pattern, '60')), pattern).toEqual([{ '/': 3600 }, { '/': 3600 }])
+        // No export: the page is not listed, and no other route speaks for it.
+        expect(home(undefined, route(pattern, '60')), pattern).toEqual([{}, {}])
+      }
+    })
+
+    it('a path with a trailing slash is the list page, and no param claims it', () => {
+      expect(_internal.buildRevalidateManifest([route('/posts', '3600'), route('/posts/:id', '60')], ['/posts/'])).toEqual({
+        '/posts/': 3600,
+      })
+    })
+
+    it('looks up a deep path in a time that grows no faster than the path', () => {
+      const routes = [route('/:all*'), route('/x/:id/:rest*'), route('/:a*/x/:b*/x/:c*/z')]
+      const started = performance.now()
+      _internal.buildRevalidateManifest(routes, ['/x'.repeat(80_000)])
+      // Takes milliseconds; the limit leaves room for a slow machine. One step
+      // per pair of segments would be 6.4 billion steps.
+      expect(performance.now() - started).toBeLessThan(2000)
+    })
+
+    it('matches by segment, as the router does', () => {
+      // `:param` is one segment, `:param*` at the end one or more, everything
+      // else is literal. A slash at the end of the path is not a segment.
+      const reference = (pattern: string, path: string): boolean => {
+        const wanted = pattern.split('/').filter((segment) => segment !== '')
+        const segments = path.split('/').filter((segment) => segment !== '')
+        const open = wanted.at(-1)?.endsWith('*') ?? false
+
+        return (
+          (open ? segments.length >= wanted.length : segments.length === wanted.length) &&
+          wanted.every((segment, i) => segment.startsWith(':') || segment === segments[i])
+        )
+      }
+      let state = 3
+      const pick = (from: readonly string[]): string => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0
+
+        return from[(state >>> 8) % from.length] as string
+      }
+      const pathOf = (segments: readonly string[], lengths: readonly string[]): string =>
+        `/${Array.from({ length: pick(lengths).length }, () => pick(segments)).join('/')}`
+      let matches = 0
+      for (let n = 0; n < 20_000; n++) {
+        const page = pathOf(['a', 'b', 'a.b', '(c)', ':id', ':id', ':post-id'], ['', 'x', 'xx', 'xxx'])
+        const pattern = pick(['', '', '*']) === '*' ? `${page === '/' ? '' : page}/:rest*` : page
+        const deep = pathOf(['a', 'a', 'b', 'a.b', 'axb', '(c)'], ['', 'x', 'xx', 'xxx', 'xxxx'])
+        const path = deep !== '/' && pick(['', '', '/']) === '/' ? `${deep}/` : deep
+        const expected = reference(pattern, path)
+        if (expected) matches++
+        const claimed = path in _internal.buildRevalidateManifest([route(pattern, '60')], [path])
+        expect(claimed, `${pattern} on ${path}`).toBe(expected)
+      }
+      // Both answers were exercised.
+      expect(matches).toBeGreaterThan(1000)
+      expect(matches).toBeLessThan(19_000)
     })
 
     it('skips layouts / errors / loading / notFound routes (they never appear in writtenPaths anyway)', () => {

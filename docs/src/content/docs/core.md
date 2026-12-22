@@ -357,8 +357,12 @@ interface VNode {
   children: VNodeChild[]
   /** Key for list reconciliation (extracted from props.key) */
   key: string | number | null
+  /** The mark of a VNode, written by JSX and `h()` */
+  readonly $$pyreon: symbol
 }
 ```
+
+Create a VNode with JSX or `h()`, never by hand: the renderer mounts an object only when it carries the mark. `{ ...vnode, props }` keeps it, JSON does not.
 
 Children can be:
 
@@ -367,7 +371,7 @@ Children can be:
 - **VNodes** -- nested elements or components
 - **Arrays** -- automatically flattened; an array of text renders its items concatenated (`['a', 'b']` → `ab`)
 - **Accessor functions** `() => VNodeChild` -- evaluated reactively by the renderer
-- **Any other object** (a `Date`, an object with `toString`) -- rendered as its `String()` text
+- **Any other object** (a `Date`, an object with `toString`, a plain object whatever its keys are) -- rendered as its `String()` text
 
 The same rule applies on every path -- `h()`, compiled JSX, server rendering and hydration -- so a value renders the same characters on the server and in the browser.
 
@@ -1631,6 +1635,7 @@ function Dashboard() {
 4. Once the module resolves, the signal flips and `Suspense` renders the actual component.
 5. If the import fails, the error is thrown during rendering and can be caught by `ErrorBoundary` (a failure that arrives after the wrapper mounted reaches the boundary too).
 6. A failed import is retried. The render that meets the failure throws it once; the next use — the boundary's `reset()` rendering it again, a later mount, the next server request, `preload()` — calls the loader again, so a dropped request or a flaky network does not leave the component broken until a full reload. A retry cannot bring back a chunk that a deploy removed: its hashed URL keeps failing, and only a page reload fetches the new one.
+   In the browser, one failed import is one failure for every place on the page that waited for it: each of them shows it (to its own `ErrorBoundary`, if it has one), and the loader is not called again until one of the uses above.
 7. Because nothing loads before first use, a lazy that is first rendered inside another lazy's chunk starts loading only after that chunk has loaded and rendered. To fetch both at once, call the inner component's `preload()` early.
 
 The `lazy` exported by `@pyreon/react-compat` and `@pyreon/preact-compat` is this one, so it also loads on first use and retries a failed load.

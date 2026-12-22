@@ -228,6 +228,10 @@ describe('jsx.ts (SSR) — URL attrs additionally require a provably-SAFE start'
     expect(s('<div><a href={`j${y}`}>l</a></div>')).toContain('_ssrAttrUrl')
   })
 
+  it('does NOT bake a template-literal URL starting with `v` (the `vbscript:` prefix char)', () => {
+    expect(s('<div><a href={`v${y}`}>l</a></div>')).toContain('_ssrAttrUrl')
+  })
+
   it('bakes a `+` concat URL whose LEFT side starts safe', () => {
     expect(s('<div><a href={"/x" + y}>l</a></div>')).toContain('_esc("/x" + y)')
   })

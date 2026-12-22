@@ -1,5 +1,6 @@
 import { popContext, pushContext } from '../context'
 import {
+  _inStillIsland,
   _IslandIds,
   _nextIslandIdPrefix,
   _requestIdFrame,
@@ -69,5 +70,15 @@ describe('createUniqueId — scopes', () => {
     } finally {
       popContext()
     }
+  })
+
+  it('_inStillIsland: only under an island marked still', () => {
+    expect(_inStillIsland()).toBe(false)
+    _IslandIds({ prefix: 'pyreon-i6-', still: true })
+    expect(_inStillIsland()).toBe(true)
+    popContext()
+    _IslandIds({ prefix: 'pyreon-i7-' })
+    expect(_inStillIsland()).toBe(false)
+    popContext()
   })
 })

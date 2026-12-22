@@ -58,7 +58,10 @@ export interface IslandLocals {
 export interface MiddlewareContext {
   /** The incoming request */
   req: Request
-  /** Parsed URL */
+  /**
+   * Parsed URL. Its pathname is canonical (`//about` and `/%61bout` read
+   * `/about`): the path the router routes. `req.url` stays what was sent.
+   */
   url: URL
   /**
    * Pathname PLUS search (`/admin?x=1`) — the router's input. Do NOT match
@@ -126,6 +129,9 @@ export type ServerErrorHandler = (error: unknown, info: ServerErrorInfo) => void
 
 /**
  * Middleware function. Return a Response to short-circuit, or void to continue.
+ * Only a Response answers: `false` and a path (what the ROUTER's middleware
+ * returns) do not refuse or redirect here. To redirect:
+ * `return Response.redirect(new URL('/login', ctx.url), 302)`.
  */
 export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 

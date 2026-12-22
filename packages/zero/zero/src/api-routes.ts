@@ -1,5 +1,6 @@
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { compareApiRoutePatterns } from './api-route-order'
 import { jsStringLiteral } from './codegen-literal'
 
@@ -128,13 +129,15 @@ export function createApiMiddleware(routes: ApiRouteEntry[]): Middleware {
         })
       }
 
-      return handler({
+      const answer = await handler({
         request: ctx.req,
         url: ctx.url,
         path: ctx.path,
         params,
         headers: ctx.req.headers,
       })
+
+      return _readMiddlewareAnswer(answer, handler, () => `The ${method} handler of API route "${route.pattern}"`)
     }
   }
 }

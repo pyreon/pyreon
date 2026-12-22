@@ -35,7 +35,7 @@
  */
 import type { Middleware, ServerErrorHandler } from '@pyreon/server'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _createMiddlewareFront } from '@pyreon/server/internal'
+import { _bringsOwnPageGates, _createMiddlewareFront } from '@pyreon/server/internal'
 
 /**
  * `res`'s headers as ISR stores them (and shares them with coalesced
@@ -75,7 +75,7 @@ export interface PipelineGate extends CacheFront {
  */
 export function createPipelineGate(middleware: readonly Middleware[], onError?: ServerErrorHandler): PipelineGate {
   const front = _createMiddlewareFront(middleware, onError)
-  const pageMiddleware: Middleware = async (ctx) => {
+  const pageMiddleware = _bringsOwnPageGates(async (ctx) => {
     const ran = await front.enter(ctx.req)
     if (ran instanceof Response) return ran
     // The SAME objects the chain populated: the render reads exactly what one
@@ -83,7 +83,7 @@ export function createPipelineGate(middleware: readonly Middleware[], onError?: 
     ctx.locals = ran.locals
     ctx.islandLocals = ran.islandLocals
     ctx.headers = ran.headers
-  }
+  })
 
   return { wrap: front.wrap, middlewareHeaders: front.middlewareHeaders, pageMiddleware }
 }

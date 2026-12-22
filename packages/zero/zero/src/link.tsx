@@ -111,66 +111,35 @@ export interface UseLinkReturn {
   rel: () => string | undefined
 }
 
-const MAX_PREFETCH_CACHE = 200
-// Maps href → list of <link> elements injected into <head>. When the
-// cache evicts an href (FIFO at MAX_PREFETCH_CACHE), the matching <link>
-// elements must be removed too — otherwise head bloats unboundedly
-// across long SPA sessions (every Link interaction added 2 <link> nodes
-// with no cleanup).
-const prefetched = new Map<string, Element[]>()
-
 function doPrefetch(href: string, router: ReturnType<typeof useRouter> | null) {
   // Prefetch only fires from browser-mounted Link interactions (hover /
   // click intent). Explicit guard documents the SSR-safety contract.
   if (isServer) return
-  if (prefetched.has(href)) return
-  // Evict oldest entries when cache is full — AND remove their DOM nodes.
-  if (prefetched.size >= MAX_PREFETCH_CACHE) {
-    const firstEntry = prefetched.entries().next().value
-    if (firstEntry) {
-      const [oldestHref, oldestLinks] = firstEntry
-      for (const link of oldestLinks) link.remove()
-      prefetched.delete(oldestHref)
-    }
-  }
-
-  const injected: Element[] = []
-  // Warm the next-navigation HTML document — valid, cheap, and browser-
-  // scheduled at low priority. `as="document"` is correct here: `href` IS a
-  // navigable route path.
-  const docLink = document.createElement('link')
-  docLink.rel = 'prefetch'
-  // `href` is a ROUTER path; the document URL carries the router's base.
-  docLink.href = href[0] === '/' && href[1] !== '/' ? `${routerBaseOf(router)}${href}` : href
-  docLink.as = 'document'
-  document.head.appendChild(docLink)
-  injected.push(docLink)
-  prefetched.set(href, injected)
-
-  // Warm the route's real JS chunk via the router's own lazy loader — the
-  // Vite-resolved `import()` inside the matched route record, populated into
+  // Warm the route's CODE through the router's own lazy loader (the
+  // Vite-resolved `import()` inside the matched route record), populated into
   // the component cache so the imminent SPA navigation renders synchronously.
-  // `preloadComponents` keeps it a pure CODE prefetch (no loader/data fetches,
-  // no side effects on hover). Best-effort: a failed prefetch never surfaces.
+  // A pure code prefetch: no loader, no guard, no request to the server. A
+  // prefetch never runs a loader on its own authority. Best-effort: a failed
+  // prefetch never surfaces, and a repeat is a component-cache hit.
   //
-  // We deliberately do NOT inject `<link rel="modulepreload" href={href}>`:
-  // `href` is the ROUTE PATH, which an SSR server returns as `text/html`, so a
-  // modulepreload against it ALWAYS trips strict-MIME "Failed to load module
-  // script" — a console error on every hovered link plus a wasted HTML fetch.
-  // The per-route chunk URL is not knowable from the client path (it lives in
-  // the route record's loader closure), so preloading through the router is the
-  // only reliable way to warm the actual chunk.
+  // No `<link rel="prefetch" as="document">`: a document prefetch is a
+  // credentialed GET of the page, which makes the server run the route's
+  // middleware, guards and loaders for a page the visitor may never open
+  // (a hover over a link to a page whose loader signs out would sign the
+  // visitor out), and
+  // the client navigation never uses that document anyway. No
+  // `<link rel="modulepreload" href={href}>` either: `href` is a route path,
+  // which the server answers as HTML (a strict-MIME error on every hover).
   // `?.catch` (not `.catch`) — when no router is active `router?.preloadComponents(...)`
   // short-circuits to undefined, and `.catch` on undefined would throw.
   void router?.preloadComponents(href)?.catch(() => {})
 }
 
 /**
- * Warm a route ahead of navigation: prefetches the next-navigation HTML
- * document (`<link rel="prefetch" as="document">`) AND imports the route's real
- * JS chunk via the active router's lazy loader (code only — loaders are NOT
- * run). Deduplicates — calling with the same href twice is a no-op. No-ops on
- * the server and when no router is active.
+ * Warm a route ahead of navigation: imports the route's lazy code (components
+ * and lazy `validateSearch`) through the active router. Code only: no loader
+ * and no guard runs, and nothing is requested from the server but the route's
+ * JS chunks. No-ops on the server and when no router is active.
  *
  * @example
  * prefetchRoute('/about')

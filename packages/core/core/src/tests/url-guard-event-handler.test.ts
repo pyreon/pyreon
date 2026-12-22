@@ -10,13 +10,22 @@
  * attributes rather than being dropped by a prefix test.
  */
 import { describe, expect, it } from 'vitest'
-import { isElementEventHandlerAttr, isEventHandlerAttr } from '../url-guard'
+import { isElementEventHandlerAttr, isElementReplacingProp, isEventHandlerAttr, isRefusedName } from '../url-guard'
 
 describe('isEventHandlerAttr', () => {
   it('refuses both spellings of a real handler', () => {
     expect(isEventHandlerAttr('onclick')).toBe(true)
     expect(isEventHandlerAttr('onClick')).toBe(true)
     expect(isEventHandlerAttr('onpointerrawupdate')).toBe(true)
+  })
+
+  it('reads a name in any case, as HTML does', () => {
+    for (const name of ['ONCLICK', 'Onclick', 'oNcLiCk', 'OnClick', 'ONLOAD', 'ONERROR']) {
+      expect(isEventHandlerAttr(name), name).toBe(true)
+    }
+    for (const name of ['ONCE', 'Once', 'ONYX', 'Only', 'ON', 'ON-CLICK']) {
+      expect(isEventHandlerAttr(name), name).toBe(false)
+    }
   })
 
   it('passes ordinary attributes that merely start with "on"', () => {
@@ -60,6 +69,16 @@ describe('isElementEventHandlerAttr', () => {
     expect(isElementEventHandlerAttr(el, 'onyx')).toBe(false)
   })
 
+  it('reads a name in any case, as setAttribute does on an HTML element', () => {
+    for (const k of ['ONCLICK', 'Onclick', 'oNcLiCk', 'ONLOAD']) {
+      expect(isElementEventHandlerAttr(el, k), k).toBe(true)
+    }
+    // Not a handler of this element in any case, so ordinary data.
+    for (const k of ['ONCE', 'Once', 'ONYX', 'ON']) {
+      expect(isElementEventHandlerAttr(el, k), k).toBe(false)
+    }
+  })
+
   it('refuses camelCase unconditionally (setAttribute would lowercase it)', () => {
     expect(isElementEventHandlerAttr(el, 'onClick')).toBe(true)
     expect(isElementEventHandlerAttr(el, 'onAnything')).toBe(true)
@@ -75,8 +94,30 @@ describe('isElementEventHandlerAttr', () => {
   })
 
   it('never treats short or non-on names as handlers', () => {
-    for (const k of ['', 'o', 'on', 'once', 'href', 'class', 'Onclick', 'on1', 'on-x']) {
+    for (const k of ['', 'o', 'on', 'once', 'href', 'class', 'on1', 'on-x']) {
       expect(isElementEventHandlerAttr(el, k), k).toBe(false)
     }
+  })
+})
+
+describe('isElementReplacingProp', () => {
+  it.each(['outerHTML', 'outerText'])('%s replaces the element', (key) => {
+    expect(isElementReplacingProp(key)).toBe(true)
+  })
+
+  it.each(['innerHTML', 'dangerouslySetInnerHTML', 'textContent', 'outerhtml', 'title'])('%s does not', (key) => {
+    expect(isElementReplacingProp(key)).toBe(false)
+  })
+})
+
+describe('isRefusedName', () => {
+  const el = { onclick: null, title: '' } as unknown as Element
+
+  it.each(['outerHTML', 'outerText', 'onclick', 'onClick'])('refuses %s on an element', (key) => {
+    expect(isRefusedName(el, key)).toBe(true)
+  })
+
+  it.each(['title', 'innerHTML', 'onzoom', 'one'])('lets %s through', (key) => {
+    expect(isRefusedName(el, key)).toBe(false)
   })
 })

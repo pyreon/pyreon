@@ -182,3 +182,22 @@ describe('solid-compat — a NESTED async descendant suspends the nearest <Suspe
     c.remove()
   })
 })
+
+// #5458: the second <Suspense> used to load again because the first had shown
+// the failure, without end.
+describe('solid-compat jsx(): a core lazy() that fails to load', () => {
+  it.each([2, 3])('%i <Suspense> on one page load it once', async (places) => {
+    let calls = 0
+    const Broken = coreLazy<{ who: string }>(() => (++calls > 50 ? new Promise(() => {}) : Promise.reject(new Error('offline'))))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const c = document.createElement('div')
+    document.body.appendChild(c)
+    const dispose = mount(jsx('div', { children: Array.from({ length: places }, () => suspended(Broken, 'k')) }), c)
+    await tick(20)
+    expect(calls).toBe(1)
+    expect(c.querySelector('.fb')).toBeNull()
+    dispose()
+    c.remove()
+    err.mockRestore()
+  })
+})

@@ -1,3 +1,4 @@
+import type { Middleware } from '@pyreon/server'
 import type { ZeroConfig } from './types'
 
 /**
@@ -40,8 +41,12 @@ export function serializeServerConfig(config: ZeroConfig): SerializedServerConfi
     value.isr = cacheKey === 'path-only' ? { ...data, cacheKey } : data
   }
 
-  const mw = config.middleware
-  if (mw !== undefined && (!Array.isArray(mw) || mw.length > 0)) dropped.push('middleware')
+  if (listMiddleware(config.middleware).length > 0) dropped.push('middleware')
 
   return { value, dropped }
+}
+
+/** The functions of a `middleware` option, without the empty places that `[condition && middleware]` leaves. */
+export function listMiddleware(option: unknown): Middleware[] {
+  return [option].flat().filter(Boolean) as Middleware[]
 }

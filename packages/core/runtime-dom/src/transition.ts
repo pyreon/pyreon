@@ -1,5 +1,6 @@
-import type { NativeItem, Props, VNode, VNodeChild } from '@pyreon/core'
+import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { createRef, Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
+import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
@@ -264,17 +265,14 @@ function Transition(props: TransitionProps): VNodeChild {
 
   return (() => {
     if (!isMounted()) return emptyFragment
-    if (!rawChild || typeof rawChild !== 'object' || Array.isArray(rawChild)) {
-      return rawChild ?? null
-    }
     // A COMPILED element child (`<Transition><div>…</div></Transition>` lowers
     // the div to a `_tpl` item): it has an element, not props, so the ref is
     // set from that element when it mounts (#4382). It used to fall into the
     // component branch below, warn "child is a component" and never animate.
-    if ((rawChild as { __isNative?: boolean }).__isNative === true) {
-      return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, target: ref })
-    }
-    const vnode = rawChild as VNode
+    if (_isNativeItem(rawChild)) return h(NativeTransitionChild, { item: rawChild, target: ref })
+    // Text, an accessor, an array: nothing to attach a ref to.
+    if (!_isVNode(rawChild)) return rawChild ?? null
+    const vnode = rawChild
     // Only inject ref into DOM element children — component children need ref forwarding
     if (typeof vnode.type !== 'string') {
       if (process.env.NODE_ENV !== 'production') {
@@ -286,7 +284,7 @@ function Transition(props: TransitionProps): VNodeChild {
       return vnode
     }
 
-    return { ...vnode, props: { ...vnode.props, ref } as Props }
+    return _createVNode(vnode.type, { ...vnode.props, ref }, vnode.children, vnode.key)
   }) as unknown as VNode
 }
 

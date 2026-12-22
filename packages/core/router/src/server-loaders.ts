@@ -1,9 +1,9 @@
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
-import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
+import type { RouteRecord, Router, RouterInstance } from './types'
 import { _pendingSearchValidators } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
@@ -25,26 +25,35 @@ import { _pendingSearchValidators } from './types'
  *   state for `path`, so the render produces the not-found chain (status 404).
  * - A route the initial guards cancel runs no loaders.
  *
- * The router's `currentRoute` is not changed: create the router with the same
- * `url` (`createRouter({ routes, url: path })`).
+ * Create the router with the same URL (`createRouter({ routes, url: path })`):
+ * its guards are the ones that approve `path`. A `path` that is not the URL the
+ * router is at throws, and nothing of it runs or loads.
  */
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
+  assertOwnUrl(r, path, 'preloadRoute', 'To warm another route, load its code only: router.preloadComponents(path).')
   // A route the guards did not approve runs no loader. A guard's `notFound()`
-  // rejects here with it (hosts answer a bare 404), like any guard throw.
-  if (!(await r.preloadComponents(path))) return
-  await runChainLoaders(r, r._resolve(path), request)
+  // rejects here with it (hosts answer a bare 404), like any guard throw. In a
+  // browser a guard may also have navigated on, which ran its own loaders.
+  if (!(await r.preloadComponents(path)) || !r._loadersApproved(path)) return
+  await runChainLoaders(r, path, request)
+}
+
+/** A router runs the guards of the URL it is at, so only that URL's loaders may run. */
+function assertOwnUrl(r: RouterInstance, path: string, fn: string, instead = ''): void {
+  if (r._isOwnUrl(path)) return
+  throw new Error(
+    `[Pyreon Router] ${fn}(router, "${path}") was given a router created at a different URL, so that path's guards would not run before its loaders. Create the router at the path whose data it serves: createRouter({ routes, url: path }). ${instead}`.trimEnd(),
+  )
 }
 
 /** Run `resolved.matched`'s loaders for a server render (see {@link preloadRoute}). */
-async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, request: Request | undefined): Promise<void> {
+async function runChainLoaders(r: RouterInstance, path: string, request: Request | undefined): Promise<void> {
+  const resolved = r._resolve(path)
   // A LOCAL AbortController: this pass must not clobber
   // `router._abortController`, which belongs to the active navigation.
   const ac = new AbortController()
   let notFoundThrown = false
-  // The not-found state holds the page on screen's path only: preloading
-  // another path does not change the page shown (#5261).
-  const onScreen = resolved.path === r.currentRoute().path
   await Promise.all(
     resolved.matched
       // `serverLoader` runs here exactly like `loader`: this pass only executes
@@ -81,7 +90,9 @@ async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, reque
   // The not-found chain needs no extra component loading: its layouts are a
   // prefix of this chain (loaded above) and its leaf is the eager
   // `notFoundComponent`.
-  if (!onScreen) return
+  // In a browser the visitor may have moved on while the loaders ran: the
+  // not-found state belongs to the page on screen (#5261).
+  if (!r._loadersApproved(path)) return
   if (notFoundThrown) {
     r._loaderNotFound.set(resolved.path)
   } else if (r._loaderNotFound.peek() === resolved.path) {
@@ -168,11 +179,7 @@ export async function runServerLoaders(
   options: RunServerLoadersOptions = {},
 ): Promise<ServerLoadersResult> {
   const r = router as unknown as RouterInstance
-  if (!r._isInitialPath(path)) {
-    throw new Error(
-      `[Pyreon Router] runServerLoaders(router, "${path}") was given a router created at a different URL, so that path's guards would not run before its server loaders. Create the router at the path whose data it serves: createRouter({ routes, url: path }).`,
-    )
-  }
+  assertOwnUrl(r, path, 'runServerLoaders')
   // The guards' step, called synchronously after `createRouter` so `from`
   // reaches the guards. The initial pipeline first PREPARES the route (loads
   // its lazy `validateSearch`), then runs middleware and guards, so the guards
@@ -182,7 +189,7 @@ export async function runServerLoaders(
   // middleware is never confused with a loader's.
   let approved: boolean
   try {
-    approved = await r._approveInitial(path, options.from)
+    approved = (await r._approveInitial(path, options.from)) && r._loadersApproved(path)
   } catch (err) {
     const info = getRedirectInfo(err)
     if (info) return { kind: 'redirect', to: info.url, status: info.status }
@@ -211,6 +218,7 @@ export async function runServerLoaders(
         // Same sync-throw-to-rejection wrap as preloadRoute.
         try {
           data[i] = await Promise.resolve().then(() => rec.serverLoader!(loaderCtx))
+          if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(rec.path, data[i])
         } catch (err) {
           if (!isNotFoundError(err)) throw err
           notFoundThrown = true

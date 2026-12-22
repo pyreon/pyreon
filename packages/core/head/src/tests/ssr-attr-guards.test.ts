@@ -113,24 +113,27 @@ describe('the CLIENT renderer reaches the same verdict', () => {
   // Head has TWO renderers. Guarding only the string one would leave a hydrated
   // page writing what the server refused — and on the client a handler name is
   // not a byte divergence, it is a live listener.
-  it('`isHeadAttrSafe` is the single predicate both call', async () => {
-    const { isHeadAttrSafe: guard } = await import('../attr-guard')
+  it('`headAttrText` is the single guard both call', async () => {
+    const { headAttrText } = await import('../attr-guard')
     const { isEventHandlerAttr } = await import('@pyreon/core')
-    const isHeadAttrSafe = (n: string, v: string, t: string) => guard(n, v, t, isEventHandlerAttr)
+    const text = (n: string, v: unknown, t: string) => headAttrText(n, v, t, isEventHandlerAttr)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // Refused
-    expect(isHeadAttrSafe('name x="y" onload', 'z', 'meta')).toBe(false)
-    expect(isHeadAttrSafe('', 'z', 'meta')).toBe(false)
-    expect(isHeadAttrSafe('onload', 'alert(1)', 'link')).toBe(false)
-    expect(isHeadAttrSafe('onbegin', 'alert(1)', 'link')).toBe(false)
-    expect(isHeadAttrSafe('href', 'javascript:alert(1)', 'link')).toBe(false)
-    expect(isHeadAttrSafe('src', 'javascript:alert(1)', 'script')).toBe(false)
-    // Allowed
-    expect(isHeadAttrSafe('rel', 'stylesheet', 'link')).toBe(true)
-    expect(isHeadAttrSafe('href', '/a.css', 'link')).toBe(true)
-    expect(isHeadAttrSafe('once', 'x', 'meta')).toBe(true)
-    expect(isHeadAttrSafe('onyx', 'x', 'meta')).toBe(true)
-    expect(isHeadAttrSafe('content', 'javascript:not-a-url', 'meta')).toBe(true)
+    expect(text('name x="y" onload', 'z', 'meta')).toBeNull()
+    expect(text('', 'z', 'meta')).toBeNull()
+    expect(text('onload', 'alert(1)', 'link')).toBeNull()
+    expect(text('ONLOAD', 'alert(1)', 'link')).toBeNull()
+    expect(text('onbegin', 'alert(1)', 'link')).toBeNull()
+    expect(text('href', 'javascript:alert(1)', 'link')).toBeNull()
+    expect(text('src', 'javascript:alert(1)', 'script')).toBeNull()
+    // Written, as the text they become
+    expect(text('rel', 'stylesheet', 'link')).toBe('stylesheet')
+    expect(text('href', '/a.css', 'link')).toBe('/a.css')
+    expect(text('once', 'x', 'meta')).toBe('x')
+    expect(text('ONCE', 'x', 'meta')).toBe('x')
+    expect(text('onyx', 'x', 'meta')).toBe('x')
+    expect(text('content', 'javascript:not-a-url', 'meta')).toBe('javascript:not-a-url')
+    expect(text('width', 5, 'meta')).toBe('5')
     warn.mockRestore()
   })
 

@@ -226,7 +226,7 @@ describe('one exit: every response of a per-visitor request', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const r = await handler(new Request('http://x/r', { headers: ALICE }))
     expect(r.status).toBe(307)
-    expect(r.headers.get('cache-control')).toBe('private')
+    expect(r.headers.get('cache-control')).toBe('private, no-cache')
     const e = await handler(new Request('http://x/e', { headers: ALICE }))
     expect(e.status).toBe(500)
     // A failed render is `no-store` for every request; the per-visitor exit
@@ -380,10 +380,10 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
       seen.push(`${res.headers.get('x-isr-cache')} ${p(await res.text())} for=${res.headers.get('x-req-for')} cc=${res.headers.get('cache-control') ?? '-'}`)
     }
     expect(seen).toEqual([
-      'BYPASS <p>Hi alice@x</p> for=alice@x cc=private',
+      'BYPASS <p>Hi alice@x</p> for=alice@x cc=private, no-cache',
       `MISS <p>Hi guest</p> for=anon cc=${shared}`,
       `HIT <p>Hi guest</p> for=anon cc=${shared}`,
-      'BYPASS <p>Hi bob@x</p> for=bob@x cc=private',
+      'BYPASS <p>Hi bob@x</p> for=bob@x cc=private, no-cache',
       `HIT <p>Hi guest</p> for=anon cc=${shared}`,
     ])
   })
@@ -400,10 +400,10 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
       seen.push(`${res.headers.get('x-isr-cache')} ${p(await res.text())} cc=${res.headers.get('cache-control') ?? '-'}`)
     }
     expect(seen).toEqual([
-      'BYPASS <p>Hi alice@x</p> cc=private',
+      'BYPASS <p>Hi alice@x</p> cc=private, no-cache',
       'MISS <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
       'HIT <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
-      'BYPASS <p>Hi bob@x</p> cc=private',
+      'BYPASS <p>Hi bob@x</p> cc=private, no-cache',
       'HIT <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
     ])
   })

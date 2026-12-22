@@ -4,19 +4,17 @@
 
 Interactive scaffolder for new Pyreon Zero projects.
 
-Scaffold a new `@pyreon/zero` project. Invoke through the npm/bun create-convention — `npm create @pyreon/zero@latest my-app` or `bun create @pyreon/zero my-app` (both resolve this package). It walks through template choice, deployment adapter, backend integrations, AI tooling, and compat mode with interactive terminal prompts (or, when stdin is not a terminal, one answer per line — an empty line takes the default), or accepts the full configuration non-interactively via CLI flags. Generates a working `@pyreon/zero` project with `vite.config.ts`, route tree, deploy artefacts, and optional AI rule files. (The package, `@pyreon/create-zero`, exposes `create-pyreon-app` / `create-zero` bins once installed; `bunx create-pyreon-app` does NOT resolve — no package is published under that bare name — so use the create-convention above.)
+Scaffold a new `@pyreon/zero` project. Invoke through the npm/bun create-convention — `npm create @pyreon/zero@latest my-app` or `bun create @pyreon/zero my-app` (both resolve this package). It walks through template choice, deployment adapter, backend integrations, AI tooling, and compat mode with interactive terminal prompts (or, when stdin is not a terminal, one answer per line — an empty line takes the default), or accepts the full configuration non-interactively via CLI flags. Generates a working `@pyreon/zero` project with `vite.config.ts`, route tree, deploy artefacts, and optional AI rule files. The package is `@pyreon/create-zero`: always use the scoped name, as in the commands here (`bunx @pyreon/create-zero my-app` works too).
 
 ## Install
 
 ```bash
-# Canonical
 npm create @pyreon/zero@latest my-app
-
-# Back-compat (older docs / `bun create` flow)
+# or
 bun create @pyreon/zero my-app
 ```
 
-Both invocations are identical — pick whichever you prefer. The `--help` text echoes the alias you actually typed so docs links stay consistent.
+Both run the same scaffolder. With npm, put the flags after `--`.
 
 ## Quick start
 
@@ -100,10 +98,16 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 
 | Integration | Files written | Replaces |
 |---|---|---|
-| `supabase` | `src/lib/supabase.ts`, `src/lib/auth.ts`, `src/lib/db.ts` (in `dashboard`) | The dashboard template's in-memory auth + db stubs |
+| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
 | `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
-The `dashboard` template preselects both. The email integration is the canonical Pyreon export-pipeline demo: the same `<DocDocument>` / `<DocSection>` / `<DocText>` component tree renders in the browser AND exports to email HTML via `@pyreon/document-primitives`.
+The `dashboard` template preselects both. Copy the generated `.env.example` to `.env.local` and fill it in. Only the dev server loads that file; for a deployed app, set the variables on your host.
+
+**Supabase**: a client belongs to one visitor. `supabaseFor(request)` builds one that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. Enable row-level security on your tables; the dashboard's `src/lib/db.ts` has the schema and starting policies.
+
+**Email**: `src/routes/api/email/welcome.ts` sends yourself the welcome email in development and answers 404 in a production build. Links in emails use `APP_URL`, which production needs.
+
+The email integration is the canonical Pyreon export-pipeline demo: the same `<DocDocument>` / `<DocSection>` / `<DocText>` component tree renders in the browser AND exports to email HTML via `@pyreon/document-primitives`.
 
 ## AI tooling
 

@@ -11,20 +11,21 @@ import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
-import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
+import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
-import { Readable } from 'node:stream'
+import { pipeline as pipeStreams, Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
 import { isRelativeBase, resolveConfig } from './config'
+import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { isRoutePath } from './route-path'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
-import { getRedirectInfo } from '@pyreon/router'
+import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -70,7 +71,9 @@ import {
 import {
 	generateMiddlewareModule,
 	applyModeInference,
+	detectGuardedIsr,
 	detectIsrAuthRisk,
+	warnGuardedIsr,
 	warnIsrAuthRisk,
 	generateRouteModuleFromRoutes,
 	resolveAutoModeSync,
@@ -101,7 +104,7 @@ import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
 import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
-import { requestUrlFromTarget } from "./adapters/request-runtime";
+import { isUnsupportedMethod, requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
 import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
@@ -374,6 +377,8 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			if (typeof config.isr?.cacheKey !== "function") {
 				warnIsrAuthRisk(detectIsrAuthRisk(routes, config.mode ?? "ssr", config.routeRules));
 			}
+			// A page behind a guard is never cached, under any cacheKey.
+			warnGuardedIsr(detectGuardedIsr(routes, config.mode ?? "ssr", config.routeRules, config.isr?.revalidate));
 			// SSG mode: lazy() route splitting by default (parity with
 			// SSR/SPA). Opt-out via `ssg.splitChunks: false` for tiny
 			// sites that prefer single-chunk + instant navigation.
@@ -445,6 +450,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					serializeServerConfig(config).value,
 				);
 			}
+			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived
@@ -582,6 +588,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// location; a real duplicate (a third copy, or two copies of a
 			// package the config never loaded) still throws with both paths.
 			allowSecondCopyOfRegistered();
+			// Throws for two server entries: dev does not start, and says it once.
+			const warn = (text: string) => server.config.logger.warnOnce(text);
+			void warnInDev(config, root, findServerEntry(root, config, warn), warn);
 			// PZ-11 — visibility: when the user configures `server.proxy`,
 			// zero's dev middlewares yield matching URLs to Vite's proxy
 			// (registered downstream). Say so once — the original bug report
@@ -630,7 +639,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						// show it in the overlay AND the terminal it points at.
 						const error = err instanceof Error ? err : new Error(String(err));
 						server.ssrFixStacktrace(error);
-						logDevSsrError(server, req.url, error);
+						// The same line production logs: it names the middleware, not the request.
+						if (_isRefusedAnswer(error)) server.config.logger.error(error.message, { error });
+						else logDevSsrError(server, req.url, error);
 						if (res.headersSent) return res.end();
 						const html = renderErrorOverlay(error, {
 							root,
@@ -641,7 +652,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						res.setHeader("Content-Type", "text/html; charset=utf-8");
 						res.end(html);
 					},
-				);
+				).catch((err: unknown) => failDevAnswer(res, next, err));
 			});
 
 			// Dev-mode SSR middleware — for mode: "ssr", actually render each
@@ -691,7 +702,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						islandsOnlyPageRoute(server, pathname).then(
 							(islandsOnly) => (islandsOnly ? runSsr() : next()),
 							() => next(),
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 					};
 					const runSsr = () => {
 						// Build a Web Request from the Node IncomingMessage so loaders
@@ -752,7 +763,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								const info = getRedirectInfo(err);
 								if (info) {
 									res.statusCode = info.status;
-									res.setHeader("Location", info.url);
+									res.setHeader("Location", safeRedirectLocation(info.url));
 									sendCookies();
 									res.end();
 
@@ -771,7 +782,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								res.setHeader("Content-Length", Buffer.byteLength(html));
 								res.end(html);
 							},
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 					};
 
 					// PZ-11 companion — `/api/*` skip, same W24 rationale as the
@@ -794,7 +805,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								else next();
 							},
 							() => next(),
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 
 						return;
 					}
@@ -1500,7 +1511,6 @@ function devPageVisitor(req: IncomingMessage, res: ServerResponse, webReq: Reque
 	};
 }
 
-const ENTRY_SERVER_CANDIDATES = ["entry-server.ts", "entry-server.tsx", "entry-server.js"];
 let warnedEntryLoad = false;
 
 /**
@@ -1512,6 +1522,7 @@ let warnedEntryLoad = false;
 async function loadEntryPipelineOptions(
 	server: ViteDevServer,
 	root: string,
+	config: ZeroConfig,
 ): Promise<
 	| {
 			middleware?: import("@pyreon/server").Middleware[];
@@ -1520,8 +1531,10 @@ async function loadEntryPipelineOptions(
 	  }
 	| undefined
 > {
-	const file = ENTRY_SERVER_CANDIDATES.map((f) => join(root, "src", f)).find((f) => existsSync(f));
-	if (!file) return undefined;
+	// An edit can turn the entry into a file that is not used: `warnOnce` says so.
+	const entry = findServerEntry(root, config, (text) => server.config.logger.warnOnce(text));
+	if (!entry) return undefined;
+	const file = join(root, entry);
 	try {
 		const mod = await ssrLoadModuleQuiet(server, file);
 		const handler = mod.default as Record<symbol, unknown> | undefined;
@@ -1548,14 +1561,16 @@ async function loadEntryPipelineOptions(
 
 /**
  * Node `IncomingMessage` → Web `Request` (body streamed, not buffered).
- * `null` for a request whose Host cannot form a URL (answered 400).
+ * For a request no web `Request` can carry, the status to answer, as the
+ * standalone runners do: 501 for its method, 400 when its Host forms no URL.
  */
-function toWebRequest(req: IncomingMessage): Request | null {
+function toWebRequest(req: IncomingMessage): Request | 400 | 501 {
+	if (isUnsupportedMethod(req.method)) return 501;
 	// Origin from Host, the request-target only as a PATH: resolving the
 	// target against a base let `//other.host/x` choose the URL's origin,
 	// which the server-action CSRF check compares against.
 	const url = requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`);
-	if (url === null) return null;
+	if (url === null) return 400;
 	const method = (req.method ?? "GET").toUpperCase();
 	const headers = new Headers();
 	for (const [key, value] of Object.entries(req.headers)) {
@@ -1574,6 +1589,17 @@ function toWebRequest(req: IncomingMessage): Request | null {
 	return new Request(url.href, init);
 }
 
+/**
+ * A dev request that failed while it was being ANSWERED (a header Node
+ * refuses, a throw in an answer handler): Vite's error handler answers it, or,
+ * when the head is already out, the response is aborted. The last `.catch` of
+ * every promise chain a dev middleware starts.
+ */
+function failDevAnswer(res: ServerResponse, next: (err?: unknown) => void, err: unknown): void {
+	if (res.headersSent) res.destroy();
+	else next(err);
+}
+
 /** Write a Web `Response` to the Node response, streaming the body. */
 function sendWebResponse(res: ServerResponse, response: Response): void {
 	res.statusCode = response.status;
@@ -1583,8 +1609,16 @@ function sendWebResponse(res: ServerResponse, response: Response): void {
 	});
 	if (cookies.length > 0) res.setHeader("set-cookie", cookies);
 	if (response.body) {
-		// `pipe` ends `res` on completion and cancels upstream on disconnect.
-		Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream).pipe(res);
+		// `pipeStreams` ends `res` on completion, cancels the body when the client
+		// leaves, and aborts `res` when the body fails (`pipe` leaves that last
+		// case to the caller).
+		const body = Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream);
+		pipeStreams(body, res, (err) => {
+			if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+				// oxlint-disable-next-line no-console
+				console.error("[Pyreon] Response stream failed:", err);
+			}
+		});
 	} else {
 		res.end();
 	}
@@ -1617,7 +1651,7 @@ async function dispatchDevPipeline(
 		ssrLoadModuleQuiet(server, VIRTUAL_MIDDLEWARE_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_API_ROUTES_ID),
 		ssrLoadModuleQuiet(server, "@pyreon/zero/pipeline"),
-		loadEntryPipelineOptions(server, root),
+		loadEntryPipelineOptions(server, root, config),
 	]);
 	const { createRequestPipeline, pageMethodResponse, readCarriedActionState, runRequestPipeline } =
 		pipelineMod as unknown as typeof import("./pipeline");
@@ -1641,12 +1675,13 @@ async function dispatchDevPipeline(
 			? { actions: entryOptions.actions as import("./actions").CreateActionMiddlewareOptions | false }
 			: {}),
 		...(entryOptions?.serverIslands ? { serverIslands: entryOptions.serverIslands } : {}),
+		proxied: proxyOwned,
 	});
 
 	const webReq = toWebRequest(req);
-	if (webReq === null) {
-		res.statusCode = 400;
-		res.end("Bad Request");
+	if (typeof webReq === "number") {
+		res.statusCode = webReq;
+		res.end(STATUS_CODES[webReq]);
 		return true;
 	}
 	const url = new URL(webReq.url);
@@ -2061,7 +2096,6 @@ async function renderSsr(
 	// (`url.pathname + url.search`): loaders, `useSearchParams` and a <Form>'s
 	// query-preserving action all read it. Pathname-only here made dev render
 	// every page as if its query were empty — an SSR/hydration mismatch.
-	const routerPath = pathname + (req ? new URL(req.url).search : "");
 	// The ROUTE base, from the same define the client and the SSG entry read
 	// (set in `configResolved`). zero's SSR middleware is registered BEFORE
 	// Vite's base middleware, so `pathname` normally still carries the base;
@@ -2070,10 +2104,13 @@ async function renderSsr(
 	// `--base /blog/`), every page rendered the loading fallback, and the
 	// hydrated client, which does have it, disagreed with the server HTML.
 	const routeBase = devRouteBase(server);
+	const appPath = withoutRouteBase(pathname, routeBase) + (req ? new URL(req.url).search : "");
 	const { App, router: routerInst } = appMod.createApp({
 		routes: routes as import("@pyreon/router").RouteRecord[],
 		routerMode: "history",
-		url: routerPath,
+		// The router strips its base from `url`: always hand it the base-ful form,
+		// so it is at exactly the path `renderPage` preloads.
+		url: routeBase.replace(/\/+$/, "") + appPath,
 		...(routeBase !== "/" ? { base: routeBase } : {}),
 	});
 
@@ -2098,7 +2135,7 @@ async function renderSsr(
 			// matches the path it is given, so that must be base-less too
 			// (`/blog/about` matched nothing, and dev rendered the loading
 			// fallback for every page under a base).
-			withoutRouteBase(pathname, routeBase) + (req ? new URL(req.url).search : ""),
+			appPath,
 			{
 				...(req ? { request: req } : {}),
 				...(locals ? { locals } : {}),

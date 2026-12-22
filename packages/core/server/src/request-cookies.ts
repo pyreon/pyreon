@@ -32,6 +32,22 @@
  */
 import { _carryHeldBody, _isSharedCacheHeader, _markPerVisitor } from '@pyreon/runtime-server/internal'
 
+const isBlank = (char: string | undefined): boolean => char === ' ' || char === '\t'
+
+/**
+ * `text` without the spaces and tabs around it: all a browser strips from a
+ * name, an attribute or a value (RFC 6265 §5.2). `trim()` strips more, so it
+ * would give two cookies the browser keeps apart one identity and lose one.
+ */
+function stripBlanks(text: string): string {
+  let start = 0
+  let end = text.length
+  while (isBlank(text[start])) start++
+  while (end > start && isBlank(text[end - 1])) end--
+
+  return text.slice(start, end)
+}
+
 /**
  * A cookie's identity in the browser's jar: name, domain and path (RFC 6265
  * §5.3), and whether it is `Partitioned` (CHIPS keeps a partitioned cookie
@@ -41,15 +57,15 @@ function cookieKey(cookie: string): string {
   const parts = cookie.split(';')
   const first = parts[0] ?? ''
   const eq = first.indexOf('=')
-  const name = (eq === -1 ? first : first.slice(0, eq)).trim()
+  const name = stripBlanks(eq === -1 ? first : first.slice(0, eq))
   let domain = ''
   let path = ''
   let partitioned = false
   for (let i = 1; i < parts.length; i++) {
     const attr = parts[i] ?? ''
     const at = attr.indexOf('=')
-    const key = (at === -1 ? attr : attr.slice(0, at)).trim().toLowerCase()
-    const value = at === -1 ? '' : attr.slice(at + 1).trim()
+    const key = stripBlanks(at === -1 ? attr : attr.slice(0, at)).toLowerCase()
+    const value = at === -1 ? '' : stripBlanks(attr.slice(at + 1))
     if (key === 'domain') domain = value.toLowerCase().replace(/^\./, '')
     else if (key === 'path') path = value
     else if (key === 'partitioned') partitioned = true

@@ -17,7 +17,7 @@
  *
  * @internal
  */
-import { _registerFrameworkLocal, _withRequestCookies } from '@pyreon/server/internal'
+import { _bringsOwnPageGates, _canonicalUrl, _registerFrameworkLocal, _withRequestCookies } from '@pyreon/server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
@@ -83,7 +83,7 @@ export function readCarriedActionState(
  * instead of running them a second time.
  */
 export function createActionRerenderMiddleware(): Middleware {
-  return (ctx) => {
+  return _bringsOwnPageGates((ctx) => {
     const state = readCarriedActionState(ctx.req)
     if (!state) return
     Object.assign(ctx.locals, state.locals)
@@ -93,7 +93,7 @@ export function createActionRerenderMiddleware(): Middleware {
     })
     ctx.headers.delete('set-cookie')
     for (const cookie of state.headers.getSetCookie()) ctx.headers.append('set-cookie', cookie)
-  }
+  })
 }
 
 export interface FormActionMiddlewareOptions {
@@ -192,20 +192,20 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
         ? { id, status: 500, error: outcome.message }
         : { id, status: outcome.status, data: outcome.data }
 
+    // The page posted to, at the path its middleware saw (`ctx.req.url` is
+    // the path as sent, `ctx.url` has the base removed).
+    const getUrl = new URL(_canonicalUrl(new URL(ctx.req.url)))
+    getUrl.searchParams.delete(ACTION_QUERY_PARAM)
     if (!opts.render) {
       // No page renderer wired (a custom embedding): the action ran, so fall
       // back to POST/Redirect/GET to the page itself. The result is lost.
-      const back = new URL(ctx.req.url)
-      back.searchParams.delete(ACTION_QUERY_PARAM)
-      return new Response(null, { status: 303, headers: { Location: back.pathname + back.search } })
+      return new Response(null, { status: 303, headers: { Location: safeRedirectLocation(getUrl.pathname + getUrl.search) } })
     }
 
-    const getUrl = new URL(ctx.req.url)
-    getUrl.searchParams.delete(ACTION_QUERY_PARAM)
     const headers = new Headers(ctx.req.headers)
     headers.delete('content-type')
     headers.delete('content-length')
-    const getReq = new Request(getUrl, { method: 'GET', headers })
+    const getReq = new Request(getUrl, { method: 'GET', headers, signal: ctx.req.signal })
     // The same visitor: the page's loaders find the session and the preview
     // mark the POST's middleware keyed by `ctx.req` (#5173).
     _linkVisitorRequest(getReq, ctx.req)

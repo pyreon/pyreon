@@ -18,6 +18,7 @@ import {
   onUpdate,
   Portal,
 } from '@pyreon/core'
+import { NATIVE_MARK } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { installDevTools, registerComponent, unregisterComponent } from '../devtools'
@@ -51,7 +52,7 @@ describe('_tpl — compiler-facing template API', () => {
       span.textContent = 'hello'
       return null
     })
-    expect(native.__isNative).toBe(true)
+    expect(native.$$pyreon).toBe(NATIVE_MARK)
     expect(native.el).toBeInstanceOf(HTMLElement)
     el.appendChild(native.el)
     expect(el.querySelector('.box span')?.textContent).toBe('hello')
@@ -981,6 +982,14 @@ describe('props.ts — uncovered branches', () => {
     applyProp(div, 'innerHTML', '<b>via setHTML</b>')
     expect(setHTMLCalled).toBe(true)
     expect(div.innerHTML).toBe('<b>via setHTML</b>')
+
+    // A registered sanitizer is the app's policy, so it is used instead.
+    setHTMLCalled = false
+    setSanitizer((html) => html.replace(/<[^>]*>/g, ''))
+    applyProp(div, 'innerHTML', '<b>via setSanitizer</b>')
+    setSanitizer(null)
+    expect(setHTMLCalled).toBe(false)
+    expect(div.innerHTML).toBe('via setSanitizer')
   })
 
   test('multiple chained prop cleanups (3+ reactive props)', () => {

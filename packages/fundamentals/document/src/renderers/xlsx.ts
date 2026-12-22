@@ -83,6 +83,17 @@ function extractSheets(node: DocNode): ExtractedSheet[] {
 
 const SHEET_NAME_MAX = 31
 
+/** `text` without the apostrophes at either end. */
+function trimApostrophes(text: string): string {
+  let start = 0
+  let end = text.length
+
+  while (text[start] === "'") start++
+  while (end > start && text[end - 1] === "'") end--
+
+  return text.slice(start, end)
+}
+
 /**
  * Normalize a worksheet name to Excel's rules — exceljs THROWS on a
  * violation, so an ordinary heading like `Q1/Q2: [draft]` used to make the
@@ -92,14 +103,16 @@ const SHEET_NAME_MAX = 31
  * - names are unique CASE-INSENSITIVELY (`Report` and `report` collide) —
  *   a collision gets a ` (2)`-style suffix, truncated to still fit;
  * - an empty result (or Excel's reserved `History`) falls back to `Sheet N`.
+ *
+ * @internal Exported for the tests.
  */
-function toSheetName(raw: string, index: number, used: Set<string>): string {
-  let base = raw
+export function toSheetName(raw: string, index: number, used: Set<string>): string {
+  const spaced = raw
     // oxlint-disable-next-line no-control-regex
     .replace(/[[\]:*?/\\\x00-\x1F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^'+|'+$/g, '')
+  let base = trimApostrophes(spaced)
     .trim()
     .slice(0, SHEET_NAME_MAX)
     .trim()

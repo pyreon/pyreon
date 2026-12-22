@@ -45,7 +45,7 @@
     "lint": "oxlint ."
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "docx": "^9.7.1",
     "exceljs": "^4.4.0",
@@ -55,6 +55,7 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
     "@pyreon/manifest": "workspace:*",
+    "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@types/pdfmake": "^0.3.3",

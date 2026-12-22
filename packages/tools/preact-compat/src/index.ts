@@ -25,6 +25,7 @@ import {
   createContext as pyreonCreateContext,
   useContext,
 } from '@pyreon/core'
+import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { batch, signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { toCompatComponent } from './jsx-runtime'
@@ -159,16 +160,15 @@ export class PureComponent<
 
 /**
  * Clone a VNode with merged props (like Preact's cloneElement).
+ * Anything that is not an element (text, data) is returned as it is.
  */
 export function cloneElement(vnode: VNode, props?: Props, ...children: VNodeChild[]): VNode {
+  if (!_isVNode(vnode)) return vnode
   const mergedProps = props ? { ...vnode.props, ...props } : { ...vnode.props }
   const mergedChildren = children.length > 0 ? children : vnode.children
-  return {
-    type: vnode.type,
-    props: mergedProps,
-    children: mergedChildren,
-    key: (props?.key as string | number | null) ?? vnode.key,
-  }
+  const key = (props?.key as string | number | null) ?? vnode.key
+
+  return _createVNode(vnode.type, mergedProps, mergedChildren, key)
 }
 
 // ─── toChildArray ────────────────────────────────────────────────────────────
@@ -215,13 +215,7 @@ function flatten(value: NestedChildren, out: VNodeChild[]): void {
  * Check if a value is a VNode (like Preact's isValidElement).
  */
 export function isValidElement(x: unknown): x is VNode {
-  return (
-    x !== null &&
-    typeof x === 'object' &&
-    'type' in (x as Record<string, unknown>) &&
-    'props' in (x as Record<string, unknown>) &&
-    'children' in (x as Record<string, unknown>)
-  )
+  return _isVNode(x)
 }
 
 // ─── createPortal ───────────────────────────────────────────────────────────

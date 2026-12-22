@@ -680,12 +680,12 @@ const routes = [
 ]
 ```
 
-- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. **The default key is path + params + the WHOLE query** (sound: a loader never answers another query's data; it re-runs on any query change). **With `createRouter({ loaderKeys: queryReadKeys() })` the key is the query parameters the loader reads** (zero passes it for apps whose routes have client loaders; a separate value, so an app without loaders does not bundle it): path + params + the raw values of the parameters its `ctx.query` was read for on its last run, so a layout loader that never reads the query is not re-run by a child page's search, and `utm_source` refetches nothing. Read the query through `ctx.query` (a loader that reads `location.search` is not tracked), or write a `loaderKey`. The run is keyed on the **whole query** (any parameter change misses) when either:
+- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. A key belongs to its loader function: a layout and its index page, or two routes with the same `loaderKey`, each keep the data of their own loader. Routes that use the same loader function and the same `loaderKey` share one entry. **The default key is path + params + the WHOLE query** (sound: a loader never answers another query's data; it re-runs on any query change). **With `createRouter({ loaderKeys: queryReadKeys() })` the key is the query parameters the loader reads** (zero passes it for apps whose routes have client loaders; a separate value, so an app without loaders does not bundle it): path + params + the raw values of the parameters its `ctx.query` was read for on its last run, so a layout loader that never reads the query is not re-run by a child page's search, and `utm_source` refetches nothing. Read the query through `ctx.query` (a loader that reads `location.search` is not tracked), or write a `loaderKey`. The run is keyed on the **whole query** (any parameter change misses) when either:
   - the loader enumerates `ctx.query` (spread, `Object.keys` / `entries`, `for…in`, `JSON.stringify`); or
   - its returned data could read the query LATER, whether or not the loader read `ctx.query` during the run. When the loader settles, its data is scanned completely (every own key, symbols and non-enumerable ones included, at any depth), and the run is keyed on the whole query if the scan finds a function, an accessor property (getter), the query view itself (replaced by a plain copy), or any object other than a plain object, a plain array, a `Date`, a `RegExp` or binary data (`ArrayBuffer`, typed arrays, `DataView`) — so a `Promise`, `Map`, `Set` or class instance (a subclass of `Date` or `Array` too) counts — or if the data has more than 1,000,000 own keys.
 
   Otherwise the key is path + params + the parameters it read. The remedy for a whole-query key you did not want: return plain data (copy what you need from the query during the run), or give the route a `loaderKey`. A `Proxy` in the data cannot be detected (it answers the scan through its own traps), so a loader returning one should set a `loaderKey`. The view is not structured-cloneable: copy it with `{ ...ctx.query }`. A loader whose set of read parameters depends on outside state (auth, a fetched flag) should set a `loaderKey`.
-- **Cache keys for `invalidateLoader`**: the default key is `<record path>:<JSON params>`, plus `?<the whole query>` (with `queryReadKeys()`: `?<read parameters>`) when there is any (`/search:{}?q=a`; one the URL lacks is the bare name). Prefer your own `loaderKey` (or a predicate) when you invalidate by key.
+- **Cache keys for `invalidateLoader`**: a key drops the entry of every loader that uses it. A predicate also sees the keys of loaders that are running, and may see a key twice. The default key is `<record path>:<JSON params>`, plus `?<the whole query>` (with `queryReadKeys()`: `?<read parameters>`) when there is any (`/search:{}?q=a`; one the URL lacks is the bare name). Prefer your own `loaderKey` (or a predicate) when you invalidate by key.
 - **`gcTime`** — milliseconds to keep a cached entry before it is garbage-collected. Default `300000` (5 minutes). Set to `0` to disable caching for the route.
 - **In-flight dedup** — two concurrent navigations to the same key share a single loader promise. Aborted in-flight entries are skipped so a fresh navigation never inherits a cancelled fetch.
 - **SWR bypass** — `staleWhileRevalidate: true` routes always re-run the loader for revalidation; the cache only seeds the immediate stale render.
@@ -714,7 +714,7 @@ await api.deletePost(id)
 await router.revalidate()
 ```
 
-`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, `staleWhileRevalidate` records refresh in the background per their contract, and a loader that throws `redirect()` navigates (replace semantics). A real navigation starting mid-revalidate supersedes it.
+`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, `staleWhileRevalidate` records refresh in the background per their contract, and a loader that throws `redirect()` navigates (replace semantics). A real navigation starting mid-revalidate supersedes it. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
 
 When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute and never over a navigation in flight; when it cannot happen (a hash or memory router, a navigation is in flight, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
 
@@ -883,7 +883,7 @@ interface RouterLinkProps<T extends string = string> {
 | `activeClass`      | `string`                          | `"router-link-active"`       | Class when link is active (current path starts with link target) |
 | `exactActiveClass` | `string`                          | `"router-link-exact-active"` | Class on exact path match                                        |
 | `exact`            | `boolean`                         | `false`                      | Only apply activeClass on exact match                            |
-| `prefetch`         | `"intent" \| "hover" \| "viewport" \| "none"` | `"intent"`       | Prefetch strategy for loader data (default prefetches on hover **and** keyboard focus) |
+| `prefetch`         | `"intent" \| "hover" \| "viewport" \| "none"` | `"intent"`       | When to prefetch the route's code, and the loaders of routes that set `prefetchLoader: true` (default: on hover **and** keyboard focus). Never runs a guard |
 | `external`         | `boolean`                         | auto                         | Force external (`true`) or internal (`false`), overriding auto-detection |
 | `target`           | `string`                          | auto (`"_blank"` for external) | Override the `<a target>` (auto `"_blank"` for external links)  |
 | `rel`              | `string`                          | auto (`"noopener noreferrer"`) | Override the `<a rel>` (auto secure `rel` on new-tab links)     |
@@ -1016,14 +1016,26 @@ The generic `RouterLink<const T>` infers `T` from the `to` literal and runs it t
 
 #### Prefetch Strategies
 
-Prefetching runs the target route's loader in advance so data is ready the moment the user navigates. **This is on by default** — every `<RouterLink>` prefetches on hover *and* keyboard focus unless you opt out. You do not need to do anything to get instant-feeling navigation; the table below is for tuning, not enabling.
+Prefetching loads the target route's code in advance (its lazy components and lazy `validateSearch`) so the page renders the moment the user navigates. **This is on by default** — every `<RouterLink>` prefetches on hover *and* keyboard focus unless you opt out. The table below is for tuning, not enabling.
+
+**A prefetch never runs a loader on its own authority.** It runs no guard and no middleware (they have side effects and redirect, so they cannot run on a hover), and the visitor may never open the page or may be refused by its guards. So by default a prefetch runs no loader at all. A route opts its loader in on its record:
+
+```ts
+{ path: '/posts/:id', component: Post, loader: fetchPost, prefetchLoader: true }
+```
+
+Setting `prefetchLoader: true` is your statement that the loader is safe to run for a visitor who may never navigate there, including one the route's guards would refuse: it is idempotent, changes nothing, and reads data from a source that checks access itself. Only that record's `loader` is warmed (a parent layout opts in on its own record), and a server loader (`hasServerLoader`, zero's `.server.ts`) is never prefetched: the data endpoint is asked at the navigation, after its guards. In zero, opt in with `export const prefetchLoader = true` in the route file.
+
+Outside a navigation, a loader that did not opt in runs only for the exact URL the router is at, path and query, once that URL's guards have passed. Another query of the page on screen is a prefetch too, because a guard may read the query. `preloadRoute` and `runServerLoaders` throw for any other URL: create the router at the path you render (`createRouter({ routes, url: path })`).
+
+On a server, `prefetchLoaderData` for another URL warns in development when it skips a loader, because the render then has no data for it.
 
 | Strategy             | Trigger                                              | Use for                                                                 |
 | -------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------- |
 | `"intent"` (default) | pointer hover **and** keyboard focus                 | Everything by default. Focus coverage means keyboard + screen-reader users get the same head-start as mouse users — no extra work. |
 | `"hover"`            | pointer hover only                                   | Niche: when you specifically want to exclude focus (rare).              |
 | `"viewport"`         | link scrolls within 200px of the viewport, fetched in an idle slice | Long content lists / feeds where most links are never hovered (infinite scroll, search results). |
-| `"none"`             | never                                                | Links the user is unlikely to click (legal/footer), or where the loader is expensive and speculative fetching wastes server load. |
+| `"none"`             | never                                                | Links the user is unlikely to click (legal/footer). |
 
 ```tsx
 // Default — no prefetch prop needed. Hover OR keyboard-focus this link
@@ -1056,7 +1068,7 @@ Prefetching runs the target route's loader in advance so data is ready the momen
 
 **Why `"intent"` is the default (and why it matters for accessibility):** hover-only prefetch silently excludes keyboard and screen-reader users — they `focus` a link before activating it, never `hover` it. `"intent"` covers both, so the perceived-latency win (typically 100-300ms off the next navigation) is delivered to *all* users, not just mouse users, with zero configuration.
 
-Prefetching is deduplicated per router instance and bounded: each path is prefetched at most once, and the prefetch set is capped (oldest-evicted) so a long-lived SPA navigating across many routes can't grow it unboundedly. Prefetch is best-effort — a failed prefetch is silently dropped and the real navigation re-runs the loader normally.
+Loader prefetching is deduplicated per router instance and bounded: each path's opted-in loaders are prefetched at most once, and the prefetch set is capped (oldest-evicted) so a long-lived SPA navigating across many routes can't grow it unboundedly. A code prefetch of a route already loaded is a cache hit. Prefetch is best-effort — a failed prefetch is silently dropped and the real navigation loads and runs everything normally.
 
 ## Hooks
 
@@ -1672,7 +1684,7 @@ The `signal` is crucial for cancellation: if the user navigates away before the 
 ```ts
 loader: ({ request }) => {
   const cookie = request?.headers.get('cookie') ?? ''
-  const sid = cookie.match(/sid=([^;]+)/)?.[1]
+  const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
   if (!sid) throw redirect('/login')
   return loadSession(sid)
 }
@@ -2632,7 +2644,7 @@ The module-level `_activeRouter` fallback is set by `RouterProvider` for CSR con
 
 A typical SSR flow:
 
-1. Create the router with `url: req.url`
+1. Create the router at the request's path and query (`url: pathname + search`)
 2. Preload the route with `preloadRoute(router, path, req)` (resolves lazy components and runs loaders)
 3. Render the app to string
 4. Serialize loader data with `stringifyLoaderDataForScript(serializeLoaderData(router))` and embed in HTML
@@ -2652,7 +2664,8 @@ import {
 import { renderToString } from '@pyreon/runtime-server'
 
 export async function handleRequest(req: Request): Promise<Response> {
-  const path = new URL(req.url).pathname
+  const { pathname, search } = new URL(req.url)
+  const path = pathname + search
   const router = createRouter({ routes, url: path })
 
   await preloadRoute(router, path, req)
@@ -2886,7 +2899,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="stringifyQuery" type="function" signature={"stringifyQuery(params: Record<string, string>): string"} description="Convert a query object to a query string with a leading '?'. Returns empty string if the object is empty." />
 
-<APICard name="prefetchLoaderData" type="function" signature={"prefetchLoaderData(router: Router, url: string, request?: Request): Promise<void>"} description="Run all loaders for the matched route at the given URL (loaders only — it does not resolve lazy route components; use preloadRoute for SSR rendering). The optional request is forwarded to loaders as LoaderContext.request. A prefetch of another path than the one on screen does not change what the router shows: a loader's notFound() for it does not turn the page into the not-found page, and a record on screen (a sibling /items/2 shares the record of /items/1) keeps its data. Navigating there uses the cached result." />
+<APICard name="prefetchLoaderData" type="function" signature={"prefetchLoaderData(router: Router, url: string, request?: Request): Promise<void>"} description="Run a path's loaders ahead of time (loaders only — it does not resolve lazy route components; use preloadRoute for SSR rendering). On a server, for the router's own URL, the guards run first and then every loader of the chain. For any other URL than the one the router is at (another query of the same path included) it is a prefetch: no guard runs, and only the loaders whose route set prefetchLoader: true run. The optional request is forwarded to loaders as LoaderContext.request. A prefetch of another path than the one on screen does not change what the router shows: a loader's notFound() for it does not turn the page into the not-found page, and a record on screen (a sibling /items/2 shares the record of /items/1) keeps its data. Navigating there uses the cached result." />
 
 <APICard name="serializeLoaderData" type="function" signature={"serializeLoaderData(router: Router): Record<string, unknown>"} description="SSR: serialize the router's loader data for embedding in HTML." />
 

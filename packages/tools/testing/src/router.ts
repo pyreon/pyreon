@@ -22,7 +22,10 @@ import { render } from '@pyreon/testing'
 export interface RenderWithRouterOptions extends RenderOptions {
   /** Route table for the test router. Ignored when `router` is passed. */
   routes?: RouteRecord[]
-  /** Initial route the router starts (and settles) at. Default `'/'`. */
+  /**
+   * Initial route the router starts (and settles) at. Default `'/'`; with your own `router`, the URL it is at (another one
+   * throws).
+   */
   route?: string
   /**
    * The router's mode (`createRouter`'s own `mode` type). Default `'memory'`: the router keeps its own entry stack, started at
@@ -65,7 +68,7 @@ export async function renderWithRouter(
   ui: VNodeChild | null,
   options: RenderWithRouterOptions,
 ): Promise<RenderWithRouterResult> {
-  const { routes, route = '/', mode, router: givenRouter, wrapper, ...renderOptions } = options
+  const { routes, route, mode, router: givenRouter, wrapper, ...renderOptions } = options
   if (givenRouter === undefined && routes === undefined) {
     throw new Error('[Pyreon] renderWithRouter: pass `routes` (or a pre-built `router`).')
   }
@@ -74,9 +77,9 @@ export async function renderWithRouter(
     givenRouter ??
     createRouter({
       routes: routes as RouteRecord[],
-      url: route,
+      url: route ?? '/',
       mode: routerMode,
-      ...(routerMode === 'memory' ? { initialEntries: [route] } : {}),
+      ...(routerMode === 'memory' ? { initialEntries: [route ?? '/'] } : {}),
     })
 
   // The SSR-handler contract: resolve lazy components into the cache AND run
@@ -84,7 +87,8 @@ export async function renderWithRouter(
   // render shows final content (no loading fallbacks, `useLoaderData()`
   // populated). See `.agents/guides/internals/README.md` "SSR"
   // (resolve lazy route components before rendering).
-  await preloadRoute(router, route)
+  // A router the test brought settles at the URL it is at.
+  await preloadRoute(router, route ?? (router as unknown as { _currentPath: { peek(): string } })._currentPath.peek())
 
   const tree = h(RouterProvider, { router }, ui ?? h(RouterView, {}))
   const result = render(wrapper ? wrapper(tree) : tree, renderOptions)

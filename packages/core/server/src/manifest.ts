@@ -128,7 +128,7 @@ if (result.kind === "html") compose(template, result)`,
       signature:
         'island(loader: () => Promise<ComponentFn>, options: { name: string; hydrate?: HydrationStrategy; prefetch?: PrefetchStrategy }): ComponentFn',
       summary:
-        'Wrap a lazily-loaded component in a `<pyreon-island>` boundary with a hydration strategy. The rest of the page stays HTML-only; only the island fetches its JS bundle and hydrates. Strategies: `"load"` (immediate), `"idle"` (`requestIdleCallback`), `"visible"` (IntersectionObserver), `"interaction"` (first focus/click/pointerenter/touchstart — also `"interaction(<events>)"` for custom event lists; clicks are REPLAYED on the equivalent live element after hydration so the first click both wakes the island AND fires the action), `"media(query)"` (matchMedia), `"never"` (HTML-only, no JS). Props passed to islands are JSON-serialized — non-JSON values (functions, symbols, undefined, children) are stripped. Pair with `prefetch: "idle"` or `"visible"` to pre-warm the chunk BEFORE the hydration trigger fires — eliminates the blank-while-fetching flash on deferred-strategy islands. Prefetch is a no-op for `hydrate: "load"` (loader runs synchronously already) and `hydrate: "never"` (defeats the zero-JS strategy). **Lifetime:** an island ends when its marker unmounts — a router navigation, the router HMR swap, `<Show>` / `<For>`, a parent re-render, a Suspense swap: a hydrated island is unmounted (`onUnmount`, effects and `onMount` cleanups run), a trigger that has not fired is cancelled, a chunk still loading never mounts. Navigating back mounts one fresh instance.',
+        'Wrap a lazily-loaded component in a `<pyreon-island>` boundary with a hydration strategy. The rest of the page stays HTML-only; only the island fetches its JS bundle and hydrates. Strategies: `"load"` (immediate), `"idle"` (`requestIdleCallback`), `"visible"` (IntersectionObserver), `"interaction"` (first focus/click/pointerenter/touchstart — also `"interaction(<events>)"` for custom event lists; clicks are REPLAYED on the equivalent live element after hydration so the first click both wakes the island AND fires the action), `"media(query)"` (matchMedia), `"never"` (HTML-only, no JS, its props are not written to the page). Props passed to an island that hydrates are JSON-serialized — non-JSON values (functions, symbols, undefined, children) are stripped. Pair with `prefetch: "idle"` or `"visible"` to pre-warm the chunk BEFORE the hydration trigger fires — eliminates the blank-while-fetching flash on deferred-strategy islands. Prefetch is a no-op for `hydrate: "load"` (loader runs synchronously already) and `hydrate: "never"` (defeats the zero-JS strategy). **Lifetime:** an island ends when its marker unmounts — a router navigation, the router HMR swap, `<Show>` / `<For>`, a parent re-render, a Suspense swap: a hydrated island is unmounted (`onUnmount`, effects and `onMount` cleanups run), a trigger that has not fired is cancelled, a chunk still loading never mounts. Navigating back mounts one fresh instance.',
       example: `// Visible-hydration paired with idle-prefetch — chunk arrives during
 // browser idle so by scroll-in, hydration is instant.
 const Comments = island(
@@ -145,8 +145,8 @@ const CommandPalette = island(
 // Hydration strategies: "load" | "idle" | "visible" | "interaction" | "media" | "never"
 // Prefetch strategies:  "none" (default) | "idle" | "visible"`,
       mistakes: [
-        'Passing function props (event handlers, callbacks) — silently stripped during JSON serialization, the island sees `undefined`',
-        'Passing children to an island — stripped; islands cannot render arbitrary descendant trees from props',
+        'Passing function props (event handlers, callbacks) to an island that hydrates — silently stripped during JSON serialization, the island sees `undefined` in the browser. A `hydrate: "never"` island keeps them: only the server renders it',
+        'Passing children to an island that hydrates — stripped; it cannot render arbitrary descendant trees from props. A `hydrate: "never"` island keeps its children',
         'Forgetting to wire client-side hydration — under `@pyreon/vite-plugin` use `hydrateIslandsAuto(registry)` (the registry is auto-generated from `island()` calls); without a plugin use the manual `hydrateIslands({ Name: () => import("./Path") })`',
         'Using a duplicate `name` across two islands — the client-side registry collapses them, only one loader will fire',
         'Setting `prefetch: "idle"` on a `hydrate: "load"` island — load runs the loader synchronously, prefetch is redundant (silently suppressed; no `data-prefetch` attribute is emitted)',
@@ -252,6 +252,27 @@ export const cart: Middleware = async (ctx) => {
 // islands/CartBadge.tsx, rendered only in its fragment
 export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
       seeAlso: ['serverIsland', 'useRequestLocals'],
+    },
+    {
+      name: 'oncePerRequest',
+      kind: 'function',
+      signature: 'oncePerRequest(middleware: Middleware): Middleware',
+      summary:
+        'Run `middleware` once for a request that has more than one URL. Middleware that reads `ctx.url` or `ctx.path` runs for each URL a request stands for: a page whose param has an escape (`/verify/YWJj%3D%3D`, then `/verify/YWJj==`), a request outside `base`, and in zero a server action, an OG image or a server-island fragment and then the page it acts for. Wrap middleware that uses something up (a one-time token, a refresh token). It runs for the first URL; what it puts in `ctx.locals` is there for the others. Also exported from `@pyreon/zero/middleware`.',
+      mistakes: [
+        'Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first. The same goes for middleware that copies such a decision to another key of `ctx.locals`',
+        'Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (`%3D`) is redeemed twice, and the second time is refused',
+      ],
+      example: `import { createHandler, oncePerRequest } from '@pyreon/server'
+
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\\/verify\\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+
+const handler = createHandler({ App, routes, middleware: [redeemLink] })`,
+      seeAlso: ['createHandler', 'useRequestLocals'],
     },
     {
       name: 'keepCacheFront',

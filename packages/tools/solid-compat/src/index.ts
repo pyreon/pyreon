@@ -54,7 +54,7 @@ import {
   runUntracked,
   setCurrentScope,
 } from '@pyreon/reactivity'
-import { _hasSubscribers } from '@pyreon/reactivity/internal'
+import { _hasSubscribers, _isPlainRecord } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
 import {
   getCurrentCtx,
@@ -966,12 +966,6 @@ function isReplacingUpdater(value: unknown): boolean {
   return typeof value === 'function' && (value as unknown as Record<symbol, boolean>)[REPLACING_UPDATER] === true
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
-}
-
 export function createStore<T extends object>(
   initialValue: T,
 ): [T, SetStoreFunction<T>] {
@@ -1160,7 +1154,7 @@ export function createStore<T extends object>(
    * object written over a plain object is SHALLOW-MERGED into it
    * (`setStore('user', { name })` keeps the user's other fields); anything else
    * replaces. `produce` / `reconcile` return the complete next value, so they
-   * always replace. This used to replace unconditionally, silently dropping the
+   * always replace, and so does a write over JSX. This used to replace unconditionally, silently dropping the
    * fields the update did not name.
    */
   function assignAt(target: Record<string | number, unknown>, key: string | number, value: unknown): void {
@@ -1169,8 +1163,8 @@ export function createStore<T extends object>(
     if (
       !isReplacingUpdater(value) &&
       next !== prev &&
-      isPlainRecord(prev) &&
-      isPlainRecord(next)
+      _isPlainRecord(prev) &&
+      _isPlainRecord(next)
     ) {
       safeAssign(prev, next)
       return

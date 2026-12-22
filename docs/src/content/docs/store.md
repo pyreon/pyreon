@@ -1412,7 +1412,7 @@ A server renders many requests at once in one process, so a single module-level 
 
 ### A custom provider: `setStoreRegistryProvider`
 
-You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the active request's registry, else the process-wide one. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
+You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the active request's registry, else the process-wide one. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over a store in your registry is evaluated on every read; inside one it has one value per request. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
 
 ```ts
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -1461,6 +1461,8 @@ Under `@pyreon/server` (`createHandler`, `renderPage`) and `@pyreon/zero` (SSR, 
 - An app that does not import `@pyreon/store` sends nothing and loads nothing for it. The serializing, diffing and reporting run on the server only: `@pyreon/store`'s browser code only applies state, and the client entries carry none of it.
 
 Values must be JSON-serializable. A `Date`, `Map` or `Set` does not survive the trip: store it as a plain value, or revive it on read. A store whose state cannot be serialized (a `BigInt`, a cycle, a `toJSON` that throws) is reported with its id and left out, and starts from its `setup()` values in the browser; every other store is still sent, and the store is sent once its state is serializable again.
+
+JSON cannot carry JSX either. A field with JSX that nobody wrote is not sent, so the browser keeps the value of the store's own setup, JSX included. Once the server wrote the field, it is sent with `null` in the place of the JSX: `[{ name: 'a', icon: <b>1</b> }]` becomes `[{ name: 'a', icon: null }]`. Written means that the field holds another value than its setup gave it; an array changed in place still counts as the setup's, and so does data that only the server's setup can read: the browser then has its own setup value, without that data. Both cases log a development warning that names the store and the field. Keep the data in the store and create the JSX where you render it.
 
 An older `@pyreon/store` (from before this channel) with a current `@pyreon/server` still gets its state: the server writes it the old way, `window.__PYREON_STORE_STATE__`, which that version's client reads.
 

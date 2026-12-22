@@ -67,9 +67,15 @@ const DISPOSABLE_DOMAINS = new Set<string>([
   'maildrop.cc',
 ])
 
+let longestDisposable = Math.max(...Array.from(DISPOSABLE_DOMAINS, (domain) => domain.length))
+
 /** Extend the disposable-domain blocklist (lower-cased). */
 export function addDisposableDomains(domains: Iterable<string>): void {
-  for (const d of domains) DISPOSABLE_DOMAINS.add(d.toLowerCase())
+  for (const d of domains) {
+    const domain = d.toLowerCase()
+    DISPOSABLE_DOMAINS.add(domain)
+    longestDisposable = Math.max(longestDisposable, domain.length)
+  }
 }
 
 /**
@@ -81,13 +87,15 @@ export function addDisposableDomains(domains: Iterable<string>): void {
 export function isDisposableEmail(email: string): boolean {
   const at = email.lastIndexOf('@')
   if (at === -1) return false
-  let domain = email.slice(at + 1).toLowerCase()
-  for (;;) {
-    if (DISPOSABLE_DOMAINS.has(domain)) return true
-    const dot = domain.indexOf('.')
-    if (dot === -1) return false
-    domain = domain.slice(dot + 1)
+  // Every suffix to look up follows a dot; one longer than each listed domain cannot match.
+  const labels = `.${email.slice(at + 1).toLowerCase()}`
+  let dot = labels.indexOf('.', labels.length - longestDisposable - 1)
+  while (dot !== -1) {
+    if (DISPOSABLE_DOMAINS.has(labels.slice(dot + 1))) return true
+    dot = labels.indexOf('.', dot + 1)
   }
+
+  return false
 }
 
 /**

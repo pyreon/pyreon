@@ -1,36 +1,18 @@
+import type { Invoice, User } from './models'
+
 /**
- * In-memory data layer. Holds users + invoices in module state on the
- * server — every dev-server restart resets the data.
+ * In-memory data layer. SERVER-ONLY: the `.server.ts` loaders next to the pages
+ * call it. Holds users + invoices in module state, so every dev-server restart
+ * resets the data.
  *
- * The exported types (`User`, `Invoice`) and functions (`listUsers`,
- * `listInvoices`, `invoiceById`, `invoiceTotal`) are the contract routes
- * consume. Run `create-pyreon-app --integrations supabase` to overwrite
- * this file with a Supabase-backed implementation that returns the same
- * row shapes — routes don't need to change.
+ * The functions (`listUsers`, `listInvoices`, `invoiceById`) are the contract
+ * the loaders consume. Each takes the visitor's request, because a real backend
+ * decides from it which rows the visitor may see; this stub shows the same demo
+ * rows to every signed-in visitor. Scaffold with
+ * `bun create @pyreon/zero --template dashboard --integrations supabase` to get
+ * a Supabase-backed implementation that returns the same row shapes: the loaders
+ * and pages don't need to change.
  */
-
-export interface User {
-  id: string
-  email: string
-  name: string
-  role: 'admin' | 'member'
-  createdAt: Date
-}
-
-export interface InvoiceItem {
-  description: string
-  qty: number
-  unitPrice: number
-}
-
-export interface Invoice {
-  id: string
-  number: string
-  customer: { name: string; email: string; address: string }
-  items: InvoiceItem[]
-  status: 'draft' | 'pending' | 'paid'
-  issuedAt: Date
-}
 
 const users: User[] = [
   {
@@ -38,21 +20,21 @@ const users: User[] = [
     email: 'demo@example.com',
     name: 'Demo User',
     role: 'admin',
-    createdAt: new Date('2026-01-04'),
+    createdAt: '2026-01-04T00:00:00.000Z',
   },
   {
     id: 'u_2',
     email: 'alice@example.com',
     name: 'Alice Jensen',
     role: 'member',
-    createdAt: new Date('2026-02-11'),
+    createdAt: '2026-02-11T00:00:00.000Z',
   },
   {
     id: 'u_3',
     email: 'bob@example.com',
     name: 'Bob Patel',
     role: 'member',
-    createdAt: new Date('2026-03-19'),
+    createdAt: '2026-03-19T00:00:00.000Z',
   },
 ]
 
@@ -70,7 +52,7 @@ const invoices: Invoice[] = [
       { description: 'Setup assistance', qty: 2, unitPrice: 250 },
     ],
     status: 'paid',
-    issuedAt: new Date('2026-04-01'),
+    issuedAt: '2026-04-01T00:00:00.000Z',
   },
   {
     id: 'inv_1002',
@@ -82,7 +64,7 @@ const invoices: Invoice[] = [
     },
     items: [{ description: 'Team plan — quarterly', qty: 1, unitPrice: 297 }],
     status: 'pending',
-    issuedAt: new Date('2026-04-15'),
+    issuedAt: '2026-04-15T00:00:00.000Z',
   },
   {
     id: 'inv_1003',
@@ -97,22 +79,21 @@ const invoices: Invoice[] = [
       { description: 'Priority support', qty: 1, unitPrice: 199 },
     ],
     status: 'draft',
-    issuedAt: new Date('2026-04-22'),
+    issuedAt: '2026-04-22T00:00:00.000Z',
   },
 ]
 
-export async function listUsers(): Promise<User[]> {
+export async function listUsers(_request: Request | undefined): Promise<User[]> {
   return [...users]
 }
 
-export async function listInvoices(): Promise<Invoice[]> {
+export async function listInvoices(_request: Request | undefined): Promise<Invoice[]> {
   return [...invoices]
 }
 
-export async function invoiceById(id: string): Promise<Invoice | undefined> {
+export async function invoiceById(
+  _request: Request | undefined,
+  id: string,
+): Promise<Invoice | undefined> {
   return invoices.find((i) => i.id === id)
-}
-
-export function invoiceTotal(inv: Invoice): number {
-  return inv.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0)
 }

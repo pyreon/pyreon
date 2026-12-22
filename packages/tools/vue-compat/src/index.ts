@@ -1465,6 +1465,7 @@ export type AsyncComponent<P extends Props = Props> = ComponentFn<P> & {
   __loading: () => boolean
   __load: () => Promise<void>
   __pending: () => boolean
+  __view: () => () => VNode | true | null
 }
 
 const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
@@ -1689,6 +1690,27 @@ export function defineAsyncComponent<P extends Props = Props>(
     // A non-suspensible component must not put a client `<Suspense>` into its
     // fallback — it renders its own loading state. The server still waits.
     return isLoading && (suspensible || isServer)
+  }
+  // One boundary's own attempt, as an instance has its own (`mine`): several
+  // boundaries wait for the same load, and each has to show its failure. Asked
+  // through `__loading` alone, the second finds it already shown and loads
+  // again because the load failed, without end.
+  AsyncComp.__view = () => {
+    let mine: Attempt | null = null
+
+    return () => {
+      // Not suspensible: the component itself shows how its load goes.
+      if (!suspensible && !isServer) return null
+      if (resolved() !== null) return null
+      mine ??= runUntracked(joinAttempt)
+      const failure = mine.error()
+      if (failure === null) return true
+      mine.shown = true
+      // What this boundary does next is a new use.
+      mine = null
+
+      return renderError(failure)
+    }
   }
   AsyncComp.__load = startLoad
   // Hydration waits for the real content regardless of `suspensible` (as Vue

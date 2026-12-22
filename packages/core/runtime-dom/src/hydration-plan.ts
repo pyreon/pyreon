@@ -28,6 +28,7 @@
  * time.
  */
 import type { VNode, VNodeChild } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { _rdLabelBinding, _renderBind } from '@pyreon/reactivity/internal'
 import { bindPolymorphicText } from './mount'
 import { _markAdoptedHtmlEl, applyClassProp, applyProp, applyProps, applyStyleProp, makeEventBinder } from './props'
@@ -176,12 +177,7 @@ function hasPropsWork(vnode: VNode): boolean {
 }
 
 function isElementVNode(v: VNodeChild): v is VNode {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof (v as VNode).type === 'string' &&
-    (v as { __isNative?: boolean }).__isNative !== true
-  )
+  return _isVNode(v) && typeof v.type === 'string'
 }
 
 /**

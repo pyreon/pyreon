@@ -413,6 +413,7 @@ import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -420,6 +421,8 @@ export default defineConfig({
   ],
 })
 ```
+
+Set `appType: 'custom'` too. Without it, Vite's dev server turns every address into `/index.html`, so your app shows its not-found page everywhere.
 
 ### Server Entry Requirements
 
@@ -508,134 +511,115 @@ For production, you need to build two bundles: the client bundle and the server 
 ### Build Commands
 
 ```bash
-# Build the client bundle (output: dist/)
-npx vite build
+# The client build: everything a browser may download
+npx vite build --outDir dist/client
 
-# Build the server bundle (output: dist/server/)
+# The server build: only your server loads this
 npx vite build --ssr src/entry-server.ts --outDir dist/server
 ```
 
+Keep the two folders separate, and let your web server hand out files from `dist/client` only.
+
 When `--ssr` is passed to `vite build`, the plugin detects `env.isSsrBuild === true` and configures:
 
-- `build.ssr: true` -- Tells Vite to build for server (no code splitting, no CSS extraction)
+- `build.ssr: true` -- Tells Vite to build for the server instead of the browser
 - `build.rollupOptions.input` -- Uses your server entry as the input
 
 Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`). Their optional peer dependencies (`docx`, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `ws` for `@pyreon/sync`, the `@codemirror/lang-*` packages for `@pyreon/code`, `sharp` for `@pyreon/zero`) follow Vite's usual rules: one you installed in your app stays an external import that Node loads at runtime, one you did not install becomes a stub that throws when it is used, and one your `ssr.noExternal` names is bundled. A peer imported lazily (`await import(...)`) is needed only when its feature runs; one imported statically (`@pyreon/sync/server` imports `ws`) is needed when the server starts. The plugin adds one rule: in a production node SSR build, a peer that resolves only from inside the `@pyreon/*` package (a workspace or linked install, where the peer is that package's devDependency) also stays external instead of being bundled. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.
 
 ### Production Server
 
-After building, you need a production server to serve the client assets and run the SSR handler. Here is an example with a generic Node.js HTTP server:
+A production server does two things: it hands out the files in `dist/client`, and it passes every other request to your handler. The three examples below work with the [full SSR example](#full-ssr-example) on this page. Save one of them as `server.js` in the project root and start it from there:
 
-```ts
-// server.ts (production entry point)
-import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
-// Import the built SSR handler
-const { handler } = await import('./dist/server/entry-server.js')
-
-const PORT = process.env.PORT ?? 3000
-const DIST = join(import.meta.dirname, 'dist')
-
-createServer(async (req, res) => {
-  const url = req.url ?? '/'
-
-  // Serve static assets from dist/
-  if (url.startsWith('/assets/') || url.endsWith('.js') || url.endsWith('.css')) {
-    try {
-      const filePath = join(DIST, url)
-      const content = readFileSync(filePath)
-      const ext = url.split('.').pop()
-      const mimeTypes: Record<string, string> = {
-        js: 'application/javascript',
-        css: 'text/css',
-        svg: 'image/svg+xml',
-        png: 'image/png',
-        jpg: 'image/jpeg',
-      }
-      res.setHeader('Content-Type', mimeTypes[ext ?? ''] ?? 'application/octet-stream')
-      res.end(content)
-      return
-    } catch {
-      res.statusCode = 404
-      res.end('Not Found')
-      return
-    }
-  }
-
-  // SSR handler
-  const origin = `http://localhost:${PORT}`
-  const request = new Request(new URL(url, origin).href)
-  const response = await handler(request)
-  const html = await response.text()
-
-  res.statusCode = response.status
-  response.headers.forEach((v, k) => res.setHeader(k, v))
-  res.end(html)
-}).listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`)
-})
+```bash
+NODE_ENV=production node server.js
 ```
 
-### Production with Express
+On Windows, set `NODE_ENV` to `production` in your terminal first, then run `node server.js`.
 
-```ts
-import express from 'express'
-import { join } from 'node:path'
-
-const { handler } = await import('./dist/server/entry-server.js')
-
-const app = express()
-const PORT = process.env.PORT ?? 3000
-
-// Serve static assets
-app.use(express.static(join(import.meta.dirname, 'dist'), { index: false }))
-
-// SSR handler for all other routes
-app.get('*', async (req, res) => {
-  const origin = `${req.protocol}://${req.get('host')}`
-  const request = new Request(new URL(req.originalUrl, origin).href, {
-    headers: new Headers(req.headers as Record<string, string>),
-  })
-
-  const response = await handler(request)
-  const html = await response.text()
-
-  res.status(response.status)
-  response.headers.forEach((v, k) => res.setHeader(k, v))
-  res.send(html)
-})
-
-app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`)
-})
-```
+If you copied a server from an earlier version of this page, replace it with one of these.
 
 ### Production with Hono
 
-```ts
+```bash
+npm install hono @hono/node-server
+```
+
+```js title="server.js"
 import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
 import { serveStatic } from '@hono/node-server/serve-static'
+import { Hono } from 'hono'
 
 const { handler } = await import('./dist/server/entry-server.js')
 
 const app = new Hono()
 
-// Serve static assets
-app.use('/assets/*', serveStatic({ root: './dist' }))
+app.use('/assets/*', serveStatic({ root: './dist/client' }))
+app.all('*', (c) => handler(c.req.raw))
 
-// SSR handler
-app.get('*', async (c) => {
-  const response = await handler(c.req.raw)
-  return response
-})
-
-serve({ fetch: app.fetch, port: 3000 }, (info) => {
+serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (info) => {
   console.log(`Server running at http://localhost:${info.port}`)
 })
 ```
+
+Vite writes your scripts and styles to `dist/client/assets`. A file from your `public/` folder lands next to that folder, so give it its own line above `app.all`: `app.get('/favicon.svg', serveStatic({ path: './dist/client/favicon.svg' }))`.
+
+### Production with Node
+
+No framework, only Node's own HTTP server. [`serve-static`](https://github.com/expressjs/serve-static) hands out the files, and `getRequestListener` turns Node's request into the standard `Request` that your handler expects:
+
+```bash
+npm install serve-static @hono/node-server
+```
+
+```js title="server.js"
+import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
+import serveStatic from 'serve-static'
+
+const { handler } = await import('./dist/server/entry-server.js')
+
+const files = serveStatic('dist/client', { index: false })
+const page = getRequestListener(handler)
+const port = Number(process.env.PORT ?? 3000)
+
+createServer((req, res) => {
+  try {
+    files(req, res, () => page(req, res))
+  } catch {
+    res.writeHead(400).end()
+  }
+}).listen(port, () => {
+  console.log(`Server running at http://localhost:${port}`)
+})
+```
+
+The server answers 400 to a request it cannot read.
+
+### Production with Express
+
+```bash
+npm install express @hono/node-server
+```
+
+```js title="server.js"
+import { getRequestListener } from '@hono/node-server'
+import express from 'express'
+
+const { handler } = await import('./dist/server/entry-server.js')
+
+const app = express()
+const port = Number(process.env.PORT ?? 3000)
+
+app.use(express.static('dist/client', { index: false }))
+app.use(getRequestListener(handler))
+
+app.listen(port, () => {
+  console.log(`Server running at http://localhost:${port}`)
+})
+```
+
+`index: false` matters in both examples: `dist/client/index.html` is the template that your handler fills in, not a finished page. With this setting, `/` goes to your handler. The address `/index.html` still returns the empty template, which contains nothing private.
 
 ---
 
@@ -729,25 +713,99 @@ Auto signal naming is not applied in production builds -- the options arguments 
 
 ## Full SSR Example
 
+A small app with two pages and a not-found page, rendered on the server and made interactive in the browser. If you would rather not wire this yourself, [`@pyreon/zero`](/docs/zero) does all of it for you.
+
 ### Project Structure
 
 ```
+package.json
+tsconfig.json
+vite.config.ts
+index.html
+server.js
 src/
   App.tsx
+  Layout.tsx
   entry-client.ts
   entry-server.ts
   routes.ts
-vite.config.ts
-package.json
+  pages/
+    Home.tsx
+    About.tsx
+```
+
+### package.json
+
+```json title="package.json"
+{
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --outDir dist/client && vite build --ssr src/entry-server.ts --outDir dist/server",
+    "start": "NODE_ENV=production node server.js"
+  }
+}
+```
+
+In the Windows command prompt, write the `start` script as `set NODE_ENV=production&& node server.js`.
+
+With this file in place, install the packages. npm adds them to it:
+
+```bash
+npm install @pyreon/core @pyreon/reactivity @pyreon/router @pyreon/head @pyreon/server @pyreon/runtime-dom @pyreon/runtime-server
+npm install --save-dev vite @pyreon/vite-plugin typescript @types/node
+```
+
+### tsconfig.json
+
+The two `jsx` lines tell Vite and your editor that the JSX is Pyreon's:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@pyreon/core",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
+}
+```
+
+### index.html
+
+The page around your app. The handler replaces the three comments, and the client build replaces the script tag with the built file:
+
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--pyreon-head-->
+  </head>
+  <body>
+    <div id="app"><!--pyreon-app--></div>
+    <!--pyreon-scripts-->
+    <script type="module" src="/src/entry-client.ts"></script>
+  </body>
+</html>
 ```
 
 ### vite.config.ts
 
-```ts
+```ts title="vite.config.ts"
 import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -758,156 +816,157 @@ export default defineConfig({
 
 ### src/entry-server.ts
 
-```tsx
-import { renderWithHead } from '@pyreon/head/ssr'
-import { createRouter, preloadRoute, serializeLoaderData, stringifyLoaderDataForScript } from '@pyreon/router'
-import { routes } from './routes'
+```ts title="src/entry-server.ts"
+import { readFileSync } from 'node:fs'
+import { createHandler } from '@pyreon/server'
 import { App } from './App'
+import { routes } from './routes'
 
-export async function handler(req: Request): Promise<Response> {
-  const url = new URL(req.url)
-  const router = createRouter({
-    routes,
-    url: url.pathname + url.search,
-  })
+// In production, the built page with the final script and style tags.
+const page = import.meta.env.PROD ? 'dist/client/index.html' : 'index.html'
 
-  // Resolve the matched route's lazy components and run its loaders.
-  // (`prefetchLoaderData` runs loaders only — a lazy page would render empty.)
-  await preloadRoute(router, url.pathname + url.search, req)
-
-  // Render the app to HTML with head management
-  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App router={router} />)
-
-  const htmlAttrStr = Object.entries(htmlAttrs)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(' ')
-  const bodyAttrStr = Object.entries(bodyAttrs)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(' ')
-  // Escapes `<`, U+2028 and U+2029 so the JSON is safe inside an inline <script>
-  const loaderData = stringifyLoaderDataForScript(serializeLoaderData(router))
-
-  return new Response(
-    `<!DOCTYPE html>
-    <html ${htmlAttrStr}>
-      <head>
-        <meta charset="UTF-8" />
-        ${head}
-      </head>
-      <body ${bodyAttrStr}>
-        <div id="app">${html}</div>
-        <script>window.__PYREON_LOADER_DATA__=${loaderData}</script>
-        <script type="module" src="/src/entry-client.ts"></script>
-      </body>
-    </html>`,
-    { headers: { 'Content-Type': 'text/html' } },
-  )
-}
+export const handler = createHandler({
+  App,
+  routes,
+  template: readFileSync(page, 'utf8'),
+  clientEntry: false, // index.html already loads the client entry
+})
 ```
+
+[`createHandler`](/docs/server#ssr-handler-createhandler) matches the route, runs its loaders, renders the app and fills in the page.
 
 ### src/entry-client.ts
 
-```tsx
-import { hydrateRoot } from '@pyreon/runtime-dom'
-import { createRouter, hydrateLoaderData } from '@pyreon/router'
-import { createHeadContext, HeadProvider } from '@pyreon/head'
-import { routes } from './routes'
+```ts title="src/entry-client.ts"
+import { startClient } from '@pyreon/server/client'
 import { App } from './App'
+import { routes } from './routes'
 
-// Create client-side router
-const router = createRouter({ routes, mode: 'history' })
-
-// Hydrate server-fetched loader data to avoid re-fetching on the client
-hydrateLoaderData(router, (window as any).__PYREON_LOADER_DATA__)
-
-// Set up head context for client-side head management
-const headCtx = createHeadContext()
-
-// Hydrate the server-rendered HTML
-hydrateRoot(
-  document.getElementById('app')!,
-  <HeadProvider context={headCtx}>
-    <App router={router} />
-  </HeadProvider>,
-)
-```
-
-### src/App.tsx
-
-```tsx
-import { type Router, RouterLink, RouterProvider, RouterView } from '@pyreon/router'
-
-export function App(props: { router: Router }) {
-  return (
-    <RouterProvider router={props.router}>
-      <div class="app">
-        <nav>
-          <RouterLink to="/">Home</RouterLink>
-          <RouterLink to="/about">About</RouterLink>
-        </nav>
-        <RouterView />
-      </div>
-    </RouterProvider>
-  )
-}
+startClient({ App, routes })
 ```
 
 ### src/routes.ts
 
-```ts
+```ts title="src/routes.ts"
+import { lazy } from '@pyreon/router'
+import { Layout, NotFound } from './Layout'
+
 export const routes = [
   {
     path: '/',
-    component: () => import('./pages/Home'),
-    loader: async () => {
-      const res = await fetch('/api/data')
-      return res.json()
-    },
-  },
-  {
-    path: '/about',
-    component: () => import('./pages/About'),
+    component: Layout,
+    notFoundComponent: NotFound,
+    children: [
+      { path: '/', component: lazy(() => import('./pages/Home')) },
+      { path: '/about', component: lazy(() => import('./pages/About')) },
+    ],
   },
 ]
 ```
 
-### Simple SSR (Without Router)
+Keep `notFoundComponent`. With it, an unknown address gets the not-found page and status 404. Without it, the server answers 200 with an empty page.
 
-For simpler apps that do not need routing, the SSR entry can be straightforward:
+### src/App.tsx
 
-```tsx
-// src/entry-server.ts
-import { renderToString } from '@pyreon/runtime-server'
-import { App } from './App'
+```tsx title="src/App.tsx"
+import { HeadProvider } from '@pyreon/head'
+import { RouterView } from '@pyreon/router'
 
-export async function handler(req: Request): Promise<Response> {
-  const html = await renderToString(<App />)
-
-  return new Response(
-    `<!DOCTYPE html>
-    <html>
-      <head>
-        <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>My App</title>
-      </head>
-      <body>
-        <div id="app">${html}</div>
-        <script type="module" src="/src/entry-client.ts"></script>
-      </body>
-    </html>`,
-    { headers: { 'Content-Type': 'text/html' } },
+export function App() {
+  return (
+    <HeadProvider>
+      <RouterView />
+    </HeadProvider>
   )
 }
 ```
 
-```tsx
-// src/entry-client.ts
+Keep `HeadProvider` around the pages. With it, `useHead` also changes the title when a visitor moves to another page in the browser.
+
+### src/Layout.tsx
+
+```tsx title="src/Layout.tsx"
+import { useHead } from '@pyreon/head'
+import { RouterLink, RouterView } from '@pyreon/router'
+
+export function Layout() {
+  return (
+    <div class="app">
+      <nav>
+        <RouterLink to="/">Home</RouterLink>
+        <RouterLink to="/about">About</RouterLink>
+      </nav>
+      <RouterView />
+    </div>
+  )
+}
+
+export function NotFound() {
+  useHead({ title: 'Page not found' })
+
+  return <h1>Page not found</h1>
+}
+```
+
+### src/pages
+
+```tsx title="src/pages/Home.tsx"
+import { useHead } from '@pyreon/head'
+import { signal } from '@pyreon/reactivity'
+
+export default function Home() {
+  const count = signal(0)
+
+  useHead({ title: 'Home' })
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
+}
+```
+
+```tsx title="src/pages/About.tsx"
+import { useHead } from '@pyreon/head'
+
+export default function About() {
+  useHead({ title: 'About' })
+
+  return <h1>About</h1>
+}
+```
+
+Add one of the [production servers](#production-server) as `server.js`, then run `npm run build` and `npm start`.
+
+### Simple SSR (Without Router)
+
+For a single page, the server entry can render the app directly. The entry contains JSX, so the file ends in `.tsx`. Use that name in `vite.config.ts` and in the build command as well:
+
+```tsx title="src/entry-server.tsx"
+import { readFileSync } from 'node:fs'
+import { renderToString } from '@pyreon/runtime-server'
+import { App } from './App'
+
+const page = import.meta.env.PROD ? 'dist/client/index.html' : 'index.html'
+const template = readFileSync(page, 'utf8')
+
+export async function handler(request: Request): Promise<Response> {
+  if (new URL(request.url).pathname !== '/') return new Response('Not found', { status: 404 })
+
+  const html = await renderToString(<App />)
+
+  return new Response(
+    template.replace('<!--app-->', () => html),
+    { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+  )
+}
+```
+
+```tsx title="src/entry-client.tsx"
 import { hydrateRoot } from '@pyreon/runtime-dom'
 import { App } from './App'
 
 hydrateRoot(document.getElementById('app')!, <App />)
 ```
+
+`index.html` needs `<div id="app"><!--app--></div>` and a script tag for `/src/entry-client.tsx`.
 
 ---
 

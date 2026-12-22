@@ -1,6 +1,7 @@
 // ─── Registry ─────────────────────────────────────────────────────────────────
 
 import { isServer } from '@pyreon/reactivity'
+import { _ownRequestSource } from '@pyreon/reactivity/internal'
 
 // Default: module-level singleton — correct for a browser, where one process
 // serves one user. On a SERVER, @pyreon/runtime-server publishes one resolver,
@@ -35,6 +36,10 @@ let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
  * scope" (`() => als.getStore() ?? new Map()`): that map is thrown away, so a
  * store written there is silently lost on the next read.
  *
+ * On a server that renders with `@pyreon/runtime-server`, a module-level
+ * `computed` over a store follows your provider by itself: it has one value per
+ * request of the renderer, and is evaluated on every read outside one.
+ *
  * @example
  * import { AsyncLocalStorage } from "node:async_hooks"
  * const als = new AsyncLocalStorage<Map<string, unknown>>()
@@ -42,7 +47,7 @@ let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
  * // Wrap each request: als.run(new Map(), () => renderToString(app))
  */
 export function setRegistryProvider(fn: () => Map<string, unknown> | undefined): void {
-  _registryProvider = fn
+  _registryProvider = _ownRequestSource(fn)
 }
 
 export function getRegistry(): Map<string, unknown> {

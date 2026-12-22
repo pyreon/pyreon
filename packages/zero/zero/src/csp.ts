@@ -222,8 +222,9 @@ function generateNonce(): string {
  *
  * @example
  * ```ts
- * // Apply to all routes
- * export default defineConfig({
+ * // Apply to all routes: src/entry-server.ts
+ * export default createServer({
+ *   routes,
  *   middleware: [
  *     cspMiddleware({
  *       directives: {

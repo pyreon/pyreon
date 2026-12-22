@@ -512,8 +512,8 @@ describe('isValidElement', () => {
     expect(isValidElement(true)).toBe(false)
   })
 
-  test('returns true for plain objects with type/props/children', () => {
-    expect(isValidElement({ type: 'div', props: {}, children: [] })).toBe(true)
+  test('returns false for a plain object with the keys of a VNode', () => {
+    expect(isValidElement(JSON.parse(JSON.stringify(h('div', null))))).toBe(false)
   })
 })
 

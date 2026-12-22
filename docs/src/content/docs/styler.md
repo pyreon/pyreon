@@ -91,6 +91,18 @@ const dynamicStyles = css`
 `
 ```
 
+**A value stays in the rule of its component.** The sheet writes the CSS of a component so that it ends where its rule ends, on the server and on the client. A declaration that would end the rule (`'red}'`, `"it's"`) is not used, and the other declarations stay. A bracket that stays open (`'rgb(1, 2, 3'`) holds what follows it, as in a browser, and is closed at the end of the component's CSS. A development build warns in both cases. `createGlobalStyle` has no rule of its own around the text: a value in it is CSS for the whole page, so only use values the app controls there.
+
+An interpolated value is CSS source: a balanced value can still add declarations and nested rules to the component. For a value the app does not control (user input, a profile colour), set it in the `style` prop, directly or as a CSS variable. There it can only affect that element:
+
+```tsx
+const Badge = styled('span')`
+  color: var(--badge-color, inherit);
+`
+
+<Badge style={{ '--badge-color': user.color }} />
+```
+
 ### Static Interpolations
 
 String and number interpolations are static -- their value never depends on props, so it's fixed for the life of the `CSSResult`. When a `css` result made entirely of static interpolations is nested inside another `css`/`styled` template (`` ${resetStyles} ``), the resolved text is memoized on first use and reused on every subsequent resolve instead of being recomputed:

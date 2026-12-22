@@ -290,14 +290,14 @@ await download(doc, 'tree.json')    // renders 'json', downloads`,
       signature:
         'registerRenderer(format: string, renderer: DocumentRenderer | (() => Promise<DocumentRenderer>)) => void · unregisterRenderer(format: string) => void · isDocNode(value: unknown) => value is DocNode',
       summary:
-        "The extension + guard API. `registerRenderer` adds (or REPLACES) a format's renderer — pass a `DocumentRenderer` object ({ render(node, options?) }) or a lazy `() => Promise<DocumentRenderer>` loader (every built-in format is a lazy loader; the resolved renderer is cached back into the registry on first use). `unregisterRenderer` deletes a format (no-op if absent). `isDocNode` checks for a DocNode: an object with a STRING `type`, `props`, `children`, and NO `key` — so a JSX / `h()` VNode (whose `type` is the primitive function and which carries a `key`) is NOT a DocNode, even though `render()` accepts one.",
+        "The extension + guard API. `registerRenderer` adds (or REPLACES) a format's renderer — pass a `DocumentRenderer` object ({ render(node, options?) }) or a lazy `() => Promise<DocumentRenderer>` loader (every built-in format is a lazy loader; the resolved renderer is cached back into the registry on first use). `unregisterRenderer` deletes a format (no-op if absent). `isDocNode` checks for a DocNode: an object with a STRING `type`, `props` and `children`. A document tree is plain data, so one from `JSON.parse` is a DocNode too; what JSX / `h()` creates is NOT, even though `render()` accepts it.",
       example: `import { registerRenderer, render } from '@pyreon/document'
 
 registerRenderer('rtf', { render: async (node) => toRtf(node) })
 const rtf = await render(doc, 'rtf')`,
       mistakes: [
         'registerRenderer SILENTLY OVERWRITES an existing format (it is a bare Map.set, no guard) — re-registering `html` replaces the built-in renderer with no warning.',
-        "Trusting isDocNode to validate the tree — it only checks for a string `type`, `props` and `children` keys and no `key`; it does NOT verify `type` is a real node type or that the shapes are valid (a hand-rolled { type: 'x', props: 0, children: 0 } passes).",
+        "Trusting isDocNode to validate the tree — it only checks for a string `type`, `props` and `children` keys; it does NOT verify `type` is a real node type or that the shapes are valid (a hand-rolled { type: 'x', props: 0, children: 0 } passes).",
         'Using isDocNode to test JSX output — `isDocNode(<Text>hi</Text>)` is FALSE (it is a VNode); call the primitive directly (`Text({ children: \'hi\' })`) when you need a DocNode value, or just pass the JSX to render().',
         "Rendering to an unregistered format — render() rejects with [@pyreon/document] No renderer registered for format 'X'. Available: … (the message enumerates the currently-registered keys). The markdown key is 'md', not 'markdown'.",
       ],

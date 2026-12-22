@@ -24,6 +24,7 @@ describe('prefetch shares one loader run with the navigation that follows', () =
       {
         path: '/posts',
         component: Noop,
+        prefetchLoader: true,
         loader: async () => {
           runs++
           return ['a']
@@ -51,6 +52,7 @@ describe('prefetch shares one loader run with the navigation that follows', () =
       {
         path: '/slow',
         component: Noop,
+        prefetchLoader: true,
         loader: async () => {
           runs++
           await gate
@@ -78,6 +80,7 @@ describe('prefetch shares one loader run with the navigation that follows', () =
       {
         path: '/nocache',
         component: Noop,
+        prefetchLoader: true,
         loader: async () => {
           runs++
           return 'x'

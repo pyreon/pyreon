@@ -19,7 +19,7 @@
  * underlying provider directly. To replace this file with a real
  * implementation, run:
  *
- *   bunx create-pyreon-app --template dashboard --integrations supabase
+ *   bun create @pyreon/zero --template dashboard --integrations supabase
  *
  * (or pick Supabase in the interactive prompt) — the scaffolder overwrites
  * this file with a Supabase-backed implementation that keeps the same

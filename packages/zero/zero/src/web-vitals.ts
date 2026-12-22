@@ -34,6 +34,7 @@
  */
 import { isServer } from '@pyreon/reactivity'
 import { requestUrl } from './data-request'
+import { readBodyWithin } from './read-body'
 import { getActiveRouter } from '@pyreon/router'
 
 export type WebVitalName = 'LCP' | 'CLS' | 'INP' | 'FCP' | 'TTFB'
@@ -300,10 +301,14 @@ export function sendToBeacon(url: string): (metric: WebVitalMetric) => void {
   }
 }
 
+/** Bytes a metric body may have; a real one is about 200. */
+const METRIC_BODY_LIMIT = 4096
+
 /**
  * Server-side receiver for `sendToBeacon`: a middleware that accepts
  * `POST <path>` with a metric JSON body, validates its shape, hands it to
- * `onMetric`, and answers `204`. Malformed bodies get `400`.
+ * `onMetric`, and answers `204`. Malformed bodies get `400`; reading stops
+ * with `413` once a body passes 4 KiB.
  *
  * @example
  * ```ts
@@ -321,9 +326,9 @@ export function webVitalsEndpoint(
     if (ctx.req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } })
     let m: unknown
     try {
-      const text = await ctx.req.text()
-      if (text.length > 4096) return new Response(null, { status: 413 })
-      m = JSON.parse(text)
+      const body = await readBodyWithin(ctx.req, METRIC_BODY_LIMIT)
+      if (body === null) return new Response(null, { status: 413 })
+      m = JSON.parse(new TextDecoder().decode(body))
     } catch {
       return new Response(null, { status: 400 })
     }

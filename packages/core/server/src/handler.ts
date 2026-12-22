@@ -66,7 +66,10 @@ import {
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
+import { _pageMiddleware } from './canonical-path'
+import { _canonicalBase } from './canonical-pathname'
 import { provideRequestLocals } from './locals'
+import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
@@ -204,13 +207,13 @@ function pagePreloads(preload: PagePreloads, islandsOnly: boolean, appHtml: stri
   return hasIslandToHydrate(appHtml) ? preload.islands : ''
 }
 
-/** `base` as `/app` (leading slash, no trailing slashes), or `''` for root. */
+/** `base` as `/app` (canonical, leading slash, no trailing slashes), or `''` for root. */
 function normalizeHandlerBase(base: string | undefined): string {
   if (!base || base === '/') return ''
   let b = base.startsWith('/') ? base : `/${base}`
   while (b.length > 1 && b.endsWith('/')) b = b.slice(0, -1)
 
-  return b === '/' ? '' : b
+  return b === '/' ? '' : _canonicalBase(b)
 }
 
 /** `path` (pathname + search) with `base` removed when it is under it. */
@@ -337,8 +340,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // Middleware runs once per request: here, or in front of a cache wrapped
-  // around this handler (`front`), which carries what it produced.
-  const front = _createMiddlewareFront(middleware, onError)
+  // around this handler (`front`), which carries what it produced. The first
+  // one gives the request its canonical path (`canonical-path.ts`): what the
+  // app's middleware sees in `ctx.url` / `ctx.path` is what the router routes.
+  const front = _createMiddlewareFront(_pageMiddleware(middleware, routes, base), onError)
 
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
@@ -417,6 +422,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           // `prefetchLoaderData` alone caused). Forward the request so loaders
           // can read cookies and `throw redirect()` BEFORE the layout renders.
           try {
+            markGatedPage(router)
             await preloadRoute(router, appPath, req)
           } catch (err) {
             // Caught in the PRELOAD step, as in `renderPage`: a guard's or
@@ -533,6 +539,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       reportRenderFailure(onError, err, req)
+
       return renderFailedResponse()
     }
   }
@@ -645,7 +652,7 @@ function clientRedirectTail(to: StreamRedirect, nonce: string): string {
  * replaces the page with `to` (no history entry, as a 3xx), and a meta refresh
  * for a browser without scripts. `to` has passed `safeRedirectLocation`.
  */
-function clientRedirectMarkup(to: string, nonce: string): string {
+export function clientRedirectMarkup(to: string, nonce: string): string {
   const attr = to.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const literal = JSON.stringify(to).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
@@ -692,6 +699,7 @@ function streamShellHead(
       const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
       p0 = shell.p0
       p1 = shell.p1
+
       return shell
     })
 

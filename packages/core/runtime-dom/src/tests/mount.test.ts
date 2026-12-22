@@ -3179,8 +3179,7 @@ describe('hydrateRoot — branch coverage', () => {
   test('hydrates unknown symbol vnode type — returns noop', async () => {
     const el = container()
     el.innerHTML = '<div></div>'
-    const weirdVNode = { type: Symbol('weird'), props: {}, children: [], key: null }
-    const cleanup = hydrateRoot(el, h('div', null, weirdVNode as VNodeChild))
+    const cleanup = hydrateRoot(el, h('div', null, h(Symbol('weird') as never, null)))
     cleanup()
   })
 

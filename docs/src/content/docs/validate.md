@@ -496,6 +496,8 @@ A numeric TS `enum { A }` compiles to `{ A: 0, 0: 'A' }`. `s.nativeEnum` filters
 | `.duration()` | ISO 8601 duration (`P3Y6M4DT12H30M5S`, `PT1H`, …) |
 | `.iso.date()` / `.iso.dateTime()` / `.iso.time()` | ISO 8601 date / date-time / time |
 
+Every built-in check takes time proportional to the length of the value.
+
 On iOS and Android (PMTC), both `.url()` forms lower to the same verdicts as the web — asserted by executing the emitted Swift and Kotlin over a corpus that includes the cases where the three regex engines disagree (`$` before a trailing newline, `\s` and `.` membership, case folding). A `protocol` that is not an inline, portable regular-expression literal is not guessed at: the field lowers without a URL check and the compiler warns by name.
 
 ```ts

@@ -13,6 +13,8 @@ const PROPERTY_ONLY = [
   'innerHTML',
   'textContent',
   'innerText',
+  'outerHTML',
+  'outerText',
   'defaultValue',
   'defaultChecked',
   'defaultSelected',

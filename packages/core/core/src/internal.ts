@@ -14,7 +14,9 @@
  * compiler ABI and stay on the main `@pyreon/core` entry.
  */
 export { _resetAsyncWarning } from './async'
-export { _childText, _isStructuralChild, _isVNodeLike } from './child-text'
+export { _childText, _isStructuralChild, _resetUnmarkedVNodeWarning } from './child-text'
+export { _isJsx, _jsxPath, _jsxToJson, _withoutJsx } from './jsx-in-data'
+export { _isNativeItem, _isVNode, _isVNodeLike, NATIVE_MARK, VNODE_MARK } from './vnode-mark'
 export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWithHooks } from './component'
 export {
   _isFlowControl,
@@ -33,6 +35,7 @@ export {
   setContextStackProvider,
 } from './context'
 export { _copyProp, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
+export { _createVNode } from './h'
 export { _setSuspenseHydrating } from './suspense'
-export { isSafeImageDataUri } from './url-guard'
-export { _IslandIds, _nextIslandIdPrefix, _requestIdFrame, _resetIdCounter } from './unique-id'
+export { isElementReplacingProp, isRefusedName, isSafeImageDataUri, safeAttrText, safeDomValue } from './url-guard'
+export { _inStillIsland, _IslandIds, _nextIslandIdPrefix, _requestIdFrame, _resetIdCounter } from './unique-id'

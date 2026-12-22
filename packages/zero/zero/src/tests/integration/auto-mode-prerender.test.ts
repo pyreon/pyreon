@@ -122,7 +122,14 @@ afterAll(async () => {
 
 describe('hybrid prerender follows the resolved per-route mode', () => {
   it("mode 'auto': inferred-ssg routes prerender, inferred-ssr routes do not, routeRules beat inference", async () => {
-    await buildFixture({ mode: 'auto', routeRules: { '/ruled': { renderMode: 'ssg' } } })
+    await buildFixture({ mode: 'auto', routeRules: { '/ruled': { renderMode: 'ssg' } }, ssg: { speculationRules: 'prefetch' } })
+
+    // `ssg.speculationRules` lists the page's links to PRERENDERED pages only:
+    // `/posts` is server-rendered, so speculating it would make the server
+    // run its loader for a page nobody opened.
+    expect(prerendered('/')).toContain(
+      '<script type="speculationrules">{"prefetch":[{"source":"list","urls":["/blog/hello","/ruled"],"eagerness":"moderate"}]}</script>',
+    )
 
     // A loader exists, so the app pipeline is the server one.
     expect(existsSync(join(DIST, 'server', 'entry-server.js'))).toBe(true)
@@ -135,6 +142,8 @@ describe('hybrid prerender follows the resolved per-route mode', () => {
     expect(prerendered('/ruled')).toContain('RULE_DECLARED_SSG')
     // Loader → inferred 'ssr' → served by the server, not prerendered.
     expect(prerendered('/posts')).toBe(NOT_PRERENDERED)
+    // Middleware on the layout above the page → inferred 'ssr'.
+    expect(prerendered('/members')).toBe(NOT_PRERENDERED)
 
     // The runtime serves static-first from this manifest.
     expect(ssgManifest().sort()).toEqual(['/', '/blog/hello', '/ruled'])
@@ -162,6 +171,17 @@ describe('hybrid prerender follows the resolved per-route mode', () => {
     expect(prerendered('/ruled')).toContain('RULE_DECLARED_SSG')
     expect(prerendered('/posts')).toBe(NOT_PRERENDERED)
     expect(ssgManifest()).toEqual(['/ruled'])
+  }, 180_000)
+
+  it("a declared 'ssg' page under a layout with middleware prerenders, and the build says so", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await buildFixture({ mode: 'ssr', routeRules: { '/members': { renderMode: 'ssg' } } })
+
+    // The declaration wins over what the layout implies.
+    expect(prerendered('/members')).toContain('MEMBERS_PAGE')
+    const warnings = warn.mock.calls.map(String).filter((text) => text.includes('Middleware does not run'))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('/members (members/index.ts): middleware in members/_layout.ts')
   }, 180_000)
 
   it('a page an <ErrorBoundary> showed its fallback in is not prerendered; the build records why (#5185)', async () => {

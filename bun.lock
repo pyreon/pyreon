@@ -1297,7 +1297,7 @@
         "rolldown": "^1.3.2",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
       },
@@ -1720,6 +1720,7 @@
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@types/pdfmake": "^0.3.3",
@@ -1730,7 +1731,7 @@
         "pptxgenjs": "^4.0.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "docx": "^9.7.1",
         "exceljs": "^4.4.0",
@@ -1925,6 +1926,7 @@
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/typescript": "workspace:^",
         "@pyreon/validate": "workspace:^",
@@ -2158,6 +2160,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/core": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-server": "workspace:^",
@@ -2173,7 +2176,7 @@
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2189,6 +2192,7 @@
         "@pyreon/runtime-server": "workspace:^",
         "@pyreon/state-tree": "workspace:*",
         "@pyreon/store": "workspace:*",
+        "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
@@ -2199,7 +2203,7 @@
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2298,7 +2302,7 @@
         "react-dom": "^19.3.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
       },
@@ -2417,6 +2421,7 @@
         "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "ajv": "^8.20.0",
@@ -3145,7 +3150,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
       },
     },
     "packages/ui-system/coolgrid": {
@@ -3257,7 +3262,7 @@
         "motion": "^15.0.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:*",
@@ -3363,7 +3368,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -3506,6 +3511,7 @@
         "@pyreon/ansi": "workspace:*",
         "@pyreon/compiler": "workspace:*",
         "@pyreon/lint": "workspace:*",
+        "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@pyreon/zero": "workspace:*",
@@ -3585,7 +3591,7 @@
         "vite": "^8.3.8",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",

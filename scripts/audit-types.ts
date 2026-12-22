@@ -63,19 +63,8 @@ const EXEMPT_FIELDS: Exemption[] = [
     field: 'requiresAuth',
     reason: 'user-side convention — read by user-defined NavigationGuards, not the router runtime',
   },
-  // `NativeItem.__isNative` is a brand marker read by `@pyreon/runtime-dom`
-  // (mount.ts, nodes.ts, hydrate.ts, template.ts). The audit's heuristic
-  // only scans within the defining package (`@pyreon/core`), so a
-  // cross-package brand is structurally invisible to it. Dual-package
-  // brand → exempt.
-  {
-    package: '@pyreon/core',
-    interface: 'NativeItem',
-    field: '__isNative',
-    reason: 'brand marker consumed cross-package by @pyreon/runtime-dom (mount/nodes/hydrate/template)',
-  },
-  // `LazyComponent.__pending` is the same shape: an OPTIONAL protocol member
-  // a lazy can offer so its hydration-deferral check reads `__pending ??
+  // `LazyComponent.__pending` is an OPTIONAL protocol member a lazy
+  // can offer so its hydration-deferral check reads `__pending ??
   // __loading` instead of `__loading` alone (a lazy whose `__loading` is
   // deliberately false while loading — vue-compat's `suspensible: false` —
   // still needs hydration to wait). The only reader is `@pyreon/runtime-dom`
@@ -346,6 +335,14 @@ function commentStrippedSource(file: string): string {
   return stripped
 }
 
+/**
+ * Matches `fieldName` as a whole word. `$` is part of a JavaScript name but not of a regex word, so `\b` finds no boundary
+ * between `.` and `$$mark`: a field that starts with `$` would count zero references however often it is read.
+ */
+export function referencePattern(fieldName: string): RegExp {
+  return new RegExp(`(?<![\\w$])${escapeRegex(fieldName)}(?![\\w$])`, 'g')
+}
+
 function countReferences(
   packageDir: string,
   fieldName: string,
@@ -368,7 +365,7 @@ function countReferences(
   // We count the field name occurrences and subtract 1 for the
   // declaration itself (we know its exact location in the declaring
   // file).
-  const pattern = new RegExp(`\\b${escapeRegex(fieldName)}\\b`, 'g')
+  const pattern = referencePattern(fieldName)
   let count = 0
   for (const file of walkSourceFiles(packageDir)) {
     const stripped = commentStrippedSource(file)
@@ -377,8 +374,8 @@ function countReferences(
   }
 
   // Subtract one occurrence for the field's declaration. The declaration
-  // is a property name (`field:` or `field?:`) which our `\bfield\b`
-  // pattern matches. We know declarationOffset is in declaringFile so
+  // is a property name (`field:` or `field?:`) which the pattern
+  // matches. We know declarationOffset is in declaringFile so
   // the count for that file includes the declaration.
   void declarationOffset
   void declaringFile

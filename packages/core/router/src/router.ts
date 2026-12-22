@@ -1044,6 +1044,27 @@ export function createRouter<TNames extends string = string>(
    * `currentRoute()` exposes only the URL. See "Initial navigation" below.
    */
   const initialGate = signal(false)
+
+  /** Is `path` the URL `at` (a normalised one): path and query, the hash aside? */
+  function isUrl(path: string, at: string): boolean {
+    const url = (p: string): string => p.split('#', 1)[0]!
+
+    return url(normalizeTrailingSlash(path, trailingSlash)) === url(at)
+  }
+  /** Is `path` the URL the router is AT? */
+  const isOwnUrl = (path: string): boolean => isUrl(path, currentPath.peek())
+
+  /**
+   * THE rule for running a loader outside a navigation (a navigation has just
+   * run its guards): the guards approved exactly this URL. That is the URL the
+   * router is at (it was created there or navigated there, and the query
+   * counts: a guard may read it), once the initial gate is open. Everything
+   * else that starts a loader asks this, at the moment it starts it; a route
+   * may opt in to more with `prefetchLoader`.
+   */
+  function loadersApproved(path: string): boolean {
+    return isOwnUrl(path) && !initialGate.peek()
+  }
   /** `reloadOnce` for this router: remembers that it started a reload. */
   const reloadForStaleChunk = (path: string): boolean => {
     const started = reloadOnce(path)
@@ -1654,6 +1675,22 @@ export function createRouter<TNames extends string = string>(
     `${record.path}:${JSON.stringify(route.params)}`
   const withSearch = (key: string, search: string): string => (search === '' ? key : `${key}?${search}`)
 
+  const loaderIds = new WeakMap<object, number>()
+  let loaderCount = 0
+  /**
+   * `key` as the cache and the in-flight map store it: scoped to the record's
+   * loader FUNCTION. Two loaders can have one key (a layout and its index page
+   * share a path; two routes can use one `loaderKey`), and each must get its
+   * own data. Routes that share a loader share its entries.
+   */
+  function storeKeyOf(record: RouteRecord, key: string): string {
+    const loader = record.loader!
+    let id = loaderIds.get(loader)
+    if (id === undefined) loaderIds.set(loader, (id = ++loaderCount))
+
+    return `${id}:${key}`
+  }
+
   /**
    * The loader CACHE key of `record` for `route`: its `loaderKey`, else the
    * router's loader keying — `queryReadKeys()` keys on the query parameters
@@ -1662,9 +1699,11 @@ export function createRouter<TNames extends string = string>(
    * `null` misses (the read set is not known before the first run).
    */
   function cacheKeyOf(record: RouteRecord, route: LoaderKeySource): string | null {
-    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+    const key = record.loaderKey
+      ? record.loaderKey({ params: route.params, query: route.query })
+      : keying.keyOf(record, route)
 
-    return keying.keyOf(record, route)
+    return key === null ? null : storeKeyOf(record, key)
   }
 
   /**
@@ -1684,7 +1723,7 @@ export function createRouter<TNames extends string = string>(
    */
   const keying: LoaderKeying = opts.loaderKeys?._create({
     base: recordKey,
-    drop: (key) => router._loaderCache.delete(key),
+    drop: (record, key) => router._loaderCache.delete(storeKeyOf(record, key)),
   }) ?? {
     keyOf: exactKeyOf,
     run: async (record, ctx, route) => ({ data: await record.loader!(ctx), key: exactKeyOf(record, route) }),
@@ -1692,7 +1731,10 @@ export function createRouter<TNames extends string = string>(
 
   /** The in-flight dedup key: the explicit `loaderKey`, else the exact data identity. */
   function flightKeyOf(record: RouteRecord, route: LoaderKeySource): string {
-    return record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route)
+    return storeKeyOf(
+      record,
+      record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route),
+    )
   }
 
   /** A loader run, keyed by `loaderKey`, else by the router's loader keying. */
@@ -1701,11 +1743,11 @@ export function createRouter<TNames extends string = string>(
     loaderCtx: LoaderContext,
     route: LoaderKeySource,
   ): Promise<{ data: unknown; key: string }> {
-    if (record.loaderKey) {
-      return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
-    }
+    const { data, key } = record.loaderKey
+      ? { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
+      : await keying.run(record, loaderCtx, route)
 
-    return keying.run(record, loaderCtx, route)
+    return { data, key: storeKeyOf(record, key) }
   }
 
   /**
@@ -1918,6 +1960,22 @@ export function createRouter<TNames extends string = string>(
       })
       if (outcome.action !== 'continue') return outcome
     }
+
+    return !revalidate || loadersApproved(currentPath.peek()) ? runLocalLoaders(blocking, swr, to, gen, ac) : { action: 'continue' }
+  }
+
+  /**
+   * The chain's local loaders. Not for a `revalidate()` of a URL the guards
+   * have not approved: it runs no guard, so only the server may be asked (it
+   * runs its own, and its data lifts a refusal it caused).
+   */
+  async function runLocalLoaders(
+    blocking: RouteRecord[],
+    swr: RouteRecord[],
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+  ): Promise<GuardOutcome> {
     if (blocking.length > 0) {
       const outcome = await runBlockingLoaders(blocking, to, gen, ac)
       if (outcome.action !== 'continue') return outcome
@@ -2781,9 +2839,10 @@ export function createRouter<TNames extends string = string>(
     // `_redirects`, the data endpoint's envelope) applies unchanged. A server
     // `error` (a guard or middleware threw) rejects with that error: the
     // host's error path answers, and the route is never rendered.
-    _isInitialPath: (path: string) => normalizeTrailingSlash(path, trailingSlash) === initialPath,
+    _isOwnUrl: isOwnUrl,
+    _loadersApproved: loadersApproved,
     async _approveInitial(path: string, fromPath?: string) {
-      if (normalizeTrailingSlash(path, trailingSlash) !== initialPath) return true
+      if (!isUrl(path, initialPath)) return true
       if (fromPath !== undefined) {
         if (_initialNav === null) {
           const f = resolveRoute(normalizeTrailingSlash(fromPath, trailingSlash), routes)
@@ -2917,6 +2976,11 @@ export function createRouter<TNames extends string = string>(
 
     async revalidate() {
       // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
+      // Asked before the initial navigation started (the same tick as
+      // `createRouter`), start it: that arms the gate for guards added with
+      // `router.beforeEach()`, so no loader runs ahead of them. Not awaited: a
+      // guard may itself wait for this call.
+      void startInitialNavigation()
       // The route at the path, not `currentRoute()`: after a refusal the
       // initial gate hides the chain (#5108), and a revalidate is what asks
       // the server again (its guards decide; data clears the refusal).
@@ -2990,16 +3054,12 @@ export function createRouter<TNames extends string = string>(
         router._loaderInflight.clear()
         return
       }
-      if (typeof keyOrPredicate === 'string') {
-        router._loaderCache.delete(keyOrPredicate)
-        router._loaderInflight.delete(keyOrPredicate)
-        return
-      }
-      // Predicate
-      for (const key of [...router._loaderCache.keys()]) {
-        if (keyOrPredicate(key)) {
-          router._loaderCache.delete(key)
-          router._loaderInflight.delete(key)
+      const matches =
+        typeof keyOrPredicate === 'string' ? (key: string) => key === keyOrPredicate : keyOrPredicate
+      for (const store of [router._loaderCache, router._loaderInflight]) {
+        for (const key of [...store.keys()]) {
+          // The caller's key: without the loader id `storeKeyOf` put in front.
+          if (matches(key.slice(key.indexOf(':') + 1))) store.delete(key)
         }
       }
     },

@@ -119,10 +119,12 @@ interface LazySource {
  *  - `DIRTY` (2): a source it read changed, or it sits below a marked node on
  *    an ordinary path (as before). The read re-evaluates.
  *  - 3: disposed while marked (computed.ts `dispose`); never strengthened.
+ *  - 4: server only, one value per request (./request-computeds); linked to no
+ *    source, so never marked again.
  * Plain number literals at every use site (not a `const enum`, which does not
  * inline across modules under isolated transpilation).
  */
-export type Stale = 0 | 1 | 2 | 3
+export type Stale = 0 | 1 | 2 | 3 | 4
 interface LazyTarget extends LazySource {
   _dirty: Stale
   _disposed: boolean

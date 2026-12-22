@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 // - path matching (isActive, isExactActive)
 // - class building
 // - click validation
-// - prefetchRoute (DOM injection)
+// - prefetchRoute (injects nothing into the DOM)
 
 describe('link path matching', () => {
   function isActive(href: string, currentPath: string): boolean {
@@ -151,11 +151,7 @@ describe('link click validation', () => {
 })
 
 describe('prefetchRoute', () => {
-  let originalHead: HTMLHeadElement
-
   beforeEach(() => {
-    // Ensure clean head for each test
-    originalHead = document.head
     document.head.innerHTML = ''
   })
 
@@ -163,39 +159,14 @@ describe('prefetchRoute', () => {
     document.head.innerHTML = ''
   })
 
-  it('injects a <link rel="prefetch"> into document head', async () => {
+  it('injects no <link> at all: no document prefetch, no modulepreload', async () => {
+    // A document prefetch makes the server run the route's middleware, guards
+    // and loaders for a page the visitor may never open; a `modulepreload` of
+    // the route path is an HTML URL (strict-MIME error). The chunk is warmed
+    // through the router's lazy loader instead (see link-prefetch.test.ts).
     const { prefetchRoute } = await import('../link')
     prefetchRoute('/about')
-
-    const links = document.head.querySelectorAll('link[rel="prefetch"]')
-    expect(links.length).toBeGreaterThanOrEqual(1)
-    const prefetchLink = Array.from(links).find((l) => l.getAttribute('href') === '/about')
-    expect(prefetchLink).toBeTruthy()
-    expect(prefetchLink?.getAttribute('as')).toBe('document')
-  })
-
-  it('does NOT inject a <link rel="modulepreload"> pointing at the route path', async () => {
-    // Regression guard: a `modulepreload` whose href is the ROUTE PATH is an
-    // SSR HTML URL → the browser fetches it as a module → strict-MIME "Failed
-    // to load module script" on every hovered link. The chunk is warmed via the
-    // router's real lazy loader instead (see link-prefetch.test.ts). This test
-    // asserts the broken hint is never emitted.
-    const { prefetchRoute } = await import('../link')
     prefetchRoute('/dashboard')
-
-    const preloads = document.head.querySelectorAll('link[rel="modulepreload"]')
-    expect(preloads.length).toBe(0)
-    // The valid document prefetch is still there.
-    expect(document.head.querySelector('link[rel="prefetch"][href="/dashboard"]')).toBeTruthy()
-  })
-
-  it('deduplicates — same href only injected once', async () => {
-    const { prefetchRoute } = await import('../link')
-    prefetchRoute('/dedup-test')
-    prefetchRoute('/dedup-test')
-
-    const links = document.head.querySelectorAll('link[href="/dedup-test"]')
-    // Only the document prefetch link is injected (no modulepreload), deduped.
-    expect(links.length).toBe(1)
+    expect(document.head.querySelectorAll('link').length).toBe(0)
   })
 })

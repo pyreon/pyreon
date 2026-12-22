@@ -281,6 +281,11 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         /** Upper bound on pending flows kept in the backend at once. */
         public const val MAX_PENDING_FLOWS: Int = 16
         private const val INDEX_KEY = "pyreon.auth.flows"
+        /**
+         * Held around every read and write of the flows and their index: containers over one store run on
+         * several threads. Taken inside a session lock, never around one: only the store is called under it.
+         */
+        private val FLOWS = Any()
         private fun key(state: String) = "pyreon.auth.flow.$state"
         private fun enc(s: String) = PyreonPKCE.base64url(s.toByteArray(Charsets.UTF_8))
         private fun dec(s: String) = String(Base64.getUrlDecoder().decode(s), Charsets.UTF_8)
@@ -318,6 +323,35 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         else backend.write(INDEX_KEY, m.entries.joinToString(",") { "${it.key}:${it.value}" })
     }
 
+    private fun save(flow: PyreonAuthFlow) {
+        backend.write(key(flow.state), serialize(flow))
+        val index = readIndex()
+        index[flow.state] = flow.createdAtMs
+        writeIndex(index)
+    }
+
+    private fun remove(state: String) {
+        backend.remove(key(state))
+        val index = readIndex()
+        if (index.remove(state) != null) writeIndex(index)
+    }
+
+    /** Remove expired flows, and the oldest ones while there is no room for another. */
+    private fun sweep(nowMs: Long) {
+        val index = readIndex()
+        index.entries.removeAll { (s, t) ->
+            val expired = nowMs - t > FLOW_TTL_MS
+            if (expired) backend.remove(key(s))
+            expired
+        }
+        while (index.size >= MAX_PENDING_FLOWS) {
+            val oldest = index.minByOrNull { it.value }!!.key
+            backend.remove(key(oldest))
+            index.remove(oldest)
+        }
+        writeIndex(index)
+    }
+
     /** Build the authorization URL and persist the pending flow. */
     public fun begin(
         authorizationEndpoint: String,
@@ -338,20 +372,10 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
             PyreonPKCE.randomToken(), PyreonPKCE.randomToken(), PyreonPKCE.randomToken(),
             redirectUri, issuer, nowMs,
         )
-        val index = readIndex()
-        index.entries.removeAll { (s, t) ->
-            val expired = nowMs - t > FLOW_TTL_MS
-            if (expired) backend.remove(key(s))
-            expired
+        synchronized(FLOWS) {
+            sweep(nowMs)
+            save(flow)
         }
-        while (index.size >= MAX_PENDING_FLOWS) {
-            val oldest = index.minByOrNull { it.value }!!.key
-            backend.remove(key(oldest))
-            index.remove(oldest)
-        }
-        backend.write(key(flow.state), serialize(flow))
-        index[flow.state] = flow.createdAtMs
-        writeIndex(index)
         fun e(s: String) = URLEncoder.encode(s, "UTF-8")
         val params = listOf(
             "response_type" to "code", "client_id" to clientId, "redirect_uri" to redirectUri,
@@ -362,6 +386,23 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         return "$authorizationEndpoint$sep$params"
     }
 
+    /**
+     * Take the pending flow that [callbackUrl] answers, in one step: one delivery of the URL gets it and
+     * the next finds none. A URL that answers no pending sign-in of [issuer] throws and leaves the store
+     * as it is.
+     */
+    internal fun take(callbackUrl: String, issuer: String, nowMs: Long = System.currentTimeMillis()): PyreonAuthFlow = synchronized(FLOWS) {
+        val state = PyreonCallbackQuery.parse(callbackUrl)["state"] ?: ""
+        val flow = backend.read(key(state))?.let { deserialize(it) } ?: throw PyreonAuthError.UnknownFlow
+        // Discovery may name the issuer without the final slash the app configured.
+        requireAnswer(flow, callbackUrl, flow.issuer.removeSuffix("/") == issuer.removeSuffix("/"), nowMs)
+        remove(state)
+        flow
+    }
+
+    /** Put a taken flow back: its code was not used, so the callback can be delivered again. */
+    internal fun restore(flow: PyreonAuthFlow): Unit = synchronized(FLOWS) { save(flow) }
+
     /** Validate the redirect. The flow is read-and-deleted: a callback URL can never be replayed. */
     public fun complete(
         callbackUrl: String,
@@ -369,23 +410,35 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         issuerParamSupported: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ): Pair<String, PyreonAuthFlow> {
-        val q = PyreonCallbackQuery.parse(callbackUrl)
-        val state = q["state"] ?: ""
-        val raw = backend.read(key(state)) ?: throw PyreonAuthError.UnknownFlow
+        val state = PyreonCallbackQuery.parse(callbackUrl)["state"] ?: ""
         // Read-and-delete, including an entry that fails to decode.
-        backend.remove(key(state))
-        val index = readIndex()
-        if (index.remove(state) != null) writeIndex(index)
-        val flow = deserialize(raw) ?: throw PyreonAuthError.UnknownFlow
+        val raw = synchronized(FLOWS) { backend.read(key(state))?.also { remove(state) } }
+        val flow = raw?.let { deserialize(it) } ?: throw PyreonAuthError.UnknownFlow
+        return code(callbackUrl, flow, issuer, issuerParamSupported, nowMs) to flow
+    }
+
+    private fun requireAnswer(flow: PyreonAuthFlow, callbackUrl: String, sameIssuer: Boolean, nowMs: Long) {
         if (nowMs - flow.createdAtMs > FLOW_TTL_MS) throw PyreonAuthError.FlowExpired
         // A flow started for another provider must never reach this provider's token endpoint
         // (OAuth mix-up), whether or not the callback carries RFC 9207 `iss`.
-        if (flow.issuer != issuer) throw PyreonAuthError.IssuerMismatch
+        if (!sameIssuer) throw PyreonAuthError.IssuerMismatch
         // RFC 9700 §4.4: without `iss`, the redirect URI is what says which provider answered.
         val target = PyreonRedirect.target(callbackUrl)
         if (target == null || target != PyreonRedirect.target(flow.redirectUri)) throw PyreonAuthError.RedirectMismatch
+    }
+
+    /** The authorization code in [callbackUrl], which answers [flow] of the discovered [issuer]. */
+    internal fun code(
+        callbackUrl: String,
+        flow: PyreonAuthFlow,
+        issuer: String,
+        issuerParamSupported: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        requireAnswer(flow, callbackUrl, flow.issuer == issuer, nowMs)
+        val q = PyreonCallbackQuery.parse(callbackUrl)
         q["error"]?.let { throw PyreonAuthError.ProviderError(it) }
-        if (!PyreonPKCE.constantTimeEqual(state, flow.state)) throw PyreonAuthError.StateMismatch
+        if (!PyreonPKCE.constantTimeEqual(q["state"] ?: "", flow.state)) throw PyreonAuthError.StateMismatch
         val iss = q["iss"]
         if (iss != null) {
             if (iss != issuer) throw PyreonAuthError.IssuerMismatch
@@ -394,6 +447,6 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         }
         val code = q["code"]
         if (code.isNullOrEmpty()) throw PyreonAuthError.MissingCode
-        return code to flow
+        return code
     }
 }

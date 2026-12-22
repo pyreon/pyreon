@@ -1,7 +1,8 @@
 import type { VNode } from '@pyreon/core'
+import { _isVNodeLike } from '@pyreon/core/internal'
 import type { Signal } from '@pyreon/reactivity'
 import { batch, runUntracked, signal, watch } from '@pyreon/reactivity'
-import { flattenChildren, isNativeItem, isVNodeLike } from './child-shape'
+import { flattenChildren } from './child-shape'
 
 /** One rendered row of a keyed group: present, or leaving until its animation ends. */
 export type PresenceEntry = {
@@ -40,7 +41,7 @@ const keyedChildren = (children: unknown, warnState: { warned: boolean }): Keyed
     }
     if (
       own == null &&
-      (isVNodeLike(element) || isNativeItem(element)) &&
+      _isVNodeLike(element) &&
       !warnState.warned &&
       process.env.NODE_ENV !== 'production'
     ) {

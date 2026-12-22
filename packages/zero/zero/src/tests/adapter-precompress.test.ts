@@ -112,11 +112,10 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
 
   // Review of #4995: with precompression OFF the runners still looked for
   // `.br` / `.gz` siblings on every request (two failed reads) and added `Vary:
-  // Accept-Encoding` to every text file. Off must be exactly the pre-#4992
-  // static path (A/B-checked against main's runners: identical headers and
-  // bodies): header sets pinned to main's, siblings on disk ignored.
+  // Accept-Encoding` to every text file. Off is the plain static path: the
+  // exact header set is pinned, siblings on disk are ignored.
   it.skipIf(bin === null)(
-    'precompress off: static responses are byte-identical to before (no Vary, no sibling lookup)',
+    'precompress off: static responses have no Vary, and no sibling is looked up',
     async () => {
       await fixture()
       await writeFile(join(CLIENT, 'robots.txt'), BUNDLE)
@@ -139,7 +138,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       }
 
       const expectedHeaders = name === 'node'
-        ? ['cache-control', 'connection', 'content-type', 'keep-alive', 'transfer-encoding']
+        ? ['cache-control', 'connection', 'content-length', 'content-type', 'keep-alive']
         : ['cache-control', 'content-length', 'content-type']
       const { stop, port } = await startRunner(bin as string, args(join(outDir, entry)))
       try {

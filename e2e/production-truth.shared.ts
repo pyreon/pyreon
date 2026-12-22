@@ -31,8 +31,7 @@ export function productionTruthSpecs(): void {
     for (const path of ['/guard-throws', '/guard-throws?x=1', '/_pyreon/data?path=/guard-throws']) {
       const res = await page.request.get(path)
       expect(res.status(), path).toBe(500)
-      // The data answer is always `private, no-store` (#5173); the page keeps `no-store`.
-      expect(res.headers()['cache-control'], path).toBe(path.startsWith('/_pyreon/data') ? 'private, no-store' : 'no-store')
+      expect(res.headers()['cache-control'], path).toBe('private, no-store')
       const body = await res.text()
       expect(body, path).not.toContain('GUARD_PAGE_SENTINEL_r8n3')
       expect(body, path).not.toContain('GUARD_DATA_SENTINEL_w2c5')
@@ -95,5 +94,27 @@ export function productionTruthSpecs(): void {
     expect(plain.status()).toBe(200)
     expect(plain.headers()['x-zero-action-answer']).toBeUndefined()
     expect(await plain.json()).toEqual({ secret: 'ACTION_HANDLER_SENTINEL_z3k8' })
+  })
+
+  test('middleware and the router see the same path', async ({ page }) => {
+    await page.goto('/action-probe')
+    const { origin } = new URL(page.url())
+
+    // One path for each page: another spelling is redirected to it.
+    for (const path of ['//action-probe?a=1', '/action%2Dprobe?a=1']) {
+      const res = await page.request.get(origin + path, { maxRedirects: 0 })
+      expect([res.status(), res.headers()['location']], path).toEqual([308, '/action-probe?a=1'])
+    }
+
+    // A rule on a page's path holds for the page and for the action it declares.
+    const headers = { 'x-demo-auth': 'let-me-in', 'x-page-rule': 'deny' }
+    expect((await page.request.get('/action-probe', { headers })).status()).toBe(403)
+    expect((await page.request.get('/about', { headers })).status()).toBe(200)
+    await page.setExtraHTTPHeaders(headers)
+    const refused = page.waitForResponse((r) => r.url().includes('/_zero/actions/'))
+    await page.getByTestId('action-probe').click()
+    const res = await refused
+    expect(res.status()).toBe(403)
+    expect(await res.text()).not.toContain('ACTION_HANDLER_SENTINEL_z3k8')
   })
 }

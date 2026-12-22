@@ -1,9 +1,9 @@
 import type { Context } from '@pyreon/core'
 import { createContext, useContext } from '@pyreon/core'
-import { type Computed, computed } from '@pyreon/reactivity'
-import type { RouterInstance } from './types'
+import { type Computed, computed, isClient } from '@pyreon/reactivity'
+import type { RouteRecord, RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { isNotFoundError } from './not-found'
 
 // Dev-mode gate + counter sink. See packages/internals/perf-harness for contract.
@@ -73,16 +73,18 @@ export function useLoaderData<T = unknown>(): () => T {
 }
 
 /**
- * SSR helper: pre-run all loaders for the given path before rendering.
- * Call this before `renderToString` so route components can read data via `useLoaderData()`.
+ * Run a path's loaders ahead of its render or its navigation.
  *
- * NOTE: this runs LOADERS only — it does NOT resolve lazy route *components*.
- * The SSR handler additionally calls `preloadRoute(router, path)` (or `router.preloadComponents(path)`) to resolve lazy
- * components into the cache before the synchronous render (an unresolved
- * `lazy()` would otherwise fall back to its empty loading state and ship a
- * blank page). This function stays loaders-only because it is also the
- * RouterLink-prefetch path, which should warm loader DATA on hover without
- * eagerly downloading every route's component chunk.
+ * - On a SERVER, for the router's own URL (an SSR handler before
+ *   `renderToString`): the initial navigation's guards run first, and if they
+ *   approve, every loader of the chain runs. Prefer
+ *   `preloadRoute(router, path, request)`, which also resolves lazy components
+ *   (this function does not, and an unresolved `lazy()` renders blank).
+ * - For any other URL than the one the router is at (another query of the same
+ *   path included) it is a PREFETCH: no guard runs, and a prefetch never runs a loader on its own
+ *   authority. Only the loaders whose route set `prefetchLoader: true` run;
+ *   the others run at the navigation, after its guards. On a server there is
+ *   no such navigation, so a skipped loader warns in development.
  *
  * The optional `request` is forwarded to each loader's `LoaderContext.request`,
  * letting server-side loaders read cookies / auth headers and `throw redirect()`
@@ -90,12 +92,8 @@ export function useLoaderData<T = unknown>(): () => T {
  * thrown error here — the SSR handler's `catch` converts it into a 302/307
  * `Location:` Response.
  *
- * For a server render use `preloadRoute(router, path, request)` (guards,
- * lazy components and loaders). This function also gates the initial path
- * on its guards, but loads no components.
- *
  * @example
- * // Warm a route's loader data (link prefetch):
+ * // Warm the data of a route that set `prefetchLoader: true`:
  * await prefetchLoaderData(router, '/users/42')
  */
 export function prefetchLoaderData(router: RouterInstance, path: string, request?: Request): Promise<void> {
@@ -131,13 +129,23 @@ export async function prefetchChain(
   // navigation. Previously, hovering a link during a navigation replaced
   // the nav's controller, destroying its abort capability.
   const ac = new AbortController()
-  // The not-found state holds the page on screen's path only (#5261). The
-  // server recipe prefetches the router's own URL, so it is written there.
-  // pyreon-lint-disable-next-line pyreon/prefer-use-is-active -- the router's own state: exact path identity, not route matching
-  const onScreen = (): boolean => route.path === router.currentRoute().path
+  // Whose authority runs the loaders: the router's own URL was approved by
+  // its guards (`_loadersApproved`). Any other URL, another query of the page
+  // on screen included, is a PREFETCH: no guard approved it, and none can run
+  // for it (guards have side effects and redirect). A prefetch never runs a
+  // loader on its own authority, so only the loaders whose route opted in
+  // (`prefetchLoader: true`) run; the rest wait for the navigation.
+  const approved = router._loadersApproved(path)
+  const withLoader = route.matched.filter((r) => r.loader)
+  const runs = approved ? withLoader : withLoader.filter((r) => r.prefetchLoader === true)
+  if (process.env.NODE_ENV !== 'production' && !isClient && runs.length < withLoader.length && !router._isOwnUrl(path)) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon Router] prefetchLoaderData(router, "${path}") skipped ${withLoader.length - runs.length} loader(s): the router is at another URL (the query counts), so the guards of "${path}" have not run. Create the router at the URL you render: createRouter({ routes, url: path }), then preloadRoute(router, path, request).`,
+    )
+  }
   await Promise.all(
-    route.matched
-      .filter((r) => r.loader)
+    runs
       .map(async (r) => {
         // Route through the router's loader cache + in-flight dedup
         // (`executeLoader` — the same path navigations take). Pre-fix this
@@ -156,11 +164,11 @@ export async function prefetchChain(
             route,
           )
         } catch (err) {
-          // `notFound()` → the path's not-found state (see `preloadRoute`),
-          // not a rejection. Another path's does not replace the page on
-          // screen's: navigating there runs the loader and commits its own.
+          // `notFound()` → the page's not-found state (see `preloadRoute`),
+          // not a rejection. Another URL's does not replace the page on
+          // screen (#5261): navigating there runs the loader and commits it.
           if (!isNotFoundError(err)) throw err
-          if (onScreen()) router._loaderNotFound?.set(route.path)
+          if (router._loadersApproved(path)) router._loaderNotFound?.set(route.path)
           return
         }
         if (mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
@@ -173,6 +181,23 @@ export async function prefetchChain(
  * `notFound()`. Route paths always start with `/`, so it cannot collide.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
+
+/**
+ * The blob key of every record in the matched chain: its path, or `path#<n>`
+ * for the n-th further record at the SAME path (a layout and its index page).
+ * EVERY record counts, with or without data: the server and the browser walk
+ * the same chain, so both give a record the same key.
+ */
+function blobKeys(matched: readonly RouteRecord[]): [RouteRecord, string][] {
+  const seen = new Map<string, number>()
+
+  return matched.map((record) => {
+    const n = seen.get(record.path) ?? 0
+    seen.set(record.path, n + 1)
+
+    return [record, n === 0 ? record.path : `${record.path}#${n}`]
+  })
+}
 
 /**
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
@@ -189,15 +214,6 @@ const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
  *   ...${html}...`
  */
 export function serializeLoaderData(router: RouterInstance): Record<string, unknown> {
-  // Collision-aware keying: a layout and its index page SHARE a path, so
-  // plain path-keying silently last-wins-overwrote one record's data with
-  // the other's (the same class as the data endpoint's fixed collision —
-  // here it bit the SSR hydration blob on full page loads). The FIRST
-  // record at a path keeps the bare-path key (back-compat: the blob format
-  // is e2e-asserted and read by older clients); each subsequent record at
-  // the SAME path within the matched chain gets `path#<occurrence>`.
-  // `hydrateLoaderData` counts occurrences while walking the SAME matched
-  // chain in the SAME order, so the suffixes line up deterministically.
   const result: Record<string, unknown> = {}
   // Only the APPROVED chain is serialized: while the initial navigation's
   // guards are pending, or after they cancelled it, nothing was approved.
@@ -210,12 +226,11 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
     result[LOADER_NOT_FOUND_KEY] = true
   }
-  const seen = new Map<string, number>()
-  for (const record of matched) {
+  for (const [record, key] of blobKeys(matched)) {
     if (!router._loaderData.has(record)) continue
-    const n = seen.get(record.path) ?? 0
-    seen.set(record.path, n + 1)
-    result[n === 0 ? record.path : `${record.path}#${n}`] = router._loaderData.get(record)
+    const data = router._loaderData.get(record)
+    if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(record.path, data)
+    result[key] = data
   }
   // Records carrying data but NOT in the current chain (a prefetch of another
   // path, a loader of a route whose guards did not approve it) are never
@@ -476,21 +491,8 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.
   const shown = { params: route.params, query: router.currentRoute().query }
-  // Mirror serializeLoaderData's collision-aware keys: first record at a
-  // path reads the bare key, subsequent same-path records read
-  // `path#<occurrence>` (falling back to the bare key for blobs written by
-  // older servers — the pre-fix behavior, where collided records shared
-  // one value).
-  const seen = new Map<string, number>()
-  for (const record of route.matched) {
-    const n = seen.get(record.path) ?? 0
-    seen.set(record.path, n + 1)
-    const key = n === 0 ? record.path : `${record.path}#${n}`
-    if (Object.hasOwn(serialized, key)) {
-      setLoaderData(router, record, shown, serialized[key])
-    } else if (n > 0 && Object.hasOwn(serialized, record.path)) {
-      setLoaderData(router, record, shown, serialized[record.path])
-    }
+  for (const [record, key] of blobKeys(route.matched)) {
+    if (Object.hasOwn(serialized, key)) setLoaderData(router, record, shown, serialized[key])
   }
 
   return true

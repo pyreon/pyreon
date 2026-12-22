@@ -27,10 +27,25 @@
       "import": "./src/happy-dom-hashchange-guard.ts",
       "types": "./src/happy-dom-hashchange-guard.ts"
     },
+    "./url-guard-cases": {
+      "bun": "./src/url-guard-cases.ts",
+      "import": "./src/url-guard-cases.ts",
+      "types": "./src/url-guard-cases.ts"
+    },
     "./built-lib": {
       "bun": "./src/built-lib.ts",
       "import": "./src/built-lib.ts",
       "types": "./src/built-lib.ts"
+    },
+    "./regex-steps": {
+      "bun": "./src/regex-steps.ts",
+      "import": "./src/regex-steps.ts",
+      "types": "./src/regex-steps.ts"
+    },
+    "./cookie-names": {
+      "bun": "./src/cookie-names.ts",
+      "import": "./src/cookie-names.ts",
+      "types": "./src/cookie-names.ts"
     },
     "./globals": {
       "types": "./src/globals.d.ts"

@@ -452,8 +452,11 @@ test.describe("SSR node deploy artifact", () => {
  * The href is the ROUTE PATH, which this SSR server returns as `text/html`, so
  * the browser fetched it as a module script and logged strict-MIME "Failed to
  * load module script" on EVERY hovered link. The fix warms the real chunk via
- * `router.preloadComponents(...)` and keeps only the valid `rel="prefetch" as="document"`
- * hint. This runs against the real built SSR server (route paths return HTML),
+ * `router.preloadComponents(...)`. The `rel="prefetch" as="document"` hint is
+ * gone too: it was a credentialed GET of the page, so the server ran the
+ * route's middleware, guards and loaders for a page the visitor may never
+ * open. A hover now requests no page from the server at all. This runs
+ * against the real built SSR server (route paths return HTML),
  * so it observes the ACTUAL browser console error — happy-dom can't.
  *
  * Bisect-verified: reverting `link.tsx` to the modulepreload injection fails
@@ -480,6 +483,12 @@ test.describe("zero <Link> prefetch — no modulepreload MIME error", () => {
     });
 
     await page.goto("/link-prefetch-probe");
+    // Every request for the hovered page's document (a prefetch of it would
+    // make the server run its middleware, guards and loaders).
+    const pageRequests: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === "/about") pageRequests.push(r.url());
+    });
     const link = page.locator(
       '[data-testid="link-prefetch-probe"] a[href="/about"]',
     );
@@ -496,10 +505,10 @@ test.describe("zero <Link> prefetch — no modulepreload MIME error", () => {
     await expect(
       page.locator('head link[rel="modulepreload"][href="/about"]'),
     ).toHaveCount(0);
-    // 3. The valid document prefetch IS present (the good half of doPrefetch).
-    await expect(
-      page.locator('head link[rel="prefetch"][href="/about"][as="document"]'),
-    ).toHaveCount(1);
+    // 3. No document prefetch, and no request for the page: the hover warms
+    // code only, never the server's render of a page nobody opened.
+    await expect(page.locator('head link[rel="prefetch"]')).toHaveCount(0);
+    expect(pageRequests).toEqual([]);
   });
 });
 
@@ -689,6 +698,37 @@ test.describe("server functions (<Form> + route action)", () => {
     await expect(page).toHaveURL(/\/about$/);
     await expect(page.getByTestId("about-page")).toBeVisible();
   });
+});
+
+test.describe("layouts and index pages at one path, each with a loader", () => {
+  for (const [start, next] of [
+    ["panel", "deep"],
+    ["deep", "panel"],
+  ] as const) {
+    test(`each shows its own data: load ${start}, click ${next}, go back`, async ({
+      page,
+    }) => {
+      const url = { panel: "/same-path", deep: "/same-path/deep" };
+      const expectOwn = async (name: "panel" | "deep") => {
+        await expect(page).toHaveURL(new RegExp(`${url[name]}$`));
+        await expect(page.getByTestId(`${name}-layout`)).toHaveText(`${name} layout`);
+        await expect(page.getByTestId(`${name}-index`)).toHaveText(`${name} index`);
+      };
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      await page.goto(url[start]);
+      // Hydrated: the data now on screen is what the browser read.
+      await page.waitForLoadState("networkidle");
+      await expectOwn(start);
+      await page.getByTestId(`to-${next}`).click();
+      await expectOwn(next);
+      await page.goBack();
+      await expectOwn(start);
+      await page.getByTestId(`to-${next}`).click();
+      await expectOwn(next);
+      expect(errors).toEqual([]);
+    });
+  }
 });
 
 test.describe("production truth (A1)", () => {

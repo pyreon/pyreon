@@ -126,7 +126,7 @@ export default function PostPage() { /* component body */ }
 | [`Link`](#link-component) | component | Default navigation link built on an `<a>` tag. |
 | [`useLink`](#uselink-hook) | hook | Composable that returns all link behavior —… |
 | [`createLink`](#createlink-function) | function | HOC that wraps any component with link behavior. |
-| [`prefetchRoute`](#prefetchroute-function) | function | Imperatively prefetch a route's JS chunk by injecting `<link rel="prefetch">` + `<link rel="modulepreload">` into… |
+| [`prefetchRoute`](#prefetchroute-function) | function | Imperatively warm a route's CODE (its lazy components and lazy `validateSearch`) through the active router's… |
 | [`Icon`](#icon-component) | component | Renders a FULL loaded SVG — it does NOT synthesize its own `<svg>` around hand-authored `<path>` children. |
 | [`createIcon`](#createicon-function) | function | Builds a reusable icon component from a LOADED svg — a raw `<svg>…</svg>` markup string (`?raw`) OR an imported SVG… |
 | [`iconsPlugin`](#iconsplugin-function) | function | Vite plugin (from `@pyreon/zero/server`): point it at a folder of `*.svg` files and it writes a strictly-typed generated… |
@@ -188,6 +188,7 @@ plugins: [pyreon(), zero({ base: '/blog/', mode: 'ssg' })]
 
 **Common mistakes**
 
+- Putting functions in `zero({ … })` (`middleware`, `isr.cacheKey`, `isr.responseFilter`, `isr.store`, `isr.tagsForRequest`, `isr.revalidateRequest`) — vite.config.ts is not part of the server, so they do not run, in `zero dev` or in production. Pass them to `createServer({ config: { middleware, isr } })` in `src/entry-server.ts`. The build stops when the entry does not have the first three, and warns about the others and about middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`)
 - Setting `base` in BOTH `vite.config.base` (or `vite build --base`) AND `zero({ base })` and expecting them to merge — an explicit `zero({ base })` wins; without it Vite's base (CLI flag, inline `build({ base })`, `vite.config.base`) is the ASSET base, and the ROUTE base (router links, `__ZERO_BASE__`, server routing) only when it is a path — a CDN URL or `./` leaves routes at `/`. `./` is rejected for every mode but `spa`, and `zero({ base })` itself must be a root-relative path (a CDN URL or `./` belongs in `vite.config.base`). Set base ONCE, in either place
 - Passing `layout` to `createApp` / `startClient` when fs-router already emits `_layout.tsx` as a parent route — double-mounts the layout. Drop the explicit option; `_layout.tsx` is the canonical layout registration
 - Mixing `mode: 'ssg'` with a runtime adapter that has no SSG branch (e.g. expecting `nodeAdapter` to write platform routing config under SSG) — node/bun/static adapters no-op for SSG; use vercel/cloudflare/netlify if you need platform routing emission
@@ -1107,16 +1108,18 @@ CSP (Content Security Policy) middleware — emits `Content-Security-Policy` hea
 **Example**
 
 ```tsx
+// src/entry-server.ts
 import { cspMiddleware } from '@pyreon/zero/csp'
 
-plugins: [pyreon(), zero({
+export default createServer({
+  routes,
   middleware: [cspMiddleware({
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'nonce-{{nonce}}'"],
+      scriptSrc: ["'self'", "'nonce'"],
     },
   })],
-})]
+})
 ```
 
 **See also:** `useRequestLocals`
@@ -1371,7 +1374,7 @@ const ButtonLink = createLink((props) => (
 function prefetchRoute(href: string): void
 ```
 
-Imperatively prefetch a route's JS chunk by injecting `<link rel="prefetch">` + `<link rel="modulepreload">` into `document.head`. Deduplicates — calling twice with the same `href` is a no-op. Backed by an LRU cache (MAX 200 entries) that evicts oldest entries AND removes their DOM nodes to prevent head-bloat across long SPA sessions.
+Imperatively warm a route's CODE (its lazy components and lazy `validateSearch`) through the active router's `preloadComponents`. Code only: no loader, no guard, no request to the server but the JS chunks, and nothing injected into `document.head`. No-op on the server and with no active router; a repeat is a component-cache hit.
 
 **Example**
 

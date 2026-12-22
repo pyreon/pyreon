@@ -7,9 +7,8 @@
  * because a response interceptor has no way back into the chain.
  */
 
-import { resolveAgainstAmbientOrigin } from '../request-context'
+import { isSameOrigin } from '../origin'
 import type { HttpMiddleware, HttpRequest } from '../types'
-import { isAbsoluteUrl } from '../url'
 import { discardBody, isReplayable } from './body'
 
 type TokenSource = () => string | null | undefined
@@ -26,15 +25,6 @@ type TokenSource = () => string | null | undefined
  */
 const tokenSources = new WeakMap<Headers, TokenSource>()
 
-const PLACEHOLDER_ORIGIN = 'http://pyreon.invalid'
-
-function currentOrigin(): string {
-  const location = (globalThis as { location?: { origin?: unknown } }).location
-  return typeof location?.origin === 'string' && location.origin !== 'null'
-    ? location.origin
-    : PLACEHOLDER_ORIGIN
-}
-
 /**
  * True when the request targets the client's `baseUrl` origin.
  *
@@ -44,24 +34,7 @@ function currentOrigin(): string {
  * token with it. With no `baseUrl` there is no boundary to enforce.
  */
 function targetsBaseOrigin(request: HttpRequest): boolean {
-  const base = request.baseUrl
-  if (!base) return true
-  // Fast path: the URL was joined under the base, so it starts with it.
-  const trimmed = base.endsWith('/') ? base.slice(0, -1) : base
-  if (request.url === trimmed || request.url.startsWith(`${trimmed}/`)) return true
-  // A root-relative URL on a root-relative base is same-origin by definition.
-  if (!isAbsoluteUrl(request.url) && !isAbsoluteUrl(base) && !request.url.startsWith('//')) {
-    return true
-  }
-  const origin = currentOrigin()
-  try {
-    return (
-      new URL(request.url, origin).origin ===
-      new URL(resolveAgainstAmbientOrigin(base), origin).origin
-    )
-  } catch {
-    return false
-  }
+  return !request.baseUrl || isSameOrigin(request.url, request.baseUrl)
 }
 
 export interface BearerOptions {
@@ -81,6 +54,9 @@ export interface BearerOptions {
  * `token` is called per request, so a signal read inside it stays current:
  * `bearer(() => session().token)`. Return a nullish value to send no header
  * (an anonymous request), rather than an empty `Bearer `.
+ *
+ * Goes after every middleware that changes `request.url`: the URL is compared
+ * with `baseUrl` here, and a later rewrite takes the token along.
  *
  * If you call the client from inside a TRACKED scope, wrap the body in
  * `untrack` — a request is imperative and must not subscribe the

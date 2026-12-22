@@ -364,14 +364,14 @@ describe('useLinking — scheme allowlist', () => {
     expect(warn).toHaveBeenCalled()
   })
 
-  it('still opens http(s), mailto, tel and relative URLs', () => {
+  it('still opens http(s), mailto, tel, sms and relative URLs', () => {
     const open = vi.fn()
     vi.spyOn(window, 'open').mockImplementation(open)
     const linking = useLinking()
-    for (const url of ['https://a.dev', 'http://a.dev', 'mailto:a@b.c', 'tel:+100', '/docs']) {
+    for (const url of ['https://a.dev', 'http://a.dev', 'mailto:a@b.c', 'tel:+100', 'sms:+100', '/docs']) {
       linking.openUrl(url)
     }
-    expect(open).toHaveBeenCalledTimes(5)
+    expect(open).toHaveBeenCalledTimes(6)
   })
 })
 

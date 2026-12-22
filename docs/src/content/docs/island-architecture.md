@@ -63,9 +63,9 @@ Rule of thumb: if you'd write `<App />` and hydrate the whole tree under it, use
 
 **Server side.** `island(loader, options)` wraps an async component import and returns a `ComponentFn`. During SSR/SSG it:
 
-1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)).
+1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)). A `hydrate: 'never'` island, and any island inside one, skips this step: nothing in the browser reads those props.
 2. Resolves the dynamic import and renders the component output **inside** a `<pyreon-island>` element, so the static HTML carries the island's first-paint content (good for SEO, no-JS visitors, and avoiding layout shift).
-3. Stamps the element with `data-component`, `data-props`, `data-hydrate`, and (when relevant) `data-prefetch` attributes.
+3. Stamps the element with `data-component`, `data-props` (not for `'never'`), `data-hydrate`, and (when relevant) `data-prefetch` attributes.
 
 Every non-island component renders to plain HTML with no client wiring.
 
@@ -233,7 +233,9 @@ export const DarkModeWidget = island(() => import('./components/DarkMode'), {
 
 ### `'never'` — render only, zero client JS
 
-The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity.
+The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity. Its props, and those of any island inside it, are not written to the page, so they can also be children, functions and class instances.
+
+Other data on the page is not affected: what a route's `loader` returns is still sent on a page that hydrates, and an island that hydrates around the `'never'` one still writes its own props. Keep a value that must stay on the server out of both.
 
 ```tsx
 export const StaticBadge = island(() => import('./components/StaticBadge'), {
@@ -276,12 +278,13 @@ Prefetch is suppressed (no `data-prefetch` attribute emitted) when paired with `
 
 ## Props serialization
 
-Island props are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`:
+The props of an island that hydrates are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`:
 
 | Prop value                                                | Survives the SSR-to-client roundtrip?                                                                                  |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Strings, finite numbers, booleans, `null`, arrays, plain objects | Yes — JSON-native, byte-identical.                                                                              |
 | `Date`, `Map`, `Set`, `RegExp`, `BigInt`                  | Yes — tagged with an internal `__pyreon_t` marker on the wire; the client decoder restores the real type, not an ISO string or empty object. |
+| Elements and fragments in a prop other than `children`, built with `h()` | Yes for an `island()`, without their functions (event handlers, accessors). A component becomes `null` with a dev-mode error, and so does any JSX in the props of a `serverIsland()`: those travel in a URL and carry data only. |
 | Functions, symbols, `undefined`                           | Dropped silently on plain objects (mirrors `JSON.stringify`); replaced with `null` in arrays / `Map` values / `Set` items. |
 | `children`                                                | Dropped (with a dev-mode warning — it's the most common surprise).                                                     |
 | Instances of custom classes                               | Fail loud — a dev-mode error naming the prop path + constructor; props fall back to `{}`.                              |

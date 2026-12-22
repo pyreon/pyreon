@@ -90,7 +90,7 @@ describe('the child walk', () => {
       warn.mockClear()
       // A type that is neither a tag nor a component (a bare symbol) is
       // stringified rather than dressed up as an element.
-      resolve([{ type: Symbol('mystery'), props: {}, children: [] }])
+      resolve([h(Symbol('mystery') as never, null)])
       expect(warn.mock.calls.map(String).join()).toContain('mystery')
     } finally {
       warn.mockRestore()

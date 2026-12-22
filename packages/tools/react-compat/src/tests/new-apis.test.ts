@@ -436,8 +436,11 @@ describe('isValidElement', () => {
     expect(isValidElement({ props: {} })).toBe(false)
   })
 
-  test('returns true for object with type and props', () => {
-    expect(isValidElement({ type: 'div', props: {} })).toBe(true)
+  test('returns true for an element, false for a plain object with its keys', () => {
+    const element = h('div', null)
+    expect(isValidElement(element)).toBe(true)
+    expect(isValidElement({ ...element })).toBe(true)
+    expect(isValidElement(JSON.parse(JSON.stringify(element)))).toBe(false)
   })
 })
 

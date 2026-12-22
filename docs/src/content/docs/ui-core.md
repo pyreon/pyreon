@@ -374,7 +374,7 @@ App code never calls either function: `setThemeEngine` exists for `@pyreon/unist
 ```tsx
 import { merge, omit, pick, get, set } from '@pyreon/ui-core'
 
-merge({ a: 1 }, { b: 2 }) // { a: 1, b: 2 } — deep merge, plain-object recursion
+merge({ a: 1 }, { b: 2 }) // { a: 1, b: 2 } — deep merge, plain-object recursion; arrays and JSX are replaced
 omit({ a: 1, b: 2, c: 3 }, ['b']) // { a: 1, c: 3 }
 pick({ a: 1, b: 2, c: 3 }, ['a']) // { a: 1 }
 get({ a: { b: 1 } }, 'a.b') // 1 (dot/bracket paths; default value supported)

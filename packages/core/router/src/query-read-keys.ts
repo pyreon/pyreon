@@ -243,7 +243,7 @@ export interface LoaderKeyHost {
   /** The record's key without the search: path + params. */
   base: (record: RouteRecord, route: LoaderKeySource) => string
   /** Drop a cache entry whose key turned out too narrow (a late read). */
-  drop: (key: string) => void
+  drop: (record: RouteRecord, key: string) => void
 }
 
 /** How a router keys loader results without `loaderKey`. @internal */
@@ -326,7 +326,7 @@ function createQueryReadKeying(host: LoaderKeyHost): LoaderKeying {
       const invalidate = (): void => {
         late = null
         queryReads.set(record, 'all')
-        host.drop(key)
+        host.drop(record, key)
       }
       if (touched === null) late = invalidate
       else touched.onLateRead(invalidate)

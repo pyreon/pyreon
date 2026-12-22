@@ -1,8 +1,8 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _onEveryAnswer } from './answer-headers'
-import { matchGlob } from './cache-glob'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
-import { _headerOnly } from './shared-cache-gate'
+import { _doesNotProtect, _headerOnly } from './shared-cache-gate'
+import { matchGlob } from './wildcards'
 
 export type { HeaderOnlyMiddleware } from './shared-cache-gate'
 
@@ -114,11 +114,13 @@ export function securityHeaders(): HeaderOnlyMiddleware {
  * Actual compression is handled by the runtime (Bun/Node) or reverse proxy.
  */
 export function varyEncoding(): HeaderOnlyMiddleware {
-  return _headerOnly((ctx: MiddlewareContext) => {
+  const mw = _headerOnly((ctx: MiddlewareContext) => {
     const existing = ctx.headers.get('Vary')
     if (!existing?.includes('Accept-Encoding')) {
       ctx.headers.set('Vary', existing ? `${existing}, Accept-Encoding` : 'Accept-Encoding')
     }
     _onEveryAnswer(ctx, new Headers({ Vary: 'Accept-Encoding' }))
   })
+
+  return _doesNotProtect(mw)
 }

@@ -1,6 +1,7 @@
 /* oxlint-disable max-params, max-lines-per-function -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing; and its hydration and client halves share one closure state (key, nodes, anchor), which splitting into functions cost bytes in every bundle that imports it (the runtime-dom size budget) */
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
+import type { KeepingEffect } from '@pyreon/reactivity/internal'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
@@ -76,7 +77,7 @@ function falsyText(v: unknown): VNodeChild {
  * - `test` with `.direct` (a signal or computed: the compiler passes
  *   `row.done` for `{row.done() ? …}`, with the receiver rule `_bindText`
  *   uses) and branches that run no user code subscribe directly: no effect.
- *   Otherwise one effect-grade boundary (`_effectOwned`) owns the reads.
+ *   Otherwise one effect-grade boundary (`_effectOwned`, keeping) owns the reads.
  *
  * Teardown disposes the branch's bindings and leaves its nodes: `_cond` is only
  * emitted inside a template's bind, so its anchor and branch are inside the
@@ -122,6 +123,11 @@ export function _cond(
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   let key: unknown = COND_UNSET
   let cl: (() => void) | null | undefined = null
+  // OWNERSHIP: what an arm registers while it is built (the effect of a nested
+  // `_cond`, an `effect()` or `onCleanup()` in a ref of a plain element) belongs
+  // to the ARM, not to the run that built it: the next run may keep the arm.
+  // `null`: the slot was unmounted, perhaps by user code in the middle of a run.
+  let e: KeepingEffect | null | undefined
   // HYDRATION: an adopted slot (`serverSlot`) is adopted by the boundary's
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
@@ -157,6 +163,7 @@ export function _cond(
   const direct = test.direct !== undefined && typeof a !== 'function' && typeof b !== 'function'
   // ONE closure is both the subscriber (direct tier) and the effect body: the
   // per-instance closures are what a `_cond` retains for the row's lifetime.
+  // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
@@ -173,15 +180,27 @@ export function _cond(
       return
     }
     const br = v ? a : b
-    // A throw while BUILDING leaves the key and the current arm as they are,
-    // so the next run retries (as `_mountSlot` does).
+    // What the current arm registered ends before the next arm is built, so a
+    // ref of the old arm lets go of a shared key before the new one takes it.
+    // That arm is not whole any more: were building to throw, the next run must
+    // build it again.
+    if (e && e.dispose(true)) {
+      // A cleanup unmounted the page: there is nothing left to build into.
+      if ((e as KeepingEffect | null) === null) return
+      key = COND_UNSET
+    }
+    // Otherwise a throw while BUILDING leaves the key and the current arm as they
+    // are, so the next run retries (as `_mountSlot` does).
     const value: VNodeChild =
       typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && br()
     // Recorded before obtaining. (After obtaining is equivalent: no run nests
     // inside this one under the batch contract, and the mount and the slot
     // hydrator report a user-code throw instead of letting it escape.)
     key = k
-    if (cl) runUntracked(cl)
+    // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
+    const old = cl
+    cl = null
+    if (old) runUntracked(old)
     // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
     // value goes to the slot hydrator as an accessor that reads NOTHING, so
     // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
@@ -193,6 +212,8 @@ export function _cond(
       cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
       if (!open) parent.appendChild(placeholder)
     } else cl = runUntracked(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+    // Unmounted while the arm was built or mounted: nobody else will end it.
+    if (e === null && cl) runUntracked(cl)
   }
   if (direct) {
     // Subscribe BEFORE the first run builds the branch (see ORDER above). The
@@ -209,23 +230,26 @@ export function _cond(
   // or onMount, a binding) is delivered after this run, in subscription order
   // — this boundary first, so it disposes the arm before the arm's own
   // bindings see the new value — instead of re-running this effect nested.
-  let e!: ReturnType<typeof _effectOwned>
   batch(() => {
-    e = _effectOwned(update)
+    e = _effectOwned(update, true)
   })
   if (process.env.NODE_ENV !== 'production') {
-    if (_condDead.get(placeholder) === true) _rdDropBinding(e)
-    else _rdLabelBinding(e, 'child', parent, undefined, 1)
+    if (_condDead.get(placeholder) === true) _rdDropBinding(e as KeepingEffect)
+    else _rdLabelBinding(e as KeepingEffect, 'child', parent, undefined, 1)
   }
 
   return () => {
-    e.dispose()
+    const own = e as KeepingEffect
+    e = null
+    if (own) own.dispose()
     // Disposes the arm's bindings and LEAVES its nodes, which leave with the
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.
     // Called directly, as `mountReactive`'s teardown calls its cleanup: a
     // closure here would be allocated for every row a list clears.
-    if (cl) _detachAsUnit(placeholder.parentNode ?? parent, cl)
+    const end = cl
+    cl = null
+    if (end) _detachAsUnit(placeholder.parentNode ?? parent, end)
   }
 }
 

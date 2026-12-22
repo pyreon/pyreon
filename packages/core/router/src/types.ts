@@ -427,7 +427,7 @@ export interface LoaderContext {
    * @example
    * loader: ({ request }) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
-   *   const sid = cookie.match(/sid=([^;]+)/)?.[1]
+   *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')
    *   return { sid }
    * }
@@ -510,6 +510,20 @@ export interface RouteRecord<TPath extends string = string> {
    */
   hasServerLoader?: boolean
   /**
+   * Let a link prefetch (`<RouterLink prefetch>`, `prefetchLoaderData`) run
+   * this record's `loader` ahead of a navigation. Default: off: a prefetch
+   * warms the route's code and never runs a loader on its own authority.
+   *
+   * Setting it is your statement that the loader is safe to run for a visitor
+   * who may never navigate here, including one this route's guards or
+   * middleware would refuse: a prefetch runs no guard (guards have side
+   * effects and redirect, so they cannot run on a hover). The loader must be
+   * idempotent, change nothing, and get its data from a source that checks
+   * access itself. Only `loader` is prefetched; a server loader
+   * (`hasServerLoader`) never is.
+   */
+  prefetchLoader?: boolean
+  /**
    * When true, the router shows cached loader data immediately (stale) and
    * revalidates in the background. The component re-renders once fresh data arrives.
    * Only applies when navigating to a route that already has cached loader data.
@@ -517,7 +531,8 @@ export interface RouteRecord<TPath extends string = string> {
   staleWhileRevalidate?: boolean
   /**
    * Cache key function for loader data. Returns a string key derived from
-   * route params/query. When the key matches cached data, the loader is
+   * route params/query. A key belongs to its loader function: two different
+   * loaders with the same key each keep their own data. When the key matches cached data, the loader is
    * skipped (cache hit). Default: path + params + the values of the query
    * parameters the loader READ on its last run (`ctx.query` records them;
    * enumerating it counts as reading all of them), so a loader that reads no
@@ -885,8 +900,9 @@ export interface Router<TNames extends string = string> {
   /**
    * Invalidate cached loader data. Forces loaders to re-run on next navigation.
    * - No args: invalidate ALL cached loader data
-   * - String: invalidate by cache key (as returned by `loaderKey`)
-   * - Function: invalidate entries where the predicate returns true
+   * - String: invalidate by cache key (as returned by `loaderKey`), for every loader that uses it
+   * - Function: invalidate entries where the predicate returns true. It also
+   *   sees the keys of loaders that are running, and may see a key twice
    *
    * To refresh the CURRENT route's data in place (mutation-then-refresh
    * flows), use {@link revalidate} instead — `invalidateLoader` only takes
@@ -905,7 +921,9 @@ export interface Router<TNames extends string = string> {
    *   background per their contract);
    * - a loader that throws `redirect()` navigates (replace semantics);
    * - a real navigation starting mid-revalidate supersedes it (the fresh
-   *   navigation's loaders win — no torn state).
+   *   navigation's loaders win — no torn state);
+   * - before the first navigation's guards have passed it runs no `loader`:
+   *   `await router.isReady()` first.
    *
    * @example
    * await api.deletePost(id)
@@ -1040,8 +1058,14 @@ export interface RouterInstance extends Router {
    * redirect to that navigation's target.
    */
   _approveInitial: (path: string, fromPath?: string) => Promise<boolean>
-  /** Whether `path` is the router's initial path (the `url` it was created at), compared canonically. */
-  _isInitialPath: (path: string) => boolean
+  /** Whether `path` is the URL the router is at: path and query, compared canonically; the hash aside. */
+  _isOwnUrl: (path: string) => boolean
+  /**
+   * Did the guards approve exactly this URL (path and query)? The one rule for
+   * running a loader outside a navigation; `prefetchLoader` is the only other
+   * way. Ask at the moment the loader starts: a navigation may have moved on.
+   */
+  _loadersApproved: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
    * cancelled / redirected it on the server. `RouterView` renders nothing
@@ -1073,7 +1097,7 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
-  /** Key-based loader cache: cacheKey → { data, timestamp } */
+  /** Loader cache: `<loader id>:<cache key>` → { data, timestamp }. Each loader function has its own entries. */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**
    * Run a record's loader through the router's cache + in-flight dedup
@@ -1086,7 +1110,7 @@ export interface RouterInstance extends Router {
    */
   _executeLoader(record: RouteRecord, ctx: LoaderContext, route: Pick<ResolvedRoute, 'params' | 'query'>): Promise<unknown>
   /**
-   * In-flight loader dedup: cacheKey → { promise, signal }.
+   * In-flight loader dedup: `<loader id>:<key>` → { promise, signal }.
    * Tracking the signal lets dedup skip an in-flight entry whose signal is
    * already aborted — otherwise nav-2 would inherit nav-1's aborted promise
    * (`router.push` aborts the previous nav's controller before starting the

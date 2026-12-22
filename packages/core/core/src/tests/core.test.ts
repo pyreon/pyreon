@@ -1298,12 +1298,7 @@ describe('Switch — edge cases', () => {
 
   test('Match with children in props.children (not vnode.children)', () => {
     // When using explicit props.children instead of h() rest args
-    const matchVNode = {
-      type: Match,
-      props: { when: () => true, children: 'from-props' },
-      children: [],
-      key: null,
-    } as unknown as VNodeChild
+    const matchVNode = h(Match, { when: () => true, children: 'from-props' })
     const result = Switch({ children: [matchVNode] })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('from-props')

@@ -17,6 +17,7 @@
 import { transformJSX } from '@pyreon/compiler'
 import { query } from '@pyreon/test-utils'
 import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { NATIVE_MARK } from '@pyreon/core/internal'
 import { _bind, renderEffect, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -389,7 +390,7 @@ describe.each(SINKS)('#5182 review — a static twin is disposed with its templa
 // returned disposers. A <For> row `<tr class={r.cls}><td title={r.label}>…`
 // otherwise kept a `_disposeN` closure per row with no function anywhere.
 describe('#5182 review — a template that binds nothing registers no cleanup', () => {
-  type Item = { __isNative: true; cleanup: (() => void) | null }
+  type Item = { $$pyreon: symbol; cleanup: (() => void) | null }
   const item = (source: string, globals: Record<string, unknown>, props: Record<string, unknown> = {}) =>
     (build(source, globals) as (p: Record<string, unknown>) => Item)(props)
 
@@ -400,7 +401,7 @@ describe('#5182 review — a template that binds nothing registers no cleanup', 
       {},
       { r },
     )
-    expect(native.__isNative).toBe(true)
+    expect(native.$$pyreon).toBe(NATIVE_MARK)
     expect(native.cleanup).toBeNull()
   })
 

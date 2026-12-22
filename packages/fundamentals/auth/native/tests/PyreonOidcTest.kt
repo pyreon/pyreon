@@ -120,6 +120,7 @@ fun main() {
     testOidcRejections()
     testOidcAbandonedFlowsAreSwept()
     testOidcMalformedCallbackIsUnknownFlow()
+    testOidcTakenFlowGoesBackWithItsAge()
     println("[PyreonOidcTest] all smoke tests passed")
 }
 
@@ -141,6 +142,18 @@ fun testOidcAbandonedFlowsAreSwept() {
 fun testOidcMalformedCallbackIsUnknownFlow() {
     val core = PyreonAuthCore(CountingStore())
     raises<PyreonAuthError.UnknownFlow>("bad % escape") { core.complete("https://app.example/cb?state=%zz&code=a", ISS) }
+}
+
+/** A taken flow goes back with its age, and an issuer matches with and without its final slash. */
+fun testOidcTakenFlowGoesBackWithItsAge() {
+    val core = PyreonAuthCore(CountingStore())
+    val started = System.currentTimeMillis()
+    val back = cb(begin(core, started), "&code=a")
+    core.restore(core.take(back, "$ISS/", started))
+    raises<PyreonAuthError.FlowExpired>("restored, then expired") { core.take(back, ISS, started + PyreonAuthCore.FLOW_TTL_MS + 1) }
+    raises<PyreonAuthError.IssuerMismatch>("another issuer") { core.take(back, "${ISS}x") }
+    core.take(back, ISS)
+    raises<PyreonAuthError.UnknownFlow>("taken once") { core.take(back, ISS) }
 }
 
 /** The in-memory secure store, counting its entries. */

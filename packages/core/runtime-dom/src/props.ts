@@ -1,15 +1,10 @@
 import type { ClassValue, Props } from '@pyreon/core'
 import {
   cx,
-  isElementEventHandlerAttr,
-  isUnsafeUrl,
   normalizeStyleValue,
   toKebabCase,
-  isUrlAttr,
 } from '@pyreon/core'
-import {
-  isSafeImageDataUri,
-} from '@pyreon/core/internal'
+import { isElementReplacingProp, isRefusedName, safeDomValue } from '@pyreon/core/internal'
 
 import { batch } from '@pyreon/reactivity'
 import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
@@ -100,31 +95,17 @@ export function applyProps(el: Element, props: Props, skipKey?: string): Cleanup
     // Getter-shaped descriptors come from `makeReactiveProps` unwrapping
     // compiler-emitted `_rp(() => signal())`. A plain `props[key]` read would fire
     // the getter once at mount and store the resolved value, breaking
-    // signal-driven reactivity. Detecting the descriptor and wrapping the read in
-    // `renderEffect` is equivalent to applyProp's function-value branch, routed
-    // through the descriptor instead of the value — the final consumer that keeps
-    // the getter intact end-to-end.
-    const descriptor = Object.getOwnPropertyDescriptor(props, key)
-    let c: Cleanup | null
-    if (descriptor?.get) {
-      c = _renderBind(() => {
-        // A getter's VALUE can itself be an accessor: a primitive's helper
-        // object (`getItemProps()` → `{ tabIndex: () => 0 | -1 }`) spread onto
-        // a rocketstyle element reaches here with the function behind a getter
-        // — the descriptor path never took `applyProp`'s function branch, so
-        // the closure hit `applyStaticProp` and was stringified into the
-        // attribute (warned as "received a function", 12× per ui-components
-        // scan, from Rating / Tree / SegmentedControl / NavLink / ScrollArea).
-        // Resolving here, inside the tracked frame, keeps it live either way.
-        let value = (props as Record<string, unknown>)[key]
-        if (typeof value === 'function') value = (value as () => unknown)()
-        applyStaticProp(el, key, value)
-      })
-      // Dev: the setter named this binding; drop the creation site (this file).
-      if (process.env.NODE_ENV !== 'production') _rdLabelBinding(c, null, null, undefined, null)
-    } else {
-      c = applyProp(el, key, props[key])
-    }
+    // signal-driven reactivity. So a getter goes to `applyProp` as what it is, an
+    // accessor: read inside the binding, and resolved once more when its value is
+    // itself an accessor (a helper object's `{ tabIndex: () => 0 | -1 }` behind a
+    // getter). An event handler is a value, not something to read again.
+    const c = applyProp(
+      el,
+      key,
+      Object.getOwnPropertyDescriptor(props, key)?.get && !EVENT_RE.test(key)
+        ? () => (props as Record<string, unknown>)[key]
+        : props[key],
+    )
     if (c) {
       if (!first) {
         first = c
@@ -503,10 +484,12 @@ function applyStaticProp(el: Element, key: string, value: unknown): void {
     )
   }
 
-  // innerHTML — sanitized via Sanitizer API or fallback allowlist sanitizer.
+  // innerHTML — sanitized by the app's own sanitizer when one is registered
+  // (`setSanitizer`: its policy holds in every browser), else by the browser's
+  // Sanitizer API, else by the fallback allowlist sanitizer.
   if (key === 'innerHTML') {
     const html = String(value ?? '')
-    if (typeof (el as HTMLElement & { setHTML?: (h: string) => void }).setHTML === 'function') {
+    if (!_customSanitizer && typeof (el as HTMLElement & { setHTML?: (h: string) => void }).setHTML === 'function') {
       ;(el as HTMLElement & { setHTML: (h: string) => void }).setHTML(html)
     } else {
       ;(el as HTMLElement).innerHTML = sanitizeHtml(html)
@@ -533,6 +516,9 @@ export function applyProp(el: Element, key: string, value: unknown): Cleanup | n
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.applyProp')
   // Event listener: onClick → "click"
   if (EVENT_RE.test(key)) return applyEventProp(el, key, value)
+  // Refused NAMES before the binding below, which calls a function value: a
+  // handler under a lowercase name (`onclick: fn`) must not run at mount.
+  if (isBlockedName(el, key, value)) return null
 
   // Reactive prop — a function value is an accessor closure (the JSX compiler
   // emits `prop={someExpr(signal())}` as a thunk so the prop tracks the signal).
@@ -886,12 +872,33 @@ function removeAttr(el: Element, key: string): void {
  * which the DOM specifies to match by qualified name and which was measured
  * removing an XLink-namespaced `xlink:href` correctly in Chromium. Adding a
  * namespaced removal path would be a second spelling with nothing to gain.
+ *
+ * An OBJECT is handed over as it is: `setAttribute` takes its text once, and a
+ * page that enforces Trusted Types needs the trusted object itself.
  */
-function setAttrNsAware(el: Element, rawKey: string, value: string): void {
+function setAttrNsAware(el: Element, rawKey: string, raw: unknown): void {
   const key = foreignAttrName(el, rawKey)
   const ns = foreignAttrNamespace(el, key)
+  const value = (typeof raw === 'object' ? raw : String(raw)) as string
   if (ns === null) el.setAttribute(key, value)
   else el.setAttributeNS(ns, key, value)
+}
+
+/**
+ * The nullish / boolean / text rules of an attribute, for `setStaticProp` (h()
+ * path) and `applyAttrProp` (`_setAttr`, compiled path):
+ *   - `null` / `undefined` / `false` remove it, `true` writes it empty (HTML
+ *     boolean attributes are presence-only);
+ *   - a boolean on `aria-*` is the STRING "true" / "false": ARIA state is a
+ *     string enum, so `aria-checked={true}` must be `aria-checked="true"`, never
+ *     the presence-only `aria-checked=""` that assistive tech reads as unchecked.
+ *     Mirrors runtime-server, so hydration sees identical markup;
+ *   - anything else is written as its text.
+ */
+function writeAttr(el: Element, key: string, value: unknown): void {
+  if (typeof value === 'boolean' && key.startsWith('aria-')) value = String(value)
+  if (value == null || value === false) removeAttr(el, key)
+  else setAttrNsAware(el, key, value === true ? '' : value)
 }
 
 /**
@@ -919,11 +926,9 @@ function setAttrNsAware(el: Element, rawKey: string, value: string): void {
  * DOM_PROPS set (`value`/`checked`/…) to a property assignment BEFORE a
  * value reaches this helper. Media `muted` needs both a live property write
  * and its existing attribute reflection here. This omits other DOM_PROPS AND
- * the `key in el` property routing — it mirrors ONLY `setStaticProp`'s
- * `value == null` / boolean-aria / boolean tail. Keep those three
- * branches byte-identical to `setStaticProp`'s (same ARIA charCode probe)
- * so the template and `h()` paths can never drift on this attribute
- * class. Mirrors the `applyStyleProp`→`_setStyle` /
+ * the `key in el` property routing: it shares only `writeAttr`, the nullish /
+ * boolean / text rules, with `setStaticProp`, so the template and `h()` paths
+ * cannot drift on this attribute class. Mirrors the `applyStyleProp`→`_setStyle` /
  * `applyClassProp`→`_setClass` extractions.
  */
 // A media element's `muted` attribute controls defaultMuted, not its live audio
@@ -937,14 +942,14 @@ function applyMediaMutedProp(el: Element, value: unknown): void {
 
 export function applyAttrProp(el: Element, key: string, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'attr', key)
-  // Event-handler NAMES first — BEFORE the accessor resolution below, which is
+  // Refused NAMES first — BEFORE the accessor resolution below, which is
   // the load-bearing ordering. `_setAttr` is the compiled sink for every generic
   // dynamic attribute, and a lowercase handler name reaches it (the compiler's
   // own `on*` skip is `/^on[A-Z]/`, camelCase-only), so `onclick={expr}` wrote a
   // live handler on plain HTML — and a FUNCTION-valued one was CALLED here to
   // produce the string, executing user code during render exactly as the SSR
   // half of this bug did. Refusing above the call closes both.
-  if (isBlockedHandlerAttr(el, key, value)) return
+  if (isBlockedName(el, key, value)) return
   if (typeof value === 'function') {
     // Callable-as-accessor, mirroring `applyProp`'s function branch and SSR's
     // `renderProp`. A BARE IDENTIFIER holding an accessor —
@@ -959,43 +964,22 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
     // reads it made are attributed to this element (#4446).
     if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'attr', key)
   }
-  // URL guard — the SAME predicate `setStaticProp` runs as its FIRST branch
-  // (`isBlockedUrl`), so a compiled `<a href={u}>` refuses exactly what the h()
-  // and SSR paths refuse. This helper is the sink for EVERY dynamic
-  // `href`/`src`/`action`/`formaction`/`data`/`poster`/`cite`/`xlink:href` the
-  // template path emits — including `_bindDirect`'s bare-signal updater
-  // `(v) => _setAttr(el, name, v)` — so a missing branch here is not a
-  // divergence on an edge case, it is `javascript:` reaching the DOM from every
-  // compiled app while the runtime path blocks it. Runs AFTER the accessor
-  // resolution above for the same reason `_ssrAttrUrl` resolves first: the
-  // guard inspects strings, and a function returning `javascript:` would sail
-  // past it. A blocked write leaves the attribute untouched (the last SAFE
-  // value stays), mirroring `setStaticProp`'s early return.
-  if (isBlockedUrl(el, key, value)) return
   // A custom element takes the h() path's writer whole (`setStaticProp`), so
-  // its property-or-attribute rule (`setCustomElementProp`, #5216) and its
-  // attribute writes are one implementation for both paths.
+  // its property-or-attribute rule (`setCustomElementProp`, #5216), its URL
+  // guard and its attribute writes are one implementation for both paths.
   if (el.localName.includes('-')) {
     setStaticProp(el, key, value)
     return
   }
   if (key === 'muted') applyMediaMutedProp(el, value)
-  if (value == null) {
-    removeAttr(el, key)
-    return
-  }
-  if (typeof value === 'boolean') {
-    if (key.charCodeAt(0) === 97 /* 'a' */ && key.startsWith('aria-')) {
-      setAttrNsAware(el, key, value ? 'true' : 'false')
-    } else if (value) {
-      setAttrNsAware(el, key, '')
-    } else {
-      removeAttr(el, key)
-    }
-
-    return
-  }
-  setAttrNsAware(el, key, String(value))
+  // URL guard — the SAME `guardUrl` `setStaticProp` runs as its FIRST branch,
+  // so a compiled `<a href={u}>` refuses exactly what the h() and SSR paths
+  // refuse. This helper is the sink for EVERY dynamic `href`/`src`/`action`/
+  // `formaction`/`data`/`poster`/`cite`/`xlink:href` the template path emits —
+  // including `_bindDirect`'s bare-signal updater `(v) => _setAttr(el, name, v)`.
+  // Runs AFTER the accessor resolution above: what is written is the accessor's
+  // result, so that is what is judged.
+  writeAttr(el, key, guardUrl(el, key, value))
 }
 
 /**
@@ -1215,56 +1199,52 @@ function applyInputBooleanProp(
 }
 
 /**
- * The url-guard predicate shared by `setStaticProp` (h() path) and
- * `applyAttrProp` (`_setAttr`, compiled path): true when `key` is a URL-bearing
- * attribute and `value` is a `javascript:`/`data:` URL that is not a safe image
- * data URI on an image-context element. ONE function so the two paths cannot
- * drift on what they refuse — the sanitizer (`sanitizer.ts`) and SSR
- * (`renderProp`) run the same three checks over the same `URL_ATTRS`.
+ * The URL guard shared by `setStaticProp` (h() path) and `applyAttrProp`
+ * (`_setAttr`, compiled path): core's `safeDomValue`, plus a dev warning. It
+ * gives what may be written, converted once, and `null` for a refused URL. A
+ * refused URL is then written like any `null`: the attribute is absent, on the
+ * first write and on an update, as in the server's markup for the same state.
  */
-function isBlockedUrl(el: Element, key: string, value: unknown): boolean {
-  if (
-    isUrlAttr(key) &&
-    typeof value === 'string' &&
-    isUnsafeUrl(value) &&
-    !isSafeImageDataUri(el.tagName, key, value)
-  ) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(`[Pyreon] Blocked unsafe URL in "${key}" attribute: ${value}`)
-    }
-
-    return true
-  }
-
-  return false
-}
-
-/**
- * Refuse an event-handler NAME at an attribute sink — the client twin of SSR's
- * `renderPropSkipped` skip.
- *
- * Writing one is not a cosmetic divergence, it is script execution: measured in
- * real Chromium, `setAttribute('onclick', 'window.x = 1')` on an HTML div AND on
- * an SVG `<rect>` both ran the string on the next click. Returning silently
- * (no write, last value kept) mirrors `isBlockedUrl`'s early return and SSR's
- * drop, so the paths agree on the absent attribute.
- *
- * WHICH lowercase names are handlers is asked of the ELEMENT
- * (`isElementEventHandlerAttr`, `key in el`) — the engine's exact answer —
- * rather than shipping `EVENT_HANDLER_ATTRS` to every client bundle. SSR has no
- * element to ask and keeps the list.
- */
-function isBlockedHandlerAttr(el: Element, key: string, value: unknown): boolean {
-  if (!isElementEventHandlerAttr(el, key)) return false
-  if (process.env.NODE_ENV !== 'production') {
+function guardUrl(el: Element, key: string, value: unknown): unknown {
+  const safe = safeDomValue(el, key, value)
+  if (process.env.NODE_ENV !== 'production' && safe === null && value !== null) {
     console.warn(
-      `[Pyreon] Refused to write event-handler attribute "${key}" (${typeof value}). ` +
-        `An inline handler attribute is executable markup. Use the camelCase prop ` +
-        `(onClick={fn}) — it binds a real listener instead of serializing a string.`,
+      `[Pyreon] Blocked unsafe URL in "${key}" attribute: ${typeof value === 'string' ? value : `(${typeof value})`}`,
     )
   }
 
-  return true
+  return safe
+}
+
+/**
+ * Refuse a prop by its NAME, whatever its value — the client twin of SSR's
+ * `renderPropSkipped` skip: a property that replaces the element itself
+ * (`isElementReplacingProp`), and an event-handler attribute.
+ *
+ * Writing a handler is not a cosmetic divergence, it is script execution: measured in
+ * real Chromium, `setAttribute('onclick', 'window.x = 1')` on an HTML div AND on
+ * an SVG `<rect>` both ran the string on the next click. Writing nothing
+ * mirrors SSR's drop, so the paths agree on the absent attribute.
+ *
+ * WHICH names are handlers is asked of the ELEMENT
+ * (`isElementEventHandlerAttr`, `name in el`) — the engine's exact answer —
+ * rather than shipping `EVENT_HANDLER_ATTRS` to every client bundle. SSR has no
+ * element to ask and keeps the list.
+ */
+function isBlockedName(el: Element, key: string, value: unknown): boolean {
+  const refused = isRefusedName(el, key)
+  if (process.env.NODE_ENV !== 'production' && refused) {
+    console.warn(
+      isElementReplacingProp(key)
+        ? `[Pyreon] Refused to write "${key}": it replaces the element itself, not its content. ` +
+            `Use the sanitized \`innerHTML\` prop, \`dangerouslySetInnerHTML\`, or \`textContent\`.`
+        : `[Pyreon] Refused to write event-handler attribute "${key}" (${typeof value}). ` +
+            `An inline handler attribute is executable markup. Use the camelCase prop ` +
+            `(onClick={fn}) — it binds a real listener instead of serializing a string.`,
+    )
+  }
+
+  return refused
 }
 
 // INVARIANT (every `_setX` the compiler emits): `applyAttrProp` (`_setAttr`),
@@ -1277,20 +1257,11 @@ function isBlockedHandlerAttr(el: Element, key: string, value: unknown): boolean
 // the h() path refuses. `setx-superset-differential.test.tsx` locks the three
 // paths (compiled / h() / SSR) against each other.
 function setStaticProp(el: Element, key: string, value: unknown): void {
-  // Block javascript:/data: URI injection in URL-bearing attributes.
-  if (isBlockedUrl(el, key, value)) return
-
-  // Event-handler NAMES, at the TOP rather than beside each attribute branch.
-  // This function writes an attribute from FOUR places (the foreign-namespace
-  // branch, `data-`/`aria-`, the `key in el` catch fallback, and the tail), and
-  // the bug this closes was precisely a branch that returns before the later
-  // checks: the SVG/MathML branch below `setAttrNsAware`s any name it is given,
-  // so `<rect onclick="...">` was a live handler on the h() path while SSR
-  // dropped it. Guarding each sink instead would be the same shape that failed.
-  // The property routes are unaffected in practice: assigning a string to an
-  // `EventHandler` IDL property is a no-op (WebIDL treats a non-object as null),
-  // so nothing that worked stops working.
-  if (isBlockedHandlerAttr(el, key, value)) return
+  // The URL guard, at the TOP rather than beside each branch that writes. `safe`
+  // is what every write below the custom-element branch uses. Refused NAMES do
+  // not get here: both callers, `applyProp` and `applyAttrProp`, ask
+  // `isBlockedName` before they resolve a function value.
+  const safe = guardUrl(el, key, value)
 
   if (key === 'muted') applyMediaMutedProp(el, value)
 
@@ -1304,7 +1275,12 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
-  if (setCustomElementProp(el, key, value)) return
+  // A custom element's PROPERTY gets the value itself (a number, an array, an
+  // object), not our string, or `null` when its text is refused. An object is
+  // judged by the text it has now; what the element later makes of it is up to
+  // the element.
+  if (setCustomElementProp(el, key, safe === null ? safe : value)) return
+  value = safe
 
   // Input checkedness and mixed state must bypass boolean-presence and
   // nullish attribute handling. Keep their namespace check and live-property
@@ -1318,7 +1294,7 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
-  if (value == null) {
+  if (value == null || typeof value === 'boolean') {
     // `value` on a form control is a live PROPERTY, and clearing it means
     // `node.value = ''` — `removeAttribute` leaves whatever the user typed
     // sitting in the field AND wipes `defaultValue` (the attribute IS the reset
@@ -1329,32 +1305,12 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     // value where the compiled path (`_setValue`) cleared it. Reachable by the
     // ordinary clear-the-field flow: `<input value={draft()} />` with `draft`
     // going `string | undefined`. Booleans deliberately stay on the generic
-    // path below, where SSR also treats them as presence.
-    if (key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+    // write below, where SSR also treats them as presence.
+    if (value == null && key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
       applyValueProp(el, value)
       return
     }
-    removeAttr(el, key)
-    return
-  }
-
-  // ARIA state/property attributes are STRING enums ("true"/"false"/"mixed"), NOT
-  // presence-based like HTML boolean attrs, so a boolean must render as its
-  // literal string: `aria-checked={true}` -> aria-checked="true", never the
-  // presence-only `aria-checked=""` that assistive tech reads as unchecked. Runs
-  // BEFORE the generic boolean branch, which keeps presence semantics for HTML
-  // boolean attrs. Mirrors runtime-server's SSR serialization so hydration sees
-  // identical markup, and is mirrored branch-for-branch by `applyAttrProp`
-  // (`_setAttr`) for the compiler template path — keep the two in lockstep.
-  if (typeof value === 'boolean' && key.charCodeAt(0) === 97 /* 'a' */ && key.startsWith('aria-')) {
-    setAttrNsAware(el, key, value ? 'true' : 'false')
-    return
-  }
-
-  if (typeof value === 'boolean') {
-    if (value) setAttrNsAware(el, key, '')
-    else removeAttr(el, key)
-
+    writeAttr(el, key, value)
     return
   }
 
@@ -1376,7 +1332,7 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     // Without it the h() path wrote a null-namespace attribute an SVG `<use>`
     // ignores — so the sprite idiom was broken on this path too, which is why
     // bailing the compiled path here was not a fix.
-    setAttrNsAware(el, key, String(value))
+    setAttrNsAware(el, key, value)
     return
   }
 
@@ -1409,8 +1365,12 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
   }
 
   // A custom element was assigned already (`setCustomElementProp`); assigning
-  // again would run a throwing setter twice.
-  if (key in el && !el.localName.includes('-')) {
+  // again would run a throwing setter twice. The parts of a link's URL
+  // (`protocol`, `host`, `hash`, …) are properties of `<a>` and `<area>` that
+  // rewrite `href`, and no attributes: they are written as the server writes
+  // them. No other element has a property `URL` has, except `href`, which is
+  // the same as its attribute.
+  if (key in el && !(key in URL.prototype) && !el.localName.includes('-')) {
     // `key in el` answers "does this property EXIST?", but the assignment below
     // needs the stronger "is it WRITABLE?" — and `in` is true for a getter-only
     // IDL accessor (`input.list` / `input.form` / `select.options` /
