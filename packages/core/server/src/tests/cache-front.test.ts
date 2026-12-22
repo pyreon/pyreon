@@ -141,8 +141,7 @@ describe('createHandler as a cache front', () => {
       await new Promise((resolve) => setTimeout(resolve))
     }
     visitor.abort()
-    const heard = await Promise.race([answer.then(() => true), new Promise((resolve) => setTimeout(resolve, 1000, false))])
-    expect(heard).toBe(true)
+    await vi.waitFor(() => expect(state).toBe('heard'))
     expect(await (await answer).text()).toBe('visitor first second third')
   })
 
