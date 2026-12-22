@@ -59,14 +59,15 @@ zero({
 
 ### `mode: 'auto'` (EXPERIMENTAL) — infer per route from exports
 
-Pass `mode: 'auto'` to `zero()` and every route's mode is **inferred** from what it exports, instead of defaulting to the app mode:
+Pass `mode: 'auto'` to `zero()` and every route's mode is **inferred** from what the page and the `_layout`s above it export, instead of defaulting to the app mode. The first match wins:
 
-- `export const revalidate` → `'isr'`
+- `export const revalidate` on the page → `'isr'`
+- `guard` / `middleware` on the page or a layout → `'ssr'` (they run per request)
 - `export const getStaticPaths` → `'ssg'` (an enumerator is a static-intent signal, even alongside a `loader` — SSG runs loaders at build)
-- `loader` / `serverLoader` / `guard` / `middleware` → `'ssr'`
+- `loader` on the page or a layout, or a `serverLoader` → `'ssr'`
 - otherwise → `'ssg'`
 
-An explicit `renderMode` export (on the page or a parent `_layout`) or a `routeRules` match still wins. Every route that resolves to `'ssg'` (shown as `○ ssg` in the build's mode table) is prerendered, whether its mode was declared, rule-matched or inferred. `mode: 'auto'` widens only `zero()`'s own parameter — `ZeroConfig.mode` (what `resolveConfig`/`defineConfig` accept) never carries `'auto'`; it's resolved to a concrete app-level mode (`'ssr'` if any page needs server rendering, else `'ssg'`) once, up front, at plugin-factory time. The build's per-route mode table shows `'auto'` as the app mode plus each route's inferred value, so the inference is always visible, never silent.
+An explicit `renderMode` export (on the page or a parent `_layout`) or a `routeRules` match still wins. Every route that resolves to `'ssg'` (shown as `○ ssg` in the build's mode table) is prerendered, whether its mode was declared, rule-matched or inferred. Middleware does not run when a prerendered page is served as a file, and its `guard` runs once, during the build; when the build wrote such a page, it [warns and names the files](/docs/zero). `mode: 'auto'` widens only `zero()`'s own parameter — `ZeroConfig.mode` (what `resolveConfig`/`defineConfig` accept) never carries `'auto'`; it's resolved to a concrete app-level mode (`'ssr'` if any page needs server rendering, else `'ssg'`) once, up front, at plugin-factory time. The build's per-route mode table shows `'auto'` as the app mode plus each route's inferred value, so the inference is always visible, never silent.
 
 ## SSG: static paths
 

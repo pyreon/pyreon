@@ -113,6 +113,31 @@ interface AstNode {
   [key: string]: unknown
 }
 
+/** `(x)`, `x as T`, `x satisfies T`, `x!` and `<T>x`: the value is `x`. */
+const WRAPPERS: ReadonlySet<string> = new Set([
+  'ParenthesizedExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSTypeAssertion',
+])
+
+function unwrap(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(unwrap)
+  if (!node || typeof node !== 'object') return node
+  const { type, expression } = node as AstNode
+  if (WRAPPERS.has(type)) return unwrap(expression)
+
+  return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, unwrap(value)]))
+}
+
+/** The statements of a module, without those wrappers. None when it does not parse. */
+function statementsOf(source: string, file: string): AstNode[] {
+  const { program, errors } = parseSync(file, source, { sourceType: 'module' })
+
+  return errors.length > 0 ? [] : (unwrap(program.body) as AstNode[])
+}
+
 /** zero's own factories, as their brands say it (`shared-cache-gate.ts`). */
 const KIND_OF_FACTORY: ReadonlyMap<string, 'harmless' | 'headers'> = new Map([
   ['securityHeaders', 'headers'],
@@ -122,15 +147,37 @@ const KIND_OF_FACTORY: ReadonlyMap<string, 'harmless' | 'headers'> = new Map([
   ['compressionMiddleware', 'harmless'],
 ])
 
-/** The names a module imports from zero, by local name. Another function of the same name says nothing. */
+/**
+ * zero's factories whose middleware lets every request for a page through: it
+ * sets headers, reads or logs, or answers only URLs of its own. Not the same
+ * question as `KIND_OF_FACTORY`: an app without its CSP is less protected, but
+ * a page that is served as a file was not meant to be refused by one.
+ * `middleware-factories.test.ts` fails for a new factory that is not sorted in.
+ */
+export const PASSES_ON: ReadonlySet<string> = new Set([
+  ...KIND_OF_FACTORY.keys(),
+  'cspMiddleware',
+  'cacheMiddleware',
+  'sessionMiddleware',
+  'previewMiddleware',
+  'createPreviewHandler',
+  'seoMiddleware',
+  'webVitalsEndpoint',
+  'createActionMiddleware',
+  'createApiMiddleware',
+  'createOgImageMiddleware',
+])
+
+/** The names a module imports from zero, by local name (`*`: all of them, as its members). Another function of the same name says nothing. */
 type ZeroImports = ReadonlyMap<string, string>
 
 function importsFromZero(body: readonly AstNode[]): ZeroImports {
   const names = new Map<string, string>()
   for (const node of body) {
     if (node.type !== 'ImportDeclaration' || !/^@pyreon\/zero(?:\/|$)/.test((node.source as { value: string }).value)) continue
-    for (const { imported, local } of node.specifiers as { imported?: { name?: string }; local: { name: string } }[]) {
-      if (imported?.name) names.set(local.name, imported.name)
+    for (const { type, imported, local } of node.specifiers as { type: string; imported?: { name?: string }; local: { name: string } }[]) {
+      const name = type === 'ImportNamespaceSpecifier' ? '*' : imported?.name
+      if (name) names.set(local.name, name)
     }
   }
 
@@ -139,9 +186,12 @@ function importsFromZero(body: readonly AstNode[]): ZeroImports {
 
 /** The function of zero that `node` calls. */
 function calledFromZero(node: AstNode | null, imports: ZeroImports): string | undefined {
-  const callee = node?.type === 'CallExpression' ? (node.callee as AstNode & { name?: string }) : undefined
+  const callee = node?.type === 'CallExpression' ? (node.callee as AstNode) : undefined
+  if (callee?.type === 'Identifier') return imports.get(callee.name as string)
+  if (callee?.type !== 'MemberExpression' || callee.computed) return undefined
+  const { object, property } = callee as unknown as Record<'object' | 'property', AstNode & { name: string }>
 
-  return callee?.type === 'Identifier' ? imports.get(callee.name ?? '') : undefined
+  return object.type === 'Identifier' && imports.get(object.name) === '*' ? property.name : undefined
 }
 
 /** Every call of zero's `createServer` in the module. */
@@ -209,9 +259,9 @@ function cacheOptionsIn(config: ReturnType<typeof literal>): readonly string[] |
 
 /** `file` names the language: `.ts`, `.tsx` or `.js`. */
 export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode {
-  const { program, errors } = parseSync(file, source, { sourceType: 'module' })
-  const imports = importsFromZero(program.body as unknown as AstNode[])
-  const [server, second] = errors.length > 0 ? [] : serverCalls(program.body, imports)
+  const body = statementsOf(source, file)
+  const imports = importsFromZero(body)
+  const [server, second] = serverCalls(body, imports)
   const options = server && !second ? literal((server.arguments as AstNode[])[0]) : undefined
   if (!options) return { middleware: 'unknown', configMiddleware: 'unknown', isr: 'unknown' }
 
@@ -225,6 +275,74 @@ export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode
     isr: cacheOptionsIn(config),
     ...(isConditional(middleware) ? { conditional: true } : {}),
   }
+}
+
+/** The app-wide middleware of a server entry, as far as its source says. */
+export interface EntryMiddleware {
+  /** Something in it may refuse or redirect a request: anything but zero's own middleware that lets every request through. */
+  mayRefuse: boolean
+  /** `cspMiddleware()` is in it. */
+  setsCsp: boolean
+  /** There may be more: the options, the config or a list are not spelled out where `createServer` is called. */
+  open: boolean
+}
+
+/** The values of the module's own `const` declarations, by name. */
+function constantsIn(body: readonly AstNode[]): Map<string, AstNode> {
+  const values = new Map<string, AstNode>()
+  for (const statement of body) {
+    const node = statement.type === 'ExportNamedDeclaration' ? (statement.declaration as AstNode | null) : statement
+    if (node?.type !== 'VariableDeclaration' || node.kind !== 'const') continue
+    for (const { id, init } of node.declarations as { id: AstNode & { name?: string }; init: AstNode | null }[]) {
+      if (id.type === 'Identifier' && init) values.set(id.name as string, init)
+    }
+  }
+
+  return values
+}
+
+export function readEntryMiddleware(source: string, file: string): EntryMiddleware {
+  const body = statementsOf(source, file)
+  const imports = importsFromZero(body)
+  const constants = constantsIn(body)
+  const servers = serverCalls(body, imports)
+  const called: (string | undefined)[] = []
+  let open = servers.length > 1
+  // A `const` can be changed after its declaration: it shows what is in it, and not that this is all.
+  const follow = (node: AstNode | undefined): AstNode | undefined => {
+    const value = node?.type === 'Identifier' ? constants.get(node.name as string) : undefined
+    if (value) open = true
+
+    return value ?? node
+  }
+  const propsOf = (node: AstNode | undefined): Map<string, AstNode> | undefined => {
+    const object = literal(follow(node))
+    if (!object || object.open) open = true
+
+    return object?.props
+  }
+  const readElement = (node: AstNode | null): void => {
+    const name = calledFromZero(node, imports)
+    if (node?.type === 'SpreadElement') open = true
+    else if (node && name === 'compose') (node.arguments as AstNode[]).forEach(readElement)
+    // `on && securityHeaders()`: what it adds, when it adds something.
+    else if (node?.type === 'LogicalExpression' && node.operator === '&&') readElement(node.right as AstNode)
+    else called.push(name)
+  }
+  const readList = (node: AstNode | undefined): void => {
+    if (!node) return
+    const list = follow(node)
+    if (list?.type === 'ArrayExpression') (list.elements as (AstNode | null)[]).forEach(readElement)
+    else open = true
+  }
+  for (const server of servers) {
+    const options = propsOf((server.arguments as AstNode[])[0])
+    const config = options?.get('config')
+    readList(options?.get('middleware'))
+    if (config) readList(propsOf(config)?.get('middleware'))
+  }
+
+  return { mayRefuse: called.some((name) => !PASSES_ON.has(name ?? '')), setsCsp: called.includes('cspMiddleware'), open }
 }
 
 /** What the build found out about the functions in `zero({ … })`. */
