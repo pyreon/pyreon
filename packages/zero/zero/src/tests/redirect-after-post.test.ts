@@ -12,7 +12,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { redirect } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Form } from '../actions'
+import { fail, Form } from '../actions'
 import { createServer } from '../entry-server'
 import { _defineActionWithId, _registerActionRoutes, _resetActions } from '../internal'
 import { createPreviewHandler } from '../preview'
@@ -35,7 +35,7 @@ interface Source {
   middleware?: Middleware[]
   /** The page's own middleware (a route file's `middleware` export). */
   route?: Middleware
-  /** What the action does; by default it answers a validation failure's data. */
+  /** What the action does; by default it answers `fail(422)`, so the page renders again. */
   action?: () => unknown
   /** Path of the request; by default the page. */
   path?: string
@@ -61,15 +61,15 @@ const SOURCES: Source[] = [
       runs: true,
     }),
   ),
-  ...CODES.map(
-    (code): Source => ({
-      name: `a loader's redirect(to, ${code})`,
-      record: { loader: async () => redirect('/next', code) },
-      to: '/next',
-      get: code,
-      runs: true,
-    }),
+  // On this origin and on another one.
+  ...['/next', 'https://example.com/next?a=1'].flatMap((to) =>
+    CODES.flatMap((code): Source[] => [
+      { name: `a loader's redirect('${to}', ${code})`, record: { loader: async () => redirect(to, code) }, to, get: code, runs: true },
+      { name: `a guard's redirect('${to}', ${code})`, record: { beforeEnter: () => redirect(to, code) }, to, get: code, runs: true },
+    ]),
   ),
+  { name: "a loader's redirect(to)", record: { loader: async () => redirect('/next') }, to: '/next', get: 307, runs: true },
+  { name: "a guard's redirect(to)", record: { beforeEnter: () => redirect('/next') }, to: '/next', get: 307, runs: true },
   {
     name: "a server loader's redirect(to)",
     record: { serverLoader: async () => redirect('/next') },
@@ -78,13 +78,6 @@ const SOURCES: Source[] = [
     runs: true,
   },
   { name: "a guard's path", record: { beforeEnter: () => '/next' }, to: '/next', get: 307, runs: true },
-  {
-    name: "a guard's redirect(to, 302)",
-    record: { beforeEnter: () => redirect('/next', 302) },
-    to: '/next',
-    get: 302,
-    runs: true,
-  },
   { name: "the route record's middleware", record: { middleware: () => '/next' }, to: '/next', get: 307, runs: true },
   {
     name: "a component's redirect(to)",
@@ -150,7 +143,7 @@ function serverFor(source: Source, mode: 'string' | 'stream') {
   const action = _defineActionWithId(ACTION, async () => {
     runs++
 
-    return source.action ? source.action() : { error: 'Title is required' }
+    return source.action ? source.action() : fail(422, { error: 'Title is required' })
   })
   _registerActionRoutes({ [ACTION]: '/edit' })
   const page: RouteRecord = {
@@ -207,8 +200,7 @@ describe.each(['string', 'stream'] as const)('a redirect after a form post (%s)'
 })
 
 describe('an enhanced submission', () => {
-  // The page does not render again for one, so only the action and the
-  // middleware in front of it can redirect it.
+  // Only the action and the middleware in front of it can redirect one.
   const answers = SOURCES.filter((source) => source.path === undefined && (source.action || !source.runs))
 
   it.each(answers.map((source) => [source.name, source] as const))('%s', async (_name, source) => {
@@ -219,6 +211,16 @@ describe('an enhanced submission', () => {
     const answer = (await res.json()) as { kind: string; to: string }
     expect(answer.kind).toBe('redirect')
     expect(answer.to.replace(/%3F_action%3D\w+$/, '')).toBe(source.to)
+  })
+
+  const rendering = SOURCES.filter((source) => source.record !== undefined)
+
+  it.each(rendering.map((source) => [source.name, source] as const))('gets its answer, the page does not render again: %s', async (_name, source) => {
+    const server = serverFor(source, 'string')
+    const res = await server(submission(source, { 'x-zero-action': '1' }))
+    expect([res.status, res.headers.get('location')]).toEqual([422, null])
+    expect(await res.json()).toEqual({ kind: 'data', status: 422, data: { error: 'Title is required' } })
+    expect(runs).toBe(1)
   })
 })
 
