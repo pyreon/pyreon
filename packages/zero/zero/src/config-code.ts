@@ -10,7 +10,7 @@
  * server does not start. The others give a warning.
  */
 import type { Middleware } from '@pyreon/server'
-import { serializeServerConfig } from './server-config'
+import { listMiddleware, serializeServerConfig } from './server-config'
 import { doesNotProtect, isHeaderOnlyMiddleware } from './shared-cache-gate'
 import type { ZeroConfig } from './types'
 
@@ -25,7 +25,7 @@ export interface ConfigCode {
 }
 
 /** The server entry that messages name when the app has none. */
-const DEFAULT_ENTRY = 'src/entry-server.ts'
+export const DEFAULT_ENTRY = 'src/entry-server.ts'
 
 /**
  * What a list of middleware can do, by its strongest function, weakest first:
@@ -50,6 +50,8 @@ export interface EntryCode {
   configMiddleware: MiddlewareKind
   /** The options of `createServer({ config: { isr } })`. */
   isr: readonly string[] | 'unknown'
+  /** `middleware` depends on something the source does not say: `[condition && auth]`, a list from elsewhere. */
+  conditional?: true
 }
 
 export interface CodeVerdict {
@@ -59,6 +61,8 @@ export interface CodeVerdict {
   warn: string[]
   /** The entry has middleware that may be the same; only its author knows. */
   elsewhere: boolean
+  /** The source does not say whether the entry has the middleware; the server compares when it starts. */
+  unknown: boolean
 }
 
 /** Without one of these, a cache would share pages the app meant to keep apart. */
@@ -68,8 +72,8 @@ const CACHE_RULES: readonly string[] = ['isr.cacheKey', 'isr.responseFilter']
 export const GENERATED_ENTRY: EntryCode = { middleware: 'none', configMiddleware: 'none', isr: [] }
 
 /** What `middleware` can do, judged by the functions themselves. */
-const kindOf = (middleware: readonly Middleware[] = []): MiddlewareKind =>
-  strongest(middleware.map((mw) => (doesNotProtect(mw) ? 'harmless' : isHeaderOnlyMiddleware(mw) ? 'headers' : 'decides')))
+const kindOf = (middleware: readonly Middleware[] | undefined): MiddlewareKind =>
+  strongest(listMiddleware(middleware).map((mw) => (doesNotProtect(mw) ? 'harmless' : isHeaderOnlyMiddleware(mw) ? 'headers' : 'decides')))
 
 /** The functions in `config`, or `undefined` when it holds none. */
 export function configCode(config: ZeroConfig): ConfigCode | undefined {
@@ -85,13 +89,15 @@ export function configCode(config: ZeroConfig): ConfigCode | undefined {
  */
 function judgeMiddleware(code: ConfigCode, entry: EntryCode, verdict: CodeVerdict): void {
   const enough = (kind: MiddlewareKind): boolean => kind !== 'unknown' && STRENGTH.indexOf(kind) >= STRENGTH.indexOf(code.middleware as 'none')
-  if (entry.configMiddleware === 'unknown' || enough(entry.configMiddleware)) return
-  if (enough(entry.middleware)) verdict.elsewhere = true
-  else if (entry.middleware !== 'unknown') verdict[code.middleware === 'harmless' ? 'warn' : 'refuse'].push('middleware')
+  if (enough(entry.configMiddleware)) return
+  if (entry.configMiddleware === 'unknown') verdict.unknown = true
+  else if (enough(entry.middleware)) verdict.elsewhere = true
+  else if (entry.middleware === 'unknown') verdict.unknown = true
+  else verdict[code.middleware === 'harmless' ? 'warn' : 'refuse'].push('middleware')
 }
 
 export function judgeConfigCode(code: ConfigCode, entry: EntryCode): CodeVerdict {
-  const verdict: CodeVerdict = { refuse: [], warn: [], elsewhere: false }
+  const verdict: CodeVerdict = { refuse: [], warn: [], elsewhere: false, unknown: false }
   for (const option of code.options) {
     if (option === 'middleware') judgeMiddleware(code, entry, verdict)
     else if (entry.isr !== 'unknown' && !entry.isr.includes(option.slice('isr.'.length))) {
@@ -102,11 +108,15 @@ export function judgeConfigCode(code: ConfigCode, entry: EntryCode): CodeVerdict
   return verdict
 }
 
-/** `middleware, isr: { cacheKey, store }` */
-function listOptions(options: readonly string[], value: (name: string) => string = (name) => name): string[] {
-  const isr = options.filter((option) => option.startsWith('isr.')).map((option) => value(option.slice('isr.'.length)))
+/** The names of `options` under `isr`. */
+const isrNames = (options: readonly string[]): string[] =>
+  options.filter((option) => option.startsWith('isr.')).map((option) => option.slice('isr.'.length))
 
-  return [...(options.includes('middleware') ? [value('middleware')] : []), ...(isr.length > 0 ? [`isr: { ${isr.join(', ')} }`] : [])]
+/** `middleware, isr: { cacheKey, store }` */
+function listOptions(options: readonly string[]): string {
+  const isr = isrNames(options)
+
+  return [...(options.includes('middleware') ? ['middleware'] : []), ...(isr.length > 0 ? [`isr: { ${isr.join(', ')} }`] : [])].join(', ')
 }
 
 /** Where the functions have to go: a file the app does not have yet, or a call in the one it has. */
@@ -124,24 +134,26 @@ const NEW_FILE = [
   '  apiRoutes,',
 ]
 
-/** The lines to add for `options`. */
+/** The lines to add for `options`. `isr` needs its `revalidate` in every config. */
 function linesFor(options: readonly string[], place: Place): string[] {
-  const code = listOptions(options, (name) => (name === 'middleware' ? 'middleware: […]' : `${name}: …`)).join(', ')
+  const isr = isrNames(options).map((name) => `${name}: …`)
   const comment = '// the functions of zero({ … })'
-  if (place === 'createISRHandler') {
-    return [`export default createISRHandler(handler, { …, ${code.slice('isr: { '.length)}) ${comment}`]
-  }
+  if (place === 'createISRHandler') return [`export default createISRHandler(handler, { …, ${isr.join(', ')} }) ${comment}`]
+  const code = [
+    ...(options.includes('middleware') ? ['middleware: […]'] : []),
+    ...(isr.length > 0 ? [`isr: { ${['revalidate: …', ...isr].join(', ')} }`] : []),
+  ]
 
   return [
     ...(place === 'new file' ? NEW_FILE : ['export default createServer({', '  // … what it passes today, and:']),
-    `  config: { ${code} }, ${comment}`,
+    `  config: { ${code.join(', ')} }, ${comment}`,
     '})',
   ]
 }
 
 /** `zero({ middleware }) in vite.config.ts does not reach the server, …` */
 const nameOptions = (options: readonly string[]): string =>
-  `[Pyreon] zero({ ${listOptions(options).join(', ')} }) in vite.config.ts does not reach the server, neither in \`zero dev\` nor in production.`
+  `[Pyreon] zero({ ${listOptions(options)} }) in vite.config.ts does not reach the server, neither in \`zero dev\` nor in production.`
 
 /** What is wrong with `options` and how to fix it. */
 export function configCodeProblem(options: readonly string[], place: Place, entry: string = DEFAULT_ENTRY): string {
@@ -151,21 +163,28 @@ export function configCodeProblem(options: readonly string[], place: Place, entr
   return `${nameOptions(options)} ${action} and remove it from zero({ … }):\n\n${lines.join('\n')}\n\nSee https://pyreon.dev/docs/ssr#where-configuration-lives`
 }
 
-/** Throw for a missing rule, and print what has no effect. */
-export function reportConfigCode(verdict: CodeVerdict, place: Place, entry?: string): void {
-  if (verdict.refuse.length > 0) throw new Error(configCodeProblem(verdict.refuse, place, entry))
-  if (verdict.warn.length > 0) {
-    // oxlint-disable-next-line no-console
-    console.warn(`${configCodeProblem(verdict.warn, place, entry)}\nThis will be an error in 0.60.`)
+/** Prints one text. */
+export type Warn = (text: string) => void
+
+// oxlint-disable-next-line no-console
+export const consoleWarn: Warn = (text) => console.warn(text)
+
+/** Throw for a missing rule, and print what has no effect. `dev`: `zero dev` prints both. */
+export function reportConfigCode(verdict: CodeVerdict, place: Place, entry?: string, dev?: Warn): void {
+  if (verdict.refuse.length > 0) {
+    const text = `${configCodeProblem(verdict.refuse, place, entry)}\nIf your server already does this in another way, only remove it from zero({ … }).`
+    if (!dev) throw new Error(text)
+    dev(`${text}\nThe build stops until this is done.`)
   }
+  if (verdict.warn.length > 0) (dev ?? consoleWarn)(`${configCodeProblem(verdict.warn, place, entry)}\nThis will be an error in 0.60.`)
 }
 
 /** Only `createServer` has this text in a server bundle; `entry-source.ts` looks for it there. */
 export const CREATE_SERVER_ONLY = 'Only the middleware that the server entry passes to createServer runs:'
 
-export function warnMiddlewareElsewhere(entry: string = DEFAULT_ENTRY): void {
-  // oxlint-disable-next-line no-console
-  console.warn(`${nameOptions(['middleware'])} ${CREATE_SERVER_ONLY} check that it is in ${entry}, then remove it from zero({ … }).`)
+/** `more`: what else to say about this list. */
+export function warnMiddlewareElsewhere(entry: string = DEFAULT_ENTRY, warn: Warn = consoleWarn, more = ''): void {
+  warn(`${nameOptions(['middleware'])} ${CREATE_SERVER_ONLY} check that it is in ${entry}, then remove it from zero({ … }).${more}`)
 }
 
 /** `createServer`'s check: does its entry have the middleware of `zero({ … })`? */

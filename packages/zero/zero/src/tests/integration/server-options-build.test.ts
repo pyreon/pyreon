@@ -2,14 +2,14 @@
  * Real builds with functions in `zero({ … })`: vite.config.ts is not part of
  * the server, so an app whose server entry lacks such a rule gets no build, or
  * a server that does not start, with the lines to add. The rule itself is
- * covered in `../config-code.test.ts`; this file covers that the build and the
- * BUILT `dist/server/entry-server.js` ask it.
+ * covered in `../config-code.test.ts`; this file covers that the build, the
+ * BUILT `dist/server/entry-server.js` and `zero dev` ask it.
  */
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import pyreon from '@pyreon/vite-plugin'
-import { build } from 'vite'
+import { build, createLogger, createServer as createViteServer } from 'vite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { securityHeaders, varyEncoding } from '../../cache'
 import { loggerMiddleware } from '../../logger'
@@ -36,8 +36,8 @@ const byHost = (req: Request) => new URL(req.url).host + new URL(req.url).pathna
 const made: string[] = []
 
 let warn: ReturnType<typeof vi.spyOn>
-/** The warnings about functions in vite.config.ts. */
-const warnings = () => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((text: string) => text.includes('vite.config'))
+/** The warnings about functions in vite.config.ts, or those with another text. */
+const warnings = (about = 'vite.config') => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((text: string) => text.includes(about))
 
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -49,12 +49,19 @@ afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Build a private copy of the fixture with these files in `src/`; `load` starts the built server. */
-async function buildApp(config: ZeroConfig, files: Record<string, string> = {}): Promise<{ load: () => Promise<Handler> }> {
+/** A private copy of the fixture with these files in `src/`. */
+function makeApp(files: Record<string, string>): string {
   const root = resolve(import.meta.dirname, `.tmp-fixture-server-options-${made.length}`)
   made.push(root)
   cpSync(resolve(import.meta.dirname, 'fixture-isr-locale'), root, { recursive: true })
   for (const [name, source] of Object.entries(files)) writeFileSync(join(root, 'src', name), source)
+
+  return root
+}
+
+/** Build the app; `load` starts the built server. */
+async function buildApp(config: ZeroConfig, files: Record<string, string> = {}): Promise<{ load: () => Promise<Handler> }> {
+  const root = makeApp(files)
   await build({
     cacheDir: testCacheDir(),
     root,
@@ -173,10 +180,27 @@ ${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware
     expect(warnings()).toEqual([])
     const without = await buildApp(config, { 'entry-server.ts': entry('{ revalidate: 60 }') })
     await expect(without.load()).rejects.toThrow('Pass it to createISRHandler in src/entry-server.ts')
+    // `mode: 'isr'`, and a server that turns its own cache off.
+    const inner = entry("{ revalidate: 60, cacheKey: (req) => req.url }").replace('apiRoutes })', "apiRoutes, config: { mode: 'ssr' } })")
+    const one = await buildApp({ ...config, mode: 'isr' }, { 'entry-server.ts': inner })
+    expect(await status(await one.load())).toBe(200)
+    expect(warnings()).toEqual([])
+  }, BUILD_MS)
+
+  it("the app's own createServer, around the one of zero", async () => {
+    const own = `import { createServer as zero } from '@pyreon/zero/server'
+export const createServer = (options) => zero({ ...options, middleware: [() => new Response('no', { status: 403 })] })
+`
+    const entry = `import { createServer } from './create-server'
+${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes })
+`
+    const app = await buildApp({ mode: 'ssr', middleware: [deny] }, { 'create-server.ts': own, 'entry-server.ts': entry })
+    expect(warnings()).toEqual([])
+    expect(await status(await app.load())).toBe(403)
   }, BUILD_MS)
 })
 
-it('src/entry-server.tsx is the server, as in `zero dev`; two entries stop the build', async () => {
+it('src/entry-server.tsx is the server, as in `zero dev`; .ts comes before it, and .js beside it stops the build', async () => {
   const entry = `import { createServer } from '@pyreon/zero/server'
 ${IMPORTS}const Missing = () => <p>missing</p>
 export default createServer({
@@ -189,10 +213,57 @@ export default createServer({
 `
   const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry })
   expect(await status(await app.load())).toBe(403)
-  await expect(buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.ts': TEMPLATE })).rejects.toThrow(
-    'src/entry-server.ts and src/entry-server.tsx',
+  const both = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.ts': TEMPLATE })
+  expect(warnings('server entries')).toHaveLength(1)
+  expect(await status(await both.load())).toBe(200)
+  await expect(buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.js': TEMPLATE })).rejects.toThrow(
+    'src/entry-server.tsx and src/entry-server.js',
   )
 }, BUILD_MS)
+
+it('a file that exports only render() is not the server: zero generates one, with a warning', async () => {
+  const render = "import { renderToString } from '@pyreon/runtime-server'\nexport const render = () => renderToString(<p>hi</p>)\n"
+  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': render })
+  expect(warnings('no default export')).toHaveLength(1)
+  expect(await status(await app.load())).toBe(200)
+}, BUILD_MS)
+
+describe('`zero dev`', () => {
+  /** Start the dev server, request a page, and return the status and what the terminal said about the config. */
+  async function startDev(config: ZeroConfig, files: Record<string, string>): Promise<[number, string[]]> {
+    const lines: string[] = []
+    const logger = createLogger('silent')
+    logger.warn = logger.error = (text) => void lines.push(text)
+    const server = await createViteServer({
+      cacheDir: testCacheDir(),
+      root: makeApp(files),
+      configFile: false,
+      customLogger: logger,
+      plugins: [pyreon(), ...zeroPlugin(config)],
+      resolve: { conditions: ['bun'] },
+      server: { port: 0, host: '127.0.0.1' },
+    })
+    try {
+      await server.listen()
+      const { port } = server.httpServer!.address() as { port: number }
+      const answers: number[] = []
+      for (let i = 0; i < 2; i++) answers.push((await fetch(`http://127.0.0.1:${port}/about`, { headers: { accept: 'text/html' } })).status)
+      expect(answers[1]).toBe(answers[0])
+
+      return [answers[0]!, lines.filter((text) => /vite\.config|server entries/.test(text))]
+    } finally {
+      await server.close()
+    }
+  }
+
+  it('says once, at start, what the build will say', async () => {
+    expect(await startDev({ mode: 'ssr', middleware: [deny] }, {})).toEqual([200, [expect.stringContaining('The build stops until this is done.')]])
+  }, BUILD_MS)
+
+  it('does not start with two entries', async () => {
+    await expect(startDev({ mode: 'ssr' }, { 'entry-server.tsx': TEMPLATE, 'entry-server.js': TEMPLATE })).rejects.toThrow('2 server entries')
+  }, BUILD_MS)
+})
 
 it('an entry with a handler of its own: the build says that nothing compares', async () => {
   const entry = `import { createHandler } from '@pyreon/server'

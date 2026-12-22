@@ -28,10 +28,10 @@ There are two config surfaces:
 2. **`createServer({ config, middleware })` in `src/entry-server.ts`** holds everything that is code: request middleware, a `cacheKey` function, a cache `store`. A `config` you pass here wins over `zero({ ... })` key by key.
 
 :::warning{title="Functions belong in src/entry-server.ts"}
-`vite.config.ts` is not part of the server, so a function in `zero({ ... })` does not run, in `zero dev` or in production. The build compares the functions it finds there with what the server entry passes to `createServer`:
+`vite.config.ts` is not part of the server, so a function in `zero({ ... })` does not run, in `zero dev` or in production. The build compares the functions it finds there with what the server entry passes to `createServer`, and `zero dev` prints the same when it starts:
 
 - **`middleware`**: put it in `config.middleware` of the entry. When the entry does not have it, the build stops and the error shows the lines to add. A list of only `loggerMiddleware()`, `corsMiddleware()`, `compressionMiddleware()` or `varyEncoding()` gives a warning, because the app is no less protected without them.
-- **`isr.cacheKey` and `isr.responseFilter`**: the build stops when the entry does not have them in `config.isr`.
+- **`isr.cacheKey` and `isr.responseFilter`**, in an app with an ISR cache: the build stops when the entry does not have them in `config.isr`. A `createISRHandler` of your own takes them in its options.
 - **`isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest`** give a warning at build and at start. In 0.60 they become errors too.
 - **An entry with its own `createServer({ middleware })`** gives a warning: check that your function is in it, then remove it from `zero({ ... })`.
 
@@ -86,7 +86,7 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 
 ## The synthetic-vs-user-entry contract
 
-The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (`.tsx` and `.js` work too; an app with two of them does not build). Author it when you need to:
+The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (`.tsx` and `.js` work too, with a default export; `.ts` comes first, and an app with both of the others does not build). Author it when you need to:
 
 - pass the ISR options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) in `config.isr`
 - ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
