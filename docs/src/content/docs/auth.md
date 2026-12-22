@@ -305,6 +305,24 @@ export const router = createRouter({
 export const afterLogin = () => router.push(safeReturnTo(new URLSearchParams(location.search).get('returnTo')))
 ```
 
+**`session` is synchronous.** It returns the session or `null`, never a Promise. When finding the session takes an `await` (`verifySession` does), await it first and give the guard the result:
+
+```ts
+// @check
+import { createGuard } from '@pyreon/auth'
+
+// Reads and verifies the session cookie: see "Sessions" below.
+declare function currentUser(request: Request): Promise<string | null>
+
+/** A redirect to the login page, or null to continue. */
+export async function requireSignIn(request: Request): Promise<Response | null> {
+  const user = await currentUser(request)
+  const { pathname, search } = new URL(request.url)
+  const r = createGuard({ session: () => user, loginPath: '/login' })(pathname + search)
+  return r === true ? null : new Response(null, { status: 302, headers: { location: r.redirect } })
+}
+```
+
 `returnTo` is attacker-controlled: anyone can send a victim a link to `/login?returnTo=//evil.example`. `safeReturnTo` accepts only a path that stays on your origin under the WHATWG URL parser — the parser browsers use — so it rejects every trick a hand-written prefix check misses (protocol-relative `//`, backslashes, a tab or newline the parser silently removes):
 
 <Example file="./examples/auth/return-to-guard" title="createGuard and safeReturnTo" />
@@ -455,6 +473,10 @@ export async function callback(req: Request): Promise<Response> {
 }
 ```
 
+**Rate limits.** `/login` and `/auth/callback` answer visitors who are not signed in, and each request can store a pending sign-in or call the provider. Limit both per client, at your proxy or with a [`createAttemptLimiter`](#limiting-attempts) keyed by IP.
+
+**One process or many.** `memoryFlowStore()` keeps a bounded number of pending sign-ins in the memory of one process: use it in tests, in development, or for a single small instance. With several instances, or behind a serverless platform, use a shared store with an expiry, as above.
+
 **Behind a proxy.** A server behind a TLS-terminating proxy sees its internal URL (`http://127.0.0.1:3000/auth/callback?…`), not the public one the provider redirected to, and the callback check refuses it (`redirect_mismatch`). Pass `handleCallback` the request's **path and query** (Node's `req.url` is exactly that): it is resolved against the origin of your configured `redirectUri`. `X-Forwarded-*` headers are never read. The low-level `parseCallback` takes only an absolute URL (`invalid_callback` otherwise): build it from your configured public origin.
 
 **HTTPS in development.** The binding cookie is `__Host-`, which requires `Secure`. Safari does not set a Secure cookie on `http://localhost`, so a local server sign-in there fails with `unbound_flow`. Run the dev server over HTTPS — `https()` from `@pyreon/zero/server`. `response_mode=form_post` is not supported: the cross-site POST would not carry the `SameSite=Lax` binding cookie, so it is a reserved parameter.
@@ -482,9 +504,14 @@ After a server-side sign-in, give the browser a **signed session cookie** instea
 // @check
 import { sessionCookie, signSession, verifySession } from '@pyreon/auth'
 
+// Checked when the server starts: without the current secret it must not run on the previous one.
+const secret = process.env.SESSION_SECRET
+if (!secret) throw new Error('SESSION_SECRET is not set')
+const previous = process.env.SESSION_SECRET_PREVIOUS
+
 const opts = {
   // First secret signs; all of them verify — prepend a new one to rotate.
-  secrets: [process.env.SESSION_SECRET ?? '', process.env.SESSION_SECRET_PREVIOUS ?? ''].filter(Boolean),
+  secrets: previous ? [secret, previous] : [secret],
   maxAge: 8 * 60 * 60,
   isRevoked: (jti: string) => revoked.has(jti), // logout everywhere, a stolen device
 }
@@ -497,7 +524,8 @@ export async function startSession(sub: string): Promise<Response> {
 
 export async function currentUser(request: Request): Promise<string | null> {
   const cookie = request.headers.get('cookie') ?? ''
-  const value = /(?:^|;\s*)__Host-session=([^;]+)/.exec(cookie)?.[1]
+  // Match the exact name: only `; ` separates two cookies.
+  const value = /(?:^|; ?)__Host-session=([^;]+)/.exec(cookie)?.[1]
   return value ? ((await verifySession(value, opts))?.sub ?? null) : null
 }
 ```
@@ -510,7 +538,7 @@ Secrets must be at least 32 characters — shorter ones throw at the first call,
 
 `generateTotpSecret`, `totp` and `verifyTotp` implement RFC 6238 — the six-digit codes of Google Authenticator, 1Password, Authy and every other authenticator app.
 
-Enrolment: generate a secret, show it as an `otpauth://` QR code, and ask for one code to confirm the user scanned it. Verification: check the code within ±1 time step (to tolerate clock drift), and **store the matched step** so the same code cannot be used twice:
+Enrolment: generate a secret, show it as an `otpauth://` QR code, and ask for one code to confirm the user scanned it. Verification: check the code within ±1 time step (to tolerate clock drift), and **claim the matched step** so the same code cannot be used twice. Claiming is one conditional write, not a read followed by a save: when two requests bring the same code at the same moment, only one of them changes the row.
 
 ```ts
 // @check
@@ -519,15 +547,18 @@ import { createAttemptLimiter, verifyTotp } from '@pyreon/auth'
 const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 
 interface User { id: string; totpSecret: string; lastTotpStep?: number }
-declare function saveUser(user: User): Promise<void>
+
+// One atomic statement; true when it changed a row:
+//   UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step)
+declare function claimTotpStep(userId: string, step: number): Promise<boolean>
 
 export async function checkSecondFactor(user: User, code: string): Promise<'ok' | 'wrong' | 'locked'> {
   const gate = limiter.attempt(user.id)
   if (!gate.allowed) return 'locked'
   const r = await verifyTotp(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
-  if (!r.ok) return 'wrong'
+  if (!r.ok || !(await claimTotpStep(user.id, r.step))) return 'wrong' // a code is single-use
   limiter.reset(user.id)
-  await saveUser({ ...user, lastTotpStep: r.step }) // a code is single-use
   return 'ok'
 }
 ```
@@ -538,7 +569,8 @@ A secret must be at least 128 bits. Enrolments from before that rule (80-bit sec
 
 ```ts
 const r = await verifyTotpWithMigration(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(user, r.reEnrol) // swap after verifyTotp(r.reEnrol, newCode) succeeds
+if (!r.ok || !(await claimTotpStep(user.id, r.step))) return 'wrong'
+if (r.reEnrol) await offerReEnrolment(user, r.reEnrol) // swap after verifyTotp(r.reEnrol, newCode) succeeds
 ```
 
 ## Limiting attempts
@@ -572,30 +604,62 @@ const credential = (await navigator.credentials.create({
 // POST credential.rawId, response.clientDataJSON and response.attestationObject (base64url) to the server.
 ```
 
-On the server, issue a fresh challenge per ceremony with `passkeyChallenge()`, then verify:
+On the server, issue a fresh challenge per ceremony with `passkeyChallenge()` and store it with a short expiry under the browser's own session (a cookie), never under something the request body names. When the response arrives, **take** the challenge — read and delete in one step — so each one is used once:
 
 ```ts
-import { verifyAssertion, verifyRegistration } from '@pyreon/auth'
+// @check
+import { passkeyChallenge, verifyAssertion, verifyRegistration } from '@pyreon/auth'
+import type { AssertionInput, Jwk, RegistrationInput } from '@pyreon/auth'
 
-// Registration: store the credential on the user.
-const reg = await verifyRegistration(input, {
-  challenge: storedChallenge,
-  origin: 'https://example.com',
-  rpId: 'example.com',
-})
-if (!reg.ok) throw new Error(`passkey registration rejected: ${reg.reason}`)
-await savePasskey(user.id, { credentialId: reg.credentialId, publicKey: reg.publicKey, signCount: reg.signCount })
+interface Passkey { userId: string; credentialId: string; publicKey: Jwk; signCount: number }
+
+// e.g. Redis: SET with EX on save, GETDEL on take.
+declare const challenges: {
+  save(sessionId: string, challenge: string, ttlSeconds: number): Promise<void>
+  take(sessionId: string): Promise<string | null>
+}
+declare const passkeys: {
+  /** INSERT with a unique index on the credential id; false when the id exists already. */
+  insert(passkey: Passkey): Promise<boolean>
+  find(credentialId: string): Promise<Passkey | null>
+  updateSignCount(credentialId: string, signCount: number): Promise<void>
+}
+
+const site = { origin: 'https://example.com', rpId: 'example.com' }
+
+// Before either ceremony: send this to the browser.
+export async function startCeremony(sessionId: string): Promise<string> {
+  const challenge = passkeyChallenge()
+  await challenges.save(sessionId, challenge, 300)
+  return challenge
+}
+
+async function takeChallenge(sessionId: string): Promise<string> {
+  const challenge = await challenges.take(sessionId)
+  if (!challenge) throw new Error('passkey challenge missing or expired — start again')
+  return challenge
+}
+
+// Registration, for a signed-in user: store the credential.
+export async function register(sessionId: string, userId: string, input: RegistrationInput): Promise<void> {
+  const reg = await verifyRegistration(input, { ...site, challenge: await takeChallenge(sessionId) })
+  if (reg.ok === false) throw new Error(`passkey registration rejected: ${reg.reason}`)
+  const { credentialId, publicKey, signCount } = reg
+  // A credential id belongs to one account: refuse a known one, never overwrite it.
+  if (!(await passkeys.insert({ userId, credentialId, publicKey, signCount }))) throw new Error('this passkey is already registered')
+}
 
 // Sign-in: pass back the stored key and signCount, then store the new signCount.
-const assertion = await verifyAssertion(input, {
-  challenge: storedChallenge,
-  origin: 'https://example.com',
-  rpId: 'example.com',
-  publicKey: passkey.publicKey,
-  signCount: passkey.signCount,
-})
-if (!assertion.ok) throw new Error(`passkey sign-in rejected: ${assertion.reason}`)
-await updateSignCount(passkey.credentialId, assertion.signCount)
+export async function signIn(sessionId: string, credentialId: string, input: AssertionInput): Promise<string> {
+  const challenge = await takeChallenge(sessionId)
+  const passkey = await passkeys.find(credentialId)
+  if (!passkey) throw new Error('unknown passkey')
+  const { publicKey, signCount } = passkey
+  const assertion = await verifyAssertion(input, { ...site, challenge, publicKey, signCount })
+  if (assertion.ok === false) throw new Error(`passkey sign-in rejected: ${assertion.reason}`)
+  await passkeys.updateSignCount(credentialId, assertion.signCount)
+  return passkey.userId
+}
 ```
 
 User verification (biometric or PIN) is required by default (`requireUserVerification: true`). A `signCount` that fails to increase is rejected, because it signals a cloned authenticator. Ceremonies from a cross-origin iframe are refused unless you opt in with `allowCrossOrigin`. Throttle `verifyAssertion` with an attempt limiter like any other check.
@@ -772,8 +836,10 @@ The live demo at the top of this page is built exactly this way — its provider
 - [ ] On a server, bind every sign-in to the browser: `createFlowBinding` at login, `readFlowBinding` on the callback.
 - [ ] Give each provider its own redirect URI.
 - [ ] With more than one server instance, implement `FlowStore` over a shared store whose `take` is atomic.
+- [ ] Rate-limit the sign-in and callback routes per client.
+- [ ] Take each passkey challenge from your store in one step (read and delete), and refuse a credential id you already have.
 - [ ] Store the passkey `signCount` and pass it back on the next assertion.
-- [ ] Store TOTP `lastUsedStep` so a code cannot be replayed.
+- [ ] Claim the TOTP step with one conditional write, and pass it back as `lastUsedStep`, so a code works once.
 - [ ] Validate access tokens on your API on every request — client-side guards are UX, not security.
 
 ## API overview
