@@ -9,7 +9,7 @@ const PATTERNS = [
   /a{2}b{1,2}c{2,}/,
   /a+?b*?c??/,
   /(a*)*b/,
-  /(?:a|b+){1,3}$/,
+  /^(?:a|bc){1,3}$/,
   /^(?!ab)(?=.b)../,
   /\ba.\B/,
   /[^a\]\\-]\x20\u0062/,
@@ -88,6 +88,16 @@ describe('superLinearInput', () => {
 
   it('reports quadratic growth that stays under the step limit', () => {
     expect(superLinearInput((input) => /0+$/.test(input), ['10'], { size: 32 })).toMatch(/steps for n = 32, \d+ for n = 128/)
+  })
+
+  it('tells a line break from other whitespace', () => {
+    // With the `m` flag, `^` holds after a line break and not after a space.
+    expect(find(/^(\s*)([#>+-])/m, '- a')).toContain('"\\n".repeat(n)')
+    expect(find(/^([^\S\n\r\u2028\u2029]*)([#>+-])/m, '- a')).toBeNull()
+  })
+
+  it('refuses to report on no sample', () => {
+    expect(() => find(/a/)).toThrow('[Pyreon] superLinearInput needs a sample')
   })
 
   it('accepts linear patterns', () => {

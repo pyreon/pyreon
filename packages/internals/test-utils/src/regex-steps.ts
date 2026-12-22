@@ -438,19 +438,19 @@ export function countRegexSteps<T>(fn: () => T, limit = 5_000_000): RegexStepsTr
   }
 }
 
-/** The atoms of `re` that `char` satisfies, as a comparable string. */
-function signature(re: RegExp, char: string): string {
-  let bits = ''
+/** What tells `char` apart for `re`: the atoms it satisfies, and what `^`, `$` and `\b` see in it. */
+function signature(re: RegExp, char: string): { atoms: string; text: string } {
+  let atoms = ''
 
-  for (const test of compiled(re).atoms.values()) bits += test(char) ? '1' : '0'
+  for (const test of compiled(re).atoms.values()) atoms += test(char) ? '1' : '0'
 
-  return bits
+  return { atoms, text: `${atoms}${LINE_END.test(char) ? '1' : '0'}${WORD.test(char) ? '1' : '0'}` }
 }
 
 /**
- * One character for every distinct set of atoms it satisfies, over the first
- * two Unicode planes (Latin-1 without the `u` flag), so every way in which the
- * atoms of a pattern can overlap is represented.
+ * One character for every distinct signature that satisfies an atom, over the
+ * first two Unicode planes (Latin-1 without the `u` flag), so every way in which
+ * the atoms of a pattern can overlap is represented.
  */
 function representatives(re: RegExp): string[] {
   const entry = compiled(re)
@@ -464,9 +464,9 @@ function representatives(re: RegExp): string[] {
     if (code >= 0xd800 && code <= 0xdfff) continue
 
     const char = String.fromCodePoint(code)
-    const bits = signature(re, char)
+    const { atoms, text } = signature(re, char)
 
-    if (bits.includes('1') && !seen.has(bits)) seen.set(bits, char)
+    if (atoms.includes('1') && !seen.has(text)) seen.set(text, char)
   }
 
   entry.representatives = [...seen.values()]
@@ -486,7 +486,7 @@ export interface PumpOptions {
  * `samples` are inputs `run` accepts. After every prefix of a sample, one unit
  * is repeated: each stretch of up to three characters of the samples, and one
  * character for every distinct combination of the atoms in the patterns that
- * ran. At four times the size, a linear cost is at most four times the cost plus
+ * ran (a line break and a word character count as different from others). At four times the size, a linear cost is at most four times the cost plus
  * a constant; anything above that is reported.
  */
 export function superLinearInput(
@@ -494,13 +494,15 @@ export function superLinearInput(
   samples: readonly string[],
   options: PumpOptions = {},
 ): string | null {
+  if (samples.length === 0) throw new Error('[Pyreon] superLinearInput needs a sample: an input `run` accepts, to start from.')
+
   const size = options.size ?? 64
   const regexes = samples.flatMap((sample) => countRegexSteps(() => run(sample)).regexes)
-  // Texts whose characters satisfy the same atoms take the same steps: one of them is enough.
+  // Texts whose characters have the same signatures take the same steps: one of them is enough.
   const units = new Map<string, string>()
   const prefixes = new Map<string, string>([['', '']])
   const add = (texts: Map<string, string>, text: string) => {
-    const key = [...text].map((char) => regexes.map((re) => signature(re, char)).join('')).join()
+    const key = [...text].map((char) => regexes.map((re) => signature(re, char).text).join('')).join()
 
     if (text !== '' && !texts.has(key)) texts.set(key, text)
   }
