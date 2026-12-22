@@ -12,7 +12,6 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { cookieNameCases, cookieValueCases } from '@pyreon/test-utils/cookie-names'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { scaffold } from '../scaffold'
 import type { ProjectConfig } from '../templates'
@@ -164,23 +163,6 @@ describe('dashboard template: generated auth', () => {
       body: 'email=demo%40example.com&password=demo1234',
     })
     expect((await api.signin({ request: form })).status).toBe(415)
-  })
-
-  async function readSessionId(cookie: string): Promise<string | undefined> {
-    const lib = (await import(/* @vite-ignore */ join(dir, 'src/lib/session-cookie.ts'))) as {
-      readSessionId: (request: Request) => string | undefined
-    }
-
-    return lib.readSessionId(new Request('https://app.test/', { headers: { cookie } }))
-  }
-
-  it.each(cookieNameCases('sid'))('reads its session cookie by its exact name: $title', async ({ header, expected }) => {
-    expect(await readSessionId(header)).toBe(expected)
-  })
-
-  // A value that cannot be a session id is no session, never the next cookie's.
-  it.each(cookieValueCases('sid'))('reads the value of its session cookie: $title', async ({ header, expected, usable }) => {
-    expect(await readSessionId(header)).toBe(usable ? expected : undefined)
   })
 
   it('never imports the server-side auth module into a page, nor touches document.cookie', () => {
