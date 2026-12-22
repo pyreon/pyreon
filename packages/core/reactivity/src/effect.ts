@@ -264,28 +264,27 @@ function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
  * closure for nothing. An enclosing effect run still collects it as an inner
  * effect, exactly as `effect()` does. Never use it for an effect whose
  * disposer is dropped.
+ *
+ * `keep` is for a boundary that can KEEP its content on a re-run (`_cond`): what
+ * a run registers (inner effects, `onCleanup`s) belongs to the content it built,
+ * so the next run does not end it. The boundary ends it with `dispose(true)`
+ * before it builds other content; a run that throws and `dispose()` end it as
+ * well.
  */
-export function _effectOwned(fn: () => (() => void) | void): Effect {
-  return effect(fn, OWNED)
+export function _effectOwned(fn: () => (() => void) | void): Effect
+export function _effectOwned(fn: () => void, keep: true): KeepingEffect
+export function _effectOwned(fn: () => (() => void) | void, keep?: true): Effect {
+  return effect(fn, keep ? KEEPING : OWNED)
 }
 
-/**
- * @internal `_effectOwned` for a boundary that can KEEP its content on a re-run
- * (`_cond`): what a run registers (inner effects, `onCleanup`s) belongs to the
- * content it built, so the next run does not end it. The boundary ends it with
- * `_endContent` before it builds other content; a run that throws and `dispose()`
- * end it as well.
- */
-export function _effectKeeping(fn: () => void): Effect {
-  return effect(fn, KEEPING)
+/** @internal The handle of an effect whose runs keep what they registered. */
+export interface KeepingEffect extends Effect {
+  dispose(): void
+  /** End only what the runs registered, and say whether there was anything. The effect stays. */
+  dispose(contentOnly: true): boolean
 }
 
-/** @internal End what the runs of an `_effectKeeping` effect registered, and say whether there was anything. The effect stays. */
-export function _endContent(e: Effect): boolean {
-  return !!(e as { dispose(only: unknown): unknown }).dispose(KEEPING)
-}
-
-/** The options identities `_effectOwned` / `_effectKeeping` pass; nothing reads their fields. */
+/** The options identities `_effectOwned` passes; nothing reads their fields. */
 const OWNED: EffectOptions = {}
 const KEEPING: EffectOptions = {}
 
@@ -320,7 +319,7 @@ export function effect(
     snapshot !== null && cap ? () => cap.restore(snapshot, fn) : fn
   let disposed = false
   // Bit 1: the first run is still to come. Bit 2: runs keep what earlier ones
-  // registered (`_effectKeeping`). One variable: each is a slot in every effect.
+  // registered (`_effectOwned`'s `keep`). One variable: each is a slot in every effect.
   let mode = options === KEEPING ? 3 : 1
   let cleanup: (() => void) | undefined
   // Local deps array — avoids WeakMap overhead (like renderEffect). `let`: the
@@ -441,16 +440,19 @@ export function effect(
   run()
 
   const e: Effect = {
-    dispose(only?: unknown) {
+    dispose(contentOnly?: unknown): unknown {
       // The teardown is not the disposer's code: its reads link to nobody.
       // (`runCleanup` reports what throws; it does not throw.) Same guard as
       // `run`: most effects hold nothing to tear down.
       const holds = innerEffects || cleanups || cleanup
+      // Only a keeping effect has this form. To any other, `true` is a value a
+      // caller passed along (`saved.then(e.dispose)`), and the effect ends.
+      const stays = contentOnly === true && mode > 1
       // Before the cleanups: one that writes what this effect reads must not run
       // it again.
-      if (only !== KEEPING) disposed = true
+      if (!stays) disposed = true
       if (holds) runUntracked(runCleanup)
-      if (only === KEEPING) return holds
+      if (stays) return !!holds
       cleanupLocalDeps(deps, run)
     },
   }

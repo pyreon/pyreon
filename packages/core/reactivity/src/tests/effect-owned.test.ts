@@ -13,14 +13,7 @@
  * it must KEEP doing.
  */
 import { effect, effectScope, getCurrentScope, onCleanup, setCurrentScope, setErrorHandler, signal } from '../index'
-import {
-  _abortOwnerFrame,
-  _closeOwnerFrame,
-  _effectKeeping,
-  _effectOwned,
-  _endContent,
-  _openOwnerFrame,
-} from '../internal'
+import { _abortOwnerFrame, _closeOwnerFrame, _effectOwned, _openOwnerFrame } from '../internal'
 
 const subs = (s: { debug(): { subscriberCount: number } }) => s.debug().subscriberCount
 
@@ -110,7 +103,7 @@ describe('_effectOwned', () => {
   })
 })
 
-describe('_effectKeeping / _endContent', () => {
+describe('_effectOwned that keeps what its runs registered', () => {
   /** A boundary that builds content when its answer changes and keeps it otherwise. */
   function boundary() {
     const answer = signal(0)
@@ -118,17 +111,17 @@ describe('_effectKeeping / _endContent', () => {
     const log: string[] = []
     let built = -1
     let fail = false
-    const e = _effectKeeping(() => {
+    const e = _effectOwned(() => {
       const now = Math.floor(answer() / 10)
       if (now === built) return
-      if (built !== -1) log.push(`held ${_endContent(e)}`)
+      if (built !== -1) log.push(`held ${e.dispose(true)}`)
       built = now
       effect(() => {
         log.push(`${now} saw ${inside()}`)
       })
       onCleanup(() => log.push(`${now} closed`))
       if (fail) throw new Error('boom')
-    })
+    }, true)
     const step = (write: () => void) => {
       log.length = 0
       write()
@@ -139,7 +132,7 @@ describe('_effectKeeping / _endContent', () => {
     return { answer, inside, e, step, failNext: (v: boolean) => (fail = v) }
   }
 
-  test('a run that keeps the content does not end what it registered; _endContent does, dispose() does', () => {
+  test('a run that keeps the content does not end what it registered; dispose(true) does, dispose() does', () => {
     const { answer, inside, e, step } = boundary()
     expect(step(() => answer.set(1)), 'kept').toEqual([])
     expect(step(() => inside.set(1))).toEqual(['0 saw 1'])
@@ -151,19 +144,32 @@ describe('_effectKeeping / _endContent', () => {
     expect([subs(answer), subs(inside)]).toEqual([0, 0])
   })
 
-  test('_endContent says whether there was anything, and leaves the effect alive', () => {
+  test('dispose(true) says whether there was anything, and leaves the effect alive', () => {
     const s = signal(0)
     let runs = 0
-    const e = _effectKeeping(() => {
+    const e = _effectOwned(() => {
       s()
       runs++
-    })
-    expect(_endContent(e)).toBe(false)
+    }, true)
+    expect(e.dispose(true)).toBe(false)
     s.set(1)
     expect(runs).toBe(2)
     e.dispose()
     s.set(2)
     expect(runs).toBe(2)
+  })
+
+  test('only this kind of effect has that form: a `true` passed along ends any other', () => {
+    const s = signal(0)
+    let runs = 0
+    const run = () => {
+      s()
+      runs++
+    }
+    // `saved.then(e.dispose)`, `watch(done, e.dispose)`: the value comes along.
+    for (const e of [effect(run), _effectOwned(run)]) (e.dispose as (value: unknown) => void)(true)
+    s.set(1)
+    expect([runs, subs(s)]).toEqual([2, 0])
   })
 
   test('a run that throws ends what it had registered', () => {
@@ -187,13 +193,13 @@ describe('_effectKeeping / _endContent', () => {
   test('disposed while it runs: what the rest of the run registers ends too', () => {
     const s = signal(0)
     const inside = signal(0)
-    const e = _effectKeeping(() => {
+    const e = _effectOwned(() => {
       if (s() === 0) return
       e.dispose()
       effect(() => {
         inside()
       })
-    })
+    }, true)
     s.set(1)
     expect([subs(s), subs(inside)]).toEqual([0, 0])
   })
@@ -203,7 +209,7 @@ describe('_effectKeeping / _endContent', () => {
     const prev = getCurrentScope()
     setCurrentScope(scope)
     try {
-      _effectKeeping(() => {}).dispose()
+      _effectOwned(() => {}, true).dispose()
     } finally {
       setCurrentScope(prev)
     }
