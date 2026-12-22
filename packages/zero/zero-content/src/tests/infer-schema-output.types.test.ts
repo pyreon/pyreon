@@ -6,7 +6,7 @@
  * `validate` (`@pyreon/validate`'s `s`). Checked by `tsc` (typecheck), not at
  * runtime.
  */
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 import { describe, expectTypeOf, it } from 'vitest'
 import type { BlogPostData, BlogSchema } from '../blog/schema'
 import type { InferSchemaOutput } from '../schema'
