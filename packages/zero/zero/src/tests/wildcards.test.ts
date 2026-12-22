@@ -89,7 +89,7 @@ describe('wildcard matching', () => {
     const headers = new Headers()
     const started = performance.now()
     await mw({ req: new Request(url), url, path: url.pathname, headers, locals: {} })
-    // Microseconds; as a regular expression this pair takes more than ten seconds.
+    // Takes microseconds; the limit leaves room for a slow machine.
     expect(performance.now() - started).toBeLessThan(2000)
     expect(headers.get('Cache-Control')).toBeNull()
   })
@@ -97,7 +97,7 @@ describe('wildcard matching', () => {
   it('a route rule with several ** answers a deep path at once', () => {
     const started = performance.now()
     expect(matchesRouteGlob(`${'/**/a'.repeat(7)}/z`, '/a'.repeat(60))).toBe(false)
-    // Microseconds; trying every depth for every ** takes several seconds.
+    // Takes microseconds; the limit leaves room for a slow machine.
     expect(performance.now() - started).toBeLessThan(2000)
   })
 })
