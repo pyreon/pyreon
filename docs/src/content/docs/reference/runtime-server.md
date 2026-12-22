@@ -108,11 +108,14 @@ Run an async function inside a fresh, isolated ALS context stack (and its own st
 **Example**
 
 ```tsx
-import { runWithRequestContext } from "@pyreon/runtime-server"
+import { createRouter, preloadRoute } from "@pyreon/router"
+import { renderToString, runWithRequestContext } from "@pyreon/runtime-server"
 
-const data = await runWithRequestContext(async () => {
-  await preloadRoute(router, url.pathname, request)
-  return renderToString(<App />)
+const html = await runWithRequestContext(async () => {
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })
 ```
 

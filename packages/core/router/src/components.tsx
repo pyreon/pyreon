@@ -393,7 +393,9 @@ export interface RouterLinkProps<T extends string = string> extends Props {
   /** If true, only applies activeClass on exact match */
   exact?: boolean
   /**
-   * Prefetch strategy for loader data:
+   * When to prefetch the destination. A prefetch loads the route's code (lazy
+   * components, lazy `validateSearch`) and runs only the loaders whose route
+   * set `prefetchLoader: true`; it never runs a guard. Strategies:
    *   - "intent" (default) — prefetch on hover AND focus (covers mouse + keyboard)
    *   - "hover" — prefetch on hover only
    *   - "viewport" — prefetch when the link scrolls into the viewport
@@ -702,13 +704,17 @@ export const RouterLink = /* @__PURE__ */ nativeCompat(RouterLinkImpl) as {
   <const T extends string>(props: RouterLinkProps<T>): VNodeChild
 }
 
-/** Prefetch loader data for a route (only once per router + path). */
+/** Prefetch a route (only once per router + path). */
 const MAX_PREFETCH_CACHE = 50
 
 function prefetchRoute(router: RouterInstance, path: string): void {
-  // Prefetch only warms loader data. With loaders compiled out (see the
-  // flag note above createRouter) there is nothing to warm, and this return
-  // lets the bundler drop the prefetch cache and prefetchLoaderData too.
+  // The route's CODE: its lazy components and lazy `validateSearch`. No
+  // loader, no guard, nothing with a side effect.
+  router.preloadComponents(path).catch(() => {})
+  // Its loader DATA, only for the routes that opted in (`prefetchLoader`):
+  // see `prefetchChain`. With loaders compiled out (see the flag note above
+  // createRouter) there is no data to warm, and this return lets the bundler
+  // drop the prefetch cache and prefetchLoaderData too.
   if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return
   let set = _prefetched.get(router)
   if (!set) {

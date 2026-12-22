@@ -320,10 +320,19 @@ describe('the documented SSR recipe (prefetchLoaderData + serializeLoaderData) h
     expect(getRedirectInfo(err)?.url).toBe('/login')
   })
 
-  it('serializeLoaderData never emits a record outside the rendered chain', async () => {
+  it('a prefetch of another path runs no loader that did not opt in (no guard approved it)', async () => {
     const ran = { n: 0 }
     const router = createRouter({ routes: routesWith(() => true, ran), url: '/login', mode: 'history' })
-    // A prefetch of another path (link warm-up) puts /admin data in the map.
+    await prefetchLoaderData(router as unknown as RouterInstance, '/admin')
+    expect(ran.n).toBe(0)
+  })
+
+  it('serializeLoaderData never emits a record outside the rendered chain', async () => {
+    const ran = { n: 0 }
+    const routes = routesWith(() => true, ran)
+    routes[2]!.prefetchLoader = true
+    const router = createRouter({ routes, url: '/login', mode: 'history' })
+    // An opted-in prefetch of another path (link warm-up) puts /admin data in the map.
     await prefetchLoaderData(router as unknown as RouterInstance, '/admin')
     expect(ran.n).toBe(1)
     expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})

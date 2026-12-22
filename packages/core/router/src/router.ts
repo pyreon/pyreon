@@ -1044,6 +1044,27 @@ export function createRouter<TNames extends string = string>(
    * `currentRoute()` exposes only the URL. See "Initial navigation" below.
    */
   const initialGate = signal(false)
+
+  /** Is `path` the URL `at` (a normalised one): path and query, the hash aside? */
+  function isUrl(path: string, at: string): boolean {
+    const url = (p: string): string => p.split('#', 1)[0]!
+
+    return url(normalizeTrailingSlash(path, trailingSlash)) === url(at)
+  }
+  /** Is `path` the URL the router is AT? */
+  const isOwnUrl = (path: string): boolean => isUrl(path, currentPath.peek())
+
+  /**
+   * THE rule for running a loader outside a navigation (a navigation has just
+   * run its guards): the guards approved exactly this URL. That is the URL the
+   * router is at (it was created there or navigated there, and the query
+   * counts: a guard may read it), once the initial gate is open. Everything
+   * else that starts a loader asks this, at the moment it starts it; a route
+   * may opt in to more with `prefetchLoader`.
+   */
+  function loadersApproved(path: string): boolean {
+    return isOwnUrl(path) && !initialGate.peek()
+  }
   /** `reloadOnce` for this router: remembers that it started a reload. */
   const reloadForStaleChunk = (path: string): boolean => {
     const started = reloadOnce(path)
@@ -1918,6 +1939,22 @@ export function createRouter<TNames extends string = string>(
       })
       if (outcome.action !== 'continue') return outcome
     }
+
+    return !revalidate || loadersApproved(currentPath.peek()) ? runLocalLoaders(blocking, swr, to, gen, ac) : { action: 'continue' }
+  }
+
+  /**
+   * The chain's local loaders. Not for a `revalidate()` of a URL the guards
+   * have not approved: it runs no guard, so only the server may be asked (it
+   * runs its own, and its data lifts a refusal it caused).
+   */
+  async function runLocalLoaders(
+    blocking: RouteRecord[],
+    swr: RouteRecord[],
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+  ): Promise<GuardOutcome> {
     if (blocking.length > 0) {
       const outcome = await runBlockingLoaders(blocking, to, gen, ac)
       if (outcome.action !== 'continue') return outcome
@@ -2781,9 +2818,10 @@ export function createRouter<TNames extends string = string>(
     // `_redirects`, the data endpoint's envelope) applies unchanged. A server
     // `error` (a guard or middleware threw) rejects with that error: the
     // host's error path answers, and the route is never rendered.
-    _isInitialPath: (path: string) => normalizeTrailingSlash(path, trailingSlash) === initialPath,
+    _isOwnUrl: isOwnUrl,
+    _loadersApproved: loadersApproved,
     async _approveInitial(path: string, fromPath?: string) {
-      if (normalizeTrailingSlash(path, trailingSlash) !== initialPath) return true
+      if (!isUrl(path, initialPath)) return true
       if (fromPath !== undefined) {
         if (_initialNav === null) {
           const f = resolveRoute(normalizeTrailingSlash(fromPath, trailingSlash), routes)
@@ -2917,6 +2955,11 @@ export function createRouter<TNames extends string = string>(
 
     async revalidate() {
       // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
+      // Asked before the initial navigation started (the same tick as
+      // `createRouter`), start it: that arms the gate for guards added with
+      // `router.beforeEach()`, so no loader runs ahead of them. Not awaited: a
+      // guard may itself wait for this call.
+      void startInitialNavigation()
       // The route at the path, not `currentRoute()`: after a refusal the
       // initial gate hides the chain (#5108), and a revalidate is what asks
       // the server again (its guards decide; data clears the refusal).

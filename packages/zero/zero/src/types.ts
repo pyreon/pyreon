@@ -494,9 +494,12 @@ export interface ZeroConfig {
     /**
      * Phase 6 — emit a `<script type="speculationrules">` block into every
      * prerendered page (Chrome's Speculation Rules API: near-instant
-     * navigations by prefetching/prerendering same-origin links). Values:
-     * `'prefetch'` (fetch likely next documents), `'prerender'` (fully
-     * prerender them — highest impact, highest resource use). Progressive
+     * navigations). It lists the page's links to OTHER PRERENDERED pages
+     * only, so a speculative fetch is always a static file and never makes a
+     * server run a route's middleware, guards or loaders. Values:
+     * `'prefetch'` (fetch those documents on hover), `'prerender'` (also run
+     * their client code in a hidden tab, router guards included — choose it
+     * only for pages whose client code is safe to run unseen). Progressive
      * enhancement — unsupported browsers ignore the block. Default: off.
      */
     speculationRules?: 'prefetch' | 'prerender' | false
@@ -996,6 +999,13 @@ export interface RouteFileExports {
    * as a literal expression. Same inlining strategy as `metaLiteral`.
    */
   renderModeLiteral?: string
+  /**
+   * `export const prefetchLoader = true | false`: the route's opt-in for a
+   * link prefetch to run its `loader`. `'invalid'` when the export is not a
+   * `true` / `false` literal (the generator rejects it); absent without the
+   * export.
+   */
+  prefetchLoader?: boolean | 'invalid'
   /** Has `export const hydrate` (`'islands' | 'app'`, #4371). */
   hasHydrate?: boolean
   /**

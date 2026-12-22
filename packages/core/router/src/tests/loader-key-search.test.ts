@@ -256,6 +256,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/g',
           component: () => h('p', null, 'g'),
+          prefetchLoader: true,
           loader: async ({ query }) => {
             runs.push('run')
             return make(query)
@@ -289,6 +290,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/g',
           component: () => h('p', null, 'g'),
+          prefetchLoader: true,
           loader: async ({ query }) => {
             runs.push('run')
             return make(query)
@@ -411,6 +413,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/u',
           component: () => h('p', null, 'u'),
+          prefetchLoader: true,
           loader: async (ctx) => {
             runs.push('run')
             return make(ctx)
@@ -523,6 +526,7 @@ describe('the default loader key is the query parameters the loader read', () =>
       {
         path: '/sym',
         component: () => h('p', null, 'sym'),
+        prefetchLoader: true,
         loader: async ({ query }) => {
           runs.push('run')
           return { [tag]: query }

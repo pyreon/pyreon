@@ -52,7 +52,7 @@ describe('ssgPlugin', () => {
       expect(_internal.renderSsrEntrySource()).toContain('virtual:zero/routes')
       expect(_internal.renderSsrEntrySource()).toContain('@pyreon/zero/server')
       expect(_internal.renderSsrEntrySource()).toContain('createApp')
-      expect(_internal.renderSsrEntrySource()).toContain('url: path')
+      expect(_internal.renderSsrEntrySource()).toContain('+ path,')
       expect(_internal.renderSsrEntrySource()).toContain('renderPage')
       expect(_internal.renderSsrEntrySource()).toContain('"@pyreon/server"')
       expect(_internal.renderSsrEntrySource()).toContain('export default')

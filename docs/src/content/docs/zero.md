@@ -437,12 +437,19 @@ export const revalidate = 60
 export const loaderKey = ({ params }) => `user-${params.id}`
 export const gcTime = 0 // disable loader caching for auth-gated routes
 
+// Let a link prefetch run this route's `loader` (default: a prefetch loads
+// code only). Must be the literal `true`/`false`. Set it only when the loader
+// is safe for a visitor who may never open the page or whom its guard
+// refuses: idempotent, no side effects, access checked at the data source.
+// A `.server.ts` loader is never prefetched.
+export const prefetchLoader = true
+
 // Typed search params: what `useValidatedSearch()` returns (a `_layout`'s
 // applies to every page under it; a lazy page's loads with the page).
 export const validateSearch = (raw) => ({ tab: raw.tab === 'posts' ? 'posts' : 'about' })
 ```
 
-`getStaticPaths`, `revalidate`, `loaderKey`, and `gcTime` are documented in depth in the **[SSG reference](/docs/ssg)** (the first two) and **[router docs](/docs/router)** (the last two).
+`getStaticPaths`, `revalidate`, `loaderKey`, `gcTime` and `prefetchLoader` are documented in depth in the **[SSG reference](/docs/ssg)** (the first two) and **[router docs](/docs/router)** (the last three; `prefetchLoader` under [Prefetch Strategies](/docs/router#prefetch-strategies)).
 
 **`validateSearch` and code splitting.** A lazy page's `validateSearch` stays in the page's own chunk: the generated route record carries `lazyValidateSearch(() => import('<page>').then((m) => m.validateSearch))`, and the router loads it in one preparation step every pipeline runs before route middleware, guards and loaders (a click, and a deep link on the server and the hydrating client), and before the page renders. A chunk that fails to load fails the navigation and commits nothing of the route (a stale chunk after a deploy loads the page as a document instead). The app entry gains only that resolver, and the page module runs once, as written, so a validator that depends on its module's top-level code computes the same everywhere. Until a route's module has loaded, matching it yields the RAW query as `search` (`useValidatedSearch()` in that route's own components never sees it). `validateSearch` must be a named export: inside the default export (`definePage({ validateSearch })`) it is a build error that tells you what to write.
 
@@ -735,7 +742,7 @@ zero({
 })
 ```
 
-- `speculationRules` injects a document-rules block (`href_matches: "/*"`, moderate eagerness) into every prerendered page; unsupported browsers ignore it.
+- `speculationRules` injects a list rule (moderate eagerness) into every prerendered page naming its links to other prerendered pages only, so speculation never reaches a server-rendered route; unsupported browsers ignore it.
 - `viewTransitions` opts prerendered pages into cross-document View Transitions — MPA navigations animate with zero JS in supporting browsers.
 - `cssMode: 'asset'` extracts the styler's per-page inline `<style>` into a content-hashed `assets/pyreon-ssg.<hash>.css` that the page links — one file per distinct rule set, so pages whose render used the same styles share one browser-cached file. (Each page's CSS is exactly the rules its own render used plus module-level `keyframes`/`createGlobalStyle`; it no longer depends on which pages were prerendered first.) No-op for projects without `@pyreon/styler`.
 - `earlyHints` appends per-path `Link: <chunk>; rel=modulepreload` entries to `_headers` (existing user `_headers` content is preserved); Cloudflare Pages and Netlify turn those into HTTP 103 Early Hints.
