@@ -261,7 +261,7 @@ import { fieldIssues, formError, setIssues } from '@pyreon/form/issues'
 const form = useForm({
   initialValues: { email: '', password: '' },
   // A field-issue carrier onSubmit THROWS (an @pyreon/http ClientError for a
-  // 400 / 422 { issues } body) or RETURNS (zero's fail(422, …)) goes to the
+  // 400 / 422 { issues } body, after carryFieldIssues()) or RETURNS (zero's fail(422, …)) goes to the
   // fields; the submit fails without a submitError.
   issues: fieldIssues({ formatIssue: (i) => (i.key ? t(i.key, i.params) : i.message) }),
   onSubmit: (values) => api.post('/login', { json: values }).json(),

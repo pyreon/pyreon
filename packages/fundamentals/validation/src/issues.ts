@@ -7,7 +7,8 @@ import { flattenIssuePath } from './utils'
  * issue list. Only a value that implements it carries field issues — zero's
  * `ActionFailure` (a `fail(422, { issues })`, on the server and as the
  * browser's direct-call result) and `@pyreon/http`'s `ClientError` for a
- * 400 / 422 whose body is `{ issues: [...] }`. A plain object with an `issues`
+ * 400 / 422 whose body is `{ issues: [...] }` (after its opt-in
+ * `carryFieldIssues()`). A plain object with an `issues`
  * property is data, never a carrier, so a list a server returns is not
  * mistaken for a form's errors. A thrown `@pyreon/validate` `ValidationError`
  * or a zod error is not a carrier either: convert with `toFieldIssues`.
@@ -67,7 +68,8 @@ function readPath(value: unknown, bounded: boolean): string | undefined {
   if (!Array.isArray(value) || (bounded && value.length > MAX_ISSUE_PATH_DEPTH)) return undefined
   for (const seg of value as unknown[]) {
     const key = typeof seg === 'object' && seg !== null ? (seg as { key?: unknown }).key : seg
-    if (typeof key !== 'string' && typeof key !== 'number') return undefined
+    // A symbol key cannot cross the network; in process it flattens the way `libraryIssues` does.
+    if (typeof key !== 'string' && typeof key !== 'number' && (bounded || typeof key !== 'symbol')) return undefined
     if (!okSegment(String(key), bounded)) return undefined
   }
 

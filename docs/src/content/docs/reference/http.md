@@ -67,6 +67,7 @@ console.log(user.name)
 | [`HttpMiddleware`](#httpmiddleware-type) | type | Onion middleware, chosen over axios-style interceptor arrays because it is the only shape that expresses what people… |
 | [`retry`](#retry-function) | function | Replay a failed request. |
 | [`standardSchema`](#standardschema-constant) | constant | The resolver that enables schema objects in `.json(schema)` and `endpoint({ response })`. |
+| [`carryFieldIssues`](#carryfieldissues-function) | function | From `@pyreon/http/schema`. |
 | [`runWithRequest`](#runwithrequest-function) | function | Establish the per-request SSR context, from `@pyreon/http/server`. |
 | [`openEventStream`](#openeventstream-function) | function | Server-Sent Events over any transport, from `@pyreon/http/stream`. |
 | [`losslessJson`](#losslessjson-constant) | constant | A JSON codec from `@pyreon/http/json` that keeps 64-bit integers exact. |
@@ -257,6 +258,32 @@ const api = createHttp({ schema: standardSchema })
 - Passing a schema object without configuring the resolver. The error explains the fix, but the plain parse-function form (`.json(MySchema.parse)`) needs no resolver at all.
 - Passing an async schema. Response validation is synchronous, and an async one is rejected loudly rather than resolving a Promise as data.
 - Assuming `validate: "off"` is a free performance win. It is only safe for non-transforming schemas.
+
+---
+
+### `carryFieldIssues` `function`
+
+```ts
+() => void
+```
+
+From `@pyreon/http/schema`. Makes `ClientError` a field-issue carrier (`@pyreon/validation`'s `Symbol.for('pyreon.fieldIssues')` protocol): from this call on, a 400 or 422 whose body is `{ issues: [...] }` carries those issues and `fieldIssuesOf(err)` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing). `useForm({ issues: fieldIssues() })` then routes a thrown 422 onto the fields.
+
+**Example**
+
+```tsx
+import { createHttp } from '@pyreon/http'
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+const api = createHttp({ baseUrl: '/api' })
+```
+
+**Common mistakes**
+
+- Expecting a 422 `{ issues }` to reach the form without calling it: before the call a `ClientError` is not a carrier and `fieldIssuesOf(err)` is `undefined`
+
+**See also:** `standardSchema`
 
 ---
 
@@ -531,7 +558,7 @@ await api.get('/users/1').json()
 
 ## Package-level notes
 
-> **A 400 / 422 body `{ issues }` carries field issues:** A `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key, so http imports nothing): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
+> **After `carryFieldIssues()`, a 400 / 422 body `{ issues }` carries field issues:** Opt-in, so an app that never routes server issues onto fields ships none of it in the main entry: call `carryFieldIssues()` from `@pyreon/http/schema` once at startup. From then on a `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
 
 > **Retry is OFF by default:** Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.
 

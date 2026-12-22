@@ -990,12 +990,13 @@ You rarely call `setIssues` yourself. Pass `issues: fieldIssues()` to `useForm` 
 const form = useForm({
   initialValues: { email: '', name: '' },
   issues: fieldIssues({ formatIssue: (issue) => (issue.key ? t(issue.key, issue.params) : issue.message) }),
-  // A 4xx with a `{ issues }` body throws an http ClientError, which carries them.
+  // A 400 / 422 with a `{ issues }` body throws an http ClientError, which carries
+  // them once the app called carryFieldIssues() from @pyreon/http/schema.
   onSubmit: (values) => api.post('/register', { json: values }).json(),
 })
 ```
 
-Thrown or returned, a value counts only when it is a field-issue CARRIER (it implements the `Symbol.for('pyreon.fieldIssues')` protocol): an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body, zero's `fail(422, …)` result. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is a `submitError` (it may come from parsing a RESPONSE, which is not the user's input); convert one on purpose with `setIssues(form, toFieldIssues(err.issues))`. A carrier whose list is out of shape or over the bounds of `fieldIssuesOf` is a `submitError` too.
+Thrown or returned, a value counts only when it is a field-issue CARRIER (it implements the `Symbol.for('pyreon.fieldIssues')` protocol): an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body (once the app called `carryFieldIssues()` from `@pyreon/http/schema`), zero's `fail(422, …)` result. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is a `submitError` (it may come from parsing a RESPONSE, which is not the user's input); convert one on purpose with `setIssues(form, toFieldIssues(err.issues))`. A carrier whose list is out of shape or over the bounds of `fieldIssuesOf` is a `submitError` too.
 ### `resetField(field, options?)`
 
 Reset a single field to its initial value without affecting other fields:

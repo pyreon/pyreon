@@ -428,7 +428,7 @@ throw new Error(formatIssues([{ path: 'email', message: 'Invalid' }], 'set'))
 <TValues>(issues: ReadonlyArray<{ path?: string | StandardSchemaV1.Issue['path']; message: string }>) => Partial<Record<keyof TValues, FieldError>>
 ```
 
-Collapse issues into a flat field→error record — the shape `@pyreon/form` consumes. A `FieldIssue`'s string path (`address.city`) is the key verbatim; a Standard Schema issue's array path goes through `flattenIssuePath`. First message per path wins. The one issues → record conversion (`standardSchemaToValidator` and the adapters use it); the building block every custom adapter ends with.
+Collapse issues into a flat field→error record — the shape `@pyreon/form` consumes. A `FieldIssue`'s string path (`address.city`) is the key verbatim; a Standard Schema issue's array path goes through `flattenIssuePath`. First message per path wins. `standardSchemaToValidator` and the adapters use it; the building block every custom adapter ends with.
 
 **Example**
 
@@ -684,7 +684,7 @@ const issues: FieldIssue[] = [
 (issues: ReadonlyArray<StandardSchemaV1.Issue>) => FieldIssue[]
 ```
 
-From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). Standard Schema issues (zod, valibot, arktype, `@pyreon/validate`, …) that your own process produced, as `FieldIssue`s: paths through `flattenIssuePath`, `code` / `key` kept when they are strings, `params` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string `message`, an unreadable path) are dropped, and no size limit applies (a list from a carrier goes through `fieldIssuesOf`, which bounds it). zero's `defineAction(schema, handler)` builds its 422 `issues` with it. The `zodSchema` / `valibotSchema` / `arktypeSchema` adapters use a leaner mapping (path through `flattenIssuePath`, message, string `code`) so an adapter import stays small.
+From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). Standard Schema issues (zod, valibot, arktype, `@pyreon/validate`, …) that your own process produced, as `FieldIssue`s: paths through `flattenIssuePath`, `code` / `key` kept when they are strings, `params` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string `message`, an unreadable path) are dropped, and no size limit applies (a list from a carrier goes through `fieldIssuesOf`, which bounds it). zero's `defineAction(schema, handler)` builds its 422 `issues` with it. The `zodSchema` / `valibotSchema` / `arktypeSchema` adapters use a second, leaner mapping (path through `flattenIssuePath`, message, string `code`) so an adapter import stays small; a test checks both give the same `path` / `message` / `code` on the same issue.
 
 **Example**
 
@@ -705,7 +705,7 @@ if (result.issues) return { issues: toFieldIssues(result.issues) }
 (value: unknown) => FieldIssue[] | undefined
 ```
 
-From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or `undefined`. A carrier implements `FIELD_ISSUES`, nothing else counts (a plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is not a carrier): zero's `ActionFailure` (`fail(422, { issues })`, on the server and as the browser's direct-call result), and `@pyreon/http`'s `ClientError` for a 400 / 422 whose body is `{ issues: [...] }` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only `path` / `message` / `code` / `key` / primitive `params` are read), at most `MAX_FIELD_ISSUES` (1000) entries, path depth `MAX_ISSUE_PATH_DEPTH` (32), segment length `MAX_ISSUE_PATH_SEGMENT` (256), message length `MAX_ISSUE_MESSAGE` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error.
+From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or `undefined`. A carrier implements `FIELD_ISSUES`, nothing else counts (a plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is not a carrier): zero's `ActionFailure` (`fail(422, { issues })`, on the server and as the browser's direct-call result), and `@pyreon/http`'s `ClientError` for a 400 / 422 whose body is `{ issues: [...] }`, once the app called `carryFieldIssues()` from `@pyreon/http/schema` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only `path` / `message` / `code` / `key` / primitive `params` are read), at most `MAX_FIELD_ISSUES` (1000) entries, path depth `MAX_ISSUE_PATH_DEPTH` (32), segment length `MAX_ISSUE_PATH_SEGMENT` (256), message length `MAX_ISSUE_MESSAGE` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error.
 
 **Example**
 
@@ -715,7 +715,7 @@ import { fieldIssuesOf } from '@pyreon/validation/issues'
 try {
   await api.posts.create(values)
 } catch (err) {
-  const issues = fieldIssuesOf(err) // a ClientError for a 422 { issues }
+  const issues = fieldIssuesOf(err) // a ClientError for a 422 { issues }, after carryFieldIssues()
   if (!issues) throw err
   showOnFields(issues)
 }
@@ -757,7 +757,7 @@ const issues = fieldIssuesOf(err) ?? []
 const FIELD_ISSUES: unique symbol // Symbol.for('pyreon.fieldIssues')
 ```
 
-From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which `fieldIssuesOf` checks. A global `Symbol.for` key, so a package implements it without importing `@pyreon/validation` (no runtime edge between fundamentals). Implemented by zero's `ActionFailure` and `@pyreon/http`'s `ClientError` (400 / 422 `{ issues }` body only).
+From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which `fieldIssuesOf` checks. A global `Symbol.for` key, so a package implements it without importing `@pyreon/validation` (no runtime edge between fundamentals). Implemented by zero's `ActionFailure` and `@pyreon/http`'s `ClientError` (400 / 422 `{ issues }` body only, after the opt-in `carryFieldIssues()`).
 
 **Example**
 
