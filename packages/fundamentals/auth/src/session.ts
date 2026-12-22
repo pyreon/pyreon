@@ -1,3 +1,4 @@
+import { numberOption } from './number-option'
 import { base64url, decodeBase64url, randomToken } from './pkce'
 import { timingSafeEqual } from './oidc'
 
@@ -54,7 +55,8 @@ const hmac = async (secret: string, data: string) =>
 /** Sign a session into a cookie-safe `payload.signature` string (HMAC-SHA256, expiry inside the signed body). */
 export async function signSession(payload: SessionPayload, opts: SessionOptions, now = Date.now()): Promise<string> {
   checkSecrets(opts.secrets)
-  const body = base64url(enc.encode(JSON.stringify({ ...payload, exp: Math.floor(now / 1000) + (opts.maxAge ?? 28_800), jti: randomToken(8) })))
+  const exp = Math.floor(numberOption(now, 'now') / 1000) + numberOption(opts.maxAge ?? 28_800, 'maxAge')
+  const body = base64url(enc.encode(JSON.stringify({ ...payload, exp, jti: randomToken(8) })))
   const value = `${body}.${await hmac(opts.secrets[0]!, body)}`
   if (value.length > MAX_COOKIE_BYTES) throw new Error('[Pyreon] auth: session exceeds the 4096-byte cookie limit — store a session id instead')
 
@@ -64,6 +66,7 @@ export async function signSession(payload: SessionPayload, opts: SessionOptions,
 /** Verify and decode. Returns null for a tampered, expired or malformed value — never throws on bad input. */
 export async function verifySession(value: string, opts: SessionOptions, now = Date.now()): Promise<SessionPayload | null> {
   checkSecrets(opts.secrets)
+  numberOption(now, 'now')
   const dot = value.indexOf('.')
   if (dot < 1 || value.length > MAX_COOKIE_BYTES) return null
   const body = value.slice(0, dot)

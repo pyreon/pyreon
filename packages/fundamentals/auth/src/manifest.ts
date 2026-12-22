@@ -280,10 +280,13 @@ if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, si
       kind: 'function',
       signature: '<S>(opts: GuardOptions<S>) => (path: string) => GuardResult',
       summary:
-        'Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`.',
+        'Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects, and a Promise from either throws (`async_guard`).',
       example: `const guard = createGuard({ session: () => user(), loginPath: '/login' })
 guard('/account') // true | { redirect: '/login?returnTo=%2Faccount' }`,
-      mistakes: ['Trusting a `returnTo` query param directly — run it through `safeReturnTo`'],
+      mistakes: [
+        'Passing an async session check (`session: () => verifySession(…)`) — await it first and return the result: `const user = await currentUser(req)`, then `createGuard({ session: () => user, … })`',
+        'Trusting a `returnTo` query param directly — run it through `safeReturnTo`',
+      ],
       seeAlso: ['safeReturnTo'],
     },
     {

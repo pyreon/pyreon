@@ -182,7 +182,7 @@ S256-only PKCE, `state` + `nonce`, pending flows bound to the client, redirect U
 (login CSRF), one redirect URI per provider and the callback checked against it plus the RFC 9207 `iss` check (OAuth
 mix-up), https-only discovery with issuer equality and https on every
 advertised endpoint (loopback http is allowed for local development), single-use flows that expire after 10 minutes,
-ID tokens limited to RS256 / ES256 with `crit` headers refused, `azp` and `iat` checked, `key_ops` honoured and RSA keys
+ID tokens limited to RS256 / ES256 with `crit` headers and other token types (`typ`, `events`) refused, `azp` and `iat` checked, `key_ops` honoured and RSA keys
 under 2048 bits ignored, one refresh in flight per session, cookies `__Host-` + HttpOnly + Secure + SameSite=Lax,
 passkey ceremonies from a cross-origin iframe refused unless `allowCrossOrigin`, and a guard whose `returnTo` only
 accepts paths that stay on the same origin under the URL parser. Not offered, on purpose: the implicit flow, the

@@ -378,6 +378,8 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
 | `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design — and for one that rotates refresh tokens, since a refresh it processed after the client gave up spends the held token (see "When a refresh fails"). |
 | `invalid_timeout` | `timeoutMs` is negative, `NaN` or not a number (web). | Pass milliseconds ≥ 0; `0` or `Infinity` for no deadline. |
+| `invalid_option` | Another numeric option (`skew`, `maxAge`, `max`, `window`, `lastUsedStep`, …) is `NaN`, not a number or out of range. `skew` goes up to 600 seconds, the TOTP `window` up to 10 steps. | The message names the option; a common cause is `Number(process.env.X)` with `X` unset. |
+| `async_guard` | `session` or `allow` of a `createGuard` returned a Promise. | Await it first and return the result. |
 | `discovery_failed` | The discovery document was missing, not JSON, or lacked endpoints. | Check the `issuer` value. |
 | `issuer_mismatch` | Discovery or the redirect's `iss` named a different issuer — the IdP mix-up attack. | Check the `issuer`; if it is right, the redirect was not from your provider. |
 | `issuer_missing` | The provider advertises RFC 9207 but the redirect had no `iss`. | A proxy stripped the parameter, or the redirect was forged. |
@@ -744,7 +746,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **IdP mix-up defence** ([RFC 9700 §4.4](https://www.rfc-editor.org/rfc/rfc9700#section-4.4)), on web, iOS and Android: one redirect URI per provider, shared only between providers that send RFC 9207 `iss` (enforced process-wide; the compiler warns about a shared `nativeRedirectUri`); the callback must arrive at the flow's own redirect URI, `iss` is checked when present and required on a shared URI, and discovery must name the same issuer.
 - **https only** for the issuer and every endpoint it advertises (loopback http allowed for local development), and no following of redirects on provider calls.
 - **Single-use pending flows** that expire after ten minutes; the authorization code is scrubbed from the URL and history before anything awaits.
-- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
+- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, other token types of the same provider refused (`typ`, `events`), strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
 - Refresh: one in flight per session, so a rotating refresh token is never presented twice.
 - Sessions: HMAC-SHA-256 compared without an early exit (only the fixed signature length can leak), ≥ 32-character secrets, `__Host-` + `HttpOnly` + `Secure` + `SameSite=Lax` cookies.
 - `returnTo` validated with the URL parser browsers use, after resolving dot segments and decoding (no `//host` in any spelling).

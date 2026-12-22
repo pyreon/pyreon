@@ -17,7 +17,7 @@ import {
   revokeToken,
 } from './oidc'
 import type { ClientConfig, FetchLike, OidcMetadata, PendingFlow, TokenResponse } from './oidc'
-import { createJwksCache, verifyIdToken } from './jwt'
+import { createJwksCache, jwksTimes, verifyIdToken } from './jwt'
 import { claimRedirect } from './redirects'
 import type { IdTokenClaims, JwksCache, JwksCacheOptions } from './jwt'
 
@@ -167,6 +167,7 @@ export function createAuth(opts: AuthOptions): Auth {
   // Checked at construction, so a bad value is a configuration error now, not a failed sign-in later.
   resolveTimeoutMs(opts.timeoutMs)
   resolveTimeoutMs(opts.jwks?.timeoutMs, 'jwks.timeoutMs')
+  if (opts.jwks) jwksTimes(opts.jwks, 'jwks.')
   // EVERY check that can throw runs above this line. claimRedirect registers the redirect URI
   // process-wide, and a throw after it returns no Auth to dispose: the claim would leak and refuse
   // the next, correctly configured provider on the same URI. Nothing below throws.
@@ -187,7 +188,8 @@ export function createAuth(opts: AuthOptions): Auth {
   // A tab-scoped store binds flows to the browser by itself. `null` (no binding cookie on this
   // request) is a runtime condition, not a configuration error: the callback fails `unbound_flow`.
   const binding = opts.binding ?? (opts.flows.tabScoped ? 'tab' : '')
-  const owner = (m: OidcMetadata) => ({ issuer: m.issuer, clientId: opts.client.clientId, redirectUri: opts.client.redirectUri, binding })
+  // From the configuration alone, so a callback finds its flow before any request to the provider.
+  const owner = { issuer: issuerName, clientId: opts.client.clientId, redirectUri: opts.client.redirectUri, binding }
   const status = signal<AuthStatus>('signedOut')
   const tokens = signal<TokenResponse | null>(null)
   const claims = signal<IdTokenClaims | null>(null)
@@ -396,7 +398,7 @@ export function createAuth(opts: AuthOptions): Auth {
           )
         }
         const { url, flow } = await beginAuthorization(m, opts.client, binding)
-        await opts.flows.save(await flowKey(flow.state, owner(m)), flow)
+        await opts.flows.save(await flowKey(flow.state, owner), flow)
         if (my === epoch) opts.redirect(url)
       } catch (e) {
         if (my === epoch) fail(e)
@@ -408,16 +410,15 @@ export function createAuth(opts: AuthOptions): Auth {
       // The response the exchange received, until it is committed (see discardIssued).
       let issued: { m: OidcMetadata; t: TokenResponse } | undefined
       try {
-        const m = await meta()
         const href = callbackHref(url, opts.client.redirectUri)
         const params = new URL(href).searchParams
         ensureClaim()
-        claim.advertise(m.authorization_response_iss_parameter_supported === true)
         if (!binding) throw new AuthError('unbound_flow', 'no flow binding on this request — the sign-in was started in another browser, or its cookie expired')
         // The key includes this instance's issuer, client, redirect URI and browser binding, so
         // only the flow THIS client started in THIS browser can come back; another instance's
         // flow is never read, let alone consumed.
-        const flow = await opts.flows.take(await flowKey(params.get('state') ?? '', owner(m)))
+        const key = await flowKey(params.get('state') ?? '', owner)
+        const flow = await opts.flows.take(key)
         if (!flow) {
           // A provider error (e.g. the user cancelled) may come back without the
           // state; say what the provider said instead of "unknown flow".
@@ -425,6 +426,13 @@ export function createAuth(opts: AuthOptions): Auth {
           if (providerError) throw new AuthError('provider_error', `provider returned "${providerError}"`)
           throw new AuthError('unknown_flow', 'no pending authorization for this state in this browser')
         }
+        // The first request to the provider: only a callback that belongs to a pending flow gets here.
+        const m = await meta().catch(async (e: unknown) => {
+          // The provider was unreachable before the code was used: keep the flow, so the callback can be retried.
+          await opts.flows.save(key, flow)
+          throw e
+        })
+        claim.advertise(m.authorization_response_iss_parameter_supported === true)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
         const { code } = parseCallback(href, flow, claim.shared() ? { ...m, authorization_response_iss_parameter_supported: true } : m, binding)
         const t = await exchangeCode(m, opts.client, flow, code, opts.fetch, { timeoutMs })
