@@ -1,9 +1,13 @@
 import { AuthError, assertHttps, request, resolveTimeoutMs, timingSafeEqual } from './oidc'
 import type { FetchLike, OidcMetadata, RequestOptions } from './oidc'
+import { numberOption } from './number-option'
 import { decodeBase64url } from './pkce'
 
 /** A JSON Web Key as published in a provider's JWKS. */
 export type Jwk = JsonWebKey & { kid?: string; use?: string }
+
+/** Largest clock skew `verifyIdToken` accepts, in seconds. */
+const MAX_SKEW = 600
 
 /** Smallest RSA modulus a published key may have (RFC 8725 §3.5; NIST SP 800-131A). */
 const MIN_RSA_BITS = 2048
@@ -21,7 +25,7 @@ export interface IdTokenClaims {
 export interface VerifyOptions {
   clientId: string
   nonce?: string
-  /** Allowed clock skew in seconds. Default 60. */
+  /** Allowed clock skew in seconds, 0 to 600. Default 60. */
   skew?: number
   /**
    * Refuse a token issued (`iat`) longer ago than this many seconds — for a sign-in you expect
@@ -119,6 +123,14 @@ export interface JwksCache {
   refresh(): Promise<Jwk[] | null>
 }
 
+/** The cache times in `opts`, checked. `Infinity` is allowed: never re-fetch for that reason. */
+export function jwksTimes(opts: JwksCacheOptions, prefix = ''): { maxAge: number; minRefresh: number } {
+  return {
+    maxAge: numberOption(opts.maxAgeMs ?? 3_600_000, `${prefix}maxAgeMs`, { max: Infinity }),
+    minRefresh: numberOption(opts.minRefreshMs ?? 60_000, `${prefix}minRefreshMs`, { max: Infinity }),
+  }
+}
+
 /**
  * A provider's JWKS, cached. Concurrent callers share one in-flight fetch, a failed
  * fetch is not cached (the next call retries), and a token naming an unknown `kid`
@@ -131,8 +143,7 @@ export function createJwksCache(
 ): JwksCache {
   // A bad deadline is a configuration error now, not a failed key fetch on the first sign-in.
   resolveTimeoutMs(opts.timeoutMs)
-  const maxAge = opts.maxAgeMs ?? 3_600_000
-  const minRefresh = opts.minRefreshMs ?? 60_000
+  const { maxAge, minRefresh } = jwksTimes(opts)
   const now = opts.now ?? Date.now
   let cached: Jwk[] | null = null
   let fetchedAt = 0
@@ -193,7 +204,8 @@ const isJwksCache = (k: readonly Jwk[] | JwksCache): k is JwksCache => !Array.is
 /**
  * Verify an ID token: algorithm allowlist, signature against the issuer's key (selected by `kid`
  * and the header alg — never by trusting the token), then iss / aud / azp / exp / nbf / iat / sub /
- * nonce. `keys` is a key set, or a `createJwksCache` cache: with a cache, a token that fails
+ * nonce. Another kind of token from the same provider (an access or logout token: header `typ`, or
+ * an `events` claim) is refused as `bad_token`. `keys` is a key set, or a `createJwksCache` cache: with a cache, a token that fails
  * against the cached keys (rotation, or a token without `kid`) triggers ONE throttled re-fetch
  * and a retry.
  */
@@ -215,6 +227,14 @@ export async function verifyIdToken(
     return verifyWithKeys(token, fresh, meta, opts)
   }
 }
+
+/**
+ * The header `typ` an ID token may carry (RFC 8725 §3.11): none, `JWT` or `id_token+jwt`, in any
+ * case (ASCII letters only) and with or without `application/` (RFC 7515 §4.1.9). `at+jwt` (RFC 9068), `logout+jwt` and
+ * every other type is another kind of token.
+ */
+const isIdTokenType = (typ: unknown): boolean =>
+  typ === undefined || typ === null || typ === '' || (typeof typ === 'string' && /^(?:application\/)?(?:id_token\+)?jwt$/i.test(typ))
 
 /** Modulus size of an RSA JWK in bits, or 0 when it is unreadable. */
 function rsaBits(n: unknown): number {
@@ -238,9 +258,13 @@ async function verifyWithKeys(
   opts: VerifyOptions,
 ): Promise<IdTokenClaims> {
   const bad = (code: string, msg: string) => new AuthError(code, msg)
+  // The options before the token: a bad one is a configuration error for every token.
+  const now = Math.floor(numberOption(opts.now ?? Date.now(), 'now') / 1000)
+  const skew = numberOption(opts.skew ?? 60, 'skew', { max: MAX_SKEW })
+  const maxAge = opts.maxAge === undefined ? undefined : numberOption(opts.maxAge, 'maxAge')
   const segs = token.split('.')
   if (segs.length !== 3) throw bad('bad_token', 'not a compact JWS')
-  let header: { alg?: string; kid?: string; crit?: unknown }
+  let header: { alg?: string; kid?: string; typ?: unknown; crit?: unknown }
   let claims: IdTokenClaims
   try {
     header = part(segs[0]!)
@@ -253,6 +277,7 @@ async function verifyWithKeys(
   // RFC 7515 §4.1.11: a recipient that does not understand a `crit` extension MUST
   // reject the token. This verifier understands none.
   if (header.crit !== undefined) throw bad('bad_token', 'token declares critical header extensions')
+  if (!isIdTokenType(header.typ)) throw bad('bad_token', 'not an ID token (typ)')
   const alg = header.alg as keyof typeof ALGS
   if (!alg || !Object.hasOwn(ALGS, alg)) throw bad('bad_alg', `unsupported alg "${String(header.alg)}"`)
   // One explicit rule, shared with the native verifiers: a field is UNSET when absent,
@@ -296,8 +321,6 @@ async function verifyWithKeys(
     }
   }
   if (!valid) throw bad('bad_signature', 'signature verification failed')
-  const now = Math.floor((opts.now ?? Date.now()) / 1000)
-  const skew = opts.skew ?? 60
   if (claims.iss !== meta.issuer) throw bad('bad_iss', 'iss does not match the provider')
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
   if (!aud.includes(opts.clientId)) throw bad('bad_aud', 'aud does not include this client')
@@ -312,10 +335,12 @@ async function verifyWithKeys(
   if (claims.iat !== undefined && (typeof claims.iat !== 'number' || claims.iat - skew > now)) {
     throw bad('not_yet_valid', 'token is issued in the future (iat)')
   }
-  if (opts.maxAge !== undefined && (typeof claims.iat !== 'number' || now - claims.iat > opts.maxAge + skew)) {
+  if (maxAge !== undefined && (typeof claims.iat !== 'number' || now - claims.iat > maxAge + skew)) {
     throw bad('too_old', 'token was issued too long ago (iat older than maxAge)')
   }
   if (typeof claims.sub !== 'string' || !claims.sub) throw bad('bad_token', 'missing sub')
+  // A security event token (RFC 8417), such as a logout token without a `typ`, is not an ID token.
+  if (isObject(claims.events)) throw bad('bad_token', 'not an ID token (it carries an events claim)')
   // A nonce must be a string; a provider echoing it as a number is not echoing it.
   if (opts.nonce !== undefined && (typeof claims.nonce !== 'string' || !timingSafeEqual(claims.nonce, opts.nonce))) {
     throw bad('bad_nonce', 'nonce mismatch')

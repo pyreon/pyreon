@@ -317,7 +317,8 @@ declare function currentUser(request: Request): Promise<string | null>
 /** The answer for a visitor who is not signed in, or null to continue. */
 export async function requireSignIn(request: Request): Promise<Response | null> {
   const { pathname, search } = new URL(request.url)
-  if (pathname === '/login' || pathname === '/auth/callback') return null // the sign-in itself
+  // The sign-in itself: add the routes of your passkey sign-in to these.
+  if (pathname === '/login' || pathname === '/auth/callback') return null
   const user = await currentUser(request)
   const r = createGuard({ session: () => user, loginPath: '/login' })(pathname + search)
   if (r === true) return null
@@ -400,6 +401,8 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
 | `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design — and for one that rotates refresh tokens, since a refresh it processed after the client gave up spends the held token (see "When a refresh fails"). |
 | `invalid_timeout` | `timeoutMs` is negative, `NaN` or not a number (web). | Pass milliseconds ≥ 0; `0` or `Infinity` for no deadline. |
+| `invalid_option` | Another numeric option (`skew`, `maxAge`, `max`, `window`, `lastUsedStep`, …) is `NaN`, not a number or out of range. `skew` goes up to 600 seconds, the TOTP `window` up to 10 steps. Or `session` or `allow` of a `createGuard` returned a function. | The message names the option. Common causes are `Number(process.env.X)` with `X` unset, and a signal that was not read: `session: () => user()`, not `() => user`. |
+| `async_guard` | `session` or `allow` of a `createGuard` returned a Promise. | Await it first and return the result. |
 | `discovery_failed` | The discovery document was missing, not JSON, or lacked endpoints. | Check the `issuer` value. |
 | `issuer_mismatch` | Discovery or the redirect's `iss` named a different issuer — the IdP mix-up attack. | Check the `issuer`; if it is right, the redirect was not from your provider. |
 | `issuer_missing` | The provider advertises RFC 9207 but the redirect had no `iss`. | A proxy stripped the parameter, or the redirect was forged. |
@@ -715,7 +718,8 @@ declare function startSession(userId: string): Promise<Response>
 declare const passkeys: {
   find(credentialId: string): Promise<{ userId: string; publicKey: Jwk; signCount: number } | null>
   /**
-   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id AND sign_count < :next;
+   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id
+   *   AND (sign_count IS NULL OR sign_count < :next);
    * true when it changed a row.
    */
   raiseSignCount(credentialId: string, next: number): Promise<boolean>
@@ -883,7 +887,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **IdP mix-up defence** ([RFC 9700 §4.4](https://www.rfc-editor.org/rfc/rfc9700#section-4.4)), on web, iOS and Android: one redirect URI per provider, shared only between providers that send RFC 9207 `iss` (enforced process-wide; the compiler warns about a shared `nativeRedirectUri`); the callback must arrive at the flow's own redirect URI, `iss` is checked when present and required on a shared URI, and discovery must name the same issuer.
 - **https only** for the issuer and every endpoint it advertises (loopback http allowed for local development), and no following of redirects on provider calls.
 - **Single-use pending flows** that expire after ten minutes; the authorization code is scrubbed from the URL and history before anything awaits.
-- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
+- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, other token types of the same provider refused (`typ`, `events`), strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
 - Refresh: one in flight per session, so a rotating refresh token is never presented twice.
 - Sessions: HMAC-SHA-256 compared without an early exit (only the fixed signature length can leak), ≥ 32-character secrets, `__Host-` + `HttpOnly` + `Secure` + `SameSite=Lax` cookies.
 - `returnTo` validated with the URL parser browsers use, after resolving dot segments and decoding (no `//host` in any spelling).
@@ -911,7 +915,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **The iOS session stays on the device.** After a restore or transfer to a new device the user signs in again. It is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so a background refresh works while the device is locked, after the first unlock. To let it move with an encrypted backup, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Android always keeps the session on the device; the web ignores the option.
 - **Native sign-out reaches one process.** It signs out every live container over the same stored session (same client, issuer and secure store; different stores are separate sessions). Another process, such as an app extension sharing the Keychain, keeps its in-memory session until it next reads the store.
 - **Two plain OAuth 2.0 sessions in one app cannot be told apart**, so native instances never adopt each other's refresh of one.
-- **Native: a callback for another provider's sign-in is refused**, and that sign-in may have to be started again.
+- **Native: `handleCallback` refuses a callback for another provider's sign-in**, and that sign-in stays pending.
 - **Android: the exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight**, so other apps cannot cancel or feed one.
 - **Callback parameters are read by one rule on every target**, that of `URLSearchParams`: a repeated parameter means its first value, a bad `%` escape stays literal, and bytes that are not UTF-8 become U+FFFD.
 

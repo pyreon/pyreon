@@ -374,7 +374,8 @@ export function parseCallback(
   } catch {
     throw new AuthError('invalid_callback', 'the callback must be an absolute URL — pass the public URL the provider redirected to, not a path')
   }
-  if (now - flow.createdAt > FLOW_TTL_MS) throw new AuthError('flow_expired', 'authorization attempt expired')
+  // Written so that anything but a number of at most the lifetime (NaN included) is expired.
+  if (!(now - flow.createdAt <= FLOW_TTL_MS)) throw new AuthError('flow_expired', 'authorization attempt expired')
   // A flow started for another provider must never reach this provider's token endpoint.
   if (flow.issuer !== meta.issuer) {
     throw new AuthError('issuer_mismatch', 'pending authorization was started for another issuer (mix-up)')
