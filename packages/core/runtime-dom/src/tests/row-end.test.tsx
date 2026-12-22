@@ -3,6 +3,7 @@
  * once they have content. The pages, the steps and the reason: `_row-end-cases.ts`.
  */
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { transformJSX, transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
@@ -11,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
 import { everyChange, everyOrder, H_PAGES, limitMoves, ROW_KINDS } from './_row-end-cases'
 
-const SOURCE = readFileSync(new URL('./fixtures/row-end.fixture.tsx', import.meta.url), 'utf8')
+const SOURCE = readFileSync(join(import.meta.dirname, 'fixtures/row-end.fixture.tsx'), 'utf8')
 
 /** The fixture through a compiler backend; the import lines are what `new Function` gets as arguments. */
 function compiled(transform: (code: string, file: string) => { code: string }): typeof H_PAGES {
