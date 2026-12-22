@@ -20,23 +20,11 @@ export interface PointerPosition {
   readonly clientY: number
 }
 
-/** The drop target data `getData` returns: string keys plus private symbols. */
-export type TargetData = Record<string | symbol, unknown>
+const CLOSEST_EDGE = Symbol('closestEdge')
 
-const CLOSEST_EDGE = Symbol('pyreon.dnd.closestEdge')
-
-/** Distance from the pointer to one side of the rect, measured on that side's axis. */
-function distanceTo(edge: DropEdge, rect: DOMRect, pointer: PointerPosition): number {
-  switch (edge) {
-    case 'top':
-      return Math.abs(pointer.clientY - rect.top)
-    case 'bottom':
-      return Math.abs(rect.bottom - pointer.clientY)
-    case 'left':
-      return Math.abs(pointer.clientX - rect.left)
-    case 'right':
-      return Math.abs(rect.right - pointer.clientX)
-  }
+/** The drop target data `getData` returns: the consumer's keys plus the private edge. */
+export type TargetData = Record<string | symbol, unknown> & {
+  [CLOSEST_EDGE]?: DropEdge | null
 }
 
 /**
@@ -50,16 +38,17 @@ export function closestEdge(
   allowedEdges: readonly DropEdge[],
 ): DropEdge | null {
   let best: DropEdge | null = null
-  let bestDistance = 0
+  let bestDistance = Infinity
   for (const edge of allowedEdges) {
-    const distance = distanceTo(edge, rect, pointer)
-    // The first edge always counts, so a NaN distance cannot leave the result
-    // empty; after it, only a strictly smaller distance replaces it.
-    if (best === null || distance < bestDistance) {
+    // Distance to that side, measured on its own axis.
+    const at = edge === 'top' || edge === 'bottom' ? pointer.clientY : pointer.clientX
+    const distance = Math.abs(at - rect[edge])
+    if (distance < bestDistance) {
       best = edge
       bestDistance = distance
     }
   }
+
   return best
 }
 
@@ -72,16 +61,17 @@ export function attachClosestEdge(
   data: TargetData,
   options: { element: Element; input: PointerPosition; allowedEdges: readonly DropEdge[] },
 ): TargetData {
-  const edge = closestEdge(options.element.getBoundingClientRect(), options.input, options.allowedEdges)
-  return { ...data, [CLOSEST_EDGE]: edge }
+  return {
+    ...data,
+    [CLOSEST_EDGE]: closestEdge(
+      options.element.getBoundingClientRect(),
+      options.input,
+      options.allowedEdges,
+    ),
+  }
 }
 
 /** The edge {@link attachClosestEdge} stored in `data`, or `null` when there is none. */
 export function extractClosestEdge(data: TargetData): DropEdge | null {
-  const edge = data[CLOSEST_EDGE]
-  return isDropEdge(edge) ? edge : null
-}
-
-function isDropEdge(value: unknown): value is DropEdge {
-  return value === 'top' || value === 'bottom' || value === 'left' || value === 'right'
+  return data[CLOSEST_EDGE] ?? null
 }
