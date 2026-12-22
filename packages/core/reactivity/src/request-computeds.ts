@@ -25,7 +25,7 @@
  * it, so no browser downloads it.
  */
 import { _errorHandler } from './effect'
-import type { Computed, ComputedFn, ForkableFn } from './computed'
+import type { Computed, ComputedFn, StatefulFn } from './computed'
 import { cleanupLocalDeps, createComputed, propagateEagerChange, readDisposed } from './computed'
 import { _currentScope, type EffectScope, setCurrentScope } from './scope'
 import { runVerify, type SubscriberHost, trackSubscriber } from './tracking'
@@ -90,19 +90,36 @@ function replay<T>(trial: Trial<T>): T {
   return trial.value
 }
 
-/** `fn` for one request: with state of its own (see `ForkableFn`), and `trial` for its first evaluation. */
-function lineOf<T>(fn: ForkableFn<T>, trial?: Trial<T>): ForkableFn<T> {
-  const line = fn._fork?.(trial !== undefined) ?? fn
-  if (trial === undefined) return line
-  let first: Trial<T> | undefined = trial
-  const run: ForkableFn<T> = () => {
-    if (first === undefined) return line()
-    const done = first
-    first = undefined
+/** `fn` for one request: with state of its own (see `StatefulFn`), and `trial` for its first evaluation. */
+function lineOf<T>(fn: StatefulFn<T>, trial?: Trial<T>): StatefulFn<T> {
+  const swap = fn._swap
+  if (swap === undefined && trial === undefined) return fn
+  let first = trial
+  // The trial left its state in `fn`: it belongs to this request.
+  let state = trial === undefined ? undefined : swap?.(undefined)
+  const run: StatefulFn<T> = () => {
+    if (first !== undefined) {
+      const done = first
+      first = undefined
 
-    return replay(done)
+      return replay(done)
+    }
+    if (swap === undefined) return fn()
+    const outer = swap(state)
+    try {
+      return fn()
+    } finally {
+      state = swap(outer)
+    }
   }
-  run._fork = (keep) => line._fork?.(keep) ?? line
+  if (swap !== undefined) {
+    run._swap = (next) => {
+      const held = state
+      state = next
+
+      return held
+    }
+  }
 
   return run
 }

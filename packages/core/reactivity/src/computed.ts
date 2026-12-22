@@ -164,10 +164,10 @@ Object.setPrototypeOf(ComputedProto, Function.prototype)
 
 /**
  * @internal A computed's function that keeps state between evaluations.
- * `_fork(true)` moves that state to a new function, `_fork(false)` gives one
- * with none; the function itself is left with none.
+ * `_swap` gives it another state and returns the one it held (`undefined` =
+ * none yet), so a server can keep one per request.
  */
-export type ForkableFn<T> = (() => T) & { _fork?: (keep: boolean) => ForkableFn<T> }
+export type StatefulFn<T> = (() => T) & { _swap?: (next: unknown) => unknown }
 
 /** Remove a computed from all dependency subscriber sets (local deps array). */
 export function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {

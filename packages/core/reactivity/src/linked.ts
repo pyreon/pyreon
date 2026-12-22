@@ -1,4 +1,4 @@
-import { type Computed, computed, type ForkableFn } from './computed'
+import { type Computed, computed, type StatefulFn } from './computed'
 import { type Signal, signal } from './signal'
 import { runUntracked } from './tracking'
 
@@ -96,44 +96,36 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
-  interface State {
-    source: S
-    value: T
-    /** The override already applied or superseded by a source change. */
-    consumed: { v: T } | undefined
+  let state: { source: S; value: T; consumed: { v: T } | undefined } | undefined
+
+  const evaluate: StatefulFn<T> = () => {
+    const s = source()
+    const m = manual()
+    if (state === undefined || !Object.is(s, state.source)) {
+      // An override written since the last evaluation is the previous value:
+      // `set` settles the source before writing, so it belongs to the previous
+      // source.
+      if (state !== undefined && m !== state.consumed) state.value = m!.v
+      const prev = state && { source: state.source, value: state.value }
+      const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
+      // `consumed`: the override already applied or superseded by a source change.
+      state = { source: s, value, consumed: m }
+    } else if (m !== state.consumed) {
+      state.value = m!.v
+      state.consumed = m
+    }
+
+    return state.value
   }
-  // A server evaluates a module-level linked signal once per request, each on
-  // a line of its own (`_fork`).
-  const line = (state?: State): ForkableFn<T> => {
-    const run: ForkableFn<T> = () => {
-      const s = source()
-      const m = manual()
-      if (state === undefined || !Object.is(s, state.source)) {
-        // An override written since the last evaluation is the previous value:
-        // `set` settles the source before writing, so it belongs to the
-        // previous source.
-        if (state !== undefined && m !== state.consumed) state.value = m!.v
-        const prev = state && { source: state.source, value: state.value }
-        const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
-        state = { source: s, value, consumed: m }
-      } else if (m !== state.consumed) {
-        state.value = m!.v
-        state.consumed = m
-      }
-      return state.value
-    }
-    run._fork = (keep) => {
-      const given = keep ? state : undefined
-      state = undefined
+  evaluate._swap = (next) => {
+    const held = state
+    state = next as typeof state
 
-      return line(given)
-    }
-
-    return run
+    return held
   }
 
   const c = computed<T>(
-    line(),
+    evaluate,
     options?.equals ? { equals: options.equals } : undefined,
   )
 
