@@ -82,9 +82,13 @@ describe('renderToStream — output batching', () => {
     expect(b).toBeGreaterThan(a)
   })
 
+  // The one exception is the closing marker of the list, a comment with the key
+  // of every row: it is whole in one chunk, however long it is.
   it('caps a chunk near the threshold on a large synchronous page', async () => {
     const { out } = await chunks(page(2000, 1))
     expect(out.length).toBeGreaterThan(5)
-    for (const c of out.slice(0, -1)) expect(c.length).toBeLessThan(4096 + 512)
+    const marker = `<!--/pyreon-for:${Array.from({ length: 2000 }, (_, i) => i).join(' ')}-->`
+    expect(out.filter((c) => c.includes(marker))).toHaveLength(1)
+    for (const c of out.slice(0, -1)) expect(c.replace(marker, '').length).toBeLessThan(4096 + 512)
   })
 })

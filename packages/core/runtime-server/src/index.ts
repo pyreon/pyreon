@@ -1679,9 +1679,6 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     const items = typeof each === 'function' ? each() : (each as Iterable<unknown>)
     // Same block shape as `renderForItems` (see `isElementVNode`) — the two
     // must agree byte for byte, or a streamed page hydrates differently.
-    // Kept as a list (not one concatenated string) so the closing marker can
-    // be enqueued key by key — a single multi-KB write would blow through the
-    // stream's chunk cap on a large list.
     const leadKeys: string[] = []
     let marked = false
     // A row that throws still closes the list's range (see `streamElementNode`).
@@ -1744,15 +1741,13 @@ async function bufferComponentRow(row: VNode): Promise<{ single: boolean; html: 
   }
 }
 
-/** `<For>`'s closing marker, naming the keys of its leading single-element rows. */
+/**
+ * `<For>`'s closing marker, naming the keys of its leading single-element rows.
+ * Everything between `<` and `>` goes out as one string (see `streamPart`),
+ * however many keys there are: a chunk may be longer than a batch.
+ */
 function closeForRange(leadKeys: string[], enqueue: (s: string) => void): void {
-  if (leadKeys.length === 0) {
-    enqueue('<!--/pyreon-for-->')
-    return
-  }
-  enqueue(`<!--/pyreon-for:${leadKeys[0]}`)
-  for (let i = 1; i < leadKeys.length; i++) enqueue(` ${leadKeys[i]}`)
-  enqueue('-->')
+  enqueue(leadKeys.length === 0 ? '<!--/pyreon-for-->' : `<!--/pyreon-for:${leadKeys.join(' ')}-->`)
 }
 
 /**
