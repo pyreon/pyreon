@@ -33,10 +33,8 @@ export function markNilOnlyHelperType(t: TypeIR, name: string): void {
  */
 export function refuseEitherNilRead(expr: ExprIR, t: TypeIR, read: string): void {
   if (nilOnlyKind(t) !== 'either') return
-  const x = expr.kind === 'paren' ? expr.inner : expr
-  const helper =
-    (t.kind === 'union' ? t.nilHelper : undefined) ??
-    (x.kind === 'call' && x.callee.kind === 'identifier' ? x.callee.name : undefined)
+  // Only a helper's result carries its name; a signal or field typed `null | undefined` is described by its type.
+  const helper = t.kind === 'union' ? t.nilHelper : undefined
   const what =
     helper !== undefined
       ? `\`${describeAccess(expr)}\` (the result of \`${helper}\`, which returns both \`null\` and \`undefined\`)`

@@ -35,7 +35,8 @@ describe('string / array methods at their edges', () => {
     expect(code).toContain('out = (s.map { pyreonCharAt($0, pyreonSliceIndex(f)) } ?? "")')
     expect(code).toContain('return __pyRecv[__pyFrom...].firstIndex(of: 2) ?? -1 }())')
     expect(code).toContain('return __pyRecv[__pyFrom...].contains(2) }())')
-    expect(code).toContain('out = String(pyreonStartsWith(t, "w", Int(f)))')
+    // A fractional position is ToIntegerOrInfinity'd (`Int(f)` trapped on NaN / Infinity).
+    expect(code).toContain('out = String(pyreonStartsWith(t, "w", pyreonSliceIndex(f)))')
     expect(code).toContain('out = String(pyreonEndsWith(t, "d", 3))')
   })
 
