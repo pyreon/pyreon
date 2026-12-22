@@ -35,6 +35,8 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [Issue types have one name each: `FieldError`, `FieldIssue`](#issue-types-have-one-name-each-fielderror-fieldissue) | validation, form, store, meta | codemod `validation-field-issue-names` |
+| [The form owns field errors; passwords are marked](#the-form-owns-field-errors-passwords-are-marked) | form, upload | codemod `form-field-error-writes`, plus by hand for writes through a variable |
+| [Server action failures carry `issues`, not `fields`](#server-action-failures-carry-issues-not-fields) | zero | by hand |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
@@ -234,6 +236,38 @@ const issues: FieldIssue[] = []
 ```
 
 **Codemod `validation-field-issue-names`** renames the imports and every reference to them, keeps an `as` alias, and leaves `@pyreon/validate`'s `ValidationError` class alone. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
+
+### The form owns field errors; passwords are marked
+
+`FieldState.error` (and `useField(...).error`) is a read-only computed: it has no `.set`. Write an error through the form, which is now the one owner of what a field's error is — `form.setFieldError(name, msg)`, `form.setErrors({...})`, or the new `form.setIssues(issues)`, which routes `FieldIssue`s by path. `onSubmit` may also return or throw an issue carrier (a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a `{ issues }` body, a zero `fail(422, { issues })`); the form routes it and the submit does not count as successful. Before, a returned value was ignored and such a throw landed in `submitError`.
+
+`@pyreon/upload`'s `bindFileField` takes the form and the field name, because it writes the error through the form.
+
+```ts
+// before
+form.fields.email.error.set('Taken')
+bindFileField(uploader, form.fields.avatar)
+// after
+form.setFieldError('email', 'Taken')
+bindFileField(uploader, form, 'avatar')
+```
+
+**Codemod `form-field-error-writes`** rewrites both shapes. A write through a variable that holds the field (`const f = form.fields.email; f.error.set(…)`) is left for the type checker to point at.
+
+Mark a password field: `register('password', { type: 'password' })`, or `register('apiKey', { sensitive: true })` for any other secret. The returned bag omits `value` on the server, so a server render never writes the secret into HTML. In development, a plain `register()` bound to an `<input type="password">` warns once per field. Every `register()` bag now also carries `name`, so a native (no-JS) post submits the field under its form key.
+
+### Server action failures carry `issues`, not `fields`
+
+A failed input schema in `defineAction` answers `422` with `{ error: 'Invalid input', issues: FieldIssue[] }`. The `fields` record (path → first message) is gone: it was a second, lossy copy of the same issues. Read a field's message from `issues`, or pass the whole failure to a form (`form.setIssues(result.data.issues)`, or return the failure from `onSubmit`).
+
+```ts
+// before
+const message = result.data.fields?.email
+// after
+const message = result.data.issues.find((i) => i.path === 'email')?.message
+```
+
+By hand: the shape of the replacement depends on how the app read `fields`. A param of an issue that echoed the submitted value (`actual`, for example) is dropped, so a failure never repeats what was posted.
 
 ### `toast.list()` replaces `_toasts`
 

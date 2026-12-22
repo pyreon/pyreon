@@ -8,6 +8,9 @@ import type {
   FieldRegisterCheckboxProps,
   FieldRegisterFileProps,
   FieldRegisterProps,
+  FieldRegisterSensitiveProps,
+  RegisterOptions,
+  SensitiveRegisterOptions,
   FieldState,
   FormState,
   FieldError,
@@ -16,8 +19,8 @@ import type {
 export interface UseFieldResult<T> {
   /** Current field value (reactive signal). */
   value: Signal<T>
-  /** Field error message (reactive signal). */
-  error: Signal<FieldError>
+  /** Field error message (read-only, reactive). Write it with `form.setFieldError` / `form.setIssues`. */
+  error: Computed<FieldError>
   /** Whether the field has been touched (reactive signal). */
   touched: Signal<boolean>
   /** Whether the field value differs from initial (reactive signal). */
@@ -41,7 +44,8 @@ export interface UseFieldResult<T> {
   register: {
     (options: { type: 'checkbox' }): FieldRegisterCheckboxProps
     (options: { type: 'file' }): FieldRegisterFileProps
-    (options?: { type?: 'number' }): FieldRegisterProps<T>
+    (options: SensitiveRegisterOptions): FieldRegisterSensitiveProps<T>
+    (options?: RegisterOptions): FieldRegisterProps<T>
   }
   /** Whether the field has an error (computed). */
   hasError: Computed<boolean>
@@ -137,7 +141,7 @@ export function useField(
     // typed wrapper pick the right overload. The narrow `unknown` cast
     // is needed because TS can't prove the union narrowing through a
     // function-typed delegation otherwise.
-    register: ((opts?: { type?: 'checkbox' | 'number' | 'file' }) =>
+    register: ((opts?: RegisterOptions | SensitiveRegisterOptions | { type: 'checkbox' | 'file' }) =>
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
       (form.register as (f: string, o?: unknown) => unknown)(name, opts)) as UseFieldResult<unknown>['register'],
     hasError,

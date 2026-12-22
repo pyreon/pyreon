@@ -50,7 +50,7 @@ function LoginForm() {
   return (
     <form onSubmit={form.handleSubmit}>
       <input type="email" {...form.register('email')} />
-      <input type="password" {...form.register('password')} />
+      <input type="password" {...form.register('password', { type: 'password' })} />
       <button type="submit">Login</button>
     </form>
   )
@@ -106,8 +106,9 @@ function EmailInput() {
 | `validateOn`    | `'blur' \| 'change' \| 'submit'`                       | When to validate. **Default: `'blur'`**                                                                                                                                                |
 | `debounceMs`    | `number`                                               | Debounce delay for validators (especially async)                                                                                                                                       |
 | `focusOnError`  | `boolean`                                              | Focus the first errored + `register()`-bound field on a failed submit. **Default: `true`**                                                                                             |
+| `formatIssue`   | `(issue: FieldIssue) => string`                        | Map a routed `FieldIssue` to its displayed text (e.g. i18n by `key`). Default: `issue.message`                                                                                         |
 
-Returns `FormState<TValues>` with per-field `Signal`s (`value`, `error`, `touched`, `dirty`), form-level signals (`isSubmitting`, `isValidating`, `submitCount`, `isSubmitted`, `isSubmitSuccessful`, `submitError`), computed accessors (`isValid()`, `isDirty()`, `values()`, `getValues(name?)`, `errors()`, `dirtyFields()`, `touchedFields()`), and handlers (`handleSubmit`, `register`, `validate`, `trigger`, `reset`, `setFieldValue`, `setFieldError`, `setErrors`, `clearErrors`, `resetField`, `getFieldState`, `focusFirstError`, `registerField`, `unregisterField`).
+Returns `FormState<TValues>` with per-field state (`value`, `touched`, `dirty` signals; `error` is a read-only `Computed`), form-level signals (`isSubmitting`, `isValidating`, `submitCount`, `isSubmitted`, `isSubmitSuccessful`, `submitError`), computed accessors (`isValid()`, `isDirty()`, `values()`, `getValues(name?)`, `errors()`, `dirtyFields()`, `touchedFields()`), and handlers (`handleSubmit`, `register`, `validate`, `trigger`, `reset`, `setFieldValue`, `setFieldError`, `setErrors`, `setIssues`, `formError`, `clearErrors`, `resetField`, `getFieldState`, `focusFirstError`, `registerField`, `unregisterField`).
 
 react-hook-form-parity accessors (all strictly typed against `TValues`):
 
@@ -127,6 +128,10 @@ react-hook-form-parity accessors (all strictly typed against `TValues`):
 
 // Bind number input (auto-parses to number):
 <input type="number" {...form.register('age', { type: 'number' })} />
+
+// Bind a password or other secret (value never rendered on the server):
+<input {...form.register('password', { type: 'password' })} />
+<input {...form.register('apiKey', { sensitive: true })} />
 
 // Bind file input (value-less — writes the FileList to the field):
 <input type="file" {...form.register('avatar', { type: 'file' })} />
@@ -241,6 +246,8 @@ const form = useForm({
 ```
 
 `setFieldError` / `setErrors` do NOT touch `touched` state — server errors display immediately regardless of blur status.
+
+`FieldState.error` is read-only. To route `FieldIssue`s (`{ path, message, code?, key?, params? }` from `@pyreon/validation`) by path, call `form.setIssues(issues)`, or let `onSubmit` return or throw the server's issue carrier (a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a `{ issues }` body, a zero `fail(422, { issues })`). An issue matching no field lands in `form.formError()`.
 
 ## File inputs
 

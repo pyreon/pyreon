@@ -7,6 +7,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { formFieldErrorWrites } from './form-field-error-writes'
 import { formUseFormFields } from './form-use-form-fields'
 import { internalExportsSubpath } from './internal-exports-subpath'
 import { routerServerLoaderFunctions } from './router-server-loader-functions'
@@ -30,6 +31,7 @@ export const CODEMODS: readonly Codemod[] = [
   formUseFormFields,
   internalExportsSubpath,
   validationFieldIssueNames,
+  formFieldErrorWrites,
 ]
 
 function versionKey(v: string): number[] {

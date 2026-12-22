@@ -63,7 +63,7 @@ describe('defineAction(schema, handler)', () => {
     expect(handler.mock.calls[0]![1].request).toBeInstanceOf(Request)
   })
 
-  it('answers 422 with issues + per-field messages and never runs the handler on invalid input', async () => {
+  it('answers 422 with FieldIssues and never runs the handler on invalid input', async () => {
     const handler = vi.fn()
     _defineActionWithId('action_bad', postSchema, handler)
     const res = (await createActionMiddleware()(jsonCtx('action_bad', { title: '', n: 'x' }))) as Response
@@ -75,7 +75,6 @@ describe('defineAction(schema, handler)', () => {
         { message: 'Title is required', path: 'title' },
         { message: 'Not a number', path: 'n' },
       ],
-      fields: { title: ['Title is required'], n: ['Not a number'] },
     })
     expect(handler).not.toHaveBeenCalled()
   })
@@ -153,7 +152,7 @@ describe('defineAction(schema, handler)', () => {
     expect(await bad.json()).toMatchObject({
       kind: 'data',
       status: 422,
-      data: { fields: { title: ['Title is required'] } },
+      data: { issues: [{ path: 'title', message: 'Title is required' }] },
     })
     const good = await post({ title: 'T', n: '7' })
     expect(await good.json()).toMatchObject({ kind: 'data', status: 200, data: { title: 'T', n: 7 } })
@@ -165,7 +164,7 @@ describe('defineAction(schema, handler)', () => {
     expect(await ok.json()).toBe('got ABC')
     const bad = (await createActionMiddleware()(jsonCtx('action_fn', 1))) as Response
     expect(bad.status).toBe(422)
-    expect(((await bad.json()) as ActionInputError).fields).toEqual({ '': ['Expected a string'] })
+    expect(((await bad.json()) as ActionInputError).issues).toEqual([{ path: '', message: 'Expected a string' }])
   })
 
   it('a repeated form field becomes an array', async () => {
@@ -188,7 +187,7 @@ describe('defineAction(schema, handler)', () => {
     const handler = vi.fn(async () => 'ran')
     const action = defineAction(postSchema, handler)
     const out = await action({ title: '', n: '1' })
-    expect(out).toMatchObject({ status: 422, data: { fields: { title: ['Title is required'] } } })
+    expect(out).toMatchObject({ status: 422, data: { issues: [{ path: 'title', message: 'Title is required' }] } })
     expect(handler).not.toHaveBeenCalled()
     expect(await action({ title: 'ok', n: '1' })).toBe('ran')
   })

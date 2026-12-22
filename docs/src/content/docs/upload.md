@@ -494,7 +494,7 @@ export const Choose = (props: { onFiles: (files: File[]) => void }) => (
 
 ## Forms
 
-`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`, `error`). `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
+`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`) and writes a rejected file's reason through `form.setFieldError`. `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
 
 ```tsx
 // @check
@@ -513,7 +513,7 @@ export function AvatarForm() {
     onSubmit: () => uploader.start(),
   })
 
-  bindFileField(uploader, form.fields.avatar as never)
+  bindFileField(uploader, form, 'avatar')
 
   return (
     <form onSubmit={form.handleSubmit}>

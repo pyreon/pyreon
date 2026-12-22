@@ -148,7 +148,7 @@ export function SignupForm() {
       <span {...form.errorProps('email')}>{form.fields.email.error()}</span>
 
       <label {...form.labelProps('password')}>Password</label>
-      <input type="password" {...form.register('password')} />
+      <input type="password" {...form.register('password', { type: 'password' })} />
       <span {...form.errorProps('password')}>{form.fields.password.error()}</span>
 
       <label {...form.labelProps('age')}>Age</label>

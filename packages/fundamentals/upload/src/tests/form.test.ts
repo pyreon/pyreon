@@ -20,7 +20,7 @@ function setup(rules = {}) {
     validators: { avatar: fileValidator({ required: 'Choose a photo', rules }) },
     onSubmit: () => {},
   })
-  const stop = bindFileField(uploader, form.fields.avatar as never)
+  const stop = bindFileField(uploader, form, 'avatar')
 
   return { uploader, form, stop }
 }

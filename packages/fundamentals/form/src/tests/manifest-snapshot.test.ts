@@ -52,7 +52,7 @@ describe('gen-docs — form snapshot', () => {
       //    for type: 'checkbox', also a \`checked\` accessor.
       <form onSubmit={form.handleSubmit}>
         <input {...form.register('email')} />
-        <input type="password" {...form.register('password')} />
+        <input type="password" {...form.register('password', { type: 'password' })} />
         <input type="checkbox" {...form.register('remember', { type: 'checkbox' })} />
       </form>
 

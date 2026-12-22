@@ -60,7 +60,7 @@ export function FormDemo() {
 
           <div class="field">
             <label>Password</label>
-            <input type="password" placeholder="Min 8 characters" {...password.register()} />
+            <input type="password" placeholder="Min 8 characters" {...password.register({ type: 'password' })} />
             {() => (password.showError() ? <div class="error">{password.error()}</div> : null)}
           </div>
 

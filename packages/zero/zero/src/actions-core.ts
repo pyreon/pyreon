@@ -97,8 +97,8 @@ export function defineAction<T = unknown>(handler: ActionHandler<T>): Action<T>
  * Define a server action whose input is validated by a Standard Schema
  * (zod, valibot, arktype, `@pyreon/validate`'s `s`) BEFORE the handler runs.
  * The handler receives the schema's parsed OUTPUT; an invalid input never
- * reaches it and the action returns `fail(422, { error, issues, fields })` —
- * so a `<Form>` page reads `useSubmission(action).result()?.fields?.email`.
+ * reaches it and the action returns `fail(422, { error, issues })` —
+ * so a `<Form>` page reads `useSubmission(action).result()?.issues` (`FieldIssue`s).
  *
  * The input is the JSON body, or — for a form post — the form fields as an
  * object (a repeated name becomes an array; values stay strings / `File`s, so
@@ -267,7 +267,7 @@ async function sendAction<T>(id: string, data: unknown, redirecting: () => void)
   )
   // A `fail()` the handler returned — built here without `fail()`'s own
   // argument check, which the server already passed.
-  if (answer.kind === 'data') return (answer.status < 400 ? answer.data : { [FAIL]: true, status: answer.status, data: answer.data }) as T
+  if (answer.kind === 'data') return (answer.status < 400 ? answer.data : failure(answer.status, answer.data)) as T
   if (answer.kind === 'error') throw new Error(answer.message)
   const followed = followActionRedirect(answer, router)
   if (followed instanceof Error) throw followed
@@ -319,8 +319,6 @@ export interface ActionInputError {
    * echoes input through an issue.
    */
   issues: FieldIssue[]
-  /** Messages per field path — `fields.email`, `fields['items.0.qty']`. */
-  fields: Record<string, string[]>
 }
 
 function resolveHandler<T>(
@@ -367,15 +365,7 @@ function formDataToObject(formData: FormData): Record<string, FormDataEntryValue
 }
 
 function toInputError(issues: ReadonlyArray<StandardSchemaV1.Issue>, input: unknown): ActionInputError {
-  const fields: Record<string, string[]> = Object.create(null)
-  const flat = toFieldIssues(issues).map((issue) => {
-    if (!Object.hasOwn(fields, issue.path)) fields[issue.path] = []
-    fields[issue.path]!.push(issue.message)
-
-    return withoutEchoedParams(issue, input)
-  })
-
-  return { error: 'Invalid input', issues: flat, fields }
+  return { error: 'Invalid input', issues: toFieldIssues(issues).map((issue) => withoutEchoedParams(issue, input)) }
 }
 
 /**
@@ -471,7 +461,25 @@ export function fail<D>(status: number, data: D): ActionFailure<D> {
     )
   }
 
-  return { [FAIL]: true, status, data }
+  return failure(status, data)
+}
+
+/**
+ * Build an {@link ActionFailure}. It implements `@pyreon/validation`'s
+ * field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key —
+ * zero's client imports nothing for it): when `data` is `{ issues }` (the
+ * schema's 422 is), `fieldIssuesOf(failure)` returns them, so a form whose
+ * `onSubmit` returns a direct action call routes the issues onto its fields.
+ */
+function failure<D>(status: number, data: D): ActionFailure<D> {
+  return {
+    [FAIL]: true,
+    status,
+    data,
+    [Symbol.for('pyreon.fieldIssues')]() {
+      return typeof data === 'object' && data !== null ? (data as { issues?: unknown }).issues : undefined
+    },
+  }
 }
 
 /** Is `value` a {@link fail} result? */

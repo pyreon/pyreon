@@ -1279,21 +1279,15 @@ export const action = defineAction(
 
 export default function NewPost() {
   const sub = useSubmission(action)
-  // result() is the handler's return value OR an ActionInputError; narrow on `fields`.
-  const titleErrors = () => {
+  // result() is the handler's return value OR an ActionInputError; narrow on `issues`.
+  const titleError = () => {
     const r = sub.result()
-    return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''
+    return r && 'issues' in r ? (r.issues.find((i) => i.path === 'title')?.message ?? '') : ''
   }
   return (
     <Form action={action}>
       <input name="title" />
-      <p>
-        {() => {
-          // result() is the validation error OR the handler's own result; narrow first.
-          const r = sub.result()
-          return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''
-        }}
-      </p>
+      <p>{titleError}</p>
       <input name="views" />
       <button>Create</button>
     </Form>
@@ -1301,7 +1295,7 @@ export default function NewPost() {
 }
 ```
 
-An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues, fields })`, where `fields` maps each dotted path (`title`, `items.0.qty`, `''` for the root) to its messages. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
+An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues })`, where `issues` are `@pyreon/validation` `FieldIssue`s: a dotted `path` (`title`, `items.0.qty`, `''` for the root), the schema's `message`, and its `code`, i18n `key` and primitive `params` when it set them (a param holding the submitted value itself is left out). With `@pyreon/form`, `form.setIssues(issues)` puts them on the fields, and a form whose `onSubmit` returns the direct call (`onSubmit: (values) => createPost(values)`) does it for you. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
 
 ### Calling an action directly
 
@@ -1313,7 +1307,7 @@ import { isActionFailure } from '@pyreon/zero/actions'
 const result = await createPost({ title })
 if (isActionFailure(result)) {
   // A fail(status, data) the action returned, its schema's 422 included:
-  // result.status === 422, result.data.fields.title
+  // result.status === 422, result.data.issues — [{ path: 'title', message: '…' }]
 } else {
   // the handler's return value
 }

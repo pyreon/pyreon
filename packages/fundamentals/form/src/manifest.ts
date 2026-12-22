@@ -18,7 +18,7 @@ export default defineManifest({
   multiplatform: {
     tier: 'service-backend',
     rationale:
-      'useForm v2 + useFieldArray lower to PyreonForm/PyreonFieldArray, and useWatch(form, field), useFormState(form, selector over isValid/isSubmitting/isDirty) and resetField lower to computeds and runtime methods over them; device-proven both platforms. focusOnError and async debounced validators are not lowered.',
+      'useForm v2 + useFieldArray lower to PyreonForm/PyreonFieldArray, and useWatch(form, field), useFormState(form, selector over isValid/isSubmitting/isDirty) and resetField lower to computeds and runtime methods over them; device-proven both platforms. focusOnError, async debounced validators, setIssues / formError / formatIssue and the sensitive register marker are not lowered.',
   },
   longExample: `import { useForm, useField, useFieldArray, useWatch, useFormState, FormProvider } from '@pyreon/form'
 import { zodSchema } from '@pyreon/validation/zod'
@@ -47,7 +47,7 @@ const form = useForm({
 //    for type: 'checkbox', also a \`checked\` accessor.
 <form onSubmit={form.handleSubmit}>
   <input {...form.register('email')} />
-  <input type="password" {...form.register('password')} />
+  <input type="password" {...form.register('password', { type: 'password' })} />
   <input type="checkbox" {...form.register('remember', { type: 'checkbox' })} />
 </form>
 
@@ -95,6 +95,13 @@ const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting && s.is
 //    failed submit. Does NOT touch touched state, so the error shows
 //    regardless of blur status.
 form.setErrors({ email: 'Already registered' })
+// Or route FieldIssues (from validation, validate, http, a zero action) by path:
+form.setIssues([{ path: 'email', message: 'Already registered', code: 'taken' }])
+// onSubmit may also return or throw any issue carrier — it is routed the same way.
+
+// 8b. Passwords and secrets — typed marker, never value-rendered on the server.
+<input {...form.register('password', { type: 'password' })} />
+<input {...form.register('apiKey', { sensitive: true })} />
 
 // 9. Raw Standard Schema — pass zod/valibot/arktype straight to \`schema\`,
 //    no zodSchema() adapter and no \`as never\` cast.
@@ -129,7 +136,8 @@ if (!(await form.validate())) form.focusFirstError()`,
     'Async validators with optional debounceMs + version-based stale-result discard',
     'Cross-field validation — validator receives `(value, allValues)`',
     'useFieldArray: append / prepend / insert / remove / update / move / swap / replace with stable keys',
-    'Server-side errors: setFieldError / setErrors / clearErrors',
+    'Server-side errors: setFieldError / setErrors / clearErrors, and `setIssues(FieldIssue[])` routing by path (onSubmit may return or throw an issue carrier)',
+    'Typed sensitive marker on `register(field, { type: "password" } | { sensitive: true })` — the server render never carries the value',
     '`register({ type: "checkbox" | "number" | "file" })` — type-aware input bindings (file writes the FileList)',
     'Raw Standard Schema in `schema` (zod / valibot / arktype / `@pyreon/validate`) — no adapter, no cast',
     'Dynamic runtime fields — `registerField` / `unregisterField` for data-driven forms',
@@ -145,7 +153,7 @@ if (!(await form.validate())) form.focusFirstError()`,
       signature:
         '<TValues extends Record<string, unknown>>(options: UseFormOptions<TValues>) => FormState<TValues>',
       summary:
-        'Create a signal-based form. `initialValues` drives field keys and types end-to-end — TValues is inferred from it, so all downstream typings (`useField` field name, `useWatch` keys, validator signatures) are fully typed without annotation. Returns `FormState<TValues>` with per-field signals, form-level signals (`isSubmitting`, `isValidating`, `isValid`, `isDirty`, `submitCount`, `isSubmitted`, `isSubmitSuccessful`, `submitError`), and handlers (`handleSubmit`, `reset`, `validate`, `trigger`, `focusFirstError`, `registerField`, `unregisterField`). react-hook-form-parity accessors: `trigger(name?)` validates a field/subset/whole-form on demand; `getValues(name?)` reads one value or all; every read accessor (`values()`, `getValues()`, `getValues(name)`, `errors()`, `dirtyFields()`, `touchedFields()`) is REACTIVE — a computed/effect over it re-runs when a field it read (or the registered field set) changes; `dirtyFields()` / `touchedFields()` return the changed/visited fields as records; `getFieldState(name)` returns a field\'s live signals (`undefined` for a name matching no field — an existence probe for dynamic fields); `isSubmitted` / `isSubmitSuccessful` track submit lifecycle. `validateOn` defaults to `"blur"` (not `"change"`) so users aren\'t scolded mid-keystroke. `schema` accepts a RAW Standard Schema (zod / valibot / arktype / `@pyreon/validate`\'s `s`) directly — no adapter, no `as never` cast — as well as a plain `SchemaValidateFn` or a `@pyreon/validation` typed adapter (`zodSchema` / `valibotSchema` / `arktypeSchema`); it runs after per-field validators, field-level errors win on the same field, and a key matching no field invalidates the form (never silently dropped). A field key with a dot (`"address.city"`) declares a FIRST-CLASS leaf field: per-field validators route to the exact leaf, and a DECLARATIVE schema (raw Standard Schema or typed adapter — never a plain function) over a dot-path-leaf form is fed the NESTED value shape (rebuilt from the flat model) so a real nested `z.object({ address: z.object({ city }) })` validates correctly and its `address.city` error auto-splits to the leaf field; a nested error with no leaf field routes to the nearest ancestor object field. The value model is FLAT (`values()` / `onSubmit` keep the dot-path keys — honest field-name types); `nestValues` / `flattenValues` convert to/from a nested API payload. an UNRECOGNIZED `schema` object (e.g. a zod<3.24 schema with no `~standard` support, or a mistyped object) THROWS at creation instead of silently disabling validation. `register(field, { type })` binds an input per type — `"checkbox"` → `checked`, `"number"` → `valueAsNumber`, `"file"` → a value-less bag whose `onInput` writes the `FileList`. `registerField(name, initial?, validator?)` / `unregisterField(name)` add or remove first-class fields at runtime for data-driven forms (idempotent; no silent auto-registration; dynamic fields are runtime-typed). On a failed submit, focus moves to the first errored + `register()`-bound field unless `focusOnError: false` (also exposed as `focusFirstError()`). `reset(values?, { keepErrors?, keepTouched?, keepDirty?, keepSubmitCount? })` resets to a new baseline — DURABLY: named fields become the new baseline for the dirty compare, `resetField`, and any later plain `reset()` (react-hook-form defaultValues-replacement parity); unnamed fields revert to their current baseline. `resetField(field, { keepError?, keepTouched? })` resets one field. An explicit `null`/`undefined` field value is first-class — `values()` and the submit payload never fall back to the initial for it (a cleared `FileList | null` file field submits `null`).',
+        'Create a signal-based form. `initialValues` drives field keys and types end-to-end — TValues is inferred from it, so all downstream typings (`useField` field name, `useWatch` keys, validator signatures) are fully typed without annotation. Returns `FormState<TValues>` with per-field signals, form-level signals (`isSubmitting`, `isValidating`, `isValid`, `isDirty`, `submitCount`, `isSubmitted`, `isSubmitSuccessful`, `submitError`), and handlers (`handleSubmit`, `setIssues`, `reset`, `validate`, `trigger`, `focusFirstError`, `registerField`, `unregisterField`). react-hook-form-parity accessors: `trigger(name?)` validates a field/subset/whole-form on demand; `getValues(name?)` reads one value or all; every read accessor (`values()`, `getValues()`, `getValues(name)`, `errors()`, `dirtyFields()`, `touchedFields()`) is REACTIVE — a computed/effect over it re-runs when a field it read (or the registered field set) changes; `dirtyFields()` / `touchedFields()` return the changed/visited fields as records; `getFieldState(name)` returns a field\'s live signals (`undefined` for a name matching no field — an existence probe for dynamic fields); `isSubmitted` / `isSubmitSuccessful` track submit lifecycle. `validateOn` defaults to `"blur"` (not `"change"`) so users aren\'t scolded mid-keystroke. `schema` accepts a RAW Standard Schema (zod / valibot / arktype / `@pyreon/validate`\'s `s`) directly — no adapter, no `as never` cast — as well as a plain `SchemaValidateFn` or a `@pyreon/validation` typed adapter (`zodSchema` / `valibotSchema` / `arktypeSchema`); it runs after per-field validators, field-level errors win on the same field, and a key matching no field invalidates the form (never silently dropped). A field key with a dot (`"address.city"`) declares a FIRST-CLASS leaf field: per-field validators route to the exact leaf, and a DECLARATIVE schema (raw Standard Schema or typed adapter — never a plain function) over a dot-path-leaf form is fed the NESTED value shape (rebuilt from the flat model) so a real nested `z.object({ address: z.object({ city }) })` validates correctly and its `address.city` error auto-splits to the leaf field; a nested error with no leaf field routes to the nearest ancestor object field. The value model is FLAT (`values()` / `onSubmit` keep the dot-path keys — honest field-name types); `nestValues` / `flattenValues` convert to/from a nested API payload. an UNRECOGNIZED `schema` object (e.g. a zod<3.24 schema with no `~standard` support, or a mistyped object) THROWS at creation instead of silently disabling validation. `register(field, { type })` binds an input per type — `"checkbox"` → `checked`, `"number"` → `valueAsNumber`, `"file"` → a value-less bag whose `onInput` writes the `FileList`, `"password"` (or `{ sensitive: true }`) → a sensitive bag whose value is never rendered on the server. Every bag carries `name`. `FieldState.error` is a read-only `Computed`: write errors through the form (`setFieldError`, `setErrors`, `setIssues`). `setIssues(issues)` routes `FieldIssue`s from `@pyreon/validation` by path (leaf, then ancestor field; the first issue per path wins; `formatIssue(issue)` maps the text, e.g. through i18n by `key`), puts a path matching no field in `formError()`, and focuses the first errored field. `onSubmit` may RETURN or THROW an issue carrier (a `@pyreon/validate` `ValidationError`, an http `ClientError` with a `{ issues }` body, a zero `fail(422, { issues })`); form routes it through `setIssues` and the submit does not count as successful. `registerField(name, initial?, validator?)` / `unregisterField(name)` add or remove first-class fields at runtime for data-driven forms (idempotent; no silent auto-registration; dynamic fields are runtime-typed). On a failed submit, focus moves to the first errored + `register()`-bound field unless `focusOnError: false` (also exposed as `focusFirstError()`). `reset(values?, { keepErrors?, keepTouched?, keepDirty?, keepSubmitCount? })` resets to a new baseline — DURABLY: named fields become the new baseline for the dirty compare, `resetField`, and any later plain `reset()` (react-hook-form defaultValues-replacement parity); unnamed fields revert to their current baseline. `resetField(field, { keepError?, keepTouched? })` resets one field. An explicit `null`/`undefined` field value is first-class — `values()` and the submit payload never fall back to the initial for it (a cleared `FileList | null` file field submits `null`).',
       example: `const form = useForm({
   initialValues: { email: '', password: '' },
   validators: {
@@ -390,7 +398,7 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
     },
     {
       label: 'Field signals are independent',
-      note: 'Every `FieldState<T>` field (`value`, `error`, `touched`, `dirty`) is its own `Signal<T>` — reading `field.value()` does not subscribe to `field.error()`. Pair with `useField` so `hasError` / `showError` are computed once per field instead of recomputed at every call site.',
+      note: 'Every `FieldState<T>` field (`value`, `error`, `touched`, `dirty`) is independently reactive (`error` is a read-only `Computed`) — reading `field.value()` does not subscribe to `field.error()`. Pair with `useField` so `hasError` / `showError` are computed once per field instead of recomputed at every call site.',
     },
     {
       label: 'Stable keys in `useFieldArray`',
@@ -401,8 +409,8 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
       note: 'Async validators are version-tracked: if the user types faster than the validator resolves, the stale result is discarded when it finally returns. Combine with `debounceMs` to also cut down the number of in-flight requests. The `isValidating` signal is true while any field has a pending async validation — use it to gate the submit button.',
     },
     {
-      label: 'Server errors via `setFieldError` / `setErrors`',
-      note: 'After a failed submit, attach server-side errors with `form.setFieldError(name, msg)` or `form.setErrors({ email: "Taken" })`. These do NOT touch `touched` state, so errors display immediately regardless of blur status. `clearErrors()` wipes them on the next keystroke if `validateOn: "change"` is set, or on next submit otherwise.',
+      label: 'Server errors via `setIssues` / `setFieldError` / `setErrors`',
+      note: '`FieldState.error` is read-only (a `Computed`, no `.set`): the form owns what a field\'s error is. After a failed submit, route `FieldIssue`s with `form.setIssues(issues)` — or simply return/throw the server\'s issue carrier from `onSubmit` — or attach one message with `form.setFieldError(name, msg)` / `form.setErrors({ email: "Taken" })`. These do NOT touch `touched` state, so errors display immediately regardless of blur status. `clearErrors()` wipes them on the next keystroke if `validateOn: "change"` is set, or on next submit otherwise.',
     },
     {
       label: 'Raw Standard Schema — no adapter, no cast',
@@ -411,6 +419,10 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
     {
       label: 'Dot-path leaf fields + nested schema-error routing',
       note: 'A field key containing a dot (`"address.city"`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — `register("address.city")`, `useField("address.city")`, `setFieldValue`, `validators: { "address.city": … }`, and a schema/validator error keyed `"address.city"` route to it. The value model is FLAT: `values()` / `getValues()` / `onSubmit` return the flat keys (`{ "address.city": … }`) so field-name types stay honest; convert to a nested API payload with `nestValues(form.values())` and back with `flattenValues(serverData)`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (`s.object({ "address.city": … })`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (`{ address: { city } }` → field `address`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less `""` whole-form key) marks the form invalid, sets `submitError`, and dev-warns — never silently dropped. Declaring BOTH an object field `address` AND a leaf `address.city` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.',
+    },
+    {
+      label: 'Mark passwords and secrets on `register()`',
+      note: '`register(field, { type: "password" })` or `register(field, { sensitive: true })` returns a bag whose `value` is omitted on the server, so a server render (including a no-JS re-render after a failed post) never writes the secret into HTML. The marker is typed, not a string convention. In dev, a non-sensitive text binding attached to an `<input type="password">` warns once per field.',
     },
     {
       label: 'File inputs are value-less',

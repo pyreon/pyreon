@@ -13,18 +13,24 @@ export { Form, Submit } from './form-component'
 export { flattenValues, nestValues } from './path'
 export type {
   Accessor,
+  FieldError,
+  FieldIssue,
   FieldNames,
+  FieldRegisterCheckboxProps,
+  FieldRegisterFileProps,
   FieldRegisterProps,
+  FieldRegisterSensitiveProps,
   FieldState,
   FieldValue,
   FormState,
   FormValues,
   NestValues,
+  RegisterOptions,
   SchemaValidateFn,
+  SensitiveRegisterOptions,
   SubmitOptions,
   UseFormOptions,
   ValidateFn,
-  FieldError,
 } from './types'
 export type { UseFieldResult } from './use-field'
 export { useField } from './use-field'

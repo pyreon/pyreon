@@ -101,7 +101,7 @@ const form = useForm({
 
 ### `onSubmit` (required)
 
-Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it throws, the error is captured in `submitError`.
+Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it **returns or throws an issue carrier** — a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` whose body is `{ issues }`, a zero `fail(422, { issues })`, or any `{ issues: FieldIssue[] }` — the form routes the issues to their fields through [`setIssues`](#setissuesissues) and the submit does not count as successful. Any other throw is captured in `submitError`.
 
 ```ts
 const form = useForm({
@@ -280,7 +280,7 @@ function LoginForm() {
   return (
     <form onSubmit={form.handleSubmit}>
       <input type="email" placeholder="Email" {...form.register('email')} />
-      <input type="password" placeholder="Password" {...form.register('password')} />
+      <input type="password" placeholder="Password" {...form.register('password', { type: 'password' })} />
       <button type="submit">Log In</button>
     </form>
   )
@@ -304,6 +304,15 @@ Pass `&#123; type: 'number' &#125;` to `register()` to use `valueAsNumber` on th
 ```
 
 ### File Inputs
+
+#### Passwords and other secrets
+
+Mark a password with `&#123; type: 'password' &#125;`, or any other secret (an API key, a recovery code) with `&#123; sensitive: true &#125;`. The returned bag carries `type: "password"` for a password, and its `value` is **omitted on the server**, so no server render — including the re-render after a failed no-JS post — ever writes the secret into HTML. The marker is typed, not a string convention. In development a plain `register()` bound to an `<input type="password">` warns once per field.
+
+```tsx
+<input {...form.register('password', { type: 'password' })} />
+<input {...form.register('apiKey', { sensitive: true })} />
+```
 
 Pass `&#123; type: 'file' &#125;` to `register()` for a file input. A file input **cannot be value-controlled** — `<input type="file" value=…>` is a no-op the browser rejects for security — so the returned props bag omits `value` (and `checked`). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null`. Read `files?.[0]` for a single file:
 
@@ -385,7 +394,7 @@ fields.email.reset()
 | Property          | Type                          | Description                                      |
 | ----------------- | ----------------------------- | ------------------------------------------------ |
 | `value`           | `Signal<T>`                   | Current field value                              |
-| `error`           | `Signal<string \| undefined>` | Validation error message                         |
+| `error`           | `Computed<string \| undefined>` | Validation error message (read-only: write through `setFieldError` / `setIssues`) |
 | `touched`         | `Signal<boolean>`             | Whether the field has been blurred at least once |
 | `dirty`           | `Signal<boolean>`             | Whether the value differs from its initial value |
 | `setValue(value)` | `(value: T) => void`          | Set the field value and update dirty state       |
@@ -810,7 +819,8 @@ The primary submit handler. When called:
 4. Marks all fields as touched
 5. Runs validation on all fields (field-level then schema-level)
 6. If all valid, sets `isSubmitting` to `true` and calls `onSubmit`
-7. If `onSubmit` throws, captures the error in `submitError` and re-throws
+7. If `onSubmit` returns or throws an issue carrier, routes its issues with `setIssues`
+8. If `onSubmit` throws anything else, captures the error in `submitError` and re-throws
 
 ```tsx
 // Use directly as form onSubmit handler
@@ -910,6 +920,36 @@ form.setFieldError('email', 'This email is already registered')
 form.setFieldError('email', undefined)
 ```
 
+### `setIssues(issues)`
+
+Route a list of `FieldIssue`s (the one issue shape of `@pyreon/validation`: `{ path, message, code?, key?, params? }`) to their fields. Each issue goes to the field its `path` names — the leaf field, or the nearest ancestor object field — and the first issue per path wins. An issue whose path matches no field (including the whole-form `""` path) goes to `form.formError()`. Focus then moves to the first errored field unless `focusOnError: false`.
+
+```ts
+form.setIssues([
+  { path: 'email', message: 'Already registered', code: 'taken' },
+  { path: '', message: 'Try again later' }, // → form.formError()
+])
+```
+
+`useForm({ formatIssue })` maps each issue to its displayed text, for example through i18n by `key` and `params`:
+
+```ts
+useForm({
+  initialValues: { name: '' },
+  formatIssue: (issue) => (issue.key ? t(issue.key, issue.params) : issue.message),
+  onSubmit: save,
+})
+```
+
+You rarely call `setIssues` yourself: `onSubmit` can return or throw the server's issue carrier, and the form routes it.
+
+```ts
+onSubmit: async (values) => {
+  // A 4xx with a `{ issues }` body throws an http ClientError, which carries them.
+  await api.post('/register', values)
+}
+```
+
 ### `setErrors(errors)`
 
 Set multiple field errors at once:
@@ -925,6 +965,10 @@ if (!response.ok) {
   // e.g., { email: "Already registered", username: "Taken" }
 }
 ```
+
+### `formError()`
+
+The form-level error: the first issue from `setIssues` whose path matches no field. Cleared at the start of the next submit, by `clearErrors()` and by `reset()` (unless `keepErrors`).
 
 ### `clearErrors()`
 
@@ -1226,7 +1270,7 @@ function EmailField(props: { form: FormState<{ email: string }> }) {
 | Property     | Type                            | Description                                        |
 | ------------ | ------------------------------- | -------------------------------------------------- |
 | `value`      | `Signal<T>`                     | Current field value                                |
-| `error`      | `Signal<FieldError>`       | Field error message                                |
+| `error`      | `Computed<FieldError>`     | Field error message (read-only)                    |
 | `touched`    | `Signal<boolean>`               | Whether the field has been touched                 |
 | `dirty`      | `Signal<boolean>`               | Whether the value differs from initial             |
 | `setValue`   | `(value: T) => void`            | Set the field value                                |
@@ -1389,7 +1433,7 @@ function LoginForm() {
 
       <div class="field">
         <label {...form.labelProps('password')}>Password</label>
-        <input type="password" {...form.register('password')} />
+        <input type="password" {...form.register('password', { type: 'password' })} />
         <span class="error" {...form.errorProps('password')}>
           {() => {
             // Read both signals every time, so a later error still repaints.
@@ -1474,7 +1518,7 @@ function RegistrationForm() {
       </div>
 
       <div class="field">
-        <input type="password" placeholder="Password" {...form.register('password')} />
+        <input type="password" placeholder="Password" {...form.register('password', { type: 'password' })} />
         {form.fields.password.error() && <span class="error">{form.fields.password.error()}</span>}
       </div>
 
@@ -1723,10 +1767,12 @@ Create a signal-based form.
 <APICard name="errors" type="function" signature={"errors(): Partial<Record<keyof TValues, string | undefined>>"} description="Get all current errors as a partial record. Only fields with errors are included." />
 <APICard name="setFieldValue" type="function" signature="setFieldValue(field: keyof TValues, value: TValues[K]): void" description="Programmatically set a single field's value. Marks the field as dirty if the new value differs from the initial value." />
 <APICard name="setFieldError" type="function" signature="setFieldError(field: keyof TValues, error: string | undefined): void" description="Programmatically set a single field's error. Pass undefined to clear." />
+<APICard name="setIssues" type="function" signature="setIssues(issues: ReadonlyArray<FieldIssue>): void" description="Route FieldIssues to their fields by path (leaf, then ancestor); the first issue per path wins; a path matching no field goes to formError(); focuses the first errored field." />
+<APICard name="formError" type="function" signature="formError(): string | undefined" description="The form-level error: the first issue from setIssues whose path matches no field." />
 <APICard name="setErrors" type="function" signature={"setErrors(errors: Partial<Record<keyof TValues, string | undefined>>): void"} description="Set multiple field errors at once." />
 <APICard name="clearErrors" type="function" signature="clearErrors(): void" description="Clear all field errors at once." />
 <APICard name="resetField" type="function" signature="resetField(field: keyof TValues, options?: { keepError?: boolean; keepTouched?: boolean }): void" description="Reset a single field to its current baseline (initial value, or the value from the most recent reset(values) / setInitialValues) without affecting other fields. Pass keepError / keepTouched to preserve those across the reset." />
-<APICard name="register" type="function" signature="register(field: keyof TValues, opts?: { type: 'checkbox' | 'number' | 'file' }): FieldRegisterProps" description="Get input binding props for a field. Returns id, value, onInput, onBlur (+ auto-wired aria). Pass { type: 'checkbox' } for a checked accessor (no value), { type: 'number' } for valueAsNumber, or { type: 'file' } for a value-less bag whose onInput writes the FileList." />
+<APICard name="register" type="function" signature="register(field: keyof TValues, opts?: { type: 'checkbox' | 'number' | 'file' | 'password' } | { sensitive: true }): FieldRegisterProps" description="Get input binding props for a field. Returns id, name, value, onInput, onBlur (+ auto-wired aria). Pass { type: 'password' } or { sensitive: true } for a secret whose value is never rendered on the server. Pass { type: 'checkbox' } for a checked accessor (no value), { type: 'number' } for valueAsNumber, or { type: 'file' } for a value-less bag whose onInput writes the FileList." />
 <APICard name="handleSubmit" type="function" signature={"handleSubmit(eventOrOptions?: Event | { rethrow?: boolean }): Promise<void>"} description="Submit the form. Prevents default, validates all fields, calls onSubmit if valid, and focuses the first errored field on failure (unless focusOnError: false). Pass { rethrow: true } to re-throw an onSubmit error after it is recorded in submitError." />
 <APICard name="reset" type="function" signature="reset(values?: Partial<TValues>, options?: { keepErrors?: boolean; keepTouched?: boolean; keepDirty?: boolean; keepSubmitCount?: boolean }): void" description="Reset the form. With no args, reverts every field to its initial value and clears errors/touched/dirty + submitCount. Pass values to reset to a new baseline (named fields become the new baseline — durably, for the dirty compare, resetField, and later plain reset() calls; the rest revert to their own baseline). options preserves selected state across the reset." />
 <APICard name="validate" type="function" signature={"validate(): Promise<boolean>"} description="Manually validate all fields. Returns whether the form is valid. Bypasses debounce." />
