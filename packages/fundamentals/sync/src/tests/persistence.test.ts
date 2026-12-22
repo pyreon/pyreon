@@ -191,6 +191,21 @@ describe('persistViaIndexedDB: two tabs on one database', () => {
     expect(map(c.doc).size).toBe(20)
   })
 
+  it('a merge that takes in another tab\'s update leaves one entry', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    const b = persisted(name)
+    await Promise.all([a.persist.whenSynced, b.persist.whenSynced])
+    map(b.doc).set('fromB', 1)
+    for (let i = 0; i < 500; i++) {
+      map(a.doc).set(`a${i}`, i)
+    }
+    await settle(1300)
+    // Applying B's update to A's doc must not store it a second time.
+    expect(await entries(name)).toBe(1)
+    expect(map(a.doc).get('fromB')).toBe(1)
+  })
+
   it('a merge in one tab keeps an update the other tab appends meanwhile', async () => {
     const name = freshName()
     const a = persisted(name)

@@ -49,13 +49,9 @@ function openDatabase(dbName: string): Promise<IDBDatabase> {
     // one is created at version 1 by the upgrade below.
     const request = indexedDB.open(dbName)
     request.onupgradeneeded = () => {
-      const db = request.result
-      if (!db.objectStoreNames.contains(UPDATES)) {
-        db.createObjectStore(UPDATES, { autoIncrement: true })
-      }
-      if (!db.objectStoreNames.contains(CUSTOM)) {
-        db.createObjectStore(CUSTOM)
-      }
+      // Only ever runs for a new, empty database (see above).
+      request.result.createObjectStore(UPDATES, { autoIncrement: true })
+      request.result.createObjectStore(CUSTOM)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -63,21 +59,19 @@ function openDatabase(dbName: string): Promise<IDBDatabase> {
 }
 
 /**
- * Read every stored update in `store`, apply them to `yDoc` in one Yjs
- * transaction, and return the highest key read (null for an empty store).
- * Runs inside the caller's IndexedDB transaction, which stays open because
- * everything here is synchronous in the request callbacks.
+ * Read every update in `store`, apply them to `yDoc` in one Yjs transaction,
+ * and report how many there were. Runs inside the caller's IndexedDB
+ * transaction, which stays open because `done` runs in the request callback.
  */
 function readInto(
   store: IDBObjectStore,
   yDoc: Y.Doc,
   origin: object,
-  done: (lastKey: IDBValidKey | null, count: number) => void,
+  done: (count: number) => void,
 ): void {
-  const keys = store.getAllKeys()
-  const values = store.getAll()
-  values.onsuccess = () => {
-    const updates = values.result as Uint8Array[]
+  const request = store.getAll()
+  request.onsuccess = () => {
+    const updates = request.result as Uint8Array[]
     Y.transact(
       yDoc,
       () => {
@@ -88,9 +82,7 @@ function readInto(
       origin,
       false,
     )
-    const all = keys.result
-
-    done(all.length > 0 ? (all[all.length - 1] as IDBValidKey) : null, all.length)
+    done(updates.length)
   }
 }
 
@@ -102,9 +94,8 @@ function readInto(
  * then stores the doc's merged state, which also persists any edit made before
  * the load finished; `whenSynced` resolves after that. Each later local or
  * remote edit is appended as one update. Past 500 stored updates they are
- * merged into one entry (compaction), in a single IndexedDB transaction that
- * deletes only the entries it merged, so an update another tab appends
- * meanwhile is kept.
+ * merged into one entry (compaction), in a single IndexedDB transaction, so an
+ * update another tab appends meanwhile is either merged or stored after it.
  *
  * Another tab deleting or upgrading the database (`versionchange`) closes this
  * connection so it never blocks that tab; the next edit reopens it and stores
@@ -147,13 +138,12 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
     const tx = conn.transaction(UPDATES, 'readwrite')
     const store = tx.objectStore(UPDATES)
     // Merge what is stored now (another tab's appends included) into the doc,
-    // then replace exactly those entries with the merged state.
-    readInto(store, yDoc, origin, (lastKey) => {
-      if (lastKey !== null) {
-        store.delete(IDBKeyRange.upperBound(lastKey))
-        store.add(Y.encodeStateAsUpdate(yDoc))
-        stored = 1
-      }
+    // then replace it with the merged state. No other write can fall in
+    // between: IndexedDB runs one readwrite transaction on a store at a time.
+    readInto(store, yDoc, origin, () => {
+      store.clear()
+      store.add(Y.encodeStateAsUpdate(yDoc))
+      stored = 1
     })
     tx.onabort = () => reportWriteError('compaction failed', tx.error)
   }
@@ -190,10 +180,10 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
     new Promise((resolve, reject) => {
       const tx = conn.transaction(UPDATES, 'readwrite')
       const store = tx.objectStore(UPDATES)
-      readInto(store, yDoc, origin, (lastKey, count) => {
-        const merge = count > COMPACT_AFTER && lastKey !== null
+      readInto(store, yDoc, origin, (count) => {
+        const merge = count > COMPACT_AFTER
         if (merge) {
-          store.delete(IDBKeyRange.upperBound(lastKey))
+          store.clear()
         }
         store.add(Y.encodeStateAsUpdate(yDoc))
         stored = merge ? 1 : count + 1
