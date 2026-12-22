@@ -79,7 +79,7 @@
   "dependencies": {
     "@pyreon/head": "workspace:^",
     "@pyreon/router": "workspace:^",
-    "@standard-schema/spec": "^1.1.0",
+    "@pyreon/validation": "workspace:^",
     "esbuild": "^0.28.2",
     "hast-util-to-html": "^9.0.7",
     "mdast-util-to-hast": "^13.2.2",

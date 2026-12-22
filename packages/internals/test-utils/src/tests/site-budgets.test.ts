@@ -225,8 +225,8 @@ describe('the ceilings: one file for the site, values in the repository', () => 
     }
   })
 
-  it('a change to the ceilings selects the docs e2e suite, whose cell runs the gate, and no other', () => {
-    expect(selectSuites(['scripts/size-budgets/sites/docs.json']).map((s) => s.name)).toEqual(['docs'])
+  it('a change to the ceilings selects the docs e2e suite (every shard), whose docs-1 cell runs the gate, and no other', () => {
+    expect(selectSuites(['scripts/size-budgets/sites/docs.json']).map((s) => s.name)).toEqual(['docs-1', 'docs-2', 'docs-3'])
   })
 })
 
@@ -235,8 +235,8 @@ describe('CI wiring', () => {
   const e2e = /\n  e2e-suite:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:\n|$)/.exec(ci)?.[1] ?? ''
   const step = /\n      - name: Check Site Route Budgets\n([\s\S]*?)(?=\n      - name: )/.exec(e2e)?.[1] ?? ''
 
-  it('the gate is a step of the e2e job, in the cell that ran the docs suite', () => {
-    expect(step).toContain("contains(format(' {0} ', matrix.members), ' docs ')")
+  it('the gate is a step of the e2e job, in the cell that ran the docs-1 shard', () => {
+    expect(step).toContain("contains(format(' {0} ', matrix.members), ' docs-1 ')")
     // The docs suite builds docs/dist; the gate measures that build.
     expect(step).toContain('--dist=docs/dist')
   })

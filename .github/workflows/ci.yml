@@ -1244,7 +1244,7 @@ jobs:
     # suite. Full serial e2e is ~8-20 min across every suite; at 4 batches the
     # heaviest lands well under 10 min, and 25 leaves real headroom for a slow
     # runner without letting a genuine hang sit for an hour.
-    # 30 since the cell that runs the docs suite (16 min of a 19 min cell on
+    # 30 since the cell that ran the whole docs suite (16 min of a 19 min cell on
     # main) also measures the site's pages, on a pull request twice: the head
     # and the commit it merges into.
     timeout-minutes: 30
@@ -1326,11 +1326,13 @@ jobs:
       # merge commit's first parent, the commit this merge ref merges into) in a worktree and compares, and builds nothing there when
       # no changed path can move a page. A push to main and a merge-queue
       # group are judged against the ceilings, which is where the sum of
-      # several merges shows. It runs in the cell that ran the `docs` suite,
-      # on the site that suite built. The name of this step is read by
-      # size-ceiling-status.yml.
+      # several merges shows. It runs in the cell that ran the `docs-1` shard
+      # of the docs suite, on the site that shard's webServer built (every
+      # docs shard builds the same docs/dist). Not a job of its own: no other
+      # job builds docs/dist, so it would build the site once more. The name
+      # of this step is read by size-ceiling-status.yml.
       - name: Check Site Route Budgets
-        if: ${{ contains(format(' {0} ', matrix.members), ' docs ') }}
+        if: ${{ contains(format(' {0} ', matrix.members), ' docs-1 ') }}
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |

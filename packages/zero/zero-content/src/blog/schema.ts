@@ -1,5 +1,5 @@
 import type { CollectionDefinition } from '../types'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 
 // ─── Blog frontmatter — a Standard Schema validator with no dependency ─────
 //

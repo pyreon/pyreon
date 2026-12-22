@@ -73,6 +73,96 @@ const RENDER_CORE = [
   'packages/core/runtime-dom/',
 ]
 
+/**
+ * pyreon.dev itself (`e2e-configs/docs.config.ts`), split into
+ * `DOCS_SHARDS` Playwright shards, one suite (and so one matrix item) each:
+ * `docs-1` … `docs-N`, run by the root scripts `test:e2e:docs-<k>`
+ * (`--shard=<k>/<N>`). Playwright's `--shard` puts every test in exactly one
+ * shard, so the shards together are the whole suite; `test:e2e:docs` stays
+ * as the one-command local run (`DOCS_UMBRELLA_SCRIPT`).
+ *
+ * Why: the suite is 549 tests on the runner's default 2 workers, 14.5 min,
+ * plus the `Check Site Route Budgets` step (median 2.9, up to 5.2 min) in the
+ * same cell: a ~22-minute cell while the other e2e cells took 4-6 (CI time
+ * audit, 2026-12-22). It is not run fully parallel: `site-blog.spec.ts`
+ * starts its own server on a fixed port in `beforeAll`, which two workers of
+ * one file would collide on; whole files per worker and per shard are safe.
+ * Each shard builds the site once (its webServer), the price of the split.
+ *
+ * All shards share ONE trigger list, so they are always selected together.
+ * The budgets step runs in the cell that carries `docs-1` (ci.yml).
+ */
+export const DOCS_SHARDS = 3
+export const DOCS_UMBRELLA_SCRIPT = 'test:e2e:docs'
+
+// pyreon.dev itself. The site had NO e2e suite registered here at all —
+// `test:e2e:docs` existed in package.json and `e2e-configs/docs.config.ts`
+// was complete, but nothing ever invoked either, so the public docs site
+// shipped with zero browser coverage. That is what let the search overlay
+// die unnoticed: the compiler inlined `const state = useSearch(opts)` at
+// every JSX use site, so Cmd+K toggled a signal no binding was subscribed
+// to. The spec that would have caught it (`Cmd+K opens search overlay`)
+// was written, correct, and never run.
+//
+// Triggered by the docs source AND by the packages the site is built
+// from — a compiler or runtime change is exactly how it broke.
+const DOCS_TRIGGERS: readonly string[] = [
+  ...RENDER_CORE,
+  'packages/core/compiler/',
+  'packages/tools/vite-plugin/',
+  'packages/zero/zero/',
+  'packages/zero/zero-content/',
+  // The SITE's code, not its prose: a markdown content edit must stay
+  // free (209 doc pages — booting Playwright for a typo is the kind of
+  // cost that gets a suite disabled again).
+  'docs/src/components/',
+  'docs/src/routes/',
+  // The marketing site, the docs reading shell, their stylesheets and the
+  // blog: the code ten site-* projects of this suite test (pages, islands,
+  // contrast, widths, the JavaScript budgets). Without these a site PR ran
+  // none of them. Synced site content (`docs/src/site/content/`) renders
+  // through the same templates, so it is included.
+  'docs/src/site/',
+  'docs/src/docs-ui/',
+  'docs/src/styles/',
+  'docs/src/blog/',
+  'docs/src/showcase/',
+  'docs/src/open/',
+  'docs/src/mdx/',
+  'docs/src/entry-client.ts',
+  'docs/src/site-links.ts',
+  'docs/index.html',
+  // A live `<Example>` is site CODE — it mounts, it can throw, and the
+  // suite asserts it paints. Prose stays free; these do not.
+  'docs/src/examples/',
+  // …and the package those examples exercise. The charts specs here are
+  // the only place the plot marks go through the REAL compiler into a
+  // REAL browser, so a charts change that does not run them is a spec
+  // that was written, correct, and never run — the failure this whole
+  // suite exists because of.
+  'packages/fundamentals/charts/',
+  'docs/vite-plugins/',
+  'docs/vite.config.ts',
+  'docs/content.config.ts',
+  'e2e/docs.spec.ts',
+  'e2e/docs-islands.ts',
+  'e2e/site-',
+  'e2e-configs/docs.config.ts',
+  // The ceilings of the pages the `Check Site Route Budgets` step measures
+  // (it runs in the cell that carries `docs-1`, on that shard's build). A budget
+  // file never forces every suite, so without this a pull request that
+  // only changes a ceiling would not be judged against it.
+  'scripts/size-budgets/sites/',
+]
+
+function docsShards(): Suite[] {
+  return Array.from({ length: DOCS_SHARDS }, (_, i) => ({
+    name: `docs-${i + 1}`,
+    script: `test:e2e:docs-${i + 1}`,
+    triggers: [...DOCS_TRIGGERS],
+  }))
+}
+
 const SUITES: Suite[] = [
   {
     // playground + ssr-showcase + fundamentals (the main `test:e2e`).
@@ -230,69 +320,7 @@ const SUITES: Suite[] = [
       'e2e/collab-board',
     ],
   },
-  {
-    // pyreon.dev itself. The site had NO e2e suite registered here at all —
-    // `test:e2e:docs` existed in package.json and `e2e-configs/docs.config.ts`
-    // was complete, but nothing ever invoked either, so the public docs site
-    // shipped with zero browser coverage. That is what let the search overlay
-    // die unnoticed: the compiler inlined `const state = useSearch(opts)` at
-    // every JSX use site, so Cmd+K toggled a signal no binding was subscribed
-    // to. The spec that would have caught it (`Cmd+K opens search overlay`)
-    // was written, correct, and never run.
-    //
-    // Triggered by the docs source AND by the packages the site is built
-    // from — a compiler or runtime change is exactly how it broke.
-    name: 'docs',
-    script: 'test:e2e:docs',
-    triggers: [
-      ...RENDER_CORE,
-      'packages/core/compiler/',
-      'packages/tools/vite-plugin/',
-      'packages/zero/zero/',
-      'packages/zero/zero-content/',
-      // The SITE's code, not its prose: a markdown content edit must stay
-      // free (209 doc pages — booting Playwright for a typo is the kind of
-      // cost that gets a suite disabled again).
-      'docs/src/components/',
-      'docs/src/routes/',
-      // The marketing site, the docs reading shell, their stylesheets and the
-      // blog: the code ten site-* projects of this suite test (pages, islands,
-      // contrast, widths, the JavaScript budgets). Without these a site PR ran
-      // none of them. Synced site content (`docs/src/site/content/`) renders
-      // through the same templates, so it is included.
-      'docs/src/site/',
-      'docs/src/docs-ui/',
-      'docs/src/styles/',
-      'docs/src/blog/',
-      'docs/src/showcase/',
-      'docs/src/open/',
-      'docs/src/mdx/',
-      'docs/src/entry-client.ts',
-      'docs/src/site-links.ts',
-      'docs/index.html',
-      // A live `<Example>` is site CODE — it mounts, it can throw, and the
-      // suite asserts it paints. Prose stays free; these do not.
-      'docs/src/examples/',
-      // …and the package those examples exercise. The charts specs here are
-      // the only place the plot marks go through the REAL compiler into a
-      // REAL browser, so a charts change that does not run them is a spec
-      // that was written, correct, and never run — the failure this whole
-      // suite exists because of.
-      'packages/fundamentals/charts/',
-      'docs/vite-plugins/',
-      'docs/vite.config.ts',
-      'docs/content.config.ts',
-      'e2e/docs.spec.ts',
-      'e2e/docs-islands.ts',
-      'e2e/site-',
-      'e2e-configs/docs.config.ts',
-      // The ceilings of the pages this suite's cell measures (the
-      // `Check Site Route Budgets` step runs where this suite ran). A budget
-      // file never forces every suite, so without this a pull request that
-      // only changes a ceiling would not be judged against it.
-      'scripts/size-budgets/sites/',
-    ],
-  },
+  ...docsShards(),
   {
     name: 'zero-islands',
     script: 'test:e2e:zero-islands',

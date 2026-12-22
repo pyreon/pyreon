@@ -1,10 +1,10 @@
 // ─── Standard Schema runtime guard (internal) ──────────────────────────────
 // https://standardschema.dev — the `~standard` contract zod, valibot, arktype
-// and `@pyreon/validate`'s `s` implement. The TYPE is the official, types-only
-// `@standard-schema/spec` package, so zero depends on no validation library.
+// and `@pyreon/validate`'s `s` implement. The TYPE comes from @pyreon/validation
+// (types only, erased at build), so zero depends on no validation library.
 // Shared by `defineAction(schema, handler)` and `validateEnv`.
 
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 
 /**
  * Whether `value` is a Standard Schema: it carries a `~standard.validate`
