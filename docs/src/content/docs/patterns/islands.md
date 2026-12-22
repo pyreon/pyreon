@@ -193,7 +193,7 @@ export const B = island(() => import('./B'), { name: 'Widget' })
 
 ## Why JSON-only props
 
-Island props are serialized to JSON to embed in `<pyreon-island data-props="...">` for the client to read on hydration. Anything not JSON-native is dropped:
+Island props are serialized to JSON to embed in `<pyreon-island data-props="...">` for the client to read on hydration (a `hydrate: 'never'` island has no `data-props`, so this section does not apply to it). Anything not JSON-native is dropped:
 
 - ✅ Strings, finite numbers, booleans, null, arrays, plain objects
 - ❌ **Stripped**: `children`, functions, symbols, `undefined`

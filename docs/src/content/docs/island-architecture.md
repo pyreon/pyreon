@@ -63,9 +63,9 @@ Rule of thumb: if you'd write `<App />` and hydrate the whole tree under it, use
 
 **Server side.** `island(loader, options)` wraps an async component import and returns a `ComponentFn`. During SSR/SSG it:
 
-1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)).
+1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)). A `hydrate: 'never'` island, and any island inside one, skips this step: nothing in the browser reads those props.
 2. Resolves the dynamic import and renders the component output **inside** a `<pyreon-island>` element, so the static HTML carries the island's first-paint content (good for SEO, no-JS visitors, and avoiding layout shift).
-3. Stamps the element with `data-component`, `data-props`, `data-hydrate`, and (when relevant) `data-prefetch` attributes.
+3. Stamps the element with `data-component`, `data-props` (not for `'never'`), `data-hydrate`, and (when relevant) `data-prefetch` attributes.
 
 Every non-island component renders to plain HTML with no client wiring.
 
@@ -233,7 +233,7 @@ export const DarkModeWidget = island(() => import('./components/DarkMode'), {
 
 ### `'never'` — render only, zero client JS
 
-The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity.
+The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity. Its props are not written to the page, so it can also take children, functions and class instances.
 
 ```tsx
 export const StaticBadge = island(() => import('./components/StaticBadge'), {
@@ -276,7 +276,7 @@ Prefetch is suppressed (no `data-prefetch` attribute emitted) when paired with `
 
 ## Props serialization
 
-Island props are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`:
+The props of an island that hydrates are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`:
 
 | Prop value                                                | Survives the SSR-to-client roundtrip?                                                                                  |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
