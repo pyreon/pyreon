@@ -924,7 +924,7 @@ onMount(() => { lock(); return unlock })`,
       kind: 'hook',
       signature: 'useLinking() => { openUrl: (url: string) => void }',
       summary:
-        'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:` and `tel:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.',
+        'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.',
       example: `const { openUrl } = useLinking()
 <button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>`,
       mistakes: [

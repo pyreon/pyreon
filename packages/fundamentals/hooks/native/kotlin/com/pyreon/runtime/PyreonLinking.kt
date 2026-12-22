@@ -10,7 +10,7 @@
 // to the browser (or the app registered for the scheme). The `Context` is
 // captured at CONSTRUCTION time (not per-call) so the public method matches
 // Swift's one-for-one. The schemes are the web hook's (`useLinking.ts`): http,
-// https, mailto and tel. PMTC emits
+// https, mailto, tel and sms. PMTC emits
 // `remember { PyreonLinking(LocalContext.current) }`.
 
 package com.pyreon.runtime
@@ -28,7 +28,7 @@ import java.util.Locale
  */
 class PyreonLinking(private val context: Context) {
     /**
-     * Open an http, https, mailto or tel `url` in the platform browser / the
+     * Open an http, https, mailto, tel or sms `url` in the platform browser / the
      * app registered for its scheme.
      *
      * Returns whether it was opened. `false` for any other URL, and when the
@@ -42,7 +42,7 @@ class PyreonLinking(private val context: Context) {
     fun openUrl(url: String): Boolean {
         val target = openable(url)
         if (target == null) {
-            Log.w("PyreonLinking", "[Pyreon] useLinking: this URL was not opened. Pass an http, https, mailto or tel URL.")
+            Log.w("PyreonLinking", "[Pyreon] useLinking: this URL was not opened. Pass an http, https, mailto, tel or sms URL.")
             return false
         }
         return try {
@@ -61,7 +61,7 @@ class PyreonLinking(private val context: Context) {
     internal companion object {
         /** The schemes [openUrl] opens. The same list as the web hook and the
          *  Swift `PyreonLinking` (locked by `linking-schemes-parity.test.ts`). */
-        internal val SCHEMES: Set<String> = setOf("http", "https", "mailto", "tel")
+        internal val SCHEMES: Set<String> = setOf("http", "https", "mailto", "tel", "sms")
 
         /**
          * The URL [openUrl] hands to the system, or `null` when its scheme is

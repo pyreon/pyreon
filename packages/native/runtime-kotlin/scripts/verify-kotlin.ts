@@ -622,7 +622,7 @@ public open class Context {
 }
 `
 
-/** `android.util.Log` as PyreonLinking uses it — the one `w` overload. */
+/** `android.util.Log` as PyreonLinking and PyreonPushNotificationsAndroid use it — the one `w` overload. */
 const ANDROID_LOG_STUBS = `package android.util
 
 object Log {
@@ -2193,10 +2193,12 @@ try {
   const pushContentPath = join(tempDir, 'AndroidPushContent.kt')
   const pushOsPath = join(tempDir, 'AndroidPushOs.kt')
   const pushCorePath = join(tempDir, 'AndroidxPushCore.kt')
+  const pushLogPath = join(tempDir, 'AndroidPushLog.kt')
   if (SERVICE === 'PyreonPushNotificationsAndroid') {
     writeFileSync(pushContentPath, ANDROID_PUSH_CONTENT_STUBS, 'utf8')
     writeFileSync(pushOsPath, ANDROID_PUSH_OS_STUBS, 'utf8')
     writeFileSync(pushCorePath, ANDROIDX_PUSH_CORE_STUBS, 'utf8')
+    writeFileSync(pushLogPath, ANDROID_LOG_STUBS, 'utf8')
     writeFileSync(composePlatformPath, ANDROIDX_COMPOSE_PLATFORM_STUBS, 'utf8')
   }
   const pushAndroidExtras =
@@ -2205,6 +2207,7 @@ try {
           pushContentPath,
           pushOsPath,
           pushCorePath,
+          pushLogPath,
           composePlatformPath,
           resolve(PACKAGE_ROOT, 'src/main/kotlin/com/pyreon/runtime/PyreonPushNotifications.kt'),
         ]

@@ -71,6 +71,7 @@ fun testOpenableUrls() {
         "http://pyreon.dev/a?b=c#d" to "http://pyreon.dev/a?b=c#d",
         "mailto:hi@pyreon.dev" to "mailto:hi@pyreon.dev",
         "tel:+420123456789" to "tel:+420123456789",
+        "sms:+420123456789" to "sms:+420123456789",
         "HTTPS://pyreon.dev/Path" to "https://pyreon.dev/Path",
         "  https://pyreon.dev\n" to "https://pyreon.dev",
         "ht\ntps://pyreon.dev" to "https://pyreon.dev",

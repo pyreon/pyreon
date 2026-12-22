@@ -19,6 +19,7 @@ struct PyreonLinkingTests {
             ("http://pyreon.dev/a?b=c#d", "http://pyreon.dev/a?b=c#d"),
             ("mailto:hi@pyreon.dev", "mailto:hi@pyreon.dev"),
             ("tel:+420123456789", "tel:+420123456789"),
+            ("sms:+420123456789", "sms:+420123456789"),
             ("HTTPS://pyreon.dev/Path", "HTTPS://pyreon.dev/Path"),
             ("  https://pyreon.dev\n", "https://pyreon.dev"),
             ("ht\ntps://pyreon.dev", "https://pyreon.dev"),

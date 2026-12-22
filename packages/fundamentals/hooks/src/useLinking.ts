@@ -19,7 +19,7 @@ import { isClient } from '@pyreon/reactivity'
  * `openUrl` is exactly the call that receives URLs from content, CMS fields
  * and API responses.
  */
-const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:'])
+const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:', 'sms:'])
 
 function isAllowedUrl(url: string): boolean {
   /* v8 ignore next — only reached from openUrl, which already returned on the
@@ -39,8 +39,8 @@ function isAllowedUrl(url: string): boolean {
 export interface UseLinkingResult {
   /**
    * Open a URL in the platform browser (or the app registered for its scheme).
-   * Only `http:`, `https:`, `mailto:` and `tel:` URLs (and relative paths) are
-   * opened; anything else is refused with a dev warning.
+   * Only `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs (and relative
+   * paths) are opened; anything else is refused with a dev warning.
    */
   openUrl: (url: string) => void
 }
@@ -62,7 +62,7 @@ export function useLinking(): UseLinkingResult {
       if (!isAllowedUrl(url)) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
-            `[Pyreon] useLinking: refused to open "${url.slice(0, 80)}" — only http(s), mailto and tel URLs are allowed.`,
+            `[Pyreon] useLinking: refused to open "${url.slice(0, 80)}" — only http(s), mailto, tel and sms URLs are allowed.`,
           )
         }
         return

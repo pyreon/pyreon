@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -79,9 +80,9 @@ public fun rememberPyreonPushNotifications(): PyreonPushNotifications {
         val filter = IntentFilter(PYREON_PUSH_ACTION)
         try {
             ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        } catch (_: Exception) {
-            // Registration failure degrades to an inert container rather than
-            // taking the screen down — the pure transitions stay drivable.
+        } catch (e: Exception) {
+            // The screen stays up without push, and the log says why nothing arrives.
+            Log.w("PyreonPush", "[Pyreon] usePush: registering for push broadcasts failed, so no notification will arrive: $e")
         }
         onDispose {
             // unregister throws IllegalArgumentException if registration

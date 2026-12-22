@@ -11,8 +11,8 @@
 // current app. No presenting view controller and no permission needed —
 // simpler than PyreonShare's UIActivityViewController.
 //
-// The schemes are the web hook's (`useLinking.ts`): http, https, mailto and
-// tel. One shared source opens the same URLs on every platform.
+// The schemes are the web hook's (`useLinking.ts`): http, https, mailto,
+// tel and sms. One shared source opens the same URLs on every platform.
 //
 // UIKit-only: the SPM package targets iOS 17 AND macOS 14, so the UIKit
 // call is guarded (`#if canImport(UIKit)`); macOS/Linux builds compile to a
@@ -31,7 +31,7 @@ public final class PyreonLinking {
 
     /// The schemes `openUrl` opens. The same list as the web hook and the
     /// Kotlin `PyreonLinking` (locked by `linking-schemes-parity.test.ts`).
-    static let schemes: Set<String> = ["http", "https", "mailto", "tel"]
+    static let schemes: Set<String> = ["http", "https", "mailto", "tel", "sms"]
 
     /// The URL `openUrl` hands to the system, or `nil` when its scheme is not
     /// one of `schemes`. Read as the web's URL parser reads it: surrounding
@@ -45,12 +45,12 @@ public final class PyreonLinking {
         return parsed
     }
 
-    /// Open an http, https, mailto or tel `url` in the platform browser / the
+    /// Open an http, https, mailto, tel or sms `url` in the platform browser / the
     /// app registered for its scheme. Any other URL is not opened.
     public func openUrl(_ url: String) {
         guard let target = Self.openable(url) else {
             #if DEBUG
-            print("[Pyreon] useLinking: this URL was not opened. Pass an http, https, mailto or tel URL.")
+            print("[Pyreon] useLinking: this URL was not opened. Pass an http, https, mailto, tel or sms URL.")
             #endif
             return
         }
