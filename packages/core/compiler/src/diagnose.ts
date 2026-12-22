@@ -3135,6 +3135,16 @@ export const collections = {
       fixCode: "// src/routes/blog/[slug].tsx\nexport const revalidate = 3600 // not TTL, not 60 * 60",
     }),
   },
+  {
+    // @pyreon/runtime-dom `_tpl` (dev only): parsing a template string inside
+    // its `<svg>` / `<math>` wrapper moved an HTML element out (#5296 review).
+    pattern: /\[Pyreon\] _tpl: an HTML element in this (SVG|MathML) template ends foreign content/,
+    diagnose: (m) => ({
+      cause: `A template string rooted at ${m[1] === 'SVG' ? 'an' : 'a'} ${m[1]} element contains an HTML element that ends foreign content (\`div\`, \`span\`, \`p\`, \`b\` and the rest of the HTML parser's "breakout" tags) directly under ${m[1] === 'SVG' ? 'an' : 'a'} ${m[1]} element that is not an integration point. The browser's parser closes the ${m[1]} elements there and puts the HTML element after them, so it is not part of the template and does not render. @pyreon/compiler keeps such an element on the h() path, so this comes from a template string written by hand or produced by another tool, or from an \`<annotation-xml>\` whose \`encoding\` was not in the string.`,
+      fix: 'Put HTML content inside an integration point: `<foreignObject>` in SVG; `<mi>` / `<mo>` / `<mn>` / `<ms>` / `<mtext>` or `<annotation-xml encoding="text/html">` in MathML. Or build that element with JSX compiled by @pyreon/compiler, or with h().',
+      fixCode: '<svg>\n  <foreignObject width="100" height="20">\n    <div>label</div>\n  </foreignObject>\n</svg>\n\n<math>\n  <mtext><b>note</b></mtext>\n</math>',
+    }),
+  },
 ]
 
 /** Diagnose an error message and return structured fix information */

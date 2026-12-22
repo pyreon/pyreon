@@ -165,6 +165,116 @@ fn is_svg_root_tag(tag: &str) -> bool {
     )
 }
 
+/// Every MathML presentation element name plus the semantics/annotation
+/// elements. A template rooted at one carries `_tpl` flag 4, so the runtime
+/// parses it inside a `<math>` wrapper (#5279). Mirrors JS `MATHML_ROOT_TAGS` —
+/// see its doc comment for what is in it and why content MathML is not.
+fn is_mathml_root_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "annotation" | "annotation-xml" | "maction" | "maligngroup" | "malignmark" | "menclose"
+            | "merror" | "mfenced" | "mfrac" | "mglyph" | "mi" | "mlabeledtr" | "mlongdiv"
+            | "mmultiscripts" | "mn" | "mo" | "mover" | "mpadded" | "mphantom" | "mprescripts"
+            | "mroot" | "mrow" | "ms" | "mscarries" | "mscarry" | "msgroup" | "msline" | "mspace"
+            | "msqrt" | "msrow" | "mstack" | "mstyle" | "msub" | "msubsup" | "msup" | "mtable"
+            | "mtd" | "mtext" | "mtr" | "munder" | "munderover" | "none" | "semantics"
+    )
+}
+
+/// The foreign-root bit of a template rooted at `tag`: 2 parses it inside an
+/// `<svg>` wrapper, 4 inside a `<math>` wrapper, 0 as HTML. Mirrors JS
+/// `foreignRootFlag`.
+fn foreign_root_flag(tag: &str) -> u32 {
+    if is_svg_root_tag(tag) {
+        2
+    } else if is_mathml_root_tag(tag) {
+        4
+    } else {
+        0
+    }
+}
+
+/// The HTML elements that end foreign content (the parser's "breakout" start
+/// tags; `font` whatever its attributes). Under an SVG or MathML element that
+/// is not an integration point the parser moves them out of the `<svg>` /
+/// `<math>` wrapper, where `_tpl` drops them. Mirrors JS `BREAKOUT_TAGS`.
+fn is_breakout_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "b" | "big" | "blockquote" | "body" | "br" | "center" | "code" | "dd" | "div" | "dl"
+            | "dt" | "em" | "embed" | "font" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head"
+            | "hr" | "i" | "img" | "li" | "listing" | "menu" | "meta" | "nobr" | "ol" | "p"
+            | "pre" | "ruby" | "s" | "small" | "span" | "strong" | "strike" | "sub" | "sup"
+            | "table" | "tt" | "u" | "ul" | "var"
+    )
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum AnnotationEncoding {
+    Html,
+    Foreign,
+    Dynamic,
+}
+
+/// How an `<annotation-xml>`'s `encoding` makes the parser treat its children.
+/// Mirrors JS `annotationEncoding`.
+fn annotation_encoding(el: &JSXElement) -> AnnotationEncoding {
+    let mut kind = AnnotationEncoding::Foreign;
+    for attr in &el.opening_element.attributes {
+        match attr {
+            JSXAttributeItem::SpreadAttribute(_) => return AnnotationEncoding::Dynamic,
+            JSXAttributeItem::Attribute(a) => {
+                if jsx_attr_name(&a.name) != "encoding" {
+                    continue;
+                }
+                kind = match &a.value {
+                    None => AnnotationEncoding::Foreign,
+                    Some(JSXAttributeValue::StringLiteral(s)) => {
+                        let enc = js_text(s.value).to_lowercase();
+                        if enc == "text/html" || enc == "application/xhtml+xml" {
+                            AnnotationEncoding::Html
+                        } else {
+                            AnnotationEncoding::Foreign
+                        }
+                    }
+                    Some(_) => AnnotationEncoding::Dynamic,
+                };
+            }
+        }
+    }
+    kind
+}
+
+/// Does any child element (through fragments) have a lowercase tag `pred`
+/// accepts? Mirrors JS `childElementTags(...).some(pred)`.
+fn any_child_tag(children: &[JSXChild], pred: &dyn Fn(&str) -> bool) -> bool {
+    children.iter().any(|child| match child {
+        JSXChild::Fragment(f) => any_child_tag(&f.children, pred),
+        JSXChild::Element(el) => {
+            let t = jsx_tag_name(el);
+            !t.is_empty() && is_lower_case(t) && pred(t)
+        }
+        _ => false,
+    })
+}
+
+/// Would parsing this element's template string put one of its children
+/// somewhere else than `h()` does? Mirrors JS `foreignChildrenBreakOut` — see
+/// its doc comment.
+fn foreign_children_break_out(el: &JSXElement, tag: &str) -> bool {
+    let svg = tag == "svg" || (is_svg_root_tag(tag) && tag != "foreignObject");
+    let math = tag == "math"
+        || (is_mathml_root_tag(tag) && !matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext"));
+    if !svg && !math {
+        return false;
+    }
+    let enc = if tag == "annotation-xml" { annotation_encoding(el) } else { AnnotationEncoding::Foreign };
+    if enc == AnnotationEncoding::Html {
+        return false;
+    }
+    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (enc == AnnotationEncoding::Dynamic && t != "svg"))
+}
+
 /// `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime
 /// `_setValue`. Mirrors jsx.ts `isValueControlTag`.
 fn is_value_control_tag(tag: &str) -> bool {
@@ -6347,32 +6457,10 @@ fn handle_jsx_expression_child(container: &JSXExpressionContainer, ctx: &mut Ctx
     handle_jsx_expression_child_inner(container, false, false, ctx);
 }
 
-/// SVG element names that are NOT also HTML element names — an element with one
-/// is SVG content wherever it is written. Mirrors JS `SVG_ONLY_TAGS`.
-fn is_svg_only_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "altGlyph" | "altGlyphDef" | "altGlyphItem" | "animate" | "animateColor"
-            | "animateMotion" | "animateTransform" | "circle" | "clipPath" | "color-profile"
-            | "cursor" | "defs" | "desc" | "discard" | "ellipse" | "feBlend" | "feColorMatrix"
-            | "feComponentTransfer" | "feComposite" | "feConvolveMatrix" | "feDiffuseLighting"
-            | "feDisplacementMap" | "feDistantLight" | "feDropShadow" | "feFlood" | "feFuncA"
-            | "feFuncB" | "feFuncG" | "feFuncR" | "feGaussianBlur" | "feImage" | "feMerge"
-            | "feMergeNode" | "feMorphology" | "feOffset" | "fePointLight"
-            | "feSpecularLighting" | "feSpotLight" | "feTile" | "feTurbulence" | "filter"
-            | "font-face" | "font-face-format" | "font-face-name" | "font-face-src"
-            | "font-face-uri" | "foreignObject" | "g" | "glyph" | "glyphRef" | "hkern" | "image"
-            | "line" | "linearGradient" | "marker" | "mask" | "metadata" | "missing-glyph"
-            | "mpath" | "path" | "pattern" | "polygon" | "polyline" | "radialGradient" | "rect"
-            | "set" | "stop" | "switch" | "symbol" | "text" | "textPath" | "tref" | "tspan"
-            | "use" | "view" | "vkern"
-    )
-}
-
 /// The raw-expression span starts of every JSX child expression whose holding
 /// element sits in SVG or MathML content by its JSX ancestry: the chain runs
 /// through elements (components included) and fragments up to the first
-/// non-JSX parent; `svg`, `math` or an SVG-only tag enter foreign content and
+/// non-JSX parent; `svg`, `math`, an SVG-only or a MathML-only tag enter foreign content and
 /// `foreignObject` returns to HTML. A hole there is never walked WITH templates
 /// (`client_walks_hole`), because each element it builds would be a template
 /// root namespaced by its own tag alone; it is walked with its JSX kept on the
@@ -6413,7 +6501,7 @@ fn collect_foreign_holes(program: &Program) -> FxHashSet<u32> {
             let tag = jsx_tag_name(el);
             let state = if tag == "foreignObject" {
                 false
-            } else if tag == "svg" || tag == "math" || is_svg_only_tag(tag) {
+            } else if tag == "svg" || tag == "math" || is_svg_root_tag(tag) || is_mathml_root_tag(tag) {
                 true
             } else {
                 inherited
@@ -9636,6 +9724,11 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     if (is_raw_text_element(tag) || is_void_element(tag)) && !el.children.is_empty() {
         return -1;
     }
+    // A child the parser would move out of SVG/MathML content keeps the h()
+    // path, which builds it in place (mirrors JS `foreignChildrenBreakOut`).
+    if foreign_children_break_out(el, tag) {
+        return -1;
+    }
     let mut count = 1;
     // Decided ONCE per element and threaded down, including through fragment
     // children — a fragment flattens into its enclosing element's child list.
@@ -10073,7 +10166,8 @@ fn build_template_call(
     holes_out.extend(tb.hole_spans.iter().copied());
 
     // Third `_tpl` argument, a bit set: 1 = a component child that may be
-    // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`).
+    // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`), 4 =
+    // rooted at a bare MathML element (see `is_mathml_root_tag`).
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -10083,7 +10177,7 @@ fn build_template_call(
     // its mount — the re-mountable item builds on first use. Mirrors jsx.ts.
     let key_text = template_root_key_text(el, ctx);
     let tpl_flags = (if remountable || key_text.is_some() { 1 } else { 0 })
-        | (if is_svg_root_tag(jsx_tag_name(el)) { 2 } else { 0 });
+        | foreign_root_flag(jsx_tag_name(el));
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = key_text {
         flags_arg.push_str(", ");
@@ -11735,7 +11829,7 @@ fn is_static_dom_jsx(el: &JSXElement) -> bool {
 
 /// Mirrors jsx.ts `staticBranchHtml`.
 fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
-    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || is_svg_root_tag(jsx_tag_name(el)) {
+    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || foreign_root_flag(jsx_tag_name(el)) != 0 {
         return None;
     }
     if !is_static_dom_jsx(el) {

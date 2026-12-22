@@ -1,5 +1,27 @@
 # @pyreon/feature
 
+## 0.59.0
+
+### Minor Changes
+
+- [#5222](https://github.com/pyreon/pyreon/pull/5222) [`b4f1511`](https://github.com/pyreon/pyreon/commit/b4f1511a86bf5856fbe1d542677768b936320c66) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An error a custom `fetcher` (or any injected `fetch` implementation) throws that the app typed now reaches the caller unchanged, and `retry()` never replays it. `createFetchTransport` used to wrap every rejection as `NetworkError: failed before a response was received`, even a typed error a fetcher threw after reading a 409. Only a transport failure becomes a `NetworkError` and is retried: a `TypeError` whose constructor is exactly `TypeError`, an error named `FetchError` or `NetworkError`, a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`), a `DOMException` named `NetworkError` or `TimeoutError`, a plain `Error` whose message is a platform transport message (case-insensitive: "network connection lost", "fetch failed", "failed to fetch", "load failed", "NetworkError…", "socket hang up", "terminated"), `status: 0`, or a thrown non-object. Every other error, a plain `Error('name_taken')` included, passes through unchanged and is never retried, on every engine. Throw `new NetworkError(cause)` to mark a transport failure yourself.
+
+  `defineFeature` takes four optional settings for APIs that don't follow its conventions exactly: `updateMethod: 'PATCH'`, `mapError(response)` to build the thrown error from the status and parsed body, `unwrapList(body)` for list envelopes such as `{ items: [...] }`, and `keyScope`, a static key or an accessor, which is put in front of every query key the feature builds (the name `@pyreon/http` uses for the same idea). Every write (`useCreate()`, `useUpdate()`, `useDelete()`, a `useForm()` submit) resolves its keys when it starts, so a scope that changes mid-request never has its cache rolled back or invalidated by a write that started in another. Native lowering refuses a feature that sets any of them by name.
+
+  Behaviour change in `retry()`: it replays only transport failures. Any other error a middleware below `retry()` throws (a `ParseError`, a custom error class, a plain `Error('name_taken')`) is no longer replayed. Before, every thrown error without a numeric `status` was retried.
+
+### Patch Changes
+
+- Updated dependencies [[`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`b4f1511`](https://github.com/pyreon/pyreon/commit/b4f1511a86bf5856fbe1d542677768b936320c66), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/core@0.59.0
+  - @pyreon/http@0.59.0
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/query@0.59.0
+  - @pyreon/validation@0.59.0
+  - @pyreon/reactivity@0.59.0
+  - @pyreon/form@0.59.0
+  - @pyreon/table@0.59.0
+
 ## 0.58.0
 
 ### Minor Changes

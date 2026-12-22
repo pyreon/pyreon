@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/feature",
-  "version": "0.58.0",
+  "version": "0.59.0",
   "description": "Schema-driven feature primitives — define once, get CRUD hooks, forms, and tables",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/feature#readme",
