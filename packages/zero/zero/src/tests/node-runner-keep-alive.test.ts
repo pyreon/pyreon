@@ -71,6 +71,8 @@ const handlers = {
   '/refuse': refused,
   '/refuse-later': () => sleep(200).then(refused),
   '/throw': () => { throw new Error('handler failed') },
+  // Node does not send a header value with a control character.
+  '/bad-head': () => new Response('page', { headers: { 'x-note': 'a\\u0001b' } }),
   '/read': async (request) => new Response('read ' + (await request.arrayBuffer()).byteLength),
   '/echo': (request) => new Response(request.body),
   '/upload': (request) => readAll(request).then(() => new Response(null)),
@@ -139,6 +141,9 @@ const head = (method: string, path: string, headers = ''): string => `${method} 
 const sized = (path: string, bytes: number, method = 'POST'): string[] => [
   head(method, path, `Content-Length: ${bytes}\r\n`) + 'x'.repeat(bytes),
 ]
+
+/** As `sized`, to a host no address can be formed from. */
+const badHost = (bytes: number): string[] => sized('/', bytes).map((part) => part.replace('Host: x', 'Host: a/b'))
 
 /** A chunked POST, one write per KiB. */
 const chunked = (path: string, kib: number): string[] => [
@@ -245,6 +250,10 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     ['a refusal that does not read the body', 401, 'refused', sized('/refuse', MIB)],
     ['an answer that is no refusal and leaves the body unread', 202, '', sized('/unread', MIB)],
     ['a handler that fails before reading the body', 500, 'Internal Server Error', sized('/throw', MIB)],
+    ['an answer Node does not send', 500, 'Internal Server Error', sized('/bad-head', MIB)],
+    ['the same while the body arrives in small parts', 500, 'Internal Server Error', chunked('/bad-head', 20)],
+    ['a method no handler gets', 501, 'Not Implemented', sized('/', MIB, 'TRACE')],
+    ['a host that gives no address', 400, 'Bad Request', badHost(MIB)],
     ['a reader released before the end', 401, 'refused', sized('/release', MIB)],
     ['a reader released after the answer', 202, '', sized('/release-later', MIB)],
     ['a body echoed while it arrives', 200, 'x'.repeat(20 * 1024), chunked('/echo', 20)],
