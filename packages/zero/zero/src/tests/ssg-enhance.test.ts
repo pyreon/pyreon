@@ -61,6 +61,23 @@ describe('injectSpeculationRules', () => {
     expect(out).toContain('"urls":["/a$&\\u003c/script>"],"eagerness":"moderate"}]}</script></head>')
   })
 
+  it('reads only real <a> tags: not <abbr>/<area>, not data-href, upper-case tags too', () => {
+    const page =
+      '<html><head></head><body><abbr href="/docs/about">a</abbr><area href="/docs/about">' +
+      '<a data-href="/docs/about">x</a><A\nclass="y" HREF = "/docs/">y</A></body></html>'
+    const out = injectSpeculationRules(page, 'prefetch', PRERENDERED)
+    expect(out).toContain('"urls":["/docs/"]')
+  })
+
+  it('runs in linear time on adversarial markup (no polynomial backtracking)', () => {
+    const hostile = `<html><head></head><body>${'<a '.repeat(50_000)}</body></html>`
+    const started = performance.now()
+    expect(injectSpeculationRules(hostile, 'prefetch', PRERENDERED)).toBe(hostile)
+    const unclosed = `<html><head></head><body>${'<a x'.repeat(50_000)}`
+    expect(injectSpeculationRules(`${unclosed}</head>`, 'prefetch', PRERENDERED)).toBe(`${unclosed}</head>`)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('no </head> → unchanged (body-only fragments)', () => {
     expect(injectSpeculationRules('<div>x</div>', 'prefetch', PRERENDERED)).toBe('<div>x</div>')
   })

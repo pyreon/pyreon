@@ -19,7 +19,47 @@
 
 export type SpeculationMode = 'prefetch' | 'prerender'
 
-const ANCHOR_HREF_RE = /<a\s[^>]*?\bhref\s*=\s*"([^"]*)"/gi
+// Applied to ONE bounded `<a …>` tag at a time, never to the whole page: a
+// page-wide `<a\s[^>]*?\bhref…` pattern backtracks polynomially on input
+// such as `<a <a <a …` (CodeQL js/polynomial-redos). Nothing here can overlap.
+const HREF_ATTR_RE = /\shref\s*=\s*"([^"]*)"/i
+
+/** The `>` that closes a tag, scanning from `from`; a `>` inside a quoted value does not. -1 if none. */
+function tagEnd(html: string, from: number): number {
+  let quote = ''
+  for (let i = from; i < html.length; i++) {
+    const ch = html[i] as string
+    if (quote) {
+      if (ch === quote) quote = ''
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === '>') {
+      return i
+    }
+  }
+  return -1
+}
+
+/** The `href="…"` values of the page's `<a>` tags, in one linear pass. */
+function anchorHrefs(html: string): string[] {
+  const hrefs: string[] = []
+  const lower = html.toLowerCase()
+  let at = lower.indexOf('<a')
+  while (at !== -1) {
+    const after = lower.charCodeAt(at + 2)
+    // `<a` followed by whitespace: not `<abbr>`, `<area>`, `<audio>`.
+    if (after === 32 || (after >= 9 && after <= 13)) {
+      const end = tagEnd(html, at + 2)
+      const href = HREF_ATTR_RE.exec(html.slice(at + 2, end === -1 ? html.length : end))
+      if (href) hrefs.push(href[1] as string)
+      if (end === -1) break
+      at = lower.indexOf('<a', end)
+    } else {
+      at = lower.indexOf('<a', at + 2)
+    }
+  }
+  return hrefs
+}
 
 /**
  * Inject a speculation block before `</head>` listing the page's links to
@@ -45,8 +85,8 @@ export function injectSpeculationRules(
 ): string {
   if (!html.includes('</head>')) return html
   const urls = new Set<string>()
-  for (const match of html.matchAll(ANCHOR_HREF_RE)) {
-    const href = (match[1] ?? '').replace(/&amp;/g, '&')
+  for (const raw of anchorHrefs(html)) {
+    const href = raw.replace(/&amp;/g, '&')
     // Root-relative only: not protocol-relative (`//host`, `/\host`), not a
     // scheme, not a relative path the browser would resolve elsewhere.
     if (href[0] !== '/' || href[1] === '/' || href[1] === '\\') continue
