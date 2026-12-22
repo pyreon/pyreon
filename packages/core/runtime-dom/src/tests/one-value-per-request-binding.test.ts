@@ -15,7 +15,13 @@ const As = (p: { user: string; children?: VNodeChild }): VNodeChild => {
   return p.children
 }
 const serverRender = (user: string, read: () => string): Promise<string> =>
-  renderToString(h(As, { user }, h(() => h('p', null, read), null)))
+  renderToString(
+    h(
+      As,
+      { user },
+      h(() => h('p', null, read), null),
+    ),
+  )
 
 function setup() {
   const greeting = signal('hi')
