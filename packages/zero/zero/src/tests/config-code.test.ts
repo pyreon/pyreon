@@ -232,6 +232,20 @@ describe('readEntrySource', () => {
     expect(readEntrySource(http)).toEqual(unknown)
     const renamed = "import { createServer as zero } from '@pyreon/zero/server'\nexport default zero({ middleware: [guard] })"
     expect(readEntrySource(`${http}\n${renamed}`)).toEqual({ ...GENERATED_ENTRY, middleware: 'decides' })
+    const member = "import * as zero from '@pyreon/zero/server'\nexport default zero.createServer({ middleware: [zero.securityHeaders()] })"
+    expect(readEntrySource(member)).toEqual({ ...GENERATED_ENTRY, middleware: 'headers' })
+    expect(readEntrySource(member.replace('@pyreon/zero/server', './zero'))).toEqual(unknown)
+  })
+
+  it('reads the value in parentheses, and in front of a type', () => {
+    for (const options of [
+      '({ middleware: [guard], config: { isr: { cacheKey } } })',
+      '{ middleware: [guard] as Middleware[], config: { isr: { cacheKey } satisfies ISRConfig } } satisfies CreateServerOptions',
+      '<Options>{ middleware: ([guard])!, config: <ZeroConfig>{ isr: { cacheKey } } }',
+    ]) {
+      expect(read(options), options).toEqual({ ...GENERATED_ENTRY, middleware: 'decides', isr: ['cacheKey'] })
+    }
+    expect(read('options as CreateServerOptions')).toEqual(unknown)
   })
 
   it('knows the factories of zero by their import, not by their name', () => {
@@ -262,7 +276,8 @@ describe('readEntrySource', () => {
   })
 
   it('an entry without createServer, with two, or one that does not parse, says nothing', () => {
-    for (const source of ["export { default } from './server'", `${FROM_ZERO}\ncreateServer({}); createServer({})`, `${FROM_ZERO}\ncreateServer({}); export default {`]) {
+    const broken = ['export default {', 'return 1'].map((end) => `${FROM_ZERO}\ncreateServer({}); ${end}`)
+    for (const source of ["export { default } from './server'", `${FROM_ZERO}\ncreateServer({}); createServer({})`, ...broken]) {
       expect(readEntrySource(source)).toEqual(unknown)
     }
   })

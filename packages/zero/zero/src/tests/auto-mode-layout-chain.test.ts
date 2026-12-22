@@ -260,8 +260,12 @@ import { compressionMiddleware } from '@pyreon/zero/compression'
 import { corsMiddleware } from '@pyreon/zero/cors'
 import { cspMiddleware } from '@pyreon/zero/csp'
 import { loggerMiddleware as log } from '@pyreon/zero/logger'
+import { compose } from '@pyreon/zero/middleware'
+import { createPreviewHandler, previewMiddleware } from '@pyreon/zero/preview'
 import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
-import { createServer } from '@pyreon/zero/server'
+import { createServer, requireUser, seoMiddleware, sessionMiddleware } from '@pyreon/zero/server'
+import * as zero from '@pyreon/zero/server'
+import { webVitalsEndpoint } from '@pyreon/zero/web-vitals'
 `
   const entry = (options: string) => `${FROM_ZERO}export default createServer({ routes, ${options} })\n`
 
@@ -280,6 +284,11 @@ import { createServer } from '@pyreon/zero/server'
       "middleware: [securityHeaders(), log({ level: 'info' }), corsMiddleware({ origin: 'https://a.test' }), compressionMiddleware({ threshold: 1 })]",
       "middleware: [cacheMiddleware({ rules: [{ match: '/a', maxAge: 60 }] })]",
       'config: { middleware: [log({})] }',
+      'middleware: [sessionMiddleware({ secret })]',
+      "middleware: [createPreviewHandler({ secret, token }), previewMiddleware({ secret }), seoMiddleware({}), webVitalsEndpoint('/v', log)]",
+      'middleware: [compose(sessionMiddleware({ secret }), compose(log()))]',
+      'middleware: [on && securityHeaders(), (log() as Middleware)!]',
+      'middleware: [zero.sessionMiddleware({ secret })]',
       '/* middleware: [gate] */',
     ]) {
       routes({ '../entry-server.ts': entry(options) })
@@ -291,7 +300,23 @@ import { createServer } from '@pyreon/zero/server'
   const server = (args: string, statements = '') => `${FROM_ZERO}${statements}\nexport default createServer(${args})\n`
 
   it('a middleware that may refuse a request, in a list of the entry or behind a const of it', async () => {
-    const lists = ['[on && gate]', '[log({}), gate()]', '[rateLimitMiddleware()]', '[...shared, gate]']
+    const lists = [
+      '[on && gate]',
+      '[log({}), gate()]',
+      '[rateLimitMiddleware()]',
+      '[...shared, gate]',
+      '[sessionMiddleware({ secret }), requireUser()]',
+      '[compose(log(), gate)]',
+      '[on || securityHeaders()]',
+      '[gate] as Middleware[]',
+      '([gate] satisfies Middleware[])!',
+      '[zero.requireUser()]',
+      // Not members of the module.
+      '[other.securityHeaders()]',
+      '[log.securityHeaders()]',
+      '[zero[securityHeaders]()]',
+      '[zero.inner.securityHeaders()]',
+    ]
     for (const source of [
       ...lists.map((list) => server(`{ routes, middleware: ${list} }`)),
       server('{ routes, config: { middleware: [gate] } }'),
@@ -299,6 +324,10 @@ import { createServer } from '@pyreon/zero/server'
       server('options', 'export const options: Options = { routes, config: { middleware: [gate] } }'),
       server('{ routes, config }', 'const config = { middleware: [gate] }'),
       server('{ routes, middleware }', 'const middleware = [securityHeaders(), gate]'),
+      server('({ routes, middleware: [gate] }) satisfies CreateServerOptions'),
+      server('{ routes, config: { middleware: [gate] } as ZeroConfig }'),
+      server('options!', 'const options = { routes, middleware: [gate] } as const'),
+      `${FROM_ZERO}export default (zero.createServer({ routes, middleware: [gate] }) as Handler)\n`,
       `${server('{ routes }')}export const admin = createServer({ routes, middleware: [gate] })\n`,
     ]) {
       routes({ 'index.tsx': PAGE, '../entry-server.ts': source })
@@ -325,6 +354,9 @@ import { createServer } from '@pyreon/zero/server'
       server('options', 'const options = { routes }\noptions.middleware = [gate]'),
       server('{ routes, middleware }', 'let middleware = [gate]\nmiddleware = [other]'),
       `${server('{ routes }')}export const second = createServer({ routes })\n`,
+      server('{ routes, middleware: [compose(log(), ...shared)] }'),
+      server('makeOptions() as CreateServerOptions'),
+      `${FROM_ZERO}export default zero.createServer(options)\n`,
     ]) {
       routes({ 'index.tsx': PAGE, '../entry-server.ts': source })
       expect([await warningFor(['/']), infos], source).toEqual(['', [line]])
