@@ -206,26 +206,18 @@ describe.each(['string', 'stream'] as const)('a redirect after a form post (%s)'
 })
 
 describe('an enhanced submission', () => {
-  // The two sources that answer the submission itself; the page does not
-  // render again for one, so a loader or a guard cannot redirect it.
+  // The page does not render again for one, so only the action and the
+  // middleware in front of it can redirect it.
   const answers = SOURCES.filter((source) => source.path === undefined && (source.action || !source.runs))
 
   it.each(answers.map((source) => [source.name, source] as const))('%s', async (_name, source) => {
     const server = serverFor(source, 'string')
     const res = await server(submission(source, { 'x-zero-action': '1' }))
-    if (source.own) {
-      expect(res.status).toBe(source.get)
-
-      return
-    }
-
-    // `fetch` would follow a 3xx, so it is data; at most a 303, never a repeat of the post.
-    expect([200, 303]).toContain(res.status)
-    if (res.status === 200) {
-      const answer = (await res.json()) as { kind: string; to: string }
-      expect(answer.kind).toBe('redirect')
-      expect(answer.to.replace(/%3F_action%3D\w+$/, '')).toBe(source.to)
-    }
+    // `fetch` would follow a 3xx, so every redirect is data.
+    expect(res.status).toBe(200)
+    const answer = (await res.json()) as { kind: string; to: string }
+    expect(answer.kind).toBe('redirect')
+    expect(answer.to.replace(/%3F_action%3D\w+$/, '')).toBe(source.to)
   })
 })
 
