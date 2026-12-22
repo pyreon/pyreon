@@ -1,19 +1,8 @@
-import { changeLocals, type LocalsChange, pickProperties } from './change-locals'
+import { changeBetween, changeLocals, type LocalsChange } from './change-locals'
 import type { Middleware, MiddlewareContext } from './middleware'
 
 /** Marks an {@link oncePerRequest} middleware: its reading the URL does not make the ones after it run again. */
 export const ONCE_PER_REQUEST: unique symbol = Symbol.for('pyreon.server.oncePerRequest') as never
-
-/** What makes `after` out of `before`: a property with another value or getter counts as set. No getter runs. */
-function changeBetween(before: PropertyDescriptorMap, after: PropertyDescriptorMap): LocalsChange {
-  const same = (key: string): boolean =>
-    Object.hasOwn(before, key) && before[key]?.value === after[key]?.value && before[key]?.get === after[key]?.get
-
-  return {
-    set: pickProperties(after, (key) => !same(key)),
-    gone: Reflect.ownKeys(before).filter((key) => !Object.hasOwn(after, key)),
-  }
-}
 
 const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
   typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function'
@@ -48,7 +37,7 @@ export function oncePerRequest(middleware: Middleware): Middleware {
 
       return undefined
     }
-    changed.set(ctx, { set: {}, gone: [] })
+    changed.set(ctx, new Map())
     const before = Object.getOwnPropertyDescriptors(ctx.locals)
     const note = <T>(answer: T): T => {
       changed.set(ctx, changeBetween(before, Object.getOwnPropertyDescriptors(ctx.locals)))

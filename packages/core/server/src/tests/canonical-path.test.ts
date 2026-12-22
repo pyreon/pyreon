@@ -292,6 +292,69 @@ describe('createHandler: the path middleware sees is the path the router routes'
     expect(objects.size).toBe(1)
   })
 
+  it('ctx.locals closed before the URL is read stay the same object', async () => {
+    // A copy would not have the private field.
+    class Visitor {
+      readonly #name: string
+      path = ''
+
+      constructor(name: string) {
+        this.#name = name
+      }
+
+      get name(): string {
+        return this.#name
+      }
+    }
+    const seen: unknown[] = []
+    const look: Middleware = (ctx) => void seen.push([ctx.locals.name, ctx.locals.path])
+    const visitor = () => Object.assign(new Visitor('ann'), { count: Number.NaN }) as unknown as Record<string, unknown>
+    await localsBehind((ctx) => void (ctx.locals = Object.freeze(visitor())), (ctx) => void ctx.path, look)
+    expect(seen.splice(0)).toEqual([
+      ['ann', ''],
+      ['ann', ''],
+    ])
+    // Sealed, a property still takes another value.
+    await localsBehind((ctx) => void (ctx.locals = Object.seal(visitor())), (ctx) => void (ctx.locals.path = ctx.path), look)
+    expect(seen).toEqual([
+      ['ann', sent],
+      ['ann', '/users/@me'],
+    ])
+  })
+
+  it('an object that cannot be put back is left whole for what holds it', async () => {
+    let first: unknown
+    const { seen } = await localsBehind(
+      (ctx) => {
+        first = ctx.locals
+        ctx.locals.count = 1
+      },
+      (ctx) => {
+        ctx.locals.path = ctx.path
+        ctx.locals.count = Number(ctx.locals.count) + 1
+        Object.defineProperty(ctx.locals, 'user', { enumerable: true, value: 'ann' })
+      },
+    )
+    expect(seen).toEqual([
+      { count: 2, path: sent, user: 'ann' },
+      { count: 2, path: '/users/@me', user: 'ann' },
+    ])
+    expect(first).toEqual({ count: 2, path: sent, user: 'ann' })
+  })
+
+  it('oncePerRequest(middleware) makes a property writable for every URL, with the value of that URL', async () => {
+    const opens = oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals }))
+    const { seen } = await localsBehind(
+      (ctx) => void (ctx.locals = Object.freeze({ path: ctx.path, isPublic: ctx.path === sent })),
+      opens,
+      (ctx) => void (ctx.locals.path = `${String(ctx.locals.path)}!`),
+    )
+    expect(seen).toEqual([
+      { path: `${sent}!`, isPublic: true },
+      { path: '/users/@me!', isPublic: false },
+    ])
+  })
+
   it('oncePerRequest(middleware) keeps symbol keys, and writes to a frozen ctx.locals', async () => {
     const team = Symbol('team')
     const once = () => oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann', [team]: 'core' }))

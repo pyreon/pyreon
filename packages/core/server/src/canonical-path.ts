@@ -29,7 +29,7 @@
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
 import { _canonicalPathname, decodeEscape, decodes, joinPath, segmentsOf } from './canonical-pathname'
-import { changeLocals, pickProperties } from './change-locals'
+import { changeBetween, changeLocals } from './change-locals'
 import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
 import { ONCE_PER_REQUEST } from './once-per-request'
 
@@ -174,13 +174,19 @@ export function _otherSpellings(url: URL, routes: RouteRecord[], base: string): 
 interface KeptLocals {
   locals: RequestLocals
   held: PropertyDescriptorMap
+  /** Whether the object took new keys. */
+  open: boolean
 }
 
-const keepLocals = ({ locals }: MiddlewareContext): KeptLocals => ({ locals, held: Object.getOwnPropertyDescriptors(locals) })
+const keepLocals = ({ locals }: MiddlewareContext): KeptLocals => ({
+  locals,
+  held: Object.getOwnPropertyDescriptors(locals),
+  open: Object.isExtensible(locals),
+})
 
-function restoreLocals(ctx: MiddlewareContext, { locals, held }: KeptLocals): void {
+function restoreLocals(ctx: MiddlewareContext, { locals, held, open }: KeptLocals): void {
   ctx.locals = locals
-  changeLocals(ctx, { set: held, gone: Reflect.ownKeys(locals).filter((key) => !Object.hasOwn(held, key)) })
+  changeLocals(ctx, changeBetween(Object.getOwnPropertyDescriptors(locals), held), open && !Object.isExtensible(locals))
 }
 
 /**
@@ -190,7 +196,8 @@ function restoreLocals(ctx: MiddlewareContext, { locals, held }: KeptLocals): vo
  * (`had`) stays removed.
  */
 function addMissing(ctx: MiddlewareContext, asSent: PropertyDescriptorMap, had: ReadonlySet<PropertyKey>): void {
-  changeLocals(ctx, { set: pickProperties(asSent, (key) => !had.has(key) && !Object.hasOwn(ctx.locals, key)), gone: [] })
+  const missing = Reflect.ownKeys(asSent).filter((key) => !had.has(key) && !Object.hasOwn(ctx.locals, key))
+  changeLocals(ctx, new Map(missing.map((key) => [key, asSent[key]])))
 }
 
 /** A request whose middleware runs for more than one URL ({@link _forEachUrl}). */
