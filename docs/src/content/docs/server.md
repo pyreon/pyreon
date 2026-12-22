@@ -325,8 +325,8 @@ const authMiddleware: Middleware = async (ctx) => {
 | --- | --- |
 | a `Response` | it answers the request |
 | nothing (`undefined` or `null`) | the next middleware runs, then the page |
-| an object with its own `redirect` (a string or a `URL`), a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
-| `false` or a string | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
+| a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+| `false`, a string, an object with its own `redirect` (a string or a `URL`) | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
 | any other value | the request continues, with one development warning per middleware |
 
 `false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:

@@ -418,11 +418,11 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		};
 		try {
 			expect(await get("nothing")).toEqual([200, true]);
-			for (const returns of ["user", "false", "path"]) expect([returns, ...(await get(returns))]).toEqual([returns, 200, true]);
+			for (const returns of ["user", "false", "path", "redirect"]) expect([returns, ...(await get(returns))]).toEqual([returns, 200, true]);
 			expect(lines()).toEqual([]);
-			expect(await get("redirect")).toEqual([500, false]);
+			expect(await get("package")).toEqual([500, false]);
 			expect(lines()).toEqual([
-				expect.stringContaining('[Pyreon] Middleware "middleware" of route "/answers" returned an object with a `redirect`, so'),
+				expect.stringContaining('[Pyreon] Middleware "middleware" of route "/answers" returned a Response that is not the global one, so'),
 			]);
 			expect(lines()[0]).not.toContain("visitor-query");
 		} finally {

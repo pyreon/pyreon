@@ -46,7 +46,10 @@ export interface RateLimitConfig {
    * Default: `false`
    */
   trustProxy?: boolean | number
-  /** Custom response when rate limited. Must return a `Response`: anything else lets the request through. */
+  /**
+   * Custom response when rate limited. Return the global `Response`: one of
+   * another class is a 500, and any other value lets the request through.
+   */
   onLimit?: (ctx: MiddlewareContext) => Response
   /** URL patterns to rate limit (glob-style). Default: all paths. */
   include?: string[]
@@ -170,11 +173,9 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
 
     if (entry.count > max) {
       if (onLimit) {
-        const read = (answer: unknown): Response | undefined =>
-          _readMiddlewareAnswer(answer, onLimit, () => 'The `onLimit` of a rateLimitMiddleware')
-        const answer: unknown = onLimit(ctx)
-
-        return answer instanceof Promise ? answer.then(read) : read(answer)
+        return Promise.resolve(onLimit(ctx)).then((answer: unknown) =>
+          _readMiddlewareAnswer(answer, onLimit, () => 'The `onLimit` of a rateLimitMiddleware'),
+        )
       }
 
       return new Response(JSON.stringify({ error: 'Too many requests' }), {

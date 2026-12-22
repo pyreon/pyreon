@@ -9,6 +9,7 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
+import { _resetMiddlewareAnswerLog } from '@pyreon/server/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiRouteEntry } from '../api-routes'
 import { createServer, type CreateServerOptions } from '../entry-server'
@@ -36,6 +37,7 @@ const action = vi.fn(async () => 'the action')
 const error = vi.spyOn(console, 'error')
 const warn = vi.spyOn(console, 'warn')
 beforeEach(() => {
+  _resetMiddlewareAnswerLog()
   renders = 0
   api.mockClear()
   action.mockClear()
@@ -55,15 +57,14 @@ const paths: [what: string, url: string, init?: RequestInit][] = [
   ['an action', '/_zero/actions/action_orders', { method: 'POST', body: 'null', headers: { 'content-type': 'application/json' } }],
   ['a page form post', '/orders?_action=action_orders', { method: 'POST', body: new URLSearchParams() }],
 ]
-/** Refused. */
-const wrong: [type: string, value: unknown][] = [
-  ['an object with a `redirect`', { redirect: '/private-value' }],
-  ['a Response that is not the global one', { [Symbol.toStringTag]: 'Response', status: 401 }],
-]
+/** Refused: what a package such as undici exports has the standard's tag. */
+const packageResponse = { [Symbol.toStringTag]: 'Response', status: 401 }
+const wrong: [type: string, value: unknown][] = [['a Response that is not the global one', packageResponse]]
 /** Continues, with one line in the log per middleware. */
 const noAnswer: [type: string, value: unknown][] = [
   ['false', false],
   ['a string', '/login?private-value'],
+  ['an object with a `redirect`', { redirect: '/private-value' }],
 ]
 const send = (options: Partial<CreateServerOptions>, url: string, init?: RequestInit): Promise<Response> =>
   createServer({ routes, apiRoutes, ...options })(new Request(`http://a.test${url}`, init))
@@ -123,13 +124,13 @@ describe('the ISR cache', () => {
   }
 
   it('never stores a refused request, and never answers one from the cache', async () => {
-    let value: unknown = { redirect: '/login' }
+    let value: unknown = packageResponse
     const server = isr([(() => value) as unknown as Middleware])
     expect(await get(server)).toEqual([500, null, undefined])
     value = undefined
     expect(await get(server)).toEqual([200, 'MISS', 'render 1'])
     expect(await get(server)).toEqual([200, 'HIT', 'render 1'])
-    value = { redirect: '/login' }
+    value = packageResponse
     expect(await get(server)).toEqual([500, null, undefined])
   })
 
@@ -137,12 +138,12 @@ describe('the ISR cache', () => {
     // The visitor's own run passes; the background render's run does not.
     let runs = 0
     let refuseAfter = Number.POSITIVE_INFINITY
-    const server = isr([(() => (++runs > refuseAfter ? { redirect: '/login' } : undefined)) as unknown as Middleware], 0.05)
+    const server = isr([(() => (++runs > refuseAfter ? packageResponse : undefined)) as unknown as Middleware], 0.05)
     expect(await get(server)).toEqual([200, 'MISS', 'render 1'])
     await new Promise((r) => setTimeout(r, 80))
     refuseAfter = runs + 1
     expect(await get(server)).toEqual([200, 'STALE', 'render 1'])
-    await vi.waitFor(() => expect(error.mock.calls.flat().join(' ')).toContain('returned an object with a `redirect`, so the request was refused'))
+    await vi.waitFor(() => expect(error.mock.calls.flat().join(' ')).toContain('returned a Response that is not the global one, so the request was refused'))
     refuseAfter = Number.POSITIVE_INFINITY
     expect((await get(server))[2]).toBe('render 1')
     expect(renders).toBeLessThanOrEqual(2)
@@ -168,28 +169,33 @@ describe('onLimit of rateLimitMiddleware', () => {
     return server(new Request('http://a.test/orders'))
   }
 
-  it.each([['sync', (v: unknown) => v], ['async', async (v: unknown) => v]] as const)('is read as a middleware is, and named (%s)', async (_kind, give) => {
+  it.each([
+    ['sync', (v: unknown) => v],
+    ['async', async (v: unknown) => v],
+    // oxlint-disable-next-line unicorn/no-thenable
+    ['a promise of another library', (v: unknown) => ({ then: (done: (v: unknown) => void) => done(v) })],
+  ] as const)('is read as a middleware is, and named (%s)', async (_kind, give) => {
     expect(await (await over(() => give(new Response('slow down', { status: 429 })))).text()).toBe('slow down')
     expect([error.mock.calls, warn.mock.calls]).toEqual([[], []])
     expect((await over(() => give('Too many'))).status).toBe(200)
     expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringMatching(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a string, which/)])
-    expect((await over(() => give({ redirect: '/slow' }))).status).toBe(500)
-    expect(error.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned an object with a `redirect`, so/)
+    expect((await over(() => give(packageResponse))).status).toBe(500)
+    expect(error.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a Response that is not the global one, so/)
   })
 })
 
 describe('helpers that run a middleware', () => {
   it('compose stops at a refusal and continues past any other value', async () => {
     const last = vi.fn(() => new Response('last'))
-    await expect(compose(returning({ redirect: '/login' }, 'inner'), last)(createTestContext('/'))).rejects.toThrow('Middleware "inner" returned an object with a `redirect`')
+    await expect(compose(returning(packageResponse, 'inner'), last)(createTestContext('/'))).rejects.toThrow('Middleware "inner" returned a Response')
     expect(last).not.toHaveBeenCalled()
-    for (const value of [{ id: 1 }, false, '/login']) {
+    for (const value of [{ id: 1 }, false, '/login', { redirect: '/login' }]) {
       expect(await compose(returning(value), last)(createTestContext('/'))).toBeInstanceOf(Response)
     }
   })
 
   it('testMiddleware rejects as the server refuses', async () => {
-    await expect(testMiddleware(returning({ redirect: '/login' }), '/')).rejects.toThrow('Middleware "gate" returned an object with a `redirect`')
+    await expect(testMiddleware(returning(packageResponse), '/')).rejects.toThrow('Middleware "gate" returned a Response')
     for (const value of [undefined, false, '/login']) expect((await testMiddleware(returning(value), '/')).response).toBeUndefined()
   })
 
