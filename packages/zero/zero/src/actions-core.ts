@@ -253,7 +253,7 @@ function postAction<T>(id: string, data: unknown): Promise<T> {
  * to name it, and a page of this origin is no page of that app.
  */
 function callerPageHeader(url: string): Record<string, string> {
-  if (typeof document === 'undefined' || new URL(url, document.baseURI).origin !== new URL(document.URL).origin) return {}
+  if (isServer || new URL(url, document.baseURI).origin !== new URL(document.URL).origin) return {}
 
   return { [ACTION_PAGE_HEADER]: location.pathname }
 }

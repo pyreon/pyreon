@@ -537,6 +537,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       reportRenderFailure(onError, err, req)
+
       return renderFailedResponse()
     }
   }
@@ -696,6 +697,7 @@ function streamShellHead(
       const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
       p0 = shell.p0
       p1 = shell.p1
+
       return shell
     })
 

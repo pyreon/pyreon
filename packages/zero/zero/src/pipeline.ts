@@ -577,6 +577,7 @@ export async function runRequestPipeline(
   if (answered === undefined) {
     if (keepScope === undefined) scope.release()
     else keepScope(scope)
+
     return undefined
   }
 

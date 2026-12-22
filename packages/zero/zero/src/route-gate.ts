@@ -35,5 +35,6 @@ export function routeGateId(filePath: string): string {
     h ^= filePath.charCodeAt(i)
     h = Math.imul(h, 0x01000193) >>> 0
   }
+
   return `g${h.toString(36)}`
 }

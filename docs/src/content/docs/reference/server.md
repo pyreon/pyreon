@@ -91,6 +91,7 @@ function useUser() {
 | [`activateServerIslands`](#activateserverislands-function) | function | The MANUAL document-scan activator for `<pyreon-server-island>` markers, for static / no-full-hydrate hosts that are NOT… |
 | [`useRequestLocals`](#userequestlocals-function) | function | Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen… |
 | [`useIslandLocals`](#useislandlocals-function) | function | Read middleware `ctx.islandLocals` inside a server island while its fragment renders: data for islands ONLY, so a cached… |
+| [`oncePerRequest`](#onceperrequest-function) | function | Run `middleware` once for a request that has more than one URL. |
 | [`keepCacheFront`](#keepcachefront-function) | function | Forward the cache front of `wrapped` (a `createHandler`, zero `createServer` or `createISRHandler` result) to `wrapper`,… |
 | [`holdUntilBodyEnds`](#holduntilbodyends-function) | function | Keep the request's handler scope (its stores, query cache, effects) alive until `response`'s body has been sent, failed… |
 | [`currentRequest`](#currentrequest-function) | function | The incoming `Request` of the server request the calling code runs in, or `undefined` outside one (the browser, a… |
@@ -348,6 +349,37 @@ export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>
 - Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run `sessionMiddleware` only for the fragment endpoint and API routes to keep signed-in shells shared
 
 **See also:** `serverIsland` · `useRequestLocals`
+
+---
+
+### `oncePerRequest` `function`
+
+```ts
+oncePerRequest(middleware: Middleware): Middleware
+```
+
+Run `middleware` once for a request that has more than one URL. Middleware that reads `ctx.url` or `ctx.path` runs for each URL a request stands for: a page whose param has an escape (`/verify/YWJj%3D%3D`, then `/verify/YWJj==`), a request outside `base`, and in zero a server action, an OG image or a server-island fragment and then the page it acts for. Wrap middleware that uses something up (a one-time token, a refresh token). It runs for the first URL; what it puts in `ctx.locals` is there for the others. Also exported from `@pyreon/zero/middleware`.
+
+**Example**
+
+```tsx
+import { createHandler, oncePerRequest } from '@pyreon/server'
+
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\/verify\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+
+const handler = createHandler({ App, routes, middleware: [redeemLink] })
+```
+
+**Common mistakes**
+
+- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first
+- Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (`%3D`) is redeemed twice, and the second time is refused
+
+**See also:** `createHandler` · `useRequestLocals`
 
 ---
 

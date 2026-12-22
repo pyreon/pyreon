@@ -3496,6 +3496,22 @@ export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
 - Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run \`sessionMiddleware\` only for the fragment endpoint and API routes to keep signed-in shells shared`,
   },
 
+  'server/oncePerRequest': {
+    signature: 'oncePerRequest(middleware: Middleware): Middleware',
+    example: `import { createHandler, oncePerRequest } from '@pyreon/server'
+
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\\/verify\\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+
+const handler = createHandler({ App, routes, middleware: [redeemLink] })`,
+    notes: 'Run `middleware` once for a request that has more than one URL. Middleware that reads `ctx.url` or `ctx.path` runs for each URL a request stands for: a page whose param has an escape (`/verify/YWJj%3D%3D`, then `/verify/YWJj==`), a request outside `base`, and in zero a server action, an OG image or a server-island fragment and then the page it acts for. Wrap middleware that uses something up (a one-time token, a refresh token). It runs for the first URL; what it puts in `ctx.locals` is there for the others. Also exported from `@pyreon/zero/middleware`. See also: createHandler, useRequestLocals.',
+    mistakes: `- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first
+- Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (\`%3D\`) is redeemed twice, and the second time is refused`,
+  },
+
   'server/keepCacheFront': {
     signature: 'keepCacheFront<H extends (req: Request) => Promise<Response>>(wrapper: H, wrapped: (req: Request) => Promise<Response>): H',
     example: `import { keepCacheFront } from '@pyreon/server'
