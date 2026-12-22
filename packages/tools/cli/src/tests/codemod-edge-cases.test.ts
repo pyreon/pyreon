@@ -10,19 +10,22 @@ import { formUseFormFields } from '../codemods/form-use-form-fields'
 import { routerServerLoaderFunctions } from '../codemods/router-server-loader-functions'
 import { routerTabsFunction } from '../codemods/router-tabs-function'
 
+/** Codemods that rewrite only `vite.config.*` (a plugin list or a `zero()` option). */
+const VITE_CONFIG_ONLY = new Set(['zero-remove-vite-option', 'zero-remove-i18n-routing'])
+
 describe('codemod file selection (matches)', () => {
   const source = ['a.ts', 'src/a.tsx', 'a.js', 'a.jsx', 'a.mts', 'a.cjs', 'a.mjs', 'a.ctsx']
   const never = ['a.json', 'README.md', 'a.css', 'a.ts.map', 'a.vue']
 
   it('every source-wide codemod takes JS/TS sources and nothing else', () => {
-    for (const cm of CODEMODS.filter((c) => c.id !== 'zero-remove-vite-option')) {
+    for (const cm of CODEMODS.filter((c) => !VITE_CONFIG_ONLY.has(c.id))) {
       for (const p of source) expect(cm.matches(p), `${cm.id} should match ${p}`).toBe(true)
       for (const p of never) expect(cm.matches(p), `${cm.id} should not match ${p}`).toBe(false)
     }
   })
 
-  it('zero-remove-vite-option only takes a vite config', () => {
-    const cm = CODEMODS.find((c) => c.id === 'zero-remove-vite-option')!
+  it.each([...VITE_CONFIG_ONLY])('%s only takes a vite config', (id) => {
+    const cm = CODEMODS.find((c) => c.id === id)!
     for (const p of ['vite.config.ts', 'apps/web/vite.config.mjs', 'vite.config.cjs']) expect(cm.matches(p)).toBe(true)
     for (const p of ['src/main.ts', 'my-vite.config.ts', 'vite.config.json', 'vite.config.ts.bak']) {
       expect(cm.matches(p)).toBe(false)

@@ -495,7 +495,10 @@ export function switchLocale(tag: string): Promise<void> {
   const suffix = window.location.search + window.location.hash
   if (router) {
     const path = newPath + suffix
-    return router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
+    return router.push(path).then(
+      () => undefined,
+      (err: unknown) => reportNavigationFailure(router, err, path),
+    )
   }
   const base = currentBase()
   window.history.pushState(null, '', `${base}${newPath}${suffix}`)
