@@ -10,6 +10,7 @@
  * `island()` wraps an async component import and returns a ComponentFn.
  * During SSR, it renders the component output inside a `<pyreon-island>` element
  * with serialized props, so the client knows what to hydrate.
+ * A `hydrate: 'never'` island, and an island inside one, carries no props: nothing in the browser reads them.
  *
  * ```tsx
  * import { island } from "@pyreon/server"
@@ -77,7 +78,7 @@
 
 import type { ComponentFn, Props, VNode } from '@pyreon/core'
 import { h, onMount } from '@pyreon/core'
-import { _IslandIds, _nextIslandIdPrefix } from '@pyreon/core/internal'
+import { _inStillIsland, _IslandIds, _nextIslandIdPrefix } from '@pyreon/core/internal'
 import { getContextOwner, isClient } from '@pyreon/reactivity'
 import { encodeIslandProps } from './island-codec'
 
@@ -133,7 +134,7 @@ export interface IslandMeta {
  * Returns an async ComponentFn that:
  *   1. Resolves the dynamic import
  *   2. Renders the component to VNodes
- *   3. Wraps the output in `<pyreon-island>` with serialized props + hydration strategy
+ *   3. Wraps the output in `<pyreon-island>` with the hydration strategy and, unless it is `never`, the serialized props
  */
 export function island<P extends Props = Props>(
   loader: () => Promise<{ default: ComponentFn<P> } | ComponentFn<P>>,
@@ -152,13 +153,16 @@ export function island<P extends Props = Props>(
   }
 
   const IslandWrapper = function IslandWrapper(props: P): VNode | Promise<VNode | null> {
-    const serializedProps = serializeIslandProps(props, name)
+    // Only a browser that runs the island reads its props. It runs neither a `never` island nor an island inside
+    // one (it renders the `never` marker empty, and `hydrateIslands` skips a nested island), so those write none.
+    const still = hydrate === 'never' || _inStillIsland()
+    const serializedProps = still ? null : serializeIslandProps(props, name)
 
     // Only emit data-prefetch when it actually changes behavior. `none` is the
     // default and pointless on `load` / `never` — keep the rendered HTML clean.
     const attrs: Record<string, string> = {
       'data-component': name,
-      'data-props': serializedProps,
+      ...(serializedProps === null ? {} : { 'data-props': serializedProps }),
       'data-hydrate': hydrate,
     }
     if (prefetch !== 'none' && hydrate !== 'load' && hydrate !== 'never') {
@@ -177,7 +181,7 @@ export function island<P extends Props = Props>(
     // `hydrateIslandsAuto` scan. Owning hydration here sidesteps both: no inline
     // async render, no dependency on external scan timing.
     if (isClient) {
-      if (hydrate === 'never') return h('pyreon-island', attrs)
+      if (serializedProps === null) return h('pyreon-island', attrs)
       let islandEl: HTMLElement | null = null
       // Capture the context owner NOW, synchronously during this component's
       // render — while its owner (and the ancestor provider chain: PyreonUI
@@ -237,7 +241,7 @@ export function island<P extends Props = Props>(
 
     return loader().then((mod) => {
       const Comp = typeof mod === 'function' ? mod : mod.default
-      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix }, h(Comp, props)))
+      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix, still }, h(Comp, props)))
     })
   }
 

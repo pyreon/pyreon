@@ -26,6 +26,8 @@ interface IdScope {
   n: number
   /** How many islands this scope has handed out (their prefixes nest: `pyreon-i1-i2-`). */
   islands: number
+  /** Server: an island the browser does not run (`hydrate: 'never'`, or an island inside one). */
+  still?: boolean | undefined
 }
 
 const IdScopeContext = /* @__PURE__ */ createContext<IdScope | undefined>(undefined)
@@ -70,10 +72,20 @@ export function _nextIslandIdPrefix(): string {
 }
 
 /**
- * Gives its subtree an id namespace of its own. Rendered around an island on the server and around the island's
- * root when it hydrates, with the same prefix on both sides (the server writes it to `data-id-prefix`).
+ * Gives its subtree a scope of its own: an id namespace and, on the server, whether the browser leaves it as it is
+ * (`still`). Rendered around an island on the server and around the island's root when it hydrates, with the same
+ * prefix on both sides (the server writes it to `data-id-prefix`).
  */
-export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props: { prefix: string; children?: VNodeChild }): VNodeChild {
-  provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0 })
+export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props: {
+  prefix: string
+  still?: boolean
+  children?: VNodeChild
+}): VNodeChild {
+  provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0, still: props.still })
   return props.children ?? null
 })
+
+/** Server: is this island inside one the browser does not run? Then the browser does not run it either. */
+export function _inStillIsland(): boolean {
+  return currentScope().still === true
+}
