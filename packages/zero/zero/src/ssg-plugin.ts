@@ -70,6 +70,7 @@ import {
   renderModulePreloadLinks,
 } from './ssg-modulepreload'
 import { ensureNoindexMeta } from './not-found'
+import { warnStaticMiddleware } from './static-middleware-check'
 import { createSsgWorkerPool, type SsgWorkerPool } from './ssg-worker-pool'
 import {
   absoluteOgUrl,
@@ -1570,6 +1571,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         await dropInternalManifest()
         return
       }
+      await warnStaticMiddleware(join(root, 'src', 'routes'), fileModeFor(config), config.routeRules)
 
       // Per-build mkdir dedup — `dist/` may have been wiped between builds
       // (vite build --watch + manual clean, CI pipelines, etc.), so cache

@@ -63,7 +63,8 @@ Read before touching `packages/zero/**`, a build adapter, SSG/SSR/ISR output, or
 
 ### `mode: 'auto'` (experimental)
 
-- Per-route inference: `revalidate` → isr; `getStaticPaths` → ssg (even with a loader); loader / serverLoader / guard / middleware → ssr; otherwise ssg. Explicit exports and `routeRules` win.
+- Per-route inference reads the page AND every `_layout` above it (`createLayoutChain`, by directory), first match wins: page `revalidate` → isr; guard / middleware anywhere in the chain → ssr; page `getStaticPaths` → ssg (even with a loader); loader in the chain or a page serverLoader → ssr; otherwise ssg. Explicit exports and `routeRules` win.
+- A declared 'ssg' page that middleware covers is prerendered and its middleware does not run: `static-middleware-check.ts` prints one build warning naming the pages and the middleware files (a warning, because a declaration always wins).
 - `applyModeInference` injects a `renderModeLiteral` before generation, so runtime and build code never need to know about `auto`. It stamps ONLY routes whose mode is inferred: a page under a declaring `_layout`, or one a `routeRules` glob matches, stays unstamped (a stamp is a page-level declaration and would outrank the layout and the rule).
 - One file-level resolver, `fs-router.ts:createFileRouteModeResolver` (page > nearest layout > `routeRules` > inference > app mode), answers every build-time "what mode is this page" question: the mode table (`collectFileRouteModes`), the stamping above, `resolveAutoAppMode`, `detectIsrAuthRisk`, the hybrid prerender gate and the missing-`getStaticPaths` warning. The hybrid gate used to scan only for a literal `renderMode`, so inferred and rule-declared static routes printed `○ ssg` but were never prerendered. Never add a second scan.
 - The app pipeline resolves it with `resolveAutoModeSync` when the zero plugin is created (cwd-based routes dir, announced once).

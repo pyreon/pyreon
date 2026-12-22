@@ -1427,7 +1427,7 @@ describe("mode: 'auto' inference (EXPERIMENTAL)", () => {
       },
     ]
     const out = applyModeInference(routes)
-    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssg"') // inferred
+    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssr"') // inferred, the layout above it has a loader
     expect(out[1]!.exports?.renderModeLiteral).toBe("'spa'") // declared untouched
     expect(out[2]!.exports?.renderModeLiteral).toBeUndefined() // layout untouched
   })
