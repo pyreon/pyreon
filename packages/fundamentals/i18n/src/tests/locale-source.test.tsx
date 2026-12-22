@@ -148,7 +148,7 @@ describe('createI18n({ locale: source }) follows the source', () => {
 
 describe('a locale reaching the loader is path-safe', () => {
   it('refuses a locale with path or URL syntax before calling the loader', async () => {
-    const loader = vi.fn(async () => ({ hello: 'x' }))
+    const loader = vi.fn(async (_locale: string, _namespace: string) => ({ hello: 'x' }))
     const i18n = createI18n({ locale: 'en', loader })
     for (const bad of ['../../etc/passwd', 'en/../de', 'en%2F..', 'de\\x', '', '.hidden', 'en\u0000']) {
       await expect(i18n.loadNamespace('common', bad)).rejects.toThrow(/\[Pyreon\] i18n: refusing to load namespace "common"/)
