@@ -653,7 +653,8 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
         ctx.locals.path = `once ${String(ctx.locals.path)}`
       }),
       (ctx) => {
-        wrote.push({ ...ctx.locals })
+        // The app's own keys: zero keeps one of its own there.
+        wrote.push(Object.fromEntries(Object.entries(ctx.locals).filter(([key]) => !key.startsWith('pyreon:'))))
         ctx.locals.after = true
       },
     ])
@@ -672,22 +673,6 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
     // A form posted to one page with another page's action renders the first.
     expect(await status(request('/login?_action=path_area_action', form))).toBe(200)
     expect(seen).toEqual([['login', '/login']])
-  })
-
-  it('an action has the locals of the middleware that guards its page', async () => {
-    let user: unknown
-    _defineActionWithId('path_locals_action', async (ctx) => {
-      user = ctx.locals.user
-
-      return {}
-    })
-    _registerActionRoutes({ path_area_action: '/admin/area', path_docs_action: '/docs/:slug*', path_locals_action: '/admin/area' })
-    const { status } = run([(ctx) => void ctx.url], [{ pattern: '/admin/area', middleware: (ctx) => void (ctx.locals.user = 'ann') }])
-    for (const req of [request('/_zero/actions/path_locals_action', json), request('/login?_action=path_locals_action', form)]) {
-      user = undefined
-      expect(await status(req)).toBe(200)
-      expect(user, req.url).toBe('ann')
-    }
   })
 })
 

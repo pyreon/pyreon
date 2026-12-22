@@ -1843,7 +1843,7 @@ export const middleware = oncePerRequest(async (ctx) => {
 
 Do not wrap a rule that admits or refuses by path: it has to see every URL.
 
-**`ctx.locals` belong to the URL the middleware saw.** For each URL they start as the middleware before the first path reader left them, so a flag such as `locals.isPublic` set for one URL does not count for the next. The locals of the last URL reach the page, the action or the image. To set something for an endpoint, compare `requestUrl(ctx).pathname`, which is the endpoint in every run.
+**`ctx.locals` belong to the URL the middleware saw.** For each URL they start as the middleware before the first path reader left them, so a flag such as `locals.isPublic` set for one URL does not count for the next. The locals of the last URL reach the page, its server loaders and its fragments. An action and an OG image do not get `ctx.locals`. To set something for an endpoint, compare `requestUrl(ctx).pathname`, which is the endpoint in every run.
 
 An action always runs the gates of the page that declares it, but which params that page shows is the caller's claim: a rule on one value (`/teams/7`) does not decide who may act on team 7. Check that in the action, on its input.
 

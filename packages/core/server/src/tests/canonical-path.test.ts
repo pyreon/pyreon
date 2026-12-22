@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { _canonicalPathname, _canonicalUrl, _otherSpellings, _underBase } from '../canonical-path'
 import { _canonicalBase } from '../canonical-pathname'
 import { createHandler } from '../handler'
-import type { Middleware } from '../middleware'
+import type { Middleware, MiddlewareContext } from '../middleware'
 import { oncePerRequest } from '../once-per-request'
 
 const ORIGIN = 'http://localhost'
@@ -216,6 +216,26 @@ describe('createHandler: the path middleware sees is the path the router routes'
       { sent: true, path: '/users/%40me', once: '/users/%40me' },
       { path: '/users/@me', once: '/users/%40me' },
     ])
+  })
+
+  it('oncePerRequest(middleware) keeps what a promise-like answer wrote late', async () => {
+    const seen: unknown[] = []
+    // Another library's promise: `then` only, no `Promise`.
+    const later = ((ctx: MiddlewareContext) => ({
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      then: (done: () => void) => {
+        setTimeout(() => {
+          ctx.locals.late = true
+          done()
+        }, 0)
+      },
+    })) as unknown as Middleware
+    await run('/users/%40me', { middleware: [(ctx) => void ctx.path, oncePerRequest(later), (ctx) => void seen.push(ctx.locals.late)] })
+    expect(seen).toEqual([true, true])
+  })
+
+  it('oncePerRequest(middleware) has the name of the middleware', () => {
+    expect(oncePerRequest(function redeem() {}).name).toBe('redeem')
   })
 
   it('oncePerRequest(middleware) answers for the first spelling, once', async () => {

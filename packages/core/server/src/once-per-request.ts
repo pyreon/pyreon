@@ -36,7 +36,7 @@ function changes(before: RequestLocals, after: RequestLocals): RequestLocals {
 export function oncePerRequest(middleware: Middleware): Middleware {
   /** What it wrote to `ctx.locals`, which start over for each URL. */
   const written = new WeakMap<MiddlewareContext, RequestLocals>()
-  const once: Middleware = (ctx) => {
+  const once: Middleware = async (ctx) => {
     const own = written.get(ctx)
     if (own !== undefined) {
       Object.assign(ctx.locals, own)
@@ -45,14 +45,10 @@ export function oncePerRequest(middleware: Middleware): Middleware {
     }
     written.set(ctx, {})
     const before = { ...ctx.locals }
-    const note = <T>(answer: T): T => {
-      written.set(ctx, changes(before, ctx.locals))
+    const answer = await middleware(ctx)
+    written.set(ctx, changes(before, ctx.locals))
 
-      return answer
-    }
-    const answer = middleware(ctx)
-
-    return answer instanceof Promise ? answer.then(note) : note(answer)
+    return answer
   }
 
   // A message about its answer names the app's own function.
