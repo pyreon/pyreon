@@ -11,7 +11,7 @@
  *
  * const form = useForm({
  *   initialValues: { email: '', password: '' },
- *   issues: fieldIssues(),          // a thrown 422 ClientError → the fields
+ *   issues: fieldIssues(),          // a thrown 422 ClientError → the fields (after carryFieldIssues())
  *   onSubmit: (values) => api.post('/login', { json: values }).json(),
  * })
  * // <p>{() => formError(form)}</p>  — "Wrong email or password"
@@ -101,7 +101,8 @@ export function formError<TValues extends Record<string, unknown>>(form: FormSta
  * The `issues` option of `useForm`: what `onSubmit` THROWS or RETURNS goes to
  * the fields when it is a field-issue CARRIER (`fieldIssuesOf` reads it), and
  * the submit fails without a `submitError`: a `@pyreon/http` `ClientError` for a
- * 400 / 422 `{ issues }` body, zero's `fail(422, …)` result. Nothing else
+ * 400 / 422 `{ issues }` body (after `carryFieldIssues()` from
+ * `@pyreon/http/schema`), zero's `fail(422, …)` result. Nothing else
  * counts — a plain `{ issues }` object, a zod error or a thrown
  * `@pyreon/validate` `ValidationError` (which may come from parsing RESPONSE
  * data) stays a normal result or a `submitError`. A carrier whose list is out

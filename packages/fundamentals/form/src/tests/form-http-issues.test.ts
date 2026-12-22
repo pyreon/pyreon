@@ -1,15 +1,19 @@
 /**
  * form × http: a real `@pyreon/http` 4xx with a `{ issues }` body, thrown out of
- * `onSubmit`, lands on the form's fields through `issues: fieldIssues()` — no
- * glue code, no import between the two packages (`fieldIssuesOf` reads a 4xx
- * `ClientError`'s body structurally). A 5xx is not a validation answer: it
- * stays in `submitError`.
+ * `onSubmit`, lands on the form's fields through `issues: fieldIssues()` once
+ * the app called http's opt-in `carryFieldIssues()` — no other glue, no import
+ * between the two packages (the `ClientError` implements the field-issue
+ * protocol for a 400 / 422 `{ issues }` body). A 5xx is not a validation
+ * answer: it stays in `submitError`.
  */
 import { createHttp } from '@pyreon/http'
 import { mock } from '@pyreon/http/mock'
+import { carryFieldIssues } from '@pyreon/http/schema'
 import { describe, expect, it } from 'vitest'
 import { useForm } from '../index'
 import { fieldIssues, formError } from '../issues'
+
+carryFieldIssues()
 
 const api = (status: number, json: unknown) =>
   createHttp({ use: [mock([{ method: 'POST', path: '/register', status, json }])] })
