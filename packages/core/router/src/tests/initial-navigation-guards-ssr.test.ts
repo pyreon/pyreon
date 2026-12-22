@@ -457,7 +457,7 @@ describe('runServerLoaders', () => {
       const hits = warn.mock.calls.filter((c) => String(c[0]).includes('on a data request'))
       expect(hits).toHaveLength(1)
       // A constant format string; the guard and the request path are arguments.
-      expect(String(hits[0]![0])).toContain('[Pyreon Router] %s returned false for "%s" on a data request')
+      expect(String(hits[0]![0])).toContain('[Pyreon Router] %s cancelled "%s" on a data request')
       expect(hits[0]!.slice(1, 3)).toEqual(['Navigation guard "requireAdmin"', '/step2'])
     } finally {
       warn.mockRestore()

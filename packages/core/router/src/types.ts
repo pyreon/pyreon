@@ -271,7 +271,8 @@ export type NavigationGuardResult = boolean | string | undefined
 
 /**
  * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
- * to allow, `false` to cancel, or a path to redirect.
+ * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
+ * an object) cancels, with a warning in development.
  *
  * It runs on the SERVER too: for a deep link's render and for the data
  * request of every client navigation to a route with a `serverLoader`. Its
@@ -352,6 +353,7 @@ export interface RouteMiddlewareContext {
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
+ * - Any other value cancels, with a warning in development (`true` continues)
  */
 export type RouteMiddleware = (
   ctx: RouteMiddlewareContext,

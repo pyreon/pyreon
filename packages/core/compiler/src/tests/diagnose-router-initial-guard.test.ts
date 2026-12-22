@@ -34,6 +34,21 @@ describe('diagnoseError — guards and the data endpoint', () => {
     expect(d?.fix).toContain('isServer ||')
   })
 
+  it('explains the same message for every way a guard cancels', () => {
+    const d = diagnoseError('[Pyreon Router] Navigation guard "requireAdmin" cancelled "/admin" on a data request (/_pyreon/data): the server answered 403.')
+    expect(d?.cause).toContain('/admin')
+    expect(d?.fix).toContain('isServer ||')
+  })
+
+  it('explains a guard answer the router does not know', () => {
+    const d = diagnoseError('[Pyreon Router] requireUser (/admin) returned null, so the navigation was cancelled. Return true (or nothing) to continue.')
+    expect(d?.cause).toContain('`requireUser` on /admin returned null')
+    expect(d?.fixCode).toContain("'/login'")
+    const object = diagnoseError('[Pyreon Router] guard (/admin) returned an object with redirect, so the navigation was cancelled.')
+    expect(object?.cause).toContain('returned an object with redirect')
+    expect(diagnoseError('[Pyreon Router] %s returned %s, so the navigation was cancelled.')?.cause).toContain('A guard (or route middleware) returned a value')
+  })
+
   it('explains runServerLoaders with a router created elsewhere', () => {
     const d = diagnoseError(
       '[Pyreon Router] runServerLoaders(router, "/admin") was given a router created at a different URL, so that path\'s guards would not run before its server loaders.',

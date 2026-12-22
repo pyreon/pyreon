@@ -2920,13 +2920,23 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
-    // A guard returned false on the server for a client navigation's data
+    // A guard cancelled on the server for a client navigation's data
     // request: the route's server loader is unreachable by navigation.
-    pattern: /returned false for "([^"\n]*)" on a data request/,
+    pattern: /(?:returned false for|cancelled) "([^"\n]*)" on a data request/,
     diagnose: (m) => ({
-      cause: `A guard (or router route middleware) of ${m[1] ?? "the route"} returned false on the SERVER for a client navigation's /_pyreon/data request, so the endpoint answered 403 and the route's server loader never ran. Usually the guard denies on the server on purpose (\`!isServer && …\`) or reads client-only state that is empty there.`,
+      cause: `A guard (or router route middleware) of ${m[1] ?? "the route"} cancelled on the SERVER for a client navigation's /_pyreon/data request, so the endpoint answered 403 and the route's server loader never ran. Usually the guard denies on the server on purpose (\`!isServer && …\`) or reads client-only state that is empty there.`,
       fix: "A guard that cannot decide on the server must PASS there (`isServer || isAdmin()`); protect the data in the server loader (it receives the request and its cookies) or in route middleware. A guard that can decide on the server reads the request's session through route middleware.",
       related: 'Router guards run on the initial navigation (Vue Router model)',
+    }),
+  },
+  {
+    // A guard or route middleware returned something the router does not know.
+    pattern: /\[Pyreon Router\] (?:(\S+) \(([^)\n]*)\)|%s) returned (?:%s|(.+?)), so the navigation was cancelled/,
+    diagnose: (m) => ({
+      cause: `${m[1] ? `\`${m[1]}\` on ${m[2]}` : 'A guard (or route middleware)'} returned ${m[3] ?? 'a value'}, which is not an answer the router knows: \`true\` or nothing continues, \`false\` cancels, a string is the path to redirect to. An unknown value cancels, so a check that returns \`null\` for a signed-out visitor never opens the route.`,
+      fix: 'Turn the check into an answer: return `true` to continue, or the path to go to instead. For a guard from `createGuard` (@pyreon/auth), return `true` or its `redirect` path, not the whole object.',
+      fixCode: "beforeEnter: async () => ((await session()) ? true : '/login')",
+      related: 'What a guard returns: https://pyreon.dev/docs/router#what-a-guard-returns',
     }),
   },
   {

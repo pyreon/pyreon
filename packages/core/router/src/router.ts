@@ -101,6 +101,41 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
   return `${fn.name || kind} (${path})`
 }
 
+type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+
+/** Development: a guard's return value for a warning. Keys only, an object can hold a session. */
+function describeAnswer(answer: unknown): string {
+  if (typeof answer === 'function') return 'a function'
+  if (typeof answer !== 'object' || answer === null) return String(answer)
+  const keys = Object.keys(answer).slice(0, 5).join(', ')
+
+  return keys ? `an object with ${keys}` : 'an object'
+}
+
+/**
+ * What the value a guard or route middleware returned means, on every pipeline
+ * (a navigation, the initial navigation, a data request): `true` and nothing
+ * continue, a string redirects, `false` cancels. Anything else is not an
+ * answer (`null` from `() => session()`, an object), so it cancels too: a
+ * guard opens a route only by saying so. `fn`, `path` and `kind` name the step
+ * in the warning.
+ */
+function readAnswer(answer: unknown, fn: { name: string }, path: string, kind = 'guard'): StepAnswer {
+  if (answer === undefined || answer === true) return { action: 'continue' }
+  if (typeof answer === 'string') return { action: 'redirect', target: answer }
+  if (process.env.NODE_ENV !== 'production' && answer !== false) {
+    // A constant format string: the step name holds the path, which a request can choose.
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon Router] %s returned %s, so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`. See https://pyreon.dev/docs/router#what-a-guard-returns',
+      // oxlint-disable-next-line no-control-regex -- control characters are what the strip removes
+      ...[stepName(fn, kind, path), describeAnswer(answer)].map((v) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?')),
+    )
+  }
+
+  return { action: 'cancel' }
+}
+
 /** A router path without its fragment: what a data request and a document load send. */
 function hrefOf(path: string): string {
   const hashAt = path.indexOf('#')
@@ -1437,10 +1472,8 @@ export function createRouter<TNames extends string = string>(
       throw err
     }
     if (gen !== _navGen) return { action: 'cancel' }
-    if (result === false) return { action: 'cancel' }
-    if (typeof result === 'string') return { action: 'redirect', target: result }
 
-    return { action: 'continue' }
+    return readAnswer(result, guard, to.path)
   }
 
   async function runRouteGuards(
@@ -2120,9 +2153,7 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     from: ResolvedRoute,
     gen: number,
-  ): Promise<
-    { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
-  > {
+  ): Promise<StepAnswer> {
     const ctx: RouteMiddlewareContext = { to, from, data: {} }
 
     for (const record of to.matched) {
@@ -2131,8 +2162,8 @@ export function createRouter<TNames extends string = string>(
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
         const result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && stepName(mw, 'middleware', to.path))
-        if (result === false) return { action: 'cancel' }
-        if (typeof result === 'string') return { action: 'redirect', target: result }
+        const answer = readAnswer(result, mw, to.path, 'middleware')
+        if (answer.action !== 'continue') return answer
       }
     }
 
@@ -2577,8 +2608,9 @@ export function createRouter<TNames extends string = string>(
         return initialThrow('Navigation guard', err)
       }
       if (gen !== _navGen) return { kind: 'superseded' }
-      if (result === false) return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
-      if (typeof result === 'string') return { kind: 'redirect', target: result }
+      const answer = readAnswer(result, guard, to.path)
+      if (answer.action === 'cancel') return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
+      if (answer.action === 'redirect') return { kind: 'redirect', target: answer.target }
     }
     router._committedMiddlewareData = to._middlewareData ?? {}
 
