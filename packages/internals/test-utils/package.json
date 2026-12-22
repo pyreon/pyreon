@@ -37,6 +37,11 @@
       "import": "./src/built-lib.ts",
       "types": "./src/built-lib.ts"
     },
+    "./regex-steps": {
+      "bun": "./src/regex-steps.ts",
+      "import": "./src/regex-steps.ts",
+      "types": "./src/regex-steps.ts"
+    },
     "./globals": {
       "types": "./src/globals.d.ts"
     }
