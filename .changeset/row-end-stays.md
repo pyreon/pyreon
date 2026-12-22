@@ -2,4 +2,4 @@
 '@pyreon/runtime-dom': patch
 ---
 
-Reordering a `<For>` list whose rows show nothing at first no longer hangs the page.
+Reordering a list whose rows show nothing at first (`<For>`, or a `.map()` with keys) no longer hangs the page.

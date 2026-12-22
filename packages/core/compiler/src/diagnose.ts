@@ -1294,9 +1294,13 @@ h('select', { value: 'b' }, h('option', { value: 'a' }, 'A'), h('option', { valu
     pattern: /A list cannot move one of its rows|A list row lost its end/,
     diagnose: () => ({
       cause:
-        'A row of a `<For>` or of a `.map()` with keys that has more than one node, or changing content, ends in a node the list keeps to move the row. When the order changed, that node was no longer in the list: code outside of Pyreon (a sortable or DOM library, a browser extension, your own `innerHTML` or `remove()`) had removed or moved it. The list stops the move, because it cannot tell which nodes belong to the row.',
-      fix: 'Change the order or the length of the list through its signal, and let the list move the nodes. For a library that moves elements itself, use the callback that reports the new order and write that order to the signal, as `@pyreon/dnd` does. A row that is a single element needs no such end node.',
-      fixCode: `rows.set(reordered) // not: list.insertBefore(rowElement, other)
+        'A row of a `<For>`, or of a `.map()` with keys, that is more than a single element ends in a node the list keeps to move the row. When the order changed, that node was no longer in the list. Either code outside of Pyreon removed or moved it (a sortable or DOM library, a browser extension, your own `remove()` or `innerHTML`), or the row ends in a `lazy()` component whose chunk came after the page was hydrated. The list stops the move, because it cannot tell which nodes belong to the row.',
+      fix: 'For a `lazy()` row in a server-rendered page: load the chunk before hydration, or put the content of the row into `<Suspense>` or `<Show>`. For other code: change the order or the length of the list through its signal, and let the list move the nodes. When a library has already moved an element, writing the new order is not enough for a row of several nodes: undo the move of the library first, or make the row a single element.',
+      fixCode: `// lazy() rows in a server-rendered page: the chunk first
+await Row.preload()
+hydrateRoot(root, <App />)
+
+// a sortable library: every row is a single element
 <For each={rows} by={(r) => r.id}>{(r) => <li>{() => r.label()}</li>}</For>`,
     }),
   },

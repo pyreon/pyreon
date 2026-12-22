@@ -1661,7 +1661,7 @@ function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, be
   }
   if (process.env.NODE_ENV !== 'production') {
     throw new Error(
-      '[Pyreon] A list cannot move one of its rows: other code removed or moved nodes of it. Change the data of the list instead.',
+      '[Pyreon] A list cannot move one of its rows: the node at the end of the row is gone. Other code removed or moved it, or the row ends in a lazy() component whose chunk came after hydration.',
     )
   }
   throw new Error('[Pyreon] A list row lost its end')
