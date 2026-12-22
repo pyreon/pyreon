@@ -6,7 +6,7 @@
 // required check reports success.
 
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
@@ -21,6 +21,7 @@ import {
   type AppSurface,
   type SelfWorkflow,
 } from '../../../../../scripts/native-surface-touched'
+import { workflowScripts } from '../../../../../scripts/native-inputs-fingerprint'
 import { laneChanged, laneSurface, normalize } from '../../../../../scripts/native-workflow-surface'
 import { computeAffectedFlags, discoverWorkspaces } from '../../../../../scripts/affected'
 
@@ -34,6 +35,9 @@ const DEVICE = '.github/workflows/native-device.yml'
 
 const validateText = read(VALIDATE)
 const deviceText = read(DEVICE)
+const CLASSIFIER = read('scripts/native-surface-touched.ts')
+/** The shard jobs whose first step selects apps; `app` is any app key. */
+const SELECT_GUARDS = [{ job: 'ios-shard', v: 'IOS', planned: 'ios-shards', app: 'tasks' }]
 
 const same = (file: string, text: string): SelfWorkflow => ({ file, head: text, base: text })
 const edited = (file: string, base: string, head: string): SelfWorkflow => ({ file, head, base })
@@ -477,6 +481,9 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
     ['success', 'true', '["a","b"]', 'tasks', 1],
     ['success', 'true', '["a"]', 'bogus', 1],
     ['skipped', 'false', '', 'none', 0],
+    // A plan next to SELECTED=false: the two disagree, so the skip is red.
+    ['skipped', 'false', '["a","b"]', 'all', 1],
+    ['skipped', 'false', '["a"]', 'tasks', 1],
     ['skipped', 'true', '', '', 1],
     ['skipped', '', '', '', 1],
     ['skipped', 'true', '["a"]', 'tasks', 1],
@@ -499,7 +506,7 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
   it('the aggregator checks out the plan script only when it has a plan to verify', () => {
     const agg = jobBlock('ios-build')
     expect(agg).toContain("        if: needs.ios-shard.result == 'success' && needs.changes.outputs.ios-shards != ''\n")
-    expect(agg).toContain('            scripts/ios-shards.sh\n')
+    expect(agg).toContain('            scripts/native-shards.sh\n')
     expect(agg).toContain('          PLANNED: ${{ needs.changes.outputs.ios-shards }}\n')
     expect(agg).toContain('          IOS_SELECTED: ${{ needs.changes.outputs.ios-apps }}\n')
   })
@@ -547,7 +554,7 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
 
   // The shard plan and selection, through the real script and the real map.
   const shardsScript = (args: string[], selected: string | undefined) =>
-    spawnSync('bash', ['scripts/ios-shards.sh', ...args], {
+    spawnSync('bash', ['scripts/native-shards.sh', 'ios', ...args], {
       cwd: REPO,
       env: { PATH: process.env.PATH, ...(selected === undefined ? {} : { IOS_SELECTED: selected }) },
       encoding: 'utf8',
@@ -608,7 +615,7 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
     const tmp = resolve(mkdtempSync(resolve(tmpdir(), 'ios-shards-')), 'wf.yml')
     const run = (text: string) => {
       writeFileSync(tmp, text)
-      return spawnSync('bash', ['scripts/ios-shards.sh', 'plan'], { cwd: REPO, env: { PATH: process.env.PATH, WORKFLOW: tmp }, encoding: 'utf8' })
+      return spawnSync('bash', ['scripts/native-shards.sh', 'ios', 'plan'], { cwd: REPO, env: { PATH: process.env.PATH, WORKFLOW: tmp }, encoding: 'utf8' })
     }
     const map = /\n {6}IOS_SHARDS: '([^']+)'\n/.exec(deviceText)![1]!
     const twice = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map} tasks'`))
@@ -638,7 +645,7 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
     expect(at).toBeGreaterThan(-1)
     const step = changes.slice(at)
     expect(step).toContain('          IOS_SELECTED: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}\n')
-    expect(step).toContain('bash scripts/ios-shards.sh plan')
+    expect(step).toContain('bash scripts/native-shards.sh ios plan')
     expect(step).not.toContain('continue-on-error')
   })
 
@@ -678,5 +685,86 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
       expect(body, step).toContain("        if: env.IOS_APPS != 'none'\n")
     }
     expect(block).toContain("        if: env.IOS_SWIFT_UNIT == 'true'\n")
+  })
+})
+
+// The gates between the plan and the shards. Each of these, lost, would let a
+// required device check pass without building anything.
+describe('the plan reaches the shards (native-device.yml)', () => {
+  const block = (id: string): string => {
+    const start = deviceText.indexOf(`\n  ${id}:\n`)
+    expect(start, `job ${id}`).toBeGreaterThan(-1)
+    const next = deviceText.slice(start + 1).search(/\n {2}[A-Za-z_][\w-]*:\n/)
+
+    return next === -1 ? deviceText.slice(start) : deviceText.slice(start, start + 1 + next)
+  }
+  const code = deviceText.replace(/^\s*#.*$/gm, '')
+
+  // A read of an output that does not exist is an empty string, not an error:
+  // without `native`, every pull request reads as "not native".
+  it('every changes output a job reads is declared, and native is the classifier verdict', () => {
+    const declared = new Set([...(/\n {4}outputs:\n((?: {6}.*\n)+)/.exec(block('changes'))?.[1] ?? '').matchAll(/^ {6}([\w-]+):/gm)].map((m) => m[1]!))
+    const read = new Set([...code.matchAll(/needs\.changes\.outputs\.([\w-]+)/g)].map((m) => m[1]!))
+    expect(read).toContain('native')
+    expect(read).toContain('ios-shards')
+    for (const name of read) expect(declared, name).toContain(name)
+    expect(block('changes')).toContain('      native: ${{ steps.detect.outputs.run }}\n')
+    expect(block('changes')).toContain('        id: detect\n')
+    expect(CLASSIFIER).toContain("out('run', String(d.run))")
+  })
+
+  it('an edit to the shard script starts both device lanes with every app', () => {
+    const d = device(['scripts/native-shards.sh'], same(DEVICE, deviceText))
+    expect(d.run).toBe(true)
+    expect(d.selection.ios).toBe('all')
+    expect(d.selection.android).toBe('all')
+    // ...and the fingerprint, which narrows that selection, hashes it.
+    expect(workflowScripts(REPO)).toContain('scripts/native-shards.sh')
+    // Every shard script the workflow runs is this one.
+    const run = new Set([...code.matchAll(/scripts\/[\w-]*shards\.sh/g)].map((m) => m[0]))
+    expect([...run]).toEqual(['scripts/native-shards.sh'])
+  })
+
+  describe.each(SELECT_GUARDS)('$job', ({ job, v, planned, app }) => {
+    const step = (): string => {
+      const text = block(job)
+      const at = text.indexOf("      - name: Select this shard's apps\n")
+      expect(at).toBeGreaterThan(-1)
+      const body = text.slice(at)
+      expect(body).toContain(`          PLANNED: \${{ needs.changes.outputs.${planned} }}\n`)
+
+      return body
+        .slice(body.indexOf('        run: |\n') + '        run: |\n'.length)
+        .split(/\n(?! {10}|\n)/)[0]!
+        .split('\n')
+        .map((l) => l.slice(10))
+        .join('\n')
+    }
+    // `sel` replaces the shard script's output, so a broken script is simulated.
+    const select = (plan: string, sel: string) => {
+      const dir = mkdtempSync(resolve(tmpdir(), 'select-step-'))
+      mkdirSync(resolve(dir, 'scripts'))
+      writeFileSync(resolve(dir, 'scripts/native-shards.sh'), `echo '${v}_APPS=${sel}'\n`)
+      const env = resolve(dir, 'env')
+      writeFileSync(env, '')
+      const r = spawnSync('bash', ['-e', '-c', step()], {
+        cwd: dir,
+        env: { PATH: process.env.PATH, SHARD: 'a', PLANNED: plan, [`${v}_SELECTED`]: 'all', GITHUB_ENV: env },
+        encoding: 'utf8',
+      })
+
+      return { status: r.status, out: r.stdout + r.stderr, env: readFileSync(env, 'utf8') }
+    }
+
+    it('a planned shard that selects no app fails', () => {
+      const r = select('["a"]', 'none')
+      expect(r.status, r.out).toBe(1)
+      expect(r.out).toContain('::error::[Pyreon] shard a was planned')
+      expect(r.env).toBe('')
+    })
+    it('a planned shard with an app, and an unplanned (fallback) shard without one, go on', () => {
+      expect(select('["a"]', app)).toMatchObject({ status: 0, env: `${v}_APPS=${app}\n` })
+      expect(select('', 'none')).toMatchObject({ status: 0, env: `${v}_APPS=none\n` })
+    })
   })
 })
