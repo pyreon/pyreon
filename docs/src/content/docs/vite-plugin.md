@@ -747,6 +747,8 @@ src/
 }
 ```
 
+In the Windows command prompt, write the `start` script as `set NODE_ENV=production&& node server.js`.
+
 With this file in place, install the packages. npm adds them to it:
 
 ```bash
@@ -867,16 +869,24 @@ Keep `notFoundComponent`. With it, an unknown address gets the not-found page an
 ### src/App.tsx
 
 ```tsx title="src/App.tsx"
+import { HeadProvider } from '@pyreon/head'
 import { RouterView } from '@pyreon/router'
 
 export function App() {
-  return <RouterView />
+  return (
+    <HeadProvider>
+      <RouterView />
+    </HeadProvider>
+  )
 }
 ```
+
+Keep `HeadProvider` around the pages. With it, `useHead` also changes the title when a visitor moves to another page in the browser.
 
 ### src/Layout.tsx
 
 ```tsx title="src/Layout.tsx"
+import { useHead } from '@pyreon/head'
 import { RouterLink, RouterView } from '@pyreon/router'
 
 export function Layout() {
@@ -892,6 +902,8 @@ export function Layout() {
 }
 
 export function NotFound() {
+  useHead({ title: 'Page not found' })
+
   return <h1>Page not found</h1>
 }
 ```
