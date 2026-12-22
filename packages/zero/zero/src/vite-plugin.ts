@@ -20,6 +20,7 @@ import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
 import { isRelativeBase, resolveConfig } from './config'
+import { checkOtherBuild, findServerEntry } from './entry-source'
 import { isRoutePath } from './route-path'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
@@ -445,6 +446,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					serializeServerConfig(config).value,
 				);
 			}
+			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived
@@ -1500,7 +1502,6 @@ function devPageVisitor(req: IncomingMessage, res: ServerResponse, webReq: Reque
 	};
 }
 
-const ENTRY_SERVER_CANDIDATES = ["entry-server.ts", "entry-server.tsx", "entry-server.js"];
 let warnedEntryLoad = false;
 
 /**
@@ -1520,8 +1521,9 @@ async function loadEntryPipelineOptions(
 	  }
 	| undefined
 > {
-	const file = ENTRY_SERVER_CANDIDATES.map((f) => join(root, "src", f)).find((f) => existsSync(f));
-	if (!file) return undefined;
+	const entry = findServerEntry(root);
+	if (!entry) return undefined;
+	const file = join(root, entry);
 	try {
 		const mod = await ssrLoadModuleQuiet(server, file);
 		const handler = mod.default as Record<symbol, unknown> | undefined;

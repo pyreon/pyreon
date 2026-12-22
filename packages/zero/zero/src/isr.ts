@@ -2,6 +2,7 @@ import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
+import { checkCacheOptions, type ConfigCode } from './config-code'
 import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
 import { _grantSharedCache, sharedWindow } from './page-cache-control'
 import { DEFAULT_REVALIDATE, NEVER_STALE_SHARED_WINDOW, validateIsrConfig } from './isr-config'
@@ -285,10 +286,14 @@ export interface ISRHandler {
   revalidateTag(tag: string): Promise<{ dropped: number }>
 }
 
+/** The functions of the app's `zero({...})`, by name (see `config-code.ts`). */
+declare const __ZERO_CONFIG_CODE__: ConfigCode | undefined
+
 export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
 ): ISRHandler {
+  if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkCacheOptions(__ZERO_CONFIG_CODE__, config, 'createISRHandler')
   // A handler that runs middleware itself (`createHandler`, zero's
   // `createServer`) exposes that phase as a cache front: it runs IN FRONT of
   // this cache, in the request's handler scope, so the per-visitor rule and

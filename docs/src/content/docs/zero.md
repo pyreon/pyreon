@@ -142,7 +142,7 @@ export default {
 | `adapter`    | `"node" \| "bun" \| "deno" \| "static" \| "vercel" \| "cloudflare" \| "netlify" \| Adapter` | auto     | Deployment adapter (name or constructed instance, e.g. `adapter: vercelAdapter()`). When unset, the build platform is auto-detected from its env (`VERCEL` / `NETLIFY` / `CF_PAGES`) and that adapter is used — local/self-hosted builds default to `"node"` |
 | `base`       | `string`                                                                      | `"/"`   | Base URL path — single source of truth (see [Base Path](#base-path)) |
 | `i18n`       | `I18nRoutingConfig`                                                           | —       | Locale-prefixed route duplication at build (see **[SSG → i18n](/docs/ssg#i18n-localized-routes)**) AND request-time locale negotiation at the site root, in dev and production alike (`detectLocale`, `cookieName`) — see **[i18n](#i18n)** |
-| `middleware` | `Middleware[]`                                                                | `[]`    | Not applied by the `zero()` plugin (code cannot cross into the server bundle; a non-empty value is reported as dropped). Pass middleware to `createServer({ middleware })` in `src/entry-server.ts` |
+| `middleware` | `Middleware[]`                                                                | `[]`    | For `createServer({ config })`. In `zero({ ... })` it does not run: put it in `config.middleware` of `src/entry-server.ts`. The build stops when the entry does not have it (see [SSR → where configuration lives](/docs/ssr#where-configuration-lives)) |
 | `port`       | `number`                                                                      | `3000`  | Dev/preview server port                                     |
 | `typedRoutes`| `boolean`                                                                     | `false` | Generate `src/pyreon-routes.d.ts` so `<Link href>` autocompletes your routes — see **[Typed routes](#typed-routes)** |
 | `entryClient`| `string \| false`                                                             | `'/src/entry-client.ts'` | Client entry module, auto-injected as a `<script type="module">` before `<!--pyreon-scripts-->` in `index.html`. `false` disables auto-injection (you add the `<script>` tag yourself) |
@@ -743,19 +743,18 @@ zero({
 ### ISR: tag-based invalidation + filesystem store
 
 ```ts
-import { createFsStore } from '@pyreon/zero/server'
+// src/entry-server.ts, with `mode: 'ssr'` in vite.config.ts so that this is the only cache
+import { createFsStore, createISRHandler, createServer } from '@pyreon/zero/server'
 
-zero({
-  mode: 'isr',
-  isr: {
-    revalidate: 60,
-    store: createFsStore('./.isr-cache'),       // survives restarts (single-box node/bun)
-    tagsForRequest: (req) => {
-      const p = new URL(req.url).pathname
-      return p.startsWith('/posts/') ? ['posts', `post:${p.split('/')[2]}`] : []
-    },
+export const isrHandler = createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), {
+  revalidate: 60,
+  store: createFsStore('./.isr-cache'),       // survives restarts (single-box node/bun)
+  tagsForRequest: (req) => {
+    const p = new URL(req.url).pathname
+    return p.startsWith('/posts/') ? ['posts', `post:${p.split('/')[2]}`] : []
   },
 })
+export default isrHandler
 
 // webhook handler:
 await isrHandler.revalidateTag('posts') // drops every page that rendered posts
@@ -1145,7 +1144,8 @@ It creates the bag on first call, so neither middleware has to know which ran fi
 ```tsx
 import { cspMiddleware, useNonce } from '@pyreon/zero/csp'
 
-cspMiddleware({ directives: { 'default-src': ["'self'"], 'script-src': ["'self'", "'nonce'"] } })
+// in createServer({ middleware: [...] }), src/entry-server.ts
+cspMiddleware({ directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'nonce'"] } })
 
 function InlineScript() {
   return <script nonce={useNonce()}>console.log('safe')</script>
@@ -1154,7 +1154,7 @@ function InlineScript() {
 
 ### Dev runs the production request pipeline
 
-`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then the locale negotiation of `zero({ i18n })` (see [i18n](#i18n)), route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. The middleware and the page render are one request in dev as in production (one handler scope, kept open across the render): an error handler a middleware registers with `registerErrorHandler` hears the page render's errors, and a per-visitor mark the render sets reaches the page response. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production, including the per-visitor rule: a page whose locals carry visitor data gets `Cache-Control: private` (every shared-cache header removed) and `x-pyreon-per-visitor: locals`. Dev decides that from the same presence rule production applies, because its page render runs in Vite's SSR copy of the runtime; dev has no ISR cache, so the cache half of the rule (never served from or stored in ISR) is production-only. As in production, code-valued `zero({ middleware })` is not applied: pass middleware to `createServer({ middleware })` in `src/entry-server.ts`.
+`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then the locale negotiation of `zero({ i18n })` (see [i18n](#i18n)), route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. The middleware and the page render are one request in dev as in production (one handler scope, kept open across the render): an error handler a middleware registers with `registerErrorHandler` hears the page render's errors, and a per-visitor mark the render sets reaches the page response. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production, including the per-visitor rule: a page whose locals carry visitor data gets `Cache-Control: private` (every shared-cache header removed) and `x-pyreon-per-visitor: locals`. Dev decides that from the same presence rule production applies, because its page render runs in Vite's SSR copy of the runtime; dev has no ISR cache, so the cache half of the rule (never served from or stored in ISR) is production-only. As in production, functions in `zero({ ... })` do not run: pass them to `createServer` in `src/entry-server.ts`.
 
 ## API Routes
 
@@ -1775,7 +1775,7 @@ export default createServer({
 
 **Error reporting.** `onError` receives every unexpected server error with its phase: a throwing middleware or API route (`'middleware'`), a failed render (`'render'` / `'stream'`), a server action handler that threw (`'action'`), and anything a middleware reports with `ctx.reportError`. It runs after the console line and never changes the response. It is a function, so it goes here, not in `zero({...})`. See [`@pyreon/server` error handling](/docs/server#reporting-errors-onerror).
 
-**Your `zero({...})` settings reach this server automatically.** A production build injects the data part of the config (`mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`), and a `config` you pass here wins key by key. Settings that are code, such as `middleware` or a custom ISR `store` / `cacheKey` function, cannot be carried into the bundle: when you set them on `zero()` without a `src/entry-server.ts`, the build warns, and you pass them here instead.
+**Your `zero({...})` settings reach this server automatically.** A production build injects the data part of the config (`mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`), and a `config` you pass here wins key by key. Settings that are code, such as `middleware` or a custom ISR `store` / `cacheKey` function, belong here, because `vite.config.ts` is not part of the server. The build stops when `zero({...})` holds a `middleware`, `isr.cacheKey` or `isr.responseFilter` function that this call does not have, and shows the lines to add; when it cannot tell, the built server does not start without it. The other ISR functions, and middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`, …), give a warning (an error from 0.60).
 
 **Request order.** Each request runs, in this order:
 
