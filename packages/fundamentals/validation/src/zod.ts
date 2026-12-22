@@ -5,8 +5,7 @@ import type {
   ValidateFn,
   FieldIssue,
 } from './types'
-import { toFieldIssues } from './issues'
-import { emptyErrors, formLevelError, issuesToRecord } from './utils'
+import { emptyErrors, formLevelError, issuesToRecord, libraryIssues } from './utils'
 
 /**
  * Minimal Zod-compatible interfaces so we don't require zod as a hard dep.
@@ -67,8 +66,7 @@ function runZod<T, R>(
 }
 
 function zodIssuesToGeneric(issues: ZodIssue[]): FieldIssue[] {
-  // The one flattener: keeps `code` (and any `key` / primitive `params`) the library set.
-  return toFieldIssues(issues)
+  return libraryIssues(issues)
 }
 
 /**

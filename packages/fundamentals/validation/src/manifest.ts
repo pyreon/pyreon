@@ -423,7 +423,7 @@ const issues: FieldIssue[] = [
       kind: 'function',
       signature: '(issues: ReadonlyArray<StandardSchemaV1.Issue>) => FieldIssue[]',
       summary:
-        'The ONE flattener from Standard Schema issues (zod, valibot, arktype, `@pyreon/validate`, …) to `FieldIssue`s: paths through `flattenIssuePath`, `code` / `key` kept when they are strings, `params` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string `message`, an unreadable path) are dropped. zero\'s `defineAction(schema, handler)` builds its 422 `issues` with it.',
+        'The ONE flattener from Standard Schema issues (zod, valibot, arktype, `@pyreon/validate`, …) to `FieldIssue`s: paths through `flattenIssuePath`, `code` / `key` kept when they are strings, `params` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string `message`, an unreadable path) are dropped. zero\'s `defineAction(schema, handler)` builds its 422 `issues` with it. The `zodSchema` / `valibotSchema` / `arktypeSchema` adapters use a leaner mapping (path through `flattenIssuePath`, message, string `code`) so an adapter import stays small.',
       example: `import { toFieldIssues } from '@pyreon/validation'
 
 const result = await schema['~standard'].validate(input)
