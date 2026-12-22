@@ -52,6 +52,9 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  */
 const ERR: unique symbol = Symbol('pyreon.form.errorSignal') as never
 
+/** The part of a `register()` cache key after `<field>:` — the type and an optional `:s` (sensitive) / `:e` (echo) marker. */
+const REGISTER_KEY_SUFFIX = /^(?:text|number|checkbox|file|password)(?::[se])?$/
+
 /** Does `value` implement the field-issue protocol (an explicit carrier)? */
 function isIssueCarrier(value: unknown): boolean {
   return (
@@ -181,8 +184,10 @@ export function matchSchemaErrorForField(
       if (fieldNames.has(key)) continue
       if (nearestAncestorField(key, fieldNames) !== name) continue
     }
+
     return schemaErrors[key]
   }
+
   return undefined
 }
 
@@ -212,6 +217,7 @@ export function orphanSchemaErrorKeys(
     if (nearestAncestorField(key, fieldNames) !== undefined) continue // nested under object field
     orphans.push(key)
   }
+
   return orphans
 }
 
@@ -447,6 +453,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
     _valuesCache = values
     _valuesCacheEpoch = _valuesEpoch
+
     return values
   }
 
@@ -465,6 +472,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     for (const n of fieldNames) {
       if (n.includes('.')) return nestValues(flat)
     }
+
     return flat
   }
 
@@ -484,6 +492,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         ? f.value.peek()
         : (currentInitials as Record<string, unknown>)[name]
     }
+
     return values
   }
 
@@ -537,6 +546,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           err,
         )
       }
+
       return false
     }
     // Discard stale result if a newer blur on the same field has fired, or the
@@ -552,6 +562,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // key a registered leaf owns.
     const own = matchSchemaErrorForField(result, name, fieldNames)
     field[ERR].set(own)
+
     return !isRealError(own)
   }
 
@@ -664,6 +675,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           prevHasError = hasError
         }
       })
+
       return s
     }
 
@@ -694,6 +706,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           if (!disposed && validationVersions[name] === currentVersion) {
             field[ERR].set(result)
           }
+
           return result
         } catch (err) {
           // Abort errors are expected when form unmounts; don't treat as validation error
@@ -705,10 +718,12 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
             const message = err instanceof Error ? err.message : String(err)
             field[ERR].set(message)
           }
+
           return err instanceof Error ? err.message : String(err)
         }
       }
       field[ERR].set(undefined)
+
       return undefined
     }
     // Expose the non-debounced validator for `trigger(name)`.
@@ -891,6 +906,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         validateField(valueSig.peek())
       }
     }
+
     return fields[name] as FieldState<unknown>
   }
 
@@ -976,6 +992,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       const err = fields[name][ERR].peek()
       if (isRealError(err)) errors[name] = err
     }
+
     return errors
   }
   // PUBLIC `errors()`: tracked, like `dirtyFields()` / `touchedFields()` — a
@@ -1114,6 +1131,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       for (const [name] of fieldEntries) {
         if (isRealError(fields[name][ERR].peek())) return false
       }
+
       return true
     } finally {
       isValidating.set(false)
@@ -1212,6 +1230,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         return { threw: false }
       }
       isSubmitSuccessful.set(true)
+
       return { threw: false }
     } catch (err) {
       // A THROWN issue carrier (an @pyreon/http 4xx `{ issues }`, a
@@ -1223,6 +1242,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         return { threw: false }
       }
       submitError.set(err)
+
       return { threw: true, error: err }
     } finally {
       isSubmitting.set(false)
@@ -1397,6 +1417,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       id = createUniqueId()
       _fieldIds.set(field, id)
     }
+
     return id
   }
   const errorIdOf = (field: string): string => `${baseId(field)}-error`
@@ -1424,13 +1445,41 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   const warnUnmarkedPassword = (field: string): void => {
     if (warnedUnmarked === undefined || warnedUnmarked.has(field)) return
     warnedUnmarked.add(field)
-    // oxlint-disable-next-line no-console
-    console.warn(
-      `[Pyreon] register("${field}") is bound to an <input type="password"> but was not registered as one. ` +
-        `Use register("${field}", { type: 'password' }) — a password field's value is then never rendered by the ` +
-        `server or echoed back after a failed form post.`,
-    )
+    if (process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.warn(
+        `[Pyreon] register("${field}") is bound to an <input type="password"> but was not registered as one. ` +
+          `Use register("${field}", { type: 'password' }) — a password field's value is then never rendered by the ` +
+          `server or echoed back after a failed form post.`,
+      )
+    }
   }
+
+  // The `onInput` of a `register()` bag: writes the input's value to the field
+  // in the shape its type asks for.
+  const inputHandler =
+    (field: string, fieldState: FieldStateImpl<unknown>, type: string | undefined, sensitive: boolean) =>
+    (e: Event): void => {
+      const target = e.target as HTMLInputElement
+      if (type === 'checkbox') {
+        fieldState.setValue(target.checked)
+      } else if (type === 'file') {
+        // A file input can't be value-controlled — write its FileList to the
+        // field (value() is `FileList | null`; read `files?.[0]` for one file).
+        fieldState.setValue(target.files)
+      } else if (type === 'number') {
+        const num = target.valueAsNumber
+        // An empty or unparsable number input stores `undefined`, never the raw
+        // string — a `'' `/`'1e'` in a `number` field fails every numeric
+        // schema with a type error the user cannot see the cause of.
+        fieldState.setValue(Number.isNaN(num) ? undefined : num)
+      } else {
+        if (process.env.NODE_ENV !== 'production' && !sensitive && target.type === 'password') {
+          warnUnmarkedPassword(field)
+        }
+        fieldState.setValue(target.value)
+      }
+    }
 
   // Memoized register props per field+type combo. Cache value type is
   // the union of both shapes since checkbox returns `FieldRegisterCheckboxProps`
@@ -1485,27 +1534,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
 
     const fieldState = fields[field]
-    const onInput = (e: Event) => {
-      const target = e.target as HTMLInputElement
-      if (fieldOpts?.type === 'checkbox') {
-        fieldState.setValue(target.checked as TValues[K])
-      } else if (fieldOpts?.type === 'file') {
-        // A file input can't be value-controlled — write its FileList to the
-        // field (value() is `FileList | null`; read `files?.[0]` for one file).
-        fieldState.setValue(target.files as TValues[K])
-      } else if (fieldOpts?.type === 'number') {
-        const num = target.valueAsNumber
-        // An empty or unparsable number input stores `undefined`, never the raw
-        // string — a `'' `/`'1e'` in a `number` field fails every numeric
-        // schema with a type error the user cannot see the cause of.
-        fieldState.setValue((Number.isNaN(num) ? undefined : num) as TValues[K])
-      } else {
-        if (process.env.NODE_ENV !== 'production' && !sensitive && target.type === 'password') {
-          warnUnmarkedPassword(field)
-        }
-        fieldState.setValue(target.value as TValues[K])
-      }
-    }
+    const onInput = inputHandler(field, fieldState as FieldStateImpl<unknown>, fieldOpts?.type, sensitive)
     const onBlur = () => {
       fieldState.setTouched()
     }
@@ -1600,6 +1629,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       'aria-describedby': ariaDescribedby,
     }
     registerCache.set(cacheKey, props as FieldRegisterProps<unknown>)
+
     return props
   }
 
@@ -1721,7 +1751,14 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     delete (currentInitials as Record<string, unknown>)[name]
     delete (fields as Record<string, unknown>)[name]
     _fieldIds.delete(name)
-    for (const t of ['text', 'number', 'checkbox', 'file']) registerCache.delete(`${name}:${t}`)
+    // Every cached binding of this field, whatever its type and marker
+    // (`name:password:s`, `name:text:e`, …), so a re-registered field never
+    // gets a bag bound to the removed field's signals.
+    for (const cacheKey of [...registerCache.keys()]) {
+      if (cacheKey.startsWith(name + ':') && REGISTER_KEY_SUFFIX.test(cacheKey.slice(name.length + 1))) {
+        registerCache.delete(cacheKey)
+      }
+    }
     const idx = fieldEntries.findIndex(([n]) => n === key)
     if (idx !== -1) fieldEntries.splice(idx, 1)
     fieldNames.delete(name)
@@ -1785,6 +1822,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     readOnly: formReadOnly,
   }
   Object.defineProperty(form, FIELDS_VERSION, { value: _fieldsVersion })
+
   return form
 }
 
@@ -1810,12 +1848,14 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (const [k, v] of a) {
       if (!bm.has(k) || !structuredEqual(v, bm.get(k), depth + 1)) return false
     }
+
     return true
   }
   if (a instanceof Set) {
     const bs = b as Set<unknown>
     if (a.size !== bs.size) return false
     for (const v of a) if (!bs.has(v)) return false
+
     return true
   }
 
@@ -1824,6 +1864,7 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (let i = 0; i < a.length; i++) {
       if (!structuredEqual(a[i], b[i], depth + 1)) return false
     }
+
     return true
   }
 
@@ -1841,6 +1882,7 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (const key of aKeys) {
       if (!structuredEqual(aObj[key], bObj[key], depth + 1)) return false
     }
+
     return true
   }
 

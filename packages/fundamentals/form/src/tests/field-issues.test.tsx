@@ -182,6 +182,20 @@ describe('register', () => {
     expect(pin.value).toBe(form.fields.pin.value)
   })
 
+  it('unregisterField drops every cached binding of the field, password and sensitive ones included', () => {
+    const form = useForm({ initialValues: { name: '' }, onSubmit: () => {} })
+    form.registerField('secret', '')
+    const reg = form.register as (f: string, o?: object) => { value?: unknown }
+    const before = [reg('secret', { type: 'password' }), reg('secret', { sensitive: true }), reg('secret')]
+    form.unregisterField('secret')
+    form.registerField('secret', '')
+    const after = [reg('secret', { type: 'password' }), reg('secret', { sensitive: true }), reg('secret')]
+    after.forEach((bag, i) => {
+      expect(bag).not.toBe(before[i])
+      expect(bag.value).toBe((form.fields as Record<string, { value: unknown }>)['secret']!.value)
+    })
+  })
+
   it('dev-warns once when a plainly registered field is typed into an <input type="password">', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm({ initialValues: { password: '' }, onSubmit: () => {} })

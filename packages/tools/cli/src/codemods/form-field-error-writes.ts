@@ -52,6 +52,7 @@ export const formFieldErrorWrites: Codemod = {
     if (edits.length === 0) return null
     let out = source
     for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end)
+
     return out
   },
 }
@@ -74,6 +75,7 @@ function fieldAccess(ts: TS, sf: SourceFile, expr: Expression): { form: string; 
     return undefined
   }
   if (!ts.isPropertyAccessExpression(owner) || owner.questionDotToken || owner.name.text !== 'fields') return undefined
+
   return { form: owner.expression.getText(sf), name }
 }
 
@@ -82,13 +84,15 @@ function rewriteErrorSet(ts: TS, sf: SourceFile, call: import('typescript').Call
   const callee = call.expression
   if (!ts.isPropertyAccessExpression(callee) || callee.questionDotToken || callee.name.text !== 'set') return undefined
   const errorAccess = callee.expression
-  if (!ts.isPropertyAccessExpression(errorAccess) || errorAccess.questionDotToken || errorAccess.name.text !== 'error')
+  if (!ts.isPropertyAccessExpression(errorAccess) || errorAccess.questionDotToken || errorAccess.name.text !== 'error') {
     return undefined
+  }
   if (call.arguments.length !== 1) return undefined
   const field = fieldAccess(ts, sf, errorAccess.expression)
   if (field === undefined) return undefined
   const arg = call.arguments[0]
   if (arg === undefined) return undefined
+
   return `${field.form}.setFieldError(${quote(field.name)}, ${arg.getText(sf)})`
 }
 
@@ -105,20 +109,23 @@ function rewriteBindFileField(
   const field = fieldAccess(ts, sf, fieldArg)
   if (field === undefined) return undefined
   const args = [uploader.getText(sf), field.form, quote(field.name), ...rest.map((a) => a.getText(sf))]
+
   return `${call.expression.getText(sf)}(${args.join(', ')})`
 }
 
 /** The local name `imported` is bound to by an import from `pkg`, if any. */
 function importedLocalName(ts: TS, sf: SourceFile, pkg: string, imported: string): string | undefined {
   for (const st of sf.statements) {
-    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.moduleSpecifier.text !== pkg)
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.moduleSpecifier.text !== pkg) {
       continue
+    }
     const bindings = st.importClause?.namedBindings
     if (bindings === undefined || !ts.isNamedImports(bindings)) continue
     for (const el of bindings.elements) {
       if ((el.propertyName ?? el.name).text === imported) return el.name.text
     }
   }
+
   return undefined
 }
 
