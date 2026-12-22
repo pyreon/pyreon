@@ -11,6 +11,7 @@ import { mock } from '../mock'
 vi.mock('@pyreon/validation', () => {
   throw new Error('@pyreon/http must not import @pyreon/validation')
 })
+
 vi.mock('@pyreon/validation/issues', () => {
   throw new Error('@pyreon/http must not import @pyreon/validation/issues')
 })
@@ -18,6 +19,7 @@ vi.mock('@pyreon/validation/issues', () => {
 const KEY = Symbol.for('pyreon.fieldIssues')
 const raw = [{ path: 'title', message: 'Too short' }]
 type Carrier = ClientError & { [KEY]: () => unknown }
+
 const failing = (status: number, json: unknown): Promise<Carrier> =>
   createHttp({ use: [mock([{ method: 'POST', path: '/posts', status, json }])] })
     .post('/posts', { json: { title: 'x' } })
