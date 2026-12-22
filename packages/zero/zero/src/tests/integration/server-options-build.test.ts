@@ -249,10 +249,22 @@ export default createServer({
 it('another .tsx or .js file of that name is not the server: zero generates one, with a warning', async () => {
   const render = "import { renderToString } from '@pyreon/runtime-server'\nexport default () => renderToString(<p>hi</p>)\n"
   // Vite does not build JSX in a .js file, so taking it would stop the build.
-  const jsx = `import { createServer } from '@pyreon/zero/server'\nexport default createServer({ notFoundComponent: () => <p>no</p> })\n`
-  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': render, 'entry-server.js': jsx })
+  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': render, 'entry-server.js': render })
   expect(warnings('is not used')).toHaveLength(2)
   expect(await status(await app.load())).toBe(200)
+}, BUILD_MS)
+
+/** A server entry whose last line lacks its end. */
+const BROKEN = `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [() => new Response('no', { status: 403 })]
+`
+
+it('a .tsx or .js server entry with a syntax error stops the build at that error', async () => {
+  for (const name of ['entry-server.tsx', 'entry-server.js']) {
+    await expect(buildApp({ mode: 'ssr' }, { [name]: BROKEN }), name).rejects.toThrow(new RegExp(`Expected \`}\`[^]*src/${name.replace('.', '\\.')}`))
+    expect(existsSync(join(made.at(-1)!, 'dist-options/server/entry-server.js'))).toBe(false)
+  }
+  expect(warnings('is not used')).toEqual([])
 }, BUILD_MS)
 
 describe('`zero dev`', () => {
@@ -278,7 +290,7 @@ describe('`zero dev`', () => {
       for (let i = 0; i < 2; i++) answers.push((await fetch(`http://127.0.0.1:${port}/about`, { headers: { accept: 'text/html' } })).status)
       expect(answers[1]).toBe(answers[0])
 
-      return [answers[0]!, lines.filter((text) => /vite\.config|server entries/.test(text))]
+      return [answers[0]!, lines.filter((text) => /vite\.config|server entries|could not load/.test(text))]
     } finally {
       await server.close()
     }
@@ -286,6 +298,11 @@ describe('`zero dev`', () => {
 
   it('says once, at start, what the build will say', async () => {
     expect(await startDev({ mode: 'ssr', middleware: [deny] }, {})).toEqual([200, [expect.stringContaining('The build stops until this is done.')]])
+  }, BUILD_MS)
+
+  it('shows the syntax error of a server entry', async () => {
+    const [, said] = await startDev({ mode: 'ssr' }, { 'entry-server.tsx': BROKEN })
+    expect(said).toEqual([expect.stringMatching(/could not load src\/entry-server\.tsx[^]*Expected `}`/)])
   }, BUILD_MS)
 
   it('does not start with two entries in an app with a server', async () => {

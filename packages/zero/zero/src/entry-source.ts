@@ -33,11 +33,31 @@ import type { ZeroConfig } from './types'
 /** A server is made by zero, or by the package below it. */
 const FROM_SERVER_PACKAGE = /^@pyreon\/(?:zero|server)(?:\/|$)/
 
-/** Why the `.tsx` or `.js` file is not the server, or `undefined` when it is one: it has a default export, and imports from a server package. */
+/** The names and the package of an import that is not `import type`. It may be the statement with the syntax error. */
+const SERVER_IMPORT = /(?:^|;)[^\S\n]*import\b(?!\s+type\b)([^'"`;]*)['"]@pyreon\/(zero|server)(?![\w-])/gm
+
+/** Whether the text of a file that does not parse imports what makes a server. */
+function importsFactory(source: string): boolean {
+  const text = source.replace(/\/\*[^]*?\*\/|\/\/.*/g, '')
+
+  return [...text.matchAll(SERVER_IMPORT)].some(([, names = '', from]) => {
+    const [named, member] = from === 'zero' ? [/\bcreateServer\b/, /\.createServer\b/] : [/\bcreateHandler\b/, /\.createHandler\b/]
+
+    return named.test(names) || (names.includes('*') && member.test(text))
+  })
+}
+
+/**
+ * Why the `.tsx` or `.js` file is not the server, or `undefined` when it is one:
+ * it has a default export, and imports from a server package. One that does not
+ * parse is the server when it imports `createServer` or `createHandler`: Vite
+ * then stops at the error, and no server is built without what the file passes.
+ */
 function whyNotServer(root: string, file: string): string | undefined {
-  const { errors, module } = parseSync(file, readFileSync(join(root, file), 'utf-8'), { sourceType: 'module' })
-  // Vite cannot build it either: a syntax error, or JSX or types in a .js file.
-  if (errors.length > 0) return 'it does not parse'
+  const source = readFileSync(join(root, file), 'utf-8')
+  const { errors, module } = parseSync(file, source, { sourceType: 'module' })
+  // Vite cannot build it: a syntax error, or JSX or types in a .js file.
+  if (errors.length > 0) return importsFactory(source) ? undefined : 'it does not parse'
   const hasDefault = module.staticExports.some(({ entries }) =>
     entries.some(({ exportName, isType }) => !isType && (exportName.kind === 'Default' || exportName.name === 'default')),
   )
@@ -53,7 +73,7 @@ const isStatic = (config: ZeroConfig): boolean => config.mode === 'ssg' || confi
  * alike. `undefined`: zero generates it. `src/entry-server.ts` comes first. A
  * `.tsx` or `.js` file is the entry only when it certainly is a server: the
  * build ignored these names up to 0.59.0, and such a file may belong to another
- * setup. Two of them are an error in an app with a server, because only one can
+ * setup. Two servers are an error in an app with a server, because only one can
  * be it. `warn` hears about a file that is not used.
  */
 export function findServerEntry(root: string, config: ZeroConfig, warn?: Warn): string | undefined {
