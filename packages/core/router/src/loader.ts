@@ -131,6 +131,7 @@ export async function prefetchChain(
   // navigation. Previously, hovering a link during a navigation replaced
   // the nav's controller, destroying its abort capability.
   const ac = new AbortController()
+  const invalidations = router._loaderInvalidations
   // The not-found state holds the page on screen's path only (#5261). The
   // server recipe prefetches the router's own URL, so it is written there.
   // pyreon-lint-disable-next-line pyreon/prefer-use-is-active -- the router's own state: exact path identity, not route matching
@@ -163,6 +164,8 @@ export async function prefetchChain(
           if (onScreen()) router._loaderNotFound?.set(route.path)
           return
         }
+        // Loaded before an `invalidateLoader()`: the navigation loads it again.
+        if (invalidations !== router._loaderInvalidations) return
         if (mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
       }),
   )

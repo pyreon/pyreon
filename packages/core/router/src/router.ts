@@ -1485,6 +1485,10 @@ export function createRouter<TNames extends string = string>(
   ): GuardOutcome {
     if (result.status === 'fulfilled') {
       setLoaderData(router, record, to, result.value)
+      if (record.staleWhileRevalidate) {
+        swrKeys.set(record, loaderKeysOf(record, to))
+        swrInvalidated.delete(record)
+      }
       return { action: 'continue' }
     }
     if (ac.signal.aborted) return { action: 'continue' }
@@ -1628,6 +1632,38 @@ export function createRouter<TNames extends string = string>(
     return `${record.path}:${JSON.stringify(route.params)}`
   }
 
+  // ── Invalidation of work in progress ─────────────────────────────────────
+  //
+  // `invalidateLoader` must also reach what is still RUNNING: a result whose
+  // run started before the invalidation (a prefetch as one user, then a
+  // sign-out) must not fill the cache afterwards, nor be committed by the
+  // navigation that waits for it. Every running step holds a list for its
+  // duration, and `invalidateLoader` adds what it dropped to each of them.
+
+  /** What was invalidated while a step ran. */
+  type Dropped = ((key: string) => boolean)[]
+  const runningSteps = new Set<Dropped>()
+  const watchInvalidations = (): Dropped => {
+    const dropped: Dropped = []
+    runningSteps.add(dropped)
+
+    return dropped
+  }
+
+  /** Every key `record`'s data for `route` can be invalidated by. */
+  function loaderKeysOf(record: RouteRecord, route: LoaderKeySource): string[] {
+    const cacheKey = cacheKeyOf(record, route)
+    const flightKey = flightKeyOf(record, route)
+
+    return cacheKey === null ? [flightKey] : [flightKey, cacheKey]
+  }
+  const wasDropped = (dropped: Dropped, keys: string[]): boolean => dropped.some((drops) => keys.some(drops))
+
+  /** The keys of the data a navigation stored for a `staleWhileRevalidate` record. */
+  const swrKeys = new Map<RouteRecord, string[]>()
+  /** `staleWhileRevalidate` records whose stored data was invalidated: the next visit waits for a fresh load. */
+  const swrInvalidated = new WeakSet<RouteRecord>()
+
   /** Check if a cached entry is still fresh (not expired by gcTime). */
   function isCacheFresh(entry: { timestamp: number }, record: RouteRecord): boolean {
     const gcTime = record.gcTime ?? 300_000 // 5 min default
@@ -1676,7 +1712,9 @@ export function createRouter<TNames extends string = string>(
     // promise (its `.catch` hasn't run), so deduping hands nav-2 an
     // already-aborted promise despite its own fresh signal.
     const inflight = router._loaderInflight.get(flightKey)
-    if (inflight && !inflight.signal.aborted) return inflight.promise
+    // Nor one that an invalidation arrived during: its result is too old for a
+    // caller that asks after it.
+    if (inflight && !inflight.signal.aborted && !inflight.dropped?.length) return inflight.promise
 
     // 3. Execute. Wrap with `Promise.resolve().then(...)` so a SYNCHRONOUS
     // throw from the loader (`redirect('/login')` / `notFound()` / a plain
@@ -1684,14 +1722,18 @@ export function createRouter<TNames extends string = string>(
     // handle — instead of escaping past the promise chain and surfacing as
     // an unhandled exception in `runBlockingLoaders`'s `Promise.allSettled`.
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.loaderRun')
+    const dropped = watchInvalidations()
     const promise = Promise.resolve()
       .then(() => runLoaderTracked(record, loaderCtx, route))
+      .finally(() => runningSteps.delete(dropped))
       .then(({ data, key: storeKey }) => {
-        loaderCacheSet(storeKey, data)
-        // Only delete if WE'RE still the registered in-flight (a later nav
-        // may have replaced the entry with a fresh promise).
+        // Only the REGISTERED run writes the cache. A later visit replaces the
+        // entry of a run it aborted, and that run may ignore its signal and
+        // answer last: older data must not overwrite the newer run's.
         if (router._loaderInflight.get(flightKey)?.promise === promise) {
           router._loaderInflight.delete(flightKey)
+          // The store key is known only now (`queryReadKeys()`).
+          if (!wasDropped(dropped, [storeKey, flightKey])) loaderCacheSet(storeKey, data)
         }
 
         return data
@@ -1703,7 +1745,7 @@ export function createRouter<TNames extends string = string>(
         throw err
       })
 
-    router._loaderInflight.set(flightKey, { promise, signal: loaderCtx.signal })
+    router._loaderInflight.set(flightKey, { promise, signal: loaderCtx.signal, dropped })
 
     return promise
   }
@@ -1713,12 +1755,14 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
+    signal: AbortSignal,
   ): Promise<GuardOutcome> {
-    const loaderCtx = loaderContext(to, ac.signal)
+    const loaderCtx = loaderContext(to, signal)
     const results = await Promise.allSettled(
       records.map((r) => callStep(() => executeLoader(r, loaderCtx, to), process.env.NODE_ENV !== 'production' && `loader (${r.path})`)),
     )
-    if (gen !== _navGen) return { action: 'cancel' }
+    // Aborted without a newer navigation: a newer `revalidate()` took over.
+    if (gen !== _navGen || ac.signal.aborted) return { action: 'cancel' }
     for (let i = 0; i < records.length; i++) {
       const result = results[i]
       const record = records[i]
@@ -1738,9 +1782,11 @@ export function createRouter<TNames extends string = string>(
     for (const r of records) {
       if (!r.loader) continue
       // Bypass cache for revalidation — always fetch fresh
+      const dropped = watchInvalidations()
       runLoaderTracked(r, loaderCtx, to)
+        .finally(() => runningSteps.delete(dropped))
         .then(({ data, key }) => {
-          if (!ac.signal.aborted) {
+          if (!ac.signal.aborted && !wasDropped(dropped, [key, flightKeyOf(r, to)])) {
             setLoaderData(router, r, to, data)
             // Update cache with fresh data
             loaderCacheSet(key, data)
@@ -1769,6 +1815,14 @@ export function createRouter<TNames extends string = string>(
     }
   }
 
+  /** A loader that invalidates its own key would otherwise load for ever. */
+  const MAX_LOADER_ATTEMPTS = 5
+
+  /**
+   * Run the chain's loaders. When an invalidation of one of them arrives
+   * meanwhile, what was loaded is from before it: load again, so it is never
+   * committed (loaders it does not concern answer from the cache).
+   */
   async function runLoaders(
     to: ResolvedRoute,
     gen: number,
@@ -1777,6 +1831,37 @@ export function createRouter<TNames extends string = string>(
     revalidate: boolean,
   ): Promise<GuardOutcome> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
+    for (let attempt = 1; ; attempt++) {
+      const dropped = watchInvalidations()
+      let outcome: GuardOutcome
+      try {
+        outcome = await runLoadersOnce(to, gen, ac, navFrom, revalidate)
+      } finally {
+        runningSteps.delete(dropped)
+      }
+      const stale =
+        outcome.action !== 'cancel' &&
+        dropped.length > 0 &&
+        to.matched.some((r) => (r.loader || r.serverLoader || r.hasServerLoader) && wasDropped(dropped, loaderKeysOf(r, to)))
+      if (!stale) return outcome
+      if (attempt === MAX_LOADER_ATTEMPTS) {
+        throw new Error(
+          process.env.NODE_ENV !== 'production'
+            ? `[Pyreon Router] The loaders of "${to.path}" were invalidated during each of ${attempt} runs, so there is no current data to show. A loader that calls router.invalidateLoader() for its own key does this: invalidate after the change (in the action or the sign-out), not inside the loader.`
+            : '[Pyreon Router] loaders kept being invalidated',
+        )
+      }
+      delete to._loaderNotFound
+    }
+  }
+
+  async function runLoadersOnce(
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+    navFrom: ResolvedRoute | undefined,
+    revalidate: boolean,
+  ): Promise<GuardOutcome> {
     // Phase 5 — server loaders. On the SERVER the function import exists
     // (`serverLoader` is a fn) and runs like a normal loader. On the
     // CLIENT only the `hasServerLoader` marker exists — those records'
@@ -1797,7 +1882,7 @@ export function createRouter<TNames extends string = string>(
     const blocking: RouteRecord[] = []
     const swr: RouteRecord[] = []
     for (const r of loadableRecords) {
-      if (r.staleWhileRevalidate && router._loaderData.has(r)) {
+      if (r.staleWhileRevalidate && router._loaderData.has(r) && !swrInvalidated.has(r)) {
         swr.push(r)
       } else {
         blocking.push(r)
@@ -1827,7 +1912,9 @@ export function createRouter<TNames extends string = string>(
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
-      const outcome = await runBlockingLoaders(blocking, to, gen, ac)
+      // A run that `revalidate()` started may be shared with a navigation, so a
+      // newer `revalidate()` (which aborts `ac`) must not abort the loader.
+      const outcome = await runBlockingLoaders(blocking, to, gen, ac, revalidate ? new AbortController().signal : ac.signal)
       if (outcome.action !== 'continue') return outcome
     }
     if (swr.length > 0) revalidateSwrLoaders(swr, to, ac)
@@ -2646,6 +2733,51 @@ export function createRouter<TNames extends string = string>(
 
   // ── Public router object ──────────────────────────────────────────────────
 
+  /** The newest `revalidate()`: it aborts the one before it, whose slower answer would be older. */
+  let _revalidation: { ac: AbortController; done: Promise<void> } | null = null
+  async function revalidateCurrent(ac: AbortController): Promise<void> {
+    // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
+    // The route at the path, not `currentRoute()`: after a refusal the
+    // initial gate hides the chain (#5108), and a revalidate is what asks
+    // the server again (its guards decide; data clears the refusal).
+    const to = routeAtPath()
+    if (to.matched.length === 0) return
+    // Drop the chain's cached entries so executeLoader re-runs instead of
+    // serving the cache we're trying to refresh.
+    for (const r of to.matched) {
+      if (r.loader) {
+        const key = cacheKeyOf(r, to)
+        if (key !== null) router._loaderCache.delete(key)
+        router._loaderInflight.delete(flightKeyOf(r, to))
+      }
+    }
+    // Current generation: a REAL navigation starting mid-revalidate bumps
+    // `_navGen` and runLoaders returns `cancel` — the navigation's own
+    // loader batch wins, nothing tears.
+    // A failure (the loader failed, the network is down) keeps the data on
+    // screen: the app hears of it and the caller's promise rejects. A
+    // refusal is handled by the server-data client (`refuseShownData`).
+    const outcome = await runLoaders(to, _navGen, ac, undefined, true).catch((err: unknown) => {
+      reportNavigationFailure(err, currentPath.peek())
+      throw err
+    })
+    // Superseded by a newer revalidate: its data is what this caller waits for.
+    if (ac.signal.aborted) return _revalidation?.done
+    if (outcome.action === 'redirect') {
+      await applyRedirect(outcome.target, true, 0)
+      return
+    }
+    // A stale loader chunk: reported, the data stays (a reload is the next navigation's job).
+    if (outcome.action === 'threw') return reportNavigationFailure(outcome.error, currentPath.peek())
+    if (outcome.action !== 'continue') return
+    // The resource disappeared since the page loaded → not-found state.
+    if (to._loaderNotFound === true) loaderNotFound.set(to.path)
+    // Wake loader-bearing depthEntries so route components re-render with
+    // the fresh data (same tick mechanism the SWR background path uses).
+    loadingSignal.update((n) => n + 1)
+    loadingSignal.update((n) => n - 1)
+  }
+
   const router: RouterInstance = {
     routes,
     mode,
@@ -2676,6 +2808,7 @@ export function createRouter<TNames extends string = string>(
     _loaderNotFound: loaderNotFound,
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
+    _loaderInvalidations: 0,
     _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
     _loaderKeyOf: (record, route) => exactKeyOf(record, route),
     _loaderMountKeyOf: (record, route) => getMountKey(record, route),
@@ -2823,46 +2956,16 @@ export function createRouter<TNames extends string = string>(
       return true
     },
 
-    async revalidate() {
-      // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
-      // The route at the path, not `currentRoute()`: after a refusal the
-      // initial gate hides the chain (#5108), and a revalidate is what asks
-      // the server again (its guards decide; data clears the refusal).
-      const to = routeAtPath()
-      if (to.matched.length === 0) return
-      // Drop the chain's cached entries so executeLoader re-runs instead of
-      // serving the cache we're trying to refresh.
-      for (const r of to.matched) {
-        if (r.loader) {
-          const key = cacheKeyOf(r, to)
-          if (key !== null) router._loaderCache.delete(key)
-          router._loaderInflight.delete(flightKeyOf(r, to))
-        }
-      }
+    revalidate() {
+      _revalidation?.ac.abort()
       const ac = new AbortController()
-      // Current generation: a REAL navigation starting mid-revalidate bumps
-      // `_navGen` and runLoaders returns `cancel` — the navigation's own
-      // loader batch wins, nothing tears.
-      // A failure (the loader failed, the network is down) keeps the data on
-      // screen: the app hears of it and the caller's promise rejects. A
-      // refusal is handled by the server-data client (`refuseShownData`).
-      const outcome = await runLoaders(to, _navGen, ac, undefined, true).catch((err: unknown) => {
-        reportNavigationFailure(err, currentPath.peek())
-        throw err
+      const run = { ac, done: Promise.resolve() }
+      _revalidation = run
+      run.done = revalidateCurrent(ac).finally(() => {
+        if (_revalidation === run) _revalidation = null
       })
-      if (outcome.action === 'redirect') {
-        await applyRedirect(outcome.target, true, 0)
-        return
-      }
-      // A stale loader chunk: reported, the data stays (a reload is the next navigation's job).
-      if (outcome.action === 'threw') return reportNavigationFailure(outcome.error, currentPath.peek())
-      if (outcome.action !== 'continue') return
-      // The resource disappeared since the page loaded → not-found state.
-      if (to._loaderNotFound === true) loaderNotFound.set(to.path)
-      // Wake loader-bearing depthEntries so route components re-render with
-      // the fresh data (same tick mechanism the SWR background path uses).
-      loadingSignal.update((n) => n + 1)
-      loadingSignal.update((n) => n - 1)
+
+      return run.done
     },
 
     activeTab: () => tabCtl?.active(),
@@ -2892,23 +2995,17 @@ export function createRouter<TNames extends string = string>(
     _tabRoute: (name: string) => tabCtl?.route(name) ?? currentRoute(),
 
     invalidateLoader(keyOrPredicate?: string | ((key: string) => boolean)) {
-      if (!keyOrPredicate) {
-        // Invalidate all
-        router._loaderCache.clear()
-        router._loaderInflight.clear()
-        return
+      const drops =
+        typeof keyOrPredicate === 'function' ? keyOrPredicate : (key: string) => !keyOrPredicate || key === keyOrPredicate
+      router._loaderInvalidations++
+      for (const dropped of runningSteps) dropped.push(drops)
+      for (const entries of [router._loaderCache, router._loaderInflight]) {
+        for (const key of [...entries.keys()]) if (drops(key)) entries.delete(key)
       }
-      if (typeof keyOrPredicate === 'string') {
-        router._loaderCache.delete(keyOrPredicate)
-        router._loaderInflight.delete(keyOrPredicate)
-        return
-      }
-      // Predicate
-      for (const key of [...router._loaderCache.keys()]) {
-        if (keyOrPredicate(key)) {
-          router._loaderCache.delete(key)
-          router._loaderInflight.delete(key)
-        }
+      // The copy `staleWhileRevalidate` would show first on the next visit. One
+      // with unknown keys (hydrated or prefetched data) counts as invalidated.
+      for (const record of router._loaderData.keys()) {
+        if (record.staleWhileRevalidate && (swrKeys.get(record)?.some(drops) ?? true)) swrInvalidated.add(record)
       }
     },
 
