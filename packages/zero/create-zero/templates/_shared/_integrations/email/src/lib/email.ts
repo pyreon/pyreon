@@ -4,7 +4,7 @@ import { extractDocNode } from '@pyreon/document-primitives'
 import { Resend } from 'resend'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
-const FROM = process.env.EMAIL_FROM ?? 'noreply@example.com'
+const FROM = process.env.EMAIL_FROM || 'noreply@example.com'
 
 /**
  * The app's public address, for links in emails. It comes from `APP_URL`, not

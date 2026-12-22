@@ -66,6 +66,8 @@ cp .env.example .env.local
 # then fill in the real values
 ```
 
+`bun run dev` reads them (`vite.config.ts` loads the file); restart it after a change. A deployed app does not read `.env.local`: set the same variables on your host.
+
 ## Deploying
 
 This project was scaffolded with a deployment adapter — see the platform-specific artefacts (`vercel.json` / `wrangler.toml` / `netlify.toml` / `Dockerfile`) at the project root.

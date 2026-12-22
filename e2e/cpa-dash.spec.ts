@@ -118,6 +118,24 @@ test.describe('cpa-dash — runtime', () => {
     await page.waitForURL(/\/login$/, { timeout: 10_000 })
   })
 
+  test('after signing out, the Back button asks to sign in again', async ({ page }) => {
+    await page.context().clearCookies()
+    await page.goto('/login')
+    await page.locator('input[type="email"]').first().fill('demo@example.com')
+    await page.locator('input[type="password"]').first().fill('demo1234')
+    await page.locator('button[type="submit"]').first().click()
+    await page.waitForURL(/\/app\/dashboard$/, { timeout: 10_000 })
+    // A full page load, so the browser has a document of its own to go back to.
+    await page.goto('/app/users')
+    await expect(page.getByRole('heading', { level: 1 }).first()).toContainText('Users')
+
+    await page.getByRole('button', { name: 'Sign out' }).first().click()
+    await page.waitForURL((url) => url.pathname === '/', { timeout: 10_000 })
+    await page.goBack()
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.locator('input[type="password"]').first()).toBeVisible()
+  })
+
   test('redirect(url, 308) preserves the custom permanent-redirect status', async ({ request }) => {
     // Locks in the SSR handler's `info.status` plumbing — the helper
     // carries the user-supplied status all the way to the wire. Default

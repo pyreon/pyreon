@@ -8,7 +8,8 @@
  * the token each request carries.
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -33,18 +34,21 @@ export async function startDashboardBackend(projectDir: string): Promise<SmokeBa
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
+  const env = {
+    SUPABASE_URL: url,
+    SUPABASE_ANON_KEY: ANON_KEY,
+    RESEND_API_KEY: 're_smoke',
+    RESEND_BASE_URL: url,
+    APP_URL: 'https://app.example.com',
+  }
+
   return {
-    env: {
-      SUPABASE_URL: url,
-      SUPABASE_ANON_KEY: ANON_KEY,
-      RESEND_API_KEY: 're_smoke',
-      RESEND_BASE_URL: url,
-      APP_URL: 'https://app.example.com',
-    },
+    env,
     async check(origin) {
       await checkVisitors(origin, sessions)
       await checkWelcomeEmail(origin, emails, projectDir)
       checkClientBundle(projectDir)
+      await checkDevelopment(projectDir, env, emails)
     },
     close: () =>
       new Promise((resolve) => {
@@ -137,18 +141,27 @@ async function checkVisitors(origin: string, sessions: Map<string, Visitor>): Pr
       headers: cookie ? { cookie } : {},
     })
 
-    return { status: res.status, location: res.headers.get('location'), body: await res.text() }
+    return {
+      status: res.status,
+      location: res.headers.get('location'),
+      cache: res.headers.get('cache-control') ?? '',
+      body: await res.text(),
+    }
   }
   const paths = [page, `/_pyreon/data?path=${encodeURIComponent(page)}`]
 
   const expectOwnRows = async (name: Visitor, cookie: string): Promise<void> => {
     for (const path of paths) {
-      const { status, body } = await get(path, cookie)
+      const { status, cache, body } = await get(path, cookie)
       const seen = VISITORS.filter((v) => body.includes(invoiceNumber(v)))
       if (status !== 200 || seen.join() !== name) {
         throw new Error(
           `${path} for ${name}: expected 200 with only ${name}'s invoice, got ${status} with [${seen.join()}]`,
         )
+      }
+      // Kept nowhere, so the Back button asks the server again after signing out.
+      if (!cache.includes('no-store')) {
+        throw new Error(`${path} for ${name}: expected no-store, got "${cache}"`)
       }
     }
   }
@@ -169,23 +182,11 @@ async function checkVisitors(origin: string, sessions: Map<string, Visitor>): Pr
       )
     }
   }
-  const signIn = async (name: Visitor): Promise<string> => {
-    const res = await fetch(`${origin}/api/signin`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: `${name}@example.com`, password: 'correct horse' }),
-    })
-    const cookie = /^sid=[^;]+/.exec(res.headers.get('set-cookie') ?? '')?.[0]
-    if (!res.ok || !cookie) throw new Error(`sign-in as ${name}: ${res.status} ${await res.text()}`)
-
-    return cookie
-  }
-
   await expectSignedOut('before anyone signed in')
-  const alice = await signIn('alice')
+  const alice = await signIn(origin, 'alice')
   await expectOwnRows('alice', alice)
   await expectSignedOut('after another visitor signed in')
-  const bob = await signIn('bob')
+  const bob = await signIn(origin, 'bob')
   await expectOwnRows('alice', alice)
   await expectOwnRows('bob', bob)
   await Promise.all(
@@ -207,6 +208,71 @@ async function checkVisitors(origin: string, sessions: Map<string, Visitor>): Pr
   }
   await expectSignedOut('after signing out', alice)
   await expectOwnRows('bob', bob)
+}
+
+async function signIn(origin: string, name: Visitor): Promise<string> {
+  const res = await fetch(`${origin}/api/signin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: `${name}@example.com`, password: 'correct horse' }),
+  })
+  const cookie = /^sid=[^;]+/.exec(res.headers.get('set-cookie') ?? '')?.[0]
+  if (!res.ok || !cookie) throw new Error(`sign-in as ${name}: ${res.status} ${await res.text()}`)
+
+  return cookie
+}
+
+/** The dev server gives server code the values in `.env.local`, as the project's README says. */
+async function checkDevelopment(
+  projectDir: string,
+  env: Record<string, string>,
+  emails: unknown[],
+): Promise<void> {
+  const file = join(projectDir, '.env.local')
+  writeFileSync(
+    file,
+    Object.entries(env)
+      .map(([key, value]) => `${key}=${value}\n`)
+      .join(''),
+  )
+  // The port is picked by the system: listen, read it, close.
+  const probe = createServer().listen(0, '127.0.0.1')
+  await new Promise((resolve) => probe.once('listening', resolve))
+  const { port } = probe.address() as AddressInfo
+  await new Promise((resolve) => probe.close(resolve))
+  const child = spawn('bun', ['run', 'dev', '--port', String(port)], {
+    cwd: projectDir,
+    stdio: 'ignore',
+    detached: true,
+  })
+  const origin = `http://localhost:${port}`
+
+  try {
+    await untilAnswering(`${origin}/login`)
+    await signIn(origin, 'alice')
+    const res = await fetch(`${origin}/api/email/welcome?to=me@example.com`)
+    const sent = JSON.stringify(emails)
+    if (!res.ok || emails.length !== 1 || !sent.includes(env.APP_URL ?? '')) {
+      throw new Error(
+        `welcome email in development: ${res.status} ${await res.text()}, sent ${sent.slice(0, 300)}`,
+      )
+    }
+  } finally {
+    if (child.pid) process.kill(-child.pid)
+    rmSync(file)
+  }
+}
+
+async function untilAnswering(url: string): Promise<void> {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const answered = await fetch(url).then(
+      (res) => res.ok,
+      () => false,
+    )
+    if (answered) return
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  throw new Error(`${url} did not answer within 30 s`)
 }
 
 /** The welcome route is a development tool: a production build has no such page and sends nothing. */

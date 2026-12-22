@@ -174,14 +174,20 @@ describe('dashboard template: generated auth', () => {
   it('gates every /app page and its data on the server, in the layout middleware', async () => {
     vi.resetModules()
     const { middleware } = (await import(/* @vite-ignore */ join(dir, 'src/routes/app/_layout.tsx'))) as {
-      middleware: (ctx: { req: Request }) => Promise<Response | undefined>
+      middleware: (ctx: { req: Request; headers: Headers }) => Promise<Response | undefined>
     }
     const { POST: signup } = (await import(/* @vite-ignore */ join(dir, 'src/routes/api/signup.ts'))) as { POST: Handler }
     const sid = sidOf(
       (await signup(post('https://app.example.com/api/signup', { email: 'e@x.test', password: 'correct horse' }))).headers.get('set-cookie'),
     )
-    const visit = (cookie?: string) =>
-      middleware({ req: new Request('https://app.example.com/app/users', cookie ? { headers: { cookie } } : {}) })
+    const visit = async (cookie?: string) => {
+      const headers = new Headers()
+      const answer = await middleware({ req: new Request('https://app.example.com/app/users', cookie ? { headers: { cookie } } : {}), headers })
+      // Back must ask the server again, so no copy of the page is kept.
+      expect(headers.get('cache-control')).toBe('private, no-store')
+
+      return answer
+    }
     const refused = await visit()
     expect(refused?.status).toBe(302)
     expect(refused?.headers.get('location')).toBe('/login')

@@ -101,7 +101,7 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 | `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
 | `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
-The `dashboard` template preselects both.
+The `dashboard` template preselects both. Copy the generated `.env.example` to `.env.local` and fill it in; the dev server reads it. A deployed app gets the values from its host.
 
 **Supabase**: a client belongs to one visitor. `supabaseFor(request)` builds one that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. Enable row-level security on your tables; the dashboard's `src/lib/db.ts` has the schema and starting policies.
 

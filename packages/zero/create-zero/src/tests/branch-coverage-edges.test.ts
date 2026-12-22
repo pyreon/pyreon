@@ -113,6 +113,18 @@ describe('vite-config — compat flag emits compat option', () => {
   })
 })
 
+describe('vite-config — env files for the integrations', () => {
+  it('loads them in development when the project has an integration', () => {
+    const out = generateViteConfig(base({ integrations: ['supabase'] }))
+    expect(out).toContain(`import { loadEnv } from 'vite'`)
+    expect(out).toContain(`if (process.env.NODE_ENV === 'development') {\n  Object.assign(process.env, loadEnv('development', process.cwd(), ''))\n}`)
+  })
+
+  it('adds nothing without one', () => {
+    expect(generateViteConfig(base({ integrations: [] }))).not.toContain('loadEnv')
+  })
+})
+
 describe('vite-config — one import per module', () => {
   // Two `from '@pyreon/zero/server'` lines failed `import/no-duplicates`.
   for (const adapter of ['vercel', 'cloudflare', 'netlify', 'node', 'bun', 'static'] as const) {

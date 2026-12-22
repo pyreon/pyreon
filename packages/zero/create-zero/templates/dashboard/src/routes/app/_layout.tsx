@@ -30,8 +30,12 @@ export async function loader(ctx: LoaderContext): Promise<{ session: SessionInfo
  * loader behind it, also when the browser asks for the data alone. A new page
  * in this folder is covered without doing anything. It answers "is anyone signed
  * in"; which rows a visitor may see is decided per query, in `lib/db.ts`.
+ *
+ * `no-store` keeps these pages out of the browser's cache, so the Back button
+ * asks the server again after signing out.
  */
-export const middleware = async (ctx: { req: Request }): Promise<Response | undefined> => {
+export const middleware = async (ctx: { req: Request; headers: Headers }): Promise<Response | undefined> => {
+  ctx.headers.set('cache-control', 'private, no-store')
   if (await serverSession(ctx.req)) return undefined
 
   return new Response(null, { status: 302, headers: { location: '/login' } })

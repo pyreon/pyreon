@@ -94,7 +94,7 @@ describe('scaffolded .gitignore covers env files', () => {
     try {
       await scaffold(config(dir, template))
       // `.env.example` names the keys and is committed; the filled-in copies are not.
-      const files = ['.env', '.env.local', '.env.example'].map((p) => `${appDir}${p}`)
+      const files = ['.env', '.env.local', '.env.production', '.dev.vars', '.env.example'].map((p) => `${appDir}${p}`)
       expect(notIgnored(dir, files)).toEqual([`${appDir}.env.example`])
     } finally {
       rmSync(dir, { recursive: true, force: true })

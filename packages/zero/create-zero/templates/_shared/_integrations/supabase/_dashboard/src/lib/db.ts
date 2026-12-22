@@ -10,7 +10,7 @@ import { supabaseFor } from './supabase'
  * Schema expected in your Supabase Postgres:
  *
  *   create table public.users (
- *     id uuid primary key references auth.users (id),
+ *     id uuid primary key references auth.users (id) on delete cascade,
  *     email text not null,
  *     name text not null,
  *     role text not null check (role in ('admin','member')),
@@ -19,7 +19,8 @@ import { supabaseFor } from './supabase'
  *
  *   create table public.invoices (
  *     id text primary key,
- *     owner_id uuid not null default auth.uid() references auth.users (id),
+ *     owner_id uuid not null default auth.uid()
+ *       references auth.users (id) on delete cascade,
  *     number text not null,
  *     customer jsonb not null,
  *     items jsonb not null,
@@ -33,6 +34,8 @@ import { supabaseFor } from './supabase'
  *
  *   alter table public.users enable row level security;
  *   alter table public.invoices enable row level security;
+ *   grant select on public.users to authenticated;
+ *   grant select, insert, update, delete on public.invoices to authenticated;
  *
  *   create policy "read own profile" on public.users
  *     for select to authenticated using ((select auth.uid()) = id);
@@ -40,6 +43,11 @@ import { supabaseFor } from './supabase'
  *     for all to authenticated
  *     using ((select auth.uid()) = owner_id)
  *     with check ((select auth.uid()) = owner_id);
+ *
+ * Signing up does not add a row to `public.users`: add it with a trigger on
+ * `auth.users`, or from server code that uses the service role key (that role
+ * then needs a grant of its own). Visitors cannot update the table, because a
+ * policy that lets them would also let them change their own `role`.
  */
 
 export async function listUsers(request: Request | undefined): Promise<User[]> {
