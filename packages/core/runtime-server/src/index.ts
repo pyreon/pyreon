@@ -1832,6 +1832,12 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
   return single
 }
 
+// The parser reads the content of these as text, so nothing else can be written
+// in there: they go out as one string, tags included (see `streamPart`).
+const TEXT_ELEMENTS = new Set(
+  ['iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp'],
+)
+
 async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Promise<void> {
   const tag = vnode.type as string
   warnIfUnsafeTag(tag)
@@ -1848,17 +1854,22 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
     enqueue(`${open} />`)
     return
   }
-  enqueue(`${open}>`)
+  let text = ''
+  const write = TEXT_ELEMENTS.has(tag)
+    ? (s: string): void => {
+        text += s
+      }
+    : enqueue
+  write(`${open}>`)
   try {
-    await streamElementContent(tag, props, vnode.children, enqueue)
-  } catch (err) {
-    // Its opening tag went out: close it, so what a throw leaves behind is
-    // balanced markup (a released boundary's range, the shell around a
-    // component left out). Where nothing went out it is thrown away anyway.
-    enqueue(`</${tag}>`)
-    throw err
+    await streamElementContent(tag, props, vnode.children, write)
+  } finally {
+    // Closed on a throw too, so what it leaves behind is balanced markup (a
+    // released boundary's range, the shell around a component left out). Where
+    // nothing went out it is thrown away anyway.
+    write(`</${tag}>`)
+    if (text !== '') enqueue(text)
   }
-  enqueue(`</${tag}>`)
   // Back in HTML content after an `<svg>`/`<math>` root: late swaps written
   // inside it can run now.
   const ctx = nsCode(tag) !== undefined ? _streamCtxAls.getStore() : undefined
@@ -2021,8 +2032,22 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
   }
   if (p instanceof StreamParts) {
     let i = 0
+    let text = ''
     try {
-      for (; i < p.parts.length; i++) await streamPart(p.parts[i], enqueue)
+      // Nothing is awaited between `<` and `>`, and a tag goes out as one string:
+      // a late boundary is written wherever the render waits, and a redirect
+      // behind the last chunk, which can end after any string.
+      for (; i < p.parts.length; i++) {
+        const part = p.parts[i]
+        if (typeof part === 'string') {
+          text += part
+          continue
+        }
+        if (text !== '') enqueue(text)
+        text = ''
+        await streamPart(part, enqueue)
+      }
+      if (text !== '') enqueue(text)
     } catch (err) {
       // Close what the statics before the throw opened (see `streamElementNode`).
       enqueue(closersOf(p.parts, i))

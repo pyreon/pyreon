@@ -1,6 +1,8 @@
-import type { ComponentFn } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { ErrorBoundary, h, lazy, Suspense } from '@pyreon/core'
 import { redirect, RouterView } from '@pyreon/router'
+import { _escSole, _ssr, _ssrAttr, _ssrAttrGen, _ssrDeferred, _ssrNode } from '@pyreon/runtime-server'
+import { type DefaultTreeAdapterTypes, parse } from 'parse5'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { clientRedirectMarkup, createHandler } from '../handler'
 import type { Middleware } from '../middleware'
@@ -125,6 +127,62 @@ describe('createHandler stream mode — a component redirect()', () => {
       }
       const html = await (await handler([setNonce])(new Request('http://localhost/after'))).text()
       expect(html).toContain('<script nonce="n0nce42">location.replace("/login")</script>')
+    })
+  })
+
+  // A batch goes to the client as soon as 4 KB are there, and the redirect follows
+  // the last one. The text moves that limit over every piece of the element.
+  describe('a redirect behind a full batch: the browser leaves', () => {
+    const Wait = (async () => {
+      await new Promise((resolve) => setTimeout(resolve))
+
+      return null
+    }) as unknown as ComponentFn
+    const Rest: ComponentFn = () => h('b', null, 'rest')
+    const elements: [string, (text: string) => VNodeChild][] = [
+      [
+        // `<div><p>{text}</p><section class={…} title={…}><Rest /></section></div>` as the compiler writes it.
+        'a compiled tag',
+        (text) =>
+          _ssrDeferred(
+            () =>
+              _ssr(
+                ['<div><p>', '</p><section', '', '>', '</section></div>'],
+                _escSole(text),
+                _ssrAttr('section', 'class', 'big'),
+                _ssrAttrGen('title', 'T'),
+                _ssrNode(h(Rest, null)),
+              ) as never,
+          ) as unknown as VNodeChild,
+      ],
+      ['a title', (text) => h('title', null, text)],
+      ['a textarea', (text) => h('textarea', { defaultValue: text })],
+      ['a script', (text) => h('script', { type: 'application/json', dangerouslySetInnerHTML: { __html: text } })],
+    ]
+
+    test.each(elements)('%s', async (_name, element) => {
+      let sent = 0
+      for (let length = 4030; length <= 4100; length++) {
+        const Page: ComponentFn = () =>
+          h('main', null, h(Wait, null), element('x'.repeat(length)), h(Rest, null), h(Rest, null), h(Rest, null), h(to('/next'), null))
+        const answer = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', clientEntry: '/entry-client.js' })
+        const html = await (await answer(new Request('http://localhost/'))).text()
+        if (html.includes('xxx')) sent++
+        const found: string[] = []
+        const walk = (node: DefaultTreeAdapterTypes.ParentNode): void => {
+          for (const child of node.childNodes) {
+            if (!('tagName' in child)) continue
+            const text = child.childNodes[0]
+            if (child.tagName === 'meta' && child.attrs.some((attr) => attr.value === 'refresh')) found.push('refresh')
+            if (child.tagName === 'script' && text && 'value' in text && text.value.startsWith('location')) found.push(text.value)
+            walk(child)
+          }
+        }
+        walk(parse(html))
+        expect(found, `${length} characters`).toEqual(['refresh', 'location.replace("/next")'])
+      }
+      // Otherwise no batch went out before the redirect, and the loop proves nothing.
+      expect(sent).toBeGreaterThan(0)
     })
   })
 
