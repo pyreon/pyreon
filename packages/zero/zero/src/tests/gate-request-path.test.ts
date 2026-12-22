@@ -715,7 +715,7 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
       (ctx) => void (ctx.locals.before = 'kept'),
       (ctx) => void (ctx.locals.path = ctx.path),
       oncePerRequest(async (ctx) => {
-        await null
+        await Promise.resolve()
         ctx.locals.once = 'kept'
         ctx.locals.path = `once ${String(ctx.locals.path)}`
       }),

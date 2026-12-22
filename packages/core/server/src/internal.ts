@@ -19,6 +19,7 @@ export {
   _shownUrl,
   _underBase,
 } from './canonical-path'
+export { _canonicalBase } from './canonical-pathname'
 export { oncePerRequest } from './once-per-request'
 export { _logSafe } from './log-safe'
 export { _canCopyResponse, _copyResponse, _grantsSharedCache, _withRequestCookies } from './request-cookies'

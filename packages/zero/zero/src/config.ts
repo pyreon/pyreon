@@ -1,5 +1,6 @@
+import { _canonicalBase } from '@pyreon/server/internal'
 import type { ZeroConfig } from './types'
-import { _canonicalBase, isRoutePath } from './route-path'
+import { isRoutePath } from './route-path'
 
 /**
  * Define a Zero configuration — a typed identity helper for building the

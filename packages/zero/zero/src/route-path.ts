@@ -6,4 +6,4 @@
  * runtime);
  * `tests/route-path-drift.test.ts` fails if a copy reappears and diverges.
  */
-export { _canonicalBase, isRoutePath } from '@pyreon/server/paths'
+export { isRoutePath } from '@pyreon/server/paths'
