@@ -7360,179 +7360,34 @@ fn first_at_or_after(positions: &[usize], i: usize) -> Option<usize> {
     positions.get(positions.partition_point(|&p| p < i)).copied()
 }
 
-/// The LOWERCASE handler names `renderPropSkipped` drops — mirrors JS
-/// `SSR_EVENT_HANDLER_ATTRS` (core's `EVENT_HANDLER_ATTRS`).
-fn ssr_is_lowercase_event_handler(name: &str) -> bool {
-    SSR_EVENT_HANDLER_ATTRS.binary_search(&name).is_ok()
+/// An attribute name `renderPropSkipped` drops: `on` + letters in any case,
+/// except the ordinary words. Mirrors JS `SSR_HANDLER_NAME_RE` (core's
+/// `HANDLER_NAME_RE`).
+fn is_handler_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 2
+        && bytes[..2].eq_ignore_ascii_case(b"on")
+        && bytes[2..].iter().all(u8::is_ascii_alphabetic)
+        && !ORDINARY_ON_WORDS.iter().any(|word| bytes[2..].eq_ignore_ascii_case(word.as_bytes()))
 }
 
-const SSR_EVENT_HANDLER_ATTRS: &[&str] = &[
-    "onabort",
-    "onactivate",
-    "onafterprint",
-    "onanimationcancel",
-    "onanimationend",
-    "onanimationiteration",
-    "onanimationstart",
-    "onappinstalled",
-    "onauxclick",
-    "onbeforecopy",
-    "onbeforecut",
-    "onbeforeinput",
-    "onbeforeinstallprompt",
-    "onbeforeload",
-    "onbeforematch",
-    "onbeforepaste",
-    "onbeforeprint",
-    "onbeforetoggle",
-    "onbeforeunload",
-    "onbeforexrselect",
-    "onbegin",
-    "onblur",
-    "oncancel",
-    "oncanplay",
-    "oncanplaythrough",
-    "onchange",
-    "onclick",
-    "onclose",
-    "oncommand",
-    "oncontentvisibilityautostatechange",
-    "oncontextlost",
-    "oncontextmenu",
-    "oncontextrestored",
-    "oncopy",
-    "oncuechange",
-    "oncut",
-    "ondblclick",
-    "ondevicemotion",
-    "ondeviceorientation",
-    "ondeviceorientationabsolute",
-    "ondrag",
-    "ondragend",
-    "ondragenter",
-    "ondragexit",
-    "ondragleave",
-    "ondragover",
-    "ondragstart",
-    "ondrop",
-    "ondurationchange",
-    "onemptied",
-    "onencrypted",
-    "onend",
-    "onended",
-    "onenterpictureinpicture",
-    "onerror",
-    "onfocus",
-    "onfocusin",
-    "onfocusout",
-    "onformdata",
-    "onfullscreenchange",
-    "onfullscreenerror",
-    "ongamepadconnected",
-    "ongamepaddisconnected",
-    "ongotpointercapture",
-    "onhashchange",
-    "oninput",
-    "oninstallresult",
-    "oninvalid",
-    "onkeydown",
-    "onkeypress",
-    "onkeyup",
-    "onlanguagechange",
-    "onleavepictureinpicture",
-    "onload",
-    "onloadeddata",
-    "onloadedmetadata",
-    "onloadstart",
-    "onlostpointercapture",
-    "onmessage",
-    "onmessageerror",
-    "onmousedown",
-    "onmouseenter",
-    "onmouseleave",
-    "onmousemove",
-    "onmouseout",
-    "onmouseover",
-    "onmouseup",
-    "onmousewheel",
-    "onmozfullscreenchange",
-    "onmozfullscreenerror",
-    "onoffline",
-    "ononline",
-    "onorientationchange",
-    "onoverflow",
-    "onpagehide",
-    "onpagereveal",
-    "onpageshow",
-    "onpageswap",
-    "onpaste",
-    "onpause",
-    "onplay",
-    "onplaying",
-    "onpointercancel",
-    "onpointerdown",
-    "onpointerenter",
-    "onpointerleave",
-    "onpointermove",
-    "onpointerout",
-    "onpointerover",
-    "onpointerrawupdate",
-    "onpointerup",
-    "onpopstate",
-    "onprogress",
-    "onratechange",
-    "onrejectionhandled",
-    "onrepeat",
-    "onreset",
-    "onresize",
-    "onscroll",
-    "onscrollend",
-    "onscrollsnapchange",
-    "onscrollsnapchanging",
-    "onsearch",
-    "onsecuritypolicyviolation",
-    "onseeked",
-    "onseeking",
-    "onselect",
-    "onselectionchange",
-    "onselectstart",
-    "onslotchange",
-    "onstalled",
-    "onstorage",
-    "onsubmit",
-    "onsuspend",
-    "ontimeupdate",
-    "ontoggle",
-    "ontouchcancel",
-    "ontouchend",
-    "ontouchmove",
-    "ontouchstart",
-    "ontransitioncancel",
-    "ontransitionend",
-    "ontransitionrun",
-    "ontransitionstart",
-    "onunderflow",
-    "onunhandledrejection",
-    "onunload",
-    "onvolumechange",
-    "onwaiting",
-    "onwaitingforkey",
-    "onwebkitanimationend",
-    "onwebkitanimationiteration",
-    "onwebkitanimationstart",
-    "onwebkitcurrentplaybacktargetiswirelesschanged",
-    "onwebkitfullscreenchange",
-    "onwebkitfullscreenerror",
-    "onwebkitmouseforcechanged",
-    "onwebkitmouseforcedown",
-    "onwebkitmouseforceup",
-    "onwebkitmouseforcewillbegin",
-    "onwebkitneedkey",
-    "onwebkitplaybacktargetavailabilitychanged",
-    "onwebkitpresentationmodechanged",
-    "onwebkittransitionend",
-    "onwheel",
-    "onzoom",
+/// What follows `on` in the ordinary words of that form (`once`, `online`).
+const ORDINARY_ON_WORDS: &[&str] = &[
+    "boarding",
+    "ce",
+    "demand",
+    "going",
+    "line",
+    "ly",
+    "screen",
+    "set",
+    "site",
+    "stage",
+    "to",
+    "tology",
+    "top",
+    "ward",
+    "yx",
 ];
 
 /// JS regex `\s` char set (for `SSR_URL_SCHEME_NOISE_RE`).
@@ -7591,7 +7446,7 @@ fn literal_needs_guard(name: &str, value: &str) -> bool {
 /// literal, while the JSX transform decodes them before h() sees the value.
 /// Mirrors JS `runtimeOnlyAttr`.
 fn runtime_only_attr(attr: &JSXAttribute, name: &str) -> bool {
-    if ssr_is_lowercase_event_handler(&name.to_ascii_lowercase()) {
+    if is_handler_name(name) {
         return !is_event_handler(name);
     }
     let Some(JSXAttributeValue::StringLiteral(s)) = &attr.value else { return false };
@@ -7921,9 +7776,9 @@ fn ssr_serialize_attr(
     if is_event_handler(name) {
         return true;
     }
-    // Lowercase handler names — the same name set the runtime skips. Mirrors
-    // JS `SSR_EVENT_HANDLER_ATTRS`.
-    if ssr_is_lowercase_event_handler(name) {
+    // Lowercase handler names — the same rule the runtime has. Mirrors JS
+    // `SSR_HANDLER_NAME_RE`.
+    if is_handler_name(name) {
         return true;
     }
     // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER

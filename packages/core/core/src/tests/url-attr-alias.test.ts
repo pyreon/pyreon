@@ -41,9 +41,8 @@ describe('isUrlAttr resolves the attribute name before asking', () => {
 })
 
 /**
- * A NAME SET rather than `/^on[a-z]/`, because the broad regex also eats `once`
- * and `onyx`, which are ordinary attributes an existing SSR spec asserts must
- * still render. Every real handler name is refused; an unknown `on*` is kept.
+ * A public export that no renderer reads: the rule is `isEventHandlerAttr`, by
+ * the form of the name (`url-guard-event-handler.test.ts`).
  */
 describe('EVENT_HANDLER_ATTRS', () => {
   it('holds the handler names, lowercase', () => {

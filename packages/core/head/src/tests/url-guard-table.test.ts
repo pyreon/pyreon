@@ -54,8 +54,7 @@ describe('head tags go through the shared URL guard', () => {
     it(`${name} is ${written ? 'an ordinary attribute' : 'never written'}`, () => {
       const attr = name.toLowerCase()
       expect(onServer(tagOf('meta', { [name]: 'x' }), attr)).toBe(written ? 'x' : null)
-      // happy-dom's <meta> defines `onclick` and not `onload`; Chromium has both.
-      if (attr !== 'onload') expect(inDocument(tagOf('meta', { [name]: 'x' }), attr)).toBe(written ? 'x' : null)
+      expect(inDocument(tagOf('meta', { [name]: 'x' }), attr)).toBe(written ? 'x' : null)
     })
   }
 })

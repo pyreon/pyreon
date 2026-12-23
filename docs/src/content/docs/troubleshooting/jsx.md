@@ -200,7 +200,7 @@ Signal auto-call must not rewrite a name shadowed by any binding: `catch (x)`, `
 ### SSR fast-path attribute seams diverging from `renderProp`
 
 In `ssrSerializeAttr` (both backends):
-  - Skip every event-handler spelling in `SSR_EVENT_HANDLER_ATTRS` (mirrored from the runtime, identity-locked like `SSR_URL_ATTRS`), including lowercase `onclick`; otherwise the handler is invoked during server render.
+  - Skip every event-handler name by `SSR_HANDLER_NAME_RE` (the runtime's rule, identity-locked like `SSR_URL_ATTRS`), including lowercase `onclick`; otherwise the handler is invoked during server render.
   - A boolean `aria-*` literal follows the runtime string rule (`aria-hidden={false}` → `aria-hidden="false"`).
   - `ssrProvablyString` may prove a string only from the value's own syntax (literal, template, concat with a literal side) or a global the module provably does not rebind, never from a method name like `x.join()`.
   - Locked by `compiler/src/tests/ssr-fast-path-attr-parity.test.ts`, `runtime-dom/src/tests/ssr-template-differential.test.tsx` and the SSR render fuzz grammar.

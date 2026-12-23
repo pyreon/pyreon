@@ -7,9 +7,11 @@
  * down, and a handler name would install a live listener rather than merely
  * printing a byte the server had refused.
  */
+import { HANDLER_NAMES, ORDINARY_ON_NAMES } from '@pyreon/test-utils/url-guard-cases'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HeadContextValue, HeadTag } from '../context'
 import { syncDom } from '../dom'
+import { serializeHead } from '../ssr'
 
 const tag = (t: string, props: Record<string, string>, key = `${t}:1`): HeadTag =>
   ({ tag: t, props, key }) as unknown as HeadTag
@@ -32,14 +34,23 @@ describe('syncDom attribute guard', () => {
 
   it('refuses an unsafe attribute on a NEWLY created tag', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    // `onclick`, not `onload`: the client asks the element which names are
-    // handlers (`isElementEventHandlerAttr`), and happy-dom's <meta> does not
-    // define `onload` — Chromium's does. The `onload` case is asserted in real
-    // Chromium in head.browser.test.tsx.
     expect(() => syncDom(ctx([tag('meta', { name: 'ok', onclick: 'alert(1)' })]))).not.toThrow()
     const el = document.head.querySelector('meta')
     expect(el?.getAttribute('name')).toBe('ok')
     expect(el?.hasAttribute('onclick')).toBe(false)
+    warn.mockRestore()
+  })
+
+  it('writes the same names as the server on a tag and on <html>', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const attrs = Object.fromEntries([...HANDLER_NAMES, ...ORDINARY_ON_NAMES].map((name) => [name, 'x']))
+    const meta = tag('meta', { name: 'ok', ...attrs })
+    syncDom(ctx([meta], attrs))
+    for (const el of [document.head.querySelector('meta')!, document.documentElement]) {
+      expect(el.getAttributeNames().filter((n) => n.startsWith('on')).sort()).toEqual([...ORDINARY_ON_NAMES].sort())
+    }
+    const html = serializeHead([meta])
+    expect([...html.matchAll(/ (on[a-z]+)=/g)].map((m) => m[1]).sort()).toEqual([...ORDINARY_ON_NAMES].sort())
     warn.mockRestore()
   })
 

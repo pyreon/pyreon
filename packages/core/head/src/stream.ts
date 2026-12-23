@@ -12,7 +12,7 @@
 //
 // Server plumbing for `@pyreon/server`: exported from `@pyreon/head/ssr`
 // without a manifest entry while the streaming design settles.
-import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
+import { escapeJsonForScript } from '@pyreon/core'
 import { headAttrs } from './attr-guard'
 import { createHeadContext, HEAD_ATTR, type HeadContextValue, type HeadEntry, type HeadTag } from './context'
 import { serializeHead } from './serialize'
@@ -91,7 +91,7 @@ const SELF_REMOVE = 'var c=document.currentScript;if(c&&c.parentNode)c.parentNod
  * malformed name.
  */
 function safeAttrs(attrs: Record<string, unknown>, tagName: string): Record<string, string> {
-  return headAttrs(attrs, tagName, isEventHandlerAttr)
+  return headAttrs(attrs, tagName)
 }
 
 /**

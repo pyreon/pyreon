@@ -26,6 +26,17 @@ export const URL_ATTRS = new Set([
 ])
 
 /**
+ * An attribute name as the HTML parser and `setAttribute` read it: only ASCII
+ * letters are lowercased. The guards here and the renderer's `foreignAttrName`
+ * share it, so they read a name the same way.
+ *
+ * @internal
+ */
+export function lowerAttrName(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
+}
+
+/**
  * Is this prop a URL-bearing attribute, under EITHER spelling?
  *
  * `URL_ATTRS` holds ATTRIBUTE names, but every guard call site is handed the
@@ -49,55 +60,15 @@ export function isUrlAttr(key: string): boolean {
   // the only way to miss, and almost every prop is already lowercase.
   for (let i = 0; i < key.length; i++) {
     const c = key.charCodeAt(i)
-    if (c >= 65 && c <= 90) return URL_ATTRS.has(key.toLowerCase())
+    if (c >= 65 && c <= 90) return URL_ATTRS.has(lowerAttrName(key))
   }
   return false
 }
 
 /**
- * Event-handler CONTENT attributes, lowercase — the spelling that is
- * executable markup rather than a Pyreon prop.
- *
- * Pyreon documents the camelCase form (`onClick`), and the SSR skip used to
- * require an uppercase third character. So the LOWERCASE spelling — the one
- * that is a real inline handler — fell straight through and was serialized:
- *
- *   h('div', { onclick: 'alert(1)' })           -> <div onclick="alert(1)">
- *   h('img', { src: 'x', onerror: 'alert(1)' })  -> <img src="x" onerror="alert(1)">
- *
- * live in the server-rendered HTML, which the browser runs before any framework
- * code. The reachable vector is a spread of a user-keyed object — verbatim the
- * threat model `UNSAFE_ATTR_NAME_RE` already documents, and invisible to it
- * because `onclick` contains no breakout character.
- *
- * A NAME SET rather than `/^on[a-z]/`, deliberately. The broad regex also eats
- * `once` and `onyx`, which are not handlers and which an existing spec asserts
- * must still render — an attribute that merely starts with "on" is ordinary
- * data. So: every real handler name is refused, an unknown `on*` name is kept.
- * Adding a name can only ever refuse more; the cost of a missing one is this
- * bug, so err toward listing it.
- *
- * VOCABULARY — the set is a UNION, not one language's list. It was HTML-only,
- * which made it exactly 36 names short of what one shipping engine exposes, and
- * every one of those was a live sink on the paths below: SVG's SMIL handlers
- * (`onbegin`/`onend`/`onrepeat`) and the vendor-legacy ones Chromium still
- * compiles (`onmousewheel`, `onwebkit*`, `onbeforecopy`, `onsearch`, …) are as
- * executable as `onclick`. So the members come from three vocabularies:
- *
- *   1. HTML — the GlobalEventHandlers / Window-reflecting set.
- *   2. SVG — SMIL animation events plus the SVG 1.1 graphical/document events
- *      (`onactivate`, `onzoom`) Chromium no longer exposes but other engines
- *      and older content still carry.
- *   3. Vendor/legacy still live in a shipping engine (`-webkit-`/`-moz-`
- *      prefixed, `ondragexit`, `onoverflow`/`onunderflow`).
- *
- * A hand-maintained list of a moving target rots, so it is RATCHETED rather
- * than trusted: `event-handler-vocabulary.browser.test.tsx` enumerates every
- * `on*` IDL handler a real engine exposes on HTML, SVG and Window prototypes
- * and fails if any is missing here. It runs in Chromium, WebKit AND Firefox
- * (`test:browser:engines`) — Chromium alone missed ten WebKit-only names
- * (`onbeforeload`, `onorientationchange`, `onwebkit*`). A new browser handler
- * reds that gate instead of silently becoming an unguarded sink.
+ * Event-handler attribute names, lowercase. Nothing in Pyreon reads this list:
+ * the rule is `isEventHandlerAttr`, by the form of the name. It is here because
+ * the package's index exports it.
  */
 export const EVENT_HANDLER_ATTRS = new Set([
   'onabort', 'onactivate', 'onafterprint', 'onanimationcancel', 'onanimationend',
@@ -135,84 +106,64 @@ export const EVENT_HANDLER_ATTRS = new Set([
 ])
 
 /**
- * Is `key` an event-handler prop/attribute that must never be written as a
- * content attribute?
+ * An attribute name of the form `on` + letters, in any case, is an event
+ * handler. The words in the pattern are the exceptions: ordinary attribute
+ * names no engine compiles. A name with any other character in it (`on-click`,
+ * `on:click`, `on1`) is ordinary data too, and so is `on`.
  *
- * ONE predicate for every sink, for the reason this function exists at all: the
- * refusal used to live as an open-coded charCode probe in SSR's
- * `renderPropSkipped` and NOWHERE else, so it guarded exactly one cell of a
- * (renderer x namespace x vocabulary) matrix. The client `h()` path wrote
- * `onclick` as a live attribute on any SVG/MathML element (its foreign-namespace
- * branch returns before every later check), the compiled template sink
- * (`_setAttr`) wrote it on plain HTML too *and* INVOKED a function-valued one,
- * and the compiled SSR sink (`_ssrAttrGen`) serialized it. Measured in real
- * Chromium, all three executed the attribute's script.
+ * A rule about the FORM and not a list or a question to the element
+ * (`name in el`): the names differ per engine and change with every release.
+ * All known handler names are letters only
+ * (`event-handler-names.browser.test.tsx` runs them).
  *
- * BOTH spellings, deliberately:
- *  - camelCase (`onClick`) is Pyreon's own prop spelling, and `setAttribute`
- *    LOWERCASES a qualified name on an HTML element — so writing one as an
- *    attribute produces a live `onclick`. It never reaches an attribute sink on
- *    the happy path (`applyProp` routes it to `applyEventProp` first), but the
- *    getter-shaped descriptor path bypasses that routing, so the shape alone is
- *    enough to refuse.
- *  - any other case (`onclick`, `ONCLICK`, `Onclick`) is HTML/SVG's spelling,
- *    where names are case-insensitive and only the REAL handler names are
- *    executable markup — `once`, `onyx` and `only` are ordinary attributes and
- *    must still render, which is why this consults a name set.
+ * `i` without `u`, so only ASCII letters count, as in an HTML attribute name.
+ * `@pyreon/compiler` cannot import core and has the rule twice (`jsx.ts` and
+ * `native/src/lib.rs`): `ssr-url-attrs-identity.test.ts` compares the three.
  */
-export function isEventHandlerAttr(key: string): boolean {
-  if (!startsWithOn(key)) return false
-  return CAMEL_HANDLER_RE.test(key) || EVENT_HANDLER_ATTRS.has(key.toLowerCase())
-}
-
-/**
- * Does `key` start with `on`, in any case? HTML attribute names are
- * case-insensitive, so `ONLOAD` and `Onload` in markup, or passed to
- * `setAttribute` on an HTML element, are the `onload` handler. A charCode
- * probe, no regex machinery: it runs for every attribute on every element on
- * both renderers (`| 32` lowercases an ASCII letter).
- */
-function startsWithOn(key: string): boolean {
-  return (key.charCodeAt(0) | 32) === 111 /* o */ && (key.charCodeAt(1) | 32) === 110 /* n */
-}
+const HANDLER_NAME_RE = /^on(?!(?:boarding|ce|demand|going|line|ly|screen|set|site|stage|to|tology|top|ward|yx)$)[a-z]+$/i
 
 /**
  * Pyreon's own prop spelling, `on` + an uppercase letter (`onClick`,
- * `onAnything`). Case-SENSITIVE on purpose: it is a rule about one spelling.
- * An all-caps name (`ONLOAD`, `ONCE`) is a plain attribute name, so it is
- * looked up like its lowercase form: the first is a handler, the second is not.
+ * `onScreen`). Case-SENSITIVE on purpose: it is a rule about one spelling, and
+ * it wins over the ordinary words. An all-caps name (`ONLOAD`, `ONCE`) is a
+ * plain attribute name, so it is read like its lowercase form.
  */
 const CAMEL_HANDLER_RE = /^on[A-Z]/
 
 /**
- * The CLIENT form of `isEventHandlerAttr`: asks the ELEMENT which names are
- * handlers (in any case, by their lowercase form) instead of consulting
- * `EVENT_HANDLER_ATTRS`.
+ * Is `key` an event-handler prop/attribute that must never be written as a
+ * content attribute?
  *
- * A content attribute `onfoo` is only compiled into a handler when the
- * element's own interface defines the `onfoo` event-handler IDL attribute, so
- * `key in el` is the engine's exact answer for that element — every namespace
- * (HTML, SVG, MathML), vendor-legacy names, and names no hand-kept list has
- * caught up with. camelCase (`onClick`) is refused exactly as
- * `isEventHandlerAttr` refuses it: `setAttribute` lowercases a qualified name on
- * an HTML element, so writing one would produce a live handler.
+ * ONE predicate for every sink: `h()`, spreads and hydration in the browser,
+ * the compiled `_setAttr` and `_ssrAttrGen`, the server renderer and both of
+ * `@pyreon/head`'s writers. It runs for every attribute of every element, so
+ * the two letters are probed first (`| 32` lowercases an ASCII letter) and
+ * other names never reach a pattern.
  *
- * Why a second predicate rather than the list everywhere: the ~160-name list is
- * the single largest item a client bundle pays for (~0.8 KB gzipped), and the
- * browser already holds the authoritative answer. SSR has no element to ask, so
- * it keeps the list, which `event-handler-vocabulary.browser.test.tsx` ratchets
- * as a superset of Chromium's names — so SSR only ever refuses MORE.
+ * Both spellings are refused: `onClick` is Pyreon's prop spelling, which
+ * `setAttribute` would lowercase on an HTML element, and any other case is
+ * HTML's spelling. A handler is a listener (`onClick={fn}`), never markup.
+ */
+export function isEventHandlerAttr(key: string): boolean {
+  return (
+    (key.charCodeAt(0) | 32) === 111 /* o */ &&
+    (key.charCodeAt(1) | 32) === 110 /* n */ &&
+    (CAMEL_HANDLER_RE.test(key) || HANDLER_NAME_RE.test(key))
+  )
+}
+
+/**
+ * `isEventHandlerAttr` for a sink that has the element: the same answer, except
+ * for a custom element whose class defines an ordinary property of that name
+ * (`onsale = false`). The value goes to that property, so it is not an
+ * attribute. An event-handler property holds `null` until set and a function
+ * after, so one of that shape is still refused.
  */
 export function isElementEventHandlerAttr(el: Element, key: string): boolean {
-  if (!startsWithOn(key)) return false
-  if (CAMEL_HANDLER_RE.test(key)) return true
-  const name = key.toLowerCase()
-  if (name.length < 3 || !(name in el)) return false
-  // `in` alone is not enough: a custom element may define an ordinary property
-  // that merely STARTS with "on" (`online`, `onboarding`), and refusing its
-  // attribute would silently drop user data. An event-handler IDL attribute
-  // holds `null` until set and a function after, so require that shape.
-  const v = (el as unknown as Record<string, unknown>)[name]
+  if (!isEventHandlerAttr(key)) return false
+  if (CAMEL_HANDLER_RE.test(key) || !el.localName.includes('-') || !(key in el)) return true
+  const v = (el as unknown as Record<string, unknown>)[key]
+
   return v === null || typeof v === 'function'
 }
 

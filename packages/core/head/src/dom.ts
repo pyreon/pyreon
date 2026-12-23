@@ -1,5 +1,4 @@
 import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
-import { isElementEventHandlerAttr } from '@pyreon/core'
 import { headAttrs } from './attr-guard'
 import { applyTitleTemplate } from './title'
 
@@ -31,7 +30,7 @@ function patchExistingTag(found: Element, tag: HeadTag, kept: Set<string>): void
  * takes the whole head sync down.
  */
 function safeAttrs(el: Element, attrs: Record<string, unknown>): Record<string, string> {
-  return headAttrs(attrs, el.localName, (n) => isElementEventHandlerAttr(el, n))
+  return headAttrs(attrs, el.localName)
 }
 
 function createNewTag(tag: HeadTag): void {

@@ -2607,13 +2607,13 @@ export function transformJSX_JS(
     if (name === 'key' || name === 'ref') return true
     if (EVENT_RE.test(name)) return true
     // LOWERCASE handler names (`onclick`) are skipped by `renderPropSkipped`
-    // too — by the SAME name set the runtime uses (`EVENT_HANDLER_ATTRS`,
+    // too — by the SAME rule the runtime uses (core's `isEventHandlerAttr`,
     // identity-locked). The fast path skipped only the camelCase spelling, so
     // `onclick={handler}` reached `_ssrAttrGen`, which INVOKED the handler
     // during render and wrote its return into the HTML — a server-side call of
     // a client handler plus a divergence from the h() path (and, for a string
     // value, a live inline handler the h() path refuses to emit).
-    if (SSR_EVENT_HANDLER_ATTRS.has(name)) return true
+    if (SSR_HANDLER_NAME_RE.test(name)) return true
     // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
     // CONTENT, not attrs → bail (the h() path renders the content).
     if (
@@ -9893,45 +9893,12 @@ const SSR_VOID_TAGS = new Set([
 // compiled SSR path emitted a `javascript:` URL that all three other paths
 // blocked. Mirrored in `native/src/lib.rs:ssr_is_url_attr`.
 /**
- * The LOWERCASE handler names `renderPropSkipped` drops — mirrors core's
- * `EVENT_HANDLER_ATTRS` (identity-locked by `ssr-url-attrs-identity.test.ts`;
+ * An attribute name `renderPropSkipped` drops: `on` + letters in any case,
+ * except the ordinary words. Mirrors core's `HANDLER_NAME_RE` and
+ * `is_handler_name` in lib.rs (compared by `ssr-url-attrs-identity.test.ts`;
  * the compiler is a build-time dependency and cannot import core at runtime).
- * A name outside the set (`once`, `onyx`) is an ordinary attribute.
  */
-export const SSR_EVENT_HANDLER_ATTRS = new Set([
-  'onabort', 'onactivate', 'onafterprint', 'onanimationcancel', 'onanimationend',
-  'onanimationiteration', 'onanimationstart', 'onappinstalled', 'onauxclick', 'onbeforecopy',
-  'onbeforecut', 'onbeforeinput', 'onbeforeinstallprompt', 'onbeforeload', 'onbeforematch',
-  'onbeforepaste', 'onbeforeprint', 'onbeforetoggle', 'onbeforeunload', 'onbeforexrselect',
-  'onbegin', 'onblur', 'oncancel', 'oncanplay', 'oncanplaythrough', 'onchange', 'onclick',
-  'onclose', 'oncommand', 'oncontentvisibilityautostatechange', 'oncontextlost', 'oncontextmenu',
-  'oncontextrestored', 'oncopy', 'oncuechange', 'oncut', 'ondblclick', 'ondevicemotion',
-  'ondeviceorientation', 'ondeviceorientationabsolute', 'ondrag', 'ondragend', 'ondragenter',
-  'ondragexit', 'ondragleave', 'ondragover', 'ondragstart', 'ondrop', 'ondurationchange',
-  'onemptied', 'onencrypted', 'onend', 'onended', 'onenterpictureinpicture', 'onerror', 'onfocus',
-  'onfocusin', 'onfocusout', 'onformdata', 'onfullscreenchange', 'onfullscreenerror',
-  'ongamepadconnected', 'ongamepaddisconnected', 'ongotpointercapture', 'onhashchange', 'oninput', 'oninstallresult',
-  'oninvalid', 'onkeydown', 'onkeypress', 'onkeyup', 'onlanguagechange', 'onleavepictureinpicture',
-  'onload', 'onloadeddata', 'onloadedmetadata', 'onloadstart', 'onlostpointercapture', 'onmessage',
-  'onmessageerror', 'onmousedown', 'onmouseenter', 'onmouseleave', 'onmousemove', 'onmouseout',
-  'onmouseover', 'onmouseup', 'onmousewheel', 'onmozfullscreenchange', 'onmozfullscreenerror',
-  'onoffline', 'ononline', 'onorientationchange', 'onoverflow', 'onpagehide', 'onpagereveal',
-  'onpageshow', 'onpageswap', 'onpaste', 'onpause', 'onplay', 'onplaying', 'onpointercancel',
-  'onpointerdown', 'onpointerenter', 'onpointerleave', 'onpointermove', 'onpointerout',
-  'onpointerover', 'onpointerrawupdate', 'onpointerup', 'onpopstate', 'onprogress', 'onratechange',
-  'onrejectionhandled', 'onrepeat', 'onreset', 'onresize', 'onscroll', 'onscrollend',
-  'onscrollsnapchange', 'onscrollsnapchanging', 'onsearch', 'onsecuritypolicyviolation', 'onseeked',
-  'onseeking', 'onselect', 'onselectionchange', 'onselectstart', 'onslotchange', 'onstalled',
-  'onstorage', 'onsubmit', 'onsuspend', 'ontimeupdate', 'ontoggle', 'ontouchcancel', 'ontouchend',
-  'ontouchmove', 'ontouchstart', 'ontransitioncancel', 'ontransitionend', 'ontransitionrun',
-  'ontransitionstart', 'onunderflow', 'onunhandledrejection', 'onunload', 'onvolumechange',
-  'onwaiting', 'onwaitingforkey', 'onwebkitanimationend', 'onwebkitanimationiteration',
-  'onwebkitanimationstart', 'onwebkitcurrentplaybacktargetiswirelesschanged',
-  'onwebkitfullscreenchange', 'onwebkitfullscreenerror', 'onwebkitmouseforcechanged',
-  'onwebkitmouseforcedown', 'onwebkitmouseforceup', 'onwebkitmouseforcewillbegin',
-  'onwebkitneedkey', 'onwebkitplaybacktargetavailabilitychanged', 'onwebkitpresentationmodechanged',
-  'onwebkittransitionend', 'onwheel', 'onzoom',
-])
+export const SSR_HANDLER_NAME_RE = /^on(?!(?:boarding|ce|demand|going|line|ly|screen|set|site|stage|to|tology|top|ward|yx)$)[a-z]+$/i
 
 export const SSR_URL_ATTRS = new Set([
   'href',
@@ -10001,11 +9968,10 @@ function literalNeedsGuard(name: string, value: string): boolean {
  * Mirrors `runtime_only_attr` in lib.rs.
  */
 function runtimeOnlyAttr(attr: N, name: string): boolean {
-  const lower = asciiLower(name)
-  if (SSR_EVENT_HANDLER_ATTRS.has(lower)) return !EVENT_RE.test(name)
+  if (SSR_HANDLER_NAME_RE.test(name)) return !EVENT_RE.test(name)
 
   return (
-    SSR_URL_ATTRS.has(lower) && isStringLiteral(attr.value) && /^(?:[^/?#:]*|\s*data:[^]*)&/i.test(attr.value.value)
+    SSR_URL_ATTRS.has(asciiLower(name)) && isStringLiteral(attr.value) && /^(?:[^/?#:]*|\s*data:[^]*)&/i.test(attr.value.value)
   )
 }
 

@@ -2,15 +2,21 @@
  * `isEventHandlerAttr` is the ONE predicate every attribute sink consults, and
  * it is consumed from other packages — so core itself never executed it. Its
  * branches are the whole contract: the charCode probe must be cheap enough to
- * run per attribute per element, which is why it is not a regex, and why each
- * early exit deserves a case.
+ * run per attribute per element, which is why each early exit deserves a case.
  *
- * The lowercase arm is the load-bearing one: only REAL handler names are
- * executable markup, so `once` / `onyx` / `only` must still render as ordinary
- * attributes rather than being dropped by a prefix test.
+ * It is a rule about the form of a name: `on` + letters is a handler, except the
+ * ordinary words (`once`, `online`).
  */
 import { describe, expect, it } from 'vitest'
-import { isElementEventHandlerAttr, isElementReplacingProp, isEventHandlerAttr, isRefusedName } from '../url-guard'
+import {
+  EVENT_HANDLER_ATTRS,
+  isElementEventHandlerAttr,
+  isElementReplacingProp,
+  isEventHandlerAttr,
+  isRefusedName,
+  isUrlAttr,
+  lowerAttrName,
+} from '../url-guard'
 
 describe('isEventHandlerAttr', () => {
   it('refuses both spellings of a real handler', () => {
@@ -28,8 +34,32 @@ describe('isEventHandlerAttr', () => {
     }
   })
 
-  it('passes ordinary attributes that merely start with "on"', () => {
-    for (const name of ['once', 'onyx', 'only']) expect(isEventHandlerAttr(name)).toBe(false)
+  it('covers the public list of names', () => {
+    expect([...EVENT_HANDLER_ATTRS].filter((name) => !isEventHandlerAttr(name))).toEqual([])
+  })
+
+  it('goes by the form of the name, not by a list of names', () => {
+    for (const name of ['onsomethingnew', 'ONSOMETHINGNEW', 'onx']) expect(isEventHandlerAttr(name), name).toBe(true)
+  })
+
+  it('passes ordinary words that start with "on", in any case', () => {
+    const words = 'boarding ce demand going line ly screen set site stage to tology top ward yx'.split(' ')
+    for (const word of words) {
+      expect(isEventHandlerAttr(`on${word}`), word).toBe(false)
+      expect(isEventHandlerAttr(`ON${word.toUpperCase()}`), word).toBe(false)
+    }
+    // Only the whole word is one: these are names of the form like any other.
+    for (const name of ['oncely', 'onlyx', 'onsetup']) expect(isEventHandlerAttr(name), name).toBe(true)
+  })
+
+  it('refuses the camelCase prop spelling whatever follows it, also of a word', () => {
+    for (const name of ['onScreen', 'onLine', 'onItem-selected', 'onA1']) expect(isEventHandlerAttr(name), name).toBe(true)
+  })
+
+  it('counts ASCII letters only', () => {
+    for (const name of ['on\u212Aeydown', 'oncl\u0131ck', 'on\u017Fubmit', '\u00F6nclick']) {
+      expect(isEventHandlerAttr(name), name).toBe(false)
+    }
   })
 
   it('passes a short name, and one that is not "on"-prefixed', () => {
@@ -40,63 +70,53 @@ describe('isEventHandlerAttr', () => {
 
   it('passes a name whose third character is neither a letter nor uppercase', () => {
     // `on-` / `on_` / `on1` are not handler spellings in any vocabulary.
-    for (const name of ['on-click', 'on_click', 'on1click']) {
+    for (const name of ['on-click', 'on_click', 'on1click', 'on:click', 'onclick2', 'onclick-x', 'onclick\n']) {
       expect(isEventHandlerAttr(name)).toBe(false)
     }
   })
 })
 
 /**
- * The CLIENT twin: asks the element which lowercase `on*` names are handlers
- * (`key in el`) instead of consulting the list. A plain object stands in for
- * the element — the predicate only ever uses `in`, so the object's own keys ARE
- * the "interface" under test. Real-browser coverage (every handler Chromium
- * defines, on 12 element families) lives in runtime-dom's
- * `event-handler-attr.browser.test.tsx`.
+ * The same rule for a sink that has the element. The element is only asked for
+ * a custom element's own property, so plain objects stand in for elements here;
+ * `event-handler-names.browser.test.tsx` in runtime-dom has the real ones.
  */
 describe('isElementEventHandlerAttr', () => {
-  const el = { onclick: null, onload: null, once: 'data' } as unknown as Element
+  const element = (localName: string, props: object = {}): Element => ({ localName, ...props }) as unknown as Element
 
-  it('refuses a lowercase name the element defines as a handler', () => {
-    expect(isElementEventHandlerAttr(el, 'onclick')).toBe(true)
-    expect(isElementEventHandlerAttr(el, 'onload')).toBe(true)
-  })
-
-  it('writes a lowercase on* name the element does NOT define', () => {
-    // `onzoom` is in EVENT_HANDLER_ATTRS but this "element" has no such
-    // handler, so the attribute would be inert — the element is the authority.
-    expect(isElementEventHandlerAttr(el, 'onzoom')).toBe(false)
-    expect(isElementEventHandlerAttr(el, 'onyx')).toBe(false)
-  })
-
-  it('reads a name in any case, as setAttribute does on an HTML element', () => {
-    for (const k of ['ONCLICK', 'Onclick', 'oNcLiCk', 'ONLOAD']) {
-      expect(isElementEventHandlerAttr(el, k), k).toBe(true)
-    }
-    // Not a handler of this element in any case, so ordinary data.
-    for (const k of ['ONCE', 'Once', 'ONYX', 'ON']) {
-      expect(isElementEventHandlerAttr(el, k), k).toBe(false)
+  it('gives the answer of isEventHandlerAttr, whatever the element has', () => {
+    const names = ['onclick', 'ONCLICK', 'onClick', 'onfocusin', 'onsomethingnew', 'once', 'online', 'ONCE', 'on', 'on-click', 'href', '']
+    const elements = [
+      element('div'),
+      element('div', { onclick: null, online: true, onsomethingnew: 'x' }),
+      element('my-el'),
+      element('font-face'),
+    ]
+    for (const el of elements) {
+      for (const name of names) expect(isElementEventHandlerAttr(el, name), `${el.localName} ${name}`).toBe(isEventHandlerAttr(name))
     }
   })
 
-  it('refuses camelCase unconditionally (setAttribute would lowercase it)', () => {
-    expect(isElementEventHandlerAttr(el, 'onClick')).toBe(true)
-    expect(isElementEventHandlerAttr(el, 'onAnything')).toBe(true)
+  it('lets an ordinary property of a custom element through', () => {
+    const el = element('my-el', { onsale: false, onsteps: 'one', onlater: undefined, onclick: null, onready: () => {} })
+    for (const name of ['onsale', 'onsteps', 'onlater']) expect(isElementEventHandlerAttr(el, name), name).toBe(false)
+    // `null` until set and a function after: the shape of an event-handler property.
+    for (const name of ['onclick', 'onready']) expect(isElementEventHandlerAttr(el, name), name).toBe(true)
+    // The property has another name than these, so they would become attributes.
+    for (const name of ['ONSALE', 'onSale']) expect(isElementEventHandlerAttr(el, name), name).toBe(true)
+  })
+})
+
+describe('lowerAttrName', () => {
+  it('lowercases ASCII letters and nothing else, as the HTML parser does', () => {
+    expect(lowerAttrName('XLink:HREF')).toBe('xlink:href')
+    expect(lowerAttrName('on\u212AeyDown')).toBe('on\u212Aeydown')
+    expect(lowerAttrName('\u0130\u00C5')).toBe('\u0130\u00C5')
   })
 
-  it('writes an ordinary on* PROPERTY a custom element defines (not a handler shape)', () => {
-    // A web component with `online = false` / `onboarding = 'step-1'` must keep
-    // its attribute: only a null-or-function value is an event-handler IDL slot.
-    const custom = { online: false, onboarding: 'step-1', onthing: () => {} } as unknown as Element
-    expect(isElementEventHandlerAttr(custom, 'online')).toBe(false)
-    expect(isElementEventHandlerAttr(custom, 'onboarding')).toBe(false)
-    expect(isElementEventHandlerAttr(custom, 'onthing')).toBe(true)
-  })
-
-  it('never treats short or non-on names as handlers', () => {
-    for (const k of ['', 'o', 'on', 'once', 'href', 'class', 'on1', 'on-x']) {
-      expect(isElementEventHandlerAttr(el, k), k).toBe(false)
-    }
+  it('is the form isUrlAttr reads', () => {
+    for (const name of ['HREF', 'formAction', 'xlink:HREF', 'href']) expect(isUrlAttr(name), name).toBe(true)
+    for (const name of ['xlin\u212A:href', 'Xlin\u212A:href']) expect(isUrlAttr(name), name).toBe(false)
   })
 })
 
@@ -111,13 +131,13 @@ describe('isElementReplacingProp', () => {
 })
 
 describe('isRefusedName', () => {
-  const el = { onclick: null, title: '' } as unknown as Element
+  const el = { localName: 'div', onclick: null, title: '' } as unknown as Element
 
-  it.each(['outerHTML', 'outerText', 'onclick', 'onClick'])('refuses %s on an element', (key) => {
+  it.each(['outerHTML', 'outerText', 'onclick', 'onClick', 'onzoom'])('refuses %s on an element', (key) => {
     expect(isRefusedName(el, key)).toBe(true)
   })
 
-  it.each(['title', 'innerHTML', 'onzoom', 'one'])('lets %s through', (key) => {
+  it.each(['title', 'innerHTML', 'once', 'on-zoom'])('lets %s through', (key) => {
     expect(isRefusedName(el, key)).toBe(false)
   })
 })

@@ -115,8 +115,7 @@ describe('the CLIENT renderer reaches the same verdict', () => {
   // not a byte divergence, it is a live listener.
   it('`headAttrText` is the single guard both call', async () => {
     const { headAttrText } = await import('../attr-guard')
-    const { isEventHandlerAttr } = await import('@pyreon/core')
-    const text = (n: string, v: unknown, t: string) => headAttrText(n, v, t, isEventHandlerAttr)
+    const text = headAttrText
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // Refused
     expect(text('name x="y" onload', 'z', 'meta')).toBeNull()
