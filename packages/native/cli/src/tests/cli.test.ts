@@ -8,10 +8,14 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCompiler } from '@pyreon/native-compiler'
+import { FIRST_PARTY_PLUGINS } from '../../../../../scripts/native-first-party-plugins'
 import { main } from '../cli'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const COMPILER_FIXTURES = resolve(HERE, '..', '..', '..', 'compiler', 'src', 'fixtures')
+// What `mainWithPlugins` finds for an app whose package.json names the packages the fixtures import.
+const FIRST_PARTY = createCompiler({ discovered: FIRST_PARTY_PLUGINS })
 
 describe('@pyreon/native-cli main()', () => {
   let tempOut: string
@@ -58,7 +62,7 @@ describe('@pyreon/native-cli main()', () => {
       `--target=ios`,
       `--source=${COMPILER_FIXTURES}`,
       `--out=${tempOut}`,
-    ])
+    ], FIRST_PARTY)
     expect(code).toBe(0)
     const written = readdirSync(tempOut)
     expect(written.length).toBeGreaterThanOrEqual(7)
@@ -71,7 +75,7 @@ describe('@pyreon/native-cli main()', () => {
       `--target=android`,
       `--source=${COMPILER_FIXTURES}`,
       `--out=${tempOut}`,
-    ])
+    ], FIRST_PARTY)
     expect(code).toBe(0)
     const written = readdirSync(tempOut)
     expect(written.length).toBeGreaterThanOrEqual(7)
@@ -80,13 +84,13 @@ describe('@pyreon/native-cli main()', () => {
 
   it('accepts --target=swift as alias for ios', () => {
     expect(
-      main(['build', '--target=swift', `--source=${COMPILER_FIXTURES}`, `--out=${tempOut}`]),
+      main(['build', '--target=swift', `--source=${COMPILER_FIXTURES}`, `--out=${tempOut}`], FIRST_PARTY),
     ).toBe(0)
   })
 
   it('accepts --target=kotlin as alias for android', () => {
     expect(
-      main(['build', '--target=kotlin', `--source=${COMPILER_FIXTURES}`, `--out=${tempOut}`]),
+      main(['build', '--target=kotlin', `--source=${COMPILER_FIXTURES}`, `--out=${tempOut}`], FIRST_PARTY),
     ).toBe(0)
   })
 
@@ -99,7 +103,7 @@ describe('@pyreon/native-cli main()', () => {
       `--source=${COMPILER_FIXTURES}`,
       `--out=${tempOut}`,
       '--kotlin-package=com.example.gen',
-    ])
+    ], FIRST_PARTY)
     expect(code).toBe(0)
     const written = readdirSync(tempOut).filter((f) => f.endsWith('.kt'))
     expect(written.length).toBeGreaterThanOrEqual(7)
@@ -129,7 +133,7 @@ describe('@pyreon/native-cli main()', () => {
       '--target=all',
       `--source=${COMPILER_FIXTURES}`,
       `--out=${tempOut}`,
-    ])
+    ], FIRST_PARTY)
     expect(code).toBe(0)
     const ios = readdirSync(join(tempOut, 'ios'))
     const android = readdirSync(join(tempOut, 'android'))
@@ -151,7 +155,7 @@ describe('@pyreon/native-cli main()', () => {
       `--source=${COMPILER_FIXTURES}`,
       `--out=${tempOut}`,
       '--kotlin-package=com.example.allgen',
-    ])
+    ], FIRST_PARTY)
     expect(code).toBe(0)
     const android = readdirSync(join(tempOut, 'android')).filter((f) => f.endsWith('.kt'))
     expect(android.length).toBeGreaterThanOrEqual(7)

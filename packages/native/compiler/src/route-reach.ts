@@ -37,6 +37,10 @@ export interface ReachOptions {
   readonly wholeFile?: boolean
   /** Whether something unknown can be what is searched for in this app. */
   readonly isPossible?: (unknown: Unknown, file: RouteSource) => boolean
+  /** Only whether there is an answer is asked: something the source does not say ends the search too. */
+  readonly whether?: boolean
+  /** After how many steps the search gives up: `isCut`. Whoever sets it has to take that for an answer. */
+  readonly atMost?: number
 }
 
 /** A function held under a name: searched when code that is reached reads the name. */
@@ -54,6 +58,8 @@ export interface Answer {
   readonly asked?: readonly PackageCall[]
   /** The calls of functions that no file of the app sets. */
   readonly missed?: readonly Reached[]
+  /** The search gave up: it can have missed something. */
+  readonly isCut?: boolean
 }
 
 /** The name of a function that only its parameter's use runs: no code reads it. */
@@ -195,6 +201,9 @@ class Search implements Reaching {
   /** The code found while other code is searched waits here: an app can be larger than the stack. */
   private readonly waiting: Reached[] = []
   private isSearching = false
+  /** So does a value found while another one is opened. */
+  private readonly opening: (Reached & { readonly all: boolean })[] = []
+  private isOpening = false
   /** Functions that a parameter of an app's function stands for: searched where that is called. */
   private readonly passed = new Set<AnyNode>()
   /** Functions that a package or an element is given. */
@@ -221,6 +230,22 @@ class Search implements Reaching {
     this.settle()
   }
 
+  private steps = 0
+
+  /** One more value or node is looked at. */
+  step(): void {
+    this.steps++
+  }
+
+  get isCut(): boolean {
+    return this.steps > (this.options.atMost ?? Infinity)
+  }
+
+  /** Whether the answer is known, so nothing else is searched. */
+  get isDone(): boolean {
+    return this.found !== undefined || (this.options.whether === true && this.unknown !== undefined) || this.isCut
+  }
+
   /** What code has reached so far; it only grows. */
   private size(): number {
     return this.follower.size() + this.variables.size + this.calledNames.size + this.seen.size + this.opened.size + this.held.size + this.names.size + this.doors.length + this.modules.size + this.calls.length + Number(this.everything) + Number(this.spreads)
@@ -228,7 +253,7 @@ class Search implements Reaching {
 
   /** Behind a door, an export or a call can be a read of another name, so the pass repeats until nothing is new. */
   private settle(): void {
-    for (let known = -1; this.found === undefined; ) {
+    for (let known = -1; !this.isDone; ) {
       if (known === this.size() && !this.follower.finish()) return
       known = this.size()
       this.openDoors()
@@ -313,7 +338,7 @@ class Search implements Reaching {
   /** A variable that is reached can hold `value`: its functions are searched, the code that made it is not run. */
   hold(value: AnyNode | null | undefined, file: RouteSource): void {
     const node = plainValue(value)
-    if (node === undefined || this.held.has(node) || this.found !== undefined || valueOf(node, file)?.length === 0) return
+    if (node === undefined || this.held.has(node) || this.isDone || valueOf(node, file)?.length === 0) return
     this.held.add(node)
     if (isCall(node)) return this.holdResult(node, file)
     switch (node.type) {
@@ -362,7 +387,7 @@ class Search implements Reaching {
   }
 
   private search({ node: from, file }: Reached): void {
-    if (this.found !== undefined) return
+    if (this.isDone) return
     if (!this.files.has(file)) {
       this.files.add(file)
       for (const door of assignedDoors(file)) this.doors.push({ door, file })
@@ -370,7 +395,7 @@ class Search implements Reaching {
     const free = new Set<string>()
     walkFree(from, (name) => free.add(name), (node) => this.enter(node, from, file))
     for (const name of free) {
-      if (this.found !== undefined) return
+      if (this.isDone) return
       const declared = declaredAt(name, from, file)
       const imported = file.imported.get(name)
       if (declared !== undefined) {
@@ -380,7 +405,7 @@ class Search implements Reaching {
   }
 
   private enter(node: AnyNode, from: AnyNode, file: RouteSource): boolean {
-    if (this.found !== undefined || this.seen.has(node) || this.options.skip?.(node, file) === true) return false
+    if (this.isDone || this.seen.has(node) || this.options.skip?.(node, file) === true) return false
     if (this.options.ignoresPromises === true && node.async === true) return false
     const isListed = this.options.wholeFile === true && file === this.main
     if (node !== from && this.passed.has(node) && !isListed) return false
@@ -391,6 +416,7 @@ class Search implements Reaching {
       return false
     }
     this.seen.add(node)
+    this.step()
     const patterns = patternsOf(node)
     const hit = [node, ...patterns].find((n) => this.finds(n, file))
     if (hit !== undefined) {
@@ -402,7 +428,7 @@ class Search implements Reaching {
     this.read(node, file)
     this.takeApart(node, patterns, file)
 
-    return this.found === undefined
+    return !this.isDone
   }
 
   /** A `try` or a promise with a handler: whether that is what `node` is, searched for what still leaves it. */
@@ -435,7 +461,7 @@ class Search implements Reaching {
 
   /** Whether a handler can end without a result itself: it throws again, or the source does not say. */
   private canEnd(handler: AnyNode, file: RouteSource): boolean {
-    const { found, unknown } = new Search(handler, file, { ends: this.options.ends! }, this.options.ends!)
+    const { found, unknown } = new Search(handler, file, { ends: this.options.ends!, whether: true }, this.options.ends!)
 
     return found !== undefined || unknown !== undefined
   }
@@ -559,10 +585,24 @@ class Search implements Reaching {
   /** `value` goes where what it holds can be run without a name, so all of it is searched. */
   open(value: AnyNode | null | undefined, file: RouteSource): void {
     const node = plainValue(value)
-    if (node === undefined || this.found !== undefined) return
+    if (node === undefined || this.isDone) return
     if (!this.opensAll) this.given.add(node)
     if (this.opened.has(node)) return
     this.opened.add(node)
+    this.opening.push({ node, file, all: this.opensAll })
+    if (this.isOpening) return
+    const { opensAll } = this
+    this.isOpening = true
+    for (const next of this.opening) {
+      this.opensAll = next.all
+      if (!this.isDone) this.openNext(next)
+    }
+    this.opening.length = 0
+    this.isOpening = false
+    this.opensAll = opensAll
+  }
+
+  private openNext({ node, file }: Reached): void {
     if (isFunctionNode(node)) {
       this.run(node, file)
 
@@ -686,9 +726,9 @@ class Search implements Reaching {
 
 /** The first node `finds` accepts in what `root` can run, itself included; or what in it the source does not say. */
 export function findReached(root: AnyNode, main: RouteSource, options: ReachOptions, finds: Finds): Answer {
-  const { found, unknown, reported, asked, missed } = new Search(root, main, options, finds)
+  const { found, unknown, reported, asked, missed, isCut } = new Search(root, main, options, finds)
 
-  return found !== undefined ? { found } : { unknown, reports: reported, asked, missed }
+  return found !== undefined ? { found } : { unknown, reports: reported, asked, missed, isCut }
 }
 
 /** What a file holds, by what is searched for; an entry goes with the file. */

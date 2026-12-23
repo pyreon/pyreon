@@ -60,7 +60,13 @@ type ByOwner<T> = Lists<string | undefined, T>
 
 function byOwner<T extends { readonly of: readonly string[] | undefined }>(all: readonly T[]): ByOwner<T> {
   const out = new Map<string | undefined, T[]>()
-  for (const one of all) for (const owner of one.of ?? [undefined]) out.set(owner, [...(out.get(owner) ?? []), one])
+  for (const one of all) {
+    for (const owner of one.of ?? [undefined]) {
+      const own = out.get(owner)
+      if (own === undefined) out.set(owner, [one])
+      else own.push(one)
+    }
+  }
 
   return out
 }
@@ -107,7 +113,7 @@ function readCalls(app: AppFacts): CallIndex {
     const name = memberName(callee, file)
     for (const it of callees ?? []) if (runBy(it) !== undefined) add(byFunction, identityOf({ node: runBy(it)!, file: it.file }), call)
     for (const arg of args) for (const it of functionsIn(arg, file)) add(byFunction, identityOf(it), call)
-    if (callees === undefined && name !== undefined) byName.set(name, [...(byName.get(name) ?? []), call])
+    if (callees === undefined && name !== undefined) listAt(byName, name).push(call)
     else if (callees === undefined || callees.some(isGivenBack)) ofUnknown.push(call)
   }
   const held = app.files.flatMap((file) => factsOf(file).held.map((one) => ({ ...one, node: one.value, file })))
@@ -328,7 +334,12 @@ const heldIn = (callee: AnyNode, file: RouteSource): string | undefined => (call
 export function givenTo(to: AnyNode, file: RouteSource, isGiving: (method: string | undefined) => boolean): readonly Reached[] {
   const own = ownersOf(to, file)
 
-  return own === undefined ? [] : ownedBy(indexOf(file).methods, [...own, undefined]).filter(({ method }) => isGiving(method))
+  return own === undefined ? [] : ownedBy(indexOf(file).methods, own).filter(({ method }) => isGiving(method))
+}
+
+/** The calls of methods of an object that can be any, so `to` too. They are the same for every `to` of an app. */
+export function givenToUnknown(to: AnyNode, file: RouteSource, isGiving: (method: string | undefined) => boolean): readonly Reached[] {
+  return ownersOf(to, file) === undefined ? [] : (indexOf(file).methods.get(undefined) ?? []).filter(({ method }) => isGiving(method))
 }
 
 /** What a variable or a member is given by assignments to its members: `handlers[kind] = f`, `client.onError = f`. */

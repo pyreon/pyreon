@@ -5873,7 +5873,7 @@ const HOOK_FIELDS: ReadonlySet<string> = new Set(['afterEach', 'beforeLeave'])
 
 /**
  * The ONE outcome for a guard that is not lowered, whatever its shape and whichever pass finds out: the compile stops.
- * A guard decides who may see a page, so an app must not build without it; `pyreon native build` and `check` exit 2 and
+ * A guard decides who may see a page, so an app must not build without it; `pyreon-native build` and `check` exit 2 and
  * the editor shows the error. A field that decides nothing (`HOOK_FIELDS`) is warned about and left out.
  */
 const guardSiteName = (site: GuardSite): string =>
@@ -6109,6 +6109,9 @@ const pageExit = (node: AnyNode, file: RouteSource): string | undefined => expor
 /** `onPress={…}`: it runs when the user acts, not while the page renders. */
 const isEventHandler = (node: AnyNode): boolean => node.type === 'JSXAttribute' && /^on[A-Z]/.test((node.name as { name?: unknown } | undefined)?.name as string)
 
+/** Where the search of a whole file gives up: its statements are searched one by one then, which says the same. */
+const QUICK_STEPS = 20_000
+
 /**
  * A component body has no statements natively. One that is left out and could send the user away, itself or in what it
  * calls, would render the page it protects; so would an accessor in what it returns. `ends` says what does that.
@@ -6116,8 +6119,8 @@ const isEventHandler = (node: AnyNode): boolean => node.type === 'JSXAttribute' 
 function refuseDroppedExit(statement: AnyNode, ends: Finds, ctx: ParseCtx): void {
   // One search of the whole file answers for most files: nothing in them can leave a page.
   if (ctx.leavesPages === undefined) {
-    const whole = reachedFrom(ctx.programAst!, ctx, { ends: endsPage, ignoresPromises: true, wholeFile: true, isPossible: canBeHeld(endsPage) }, endsPage)
-    ctx.leavesPages = isAnswered(whole) || (whole.reports ?? []).length > 0
+    const whole = reachedFrom(ctx.programAst!, ctx, { ends: endsPage, ignoresPromises: true, wholeFile: true, whether: true, atMost: QUICK_STEPS, isPossible: canBeHeld(endsPage) }, endsPage)
+    ctx.leavesPages = whole.isCut === true || isAnswered(whole) || (whole.reports ?? []).length > 0
   }
   if (!ctx.leavesPages) return
   const answer = reachedFrom(statement, ctx, { ends, ignoresPromises: true, skip: isEventHandler, isPossible: canBeHeld(ends) }, ends)

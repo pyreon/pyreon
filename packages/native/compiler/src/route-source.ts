@@ -458,12 +458,102 @@ export const both = <K, T>(first: Lists<K, T>, second: Lists<K, T>): Lists<K, T>
   },
 })
 
+/** A module of Node: a page that imports it does not load. */
+const needsNode = ({ program }: RouteSource): boolean =>
+  list(program.body).some((st) => st.type === 'ImportDeclaration' && st.importKind !== 'type' && ((st.source as { value: string }).value).startsWith('node:'))
+
+/** What the language has itself, which a script uses without giving anything to other scripts. */
+const OF_THE_LANGUAGE = /^(?:undefined|NaN|Infinity|Array|Object|String|Number|Boolean|BigInt|Symbol|Map|Set|WeakMap|WeakSet|Date|RegExp|Math|JSON|Intl|Promise|\w*Error|parseInt|parseFloat|isNaN|isFinite|(?:en|de)codeURI(?:Component)?)$/
+
+const isPrototype = (node: AnyNode): boolean => /^(?:prototype|__proto__)$/.test(readName(node) ?? '')
+
+/** `@pyreon/http` of `@pyreon/http/schema` */
+const packageName = (module: string): string => module.split('/', module.startsWith('@') ? 2 : 1).join('/')
+
+/** The packages a file imports; a module that is neither one nor a file, such as `virtual:routes`, counts as one. */
+const packagesOf = (file: RouteSource, resolution: ImportResolution): string[] =>
+  [...factsOf(file).modules].filter((module) => pathOf(module, file.path!, resolution) === undefined).map(packageName)
+
+/** Whether a script names something global, which code that it does not import can name too. */
+function namesGlobals(file: RouteSource): boolean {
+  let reaches = false
+  const isGlobal = (name: string): boolean => !file.declared.has(name) && !file.imported.has(name)
+  const free = (name: string): void => {
+    reaches ||= isGlobal(name) && !OF_THE_LANGUAGE.test(name)
+  }
+  // `Object.prototype.hasOwnProperty`: what a prototype has is read, and nothing is given to it.
+  const read = new Set<AnyNode>()
+  const isGiven = (node: AnyNode): boolean => {
+    if (node.type === 'MetaProperty' || node.type === 'ImportExpression') return true
+    if (node.type === 'AssignmentExpression') {
+      let to = node.left as AnyNode
+      for (; to.type === 'MemberExpression'; to = to.object as AnyNode) if (isPrototype(to)) return true
+
+      return to !== node.left && to.type === 'Identifier' && OF_THE_LANGUAGE.test(to.name as string) && isGlobal(to.name as string)
+    }
+    // `Object.getPrototypeOf(x) === Object.prototype`
+    if (node.type === 'BinaryExpression') read.add(node.left as AnyNode).add(node.right as AnyNode)
+    if (node.type !== 'MemberExpression') return false
+    read.add(node.object as AnyNode)
+
+    return isPrototype(node) && !read.has(node)
+  }
+  for (const st of list(file.program.body)) {
+    walkFree(st, free, (node) => {
+      reaches ||= isGiven(node)
+
+      return !reaches
+    })
+  }
+
+  return reaches
+}
+
+/**
+ * The scripts of `others` that are part of the app. One that imports nothing that is compiled, there or in what it imports, is
+ * none of it when only Node can load it (a tool that imports `node:fs`), or when nothing connects it with the app: no
+ * package that both import, and nothing global. A script that another one imports runs where that one does.
+ */
+function scriptsOfApp(others: readonly string[], compiled: readonly string[], resolution: ImportResolution): readonly string[] {
+  const own = new Set(importedBy(compiled, resolution))
+  const app = new Set<RouteSource>()
+  const packages = new Set<string>()
+  const add = (files: readonly RouteSource[]): void => {
+    for (const file of files) app.add(file)
+    for (const name of files.flatMap((file) => packagesOf(file, resolution))) packages.add(name)
+  }
+  const closures = new Map(others.map((path) => [path, importedBy([path], resolution)] as const))
+  const importers = new Map<string | undefined, Set<string>>()
+  for (const [path, files] of closures) {
+    for (const file of files) importers.set(file.path, (importers.get(file.path) ?? new Set()).add(path))
+  }
+  // In a circle of imports every script is imported by another one: then each counts for itself.
+  const isEntry = (path: string): boolean => [...(importers.get(path) ?? [])].every((by) => importers.get(by)?.has(path) === true)
+  const isPart = (path: string): boolean => {
+    const files = closures.get(path)!
+    if (files.length === 0 || files.some((file) => own.has(file))) return true
+    if (!isEntry(path) || files.some(needsNode)) return false
+    if (files.some((file) => app.has(file))) return true
+
+    return files.some((file) => packagesOf(file, resolution).some((name) => packages.has(name) || !/^@?\w[^:]*$/.test(name)) || namesGlobals(file))
+  }
+  add([...own])
+  const parts = new Set<string>()
+  // A script that is part of the app connects others with it.
+  for (let known = -1; known < parts.size; ) {
+    known = parts.size
+    for (const path of others) if (!parts.has(path) && isPart(path)) add(closures.get(parts.add(path) && path)!)
+  }
+
+  return [...parts]
+}
+
 /** The files of the app `file` belongs to: those the build compiles, its other scripts, and what they import. */
 export function appOf(file: RouteSource): AppFacts {
   const { path, resolution } = file
   if (path === undefined || resolution === undefined) return loneApp(file, () => appFacts([file], false, []))
   const { index, view } = resolution
-  const roots = index.memo('route-roots', () => new Set<string>([...(index.compiledModules ?? []), ...index.otherModules]))
+  const roots = index.memo(`route-roots\0${view.key}`, () => new Set<string>([...(index.compiledModules ?? []), ...scriptsOfApp(index.otherModules, index.compiledModules ?? [], resolution)]))
   roots.add(path)
   const known = sourceAt(path, resolution)
   const app = index.memo(`route-app\0${view.key}\0${roots.size}`, () => appFacts(importedBy([...roots], resolution), index.compiledModules !== undefined, [...roots]))
@@ -533,7 +623,13 @@ const brokenOf = (paths: readonly string[], resolution: ImportResolution | undef
 function appFacts(files: readonly RouteSource[], complete: boolean, roots: readonly string[]): AppFacts {
   const held = new Map<string, (Held & Reached)[]>()
   for (const file of files) {
-    for (const one of factsOf(file).held) if (one.name !== undefined) held.set(one.name, [...(held.get(one.name) ?? []), { ...one, node: one.value, file }])
+    for (const one of factsOf(file).held) {
+      if (one.name === undefined) continue
+      const same = held.get(one.name)
+      const reached = { ...one, node: one.value, file }
+      if (same === undefined) held.set(one.name, [reached])
+      else same.push(reached)
+    }
   }
 
   return {

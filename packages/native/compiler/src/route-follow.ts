@@ -3,8 +3,8 @@
 // So each called value is followed to every place that gives it. A function found there is searched, and a value that no
 // place accounts for is reported as unknown: the caller then stops the build instead of taking it for harmless.
 
-import { isFunctionNode, namesBoundBy } from './request-scope'
-import { assignedTo, callsOf, callsOfUnknown, givenTo, givenToGlobal, isHandedOut, isNamedElsewhere, memberName, ReachedCalls, runBy, writtenCall } from './route-calls'
+import { isFunctionNode, namesBoundBy, walkFree } from './request-scope'
+import { assignedTo, callsOf, callsOfUnknown, givenTo, givenToGlobal, givenToUnknown, isHandedOut, isNamedElsewhere, memberName, ReachedCalls, runBy, writtenCall } from './route-calls'
 import { appOf, declaredAt, exportHome, givenLater, isSame, list, plainParameter, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Given, type Held, type Known, type Origin, type Reached, type RouteSource } from './route-source'
 import { attributeValue, isComponent, propsGiven } from './route-props'
 import { isCaught } from './route-errors'
@@ -30,6 +30,10 @@ export interface Reaching {
   /** The names reached code reads, and the members of these names it calls. */
   readonly names: Set<string>
   readonly calledNames: Set<string>
+  /** Whether the answer is known, so nothing else is followed. */
+  readonly isDone: boolean
+  /** One more value is followed. */
+  step(): void
   /** Whether the router, a package or an element calls the function, with what is theirs. */
   isGivenAway(fn: AnyNode): boolean
   /** Whether a call goes to functions of the app only. */
@@ -88,7 +92,63 @@ type Among = 'reached' | 'app' | 'unknown'
  * Where the variables are declared that keep a followed value. A function that holds them all got it from the call that
  * runs it now; any other one can have been called at any time (`setExpired(f)`), so all its calls count.
  */
-type Kept = { readonly file: RouteSource; readonly start: number; readonly end: number } | 'anywhere' | undefined
+type Kept = Holder | 'anywhere' | undefined
+
+/** A function of a file, and the one it is in. */
+interface Holder {
+  readonly file: RouteSource
+  readonly start: number
+  readonly end: number
+  readonly around: Holder | undefined
+}
+
+/** The functions of a file in the order they start. They go with the file. */
+const holdersIn = new WeakMap<RouteSource, readonly Holder[]>()
+
+function holdersOf(file: RouteSource): readonly Holder[] {
+  const known = holdersIn.get(file)
+  if (known !== undefined) return known
+  const functions: AnyNode[] = []
+  walkFree(file.program, () => {}, (node) => {
+    if (isFunctionNode(node)) functions.push(node)
+
+    return true
+  })
+  const all: Holder[] = []
+  for (const { start = 0, end = 0 } of functions.sort((a, b) => a.start! - b.start! || b.end! - a.end!)) all.push({ file, start, end, around: holding(all.at(-1), start, end) })
+  holdersIn.set(file, all)
+
+  return all
+}
+
+/** The innermost of `from` and the functions around it that holds a place. */
+function holding(from: Holder | undefined, start: number, end: number): Holder | undefined {
+  let holder = from
+  while (holder !== undefined && (holder.start > start || holder.end < end)) holder = holder.around
+
+  return holder
+}
+
+/**
+ * Where a variable that `node` declares is kept: in the innermost function around it. The same functions hold that one
+ * and the variable, so what two variables of a function keep is followed once, and not once for each.
+ */
+function keptBy({ start, end }: AnyNode, file: RouteSource): Kept {
+  if (start === undefined || end === undefined) return 'anywhere'
+  const holders = holdersOf(file)
+  let [low, high] = [0, holders.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (holders[middle]!.start <= start) low = middle + 1
+    else high = middle
+  }
+
+  return holding(holders[low - 1], start, end) ?? 'anywhere'
+}
+
+/** The same for what is kept already and is now found at `node`, or in a variable there: the function around both. */
+const keptAround = (kept: Kept, { start, end }: AnyNode, file: RouteSource): Kept =>
+  typeof kept !== 'object' ? kept : kept.file !== file || start === undefined || end === undefined ? 'anywhere' : (holding(kept, start, end) ?? 'anywhere')
 
 /** A value to be followed, and for what. */
 interface Followed extends Reached {
@@ -145,6 +205,8 @@ const isFunctionType = (p: AnyNode | undefined): boolean => ((p?.typeAnnotation 
 
 export class Follower {
   private readonly followed = new Map<string, Set<AnyNode>>()
+  /** By app: the lists of it that were followed, each once for every use. */
+  private readonly lists = new Map<object, Set<string>>()
   private readonly parameters: Parameter[] = []
   private readonly byFunction = new Map<AnyNode, Parameter[]>()
   /** The reached calls, and those that made what reached code uses. */
@@ -169,7 +231,9 @@ export class Follower {
 
   /** What a use is told apart by: a value is followed once for each. */
   private keyOf(use: string): string {
-    return `${use} ${this.at?.dropped} ${typeof this.kept === 'object' ? `${this.kept.start}-${this.kept.end}` : this.kept}`
+    const { kept } = this
+
+    return `${use} ${this.at?.dropped} ${typeof kept === 'object' ? `${kept.start} ${kept.file.path}` : kept}`
   }
 
   /** Whether `node` is met for the first time in this use. */
@@ -179,6 +243,16 @@ export class Follower {
     this.followed.set(key, nodes)
 
     return !nodes.has(node) && nodes.add(node) !== undefined
+  }
+
+  /** Whether a list of the app of `file` is met for the first time in this use: what it holds is the same each time. */
+  private isNewList(what: string, file: RouteSource, use: string): boolean {
+    const app = appOf(file)
+    const known = this.lists.get(app) ?? new Set()
+    this.lists.set(app, known)
+    const key = `${what} ${this.keyOf(use)}`
+
+    return !known.has(key) && known.add(key) !== undefined
   }
 
   /** Follow what the call of `callee` runs. */
@@ -197,11 +271,8 @@ export class Follower {
 
   /** Follow what the variable, or the object in it, was given at another time. */
   private keptIn(home: Reached | undefined, follow: () => void): void {
-    const { kept } = this
-    const at = home?.node
-    let all: Kept = 'anywhere'
-    if (at?.start !== undefined && at.end !== undefined && kept !== 'anywhere' && (kept === undefined || kept.file === home!.file)) all = { file: home!.file, start: Math.min(at.start, kept?.start ?? at.start), end: Math.max(at.end, kept?.end ?? at.end) }
-    this.from(this.at, all, follow)
+    const kept = home === undefined ? 'anywhere' : this.kept === undefined ? keptBy(home.node, home.file) : keptAround(this.kept, home.node, home.file)
+    this.from(this.at, kept, follow)
   }
 
   /** The declaration of the variable that `node` starts from. */
@@ -290,16 +361,19 @@ export class Follower {
 
   private follow(value: AnyNode | null | undefined, file: RouteSource, use: Use): void {
     const node = plainValue(value)
-    if (node === undefined || DATA.test(node.type) || !this.isNew(node, use)) return
-    this.waiting.push({ node, file, use, at: this.at, kept: this.kept })
+    if (node === undefined || DATA.test(node.type)) return
+    this.from(this.at, keptAround(this.kept, node, file), () => {
+      if (this.isNew(node, use)) this.waiting.push({ node, file, use, at: this.at, kept: this.kept })
+    })
     if (this.isFollowing) return
     this.isFollowing = true
-    for (const next of this.waiting) this.from(next.at, next.kept, () => this.step(next))
+    for (const next of this.waiting) if (!this.search.isDone) this.from(next.at, next.kept, () => this.step(next))
     this.waiting.length = 0
     this.isFollowing = false
   }
 
   private step({ node, file, use }: Followed): void {
+    this.search.step()
     if (use === 'opened') return this.search.open(node, file)
     if (isDeep(use)) return isCreated(use) ? undefined : this.anyDepth(node, file)
     if (isCreated(use) && isCall(node)) this.count({ node, file })
@@ -444,7 +518,7 @@ export class Follower {
     if (isCalled(use) && known) return this.follow(object, file, 'created')
     if (isCalled(use) && PLATFORM_METHODS.has(name)) return
     // Nothing of the app has the name: it can only be one that is known at run time.
-    if (isCalled(use)) for (const one of appOf(file).unnamed) this.heldUnder(one, use)
+    if (isCalled(use) && this.isNewList('unnamed', file, use)) for (const one of appOf(file).unnamed) this.heldUnder(one, use)
     this.follow(object, file, 'read')
   }
 
@@ -453,7 +527,7 @@ export class Follower {
     const places = appOf(file).held.get(name) ?? []
     this.search.names.add(name)
     if (isCalled(use)) this.search.calledNames.add(name)
-    for (const one of places) if (isCalled(use) || one.assigned) this.heldUnder(one, use)
+    if (this.isNewList(`held ${name}`, file, use)) for (const one of places) if (isCalled(use) || one.assigned) this.heldUnder(one, use)
 
     return places.length > 0
   }
@@ -560,22 +634,30 @@ export class Follower {
       if (plainValue(value)?.type !== 'ObjectExpression') this.follow(value, from, held(inner))
     }
     const home = this.rootOf(to, file)
-    for (const one of assignedTo(to, file)) this.heldUnder(one, inner, home)
-    for (const { node, file: from } of givenTo(to, file, (method) => method === undefined || PUTS.test(method))) {
+    const isPut = (method: string | undefined): boolean => method === undefined || PUTS.test(method)
+    const put = ({ node, file: from }: Reached): void => {
       for (const arg of list(node.arguments)) {
         const fn = plainValue(arg)
-        this.keptIn(home, () => hold(arg.type === 'SpreadElement' ? (arg.argument as AnyNode) : arg, from))
+        hold(arg.type === 'SpreadElement' ? (arg.argument as AnyNode) : arg, from)
         // `handlers.update((all) => [...all, f])`
-        if (fn !== undefined && isFunctionNode(fn)) for (const result of returnedBy(fn)) this.keptIn(home, () => hold(result, from))
+        if (fn !== undefined && isFunctionNode(fn)) for (const result of returnedBy(fn)) hold(result, from)
       }
     }
+    for (const one of assignedTo(to, file)) this.heldUnder(one, inner, home)
+    for (const call of givenTo(to, file, isPut)) this.keptIn(home, () => put(call))
+    // What puts something into an object that can be any does not say where it is kept.
+    this.keptIn(undefined, () => {
+      if (this.isNewList('puts', file, inner)) for (const call of givenToUnknown(to, file, isPut)) put(call)
+    })
   }
 
   /** A client of a package runs the functions that it is given later: `http.onUnauthorized(() => …)`. */
   private handlers(client: AnyNode, file: RouteSource): void {
     if (!/^(?:Identifier|MemberExpression)$/.test(plainValue(client)!.type) || !this.isNew(client, ANY_CALLED)) return
     if (!this.isGlobal(client, file)) for (const one of assignedTo(client, file)) this.heldUnder(one, 'called')
-    for (const { node: call, file: from } of givenTo(client, file, (method) => method === undefined || !PLATFORM_METHODS.has(method))) {
+    const isSetting = (method: string | undefined): boolean => method === undefined || !PLATFORM_METHODS.has(method)
+    const all = this.isNewList('handlers', file, 'called') ? givenToUnknown(client, file, isSetting) : []
+    for (const { node: call, file: from } of [...givenTo(client, file, isSetting), ...all]) {
       for (const arg of list(call.arguments)) {
         const node = plainValue(arg)!
         const own = node.type === 'Identifier' ? declaredAt(node.name as string, node, from) : undefined
