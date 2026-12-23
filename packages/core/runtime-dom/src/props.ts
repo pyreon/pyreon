@@ -4,7 +4,7 @@ import {
   normalizeStyleValue,
   toKebabCase,
 } from '@pyreon/core'
-import { isElementReplacingProp, isRefusedName, safeDomValue } from '@pyreon/core/internal'
+import { isElementReplacingProp, isRefusedName, lowerAttrName, safeDomValue } from '@pyreon/core/internal'
 
 import { batch } from '@pyreon/reactivity'
 import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
@@ -847,11 +847,10 @@ const MATHML_NS_URI = 'http://www.w3.org/1998/Math/MathML'
  * on the flow mount, #4485).
  */
 export function foreignAttrName(el: Element, key: string): string {
-  const lower = key.toLowerCase()
-  if (lower === key) return key
+  if (key.toLowerCase() === key) return key
   const ns = el.namespaceURI
-  if (ns === SVG_NS_URI) return SVG_CASED_ATTRS.has(key) ? key : lower
-  if (ns === MATHML_NS_URI) return key === 'definitionURL' ? key : lower
+  if (ns === SVG_NS_URI) return SVG_CASED_ATTRS.has(key) ? key : lowerAttrName(key)
+  if (ns === MATHML_NS_URI) return key === 'definitionURL' ? key : lowerAttrName(key)
 
   return key
 }
@@ -1226,10 +1225,9 @@ function guardUrl(el: Element, key: string, value: unknown): unknown {
  * an SVG `<rect>` both ran the string on the next click. Writing nothing
  * mirrors SSR's drop, so the paths agree on the absent attribute.
  *
- * WHICH names are handlers is asked of the ELEMENT
- * (`isElementEventHandlerAttr`, `name in el`) — the engine's exact answer —
- * rather than shipping `EVENT_HANDLER_ATTRS` to every client bundle. SSR has no
- * element to ask and keeps the list.
+ * WHICH names are handlers is a rule about the form of the name, the same one
+ * on the server and in compiled templates (`isEventHandlerAttr`). The element is
+ * only asked for a custom element's own property (`isElementEventHandlerAttr`).
  */
 function isBlockedName(el: Element, key: string, value: unknown): boolean {
   const refused = isRefusedName(el, key)
@@ -1240,7 +1238,9 @@ function isBlockedName(el: Element, key: string, value: unknown): boolean {
             `Use the sanitized \`innerHTML\` prop, \`dangerouslySetInnerHTML\`, or \`textContent\`.`
         : `[Pyreon] Refused to write event-handler attribute "${key}" (${typeof value}). ` +
             `An inline handler attribute is executable markup. Use the camelCase prop ` +
-            `(onClick={fn}) — it binds a real listener instead of serializing a string.`,
+            `(onClick={fn}) — it binds a real listener instead of serializing a string. ` +
+            `A name of the form "on" + letters is read as a handler: if "${key}" is data, use a data-* name` +
+            (el.localName.includes('-') ? `, or define <${el.localName}> with a property "${key}" before it is written.` : '.'),
     )
   }
 

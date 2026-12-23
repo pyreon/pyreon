@@ -20,6 +20,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { query } from '@pyreon/test-utils'
+import { HANDLER_NAMES, ON_NAME_FORMS, ORDINARY_ON_NAMES } from '@pyreon/test-utils/url-guard-cases'
 import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { _ssrAttrGen, renderToString } from '@pyreon/runtime-server'
@@ -373,10 +374,6 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
       'button',
       'onclick',
     ],
-    // B3 (vendor-legacy `onmousewheel`) moved to event-handler-attr.browser.test.tsx:
-    // the client asks the ELEMENT which names are handlers (`key in el`), and
-    // happy-dom's <button> does not define `onmousewheel` — Chromium's does.
-    // The claim is about Chromium, so it is asserted there.
   ]
 
   for (const [label, jsx, vnode, sel, attr] of SITES) {
@@ -424,8 +421,8 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
     // This spec exists to notice the moment the routing changes, and it has:
     // it used to pin that a lowercase `on*` REACHED `_ssrAttrGen`, so that the
     // refusal above was demonstrably on a live path. The compiler now skips
-    // lowercase handlers at the attribute seam (`SSR_EVENT_HANDLER_ATTRS`,
-    // identity-locked to core's `EVENT_HANDLER_ATTRS`), which is strictly
+    // lowercase handlers at the attribute seam (`SSR_HANDLER_NAME_RE`,
+    // identity-locked to core's `isEventHandlerAttr`), which is strictly
     // better — the handler is dropped BEFORE any helper sees it, so it can
     // never be invoked during a render.
     //
@@ -483,12 +480,64 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
   })
 
   it('`once` / `onyx` / `only` are ordinary attributes and still render (control)', () => {
-    // The reason the guard is a NAME SET and not `/^on[a-z]/`; an existing SSR
-    // spec asserts the same, and the client must not disagree with it.
+    // The words the rule excepts; an existing SSR spec asserts the same, and the
+    // client must not disagree with it.
     for (const name of ['once', 'onyx', 'only', 'on']) {
       const el = document.createElement('div')
       _setAttr(el, name, 'x')
       expect(el.getAttribute(name), `${name} is not a handler`).toBe('x')
     }
+  })
+
+  /**
+   * The name each path wrote for `name` on `<tag>`, or `null` for no attribute.
+   * The server writes a capital as a dash and the letter, so for a name with one
+   * only `null` or not is compared.
+   */
+  const written = async (tag: string, name: string): Promise<Record<string, string | null>> => {
+    // The server's text is read as it is: happy-dom's parser drops names a browser keeps.
+    const inMarkup = (html: string): string | null => /^<[\w-]+ ([^=>]+)="x"/.exec(html)?.[1] ?? null
+    const via = hMount(h(tag, { [name]: 'x' }))
+    const compiled = document.createElement(tag)
+    _setAttr(compiled, name, 'x')
+    const spread = document.createElement(tag)
+    _applyProps(spread, { [name]: 'x' } as never)
+    const out = {
+      'h()': via.container.firstElementChild!.getAttributeNames()[0] ?? null,
+      compiled: compiled.getAttributeNames()[0] ?? null,
+      spread: spread.getAttributeNames()[0] ?? null,
+      server: inMarkup(await renderToString(h(tag, { [name]: 'x' }))),
+      'compiled server': inMarkup(`<${tag}${_ssrAttrGen(name, 'x')}>`),
+    }
+    via.cleanup()
+
+    return out
+  }
+
+  it('a known handler name is written on no path, in either case', async () => {
+    const wrong: string[] = []
+    for (const known of HANDLER_NAMES) {
+      for (const name of [known, known.toUpperCase()]) {
+        for (const [path, attr] of Object.entries(await written('div', name))) if (attr !== null) wrong.push(`${path}: ${name}`)
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it('an ordinary word is written on every path, also on a custom element', async () => {
+    customElements.define('on-names', class extends HTMLElement {})
+    const wrong: string[] = []
+    for (const tag of ['div', 'on-names', 'on-names-later']) {
+      for (const name of ORDINARY_ON_NAMES) {
+        for (const [path, attr] of Object.entries(await written(tag, name))) if (attr !== name) wrong.push(`${path}: <${tag} ${name}>`)
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it.each(ON_NAME_FORMS)('the name %s gets one answer on all paths (a handler: %s)', async (name, handler) => {
+    const answers = Object.entries(await written('div', name)).map(([path, attr]) => [path, attr === null])
+    // `h()` and a spread bind the camelCase prop, which is no attribute either.
+    expect(Object.fromEntries(answers)).toEqual({ 'h()': handler, compiled: handler, spread: handler, server: handler, 'compiled server': handler })
   })
 })

@@ -4,7 +4,7 @@
 // `data-pyreon-head="<key>"`, the attribute `dom.ts` seeds from on the first
 // sync, so a hydrating client patches the server's tags instead of appending a
 // second copy of each.
-import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
+import { escapeJsonForScript } from '@pyreon/core'
 import { headAttrText } from './attr-guard'
 import { documentAttrName, HEAD_ATTR, type HeadTag } from './context'
 import { applyTitleTemplate } from './title'
@@ -62,7 +62,7 @@ function serializeTag(
       // sharing the predicates from `@pyreon/core` rather than re-deriving them,
       // since two serializers with private copies is how the element renderer
       // acquired its own gaps.
-      const v = headAttrText(k, props[k], tag.tag, isEventHandlerAttr)
+      const v = headAttrText(k, props[k], tag.tag)
       if (v !== null) open += ` ${k}="${esc(v)}"`
     }
   }
@@ -345,7 +345,7 @@ function renderStartTag(tag: SourceTag, tagName: string, attrs: Record<string, u
   const writes: Array<[string, string]> = []
   for (const key in attrs) {
     const k = documentAttrName(key)
-    const v = headAttrText(k, attrs[key], tagName, isEventHandlerAttr)
+    const v = headAttrText(k, attrs[key], tagName)
     if (v !== null) writes.push([k, v])
   }
   if (writes.length === 0) return null

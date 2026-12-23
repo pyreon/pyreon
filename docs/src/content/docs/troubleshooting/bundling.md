@@ -11,9 +11,9 @@ description: "Common bundling mistakes in Pyreon and how to fix them."
 
 ---
 
-### A client guard that ships a name list the ELEMENT already answers.
+### A guard that holds a list of names which somebody else extends.
 
-Refusing `on*` handler attributes on the client used `EVENT_HANDLER_ATTRS` (~160 names, ~0.8 KB gz — the largest item in a minimal app bundle), yet a content attribute is only ever compiled into a handler when the element's interface defines that IDL handler, so `key in el` is the engine's exact answer. The client asks the element (`isElementEventHandlerAttr`); SSR, with no element, keeps the list. Two traps: happy-dom defines far fewer handlers than Chromium (no `onload` on `<div>`/`<meta>`, none on MathML), so the refusal must be proven in real Chromium, not happy-dom; and a shared guard must take the predicate as a PARAMETER (`@pyreon/head`'s `headAttrText`), because importing the list anywhere in a client module ships it. Measure these by bundling a real app with every `@pyreon/*` package INCLUDED — per-package budgets externalize `@pyreon/core`, where the list lived, and showed the win as −14 B. Reference: `packages/core/core/src/url-guard.ts:isElementEventHandlerAttr`, `runtime-dom/src/tests/event-handler-attr.browser.test.tsx`.
+Event-handler names differ per engine and change with releases, so a list or a question to the element has to be kept up to date. Decide by the FORM of the name (`on` + letters, except a few ordinary words): one short pattern for the client, the server, `@pyreon/head` and both compiler backends, complete for names that do not exist yet. Test it in a real browser: happy-dom compiles no handler attributes. Reference: `packages/core/core/src/url-guard.ts:isEventHandlerAttr`, `runtime-dom/src/tests/event-handler-names.browser.test.tsx`, `compiler/src/tests/ssr-url-attrs-identity.test.ts`.
 
 ---
 

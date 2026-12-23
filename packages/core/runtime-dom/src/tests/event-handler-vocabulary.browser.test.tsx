@@ -1,24 +1,15 @@
 /**
- * The RATCHET behind `EVENT_HANDLER_ATTRS`.
+ * The rule for event-handler names holds for this browser's own vocabulary.
  *
- * The set is a hand-maintained list of a moving target, which is how it came to
- * be HTML-only: every SVG SMIL handler (`onbegin`/`onend`/`onrepeat`) and every
- * vendor-legacy one a shipping engine still compiles (`onmousewheel`,
- * `onwebkit*`, `onbeforecopy`, `onsearch`, …) was an unguarded sink — 36 names,
- * measured by running exactly this enumeration against the pre-fix set.
- *
- * So the vocabulary is DERIVED rather than remembered: enumerate every `on*` IDL
- * event handler a real browser exposes on the HTML, SVG and Window prototype
- * chains and require the set to be a superset. A future browser adding one reds
- * this gate instead of quietly becoming a hole.
- *
- * Direction matters: superset only. Extra names cost nothing (refusing more is
- * always safe), and the set deliberately carries SVG 1.1 and Gecko/WebKit names
- * that Chromium does not expose — asserting equality would delete exactly the
- * cross-engine coverage this fix added.
+ * `isEventHandlerAttr` goes by the form of a name (`on` + letters, except a few
+ * ordinary words). This enumerates every `on*` handler property a real browser
+ * exposes on the HTML, SVG and Window prototype chains and requires the rule to
+ * cover it: a future handler that is spelled in another way, or that is one of
+ * the ordinary words, fails here. Names without a property are run in
+ * `event-handler-names.browser.test.tsx`.
  */
 import { describe, expect, it } from 'vitest'
-import { EVENT_HANDLER_ATTRS, isEventHandlerAttr } from '@pyreon/core'
+import { isEventHandlerAttr } from '@pyreon/core'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -26,23 +17,20 @@ function collectHandlerNames(o: object | null, into: Set<string>): void {
   let cur: object | null = o
   while (cur) {
     for (const n of Object.getOwnPropertyNames(cur)) {
-      // `on` + a lowercase letter: the IDL spelling of a handler. camelCase
-      // members are not handler attributes, and `on`/`once` cannot appear here.
-      if (n.length > 2 && n.startsWith('on') && n.charCodeAt(2) >= 97 && n.charCodeAt(2) <= 122) {
-        into.add(n)
-      }
+      // Whatever follows `on`: the rule has to know it.
+      if (n.length > 2 && n.startsWith('on')) into.add(n)
     }
     cur = Object.getPrototypeOf(cur)
   }
 }
 
-describe('EVENT_HANDLER_ATTRS covers the browser vocabulary', () => {
-  it('every `on*` IDL handler this browser exposes is in the set', () => {
+describe('isEventHandlerAttr covers the browser vocabulary', () => {
+  it('every `on*` property this browser exposes is an event-handler name', () => {
     const names = new Set<string>()
     // One element per prototype family that adds handlers of its own: HTML
-    // globals, <body> (Window-reflecting), media, form controls, <dialog>,
+    // globals, <body> (Window-reflecting), media, <canvas>, form controls, <dialog>,
     // plus SVG's root / animation / graphics elements, plus Window itself.
-    for (const tag of ['div', 'body', 'video', 'input', 'dialog']) {
+    for (const tag of ['div', 'body', 'video', 'canvas', 'input', 'dialog']) {
       collectHandlerNames(document.createElement(tag), names)
     }
     for (const tag of ['svg', 'animate', 'rect']) {
@@ -52,23 +40,6 @@ describe('EVENT_HANDLER_ATTRS covers the browser vocabulary', () => {
 
     expect(names.size, 'the enumeration itself must not silently collapse').toBeGreaterThan(100)
 
-    const missing = [...names].filter((n) => !EVENT_HANDLER_ATTRS.has(n)).sort()
-    expect(
-      missing,
-      `Unguarded event-handler names — add them to EVENT_HANDLER_ATTRS in ` +
-        `packages/core/core/src/url-guard.ts. Each one is a live sink: writing it ` +
-        `as an attribute executes its value.`,
-    ).toEqual([])
-  })
-
-  it('and `isEventHandlerAttr` agrees with the set on every one of them', () => {
-    // The predicate is what the sinks actually call; a name in the set that the
-    // probe rejects (or vice versa) would be a set nobody consults.
-    for (const n of EVENT_HANDLER_ATTRS) {
-      expect(isEventHandlerAttr(n), n).toBe(true)
-    }
-    for (const n of ['once', 'onyx', 'only', 'on', 'onX', 'class', 'href']) {
-      expect(isEventHandlerAttr(n), n).toBe(n === 'onX')
-    }
+    expect([...names].filter((n) => !isEventHandlerAttr(n)).sort()).toEqual([])
   })
 })

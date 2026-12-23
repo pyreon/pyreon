@@ -131,3 +131,87 @@ export const HANDLER_NAME_CASES: readonly { name: string; written: boolean }[] =
   { name: 'onyx', written: true },
   { name: 'on-click', written: true },
 ]
+
+/**
+ * Attribute names a browser compiles into an event handler: those of the
+ * specifications, and those found by running about 2,300 names in Chromium,
+ * Firefox and WebKit (2026-12-23). Test data, not a source of truth: the rule is
+ * `isEventHandlerAttr`, by the form of the name.
+ */
+export const HANDLER_NAMES: readonly string[] = [
+  'onabort', 'onactivate', 'onafterprint', 'onanimationcancel', 'onanimationend', 'onanimationiteration',
+  'onanimationstart', 'onappinstalled', 'onautocomplete', 'onautocompleteerror', 'onauxclick', 'onbeforecopy',
+  'onbeforecut', 'onbeforefilter', 'onbeforeinput', 'onbeforeinstallprompt', 'onbeforeload', 'onbeforematch',
+  'onbeforepaste', 'onbeforeprint', 'onbeforetoggle', 'onbeforeunload', 'onbeforexrselect', 'onbegin',
+  'onblur', 'oncancel', 'oncanplay', 'oncanplaythrough', 'onchange', 'onclick', 'onclose', 'oncommand',
+  'oncontentvisibilityautostatechange', 'oncontextlost', 'oncontextmenu', 'oncontextrestored', 'oncopy',
+  'oncuechange', 'oncut', 'ondblclick', 'ondevicemotion', 'ondeviceorientation',
+  'ondeviceorientationabsolute', 'ondrag', 'ondragend', 'ondragenter', 'ondragexit', 'ondragleave',
+  'ondragover', 'ondragstart', 'ondrop', 'ondurationchange', 'onelementgeometryupdate', 'onemptied',
+  'onencrypted', 'onend', 'onended', 'onenterpictureinpicture', 'onerror', 'onfocus', 'onfocusin',
+  'onfocusout', 'onformdata', 'onfullscreenchange', 'onfullscreenerror', 'ongamepadconnected',
+  'ongamepaddisconnected', 'ongesturechange', 'ongestureend', 'ongesturestart', 'ongotpointercapture',
+  'onhashchange', 'oninput', 'oninstallresult', 'oninvalid', 'onkeydown', 'onkeypress', 'onkeyup',
+  'onlanguagechange', 'onleavepictureinpicture', 'onload', 'onloadeddata', 'onloadedmetadata', 'onloadend',
+  'onloadstart', 'onlocation', 'onlostpointercapture', 'onmessage', 'onmessageerror', 'onmousedown',
+  'onmouseenter', 'onmouseleave', 'onmouselongtap', 'onmousemove', 'onmouseout', 'onmouseover', 'onmouseup',
+  'onmousewheel', 'onmozfullscreenchange', 'onmozfullscreenerror', 'onmozorientationchange',
+  'onmozpointerlockchange', 'onmozpointerlockerror', 'onoffline', 'ononline', 'onorientationchange',
+  'onoverflow', 'onpagehide', 'onpagereveal', 'onpageshow', 'onpageswap', 'onpaint', 'onpaste', 'onpause',
+  'onplay', 'onplaying', 'onpointercancel', 'onpointerdown', 'onpointerenter', 'onpointerleave',
+  'onpointerlockchange', 'onpointerlockerror', 'onpointermove', 'onpointerout', 'onpointerover',
+  'onpointerrawupdate', 'onpointerup', 'onpopstate', 'onprogress', 'onpromptaction', 'onpromptdismiss',
+  'onratechange', 'onrejectionhandled', 'onrepeat', 'onreset', 'onresize', 'onscroll', 'onscrollend',
+  'onscrollsnapchange', 'onscrollsnapchanging', 'onsearch', 'onsecuritypolicyviolation', 'onseeked',
+  'onseeking', 'onselect', 'onselectionchange', 'onselectstart', 'onslotchange', 'onstalled', 'onstorage',
+  'onstream', 'onsubmit', 'onsuspend', 'ontimeupdate', 'ontimezonechange', 'ontoggle', 'ontouchcancel',
+  'ontouchend', 'ontouchforcechange', 'ontouchmove', 'ontouchstart', 'ontransitioncancel', 'ontransitionend',
+  'ontransitionrun', 'ontransitionstart', 'onunderflow', 'onunhandledrejection', 'onunload',
+  'onvalidationstatuschange', 'onvolumechange', 'onwaiting', 'onwaitingforkey', 'onwebkitanimationend',
+  'onwebkitanimationiteration', 'onwebkitanimationstart', 'onwebkitbeginfullscreen',
+  'onwebkitcurrentplaybacktargetiswirelesschanged', 'onwebkitendfullscreen', 'onwebkitfullscreenchange',
+  'onwebkitfullscreenerror', 'onwebkitkeyadded', 'onwebkitkeyerror', 'onwebkitkeymessage',
+  'onwebkitmouseforcechanged', 'onwebkitmouseforcedown', 'onwebkitmouseforceup',
+  'onwebkitmouseforcewillbegin', 'onwebkitneedkey', 'onwebkitplaybacktargetavailabilitychanged',
+  'onwebkitpresentationmodechanged', 'onwebkittransitionend', 'onwheel', 'onzoom',
+]
+
+/** Names of the same form that are ordinary words, and are written. */
+export const ORDINARY_ON_NAMES: readonly string[] = [
+  'once', 'online', 'only', 'onboarding', 'ondemand', 'ongoing', 'onscreen', 'onset', 'onsite', 'onstage',
+  'onto', 'ontology', 'ontop', 'onward', 'onyx',
+]
+
+/** Every spelling and every other form of a name that starts with "on", and whether it is an event handler. */
+export const ON_NAME_FORMS: readonly (readonly [name: string, handler: boolean])[] = [
+  ['onclick', true],
+  ['onClick', true],
+  ['ONCLICK', true],
+  ['oNcLiCk', true],
+  ['OnClick', true],
+  ['onsomethingnew', true],
+  ['onAnything', true],
+  // Pyreon's prop spelling wins over the word, and over the rest of the name.
+  ['onScreen', true],
+  ['onLine', true],
+  ['onItem-selected', true],
+  ['ONCE', false],
+  ['Online', false],
+  ['on', false],
+  ['ON', false],
+  ['on-click', false],
+  ['ON-CLICK', false],
+  ['on:click', false],
+  ['on_click', false],
+  ['on1', false],
+  ['onclick2', false],
+  ['one-time', false],
+  ['xlink:onclick', false],
+  ['data-onclick', false],
+  // Only ASCII letters count.
+  ['on\u212Aeydown', false],
+  ['oncl\u0131ck', false],
+  ['oncl\u0130ck', false],
+  ['on\u017Fubmit', false],
+  ['\u00F6nclick', false],
+]
