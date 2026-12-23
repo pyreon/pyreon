@@ -1092,9 +1092,8 @@ does not work natively:
   (`locked.set(true)` at the top level of a file, or `const ready = lock()`):
   such code does not run natively, so give the value where it is declared, or
   set it in `onMount`;
-- `!`, `!!` and `Boolean(…)` on a value whose empty form counts as false on the
-  web only (a text, boolean or number that may be missing): compare it, as in
-  `token() !== null && token() !== ''`;
+- `!`, `!!` and `Boolean(…)` on a string union with an empty member
+  (`'' | 'admin'`): compare it, as in `role() !== null && role() !== ''`;
 - a `switch` case that runs on into the next: end it with `break` or `return`;
 - a read of `to.params`, `to.query` or `from`: a native guard receives the
   target path, so read `to.path`;
