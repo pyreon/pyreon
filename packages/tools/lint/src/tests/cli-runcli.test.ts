@@ -115,6 +115,9 @@ describe('runCli — a folder with code that its name leaves out', () => {
     writeFileSync(join(root, file), contents)
   }
 
+  /** The note is wrapped, and where it breaks depends on how long the path of the temp folder is. */
+  const unwrapped = (text: string): string => stripAnsi(text).replace(/\s+/g, ' ')
+
   it('is named, with the command that lints it', async () => {
     const root = fixture('package.json', '{ "name": "app" }')
     for (const file of ['src/a.ts', 'lib/own.ts', 'dist/styles.css']) put(root, file)
@@ -123,8 +126,8 @@ describe('runCli — a folder with code that its name leaves out', () => {
 
     const text = await run(root)
     expect(text.code).toBe(0)
-    // The same words as in `pyreon check`. Lines are wrapped, so compare without the breaks.
-    expect(stripAnsi(text.err).replace(/\s+/g, ' ')).toContain(skippedNote(`pyreon-lint ${root}`, [name]))
+    // The same words as in `pyreon check`.
+    expect(unwrapped(text.err)).toContain(skippedNote(`pyreon-lint ${root}`, [name]))
     const json = await run(root, '--format', 'json')
     expect(JSON.parse(json.out)).toMatchObject({ files: [{ filePath: join(root, 'src/a.ts') }], skipped: [name] })
 
@@ -141,7 +144,7 @@ describe('runCli — a folder with code that its name leaves out', () => {
     for (const file of ['app/package.json', 'app/src/a.ts', 'app/dist/a.js']) put(root, file)
     expect((await run(join(root, 'app'))).err).toBe('')
     put(root, 'app/lib/own.ts')
-    expect((await run(join(root, 'app'))).err).toMatch(/Skipped \S*\/app\/lib\/\. The/)
+    expect(unwrapped((await run(join(root, 'app'))).err)).toMatch(/Skipped \S*\/app\/lib\/\. The/)
   })
 })
 

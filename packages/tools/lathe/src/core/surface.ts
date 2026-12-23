@@ -121,20 +121,19 @@ export interface ApiSurface {
  * Render a type to a stable string.
  *
  * A STRING rather than a nested structure because the comparison is equality
- * and the output is a diff line a human reads. `depth` guards a self-recursive
- * model (`Node { children: Node[] }`), which `ref` closes in the IR but which
- * a nested inline object could still make deep.
+ * and the output is a diff line a human reads. It is always the WHOLE type: a
+ * `$ref` renders as its name, which closes every cycle, so what is left is a
+ * finite tree, and a part left out would be a contract change nobody hears of.
  */
-export function renderType(type: IrType | undefined, depth = 0): string {
+export function renderType(type: IrType | undefined): string {
   if (!type) return 'void'
-  if (depth > 6) return '…'
   switch (type.kind) {
     case 'string':
       return type.format ?? 'string'
     case 'enum':
       return `enum(${type.values.map((v) => JSON.stringify(v)).sort().join('|')})`
     case 'nullable':
-      return `${renderType(type.inner, depth)} | null`
+      return `${renderType(type.inner)} | null`
     case 'number':
       return type.integer ? 'integer' : 'number'
     // Only under `int64: 'bigint'`, where the generated type IS different
@@ -149,17 +148,17 @@ export function renderType(type: IrType | undefined, depth = 0): string {
     case 'unknown':
       return 'unknown'
     case 'array':
-      return `${renderType(type.items, depth + 1)}[]`
+      return `${renderType(type.items)}[]`
     case 'ref':
       return type.name
     case 'union':
       // SORTED: a spec reordering its `oneOf` is not a contract change, and a
       // diff that says otherwise trains people to ignore it.
-      return [...type.options.map((o) => renderType(o, depth + 1))].sort().join(' | ')
+      return [...type.options.map((o) => renderType(o))].sort().join(' | ')
     case 'object': {
       const fields = [...type.fields]
         .sort((a, b) => byCodeUnit(a.name, b.name))
-        .map((f) => `${f.name}${f.required ? '' : '?'}: ${renderType(f.type, depth + 1)}`)
+        .map((f) => `${f.name}${f.required ? '' : '?'}: ${renderType(f.type)}`)
       return `{ ${fields.join('; ')} }`
     }
   }

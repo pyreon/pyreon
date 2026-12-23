@@ -445,7 +445,7 @@ function streamFixture(
         ? STREAM_EVENTS.map(() => "{}")
         : STREAM_EVENTS.map((i) =>
             indentAfterFirst(
-              sampleValue(stream.event, doc, 0, undefined, i),
+              sampleValue(stream.event, doc, i),
               6,
             ),
           );

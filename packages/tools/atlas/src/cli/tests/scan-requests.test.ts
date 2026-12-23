@@ -49,12 +49,17 @@ export function NeedsAnswer() {
 }
 `
 
-/** Two bugs that no request has to do with, told after the report, and a request that was sent. Each ends the command. */
+/** Bugs that no request has to do with, told after the report, and a request that was sent. Each ends the command. */
 const BUGS = `import { h } from '@pyreon/core'
 import { DOWN } from './down'
 
 export function ThrowsLater() {
   const press = () => void setTimeout(function wait() { throw new Error('a bug in a timer') }, 150)
+  return h('button', { onClick: press }, 'Wait')
+}
+
+export function ThrowsALot() {
+  const press = () => void setTimeout(() => { throw new Error('x'.repeat(200000) + ' the end of the message') }, 150)
   return h('button', { onClick: press }, 'Wait')
 }
 
@@ -219,12 +224,22 @@ const scan = (runtime: string, ...flags: string[]): ReturnType<typeof scanProjec
 const scanProject = (runtime: string, project: string, ...flags: string[]): ReturnType<typeof atlas> =>
   atlas(runtime, 'scan', project, ...flags)
 
-function atlas(
+const atlas = (runtime: string, ...args: string[]): ReturnType<typeof run> => run(runtime, args)
+
+function run(
   runtime: string,
-  ...args: string[]
+  args: string[],
+  isSlowReader = false,
 ): Promise<{ status: number | null; output: string; stdout: string }> {
   return new Promise((done) => {
     const child = spawn(runtime, [BIN, ...args], { cwd: PKG, timeout: 300_000 })
+    if (isSlowReader) {
+      // It takes nothing until the error is told, and then lets the pipe fill up.
+      child.stderr.once('readable', () => {
+        child.stderr.pause()
+        setTimeout(() => child.stderr.resume(), 1_000)
+      })
+    }
     let output = ''
     let stdout = ''
     child.stdout.on('data', (chunk) => {
@@ -370,6 +385,12 @@ describe.each(['bun', 'node'])('a bug that ends atlas under %s', (runtime) => {
     const { status, output } = await atlas(runtime, 'verify', component, '--cwd', buggy)
     expect(status, output).toBe(1)
     expect(output).toMatch(new RegExp(`nobody handled this error.*\\nError: ${message}\\n.*src/bugs\\.ts:`))
+  }, 320_000)
+
+  it('is told to its end, also when it is longer than a pipe and its reader is slow', async () => {
+    const { status, output } = await run(runtime, ['verify', 'ThrowsALot', '--cwd', buggy], true)
+    expect(status, output.slice(0, 2_000)).toBe(1)
+    expect(output).toMatch(/x{200000} the end of the message\n[^]*src\/bugs\.ts:/)
   }, 320_000)
 
   it('is told after the report as well, when a request was closed before it', async () => {

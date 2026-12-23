@@ -33,6 +33,7 @@ import Module from 'node:module'
 import net from 'node:net'
 import { Readable, Stream } from 'node:stream'
 import { inspect } from 'node:util'
+import { endRun, printNow } from './end-run'
 import {
   type AllowRequests,
   answerTo,
@@ -304,7 +305,7 @@ function showUnhandled(scenario: string | undefined, error: string): void {
   if (refusedWhileActive) shown.add(key).add(place)
   const unhandled: UnhandledError = scenario === undefined ? { error } : { scenario, error }
   for (const { errors } of counting) errors.push(unhandled)
-  process.stderr.write(formatUnhandledError(unhandled))
+  printNow(formatUnhandledError(unhandled))
 }
 
 /**
@@ -373,8 +374,8 @@ function ownStackOf(error: unknown): string {
 function endProcess(error: unknown): void {
   const name = context.getStore()?.name
   const where = name === undefined ? '' : `, in ${name}`
-  process.stderr.write(`atlas: nobody handled this error, so the run ends${where}:\n${stackOf(error)}\n`)
-  process.exit(1)
+  printNow(`atlas: nobody handled this error, so the run ends${where}:\n${stackOf(error)}\n`)
+  endRun()
 }
 
 /**

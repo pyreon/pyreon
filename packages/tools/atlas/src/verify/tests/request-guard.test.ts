@@ -18,9 +18,13 @@ import { type Duplex, Readable, Stream } from 'node:stream'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensureDom } from '../dom'
+import { endRun, printNow } from '../end-run'
 import { closedRequestOf, countingUnhandled, endWithScan, guardBuiltInPackages, guardWindow, whileVerifying } from '../request-guard'
 import type { AllowRequests, RequestAnswer, SeenRequest } from '../requests'
 import { type CountingServer, countingServer } from './counting-server'
+
+// It ends the process. What it does is in `end-run.test.ts`.
+vi.mock('../end-run', () => ({ printNow: vi.fn(), endRun: vi.fn() }))
 
 interface DomWindow {
   fetch: typeof fetch
@@ -1137,10 +1141,7 @@ describe('a failure nobody handled', () => {
   }
 
   /** Nothing is written and nothing ends, but both are seen. */
-  const quiet = () => ({
-    write: vi.spyOn(process.stderr, 'write').mockReturnValue(true),
-    exit: vi.spyOn(process, 'exit').mockReturnValue(undefined as never),
-  })
+  const quiet = () => ({ write: vi.mocked(printNow).mockClear(), exit: vi.mocked(endRun).mockClear() })
   afterEach(() => {
     vi.restoreAllMocks()
     endWithScan(false)
@@ -1261,7 +1262,7 @@ describe('a failure nobody handled', () => {
     expect(exit).not.toHaveBeenCalled()
 
     whileVerifying({ name: 'pay--default' }, () => alone(() => heard(bug)))
-    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+    expect(exit).toHaveBeenCalledOnce()
     expect(write.mock.calls).toEqual([
       [`atlas: nobody handled this error, so the run ends, in pay--default:\n${bug.stack}\nCaused by: ${cause.stack}\n`],
     ])
@@ -1296,7 +1297,7 @@ describe('a failure nobody handled', () => {
     expect(exit).not.toHaveBeenCalled()
     late.throws(new Error('data is undefined'))
     expect(String(write.mock.lastCall![0])).toMatch(/nobody handled this error.*, in pay--default:\nError: data is undefined/)
-    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+    expect(exit).toHaveBeenCalledOnce()
   })
 
   it('goes to whoever listens for exceptions only', () => {
@@ -1396,6 +1397,6 @@ describe('a failure nobody handled', () => {
     expect(exit).not.toHaveBeenCalled()
     await new Promise((done) => setImmediate(done))
     alone(() => unhandled(bug))
-    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+    expect(exit).toHaveBeenCalledOnce()
   })
 })
