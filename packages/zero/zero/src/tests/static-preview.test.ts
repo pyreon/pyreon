@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { preview, type PreviewServer } from 'vite'
+import { type InlineConfig, type Plugin, preview, type PreviewServer } from 'vite'
 import { zeroPlugin } from '../vite-plugin'
 import type { ZeroConfig } from '../types'
 
@@ -51,7 +51,16 @@ async function build(root: string, files: Record<string, string>): Promise<void>
   }
 }
 
-async function serve(mode: ZeroConfig['mode'], options: { files?: Record<string, string>; base?: string; headers?: Record<string, string> } = {}) {
+interface Options {
+  base?: string
+  headers?: Record<string, string>
+  proxy?: Record<string, string>
+  appType?: InlineConfig['appType']
+  before?: Plugin
+  after?: Plugin
+}
+
+async function serve(mode: ZeroConfig['mode'], options: Options & { files?: Record<string, string> } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'static-preview-'))
   await build(root, options.files ?? DIST)
   await writeFile(join(root, 'outside.html'), 'outside')
@@ -63,14 +72,15 @@ async function serve(mode: ZeroConfig['mode'], options: { files?: Record<string,
   return start(root, mode, options)
 }
 
-async function start(root: string, mode: ZeroConfig['mode'], options: { base?: string; headers?: Record<string, string> } = {}) {
+async function start(root: string, mode: ZeroConfig['mode'], options: Options = {}) {
   const server = await preview({
     configFile: false,
     logLevel: 'silent',
     root,
     ...(options.base ? { base: options.base } : {}),
-    plugins: [zeroPlugin({ mode })],
-    preview: { port: 0, host: '127.0.0.1', headers: options.headers },
+    ...(options.appType ? { appType: options.appType } : {}),
+    plugins: [options.before, zeroPlugin({ mode }), options.after],
+    preview: { port: 0, host: '127.0.0.1', headers: options.headers, proxy: options.proxy },
   })
   open.push({ server, root })
   const { port } = server.httpServer.address() as AddressInfo
@@ -229,6 +239,66 @@ describe('the preview of a static build', () => {
     await build(root, redirecting([{ source: '/members', destination: '/team', statusCode: 308 }]))
     const answer = await get('/members')
     expect([answer.status, answer.headers.get('location')]).toEqual([308, '/team'])
+  })
+
+  describe('what the app decides itself', () => {
+    const answering = (form: 'direct' | 'returned'): Plugin => ({
+      name: 'api-of-the-app',
+      configurePreviewServer(server) {
+        const add = (): void => {
+          server.middlewares.use((req, res, next) => (req.url === '/api/time' ? void res.end('from the plugin') : next()))
+        }
+        if (form === 'returned') return add
+        add()
+      },
+    })
+
+    it.each([
+      ['before zero(), direct', { before: answering('direct') }],
+      ['before zero(), returned', { before: answering('returned') }],
+      ['after zero(), direct', { after: answering('direct') }],
+      ['after zero(), returned', { after: answering('returned') }],
+    ] as const)('a plugin %s', async (_what, options) => {
+      const get = await serve('ssg', options)
+
+      for (const accept of ['application/json', 'text/html', '*/*']) {
+        expect(await get('/api/time', { headers: { accept } })).toMatchObject({ status: 200, text: 'from the plugin' })
+      }
+      expect(await get('/nope')).toMatchObject({ status: 404, text: 'not found page' })
+    })
+
+    it('`preview.proxy`', async () => {
+      const api = createServer((_req, res) => res.end('from the proxy'))
+      await new Promise<void>((ready) => api.listen(0, '127.0.0.1', ready))
+      try {
+        const get = await serve('ssg', { proxy: { '/api': `http://127.0.0.1:${(api.address() as AddressInfo).port}` } })
+
+        expect((await get('/api/time')).text).toBe('from the proxy')
+      } finally {
+        await new Promise((closed) => api.close(closed))
+      }
+    })
+
+    // 'custom' ends in the last handler of Vite's server, which names the path.
+    const typeBy = (appType: 'spa' | 'custom'): Plugin => ({ name: 'type-of-the-app', config: () => ({ appType }) })
+    it.each([
+      ["'spa' in its config", { appType: 'spa' }, 200, /^home page$/],
+      ["'spa' by a plugin before zero()", { before: typeBy('spa') }, 200, /^home page$/],
+      ["'spa' by a plugin after zero()", { after: typeBy('spa') }, 200, /^home page$/],
+      ["'custom' in its config", { appType: 'custom' }, 404, /Cannot GET \/nope/],
+      ["'custom' by a plugin after zero()", { after: typeBy('custom') }, 404, /Cannot GET \/nope/],
+    ] as const)('an app that sets appType %s gets what Vite does for it', async (_what, options, status, text) => {
+      const answer = await (await serve('ssg', options))('/nope')
+
+      expect(answer.status).toBe(status)
+      expect(answer.text).toMatch(text)
+    })
+
+    it("a plugin that answers in an app with appType 'custom'", async () => {
+      const get = await serve('ssg', { after: answering('returned'), appType: 'custom' })
+
+      expect((await get('/api/time')).text).toBe('from the plugin')
+    })
   })
 
   it('works under a base', async () => {

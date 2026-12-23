@@ -132,16 +132,22 @@ export function staticPreviewPlugin(): Plugin {
       apply: (_config, env) => env.isPreview === true,
 
       // 'spa' is Vite's default: it sends every unknown path to the home page before a plugin is asked.
-      config: () => ({ appType: 'mpa' as const }),
+      // An app that sets `appType` itself, in its config or by a plugin, gets what Vite does for that type.
+      config: ({ appType }) => (appType === undefined ? { appType: 'mpa' } : null),
 
-      configurePreviewServer(server) {
-        const { root, preview, environments } = server.config
-        const distDir = resolve(root, environments['client']!.build.outDir)
+      configurePreviewServer: {
+        // The last one: it answers whatever is left, so a plugin of the app has to be asked before.
+        order: 'post',
+        handler(server) {
+          const { appType, root, preview, environments } = server.config
+          if (appType !== 'mpa') return
+          const distDir = resolve(root, environments['client']!.build.outDir)
 
-        // Returned, so it runs behind the proxy, `base` and the files that Vite serves.
-        return () => {
-          server.middlewares.use(staticHostMiddleware(distDir, preview.headers))
-        }
+          // Returned, so it runs behind the proxy, `base` and the files that Vite serves.
+          return () => {
+            server.middlewares.use(staticHostMiddleware(distDir, preview.headers))
+          }
+        },
       },
     },
     { devOnly: 'it stands in for the static host that serves the build' },
