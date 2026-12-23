@@ -38,7 +38,7 @@ finishes. Currently it prints one summary line at the end.
 **Phase**: Setup
 **Hit at**: First `bun run dev` — every page returns empty body.
 
-`create-pyreon-app hn-clone --template app --features query --packages meta`
+`bun create @pyreon/zero hn-clone --template app --features query --packages meta`
 produces a `src/routes/_layout.tsx` that references `app.store.sidebarOpen`
 and `app.store.toggleSidebar` but **the import and const declaration for
 `app` are stripped from the output**. The scaffold's template uses

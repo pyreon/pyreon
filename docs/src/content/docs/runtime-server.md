@@ -3,7 +3,7 @@ title: '@pyreon/runtime-server'
 description: SSR and SSG renderer that walks VNode trees and produces HTML strings or streams.
 ---
 
-`@pyreon/runtime-server` is Pyreon's server-side rendering (SSR) and static site generation (SSG) renderer. It walks VNode trees and produces HTML strings or streams. Signal accessors are called synchronously to snapshot their current value -- no effects are set up on the server. Async components are fully supported.
+`@pyreon/runtime-server` is Pyreon's server-side rendering (SSR) and static site generation (SSG) renderer. It walks VNode trees and produces HTML strings or streams. Signals are read once, while the page renders. Async components are fully supported.
 
 The four functions you call directly:
 
@@ -70,7 +70,6 @@ Render a VNode tree to a complete HTML string. Returns a `Promise<string>` becau
 
 ```tsx
 import { renderToString } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
 
 const html = await renderToString(<div class="greeting">Hello, world!</div>)
 // => '<div class="greeting">Hello, world!</div>'
@@ -80,7 +79,6 @@ const html = await renderToString(<div class="greeting">Hello, world!</div>)
 
 ```tsx
 import { renderToString } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
 import { App } from './App'
 
 const html = await renderToString(<App />)
@@ -265,15 +263,18 @@ Render a VNode tree to a Web-standard `ReadableStream<string>` for progressive s
 
 ```tsx
 import { renderToStream } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
 import { App } from './App'
 
-const stream = renderToStream(<App />)
+export function handler(_req: Request): Response {
+  const stream = renderToStream(<App />).pipeThrough(new TextEncoderStream())
 
-return new Response(stream, {
-  headers: { 'Content-Type': 'text/html' },
-})
+  return new Response(stream, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  })
+}
 ```
+
+`renderToStream` gives you text, and a `Response` sends bytes. `TextEncoderStream`, a web standard that Node and Bun have built in, turns one into the other.
 
 ### Streaming Behavior
 
@@ -516,29 +517,26 @@ app.get('/page', async (req, res) => {
 3. **Head management** -- collecting `<head>` tags across the render lifecycle
 
 ```tsx
-import { runWithRequestContext, renderToString } from '@pyreon/runtime-server'
-import {
-  createRouter,
-  preloadRoute,
-  serializeLoaderData,
-  stringifyLoaderDataForScript,
-} from '@pyreon/router'
-import { h } from '@pyreon/core'
+import { createRouter, preloadRoute, RouterProvider } from '@pyreon/router'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { App } from './App'
+import { routes } from './routes'
 
-app.get('*', async (req, res) => {
-  const result = await runWithRequestContext(async () => {
+app.use(async (req, res) => {
+  const html = await runWithRequestContext(async () => {
     const router = createRouter({ routes, url: req.url })
 
-    // Guards, lazy components and loaders, in the same context scope as the render
+    // Guards, lazy components and loaders, in the same context as the render
     await preloadRoute(router, req.url)
 
-    // Render in the same context scope
-    const html = await renderToString(<App router={router} />)
-
-    return { html, router }
+    return renderToString(
+      <RouterProvider router={router}>
+        <App />
+      </RouterProvider>,
+    )
   })
 
-  res.end(`<!DOCTYPE html><html><body>${result.html}</body></html>`)
+  res.send(`<!DOCTYPE html><html><body>${html}</body></html>`)
 })
 ```
 
@@ -583,32 +581,6 @@ const html = await runWithRequestContext(async () => {
 You do not need it. Every `renderToString` / `renderToStream` / `runWithRequestContext` call gets its own `@pyreon/store` registry automatically: the renderer publishes a per-request registry resolver on `globalThis`, and the store asks it on every access, so the order in which the two packages load does not matter. When the request ends, its stores are disposed. `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way.
 
 `configureStoreIsolation(setStoreRegistryProvider)` is kept for code that still calls it: it installs a provider that returns the same per-request registry, so it changes nothing. To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and where it returns `undefined` the store falls back to the renderer's request registry, then to the process default. See [Store → A custom provider](/docs/store#a-custom-provider-setstoreregistryprovider).
-
-### Full Server Setup
-
-```tsx
-import express from 'express'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
-import { App } from './App'
-
-const app = express()
-
-app.get('*', async (req, res) => {
-  const html = await runWithRequestContext(async () => {
-    return renderToString(<App />)
-  })
-
-  res.setHeader('Content-Type', 'text/html')
-  res.end(`<!DOCTYPE html>
-    <html>
-      <head><meta charset="UTF-8" /><title>My App</title></head>
-      <body><div id="app">${html}</div></body>
-    </html>`)
-})
-
-app.listen(3000)
-```
 
 ---
 
@@ -772,47 +744,53 @@ All text content and attribute values are HTML-escaped. The following characters
 
 ## SSR Patterns
 
+For an app with routes, start with [`createHandler`](/docs/server#ssr-handler-createhandler) from `@pyreon/server`. It runs guards and loaders, answers redirects and unknown addresses, collects your head tags and fills in the page. The patterns below are for the times you want to put the page together yourself.
+
+In all of them, `/client.js` stands for your built client script.
+
 ### Basic SSR with Web Standard Request/Response
+
+Bun, Deno, Cloudflare Workers and Hono all take a function like this one:
 
 ```tsx
 import { renderToString } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
 import { App } from './App'
 
-export async function handler(req: Request): Promise<Response> {
+export async function handler(_req: Request): Promise<Response> {
   const html = await renderToString(<App />)
 
   return new Response(
     `<!DOCTYPE html>
-    <html>
+    <html lang="en">
       <head><meta charset="UTF-8" /><title>My App</title></head>
-      <body><div id="app">${html}</div></body>
+      <body>
+        <div id="app">${html}</div>
+        <script type="module" src="/client.js"></script>
+      </body>
     </html>`,
-    { headers: { 'Content-Type': 'text/html' } },
+    { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
   )
 }
 ```
 
 ### SSR with Express
 
+`express.static` hands out the files in `public`. Every other address gets the page:
+
 ```tsx
 import express from 'express'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
+import { renderToString } from '@pyreon/runtime-server'
 import { App } from './App'
 
 const app = express()
 
 app.use(express.static('public'))
 
-app.get('*', async (req, res) => {
+app.use(async (_req, res) => {
   try {
-    const html = await runWithRequestContext(async () => {
-      return renderToString(<App />)
-    })
+    const html = await renderToString(<App />)
 
-    res.setHeader('Content-Type', 'text/html')
-    res.status(200).end(`<!DOCTYPE html>
+    res.send(`<!DOCTYPE html>
       <html lang="en">
         <head>
           <meta charset="UTF-8" />
@@ -827,28 +805,25 @@ app.get('*', async (req, res) => {
       </html>`)
   } catch (err) {
     console.error('SSR error:', err)
-    res.status(500).end('Internal Server Error')
+    res.status(500).send('Internal Server Error')
   }
 })
 
-app.listen(3000, () => console.log('Server running on port 3000'))
+app.listen(3000, () => console.log('Server running at http://localhost:3000'))
 ```
 
 ### SSR with Hono
 
 ```tsx
 import { Hono } from 'hono'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
+import { renderToString } from '@pyreon/runtime-server'
 import { App } from './App'
 
 const app = new Hono()
 
 app.get('*', async (c) => {
   try {
-    const html = await runWithRequestContext(async () => {
-      return renderToString(<App />)
-    })
+    const html = await renderToString(<App />)
 
     return c.html(`<!DOCTYPE html>
       <html lang="en">
@@ -870,23 +845,22 @@ app.get('*', async (c) => {
 export default app
 ```
 
+Hono serves files too: see [the Hono server](/docs/vite-plugin#production-with-hono) for a complete one.
+
 ### SSR with Node.js HTTP
 
 ```tsx
 import { createServer } from 'node:http'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
+import { renderToString } from '@pyreon/runtime-server'
 import { App } from './App'
 
-const server = createServer(async (req, res) => {
+const server = createServer(async (_req, res) => {
   try {
-    const html = await runWithRequestContext(async () => {
-      return renderToString(<App />)
-    })
+    const html = await renderToString(<App />)
 
-    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(`<!DOCTYPE html>
-      <html>
+      <html lang="en">
         <head><meta charset="UTF-8" /><title>My App</title></head>
         <body><div id="app">${html}</div></body>
       </html>`)
@@ -902,124 +876,123 @@ server.listen(3000)
 
 ### Streaming SSR with Document Shell
 
+The browser gets the top of the page at once and can start loading your styles while the app still renders:
+
 ```tsx
 import { renderToStream } from '@pyreon/runtime-server'
-import { h } from '@pyreon/core'
 import { App } from './App'
 
-export async function handler(req: Request): Promise<Response> {
-  const appStream = renderToStream(<App />)
+const shellStart = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>My App</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">`
 
-  const stream = new ReadableStream({
-    async start(controller) {
-      // Emit the document shell immediately
-      controller.enqueue(
-        `<!DOCTYPE html>
-        <html lang="en">
-          <head>
-            <meta charset="UTF-8" />
-            <title>My App</title>
-            <link rel="stylesheet" href="/styles.css" />
-          </head>
-          <body>
-            <div id="app">`,
-      )
+const shellEnd = `</div>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>`
 
-      // Pipe the app stream
-      const reader = appStream.getReader()
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        controller.enqueue(value)
-      }
+export function handler(_req: Request): Response {
+  const page = renderToStream(<App />).pipeThrough(
+    new TransformStream<string, string>({
+      start: (controller) => controller.enqueue(shellStart),
+      flush: (controller) => controller.enqueue(shellEnd),
+    }),
+  )
 
-      // Close the document shell
-      controller.enqueue(
-        `</div>
-            <script type="module" src="/client.js"></script>
-          </body>
-        </html>`,
-      )
-      controller.close()
-    },
-  })
-
-  return new Response(stream, {
-    headers: { 'Content-Type': 'text/html' },
+  return new Response(page.pipeThrough(new TextEncoderStream()), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
   })
 }
 ```
 
 ### SSR with Router Integration
 
+Create the router for the address that was asked for, let `preloadRoute` get the route ready, then render. The loader data travels along with the page, so the browser does not load it a second time:
+
 ```tsx
+import {
+  createRouter,
+  preloadRoute,
+  RouterProvider,
+  serializeLoaderData,
+  stringifyLoaderDataForScript,
+} from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { createRouter, preloadRoute } from '@pyreon/router'
-import { h } from '@pyreon/core'
-import { routes } from './routes'
 import { App } from './App'
+import { routes } from './routes'
 
 export async function handler(req: Request): Promise<Response> {
-  const url = new URL(req.url)
+  const { pathname, search } = new URL(req.url)
 
-  const html = await runWithRequestContext(async () => {
-    const router = createRouter({
-      routes,
-      url: url.pathname + url.search,
-    })
+  const { html, data } = await runWithRequestContext(async () => {
+    const router = createRouter({ routes, url: pathname + search })
 
     // Run the route's guards, load its lazy components and run its loaders
-    await preloadRoute(router, url.pathname + url.search, req)
+    await preloadRoute(router, pathname + search, req)
 
-    return renderToString(<App router={router} />)
+    const html = await renderToString(
+      <RouterProvider router={router}>
+        <App />
+      </RouterProvider>,
+    )
+
+    return { html, data: stringifyLoaderDataForScript(serializeLoaderData(router)) }
   })
 
   return new Response(
     `<!DOCTYPE html>
-    <html>
-      <head><meta charset="UTF-8" /></head>
+    <html lang="en">
+      <head><meta charset="UTF-8" /><title>My App</title></head>
       <body>
         <div id="app">${html}</div>
-        <script>window.__INITIAL_DATA__ = ${stringifyLoaderDataForScript(serializeLoaderData(router))};</script>
+        <script>window.__PYREON_LOADER_DATA__=${data}</script>
         <script type="module" src="/client.js"></script>
       </body>
     </html>`,
-    { headers: { 'Content-Type': 'text/html' } },
+    { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
   )
 }
 ```
 
+[`startClient`](/docs/server#startclient-full-app-hydration) reads that data in the browser. Redirects, the 404 status and errors are yours to answer in a handler like this one; `createHandler` answers them for you.
+
 ### SSR with Head Management
 
+`renderWithHead` renders the app and collects what your components pass to `useHead()`:
+
 ```tsx
-import { renderWithHead } from '@pyreon/head/ssr'
-import { h } from '@pyreon/core'
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 import { App } from './App'
 
-export async function handler(req: Request): Promise<Response> {
+const template = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--head-->
+  </head>
+  <body>
+    <div id="app"><!--app--></div>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>`
+
+export async function handler(_req: Request): Promise<Response> {
   const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
 
-  const htmlAttrStr = Object.entries(htmlAttrs)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(' ')
-  const bodyAttrStr = Object.entries(bodyAttrs)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(' ')
+  // Attributes from useHead() go into the template's own <html> and <body> tags
+  const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+    .replace('<!--head-->', () => head)
+    .replace('<!--app-->', () => html)
 
-  return new Response(
-    `<!DOCTYPE html>
-    <html ${htmlAttrStr}>
-      <head>
-        <meta charset="UTF-8" />
-        ${head}
-      </head>
-      <body ${bodyAttrStr}>
-        <div id="app">${html}</div>
-        <script type="module" src="/client.js"></script>
-      </body>
-    </html>`,
-    { headers: { 'Content-Type': 'text/html' } },
-  )
+  return new Response(page, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  })
 }
 ```
 
@@ -1032,11 +1005,9 @@ export async function handler(req: Request): Promise<Response> {
 Always wrap render calls in try/catch to handle errors from components, data fetching, or invalid VNode trees:
 
 ```tsx
-app.get('*', async (req, res) => {
+app.use(async (_req, res) => {
   try {
-    const html = await runWithRequestContext(async () => {
-      return renderToString(<App />)
-    })
+    const html = await renderToString(<App />)
     res.status(200).end(wrapHtml(html))
   } catch (err) {
     console.error('SSR render error:', err)

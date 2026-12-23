@@ -50,15 +50,17 @@ const userId = signal(1)
 function User() {
   const q = useQuery(() => ({
     queryKey: ['user', userId()],          // reads the signal → refetches on change
-    queryFn: () => fetch(`/api/users/${userId()}`).then((r) => r.json()),
+    queryFn: async () => {
+      const response = await fetch(`/api/users/${userId()}`)
+      // fetch does not fail on an error status, so throw here.
+      if (!response.ok) throw new Error(`The server answered ${response.status}`)
+
+      return response.json()
+    },
   }))
 
-  // Each field is its own signal — read them in reactive scopes (JSX).
-  return (
-    <div>
-      {() => (q.isPending() ? 'Loading…' : q.data()?.name)}
-    </div>
-  )
+  // Each field is its own signal. Read it in the JSX.
+  return <div>{q.isPending() ? 'Loading…' : q.data()?.name}</div>
 }
 ```
 
@@ -88,12 +90,12 @@ function AddPost() {
 
 - **Parallel** — `useQueries(() => [...])`, or the named form `defineQueries({ user: () => opts, posts: () => opts })` for a typed object instead of an array.
 - **Infinite** — `useInfiniteQuery(() => ({ queryKey, queryFn, getNextPageParam }))`.
-- **Suspense** — `useSuspenseQuery` inside a `QuerySuspense` boundary; pair `QueryErrorResetBoundary` with a sibling `ErrorBoundary` so a fallback "retry" clears the errored query.
+- **Suspense** — `useSuspenseQuery` with a [`QuerySuspense`](/docs/query#querysuspense) around the content. Pass it an `error` with a button that calls `refetch()`.
 - **Imperative access** — `useQueryClient()` for the nearest client; global spinners via `useIsFetching()` / `useIsMutating()` (each returns `Signal<number>`).
 
 ## Common pitfalls
 
-- **Passing `useQuery` options as an object literal.** `useQuery({ queryKey, queryFn })` captures the options once — the query never refetches when a key signal changes. Always wrap in a function: `useQuery(() => ({ ... }))`. (`@pyreon/lint`'s `query-options-as-function` rule and MCP `validate` both flag this.)
+- **Passing `useQuery` options as an object.** `useQuery({ queryKey, queryFn })` does not compile. The options are a function, `useQuery(() => ({ ... }))`, so that the query follows the signals in it. (`@pyreon/lint`'s `query-options-as-function` rule and MCP `validate` both flag this.)
 - **Reading a result field outside a reactive scope.** `const d = q.data()` at component-body top captures one value. Read `q.data()` inside JSX / an `effect` / a `computed` so it tracks.
 - **Forgetting the provider.** `useQueryClient()` throws if no `QueryClientProvider` is mounted above.
 

@@ -149,7 +149,7 @@ const { isDragging, dragData } = useDragMonitor({
 })
 
 ;<Show when={isDragging()}>
-  <div class="global-drag-overlay">Dragging: {() => dragData()?.name}</div>
+  <div class="global-drag-overlay">Dragging: {String(dragData()?.name ?? '')}</div>
 </Show>
 ```
 

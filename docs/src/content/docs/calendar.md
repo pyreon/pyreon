@@ -183,7 +183,8 @@ What it gives: `range()` (the visible window, end exclusive, a month with its le
 ## Views
 
 ```tsx
-import { CalendarToolbar, MonthView, WeekView } from '@pyreon/calendar/components'
+import type { Calendar } from '@pyreon/calendar'
+import { CalendarToolbar, MonthView } from '@pyreon/calendar/components'
 
 export function Planner(props: { calendar: Calendar }) {
   return (
@@ -402,9 +403,16 @@ The event is shown at its new place (`data-pending`) while the request is out; a
 
 ```tsx
 import { createCalendar } from '@pyreon/calendar'
-import { freeSlots } from '@pyreon/schedule/core'
+import { freeSlots, type WorkingHours } from '@pyreon/schedule/core'
 
-const hours = { 1: [{ from: '09:00', to: '17:00' }], 2: [{ from: '09:00', to: '17:00' }], 3: [{ from: '09:00', to: '17:00' }], 4: [{ from: '09:00', to: '17:00' }], 5: [{ from: '09:00', to: '16:00' }] }
+// 1 is Monday, 5 is Friday
+const hours: WorkingHours = {
+  1: [{ from: '09:00', to: '17:00' }],
+  2: [{ from: '09:00', to: '17:00' }],
+  3: [{ from: '09:00', to: '17:00' }],
+  4: [{ from: '09:00', to: '17:00' }],
+  5: [{ from: '09:00', to: '16:00' }],
+}
 
 const free = () => freeSlots({ within: weekWindow(), busy: bookings().map((b) => ({ start: b.start, end: b.end })), duration: { minutes: 30 } })
 

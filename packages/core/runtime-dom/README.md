@@ -102,11 +102,15 @@ The built-in sanitizer keeps an allowlist of tags. Attributes go through a denyl
 ## Templates
 
 ```ts
-const template = createTemplate('<div class="card"><h1></h1><p></p></div>')
-const el = template() // cloneNode under the hood
+const row = createTemplate<{ id: number; label: string }>('<li><b></b></li>', (el, item) => {
+  el.firstChild!.textContent = item.label
+  return null // or a cleanup function
+})
+
+// <For each={items()} by={(item) => item.id}>{row}</For>
 ```
 
-`createTemplate(html)` is the user-facing reusable cloneNode factory. The compiler-emitted `_tpl(html)` is the same primitive — emitted automatically for any JSX element tree with ≥1 DOM tag.
+`createTemplate(html, bind)` parses the HTML once. The function it returns clones the element and calls `bind` with the clone and the item. The compiler-emitted `_tpl(html)` is the same primitive — emitted automatically for any JSX element tree with ≥1 DOM tag.
 
 ## Compiler-emitted runtime helpers
 
@@ -141,8 +145,8 @@ import { Transition } from '@pyreon/runtime-dom'
 // or, for explicit tree-shake:
 // import { Transition } from '@pyreon/runtime-dom/transition'
 
-<Transition name="fade" mode="out-in">
-  <Show when={visible()}><div>Content</div></Show>
+<Transition name="fade" show={() => visible()}>
+  <div>Content</div>
 </Transition>
 ```
 

@@ -226,11 +226,14 @@ A production build scans `src/routes`. When no route exports a `loader` and ther
 
 A route passed to `startClient` / `createApp` by hand is not part of the scan. If one of those has a loader, the app refuses to start with a `[Pyreon]` error instead of rendering without its data. Set the value yourself and zero will not override it:
 
-```ts
-// vite.config.ts
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
+
 export default defineConfig({
   define: { 'globalThis.__PYREON_ROUTER_LOADERS__': 'true' },
-  plugins: [zero()],
+  plugins: [pyreon(), zero()],
 })
 ```
 
@@ -437,8 +440,9 @@ export const revalidate = 60
 export const loaderKey = ({ params }) => `user-${params.id}`
 export const gcTime = 0 // disable loader caching for auth-gated routes
 
-// Let a link prefetch run this route's `loader` (default: a prefetch loads
-// code only). Must be the literal `true`/`false`. Set it only when the loader
+// Let a `<RouterLink>` prefetch run this route's `loader` (default: a prefetch
+// loads code only, and `<Link>` always does). Must be the literal
+// `true`/`false`. Set it only when the loader
 // is safe for a visitor who may never open the page or whom its guard
 // refuses: idempotent, no side effects, access checked at the data source.
 // A `.server.ts` loader is never prefetched.
@@ -641,6 +645,7 @@ The client entry passes the islands registry and, to keep the app off these page
 ```ts
 // src/entry-client.ts
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({
@@ -828,7 +833,7 @@ import { Link, useLink, createLink, prefetchRoute } from '@pyreon/zero'
 | Prop               | Type                              | Default          | Description                                  |
 | ------------------ | --------------------------------- | ---------------- | -------------------------------------------- |
 | `href`             | `CheckHref<T>`                    | required         | Navigation target — a route, dynamic string, or external URL (typo-rejects a mistyped route once `typedRoutes` is on) |
-| `prefetch`         | `"hover" \| "viewport" \| "none"` | `"hover"`        | When to prefetch the route                   |
+| `prefetch`         | `"hover" \| "viewport" \| "none"` | `"hover"`        | When to load the route's code ahead of time  |
 | `activeClass`      | `string`                          | `"active"`       | Class when the link matches the current route |
 | `exactActiveClass` | `string`                          | `"exact-active"` | Class for exact route match                  |
 | `external`         | `boolean`                         | auto             | Force external (`true`) / internal (`false`), overriding auto-detection |
@@ -855,12 +860,20 @@ Same-origin absolute URLs are treated as internal by default (stripped to their 
 
 ```tsx
 // 1. useLink — composable, full control
-function CustomNav({ href, children }) {
-  const { isActive, isExactActive, navigate, prefetch } = useLink({ href })
+function CustomNav(props: { href: string; children?: VNodeChild }) {
+  const link = useLink(props)
+
   return (
-    <button class={isActive() ? 'active' : ''} onClick={navigate} onMouseEnter={prefetch}>
-      {children}
-    </button>
+    <a
+      ref={link.ref}
+      href={link.href()}
+      class={link.isActive() ? 'active' : ''}
+      onClick={link.handleClick}
+      onMouseEnter={link.handleMouseEnter}
+      onTouchStart={link.handleTouchStart}
+    >
+      {props.children}
+    </a>
   )
 }
 
@@ -874,7 +887,7 @@ const FancyLink = createLink((props) => (
 // 3. Link — the default <a>-based link (itself built via createLink)
 ```
 
-`prefetchRoute('/about')` imperatively prefetches a route's chunk + loader data.
+`prefetchRoute('/about')` loads a route's code ahead of time, as `<Link>` does. Neither runs a loader or a guard. To load the data ahead too, export `prefetchLoader = true` from the route file and link to it with [`<RouterLink>`](/docs/router#prefetch-strategies).
 
 ### Image
 
@@ -903,13 +916,19 @@ Build-time optimization (responsive variants, modern formats, generated placehol
 Optimized third-party script loading.
 
 ```tsx
-import { Script, useScript, createScript } from '@pyreon/zero'
+import { Script } from '@pyreon/zero'
 
-;<Script src="https://cdn.example.com/critical.js" strategy="beforeHydration" />
-<Script src="https://cdn.example.com/analytics.js" strategy="afterHydration" />
-<Script src="https://cdn.example.com/widget.js" strategy="onIdle" />
-<Script src="https://cdn.example.com/chat.js" strategy="onInteraction" />
-<Script src="https://cdn.example.com/video.js" strategy="onViewport" />
+export function Scripts() {
+  return (
+    <>
+      <Script src="https://cdn.example.com/critical.js" strategy="beforeHydration" />
+      <Script src="https://cdn.example.com/analytics.js" strategy="afterHydration" />
+      <Script src="https://cdn.example.com/widget.js" strategy="onIdle" />
+      <Script src="https://cdn.example.com/chat.js" strategy="onInteraction" />
+      <Script src="https://cdn.example.com/video.js" strategy="onViewport" />
+    </>
+  )
+}
 ```
 
 | Strategy          | Description                                                                     |
@@ -1056,7 +1075,7 @@ The constant is drift-locked by a test (any edit to `themeScript` fails CI until
 
 Built-in server middleware. Wire them into `createServer({ middleware: [...] })`.
 
-Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. To redirect, return `Response.redirect(new URL('/login', ctx.url), 302)`, with your `base` in the path if you set one. Other values are no answer: `false`, a string or an object with a `redirect` continues with a line in the server log (from 0.60 on they refuse the request). The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler and `onLimit` of `rateLimitMiddleware` follow it too.
+Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. To redirect, return `new Response(null, { status: 302, headers: { Location: '/login' } })`, with your `base` in the path if you set one. Other values are no answer: `false`, a string or an object with a `redirect` continues with a line in the server log (from 0.60 on they refuse the request). The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler and `onLimit` of `rateLimitMiddleware` follow it too.
 
 | Middleware                | Import path                  | Purpose                                            |
 | ------------------------- | ---------------------------- | -------------------------------------------------- |
@@ -2064,18 +2083,30 @@ import { faviconPlugin } from '@pyreon/zero/favicon'
 import { ogImagePlugin } from '@pyreon/zero/og-image'
 
 faviconPlugin({ source: './icon.svg', locales: { de: { source: './icon-de.svg' } } })
-ogImagePlugin({ templates: { default: './og-template.tsx' }, locales: { en: { title: 'My App' } } })
+ogImagePlugin({
+  templates: [
+    {
+      name: 'default',
+      background: './og-background.jpg',
+      layers: [{ text: { en: 'My app', de: 'Meine App' }, x: '50%', y: '50%' }],
+    },
+  ],
+  locales: ['en', 'de'],
+})
 ```
 
 `aiPlugin` writes `llms.txt` in the [llmstxt.org](https://llmstxt.org/) shape for every app: `# name`, a `> description` summary, the dynamic routes and API endpoints as plain lists (they are not fetchable URLs, and the format's `##` sections are link lists), a `## Pages` list of `- [path](url): description` links, then an `## Optional` link to the `llms-full.txt` it also writes. That last link means the file always holds at least one Markdown link, so it passes Lighthouse's **Agentic Browsing** `llms-txt` audit (an H1 and a link) even for an app with no static page. `llmsExtra` is appended as written: keep it to `##` sections of links to stay in the shape. Both files are served as `text/plain; charset=utf-8`, the type llms.txt readers expect.
 
 ## HTTPS in Development
 
-```ts
-import { https } from '@pyreon/zero/server'
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero, { https } from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [
+    pyreon(),
     zero(),
     https({ lan: true }),
   ],
@@ -2248,6 +2279,7 @@ A request whose locals hold a key set to a value is **per-visitor**: its respons
 
 ```ts
 import { keepCacheFront } from '@pyreon/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
 
 const server = createServer({ routes, apiRoutes })
 const logged = keepCacheFront((req: Request) => {
@@ -2310,7 +2342,8 @@ export const middleware = requireUser({ redirectTo: '/login' }) // 302 (303 afte
 ### Preview / draft mode (`@pyreon/zero/preview`)
 
 ```ts
-import { createPreviewHandler, isPreview, previewMiddleware } from '@pyreon/zero/preview'
+import { createPreviewHandler, previewMiddleware } from '@pyreon/zero/preview'
+import { createServer } from '@pyreon/zero/server'
 
 const secret = process.env.PREVIEW_SECRET!
 createServer({
@@ -2334,13 +2367,21 @@ export const loader = (ctx) => getCollection('blog', ctx) // drafts included in 
 ### Web Vitals (`@pyreon/zero/web-vitals`)
 
 ```ts
-import { reportWebVitals, sendToBeacon, webVitalsEndpoint } from '@pyreon/zero/web-vitals'
+// src/entry-client.ts
+import { reportWebVitals, sendToBeacon } from '@pyreon/zero/web-vitals'
 
-startClient({ routes })
-reportWebVitals(sendToBeacon('/api/vitals'))
+reportWebVitals(sendToBeacon('/api/vitals')) // after startClient
+```
 
-// server
-createServer({ routes, middleware: [webVitalsEndpoint('/api/vitals', (m) => log.info(m))] })
+```ts
+// src/entry-server.ts
+import { createServer } from '@pyreon/zero/server'
+import { webVitalsEndpoint } from '@pyreon/zero/web-vitals'
+
+export default createServer({
+  routes,
+  middleware: [webVitalsEndpoint('/api/vitals', (metric) => console.log(metric))],
+})
 ```
 
 Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activation-relative timings, session-window CLS, p98 INP with `durationThreshold: 40`, LCP finalized on first input or hide). Each metric carries `value`, `delta`, `rating`, `id`, `path` and `navigationType`. **Deviation:** on a client-side route change (the active router's `afterEach`, or the `router` option) CLS and INP are reported and reset per route (`navigationType: 'soft-navigation'`); LCP, FCP and TTFB are reported for the initial hard load only. No attribution build, no bfcache re-reporting, no first-input fallback for browsers without `interactionId`.

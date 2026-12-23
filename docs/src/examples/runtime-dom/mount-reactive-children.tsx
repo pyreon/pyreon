@@ -1,49 +1,45 @@
+import { elementRef, onUnmount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { mount } from '@pyreon/runtime-dom'
+
+function Counter() {
+  const count = signal(0)
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
+}
 
 /**
- * Migrated from `<Playground>` — mount() + reactive children.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Mount puts a component into the box, and the count inside it stays up to date.
+ * `mount` returns a function that takes it out again: the next one starts at 0.
  */
 export default function MountReactiveChildren() {
-  // mount() takes a VNode tree and inserts it into a host element.
-  // The `<ul>` here is built by an ACCESSOR (`() => ...`) — when
-  // items() changes, the accessor re-runs and rebuilds every `<li>`
-  // from scratch. That's fine for a handful of short-lived rows, but
-  // it does NOT reconcile by identity: use `<For each by>` instead
-  // (see the "core" example group) when the list is large or items
-  // carry local state (focus, animation, input) that must survive a
-  // reorder/insert without remounting.
-  const items = signal(['Apple', 'Banana', 'Cherry'])
-  const draft = signal('')
+  const box = elementRef<HTMLDivElement>()
+  const mounted = signal(false)
+  let unmount = () => {}
 
-  const add = () => {
-    const v = draft().trim()
-    if (!v) return
-    items.update(i => [...i, v])
-    draft.set('')
+  const show = () => {
+    const element = box()
+    if (!element) return
+    unmount = mount(<Counter />, element)
+    mounted.set(true)
   }
+  const hide = () => {
+    unmount()
+    mounted.set(false)
+  }
+  onUnmount(() => unmount())
 
-  return h('div', { class: 'col' },
-    h('div', { class: 'row' },
-      h('input', {
-        placeholder: 'Add an item…',
-        style: { flex: 1, minWidth: '0' },
-        onInput: (e: any) => draft.set(e.target.value),
-        onKeydown: (e: any) => { if (e.key === 'Enter') add() },
-      }),
-      h('button', { onClick: add }, 'Add'),
-    ),
-    h('div', { class: 'card' }, () =>
-      items().length === 0
-        ? h('div', { class: 'muted' }, 'Empty list — try adding an item.')
-        : h('ul', { style: { margin: 0, paddingLeft: '20px' } },
-            ...items().map(item => h('li', { style: { padding: '2px 0' } }, item)),
-          ),
-    ),
+  return (
+    <div class="col">
+      <div class="row">
+        <button disabled={mounted()} onClick={show}>
+          Mount
+        </button>
+        <button disabled={!mounted()} onClick={hide}>
+          Unmount
+        </button>
+      </div>
+      <div ref={box} class="card" style={{ minHeight: '60px' }} />
+    </div>
   )
 }

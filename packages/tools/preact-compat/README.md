@@ -9,22 +9,29 @@ Preact-compatible API shim — write Preact-style code that runs on Pyreon's rea
 ## Install
 
 ```bash
-bun add @pyreon/preact-compat
-```
-
-Then alias your Preact imports (or use `pyreon({ compat: 'preact' })` from `@pyreon/vite-plugin` for zero code changes):
-
-```ts
-import { h, render, Fragment } from '@pyreon/preact-compat'
-import { useState, useEffect } from '@pyreon/preact-compat/hooks'
-import { signal, computed } from '@pyreon/preact-compat/signals'
+bun add @pyreon/preact-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
+**1. Turn the layer on** in the Vite config:
+
+```ts
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({ plugins: [pyreon({ compat: 'preact' })] })
+```
+
+The option points every import from `preact`, `preact/hooks`, `preact/compat` and `@preact/signals` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the first hook fails.
+
+**2. Keep your code.** Named imports stay as they are:
+
 ```tsx
-import { h, render } from '@pyreon/preact-compat'
-import { useState, useEffect } from '@pyreon/preact-compat/hooks'
+import { render } from 'preact'
+import { useEffect, useState } from 'preact/hooks'
 
 function Counter() {
   const [count, setCount] = useState(0)
@@ -34,15 +41,18 @@ function Counter() {
   }, [count])
 
   return (
-    <div>
-      <p>Count: {count}</p>
-      <button onClick={() => setCount((prev) => prev + 1)}>+1</button>
-    </div>
+    <button class="counter" onClick={() => setCount((previous) => previous + 1)}>
+      Clicked {count} times
+    </button>
   )
 }
 
 render(<Counter />, document.getElementById('app')!)
 ```
+
+`import React from 'preact/compat'` does not load in this version: write `import * as React from 'preact/compat'`.
+
+You can also import from `@pyreon/preact-compat` and its `/hooks` and `/signals` directly, which is the same code.
 
 ## Subpath exports
 
@@ -63,7 +73,7 @@ render(<Counter />, document.getElementById('app')!)
 | Reactive engine                            | VDOM diff + reconciliation                   | Pyreon signals driving a per-component re-render                                                                                                                                                                                       |
 | **Nested child state across an _ancestor_ re-render** | Preserved (reconciliation by position/key) | **Reset** — a parent re-render rebuilds the child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to their initial values and `useEffect([])` re-fires. Lift such state up, or avoid re-rendering the ancestor. |
 | Class lifecycle                            | Full lifecycle                               | `componentDidMount` / `componentDidUpdate` / `componentWillUnmount` / `shouldComponentUpdate` fire; `componentDidCatch` / `getDerivedStateFromError` / `getDerivedStateFromProps` / `getSnapshotBeforeUpdate` are **not** implemented (no class-based error boundaries) |
-| `useLayoutEffect`                          | Fires synchronously before paint             | Same as `useEffect` — Pyreon has no paint distinction                                                                                                                                                                                |
+| `useLayoutEffect`                          | Fires synchronously before paint             | Runs before the elements are in the page; measure in `useEffect` |
 | Signals `.value`                           | Native Preact Signals API                    | Wrapped Pyreon signals with the same `.value` interface                                                                                                                                                                              |
 | `version`                                  | Real Preact version                          | Reports `10.0.0-pyreon` — gates on Preact 10 work; exact-version equality won't match                                                                                                                                                |
 
@@ -90,27 +100,6 @@ useEffect(() => {
 ### Signals subpath
 
 `@pyreon/preact-compat/signals` mirrors `@preact/signals` — `signal(initial)` / `computed(fn)` / `effect(fn)` / `batch(fn)` — and the returned objects expose a `.value` getter/setter so existing `@preact/signals` consumer code keeps working.
-
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `preact` / `preact/hooks` / `preact/compat` / `@preact/signals` import to this package — no code changes:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'preact' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/preact-compat"
-  }
-}
-```
 
 ## Gotchas
 

@@ -5,7 +5,7 @@ description: "65 signal-based hooks: state (useToggle/useCounter/usePrevious/use
 
 > **Generated** from `hooks`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [hooks](/docs/hooks).
 
-Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: hooks return `Signal<T>` / `Computed<T>` accessors, never plain values, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
+Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: a value that can change is a signal, an accessor or a property that reads one, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
 
 ## Multiplatform
 
@@ -77,7 +77,7 @@ useInfiniteScroll(() => loadMore(), { threshold: 200, hasMore: () => more() })
 useFocusTrap(() => modalEl)                // traps Tab inside the element while it's present (null = inert)
 const scroll = useScrollLock()             // scroll.lock() / scroll.unlock() — one hold on the page lock shared with @pyreon/core lockScroll
 
-// 5. Responsive — driven by theme breakpoints, NOT raw media queries.
+// 5. Responsive — a breakpoint name, or the answer to one media query.
 const bp = useBreakpoint()                 // () => string — active breakpoint name ('xs'|'sm'|'md'|'lg'|'xl')
 const isMobile = useMediaQuery('(max-width: 640px)')
 const colorScheme = useColorScheme()       // Signal<'light' | 'dark'> from prefers-color-scheme
@@ -104,7 +104,7 @@ const notifs = useNotifications()           // local notification: notifs.notify
 // 8. Composition primitives.
 const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
 useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-useIsomorphicLayoutEffect(() => measure())          // useLayoutEffect on client, no-op on SSR
+useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
 
 // 9. More state + lifecycle.
 const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
@@ -134,7 +134,7 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
 | [`useInfiniteScroll`](#useinfinitescroll-hook) | hook | `IntersectionObserver`-based infinite loading. |
 | [`useMergedRef`](#usemergedref-hook) | hook | Combine multiple refs into a single callback ref — used when forwarding `props.ref` while also keeping a local ref to… |
 | [`useUpdateEffect`](#useupdateeffect-hook) | hook | Watch-style effect that skips the initial run — tracks `source` and fires `callback(newVal, oldVal)` only when… |
-| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect-hook) | hook | Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. |
+| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect-hook) | hook | Another name for `onMount`: runs once, in the browser, and not on the server. |
 | [`useCounter`](#usecounter-hook) | hook | Reactive numeric counter — the numeric companion to useToggle. |
 | [`useWindowScroll`](#usewindowscroll-hook) | hook | Track the window scroll offset reactively via a passive `scroll` listener (auto-removed on unmount), plus an SSR-safe… |
 | [`useDocumentVisibility`](#usedocumentvisibility-hook) | hook | Track the Page Visibility state (`document.visibilityState`) reactively — `"hidden"` when the tab is… |
@@ -418,7 +418,7 @@ useFocusTrap(() => dialogRef())            // focus is trapped while the dialog 
 (breakpoints?: Record<string, number>) => () => string
 ```
 
-Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), driven by the **theme** breakpoints, not raw media queries — reads `theme.breakpoints` so swapping themes (or unit systems) Just Works. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries.
+Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), from the width of the window. The names start at 0, 576, 768, 992 and 1200 px; pass your own map to use other names and widths. It does not read the theme. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries.
 
 **Example**
 
@@ -429,7 +429,7 @@ const bp = useBreakpoint()
 
 **Common mistakes**
 
-- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` reads theme breakpoints only; use `useMediaQuery` for arbitrary media queries
+- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` knows window widths only; use `useMediaQuery` for arbitrary media queries
 
 **See also:** `useMediaQuery`
 
@@ -629,15 +629,17 @@ useUpdateEffect(() => value(), (val) => api.save(val))
 (fn: () => void | (() => void)) => void
 ```
 
-Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. Use when you need to read DOM measurements before the next paint without triggering an SSR mismatch warning.
+Another name for `onMount`: runs once, in the browser, and not on the server. To measure an element, wait one microtask.
 
 **Example**
 
 ```tsx
 const ref = signal<HTMLDivElement | null>(null)
 useIsomorphicLayoutEffect(() => {
-  const el = ref()
-  if (el) widthSig.set(el.getBoundingClientRect().width)
+  queueMicrotask(() => {
+    const el = ref()
+    if (el) widthSig.set(el.getBoundingClientRect().width)
+  })
 })
 ```
 
@@ -2011,10 +2013,10 @@ setCrashTransport((report) => fetch('/api/crashes', { method: 'POST', body: repo
 
 > **Use `useControllableState` for controlled/uncontrolled — never reimplement:** `useControllableState({ value, defaultValue, onChange })` is the canonical controlled/uncontrolled pattern. Every primitive in `@pyreon/ui-primitives` uses it. Reimplementing the `isControlled + signal + getter` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass `value` as a FUNCTION (`() => props.checked`) so the controlled prop read tracks reactively; `defaultValue` is a PLAIN value captured once as the uncontrolled initial.
 
-> **Hooks return signals, not plain values:** Every hook returns `Signal<T>` / `Computed<T>` / accessor objects — never plain values. Read by calling: `size().width`, `bp().md`, `online()`. This is the cost of fine-grained reactivity but the reward is composition: hooks chain into `effect` / `computed` directly without re-bridging into Pyreon's reactivity graph.
+> **Two ways to read a value:** Most hooks give functions that you call: `size().width`, `online()`, `open()`. Some, such as `useGeolocation`, give an object whose properties read a signal: `geo.latitude`. In JSX write such a property in a function, `{() => geo.latitude}`, and never take it out by destructuring, or it stops changing. Both kinds work in `effect` and `computed`.
 
 > **SSR-safe by construction:** Every hook that touches a browser API (`window`, `document`, `navigator`, `IntersectionObserver`, `ResizeObserver`, `MediaQueryList`) is guarded so SSR returns a sensible default and the listener is registered inside `onMount`. Do not wrap hook calls in `if (typeof window !== "undefined")` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
 
 > **Auto-cleanup on unmount — never call `addEventListener` directly:** Every observer/listener/timer hook (`useEventListener`, `useClickOutside`, `useElementSize`, `useIntersection`, `useInterval`, `useTimeout`, `useIdle`, etc.) registers an `onUnmount` cleanup. In primitives, never reach for raw `addEventListener` / `removeEventListener` — use `useEventListener`. The framework lint rules `pyreon/no-raw-addeventlistener` and `pyreon/no-raw-setinterval` flag direct DOM listener / timer registration in component code.
 
-> **`useBreakpoint` reads the theme, `useMediaQuery` is raw:** `useBreakpoint()` reads `theme.breakpoints` so swapping themes (or unit systems) Just Works — use it for layout decisions tied to the design system. `useMediaQuery("(max-width: 640px)")` is a raw media-query escape hatch — use it for one-off queries that don't correspond to a theme breakpoint (`(prefers-contrast: more)`, `(orientation: landscape)`, etc.).
+> **`useBreakpoint` gives a name, `useMediaQuery` answers one query:** `useBreakpoint()` gives the name of the current breakpoint, such as `"md"`. It has its own widths and does not read the theme: pass your map, `useBreakpoint({ phone: 0, tablet: 768 })`, to use yours. `useMediaQuery("(prefers-contrast: more)")` is `true` or `false` for any media query.

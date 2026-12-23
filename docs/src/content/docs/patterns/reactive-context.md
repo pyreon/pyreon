@@ -60,8 +60,8 @@ const ModeCtx = createReactiveContext('light')
 provide(ModeCtx, () => mode())
 
 function Consumer() {
-  const { mode: currentMode } = useContext(ModeCtx)   // typeof is `() => T`, destructure fails
-  // Even if destructure worked, currentMode would be a static copy.
+  // TS error: `useContext(ModeCtx)` is a function, it has no `mode`.
+  const { mode: currentMode } = useContext(ModeCtx)
 }
 ```
 

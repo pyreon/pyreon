@@ -1,24 +1,38 @@
-import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { batchUrlUpdates, useUrlState } from '@pyreon/url-state'
 
 /**
- * Migrated from `<Playground>` — URL-synced State.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Change the page or the order and look at the address bar: `?page=2&sort=date`.
+ * Reload, and the values are still there. A value that equals its default is left out.
  */
 export default function URLSyncedState() {
-  const page = signal(1)
-  const sort = signal('name')
+  const page = useUrlState('page', 1)
+  const sort = useUrlState('sort', 'name')
 
-  return h('div', {},
-    h('div', {}, () => 'Page: ' + page() + ' | Sort: ' + sort()),
-    h('div', { style: { marginTop: '8px', display: 'flex', gap: '8px' } },
-      h('button', { onClick: () => page.update(p => p + 1) }, 'Next Page'),
-      h('button', { onClick: () => page.set(1) }, 'Reset'),
-      h('button', { onClick: () => sort.set(sort() === 'name' ? 'date' : 'name') }, () => 'Sort: ' + sort()),
-    ),
+  const reset = () =>
+    batchUrlUpdates(() => {
+      page.reset()
+      sort.reset()
+    })
+
+  return (
+    <div class="col">
+      <div class="row">
+        <button disabled={page() <= 1} onClick={() => page.set(page() - 1)}>
+          Previous
+        </button>
+        <span>Page {page()}</span>
+        <button onClick={() => page.set(page() + 1)}>Next</button>
+        <label class="row">
+          Sort by
+          <select value={sort()} onChange={(e) => sort.set(e.currentTarget.value)}>
+            <option value="name">Name</option>
+            <option value="date">Date</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <button onClick={reset}>Reset and clean the address bar</button>
+      </div>
+    </div>
   )
 }

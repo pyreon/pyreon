@@ -43,7 +43,7 @@ function PostActions(props: { post: Post }) {
 }
 
 // Provide via context (recommended for SSR / testing isolation)
-;<PermissionsProvider instance={can}>
+;<PermissionsProvider value={can}>
   <App />
 </PermissionsProvider>
 ```
@@ -66,7 +66,7 @@ function PostActions(props: { post: Post }) {
 ### `PermissionsProvider` / `usePermissions()`
 
 ```tsx
-<PermissionsProvider instance={can}>
+<PermissionsProvider value={can}>
   <App />
 </PermissionsProvider>
 
@@ -156,7 +156,7 @@ Per-request permissions via the provider:
 const can = createPermissions(fromRole(req.user.role))
 
 renderToString(
-  <PermissionsProvider instance={can}>
+  <PermissionsProvider value={can}>
     <App />
   </PermissionsProvider>,
 )

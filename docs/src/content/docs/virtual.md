@@ -1,24 +1,18 @@
 ---
 title: Virtual
-description: Reactive TanStack Virtual adapter for efficient list and grid virtualization.
+description: Show lists and grids with thousands of rows and keep only the visible ones in the page.
 ---
 
 <ProductPitch id="virtual" />
 
 <LiveDemo id="virtual" />
 
-`@pyreon/virtual` is the Pyreon adapter for [TanStack Virtual](https://tanstack.com/virtual). It provides reactive virtualizer hooks that return signals for virtual items, total size, and scrolling state. Efficiently render thousands of items by only mounting the visible ones plus a configurable overscan buffer.
+`@pyreon/virtual` shows long lists and big grids. Only the rows that the reader can see are in the page, so a list with 10,000 rows has a few dozen elements. It is the Pyreon adapter for [TanStack Virtual](https://tanstack.com/virtual).
 
-The package provides two hooks:
+- **`useVirtualizer`** for a list in a box that scrolls
+- **`useWindowVirtualizer`** for a list that scrolls with the page
 
-- **`useVirtualizer`** -- for element-based scroll containers (e.g., a `div` with `overflow: auto`)
-- **`useWindowVirtualizer`** -- for window-based scrolling (the browser viewport is the scroll container)
-
-Both hooks return reactive signals that update automatically when the user scrolls, the item count changes, or item sizes are remeasured.
-
-Because Pyreon renders without a virtual DOM, rendering rows with a keyed `<For by={row => row.index}>` makes a scroll **patch only the entering and leaving rows** — the rows that stay in the window do zero work. A virtual-DOM adapter (`@tanstack/react-virtual`) instead re-renders its virtualizer component and reconciles the whole visible window on every scroll. Both wrap the identical `@tanstack/virtual-core` engine, so the difference is purely the adapter — see [Fine-Grained Rows](#fine-grained-rows-with-for-and-item) below.
-
-> The examples below use `virtualItems().map(...)` for brevity. That form is correct but re-mounts every visible row on each scroll. For the fine-grained behavior above, render with a keyed `<For>` — and for dynamically-measured lists, position rows with `item(index)`. See [Fine-Grained Rows](#fine-grained-rows-with-for-and-item).
+You need it for hundreds or thousands of rows. A shorter list works with [`<For>`](/docs/patterns/keyed-lists) alone.
 
 <PackageBadge name="@pyreon/virtual" href="/docs/virtual" />
 
@@ -44,618 +38,455 @@ yarn add @pyreon/virtual
 
 :::
 
-TanStack Virtual core is included as a dependency -- core utilities and types are re-exported from `@pyreon/virtual` for convenience, so you do not need to install `@tanstack/virtual-core` separately.
+TanStack Virtual comes with the package. Its functions and types are exported from `@pyreon/virtual` too.
 
----
+## Basic Usage
 
-<Example file="./examples/virtual/virtual-scrolling-10-000-rows" title="Virtual Scrolling (10,000 rows)" />
-
-## Element-Based Virtualization
-
-### useVirtualizer
-
-Create a virtualizer for an element-based scroll container. Options are passed as a function so reactive signals can be read inside -- the virtualizer updates automatically when those signals change.
-
-```tsx
+```tsx title="src/NameList.tsx"
 // @check
-import { defineComponent } from '@pyreon/core'
+import { For } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { useVirtualizer } from '@pyreon/virtual'
 
-const VirtualList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
+export function NameList(props: { names: string[] }) {
+  const box = signal<HTMLElement | null>(null)
 
   const virtual = useVirtualizer(() => ({
-    count: 10000,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => 35,
+    count: props.names.length,
+    getScrollElement: () => box(),
+    estimateSize: () => 35, // the height of a row in pixels
+    overscan: 5, // rows above and below the visible part
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '400px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            Row {item.index}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-})
-```
-
-### How It Works
-
-1. The virtualizer observes the scroll container's rect and scroll offset using `observeElementRect` and `observeElementOffset`
-2. Based on the container size, estimated item sizes, and current scroll position, it calculates which items are visible
-3. It returns only the visible items (plus overscan) as `VirtualItem` objects
-4. When the user scrolls, the virtualizer recalculates and updates the reactive signals
-5. An `effect` tracks the reactive options function, so a change to `count` or another option triggers an automatic recalculation. Sizes already estimated are cached, so a changed `estimateSize` result takes effect after `virtual.instance.measure()` (see [Reactive Options](#reactive-options))
-
-### UseVirtualizerResult
-
-The return value from `useVirtualizer` provides:
-
-| Property       | Type                                        | Description                                                                 |
-| -------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
-| `instance`     | `Virtualizer<TScrollElement, TItemElement>` | The underlying TanStack Virtual instance with all methods                   |
-| `virtualItems` | `Signal<VirtualItem[]>`                     | Reactive list of currently visible virtual items                            |
-| `totalSize`    | `Signal<number>`                            | Total scrollable size in pixels (height for vertical, width for horizontal) |
-| `isScrolling`  | `Signal<boolean>`                           | Whether the user is currently scrolling                                     |
-| `item`         | `(index) => { start(); size(); lane() }`    | Fine-grained per-index measurement accessors — see [Fine-Grained Rows](#fine-grained-rows-with-for-and-item) |
-
-## Fine-Grained Rows with `<For>` and `item()`
-
-Pyreon has no virtual DOM. Which pattern you use to render rows decides how much work each scroll costs.
-
-**Fixed-size lists — keyed `<For>`, read the captured item.** A row's `start = index × size` is invariant, so a keyed `<For by={row => row.index}>` reuses staying rows without re-running their render — only entering/leaving rows touch the DOM:
-
-```tsx
-import { For } from '@pyreon/core'
-
-const v = useVirtualizer(() => ({
-  count: items.length,
-  getScrollElement: () => parentRef(),
-  estimateSize: () => 40,
-  overscan: 5,
-}))
-
-<div style={() => `height: ${v.totalSize()}px; position: relative`}>
-  <For each={() => v.virtualItems()} by={(row) => row.index}>
-    {(row) => (
-      <div
-        style={() =>
-          `position: absolute; top: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`
-        }
-      >
-        {items[row.index]}
-      </div>
-    )}
-  </For>
-</div>
-```
-
-**Dynamically-measured lists (`measureElement`) — read `item(index)`.** When item sizes are measured after render, a remeasure above a row shifts the row's position. But with a keyed `<For>`, the staying row is **not** re-rendered — so its captured `row.start` is a **stale snapshot**. Read the reactive per-index `item(row.index).start()` / `.size()` / `.lane()` instead. These are signals the adapter updates in place, so a staying row re-positions correctly, and only the rows that actually moved patch the DOM:
-
-```tsx
-<For each={() => v.virtualItems()} by={(row) => row.index}>
-  {(row) => {
-    const m = v.item(row.index) // per-index reactive start/size/lane
-    return (
-      <div
-        data-index={row.index}
-        ref={(el) => el && v.instance.measureElement(el)}
-        style={() => `position: absolute; top: 0; width: 100%; transform: translateY(${m.start()}px)`}
-      >
-        {items[row.index]}
-      </div>
-    )
-  }}
-</For>
-```
-
-`item()` costs nothing until the first call — a fixed-size list that never calls it pays zero extra. Each field (`start`/`size`/`lane`) is lazily allocated on first read and gated on numeric equality, so a fixed-size scroll fires zero of the unchanged rows' signals.
-
-| Pattern | Fixed-size | Dynamic (`measureElement`) |
-| ------- | ---------- | -------------------------- |
-| `.map()` | Correct, re-mounts all visible rows each scroll | Correct, re-mounts all visible rows |
-| `<For>` + captured `row.start` | **Best** — staying rows do zero work | **Stale** — staying rows don't re-position ❌ |
-| `<For>` + `item(row.index).start()` | Best — staying rows do zero work | **Correct + fine-grained** — only moved rows patch |
-
-### UseVirtualizerOptions
-
-The options function should return a `VirtualizerOptions` object. The adapter automatically provides defaults for `observeElementRect`, `observeElementOffset`, and `scrollToFn` -- you can override them if needed.
-
-| Option                 | Type                                  | Default                 | Description                                              |
-| ---------------------- | ------------------------------------- | ----------------------- | -------------------------------------------------------- |
-| `count`                | `number`                              | _required_              | Total number of items                                    |
-| `getScrollElement`     | `() => Element \| null`               | _required_              | Returns the scroll container element                     |
-| `estimateSize`         | `(index: number) => number`           | _required_              | Estimated size of each item in pixels                    |
-| `overscan`             | `number`                              | `1`                     | Number of extra items to render outside the visible area |
-| `horizontal`           | `boolean`                             | `false`                 | Enable horizontal virtualization                         |
-| `gap`                  | `number`                              | `0`                     | Gap between items in pixels                              |
-| `paddingStart`         | `number`                              | `0`                     | Padding before the first item in pixels                  |
-| `paddingEnd`           | `number`                              | `0`                     | Padding after the last item in pixels                    |
-| `enabled`              | `boolean`                             | `true`                  | Enable/disable the virtualizer                           |
-| `onChange`             | `(instance, sync) => void`            | --                      | Callback on virtualizer state change                     |
-| `rangeExtractor`       | `(range: Range) => number[]`          | `defaultRangeExtractor` | Custom function to extract which indices to render       |
-| `keyExtractor`         | `(index: number) => Key`              | `defaultKeyExtractor`   | Custom function to extract a key for each item           |
-| `measureElement`       | `(el: TItemElement) => number`        | --                      | Custom measurement function for dynamic sizing           |
-| `scrollMargin`         | `number`                              | `0`                     | Offset to apply to scroll position calculations          |
-| `observeElementRect`   | `(instance, cb) => () => void`        | `observeElementRect`    | Custom rect observer (auto-provided)                     |
-| `observeElementOffset` | `(instance, cb) => () => void`        | `observeElementOffset`  | Custom offset observer (auto-provided)                   |
-| `scrollToFn`           | `(offset, options, instance) => void` | `elementScroll`         | Custom scroll function (auto-provided)                   |
-| `more`                 | `LoadMore`                            | --                      | `loadMore(source, { threshold? })`: load the next page near the end — see [Infinite Scrolling](#infinite-scrolling-pattern) |
-
-### Reactive Options
-
-Because options are passed as a function, any signals read inside are tracked. When those signals change, the virtualizer automatically recalculates:
-
-```tsx
-const count = signal(100)
-const itemSize = signal(50)
-
-const virtual = useVirtualizer(() => ({
-  count: count(), // tracked
-  getScrollElement: () => parentRef(),
-  estimateSize: () => itemSize(), // tracked
-}))
-
-// Later: updating count re-renders the virtualizer
-count.set(200)
-// => virtual.totalSize() is now 10000 (200 * 50)
-
-// Updating item size requires measure() to invalidate the cache
-itemSize.set(100)
-virtual.instance.measure()
-// => virtual.totalSize() is now 20000 (200 * 100)
-```
-
-### The onChange Callback
-
-You can provide an `onChange` callback to react to virtualizer state changes. The adapter wraps this callback to update its reactive signals (virtualItems, totalSize, isScrolling) and then forwards the call to your handler:
-
-```tsx
-const virtual = useVirtualizer(() => ({
-  count: 1000,
-  getScrollElement: () => parentRef(),
-  estimateSize: () => 35,
-  onChange: (instance, isSync) => {
-    console.log('Visible range:', instance.range)
-    console.log('Is syncing:', isSync)
-  },
-}))
-```
-
-### Lifecycle
-
-The virtualizer hooks into Pyreon's component lifecycle:
-
-- **`onMount`** -- calls `instance._didMount()` to start observing the scroll container, then performs an initial calculation
-- **`onUnmount`** -- disposes the reactive effect and cleans up the mount observers
-
-This means the virtualizer only observes the scroll container while the component is mounted. Once unmounted, all observers and effects are cleaned up automatically.
-
-### Enabled/Disabled State
-
-Set `enabled: false` to disable the virtualizer. When disabled, `virtualItems()` returns an empty array and `totalSize()` returns `0`:
-
-```tsx
-const isActive = signal(true)
-
-const virtual = useVirtualizer(() => ({
-  count: 1000,
-  getScrollElement: () => parentRef(),
-  estimateSize: () => 35,
-  enabled: isActive(),
-}))
-
-// Disable the virtualizer
-isActive.set(false)
-// virtual.virtualItems() => []
-// virtual.totalSize() => 0
-```
-
----
-
-## Window-Based Virtualization
-
-### useWindowVirtualizer
-
-Create a virtualizer that uses the browser window as the scroll container. You do not need to provide a scroll element -- the adapter automatically handles `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn`, and `initialOffset`.
-
-```tsx
-import { defineComponent } from '@pyreon/core'
-import { useWindowVirtualizer } from '@pyreon/virtual'
-
-const WindowVirtualList = defineComponent(() => {
-  const virtual = useWindowVirtualizer(() => ({
-    count: 10000,
-    estimateSize: () => 35,
-  }))
-
-  return () => (
-    <div
-      style={{
-        height: `${virtual.totalSize()}px`,
-        width: '100%',
-        position: 'relative',
-      }}
-    >
-      {virtual.virtualItems().map((item) => (
-        <div
-          key={item.index}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: `${item.size}px`,
-            transform: `translateY(${item.start}px)`,
+  return (
+    <div ref={(el) => box.set(el)} style={{ height: '400px', overflow: 'auto' }}>
+      <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+        <For each={virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => {
+            const place = virtual.item(row.index)
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${place.size()}px`,
+                  transform: `translateY(${place.start()}px)`,
+                }}
+              >
+                {props.names[row.index]}
+              </div>
+            )
           }}
-        >
-          Row {item.index}
-        </div>
-      ))}
+        </For>
+      </div>
     </div>
   )
-})
+}
 ```
 
-### UseWindowVirtualizerResult
+Every virtual list has these four parts:
 
-| Property       | Type                                | Description                             |
-| -------------- | ----------------------------------- | --------------------------------------- |
-| `instance`     | `Virtualizer<Window, TItemElement>` | The underlying virtualizer instance     |
-| `virtualItems` | `Signal<VirtualItem[]>`             | Reactive list of visible virtual items  |
-| `totalSize`    | `Signal<number>`                    | Total scrollable size in pixels         |
-| `isScrolling`  | `Signal<boolean>`                   | Whether the user is currently scrolling |
-| `item`         | `(index) => { start(); size(); lane() }` | Fine-grained per-index measurement accessors (see [Fine-Grained Rows](#fine-grained-rows-with-for-and-item)) |
+1. **A box with a height** that scrolls. Without a height nothing scrolls, and all rows count as visible.
+2. **An inner element as tall as all rows together**, `virtual.totalSize()`. It gives the scrollbar the right length.
+3. **The visible rows** from `virtual.virtualItems()`. The key is `row.index`, the position in your list.
+4. **The place of a row** from `virtual.item(row.index)`: `start()` is the distance from the top, `size()` is the height.
 
-### Window Virtualizer Defaults
+### Fine-Grained Rows with `<For>` and `item()`
 
-The window virtualizer automatically provides:
+A row of a `<For>` is [built once for each key](/docs/patterns/keyed-lists). When the reader scrolls, only the rows that come in are built, and the rows that stay are left alone.
 
-| Option                 | Default                                  |
-| ---------------------- | ---------------------------------------- |
-| `getScrollElement`     | `() => window` (with SSR safety check)   |
-| `observeElementRect`   | `observeWindowRect`                      |
-| `observeElementOffset` | `observeWindowOffset`                    |
-| `scrollToFn`           | `windowScroll`                           |
-| `initialOffset`        | `window.scrollY` (with SSR safety check) |
+`row.start` and `row.size` are therefore the numbers from the moment when the row was built. If a row above turns out to be taller than its estimate, all rows below it must move, and `row.start` does not follow. `virtual.item(row.index).start()` does. The same goes for the content: read it by position in the JSX, `{props.names[row.index]}` or `{items()[row.index]?.name}`, and the row shows the current item after the list changes.
 
-All of these can be overridden if needed:
-
-```tsx
-const virtual = useWindowVirtualizer(() => ({
-  count: 1000,
-  estimateSize: () => 50,
-  // Custom scroll function for smooth scrolling
-  scrollToFn: (offset, options, instance) => {
-    window.scrollTo({ top: offset, behavior: 'smooth' })
-  },
-}))
-```
-
-### When to Use Window vs. Element Virtualization
-
-Use **`useWindowVirtualizer`** when:
-
-- The list is the main content of the page
-- You want the browser scrollbar to control scrolling
-- The list takes up the full viewport height
-
-Use **`useVirtualizer`** when:
-
-- The list is inside a fixed-height container
-- You have multiple scrollable areas on the same page
-- The list is inside a modal, sidebar, or panel
-
----
+<Example file="./examples/virtual/virtual-scrolling-10-000-rows" title="Virtual Scrolling (10,000 rows)" />
 
 ## Variable Size Items
 
-For items with different heights (or widths in horizontal mode), you have two approaches: known sizes and dynamic measurement.
-
 ### Known Variable Sizes
 
-If you know the size of each item upfront, return it from `estimateSize`:
+If you know the height of each row, return it from `estimateSize`:
 
 ```tsx
-const itemSizes = [50, 80, 35, 120, 60, 45, 90, 70, 55, 100]
+const heights = [50, 80, 35, 120, 60]
 
 const virtual = useVirtualizer(() => ({
-  count: itemSizes.length,
-  getScrollElement: () => parentRef(),
-  estimateSize: (index) => itemSizes[index],
+  count: heights.length,
+  getScrollElement: () => box(),
+  estimateSize: (index) => heights[index] ?? 50,
 }))
 ```
 
 ### Dynamic Measurement with measureElement
 
-For items whose size is determined by their content (and cannot be known upfront), use dynamic measurement. The virtualizer measures each element after it is rendered:
+If the content decides the height, let the virtualizer measure the rows. There are three differences to the first example: the row has `data-index` and a `ref`, and it has no `height`.
 
-```tsx
-import { useVirtualizer, measureElement } from '@pyreon/virtual'
+```tsx title="src/CommentList.tsx"
+// @check
+import { For } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { useVirtualizer } from '@pyreon/virtual'
 
-const VirtualList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
-  const items = signal(generateVariableHeightItems(1000))
+interface Comment {
+  id: number
+  author: string
+  text: string
+}
+
+export function CommentList(props: { comments: Comment[] }) {
+  const box = signal<HTMLElement | null>(null)
 
   const virtual = useVirtualizer(() => ({
-    count: items().length,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => 50, // rough estimate, will be corrected after measurement
-    measureElement, // enable dynamic measurement
+    count: props.comments.length,
+    getScrollElement: () => box(),
+    estimateSize: () => 80, // a guess until the row is measured
+    overscan: 5,
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '400px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
+  return (
+    <div ref={(el) => box.set(el)} style={{ height: '400px', overflow: 'auto' }}>
+      <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+        <For each={virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div
+              data-index={row.index}
+              ref={(el) => virtual.instance.measureElement(el)}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${virtual.item(row.index).start()}px)`,
+              }}
+            >
+              <strong>{props.comments[row.index]?.author}</strong>
+              <p>{props.comments[row.index]?.text}</p>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  )
+}
+```
+
+- `data-index` tells the virtualizer which row it measures.
+- The position must come from `virtual.item(row.index).start()`. With `row.start` the rows overlap as soon as one of them is taller than the estimate.
+- A margin on the row itself is not measured. Use padding, or the `gap` option for space between the rows.
+
+### Expandable Items with Remeasurement
+
+A measured row is measured again when its height changes, so a row can open and close. You do not have to tell the virtualizer:
+
+```tsx title="src/FaqList.tsx"
+// @check
+import { For, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { useVirtualizer } from '@pyreon/virtual'
+
+interface Question {
+  title: string
+  answer: string
+}
+
+export function FaqList(props: { questions: Question[] }) {
+  const box = signal<HTMLElement | null>(null)
+  const open = signal<number | null>(null)
+
+  const virtual = useVirtualizer(() => ({
+    count: props.questions.length,
+    getScrollElement: () => box(),
+    estimateSize: () => 50,
+  }))
+
+  return (
+    <div ref={(el) => box.set(el)} style={{ height: '500px', overflow: 'auto' }}>
+      <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+        <For each={virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div
+              data-index={row.index}
+              ref={(el) => virtual.instance.measureElement(el)}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${virtual.item(row.index).start()}px)`,
+              }}
+            >
+              <button
+                type="button"
+                aria-expanded={open() === row.index}
+                onClick={() => open.update((old) => (old === row.index ? null : row.index))}
+              >
+                {props.questions[row.index]?.title}
+              </button>
+              <Show when={open() === row.index}>
+                <div style={{ padding: '10px' }}>{props.questions[row.index]?.answer}</div>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  )
+}
+```
+
+Keep the open row in a signal outside the row, as here. A row that scrolls out of view is removed, and its own signals with it.
+
+### Rendering Different Item Types
+
+Rows can look different. Choose the content by the type of the item, and give each type its own estimate:
+
+```tsx
+interface ListItem {
+  type: 'header' | 'item' | 'separator'
+  text: string
+}
+
+const estimates = { header: 60, item: 45, separator: 20 }
+
+const virtual = useVirtualizer(() => ({
+  count: items().length,
+  getScrollElement: () => box(),
+  estimateSize: (index) => estimates[items()[index]?.type ?? 'item'],
+}))
+
+function RowContent(props: { item: ListItem | undefined }) {
+  return (
+    <Switch fallback={<p>{props.item?.text}</p>}>
+      <Match when={props.item?.type === 'header'}>
+        <h3>{props.item?.text}</h3>
+      </Match>
+      <Match when={props.item?.type === 'separator'}>
+        <hr />
+      </Match>
+    </Switch>
+  )
+}
+```
+
+In the row, write `<RowContent item={items()[row.index]} />`.
+
+### Estimate Size Matters
+
+The scrollbar and the first positions come from `estimateSize`. If the estimate is far from the real height, the content jumps while the rows are measured. Use the typical height, not the smallest one, and different estimates for different kinds of rows.
+
+## Window-Based Virtualization
+
+### useWindowVirtualizer
+
+The list scrolls with the page, so there is no box and no `getScrollElement`:
+
+```tsx title="src/ArticleList.tsx"
+// @check
+import { For, onMount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { useWindowVirtualizer } from '@pyreon/virtual'
+
+export function ArticleList(props: { titles: string[] }) {
+  const list = signal<HTMLElement | null>(null)
+  const top = signal(0) // the space above the list
+
+  onMount(() => {
+    queueMicrotask(() => {
+      const el = list()
+      if (el) top.set(el.getBoundingClientRect().top + window.scrollY)
+    })
+  })
+
+  const virtual = useWindowVirtualizer(() => ({
+    count: props.titles.length,
+    estimateSize: () => 35,
+    overscan: 5,
+    scrollMargin: top(),
+  }))
+
+  return (
+    <div
+      ref={(el) => list.set(el)}
+      style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}
+    >
+      <For each={virtual.virtualItems()} by={(row) => row.index}>
+        {(row) => (
           <div
-            key={item.index}
-            data-index={item.index}
-            ref={(el) => virtual.instance.measureElement(el)}
             style={{
               position: 'absolute',
               top: 0,
               left: 0,
               width: '100%',
-              transform: `translateY(${item.start}px)`,
+              height: '35px',
+              transform: `translateY(${virtual.item(row.index).start() - top()}px)`,
             }}
           >
-            <div style={{ padding: '10px' }}>{items()[item.index].content}</div>
+            {props.titles[row.index]}
           </div>
-        ))}
-      </div>
+        )}
+      </For>
     </div>
   )
-})
-```
-
-Key points for dynamic measurement:
-
-1. Pass `measureElement` in the options to enable dynamic measurement
-2. Set `data-index=&#123;item.index&#125;` on each item element so the virtualizer can identify it
-3. Call `virtual.instance.measureElement(el)` via a `ref` callback on each item
-4. Do **not** set a fixed `height` on items -- let them size naturally based on content
-5. Provide a reasonable `estimateSize` as the initial guess -- the virtualizer uses this for items that have not been measured yet
-
-> **Rendering with a keyed `<For>`?** The `.map()` above re-mounts every visible row on each scroll, so captured positions are always fresh. If you switch to a keyed `<For by={row => row.index}>` for fine-grained updates, you **must** position rows with `virtual.item(row.index).start()` instead of the captured `row.start` — otherwise a staying row won't re-position when a remeasure shifts it. See [Fine-Grained Rows](#fine-grained-rows-with-for-and-item).
-
-### Estimate Size Matters
-
-The `estimateSize` function provides the initial size guess for unmeasured items. A good estimate reduces layout shifts during scrolling:
-
-```tsx
-// Bad: estimate is 50px but most items are 200px -- causes jump on first scroll
-estimateSize: () => 50
-
-// Good: estimate matches the average item height
-estimateSize: () => 180
-
-// Best: different estimates per item type
-estimateSize: (index) => {
-  const item = items()[index]
-  return item.type === 'header' ? 60 : item.type === 'image' ? 300 : 100
 }
 ```
 
----
+`scrollMargin` is the distance from the top of the page to the list. `start()` counts from the top of the page, so take the same distance off again. The list has its position [one microtask after `onMount`](/docs/core#focus-and-measure). If nothing stands above the list, you can leave out both.
+
+Use `useWindowVirtualizer` when the list is the main content of the page. Use `useVirtualizer` for a list in a panel, a dialog or a sidebar, or when a page has several lists that scroll on their own.
+
+### Window Virtualizer Defaults
+
+| Option                 | Default                                  |
+| ---------------------- | ---------------------------------------- |
+| `getScrollElement`     | the window                               |
+| `observeElementRect`   | `observeWindowRect`                      |
+| `observeElementOffset` | `observeWindowOffset`                    |
+| `scrollToFn`           | `windowScroll`                           |
+| `initialOffset`        | `window.scrollY`                         |
+
+You can replace each of them. All of them are safe on the server.
 
 ## Horizontal Virtualization
 
-Set `horizontal: true` to virtualize horizontally. The `totalSize` signal represents the total width, and items are positioned using `translateX`:
+Set `horizontal: true`. Then `estimateSize` is a width, `totalSize()` is the width of the whole list, and `start()` counts from the left:
 
 ```tsx
-const HorizontalList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
+function ColumnStrip() {
+  const box = signal<HTMLElement | null>(null)
 
   const virtual = useVirtualizer(() => ({
     count: 10000,
-    getScrollElement: () => parentRef(),
+    getScrollElement: () => box(),
     estimateSize: () => 150,
     horizontal: true,
   }))
 
-  return () => (
-    <div
-      ref={(el) => parentRef.set(el)}
-      style={{
-        width: '600px',
-        overflow: 'auto',
-      }}
-    >
-      <div
-        style={{
-          width: `${virtual.totalSize()}px`,
-          height: '200px',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              height: '100%',
-              width: `${item.size}px`,
-              transform: `translateX(${item.start}px)`,
-            }}
-          >
-            Column {item.index}
-          </div>
-        ))}
+  return (
+    <div ref={(el) => box.set(el)} style={{ width: '600px', overflow: 'auto' }}>
+      <div style={{ width: `${virtual.totalSize()}px`, height: '200px', position: 'relative' }}>
+        <For each={virtual.virtualItems()} by={(column) => column.index}>
+          {(column) => (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                height: '100%',
+                width: '150px',
+                transform: `translateX(${virtual.item(column.index).start()}px)`,
+              }}
+            >
+              Column {column.index}
+            </div>
+          )}
+        </For>
       </div>
     </div>
   )
-})
+}
 ```
 
-Horizontal virtualization also works with `useWindowVirtualizer`:
-
-```tsx
-const virtual = useWindowVirtualizer(() => ({
-  count: 10000,
-  estimateSize: () => 200,
-  horizontal: true,
-}))
-```
-
----
+`useWindowVirtualizer` has the same option.
 
 ## Grid Virtualization (Rows + Columns)
 
-To virtualize a 2D grid, use two virtualizers -- one for rows and one for columns:
+A grid has two virtualizers with the same box: one for the rows and one for the columns.
 
-```tsx
-const VirtualGrid = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
+```tsx title="src/VirtualGrid.tsx"
+// @check
+import { For } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { useVirtualizer } from '@pyreon/virtual'
 
-  const rowCount = 10000
-  const columnCount = 50
-  const rowHeight = 40
-  const columnWidth = 120
+export function VirtualGrid() {
+  const box = signal<HTMLElement | null>(null)
 
-  const rowVirtualizer = useVirtualizer(() => ({
-    count: rowCount,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => rowHeight,
+  const rows = useVirtualizer(() => ({
+    count: 10000,
+    getScrollElement: () => box(),
+    estimateSize: () => 40,
   }))
 
-  const columnVirtualizer = useVirtualizer(() => ({
-    count: columnCount,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => columnWidth,
+  const columns = useVirtualizer(() => ({
+    count: 50,
+    getScrollElement: () => box(),
+    estimateSize: () => 120,
     horizontal: true,
   }))
 
-  return () => (
-    <div
-      ref={(el) => parentRef.set(el)}
-      style={{ height: '500px', width: '800px', overflow: 'auto' }}
-    >
+  return (
+    <div ref={(el) => box.set(el)} style={{ height: '500px', width: '800px', overflow: 'auto' }}>
       <div
         style={{
-          height: `${rowVirtualizer.totalSize()}px`,
-          width: `${columnVirtualizer.totalSize()}px`,
+          height: `${rows.totalSize()}px`,
+          width: `${columns.totalSize()}px`,
           position: 'relative',
         }}
       >
-        {rowVirtualizer.virtualItems().map((virtualRow) => (
-          <>
-            {columnVirtualizer.virtualItems().map((virtualColumn) => (
-              <div
-                key={`${virtualRow.index}-${virtualColumn.index}`}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: `${virtualColumn.size}px`,
-                  height: `${virtualRow.size}px`,
-                  transform: `translateX(${virtualColumn.start}px) translateY(${virtualRow.start}px)`,
-                }}
-              >
-                Cell {virtualRow.index},{virtualColumn.index}
-              </div>
-            ))}
-          </>
-        ))}
+        <For each={rows.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                height: '40px',
+                transform: `translateY(${rows.item(row.index).start()}px)`,
+              }}
+            >
+              <For each={columns.virtualItems()} by={(column) => column.index}>
+                {(column) => (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '120px',
+                      height: '40px',
+                      transform: `translateX(${columns.item(column.index).start()}px)`,
+                    }}
+                  >
+                    {row.index}, {column.index}
+                  </div>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
       </div>
     </div>
   )
-})
+}
 ```
 
-### Grid Performance Notes
-
-- Each scroll event updates both virtualizers, causing visible cells to be recalculated
-- The total number of rendered cells is `visibleRows * visibleColumns`, which remains small regardless of grid dimensions
-- For very large grids (millions of cells), keep the cell rendering function lightweight
-
----
+The number of cells in the page is the number of visible rows times the number of visible columns.
 
 ## Gaps and Padding
 
-### Gap Between Items
-
-Use the `gap` option to add spacing between items without changing item sizes:
+`gap` is the space between two rows. `paddingStart` and `paddingEnd` are the space before the first row and after the last one. All are in pixels, and `totalSize()` contains them:
 
 ```tsx
 const virtual = useVirtualizer(() => ({
   count: 100,
-  getScrollElement: () => parentRef(),
+  getScrollElement: () => box(),
   estimateSize: () => 50,
-  gap: 10, // 10px between each item
-}))
-
-// Total size: 100 * 50 + 99 * 10 = 5990px
-```
-
-### Padding
-
-Add padding before the first item and after the last item:
-
-```tsx
-const virtual = useVirtualizer(() => ({
-  count: 10,
-  getScrollElement: () => parentRef(),
-  estimateSize: () => 50,
+  gap: 10,
   paddingStart: 20,
   paddingEnd: 30,
 }))
-
-// Total size: 10 * 50 + 20 + 30 = 550px
+// totalSize() is 100 * 50 + 99 * 10 + 20 + 30 = 6040
 ```
-
-Padding shifts all item positions. The first item starts at `paddingStart` pixels from the top.
-
----
 
 ## Scroll To
 
-Use the virtualizer instance methods to programmatically scroll to specific items or positions.
-
-### Scroll to Index
+The methods are on `virtual.instance`:
 
 ```ts
-// Scroll to item 500 (default alignment: "auto")
 virtual.instance.scrollToIndex(500)
-
-// Scroll with specific alignment
-virtual.instance.scrollToIndex(500, { align: 'start' })
 virtual.instance.scrollToIndex(500, { align: 'center' })
-virtual.instance.scrollToIndex(500, { align: 'end' })
-virtual.instance.scrollToIndex(500, { align: 'auto' })
+virtual.instance.scrollToOffset(1000) // pixels
+virtual.instance.scrollToOffset(0, { behavior: 'smooth' }) // back to the top
 ```
-
-Alignment options:
 
 | Align      | Behavior                                                   |
 | ---------- | ---------------------------------------------------------- |
@@ -664,211 +495,25 @@ Alignment options:
 | `"center"` | Centers the item in the container                          |
 | `"end"`    | Aligns the item to the end (bottom/right) of the container |
 
-### Scroll to Offset
-
-```ts
-// Scroll to a specific pixel offset
-virtual.instance.scrollToOffset(1000)
-
-// With smooth scrolling behavior
-virtual.instance.scrollToOffset(1000, { behavior: 'smooth' })
-```
-
-### Practical Scroll-To Examples
-
-**Jump to top:**
+Search and scroll to the result:
 
 ```tsx
-const scrollToTop = () => virtual.instance.scrollToOffset(0)
-```
-
-**Jump to bottom:**
-
-```tsx
-const scrollToBottom = () => virtual.instance.scrollToIndex(count - 1, { align: 'end' })
-```
-
-**Search and scroll to result:**
-
-```tsx
-const searchAndScroll = (query: string) => {
-  const index = items().findIndex((item) => item.name.includes(query))
-  if (index >= 0) {
-    virtual.instance.scrollToIndex(index, { align: 'center' })
-  }
+const showResult = (text: string) => {
+  const index = items().findIndex((item) => item.name.includes(text))
+  if (index >= 0) virtual.instance.scrollToIndex(index, { align: 'center' })
 }
 ```
-
-**Keyboard navigation:**
-
-```tsx
-const selectedIndex = signal(0)
-
-const handleKeyDown = (e: KeyboardEvent) => {
-  if (e.key === 'ArrowDown') {
-    selectedIndex.set(Math.min(selectedIndex() + 1, count - 1))
-    virtual.instance.scrollToIndex(selectedIndex(), { align: 'auto' })
-  } else if (e.key === 'ArrowUp') {
-    selectedIndex.set(Math.max(selectedIndex() - 1, 0))
-    virtual.instance.scrollToIndex(selectedIndex(), { align: 'auto' })
-  }
-}
-```
-
----
 
 ## Infinite Scrolling Pattern
 
-Pass `more: loadMore(source)` and the virtualizer loads the next page when the last visible item comes within `threshold` items of the end (`loadMore(source, { threshold })`, default `10`). The threshold counts items, not rows: with `lanes: 4` a threshold of `10` is two and a half rows. `loadMore` is imported from `@pyreon/virtual`; a list that does not import it does not carry the loader. The source is any object with three methods, and two optional ones:
-
-```ts
-interface VirtualMoreSource {
-  hasNextPage(): boolean
-  isFetchingNextPage(): boolean
-  fetchNextPage(): unknown
-  isFetching?(): boolean // any fetch running: a refetch, an invalidation, a new query key
-  isError?(): boolean // the last fetch failed
-}
-```
-
-`@pyreon/query`'s `useInfiniteQuery()` result has all five, so `more: loadMore(query)` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
-
-```tsx
-import { For, Show } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-import { loadMore, useVirtualizer } from '@pyreon/virtual'
-
-function InfiniteList() {
-  const parentRef = signal<HTMLElement | null>(null)
-  const items = signal<string[]>([])
-  const isLoading = signal(false)
-  const hasMore = signal(true)
-
-  const fetchMore = async () => {
-    isLoading.set(true)
-    try {
-      const newItems = await fetchItems(items().length, 50)
-      if (newItems.length === 0) hasMore.set(false)
-      else items.set([...items(), ...newItems])
-    } finally {
-      isLoading.set(false)
-    }
-  }
-  const source = { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: fetchMore }
-
-  const virtual = useVirtualizer(() => ({
-    count: items().length,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => 50,
-    more: loadMore(source),
-  }))
-
-  return (
-    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
-      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
-        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
-          {(row) => (
-            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
-              {items()[row.index]}
-            </div>
-          )}
-        </For>
-      </div>
-      <Show when={isLoading}>
-        <p style="padding: 10px; text-align: center">Loading…</p>
-      </Show>
-    </div>
-  )
-}
-```
-
-The empty list loads its first page too: with no rows, the end is in view.
-
-What `more` guarantees:
-
-- **One fetch at a time.** Nothing starts while `isFetchingNextPage()` or `isFetching?.()` is true, or while the promise `fetchNextPage()` returned is pending.
-- **Decided when quiet.** The loader looks at the item count only when nothing is fetching, so a loading row in `count`, a placeholder or a list cleared during a refetch is never mistaken for a page.
-- **Short pages fill the viewport.** When a page arrives and the end is still within the threshold, the next page loads, until the viewport is full or `hasNextPage()` is false.
-- **No retry loop.** A fetch that fails — its promise rejects, it throws, or `isError?.()` is true afterwards — and leaves the count as it was stops the loader. A source without `isError` gives no signal, so there a fetch that leaves the count unchanged counts as failed. A fetch that succeeds without changing the count (a page of zero rows, a fetch cancelled by a refetch) is tried again, at most 3 times in a row.
-- **Recovering.** A stopped loader starts again when the count changes, when the user scrolls away from the end and back, or when someone else's fetch on the source settles: a retry button calling `fetchNextPage()`, a `refetch()`, an invalidation. A list shorter than its viewport cannot scroll away, so give the user a retry button (below).
-- **Something else fetching.** A new query key, `invalidateQueries` or `refetch()` while a page loads: the loader waits for it and judges the result as above, so the list loads on afterwards.
-- **A container without a height.** If the scroll container grows with every page, every row is always on screen and every page would load. At each automatic load the loader reads the container's size from layout; once it has grown since the previous load and is larger than the window, the loader stops and, in development, warns: give the container a height (or a `max-height` it reaches). A container filling up to a fixed height or a `max-height` within the window, and a window scroller, keep loading. A `max-height` larger than the window counts as no height.
-- **Hidden lists.** A list with no viewport area (`display: none`) loads nothing, not even its first page, until it is shown.
-- **Client only.** Nothing is fetched during a server render, and everything stops on unmount.
-
-`count` must follow the items the source has loaded, as above. `useWindowVirtualizer` takes the same option.
-
-The loader's state belongs to the virtualizer, not to the source object, so calling `loadMore(...)` inside the options accessor — even with a source object built there — neither resets it nor starts a second fetch. Switching the list to another dataset (a tab) loads on when the item count changes; if the new dataset has exactly as many items and the loader had stopped, it waits for the user to scroll or for a fetch, as above. Passing the source itself (`more: query`) is a type error and, in development, a console error (once) naming `loadMore`.
-
-`maxPages` does not combine with `more`: once the query holds `maxPages` pages the count stops changing, so the loader loads 3 more pages and stops, and it never loads the earlier pages back when the user scrolls up.
-
----
-
-## Integration with @pyreon/query
-
-Combine virtualization with `@pyreon/query` for server-fetched data.
-
-### Basic Query + Virtualization
-
-```tsx
-import { useQuery } from '@pyreon/query'
-import { useVirtualizer } from '@pyreon/virtual'
-
-const DataList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
-
-  const query = useQuery(() => ({
-    queryKey: ['large-dataset'],
-    queryFn: () => fetch('/api/items').then((r) => r.json()),
-  }))
-
-  const virtual = useVirtualizer(() => ({
-    count: query.data()?.length ?? 0,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => 50,
-  }))
-
-  return () => (
-    <div>
-      {query.isLoading() && <p>Loading...</p>}
-      {query.isError() && <p>Error: {query.error()?.message}</p>}
-      {query.isSuccess() && (
-        <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-          <div
-            style={{
-              height: `${virtual.totalSize()}px`,
-              width: '100%',
-              position: 'relative',
-            }}
-          >
-            {virtual.virtualItems().map((item) => (
-              <div
-                key={item.index}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  height: `${item.size}px`,
-                  transform: `translateY(${item.start}px)`,
-                }}
-              >
-                {query.data()[item.index].name}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-})
-```
+Pass `more: loadMore(source)`, and the list loads the next page when the reader comes near the end.
 
 ### Infinite Query + Virtualization
 
-The `useInfiniteQuery()` result is a `loadMore` source as is:
+The result of `useInfiniteQuery` from [`@pyreon/query`](/docs/query) is such a source:
 
-```tsx
+```tsx title="src/ItemFeed.tsx"
+// @check
 import { For, Show } from '@pyreon/core'
 import { useInfiniteQuery } from '@pyreon/query'
 import { computed, signal } from '@pyreon/reactivity'
@@ -879,43 +524,66 @@ interface Item {
   name: string
 }
 
-function InfiniteQueryList() {
-  const parentRef = signal<HTMLElement | null>(null)
+const pageSize = 50
+
+async function fetchItems(offset: number): Promise<Item[]> {
+  const response = await fetch(`/api/items?offset=${offset}&limit=${pageSize}`)
+  if (!response.ok) throw new Error(`The server answered with ${response.status}`)
+  return response.json()
+}
+
+export function ItemFeed() {
+  const box = signal<HTMLElement | null>(null)
 
   const query = useInfiniteQuery(() => ({
-    queryKey: ['infinite-items'],
-    queryFn: ({ pageParam }): Promise<Item[]> =>
-      fetch(`/api/items?offset=${pageParam}&limit=50`).then((r) => r.json()),
+    queryKey: ['items'],
+    queryFn: ({ pageParam }) => fetchItems(pageParam),
     initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => (lastPage.length === 50 ? allPages.length * 50 : undefined),
+    getNextPageParam: (lastPage: Item[], allPages: Item[][]) =>
+      lastPage.length === pageSize ? allPages.length * pageSize : undefined,
   }))
 
-  const allItems = computed(() => query.data()?.pages.flat() ?? [])
+  const items = computed(() => query.data()?.pages.flat() ?? [])
 
   const virtual = useVirtualizer(() => ({
-    count: allItems().length,
-    getScrollElement: () => parentRef(),
+    count: items().length,
+    getScrollElement: () => box(),
     estimateSize: () => 50,
+    overscan: 5,
     more: loadMore(query),
   }))
 
   return (
-    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
-      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
-        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
-          {(row) => (
-            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
-              {allItems()[row.index]?.name}
-            </div>
-          )}
-        </For>
+    <div>
+      <div ref={(el) => box.set(el)} style={{ height: '500px', overflow: 'auto' }}>
+        <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+          <For each={virtual.virtualItems()} by={(row) => row.index}>
+            {(row) => (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: '50px',
+                  transform: `translateY(${virtual.item(row.index).start()}px)`,
+                }}
+              >
+                {items()[row.index]?.name}
+              </div>
+            )}
+          </For>
+        </div>
       </div>
-      <Show when={() => query.isFetchingNextPage()}>
-        <p style="text-align: center">Loading more…</p>
+      <Show when={query.isFetching()}>
+        <p>Loading…</p>
       </Show>
-      <Show when={() => query.error()}>
+      <Show when={query.isError()}>
         <p role="alert">
-          Could not load more. <button onClick={() => query.fetchNextPage()}>Retry</button>
+          The items could not be loaded.{' '}
+          <button type="button" onClick={() => query.fetchNextPage()}>
+            Try again
+          </button>
         </p>
       </Show>
     </div>
@@ -923,433 +591,355 @@ function InfiniteQueryList() {
 }
 ```
 
----
+`count` must be the number of items that are loaded. With `useInfiniteQuery`, the query loads the first page itself, and the list asks for the second one right after it ([#5539](https://github.com/pyreon/pyreon/issues/5539)).
 
-## Dynamic Item Rendering
+### Your own source
 
-### Rendering Different Item Types
+A source is an object with three methods, and two more that are optional. A signal is a function, so you can use it as a method:
+
+```ts
+interface VirtualMoreSource {
+  hasNextPage(): boolean
+  isFetchingNextPage(): boolean
+  fetchNextPage(): unknown
+  isFetching?(): boolean // any request, also a refetch
+  isError?(): boolean // the last request failed
+}
+```
 
 ```tsx
-interface ListItem {
-  type: 'header' | 'item' | 'separator'
-  content: string
-}
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
 
-const MixedList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
-  const items = signal<ListItem[]>(generateMixedItems())
+const items = signal<string[]>([])
+const isLoading = signal(false)
+const hasMore = signal(true)
 
-  const virtual = useVirtualizer(() => ({
-    count: items().length,
-    getScrollElement: () => parentRef(),
-    estimateSize: (index) => {
-      const item = items()[index]
-      switch (item.type) {
-        case 'header':
-          return 60
-        case 'separator':
-          return 20
-        case 'item':
-          return 45
-      }
-    },
-  }))
-
-  const renderItem = (item: ListItem, virtualItem: VirtualItem) => {
-    switch (item.type) {
-      case 'header':
-        return (
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${virtualItem.size}px`,
-              transform: `translateY(${virtualItem.start}px)`,
-              fontWeight: 'bold',
-              fontSize: '18px',
-              padding: '15px 10px',
-              backgroundColor: '#f5f5f5',
-            }}
-          >
-            {item.content}
-          </div>
-        )
-      case 'separator':
-        return (
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${virtualItem.size}px`,
-              transform: `translateY(${virtualItem.start}px)`,
-              borderBottom: '1px solid #eee',
-            }}
-          />
-        )
-      case 'item':
-        return (
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${virtualItem.size}px`,
-              transform: `translateY(${virtualItem.start}px)`,
-              padding: '10px',
-            }}
-          >
-            {item.content}
-          </div>
-        )
+const source = {
+  hasNextPage: hasMore,
+  isFetchingNextPage: isLoading,
+  fetchNextPage: async () => {
+    isLoading.set(true)
+    try {
+      const page = await fetchPage(items().length)
+      if (page.length === 0) hasMore.set(false)
+      else items.update((old) => [...old, ...page])
+    } finally {
+      isLoading.set(false)
     }
-  }
-
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((virtualItem) => (
-          <div key={virtualItem.index}>{renderItem(items()[virtualItem.index], virtualItem)}</div>
-        ))}
-      </div>
-    </div>
-  )
-})
-```
-
-### Expandable Items with Remeasurement
-
-When items can expand/collapse, use `measureElement` to remeasure after size changes:
-
-```tsx
-const ExpandableList = defineComponent(() => {
-  const parentRef = signal<HTMLElement | null>(null)
-  const expandedItems = signal(new Set<number>())
-
-  const virtual = useVirtualizer(() => ({
-    count: 1000,
-    getScrollElement: () => parentRef(),
-    estimateSize: () => 50,
-    measureElement: (el) => el.getBoundingClientRect().height,
-  }))
-
-  const toggleItem = (index: number) => {
-    const current = new Set(expandedItems())
-    if (current.has(index)) {
-      current.delete(index)
-    } else {
-      current.add(index)
-    }
-    expandedItems.set(current)
-  }
-
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            data-index={item.index}
-            ref={(el) => virtual.instance.measureElement(el)}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            <div
-              onClick={() => toggleItem(item.index)}
-              style={{ cursor: 'pointer', padding: '10px' }}
-            >
-              Item {item.index}
-              {expandedItems().has(item.index) && (
-                <div style={{ padding: '10px', color: '#666' }}>
-                  Expanded content for item {item.index}. This content has variable height and will
-                  be measured dynamically.
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-})
-```
-
----
-
-## Performance Tips
-
-### 1. Set a Reasonable Overscan
-
-The default overscan is `1`, meaning one extra item is rendered above and below the visible area. For smoother scrolling, increase it to `3`--`5`:
-
-```tsx
-const virtual = useVirtualizer(() => ({
-  count: 10000,
-  getScrollElement: () => parentRef(),
-  estimateSize: () => 50,
-  overscan: 5, // render 5 extra items in each direction
-}))
-```
-
-Higher overscan values mean more DOM nodes but smoother scrolling with fewer blank flashes.
-
-### 2. Keep Item Rendering Lightweight
-
-The virtualizer may re-render visible items frequently during scrolling. Keep each item's render function cheap:
-
-```tsx
-// Avoid: expensive computation inside the render
-{
-  virtual.virtualItems().map((item) => (
-    <div key={item.index}>
-      {expensiveComputation(data[item.index])} {/* runs on every scroll */}
-    </div>
-  ))
+  },
 }
 
-// Better: pre-compute data outside the render loop
-const processedData = computed(() => data().map(expensiveComputation))
-
-{
-  virtual.virtualItems().map((item) => <div key={item.index}>{processedData()[item.index]}</div>)
-}
-```
-
-### 3. Use Absolute Positioning with transform
-
-Always use `position: absolute` with `transform: translateY()` (or `translateX()` for horizontal) for positioning items. This leverages GPU-accelerated compositing and avoids triggering layout recalculations:
-
-```tsx
-// Correct: GPU-accelerated positioning
-style={{
-  position: "absolute",
-  top: 0,
-  left: 0,
-  transform: `translateY(${item.start}px)`,
-}}
-
-// Avoid: triggers layout recalculation
-style={{
-  position: "absolute",
-  top: `${item.start}px`,
-}}
-```
-
-### 4. Provide Accurate Size Estimates
-
-A good `estimateSize` reduces the amount of layout shifting during initial scroll. If items have known fixed sizes, use them directly instead of measuring:
-
-```tsx
-// Best: known fixed size, no measurement needed
-estimateSize: () => 48
-
-// Good: known variable sizes
-estimateSize: (index) => itemHeights[index]
-
-// Acceptable: rough estimate + dynamic measurement
-estimateSize: () => 60,
-measureElement: measureElement, // correct after render
-```
-
-### 5. Avoid Unnecessary Re-renders
-
-The reactive options function is tracked by an `effect`. Avoid reading signals that change frequently if they are not relevant to the virtualizer configuration:
-
-```tsx
-// Avoid: reading a rapidly changing signal triggers constant recalculation
 const virtual = useVirtualizer(() => ({
   count: items().length,
-  getScrollElement: () => parentRef(),
+  getScrollElement: () => box(),
   estimateSize: () => 50,
-  // Don't do this -- scrollPosition changes on every scroll event
-  // scrollMargin: scrollPosition(),
+  more: loadMore(source, { threshold: 20 }),
 }))
 ```
 
----
+### What `loadMore` does
+
+- **When it loads.** When the last visible item is within `threshold` items of the end. The default is 10. It counts items, not rows: with `lanes: 4`, 10 items are two and a half rows. The end of an empty list is always in view, so with a source of your own the first page loads by itself.
+- **One request at a time.** Nothing starts while `isFetchingNextPage()` or `isFetching()` is true, or while the promise of `fetchNextPage()` is pending. The list looks at the number of items only when nothing is loading, so a loading row or a list that is empty during a refetch does no harm.
+- **Short pages.** It loads further pages until the box is full or `hasNextPage()` is false.
+- **After an error it stops.** An error is a rejected promise, an exception, or `isError()` that is true afterwards. A source without `isError` counts a request that brings no new items as failed. With `isError`, a request that succeeds without new items is repeated at most 3 times in a row.
+- **It starts again** when the number of items changes, when the reader scrolls away from the end and back, or when another request of the source ends, for example from a retry button or a `refetch()`. A list that is shorter than its box cannot scroll, so give the reader a retry button.
+- **The box needs a height.** If it grows with every page, all rows are always visible and every page would load. The loader notices a box that has grown larger than the window, stops, and warns in a development build. A box with a fixed height or a `max-height` within the window is fine, and so is a list that scrolls with the window.
+- **Hidden lists** (`display: none`) load nothing until they are shown.
+- **On the server** nothing loads. When the component is removed, everything stops.
+
+You can call `loadMore(...)` inside the options. Its state belongs to the list, so nothing starts twice. If you show other data in the same list, for example another tab, it goes on when the number of items changes. `more: query` without `loadMore` is a type error.
+
+Do not use `maxPages` of the query together with `more`. At `maxPages` pages the number of items stays the same, so the loader stops after 3 more pages, and it does not load the earlier pages again when the reader scrolls up.
+
+## Integration with @pyreon/query
+
+For a list that arrives in one request, keep the box in the page all the time and show the loading and error text next to it. Then the virtualizer always finds its box:
+
+```tsx title="src/ProductList.tsx"
+// @check
+import { For, Show } from '@pyreon/core'
+import { useQuery } from '@pyreon/query'
+import { signal } from '@pyreon/reactivity'
+import { useVirtualizer } from '@pyreon/virtual'
+
+interface Product {
+  id: number
+  name: string
+}
+
+async function fetchProducts(): Promise<Product[]> {
+  const response = await fetch('/api/products')
+  if (!response.ok) throw new Error(`The server answered with ${response.status}`)
+  return response.json()
+}
+
+export function ProductList() {
+  const box = signal<HTMLElement | null>(null)
+  const query = useQuery<Product[]>(() => ({ queryKey: ['products'], queryFn: fetchProducts }))
+
+  const virtual = useVirtualizer(() => ({
+    count: query.data()?.length ?? 0,
+    getScrollElement: () => box(),
+    estimateSize: () => 50,
+    overscan: 5,
+  }))
+
+  return (
+    <div>
+      <Show when={query.isPending()}>
+        <p>Loading…</p>
+      </Show>
+      <Show when={query.isError()}>
+        <p role="alert">The products could not be loaded.</p>
+      </Show>
+      <div ref={(el) => box.set(el)} style={{ height: '500px', overflow: 'auto' }}>
+        <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+          <For each={virtual.virtualItems()} by={(row) => row.index}>
+            {(row) => (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: '50px',
+                  transform: `translateY(${virtual.item(row.index).start()}px)`,
+                }}
+              >
+                {query.data()?.[row.index]?.name}
+              </div>
+            )}
+          </For>
+        </div>
+      </div>
+    </div>
+  )
+}
+```
 
 ## Accessibility Considerations
 
 ### ARIA Attributes
 
-Only the visible rows are in the DOM, so a screen reader cannot count the list itself. Tell it the full size and each row's position. On a `role="list"` that is `aria-setsize` (the total) and `aria-posinset` (1-based) on each `listitem`. `aria-rowcount` / `aria-rowindex` belong to `table`, `grid` and `treegrid` rows; use them, on `role="row"` elements, when the virtualized content is a table or grid:
+Only the visible rows are in the page, so a screen reader cannot count the list. Tell it the number of items and the position of each row:
 
 ```tsx
-return (
-  <div
-    ref={(el) => parentRef.set(el)}
-    role="list"
-    aria-label="Items list"
-    style={{ height: '500px', overflow: 'auto' }}
-  >
-    <div
-      style={{
-        height: `${virtual.totalSize()}px`,
-        width: '100%',
-        position: 'relative',
-      }}
-    >
-      <For each={virtual.virtualItems} by={(item) => item.index}>
-        {(item) => (
-          <div
-            role="listitem"
-            aria-setsize={items().length}
-            aria-posinset={item.index + 1}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            {() => items()[item.index]?.name}
-          </div>
-        )}
-      </For>
-    </div>
+<div
+  ref={(el) => box.set(el)}
+  role="list"
+  aria-label="Products"
+  tabIndex={0}
+  style={{ height: '500px', overflow: 'auto' }}
+>
+  <div style={{ height: `${virtual.totalSize()}px`, position: 'relative' }}>
+    <For each={virtual.virtualItems()} by={(row) => row.index}>
+      {(row) => (
+        <div
+          role="listitem"
+          aria-setsize={items().length}
+          aria-posinset={row.index + 1}
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: `${virtual.item(row.index).size()}px`,
+            transform: `translateY(${virtual.item(row.index).start()}px)`,
+          }}
+        >
+          {items()[row.index]?.name}
+        </div>
+      )}
+    </For>
   </div>
-)
+</div>
 ```
+
+`tabIndex={0}` on the box lets readers scroll it with the keyboard. For a table or a grid, use `aria-rowcount` on the `table`, `grid` or `treegrid` element and `aria-rowindex` on the elements with `role="row"`.
 
 ### Keyboard Navigation
 
-Ensure keyboard users can navigate the virtualized list. Use `scrollToIndex` to keep the focused item in view:
+If the reader can choose a row with the arrow keys, keep the chosen row in view with `scrollToIndex`:
 
 ```tsx
-const focusedIndex = signal(0)
+const active = signal(0)
 
-const handleKeyDown = (e: KeyboardEvent) => {
-  switch (e.key) {
-    case 'ArrowDown':
-      e.preventDefault()
-      focusedIndex.set(Math.min(focusedIndex() + 1, count - 1))
-      virtual.instance.scrollToIndex(focusedIndex(), { align: 'auto' })
-      break
-    case 'ArrowUp':
-      e.preventDefault()
-      focusedIndex.set(Math.max(focusedIndex() - 1, 0))
-      virtual.instance.scrollToIndex(focusedIndex(), { align: 'auto' })
-      break
-    case 'Home':
-      e.preventDefault()
-      focusedIndex.set(0)
-      virtual.instance.scrollToIndex(0)
-      break
-    case 'End':
-      e.preventDefault()
-      focusedIndex.set(count - 1)
-      virtual.instance.scrollToIndex(count - 1, { align: 'end' })
-      break
-  }
+const goTo = (index: number) => {
+  active.set(Math.max(0, Math.min(index, items().length - 1)))
+  virtual.instance.scrollToIndex(active())
+}
+
+const onKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'ArrowDown') goTo(active() + 1)
+  else if (e.key === 'ArrowUp') goTo(active() - 1)
+  else if (e.key === 'Home') goTo(0)
+  else if (e.key === 'End') goTo(items().length - 1)
+  else return
+  e.preventDefault()
 }
 ```
 
 ### Focus Management
 
-When items are added or removed, ensure focus remains on a valid item. When the focused item scrolls out of view and is unmounted, the virtualizer does not automatically manage focus -- you need to restore focus when the item comes back into view.
+A row that scrolls out of view is removed, and with it the focus in this row. The list does not bring the focus back. If the focus matters, keep it on the box and mark the active row with `aria-activedescendant`, or set the focus again when the row returns.
 
----
+## Options in Detail
 
-## TanStack Virtual Core Re-exports
+### Reactive Options
 
-The following are re-exported from `@tanstack/virtual-core` for convenience:
+The options are a function, so the virtualizer follows every signal that you read in it. The heights that it knows are kept. After a change of `estimateSize`, call `measure()` to forget them:
 
-### Functions
+```tsx
+const count = signal(100)
+const rowHeight = signal(50)
 
-| Export                  | Description                                                       |
-| ----------------------- | ----------------------------------------------------------------- |
-| `Virtualizer`           | The core virtualizer class                                        |
-| `defaultKeyExtractor`   | Default key extractor: `(index) => index`                         |
-| `defaultRangeExtractor` | Default range extractor for determining which indices to render   |
-| `observeElementOffset`  | Observer for element scroll offset changes                        |
-| `observeElementRect`    | Observer for element bounding rect changes                        |
-| `observeWindowOffset`   | Observer for window scroll offset changes                         |
-| `observeWindowRect`     | Observer for window bounding rect changes                         |
-| `elementScroll`         | Default element scroll function                                   |
-| `windowScroll`          | Default window scroll function                                    |
-| `measureElement`        | Dynamic element measurement utility using `getBoundingClientRect` |
+const virtual = useVirtualizer(() => ({
+  count: count(),
+  getScrollElement: () => box(),
+  estimateSize: () => rowHeight(),
+}))
 
-### Types
+count.set(200) // totalSize() is now 200 * 50 = 10000
 
-| Type                 | Description                                                                              |
-| -------------------- | ---------------------------------------------------------------------------------------- |
-| `VirtualizerOptions` | Full options object for the Virtualizer class                                            |
-| `VirtualItem`        | Represents a single virtual item with `index`, `key`, `start`, `end`, `size`, and `lane` |
-| `Range`              | Represents a visible range with `startIndex`, `endIndex`, `overscan`, and `count`        |
-| `Rect`               | Represents a rectangle with `width` and `height`                                         |
-| `ScrollToOptions`    | Options for scroll-to methods: `align` and `behavior`                                    |
-| `UseVirtualizerOptions` / `UseVirtualizerResult` | Options and result of `useVirtualizer` |
-| `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
-| `VirtualItemMeasurement` | Return type of `item(index)`: reactive `start()`, `size()`, `lane()` |
-| `ItemRegistry`       | The per-index measurement registry behind `item(index)` |
-| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | What `loadMore(source, options?)` returns and takes: the value `more` accepts, `{ threshold? }`, and the source (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`, optional `isFetching` / `isError`) |
+rowHeight.set(100)
+virtual.instance.measure() // totalSize() is now 200 * 100 = 20000
+```
 
-### On iOS and Android
+Do not read a signal here that changes on every scroll. The virtualizer would work out everything again each time.
 
-`@pyreon/virtual` virtualizes DOM scroll containers and is web only. Native lists are lazy by construction: render the rows with a `<For>` as the **only** child of a `<Scroll>` (it becomes a `LazyVStack` on iOS and a `LazyColumn` on Android) and no virtualizer is needed. Do not put that `<For>` among other children inside a `<Scroll>` — Compose rejects a lazy list inside a scrolling column at measure time.
+### Enabled/Disabled State
 
----
+With `enabled: false`, `virtualItems()` is an empty list and `totalSize()` is `0`:
+
+```tsx
+const virtual = useVirtualizer(() => ({
+  count: 1000,
+  getScrollElement: () => box(),
+  estimateSize: () => 35,
+  enabled: isOpen(),
+}))
+```
+
+### The onChange Callback
+
+`onChange` runs after the visible rows or the scroll state change:
+
+```tsx
+const virtual = useVirtualizer(() => ({
+  count: 1000,
+  getScrollElement: () => box(),
+  estimateSize: () => 35,
+  onChange: (instance) => console.log('Visible rows:', instance.range),
+}))
+```
+
+In a component you rarely need it: `virtualItems()`, `totalSize()` and `isScrolling()` are signals.
+
+### Server Rendering
+
+The server does not know the height of the box, so it renders no rows. Give it one with `initialRect: { width: 400, height: 400 }`, and the first rows are part of the HTML.
+
+### Performance Tips
+
+- **Set `overscan` to 3 to 5.** The default is 1. More rows above and below mean fewer empty areas while the reader scrolls fast, and more elements in the page.
+- **Prepare expensive content outside the row**, for example `const prepared = computed(() => items().map(prepare))`, and read `{prepared()[row.index]}` in the row. A row that comes back into view is built again.
+- **Give the real height if you know it.** Then the rows do not have to be measured.
+
+### Lifecycle
+
+The virtualizer starts to watch the box when the component is mounted and stops when it is removed. You do not have to clean up.
 
 ## API Reference
 
 ### useVirtualizer(options)
 
-Create a reactive virtualizer for element-based scrolling.
-
-- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden), plus `more?: LoadMore` (from `loadMore(source, { threshold? })`) for [infinite lists](#infinite-scrolling-pattern)
-- **Returns** -- `UseVirtualizerResult<TScrollElement, TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
+`options` is a function that returns the options below. The result has the type `UseVirtualizerResult`.
 
 ### useWindowVirtualizer(options)
 
-Create a reactive virtualizer for window-based scrolling.
+The same without `getScrollElement`. The result has the type `UseWindowVirtualizerResult`.
 
-- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden), plus `more` as for `useVirtualizer`
-- **Returns** -- `UseWindowVirtualizerResult<TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
+### UseVirtualizerResult
+
+| Property       | Type                                     | Description                                             |
+| -------------- | ---------------------------------------- | ------------------------------------------------------- |
+| `virtualItems` | `Signal<VirtualItem[]>`                  | The rows to render                                      |
+| `totalSize`    | `Signal<number>`                         | The height of all rows, or the width with `horizontal`  |
+| `item`         | `(index) => { start(); size(); lane() }` | The current place of one row                            |
+| `isScrolling`  | `Signal<boolean>`                        | Whether the reader is scrolling                         |
+| `instance`     | `Virtualizer`                            | The TanStack Virtual object with its [methods](#instance-methods) |
+
+### UseVirtualizerOptions
+
+| Option                 | Type                                  | Default                 | Description                                              |
+| ---------------------- | ------------------------------------- | ----------------------- | -------------------------------------------------------- |
+| `count`                | `number`                              | _required_              | Number of items                                          |
+| `getScrollElement`     | `() => Element \| null`               | _required_              | The box that scrolls                                     |
+| `estimateSize`         | `(index: number) => number`           | _required_              | Height of a row in pixels, or its width                  |
+| `overscan`             | `number`                              | `1`                     | Rows to render before and after the visible ones         |
+| `horizontal`           | `boolean`                             | `false`                 | Scroll from left to right                                |
+| `lanes`                | `number`                              | `1`                     | Columns next to each other. `item(index).lane()` tells you the column of an item |
+| `gap`                  | `number`                              | `0`                     | Space between items                                      |
+| `paddingStart`         | `number`                              | `0`                     | Space before the first item                              |
+| `paddingEnd`           | `number`                              | `0`                     | Space after the last item                                |
+| `scrollMargin`         | `number`                              | `0`                     | Space between the start of the scroll area and the list  |
+| `enabled`              | `boolean`                             | `true`                  | Turns the virtualizer off                                |
+| `more`                 | `LoadMore`                            | --                      | `loadMore(source, { threshold? })`, see [Infinite Scrolling](#infinite-scrolling-pattern) |
+| `onChange`             | `(instance, sync) => void`            | --                      | Runs after a change. `sync` is true while the reader scrolls |
+| `initialRect`          | `{ width, height }`                   | `0` for both            | Size of the box before it is measured, for server rendering |
+| `getItemKey`           | `(index: number) => Key`              | the index               | Key under which a measured height is remembered          |
+| `rangeExtractor`       | `(range: Range) => number[]`          | `defaultRangeExtractor` | Chooses the items to render                              |
+| `measureElement`       | `(el, entry, instance) => number`     | `measureElement`        | Measures an element                                      |
+| `observeElementRect`   | `(instance, cb) => () => void`        | `observeElementRect`    | Watches the size of the box                              |
+| `observeElementOffset` | `(instance, cb) => () => void`        | `observeElementOffset`  | Watches the scroll position                              |
+| `scrollToFn`           | `(offset, options, instance) => void` | `elementScroll`         | Scrolls the box                                          |
 
 ### VirtualItem Properties
 
-| Property | Type               | Description                                           |
-| -------- | ------------------ | ----------------------------------------------------- |
-| `index`  | `number`           | The index of this item in the original list           |
-| `key`    | `string \| number` | Unique key for this item (from `keyExtractor`)        |
-| `start`  | `number`           | Pixel offset from the start of the scrollable area    |
-| `end`    | `number`           | Pixel offset of the end of this item (`start + size`) |
-| `size`   | `number`           | Size of this item in pixels (estimated or measured)   |
-| `lane`   | `number`           | Lane index for multi-lane layouts                     |
+| Property | Type                         | Description                                           |
+| -------- | ---------------------------- | ----------------------------------------------------- |
+| `index`  | `number`                     | The position in your list                             |
+| `key`    | `string \| number \| bigint` | The key from `getItemKey`                             |
+| `start`  | `number`                     | Distance from the start in pixels                     |
+| `end`    | `number`                     | `start + size`                                        |
+| `size`   | `number`                     | Height in pixels, estimated or measured               |
+| `lane`   | `number`                     | The column with `lanes`                               |
+
+In a row of a `<For>`, only `index` stays correct. Take the other values from `virtual.item(row.index)`.
 
 ### Instance Methods
 
 | Method                             | Description                                             |
 | ---------------------------------- | ------------------------------------------------------- |
-| `scrollToIndex(index, options?)`   | Scroll to a specific item index                         |
-| `scrollToOffset(offset, options?)` | Scroll to a specific pixel offset                       |
-| `measureElement(el)`               | Measure a DOM element and update the item's cached size |
-| `measure()`                        | Invalidate all size measurements and recalculate        |
-| `getVirtualItems()`                | Get the current list of virtual items (non-reactive)    |
-| `getTotalSize()`                   | Get the current total size (non-reactive)               |
+| `scrollToIndex(index, options?)`   | Scrolls to an item                                      |
+| `scrollToOffset(offset, options?)` | Scrolls to a position in pixels                         |
+| `measureElement(el)`               | Measures an element and watches its size                |
+| `measure()`                        | Forgets all measured sizes                              |
+| `getVirtualItems()`                | The rows now. Does not follow changes                   |
+| `getTotalSize()`                   | The total size now. Does not follow changes             |
+
+### TanStack Virtual Core Re-exports
+
+Functions: `Virtualizer`, `defaultKeyExtractor`, `defaultRangeExtractor`, `observeElementOffset`, `observeElementRect`, `observeWindowOffset`, `observeWindowRect`, `elementScroll`, `windowScroll`, `measureElement`.
+
+Types: `VirtualizerOptions`, `VirtualItem`, `Range`, `Rect`, `ScrollToOptions`.
+
+Types of this package:
+
+| Type                 | Description                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `UseVirtualizerOptions` / `UseVirtualizerResult` | Options and result of `useVirtualizer` |
+| `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
+| `VirtualItemMeasurement` | The result of `item(index)` |
+| `ItemRegistry`       | The object behind `item(index)` |
+| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | The result of `loadMore`, its second and its first argument |
+
+## Multiplatform
+
+### On iOS and Android
+
+`@pyreon/virtual` virtualizes DOM scroll containers and is web only. Native lists are lazy by construction: render the rows with a `<For>` as the **only** child of a `<Scroll>` (it becomes a `LazyVStack` on iOS and a `LazyColumn` on Android) and no virtualizer is needed. Do not put that `<For>` among other children inside a `<Scroll>` — Compose rejects a lazy list inside a scrolling column at measure time.
 
 <BenchCallout id="virtual" />
 

@@ -294,6 +294,7 @@ export default function Pricing() { /* static markup + <Calculator /> */ }
 
 // src/entry-client.ts — the app is loaded only on pages that start it
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })
 ```
@@ -324,6 +325,7 @@ The client entry for an app with islands-only routes (`export const hydrate = 'i
 ```tsx
 // src/entry-client.ts
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({

@@ -61,6 +61,31 @@ test.describe('collab-board — relay sync', () => {
     await b.context().close()
   })
 
+  test('editing a card in A changes the card on both boards', async ({ browser }) => {
+    const room = `e2e-${crypto.randomUUID()}`
+    const errors: string[] = []
+    const a = await openClient(browser, boardUrl(room), errors)
+    const b = await openClient(browser, boardUrl(room), errors)
+
+    await a.getByTestId('add-todo').click()
+    await expect(b.getByTestId('col-todo').getByText('Card 1')).toBeVisible()
+
+    await a.getByTestId('col-todo').locator('.card-title').first().click()
+    await a.getByTestId('card-title-input').fill('Write the release notes')
+    await a.getByTestId('card-title-input').blur()
+    await a.getByTestId('card-panel').locator('.label-swatch').last().click()
+
+    const label = await a.getByTestId('card-panel').locator('.label-swatch').last().getAttribute('data-label')
+    for (const page of [a, b]) {
+      await expect(page.getByTestId('col-todo').locator('.card-title')).toHaveText('Write the release notes')
+      await expect(page.getByTestId('col-todo').locator('.card-label')).toHaveAttribute('data-label', label ?? '')
+    }
+
+    expect(errors, errors.join('\n')).toEqual([])
+    await a.context().close()
+    await b.context().close()
+  })
+
   test('drag-reorder in A syncs the new order to B (useSortable → syncedList)', async ({
     browser,
   }) => {

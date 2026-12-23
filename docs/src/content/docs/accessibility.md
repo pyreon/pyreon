@@ -28,13 +28,13 @@ This page is the map: what you get for free, and how to reach for the rest.
 import { Form, useField } from '@pyreon/form'
 
 function EmailField() {
-  // register() returns a stable id + reactive aria-invalid / aria-describedby
-  const { inputProps, labelProps, errorProps, showError } = useField('email')
+  const email = useField<string>('email')
   return (
     <div>
-      <label {...labelProps}>Email</label>
-      <input {...inputProps} />
-      {() => showError() && <span {...errorProps()}>Enter a valid email</span>}
+      <label {...email.labelProps()}>Email</label>
+      {/* register() adds the id and reactive aria-invalid / aria-describedby */}
+      <input {...email.register()} />
+      {() => email.showError() && <span {...email.errorProps()}>Enter a valid email</span>}
     </div>
   )
 }

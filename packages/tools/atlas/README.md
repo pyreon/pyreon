@@ -166,16 +166,24 @@ rather than producing a catalog from nowhere.
 A single `wrapper` holds one provider. Extensions COMPOSE, so packages can ship
 their own and a project can stack them:
 
-```ts
-export default defineConfig({
-  atlas: {
-    extensions: [
-      { name: 'theme', wrap: ({ children }) => <PyreonUI theme={theme}>{children}</PyreonUI> },
-      { name: 'router', wrap: ({ children }) => <RouterProvider>{children}</RouterProvider> },
-      { name: 'fonts', setup: () => document.head.append(fontLink()) },
-    ],
+```tsx title="atlas.config.tsx"
+import type { VNodeChild } from '@pyreon/core'
+import { I18nProvider } from '@pyreon/i18n'
+import { PyreonUI } from '@pyreon/ui-core'
+import { i18n } from './src/i18n'
+import { theme } from './src/theme'
+
+export const extensions = [
+  {
+    name: 'theme',
+    wrap: (props: { children?: VNodeChild }) => <PyreonUI theme={theme}>{props.children}</PyreonUI>,
   },
-})
+  {
+    name: 'texts',
+    wrap: (props: { children?: VNodeChild }) => <I18nProvider value={i18n}>{props.children}</I18nProvider>,
+  },
+  { name: 'fonts', setup: () => document.head.append(fontLink()) },
+]
 ```
 
 - **`wrap`** layers around every scenario. First listed is OUTERMOST — the order
@@ -514,7 +522,7 @@ mounted is what the project ships. Two consequences worth knowing:
   ```ts
   // atlas.config.ts — `wrapper` receives the scenario as `children`
   export function wrapper(props: AtlasWrapperProps) {
-    return h(PyreonUI, { theme, mode: props.mode }, props.children)
+    return h(PyreonUI, { theme, mode: props.mode }, props.children as VNodeChild)
   }
   ```
 

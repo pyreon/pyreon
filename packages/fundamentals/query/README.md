@@ -143,24 +143,46 @@ mutation.reset()                           // back to idle
 Same shape as `useQuery`. Suspense variants narrow `data` to `Signal<TData>` (non-undefined after suspense resolves) and MUST be wrapped in `<QuerySuspense>`.
 
 ```tsx
+interface User {
+  id: number
+  name: string
+}
+
+async function fetchUsers(): Promise<User[]> {
+  const response = await fetch('/api/users')
+  if (!response.ok) throw new Error(`The server answered with ${response.status}`)
+  return response.json()
+}
+
 function UserList() {
   const query = useSuspenseQuery(() => ({
     queryKey: ['users'],
     queryFn: fetchUsers,
   }))
-  return () => (
-    <ul>
-      {query.data().map((u) => (
-        <li>{u.name}</li>
-      ))}
-    </ul>
+
+  return (
+    <QuerySuspense
+      query={query}
+      fallback={<p>Loading…</p>}
+      error={() => (
+        <p role="alert">
+          The users could not be loaded. <button onClick={() => query.refetch()}>Try again</button>
+        </p>
+      )}
+    >
+      {() => (
+        <ul>
+          <For each={() => query.data()} by={(user) => user.id}>
+            {(user) => <li>{user.name}</li>}
+          </For>
+        </ul>
+      )}
+    </QuerySuspense>
   )
 }
-
-;<QuerySuspense fallback={<p>Loading...</p>}>
-  <UserList />
-</QuerySuspense>
 ```
+
+`query` takes one query or a list of them. The children render when all have data. Always pass `error`: it is what the user sees when a request fails.
 
 ## `useQueries(() => options)`
 
@@ -240,15 +262,18 @@ const sse = useSSE({
 })
 ```
 
-**Resuming across remount**: `EventSource` cannot set `Last-Event-ID` on the FIRST connection — pair `useStorage` with the `initialLastEventId` option and pass the ID in the URL so the server reads it as a query param:
+**Resuming across remount**: `EventSource` cannot set `Last-Event-ID` on the FIRST connection. Keep the ID in `useStorage` and pass it in the URL, so the server reads it as a query param:
 
 ```ts
 const lastId = useStorage('chat-last-id', '')
+
 const sse = useSSE({
-  url: () => `/api/events?lastId=${lastId() || ''}`,
-  initialLastEventId: lastId,
-  onMessage: (msg) => lastId.set(msg.id),
+  // `peek()`, because a signal that the URL reads opens a new connection when it changes.
+  url: () => `/api/events?lastId=${lastId.peek()}`,
+  initialLastEventId: lastId.peek(),
 })
+
+effect(() => lastId.set(sse.lastEventId()))
 ```
 
 `initialLastEventId` is read **once at mount** — subsequent changes are ignored. Use the reactive `url` (or `sse.reconnect()`) for runtime overrides.
@@ -286,19 +311,29 @@ const mutating = useIsMutating({ mutationKey: ['posts'] })
 
 ## `QueryErrorResetBoundary` / `useQueryErrorResetBoundary()`
 
-Pair with a sibling `ErrorBoundary` so the fallback's retry button clears errored queries before retrying.
+One button that loads all failed parts of a page again. `reset()` starts every query again whose last request failed.
 
 ```tsx
-<QueryErrorResetBoundary>
-  {({ reset }) => (
-    <ErrorBoundary fallback={(err, retry) => <button onClick={() => { reset(); retry() }}>Retry</button>}>
-      <UserList />
-    </ErrorBoundary>
-  )}
-</QueryErrorResetBoundary>
-```
+import { QueryErrorResetBoundary, useQueryErrorResetBoundary } from '@pyreon/query'
 
-Or imperatively: `const { reset } = useQueryErrorResetBoundary()`.
+function RetryAll() {
+  const { reset } = useQueryErrorResetBoundary()
+
+  return (
+    <button type="button" onClick={() => reset()}>
+      Load the failed parts again
+    </button>
+  )
+}
+
+const page = (
+  <QueryErrorResetBoundary>
+    <Orders />
+    <Messages />
+    <RetryAll />
+  </QueryErrorResetBoundary>
+)
+```
 
 ## `useQueryClient()`
 

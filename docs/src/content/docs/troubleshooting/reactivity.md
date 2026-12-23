@@ -118,15 +118,6 @@ When wrapping an imperative engine (ProseMirror/TipTap, CodeMirror) in signals, 
 
 ---
 
-### Ternary short-circuit hides a signal read
-
-In `{() => touched() ? error() ?? '' : ''}`, `error()` is never read while `touched` is false, so the accessor never subscribes to it.
-  - If the validator sets `error` in the same batch that flips `touched`, the error never renders. Same for `cond && sig()`.
-  - Fix: read both first: `{() => { const t = touched(); const e = error(); return t ? e ?? '' : '' }}`.
-  - This is normal fine-grained reactivity (Solid, Preact signals, MobX behave the same). Not statically detectable without false positives. See `docs/src/content/docs/reactivity-rules.md` "Conditional Reads Hide Tracking".
-
----
-
 ### Dropping a schema error whose key matches no field
 
 Code that maps a validator's keyed errors onto a fixed field set must route unmatched keys, never drop them. "Matched no field" means invalid.
@@ -184,6 +175,13 @@ A function is always truthy, so `if (!has)` is dead code.
 An object spread fires every getter, so `<Comp {...source}>` would freeze reactive props.
   - The compiler emits `<Comp {..._wrapSpread(source)}>` (`compiler/src/jsx.ts:handleJsxSpreadAttribute` + `native/src/lib.rs:handle_jsx_spread_attribute`). `_wrapSpread` (`core/src/props.ts`) re-brands getters as `_rp` thunks via `Reflect.ownKeys`; getter-free sources pass through unchanged. DOM-element spreads use `_applyProps` instead.
   - Framework packages are not compiled by Pyreon's compiler, so a JSX spread there is a plain object spread; use `h(Comp, mergeProps(a, b))`.
+
+---
+
+### A spread on a DOM element that does not compile to a template (#5405)
+
+An attribute after the spread (`<button {...rest} class="a">`, `hasBailAttr`), a component written directly inside (`<button {...rest}><Icon /></button>`, `<Show>` and `<For>` too), a `key`, or a self-closing tag (`<input {...rest} />`). The JSX step emits `jsx('input', { ...rest })` and every getter is read once. Nothing warns.
+  - Put the spread last and the children in braces: `<button class="a" {...rest}>{own.children}</button>` (components in the children are fine there). Elsewhere write the attributes that change by name: `<input {...rest} value={props.value} />`.
 
 ---
 

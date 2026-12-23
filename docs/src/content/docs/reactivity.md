@@ -822,7 +822,7 @@ isStore({}) // false
 
 ### Reading a store in JSX
 
-A store property read is a plain property access, not a call, and the compiler treats a bare member read in JSX as a static value. `{state.count}` is therefore rendered once and never updates. Wrap it in an accessor, or read it through a `computed`:
+A signal is read with a call, and the compiler keeps calls in JSX up to date. A store field is a plain property, so `{state.count}` is rendered once and does not change. Write a function, `{() => state.count}`, or read the field through a `computed`:
 
 ```tsx
 import { computed, createStore } from '@pyreon/reactivity'

@@ -114,18 +114,18 @@ export default defineConfig({
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
 ```
 
-**src/main.ts:**
+**src/main.tsx:**
 
 ```tsx
 import { mount } from '@pyreon/runtime-dom'
 import { App } from './App'
 
-mount(document.getElementById('app')!, <App />)
+mount(<App />, document.getElementById('app')!)
 ```
 
 **src/App.tsx:**
@@ -272,7 +272,8 @@ Use it from `entry-client.ts`:
 
 ```ts
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-import islandsRegistry from 'virtual:pyreon/islands-registry'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
+import * as islandsRegistry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islandsRegistry)
 ```

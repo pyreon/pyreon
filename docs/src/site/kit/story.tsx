@@ -7,7 +7,6 @@ import { GlowCard } from './cards'
 import { Stack } from './primitives/stack'
 import { AutoGrid } from './primitives/auto-grid'
 import { artBox } from './media'
-import { useLinkClick } from './link'
 import { Eyebrow, Heading, Lede, renderInline } from './type'
 import { Badge } from './badge'
 import { Note } from './note'
@@ -370,11 +369,10 @@ const InlineLink = el
     focus: focusRing(m),
   }))
 
-/** A link inside running text (internal paths through the router). */
+/** A link inside running text. */
 export function InlineTextLink(props: { href: string; children?: VNodeChild }) {
-  const click = useLinkClick()
   return (
-    <InlineLink href={props.href} onClick={click(props.href)} rel={props.href.startsWith('http') ? 'noopener' : undefined}>
+    <InlineLink href={props.href} rel={props.href.startsWith('http') ? 'noopener' : undefined}>
       {props.children}
     </InlineLink>
   )

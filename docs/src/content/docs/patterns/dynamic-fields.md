@@ -51,10 +51,12 @@ Index-based keys defeat the whole design: moving item 0 to index 2 means every i
 ## Anti-pattern
 
 ```tsx
-// BROKEN — index-based key scrambles focus on reorder
+// The position is not an identity: after a reorder, a row belongs to another item.
+const numbered = computed(() => tags.items().map((item, index) => ({ item, index })))
+
 const BadList = () => (
-  <For each={tags.items()} by={(_, i) => i}>
-    {(item) => <input value={item.value()} />}
+  <For each={numbered()} by={(entry) => entry.index}>
+    {(entry) => <input value={entry.item.value()} />}
   </For>
 )
 ```

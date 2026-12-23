@@ -101,7 +101,10 @@ The PMTC compiler's canonical-primitive emit table targets this package's symbol
 import { createRouter, RouterProvider, RouterView, RouterLink, useNavigate } from '@pyreon/router'
 
 function App() {
-  const router = createRouter()
+  const router = createRouter({
+    routes: [{ path: '/users/:id', component: UserPage }],
+  })
+
   return (
     <RouterProvider router={router}>
       <RouterLink to="/users/123">View Profile</RouterLink>

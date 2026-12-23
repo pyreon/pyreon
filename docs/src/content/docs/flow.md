@@ -73,9 +73,9 @@ No callbacks, no `applyNodeChanges`. The flow instance manages everything.
 
 ### Playground
 
-The kitchen-sink demo — every visible feature in one graph. Click an **auto-layout** button (`layered →`, `layered ↓`, `tree`, `force`) and the nodes animate to the engine-computed positions. The edges show the full **arrow** vocabulary: filled `ArrowClosed`, open `Arrow` chevrons, per-edge colours, and a both-ends marker. Drag any node, click to select, drag from a node edge to connect.
+One graph with a background, a mini map and controls. Drag a node to move it, click it to select it, or drag from its edge to another node to connect the two. The buttons above the graph arrange all nodes with one of the built-in layouts.
 
-<Example file="./examples/flow/flow-playground" title="Flow playground — arrows + auto-layout + every overlay" />
+<Example file="./examples/flow/flow-playground" title="Flow playground" />
 
 ## Creating a Flow
 

@@ -8,7 +8,7 @@ Zero-config full-stack meta-framework — file-system routing, SSR/SSG/ISR/SPA, 
 
 Highlights:
 
-- **Streaming by default** — `mode: 'ssr'` apps stream the shell + Suspense boundaries out of the box; `ssr: { mode: 'string' }` opts back to buffered.
+- **Streaming** — `ssr: { mode: 'stream' }` sends the shell first and each Suspense boundary when it is ready. Without it, a page is sent when it is complete.
 - **Server islands** — `serverIsland()` puts per-request server-rendered holes inside a cacheable page (fragment endpoint + no-JS fallback + opt-in fragment caching).
 - **Server loaders** — a `.server.{ts,tsx,js,jsx}` sibling next to a route file is a server-only data loader (never ships to the client; single-fetch on client navigations). Layouts can't have them — put per-request layout data in a page serverLoader or middleware locals.
 - **Per-route `renderMode`** — any route opts out of the global mode (`export const renderMode = 'ssg'`).
@@ -30,46 +30,69 @@ bun add -D vite
 
 ## Quick start
 
+```bash
+npm create @pyreon/zero@latest my-app
+cd my-app
+npm install
+npm run dev
+```
+
+The three files you will meet first:
+
 ```ts
 // vite.config.ts
-import { defineConfig } from 'vite'
 import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [
-    pyreon({ islands: true }),
+    pyreon(),
     zero({
-      mode: 'ssr',             // 'ssr' | 'ssg' | 'isr' | 'spa'
-      ssr: { mode: 'stream' }, // 'stream' is the default for mode: 'ssr' (since the server-islands release); 'string' opts back to buffered
-      adapter: 'node',         // 'vercel' | 'cloudflare' | 'netlify' | 'node' | 'bun' | 'static'
+      mode: 'ssr', // 'ssr' | 'ssg' | 'isr' | 'spa'
+      ssr: { mode: 'stream' }, // send the page in parts; the default, 'string', sends it when it is complete
+      adapter: 'node', // 'vercel' | 'cloudflare' | 'netlify' | 'deno' | 'node' | 'bun' | 'static'
     }),
   ],
 })
 ```
 
-```tsx
-// src/routes/index.tsx — the homepage
-import { useLoaderData } from '@pyreon/router'
-
-export const loader = async () => fetch('/api/hello').then((r) => r.json())
-
-export default function Home() {
-  const data = useLoaderData<{ message: string }>()
-  return <h1>{data().message}</h1>
+```ts
+// src/routes/index.server.ts: runs only on the server
+export async function serverLoader() {
+  return { message: 'Hello from the server' }
 }
 ```
 
 ```tsx
-// src/routes/_layout.tsx — wraps every route in this subtree
-import { Link, Meta } from '@pyreon/zero'
+// src/routes/index.tsx: the home page
+import { type LoaderData, useLoaderData } from '@pyreon/router'
+import type { serverLoader } from './index.server'
 
-export default function Layout(props) {
+export default function Home() {
+  const data = useLoaderData<LoaderData<typeof serverLoader>>()
+
+  return <h1>{data().message}</h1>
+}
+```
+
+A `_layout.tsx` wraps every page in its folder. It exports a function named `layout` and renders the page with `<RouterView />`:
+
+```tsx
+// src/routes/_layout.tsx
+import { RouterView } from '@pyreon/router'
+import { Link } from '@pyreon/zero/link'
+
+export function layout() {
   return (
     <>
-      <Meta title="My App" description="..." />
-      <nav><Link href="/">Home</Link> <Link href="/posts">Posts</Link></nav>
-      <main>{props.children}</main>
+      <nav>
+        <Link href="/">Home</Link>
+        <Link href="/posts">Posts</Link>
+      </nav>
+      <main>
+        <RouterView />
+      </main>
     </>
   )
 }
@@ -108,6 +131,7 @@ Islands-only pages: `export const hydrate = 'islands'` (route or `_layout`, casc
 ```ts
 // src/entry-client.ts
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })
@@ -172,7 +196,7 @@ import hero from './hero.jpg?optimize'
 
 **Base path.** Set it once: `zero({ base: '/blog/' })`, or the Vite way (`vite build --base /blog/`, `base` in `vite.config.ts`, or `build({ base })`). An explicit `zero({ base })` wins; without it Vite's base applies; with neither it is `/`. zero keeps two bases: the **route base** (router links for `<RouterLink>` and `<Link>`, `__ZERO_BASE__`, the server's routing, the PWA scope — always a path, so a CDN or `./` Vite base leaves it `/`) and the **asset base** (Vite's resolved base, which may be a CDN URL: chunks, SSG modulepreloads, CSS assets, OG images, self-hosted fonts). A relative `./` base is only supported with `mode: 'spa'`; other modes stop the build with the fix. `zero({ base })` itself must be a root-relative path — a CDN URL or `./` belongs in `vite.config.base`. With a CDN Vite base, dev serves under the URL's path while the build routes at `/` (Vite's dev behaviour). `dist/` stays unprefixed — the host mounts it at the base.
 
-**Resource hints & fonts.** `usePreconnect` / `useDnsPrefetch` / `usePreload` emit typed `<link rel>` hints; `usePreloadFont(href)` preloads a critical font; the `?font` import (`import Inter from './Inter.woff2?font'`) auto-emits an `@font-face` + hashed-URL descriptor. See [docs/images-and-fonts](https://pyreon.dev/images-and-fonts).
+**Resource hints & fonts.** `usePreconnect` / `useDnsPrefetch` / `usePreload` emit typed `<link rel>` hints; `usePreloadFont(href)` preloads a critical font; the `?font` import (`import Inter from './Inter.woff2?font'`) auto-emits an `@font-face` + hashed-URL descriptor. See [Images and fonts](https://pyreon.dev/docs/images-and-fonts).
 
 Self-hosted font URLs (the inlined `@font-face` CSS and the preload hints) carry the build's base, so a subpath deploy loads them from `<base>assets/fonts/`.
 
@@ -181,10 +205,12 @@ Google Fonts self-hosting retries the download (4 attempts, waiting 1 s, 3 s and
 ## Vite plugins (server-only)
 
 ```ts
-import { faviconPlugin, iconsPlugin, ogImagePlugin, seoPlugin, aiPlugin } from '@pyreon/zero/server'
-
 // vite.config.ts
-plugins: [
+import pyreon from '@pyreon/vite-plugin'
+import zero, { aiPlugin, faviconPlugin, iconsPlugin, ogImagePlugin, seoPlugin } from '@pyreon/zero/server'
+
+const plugins = [
+  pyreon(),
   zero({ /* ... */ }),
   iconsPlugin({
     sets: {
@@ -193,10 +219,13 @@ plugins: [
     },
   }),
   faviconPlugin({ source: './src/favicon.svg' }),
-  ogImagePlugin({ templates: { default: { /* ... */ } } }),
-  seoPlugin({ sitemap: { useSsgPaths: true }, robots: true }),
-  aiPlugin(), // generates llms.txt + JSON-LD inference + AI plugin manifest
+  ogImagePlugin({ templates: [{ name: 'default', background: './src/assets/og-background.jpg' }] }),
+  seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true }, robots: {} }),
+  // writes llms.txt, llms-full.txt and the AI plugin manifest
+  aiPlugin({ name: 'My app', description: 'What the app does', origin: 'https://example.com' }),
 ]
+
+export default { plugins }
 ```
 
 ## Deploy adapters
@@ -214,20 +243,25 @@ Each adapter writes its own platform config (`.vercel/output/config.json`, `_rou
 ## Server middleware
 
 ```ts
-import { compose } from '@pyreon/zero/server'
+// src/entry-server.ts
+import { routes } from 'virtual:zero/routes'
+import { createServer } from '@pyreon/zero/server'
 import { cspMiddleware, useNonce } from '@pyreon/zero/csp'
 import { loggerMiddleware } from '@pyreon/zero/logger'
 import { corsMiddleware } from '@pyreon/zero/cors'
 import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
 import { compressionMiddleware } from '@pyreon/zero/compression'
 
-const handler = compose(
-  loggerMiddleware(),
-  corsMiddleware({ origin: 'https://app.example.com' }),
-  rateLimitMiddleware({ windowMs: 60_000, max: 100 }),
-  cspMiddleware({ directives: { 'script-src': ["'self'", "'nonce-{nonce}'"] } }),
-  compressionMiddleware(),
-)
+export default createServer({
+  routes,
+  middleware: [
+    loggerMiddleware(),
+    corsMiddleware({ origin: 'https://app.example.com' }),
+    rateLimitMiddleware({ max: 100, window: 60 }), // 100 requests in 60 seconds per visitor; behind one proxy add trustProxy: true
+    cspMiddleware({ directives: { scriptSrc: ["'self'", "'nonce'"] } }), // read the nonce with useNonce()
+    compressionMiddleware(),
+  ],
+})
 ```
 
 `corsMiddleware`, `securityHeaders`, `varyEncoding` and `rateLimitMiddleware` put their headers on every answer of the request, an API route's own `Response` included (its errors, redirects and the 500 of a throwing handler); a header the answer sets itself wins, and an answer with its own `Access-Control-Allow-Origin` handles CORS itself. They go on a copy, never on the `Response` object the route returned. `corsMiddleware({ credentials: true })` needs `origin` as a list or a predicate (with `'*'` it throws).

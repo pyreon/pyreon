@@ -54,11 +54,11 @@ describe('gen-docs — core snapshot', () => {
       )
 
       // Props utilities — preserve reactivity
-      const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-        const [local, rest] = splitProps(props, ["class", "size"])
+      const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+        const [local, rest] = splitProps(props, ["class", "size", "children"])
         const merged = mergeProps({ size: "md" }, local)
         const id = createUniqueId()
-        return <button id={id} {...rest} class={cx(["btn", \`btn-\${merged.size}\`, local.class])} />
+        return <button id={id} class={cx(["btn", \`btn-\${merged.size}\`, local.class])} {...rest}>{local.children}</button>
       }
 
       // Code splitting
@@ -91,7 +91,7 @@ describe('gen-docs — core snapshot', () => {
       // elementRef — one value that is both the ref AND the () => T | null accessor
       const Card = () => {
         const cardEl = elementRef<HTMLDivElement>()
-        onMount(() => cardEl()?.focus())
+        onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
         return <div ref={cardEl} tabIndex={0} />
       }
       \`\`\`

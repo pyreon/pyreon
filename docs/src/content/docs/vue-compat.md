@@ -16,40 +16,44 @@ The compat layer is at **near-full public-API parity** with Vue, not complete pa
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/vue-compat
+npm install @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+npm install -D vite @pyreon/vite-plugin
 ```
 
 ```bash [bun]
-bun add @pyreon/vue-compat
+bun add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/vue-compat
+pnpm add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+pnpm add -D vite @pyreon/vite-plugin
 ```
 
 ```bash [yarn]
-yarn add @pyreon/vue-compat
+yarn add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+yarn add -D vite @pyreon/vite-plugin
 ```
 
 :::
 
 ## Quick Start
 
-Replace your Vue imports:
+**1. Turn the layer on** in the Vite config:
 
-```tsx
-// Before
-import { ref, computed, watch, onMounted, defineComponent } from 'vue'
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-// After
-import { ref, computed, watch, onMounted, defineComponent } from '@pyreon/vue-compat'
+export default defineConfig({ plugins: [pyreon({ compat: 'vue' })] })
 ```
 
-A complete counter component:
+The option points every import from `vue` to this package, and it lets the layer handle the JSX of your app.
 
-```tsx
-import { ref, computed, watch, onMounted, defineComponent, h } from '@pyreon/vue-compat'
-import { createApp } from '@pyreon/vue-compat'
+**2. Keep your code.** The imports stay as they are:
+
+```tsx title="src/main.tsx"
+import { computed, createApp, defineComponent, onMounted, ref, watch } from 'vue'
 
 const Counter = defineComponent({
   name: 'Counter',
@@ -57,26 +61,26 @@ const Counter = defineComponent({
     const count = ref(0)
     const doubled = computed(() => count.value * 2)
 
-    watch(count, (newVal, oldVal) => {
-      console.log(`count: ${oldVal} -> ${newVal}`)
+    watch(count, (value, previous) => {
+      console.log(`count: ${previous} -> ${value}`)
     })
 
-    onMounted(() => {
-      console.log('Counter mounted')
-    })
+    onMounted(() => console.log('Counter is on the page'))
 
     return () => (
-      <div>
-        <p>Count: {count.value}</p>
-        <p>Doubled: {doubled.value}</p>
-        <button onClick={() => count.value++}>+1</button>
-      </div>
+      <button class="counter" onClick={() => count.value++}>
+        {count.value} times two is {doubled.value}
+      </button>
     )
   },
 })
 
 createApp(Counter).mount('#app')
 ```
+
+Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code. The examples below do that.
+
+A component written for Pyreon itself needs one extra step in such an app: see [Your own Pyreon components](/docs/native-compat#your-own-pyreon-components).
 
 ## Key Differences from Vue 3
 
@@ -87,12 +91,49 @@ createApp(Counter).mount('#app')
 | `computed` setter          | Supported via getter/setter object       | **Supported** -- `computed({ get, set })` is writable; the getter-only form is readonly (throws on write, like Vue) |
 | `shallowRef`               | Separate shallow implementation          | Identical to `ref()` -- Pyreon signals are inherently shallow |
 | `shallowReactive`          | Separate shallow implementation          | Same as `reactive()` in practice                              |
-| `readonly`                 | Vue's full readonly reactive proxy       | Simple Proxy that throws on set/delete                        |
+| `readonly`                 | A write is ignored, with a warning in development | A write throws an error, on nested objects too |
 | `defineComponent`          | Supports Options API and Composition API | **Composition API only** (setup function)                     |
 | Templates                  | `<template>` with compilation            | Not supported -- use JSX or `h()` render functions            |
 | Components                 | Run setup once, re-render via template   | Run setup **once**, return a render function                  |
 | Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | `app.use(plugin)` calls `plugin.install(app)`; the app has only `mount`, `use` and `provide`, so a plugin that needs `app.component`, `app.directive` or `app.config` fails. Directives are not supported |
 | Lifecycle timing           | `beforeMount` vs `mounted` distinction   | No distinction -- both map to `onMount`                       |
+
+## What to change
+
+Two everyday Vue forms need another spelling here:
+
+**A template ref is a function.** `<input ref={input} />` with a `ref()` from the component renders again without end ([#5447](https://github.com/pyreon/pyreon/issues/5447)). Use a function:
+
+```tsx
+const Search = defineComponent({
+  setup() {
+    let input: HTMLInputElement | null = null
+    onMounted(() => input?.focus())
+
+    return () => (
+      <input
+        ref={(element) => {
+          input = element
+        }}
+      />
+    )
+  },
+})
+```
+
+**Shared state is read in a function.** A `ref` or `reactive` object from outside the component keeps its first value when you read it directly in the JSX, and so does a `computed` over it ([#5450](https://github.com/pyreon/pyreon/issues/5450)). Write the read as a function:
+
+```tsx
+const cart = ref<string[]>([])
+
+const CartButton = defineComponent({
+  setup() {
+    return () => <button onClick={() => (cart.value = [...cart.value, 'Tea'])}>{() => cart.value.length} items</button>
+  },
+})
+```
+
+State that the component creates itself, or gets with `inject`, needs no change.
 
 ## Known limitation: a parent re-render mounts its children again
 
@@ -291,7 +332,8 @@ const count = ref(2)
 const doubled = computed(() => count.value * 2)
 
 doubled.value // 4
-doubled.value = 10 // throws: "Cannot set value of a computed ref"
+// @ts-expect-error TypeScript sees it too
+doubled.value = 10 // throws: Cannot set value of a computed ref
 ```
 
 Computed values are lazy and cached -- the getter function only re-runs when a dependency changes:
@@ -428,12 +470,13 @@ In Vue 3, `shallowReactive` only tracks root-level properties, while `reactive` 
 function readonly<T extends object>(obj: T): Readonly<T>
 ```
 
-Returns a proxy that throws on any mutation attempt (set or delete). Useful for exposing state that should not be mutated by consumers.
+Returns a proxy that throws when someone sets or deletes a property, on nested objects and arrays too. Useful for state that others may read but not change.
 
 ```tsx
 const config = readonly({ apiUrl: '/api', debug: false })
 config.apiUrl // '/api' -- reads work normally
-config.apiUrl = '/v2' // throws: 'Cannot set property "apiUrl" on a readonly object'
+// @ts-expect-error TypeScript sees it too
+config.apiUrl = '/v2' // throws: Cannot set property "apiUrl" on a readonly object
 ```
 
 Nested readonly objects:
@@ -451,25 +494,12 @@ const settings = readonly({
 })
 
 settings.database.host // 'localhost' -- nested reads work
-settings.database = { host: 'remote', port: 5432 } // throws
+settings.database.port = 1 // throws as well
 ```
 
-Note that `readonly` only traps direct property writes on the proxy. Nested objects are **not** deeply wrapped in readonly proxies:
+For a view that protects only the first level, use `shallowReadonly`. There, `settings.database.port = 1` works.
 
-```tsx
-const data = { inner: { count: 0 } }
-const ro = readonly(data)
-
-// This throws (setting a property on the readonly proxy):
-ro.inner = { count: 1 } // Error!
-
-// But this does NOT throw (mutating the nested object directly):
-ro.inner.count = 1 // Works -- the inner object is not wrapped
-```
-
-If you need deep immutability, freeze the object with `Object.freeze()` or use `readonly(reactive(obj))` and avoid direct references to nested objects.
-
-**Difference from Vue:** Uses a simple Proxy with a throwing set trap, rather than Vue's full readonly reactive system. Vue's `readonly()` deeply wraps nested objects; Pyreon's does not.
+**Difference from Vue:** a write throws an error. Vue prints a warning in development and ignores the write.
 
 #### Combining `reactive` and `readonly`
 
@@ -1006,7 +1036,7 @@ Injects a value provided by an ancestor component. Returns `defaultValue` if no 
 const Child = defineComponent({
   setup() {
     const theme = inject(ThemeKey, { color: 'gray', fontSize: 14 })
-    return () => <div style={{ color: theme.color }}>Themed</div>
+    return () => <div style={{ color: theme?.color }}>Themed</div>
   },
 })
 ```
@@ -1147,7 +1177,7 @@ const MyComp = defineComponent((props) => {
 **With typed props:**
 
 ```tsx
-interface UserCardProps {
+type UserCardProps = {
   name: string
   email: string
   avatar?: string
@@ -1186,18 +1216,18 @@ The setup function can return either a render function (called on every re-rende
 ```tsx
 // Returning a render function (recommended for reactive components)
 const Dynamic = defineComponent({
-setup() {
-  const count = ref(0)
-  // This function is called on every render
-  return () => <p>{count.value}</p>
-},
+  setup() {
+    const count = ref(0)
+    // This function is called on every render
+    return () => <p>{count.value}</p>
+  },
 })
 
 // Returning a VNode directly (for static content)
 const Static = defineComponent({
-setup() {
-  return <p>I never change</p>
-},
+  setup() {
+    return <p>I never change</p>
+  },
 })
 ```
 
@@ -1482,53 +1512,23 @@ function h(type: string | ComponentFn, props: Props | null, ...children: VNodeCh
 
 Builds a VNode for manual render functions (variadic children, Pyreon-style). A component passed to `h()` gets the same compat wrapper as a JSX-written one, so it re-renders when its reactive state changes. `Fragment` is exported alongside.
 
-**HTML elements:**
-
 ```tsx
+import { Fragment, h } from '@pyreon/vue-compat'
+
 // <div class="card"><p>Hello</p></div>
-<div class="card">
-<p>Hello</p>
+h('div', { class: 'card' }, h('p', null, 'Hello'))
+
+// <UserCard name="Alice" />
+h(UserCard, { name: 'Alice' })
+
+// <><p>First</p><p>Second</p></>
+h(Fragment, null, h('p', null, 'First'), h('p', null, 'Second'))
+
+// A list
+h('ul', null, ...['Apple', 'Cherry'].map((name) => h('li', { key: name }, name)))
 ```
 
-**Components:**
-
-```tsx
-<UserCard name="Alice" email="alice@example.com" />
-```
-
-**Fragments (multiple root elements):**
-
-```tsx
-<>
-  <p>First</p>
-  <p>Second</p>
-</>
-```
-
-**Dynamic children:**
-
-```tsx
-const items = ['Apple', 'Banana', 'Cherry']
-<ul>{items.map(item => <li>{item}</li>)}</ul>
-```
-
-**Event handlers:**
-
-```tsx
-<button onClick={() => count.value++} onMouseEnter={() => console.log('hover')}>
-  Click me
-</button>
-```
-
-**Style and class:**
-
-```tsx
-<div class="container active" style={{ backgroundColor: 'blue', padding: '16px' }}>
-  Content
-</div>
-```
-
-In most cases, JSX is more ergonomic than `h()`. Use `h()` when you need programmatic VNode construction or when building utility libraries.
+JSX does the same and is easier to read. Use `h()` where the element is only known at run time.
 
 #### `createApp`
 
@@ -1865,13 +1865,13 @@ const KeyTracker = defineComponent({
 
 ### Step-by-Step Migration
 
-**1. Replace imports:**
+**1. Turn the layer on** with `pyreon({ compat: 'vue' })`, as in the [Quick Start](#quick-start). Imports from `vue` can stay:
 
 ```tsx
 // Before
 import { ref, computed, watch, onMounted } from 'vue'
 
-// After
+// After: the same, or directly from the package
 import { ref, computed, watch, onMounted } from '@pyreon/vue-compat'
 ```
 
@@ -1909,15 +1909,15 @@ const MyComp = defineComponent({
 
 **3. Replace Vue directives with JSX patterns:**
 
-| Vue Directive           | JSX Equivalent                                                |
-| ----------------------- | ------------------------------------------------------------- |
-| `v-if="cond"`           | `&#123;cond && <Comp />&#125;`                                |
-| `v-else`                | Ternary: `&#123;cond ? <A /> : <B />&#125;`                   |
-| `v-show="cond"`         | `style=&#123;&#123; display: cond ? '' : 'none' &#125;&#125;` |
-| `v-for="item in items"` | `&#123;items.map(item => <Comp />)&#125;`                     |
-| `v-model="val"`         | `value=&#123;val.value&#125; :onInput='...'`                  |
-| `v-on:click="fn"`       | `onClick=&#123;fn&#125;`                                      |
-| `v-bind:class="cls"`    | `class=&#123;cls&#125;`                                       |
+| Vue directive | JSX |
+| --- | --- |
+| `v-if="cond"` | `{cond && <Comp />}` |
+| `v-else` | `{cond ? <A /> : <B />}` |
+| `v-show="cond"` | `style={{ display: cond ? '' : 'none' }}` |
+| `v-for="item in items"` | `{items.map((item) => <Comp key={item.id} />)}` |
+| `v-model="name"` | `value={name.value} onInput={(e) => (name.value = e.currentTarget.value)}` |
+| `v-on:click="fn"` | `onClick={fn}` |
+| `v-bind:class="cls"` | `class={cls}` |
 
 **4. Replace Options API with Composition API:**
 
@@ -1996,9 +1996,9 @@ createApp(App).mount('#app')
 
 ### Migration Checklist
 
-1. Replace `vue` imports with `@pyreon/vue-compat`.
+1. Turn the layer on with `pyreon({ compat: 'vue' })` in `vite.config.ts`. Imports from `vue` can stay.
 2. Replace `<template>` blocks with render functions returned from `setup()`.
-3. Remove `deep: true` from `watch` options (it is ignored -- Pyreon auto-tracks).
+3. `watch` with `deep: true` works for `reactive()` data. A `ref()` that holds a plain object is shallow: use `reactive()`, or set a new object.
 4. Replace Options API components (`data`, `methods`, `computed`) with Composition API `setup()`.
 5. Writable computed (`computed({ get, set })`) ports as-is -- no change needed.
 6. Replace `app.use()` plugin registrations with direct imports.
@@ -2014,27 +2014,36 @@ createApp(App).mount('#app')
 | `triggerRef`      | Function | Force-trigger ref subscribers                        |
 | `isRef`           | Function | Check if a value is a ref                            |
 | `unref`           | Function | Unwrap a ref or return as-is                         |
+| `toValue`         | Function | Unwrap a ref or call a getter, or return as-is       |
+| `customRef`       | Function | A ref with your own `get` and `set`                  |
 | `computed`        | Function | Create a readonly computed ref                       |
 | `reactive`        | Function | Create a deeply reactive proxy                       |
 | `shallowReactive` | Function | Create a shallow reactive proxy (same as `reactive`) |
-| `readonly`        | Function | Create a readonly proxy                              |
+| `readonly`        | Function | Create a readonly proxy, nested objects included     |
+| `shallowReadonly` | Function | Create a readonly proxy for the first level only     |
+| `isReactive`, `isReadonly`, `isProxy` | Function | Ask what kind of proxy a value is      |
+| `markRaw`         | Function | Keep an object out of `reactive()`, at the top level |
 | `toRaw`           | Function | Get the raw object behind a proxy                    |
 | `toRef`           | Function | Create a ref linked to a reactive property           |
 | `toRefs`          | Function | Convert all properties to refs                       |
 | `watch`           | Function | Watch a source and run a callback on change          |
 | `watchEffect`     | Function | Run a function reactively                            |
+| `watchPostEffect`, `watchSyncEffect` | Function | The same as `watchEffect`               |
 | `onMounted`       | Function | Lifecycle: after mount                               |
 | `onUnmounted`     | Function | Lifecycle: on unmount                                |
 | `onUpdated`       | Function | Lifecycle: after update                              |
 | `onBeforeMount`   | Function | Lifecycle: before mount (same as `onMounted`)        |
 | `onBeforeUnmount` | Function | Lifecycle: before unmount (same as `onUnmounted`)    |
 | `nextTick`        | Function | Wait for reactive flush                              |
+| `effectScope`, `getCurrentScope`, `onScopeDispose` | Function | Collect effects and stop them together |
 | `provide`         | Function | Provide a value to descendants                       |
 | `inject`          | Function | Inject a value from ancestors                        |
 | `defineComponent` | Function | Define a component                                   |
 | `KeepAlive`         | Function | Keep a child subtree alive (wraps runtime-dom KeepAlive) |
 | `Transition`        | Function | CSS enter/leave transition for a single child        |
 | `TransitionGroup`   | Function | CSS enter/leave + FLIP move for a keyed list         |
+| `Teleport`          | Function | Render children in another place of the page        |
+| `defineAsyncComponent` | Function | Load a component on first use                    |
 | `Suspense`          | Function | Show fallback while an async child loads             |
 | `getCurrentInstance` | Function | Minimal current-component-instance handle            |
 | `useSlots`          | Function | Current component's slots (`default` only)           |
@@ -2043,6 +2052,7 @@ createApp(App).mount('#app')
 | `Fragment`        | Symbol   | Fragment for multiple root elements                  |
 | `createApp`       | Function | Create an application instance                       |
 | `batch`           | Function | Batch multiple reactive writes                       |
+| `version`         | String   | `3.5.0-pyreon`                                       |
 | `Ref`             | Type     | Ref interface                                        |
 | `ComputedRef`     | Type     | Computed ref interface                               |
 | `WatchOptions`    | Type     | Watch options interface                              |

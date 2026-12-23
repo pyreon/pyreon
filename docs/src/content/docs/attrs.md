@@ -41,16 +41,18 @@ import { Element } from '@pyreon/elements'
 
 // The factory takes { name, component } — NOT a bare component.
 const Button = attrs({ name: 'Button', component: Element })
-  .attrs({ tag: 'button', alignX: 'center', alignY: 'center' })
-  .attrs<{ primary?: boolean }>(({ primary }) => ({
-    backgroundColor: primary ? 'blue' : 'gray',
-  }))
+  .attrs({ tag: 'button', contentAlignX: 'center', gap: 8 })
+  // Add a prop of your own and turn it into a prop of Element
+  .attrs<{ wide?: boolean }>(({ wide }) => ({ block: wide === true }))
 
-// Renders Element with the accumulated defaults
-<Button label="Click me" />
+// A button with the defaults
+<Button label="Save" />
 
-// Explicit props override .attrs() defaults
-<Button tag="a" href="/x" label="Link button" />
+// As wide as its container
+<Button wide label="Save and close" />
+
+// A prop that you pass wins over a default
+<Button wide contentAlignX="left" label="Details" />
 ```
 
 :::warning{title="Factory signature"}
@@ -61,24 +63,26 @@ const Button = attrs({ name: 'Button', component: Element })
 
 ## Why attrs?
 
-In a design system you frequently want pre-configured variants of a base primitive without writing a one-off wrapper component for each. `attrs` lets you layer defaults declaratively:
+In a design system you frequently want pre-configured variants of a base primitive without writing a one-off wrapper component for each. `attrs` lets you layer defaults declaratively. For colours, spacing and other styles use [`@pyreon/rocketstyle`](/docs/rocketstyle):
 
 ```tsx
 // ❌ One-off wrapper components — boilerplate, no shared type accumulation
-function PrimaryButton(props) {
-  return <Element tag="button" backgroundColor="blue" {...props} />
+function IconButton(props) {
+  return <Element tag="button" gap={8} {...props} />
 }
-function LargePrimaryButton(props) {
-  return <Element tag="button" backgroundColor="blue" size="lg" {...props} />
+function WideIconButton(props) {
+  return <Element tag="button" gap={8} block {...props} />
 }
-
-// ✅ A chain — immutable, type-accumulating, base is never mutated
-const Button = attrs({ name: 'Button', component: Element }).attrs({ tag: 'button' })
-const PrimaryButton = Button.attrs({ backgroundColor: 'blue' })
-const LargePrimaryButton = PrimaryButton.attrs({ size: 'lg' })
 ```
 
-Each call returns a brand-new component (`cloneAndEnhance` clones the accumulated configuration and rebuilds the component). The original `Button` keeps its own defaults — `PrimaryButton` does not affect it. Pyreon components are plain functions that run once per mount, so there is no `forwardRef`: a `ref` flows through the chain as an ordinary prop.
+```tsx
+// ✅ A chain — immutable, type-accumulating, base is never mutated
+const Button = attrs({ name: 'Button', component: Element }).attrs({ tag: 'button' })
+const IconButton = Button.attrs({ gap: 8 })
+const WideIconButton = IconButton.attrs({ block: true })
+```
+
+Each call returns a brand-new component (`cloneAndEnhance` clones the accumulated configuration and rebuilds the component). The original `Button` keeps its own defaults — `IconButton` does not affect it. Pyreon components are plain functions that run once per mount, so there is no `forwardRef`: a `ref` flows through the chain as an ordinary prop.
 
 ## The Chain
 

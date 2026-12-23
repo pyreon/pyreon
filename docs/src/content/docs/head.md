@@ -134,7 +134,7 @@ On the client, the reactive getter is wrapped in an `effect()` that re-evaluates
 
 <Example file="./examples/head/live-title-and-meta-preview" title="Reactive title + meta — live" />
 
-The demo above is a REAL `useHead()` call, not a mock — editing the fields genuinely rewrites `document.title` and the `<meta name="description">` tag, so your browser's own tab title updates as you type (check it!). It gets its own `HeadProvider`/`createHeadContext()` pair so it can't collide with this docs site's own head tags.
+This example calls `useHead()` for real: when you type a title, the title of this browser tab changes. Reload the page to get the old one back.
 
 ### Signature
 
@@ -926,30 +926,31 @@ interface RenderWithHeadResult {
 
 ### SSR Template Example
 
+`applyDocumentAttrs` writes the collected attributes into the `<html>` and `<body>` tags of your template and merges them with the ones already there:
+
 ```tsx
-async function renderPage(App: ComponentFn): Promise<string> {
-  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+import type { ComponentFn } from '@pyreon/core'
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
-  const htmlAttrStr = Object.entries(htmlAttrs)
-    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
-    .join('')
-
-  const bodyAttrStr = Object.entries(bodyAttrs)
-    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
-    .join('')
-
-  return `<!DOCTYPE html>
-<html${htmlAttrStr}>
+const template = `<!DOCTYPE html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    ${head}
+    <!--head-->
   </head>
-  <body${bodyAttrStr}>
-    <div id="app">${html}</div>
-    <script src="/client.js" defer></script>
+  <body>
+    <div id="app"><!--app--></div>
+    <script type="module" src="/client.js"></script>
   </body>
 </html>`
+
+export async function renderPage(App: ComponentFn): Promise<string> {
+  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+
+  return applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+    .replace('<!--head-->', () => head)
+    .replace('<!--app-->', () => html)
 }
 ```
 
@@ -958,7 +959,7 @@ async function renderPage(App: ComponentFn): Promise<string> {
 On the server:
 
 - `useHead` with a static object registers tags synchronously during render
-- `useHead` with a reactive getter evaluates the getter once synchronously (no effects on the server)
+- `useHead` with a reactive getter evaluates the getter once, while the page renders
 - `renderWithHead` works with async components -- it awaits `renderToString` before resolving tags
 - The `head` string contains properly serialized HTML with escaped entities
 - Script and style content is not HTML-escaped (it is raw), but closing tags like `</script>` within content are escaped to prevent injection

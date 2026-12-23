@@ -9,14 +9,17 @@ Foundation layer for Pyreon's UI system — `PyreonUI` provider, config singleto
 ## Install
 
 ```bash
-bun add @pyreon/ui-core @pyreon/core @pyreon/styler
+bun add @pyreon/ui-core @pyreon/core @pyreon/styler @pyreon/unistyle
 ```
 
 ## Quick start
 
 ```tsx
-import { PyreonUI, useMode } from '@pyreon/ui-core'
-import { theme } from '@pyreon/ui-theme'
+import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
+import { breakpoints } from '@pyreon/unistyle'
+
+const theme = { ...breakpoints, color: { accent: '#0c857b' } }
 
 <PyreonUI theme={theme} mode="system">
   <App />
@@ -24,8 +27,8 @@ import { theme } from '@pyreon/ui-theme'
 
 // In any descendant:
 function ModeAware() {
-  const mode = useMode()              // "light" | "dark" — reactive
-  return <span>Current mode: {mode}</span>
+  const mode = useColorMode()
+  return <span>Current mode: {mode()}</span>
 }
 ```
 
@@ -50,13 +53,17 @@ Single provider that replaces the previous trio of theme / mode / config provide
 
 `PyreonUI` is marked `nativeCompat` so it works correctly inside compat-mode apps (`@pyreon/{react,preact,vue,solid,svelte}-compat`) — its `provide()` calls land in Pyreon's setup frame, not inside the compat wrapper.
 
-## `useMode()`
+## Reading the mode
 
-Reactive — returns `'light'` or `'dark'`, updates on `mode` prop changes AND OS preference changes (when `mode="system"`).
+`useColorMode()` from `@pyreon/core` returns a function that gives `'light'` or `'dark'`. It follows the `mode` prop, `inversed` and, with `mode="system"`, the setting of the device:
 
-```ts
-const mode = useMode()
+```tsx
+const mode = useColorMode()
+
+<header class={mode() === 'dark' ? 'header-dark' : 'header-light'}>…</header>
 ```
+
+`useMode()` from this package returns the string itself. Call it directly in JSX or in an effect, never into a `const`: the value would not change any more.
 
 ## `config` — styling engine singleton
 
@@ -179,7 +186,7 @@ import type {
 - **`<PyreonUI>` is the canonical app-root provider.** Internal sub-providers (`CoreProvider` / `Provider` from rocketstyle / `OverlayContextProvider`) are marked `nativeCompat` even though they're internal — never mount a sub-provider manually if `<PyreonUI>` is already in the tree.
 - **`set` / `merge` silently drop prototype-pollution keys.** If a user-supplied key matches `__proto__` / `constructor` / `prototype` it is ignored. Don't rely on these utilities for arbitrary JSON merging that might intentionally need those keys.
 - **`omit` with a Set is faster than with an array** only at scale. For one-off calls the array form is fine.
-- **`useMode()` is reactive — call inside a tracking scope** (JSX expression, effect, computed). Reading at component setup top-level captures the initial value.
+- **`const mode = useMode()` never changes.** Use `useColorMode()` from `@pyreon/core` and read `mode()`.
 
 ## Documentation
 

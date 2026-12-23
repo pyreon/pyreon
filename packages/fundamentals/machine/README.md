@@ -116,8 +116,7 @@ const fetcher = createMachine({
 const data = signal<User[]>([])
 const error = signal<Error | null>(null)
 
-effect(async () => {
-  if (!fetcher.matches('loading')) return
+async function load() {
   try {
     data.set(await api.fetchUsers())
     fetcher.send('SUCCESS')
@@ -125,7 +124,10 @@ effect(async () => {
     error.set(e as Error)
     fetcher.send('ERROR')
   }
-})
+}
+
+// Runs for FETCH and for RETRY: both lead to `loading`.
+fetcher.onEnter('loading', () => void load())
 
 fetcher.send('FETCH')
 ```

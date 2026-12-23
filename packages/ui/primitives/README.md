@@ -57,18 +57,22 @@ import { SwitchBase, ComboboxBase, ModalBase, TabsBase, TabBase, TabPanelBase } 
 
 ### `CalendarBase` — date picking
 
-```ts
-<CalendarBase
-  value={selectedDate()}        // CalendarDate | null — { year, month, day } (month 0-11)
-  defaultValue={...}
-  onChange={(d) => ...}
-  min={...} max={...}
-  disabledDates={(d) => isWeekend(d)}
-  locale="en-US"                // weekday + month names
-  firstDayOfWeek={1}            // 0 = Sunday, 1 = Monday (default 1)
->
-  {(state) => /* state.days(), state.weekdays(), state.monthLabel(), state.prevMonth(), … */ }
-</CalendarBase>
+```tsx
+const calendar = (
+  <CalendarBase
+    value={selected()} // { year, month, day } or null; month counts from 0
+    onChange={(date) => selected.set(date)}
+    disabledDates={(date) => isWeekend(date)}
+    locale="en-US" // names of weekdays and months
+    firstDayOfWeek={1} // 0 = Sunday, 1 = Monday (default)
+  >
+    {(state) => (
+      <button type="button" onClick={() => state.nextMonth()}>
+        {state.monthLabel()}
+      </button>
+    )}
+  </CalendarBase>
+)
 ```
 
 Exposes the full grid (`days()` returns `CalendarDay[][]` — one row per week, with `isCurrentMonth` / `isToday` / `isSelected` / `isDisabled` per cell), navigation (`prevMonth` / `nextMonth` / `prevYear` / `nextYear` / `goTo`), localized weekday + month labels, and `isSelected` / `isDisabled` / `isToday` / `isCurrentMonth` predicates.

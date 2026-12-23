@@ -25,6 +25,8 @@ interface Upload {
   uploadId: string
   size: number
   partSize: number
+  /** The parts that were joined, once the file is complete. */
+  done?: S3Part[]
   expires: number
 }
 
@@ -50,7 +52,7 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
 
   async function create(user: string, type: string, extension: string, size: number, partSize: number): Promise<Response> {
     if (partSize < MIN_PART || size / partSize > MAX_PARTS) return json({ error: 'bad part size' }, 400)
-    if ([...uploads.values()].filter((u) => u.owner === user).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+    if ([...uploads.values()].filter((u) => u.owner === user && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
     const id = crypto.randomUUID()
     const upload: Upload = { owner: user, key: objectKey(user, extension), uploadId: '', size, partSize, expires: Date.now() + KEEP_FOR }
 
@@ -73,14 +75,20 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
   }
 
   /** Joins what S3 really has. The list of parts the client sends is not needed. */
-  async function complete(id: string, { key, uploadId, size }: Upload): Promise<Response> {
-    const parts = await ops.listParts(key, uploadId)
+  async function complete(upload: Upload): Promise<Response> {
+    const { key, uploadId, size } = upload
 
-    if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
-    await ops.completeMultipartUpload(key, uploadId, parts)
-    uploads.delete(id)
+    // A browser that did not get this answer asks again. The file is joined once, and the answer is the same.
+    if (!upload.done) {
+      const parts = await ops.listParts(key, uploadId)
 
-    return json({ key, size })
+      if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
+      await ops.completeMultipartUpload(key, uploadId, parts)
+      upload.done = parts
+    }
+
+    // The same result as for a small file: the address in the bucket, which is a signed URL without its signature.
+    return json({ url: (await ops.signUploadPart(key, uploadId, 1, size)).split('?')[0], size })
   }
 
   return async (request, action) => {
@@ -112,11 +120,11 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
     // An upload of another user answers exactly like one that does not exist.
     if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
     if (route === 'POST sign-part') return signPart(upload, number('partNumber'))
-    if (route === 'GET list') return json(await ops.listParts(upload.key, upload.uploadId))
-    if (route === 'POST complete') return complete(id, upload)
+    if (route === 'GET list') return json(upload.done ?? (await ops.listParts(upload.key, upload.uploadId)))
+    if (route === 'POST complete') return complete(upload)
     if (route === 'DELETE abort') {
+      uploads.delete(id) // first, so the user's place is free again even when S3 does not answer
       await ops.abortMultipartUpload(upload.key, upload.uploadId)
-      uploads.delete(id)
 
       return new Response(null, { status: 204 })
     }

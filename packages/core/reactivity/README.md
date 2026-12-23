@@ -199,7 +199,7 @@ The `@pyreon/compiler` auto-promotes the natural JSX shape `class={() => isSelec
 ```ts
 import { cell } from '@pyreon/reactivity'
 const c = cell(0)
-c.get()
+c.peek()
 c.set(1)
 c.subscribe(listener)
 ```
@@ -256,16 +256,22 @@ import {
   setErrorHandler,
   inspectSignal,
   onSignalUpdate,
+  signal,
   why,
   getReactiveTrace,
 } from '@pyreon/reactivity'
 
-setErrorHandler((err, source) => reportToSentry(err, { tag: source }))
+setErrorHandler((err) => reportError(err)) // errors thrown inside effects
 
 const count = signal(0, { name: 'count' })
-onSignalUpdate(count, (next, prev) => console.log('count', prev, '→', next))
-inspectSignal(count) // { name, value, subscribers: number }
-why(count) // print dependency graph for this signal
+
+// Called for every signal that changes. Returns a function that stops it.
+const stop = onSignalUpdate((event) => console.log(event.name, event.prev, '→', event.next))
+
+inspectSignal(count) // logs and returns { name, value, subscriberCount }
+
+why() // logs each signal that the following synchronous code changes
+count.set(5) // [pyreon:why] "count": 0 → 5 (0 subscribers)
 ```
 
 `activate/deactivate/getReactiveGraph/getReactiveFires` form the **opt-in** bridge consumed by the Pyreon devtools — zero cost until activated, gated by `process.env.NODE_ENV !== 'production'`, tree-shaken in production.

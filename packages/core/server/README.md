@@ -27,18 +27,21 @@ import { createHandler } from '@pyreon/server'
 import { App } from './App'
 import { routes } from './routes'
 
+declare module '@pyreon/server' {
+  interface RequestLocals { user?: { name: string; admin: boolean } }
+}
+
 const handler = createHandler({
   App,
   routes,
   clientEntry: '/src/entry-client.ts',
   mode: 'stream',                   // 'string' (renderToString, default) or 'stream' (renderToStream)
-                                    // — zero defaults its mode:'ssr' apps to 'stream' one layer up
   collectStyles: () => sheet.getStyleTag(), // inline @pyreon/styler CSS into <head>
   middleware: [
     // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
     async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     async (ctx) => {
-      if (ctx.path.startsWith('/admin') && !ctx.locals.user?.admin) {
+      if (ctx.url.pathname.startsWith('/admin') && !ctx.locals.user?.admin) {
         return new Response('Forbidden', { status: 403 })
       }
     },
@@ -52,8 +55,7 @@ Bun.serve({ fetch: handler, port: 3000 })
 // In a component, read middleware-supplied locals:
 import { useRequestLocals } from '@pyreon/server'
 function Layout() {
-  const user = useRequestLocals().user as User
-  return <span>Hi {user.name}</span>
+  return <span>Hi {useRequestLocals().user?.name ?? 'guest'}</span>
 }
 ```
 
@@ -138,6 +140,7 @@ export default { plugins: [pyreon({ islands: true })] }
 ```ts
 // entry-client.ts
 import { hydrateIslandsAuto } from '@pyreon/server/client'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 hydrateIslandsAuto(registry)
 ```
@@ -154,6 +157,7 @@ Without `@pyreon/zero`, tell `startClient` what to run on such a page instead of
 
 ```ts
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry)) })
@@ -204,21 +208,23 @@ const html = processTemplate(DEFAULT_TEMPLATE, {
 
 ```ts
 createHandler({
+  App,
+  routes,
   middleware: [
     // Set request-scoped data
     // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
     async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     // Short-circuit with a Response
     async (ctx) => {
-      if (ctx.path === '/api/health') return new Response('OK')
+      if (ctx.url.pathname === '/api/health') return new Response('OK')
     },
     // Headers / logging
-    async (ctx) => { console.log(ctx.method, ctx.path) },
+    (ctx) => { console.log(ctx.req.method, ctx.path) },
   ],
 })
 ```
 
-Each middleware receives `ctx: MiddlewareContext` (`{ request, path, method, headers, locals, ... }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
+Each middleware receives `ctx: MiddlewareContext` (`{ req, url, path, headers, locals, … }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
 
 `ctx.url` and `ctx.path` are the path the router routes: runs of `/` and encoded letters or digits are reduced before the first middleware runs (a `GET` or `HEAD` is redirected to that path with a `308`). A trailing slash and letter case stay as sent. Middleware that reads them runs again for a page with a second URL (a param with an escape, a request without `base`); `oncePerRequest(middleware)` runs one that uses something up once.
 

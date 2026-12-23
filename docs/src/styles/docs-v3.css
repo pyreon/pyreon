@@ -1425,6 +1425,16 @@
 .dx .pyreon-example__title::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--dx-ok); }
 .dx .pyreon-example__surface { padding: 20px; min-height: 64px; overflow-x: auto; }
 .dx .pyreon-example__loading { color: var(--dx-fog); font-size: 13px; }
+/* The frame around an example and its "Show code" button (docs-ui/example.tsx). */
+.dx .dx-example { margin: 0 0 var(--s-space-275); border: 1px solid var(--dx-line); border-radius: var(--dx-r-code); background: var(--dx-card); overflow: hidden; }
+.dx .dx-example .pyreon-example { margin: 0; border: 0; border-radius: 0; }
+.dx .dx-example__source { border-top: 1px solid var(--dx-line); }
+.dx .dx-example__toggle { display: block; width: 100%; padding: var(--s-space-125) var(--s-space-200); border: 0; background: transparent; color: var(--dx-mist); font-family: var(--dx-mono); font-size: var(--s-fs-caveat); line-height: 1.6; text-align: left; cursor: pointer; }
+.dx .dx-example__toggle:hover { color: var(--dx-text); }
+.dx .dx-example__toggle:focus-visible { outline: 2px solid var(--dx-link); outline-offset: -2px; }
+.dx .dx-example__failed { margin: 0; padding: 0 var(--s-space-200) var(--s-space-175); color: var(--dx-err); font-size: var(--s-fs-uiSmall); }
+.dx .dx-example .code-block { margin: 0; border: 0; border-top: 1px solid var(--dx-line); border-radius: 0; }
+.dx .dx-example .code-block__pre { max-height: 520px; overflow: auto; }
 .dx .pyreon-example__error { color: var(--dx-err); font-size: 13px; }
 .dx .playground { margin: 0 0 22px; border: 1px solid var(--dx-line); border-radius: var(--dx-r-code); overflow: hidden; background: var(--dx-card); }
 .dx .playground__toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--dx-line); font-family: var(--dx-mono); font-size: 12px; color: var(--dx-fog); }

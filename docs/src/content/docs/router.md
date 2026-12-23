@@ -442,7 +442,7 @@ type HomeParams = ExtractParams<'/'>
 
 ### Nested Routes
 
-Child routes are rendered inside the parent's component via a nested `RouterView`. The parent route's path acts as a prefix for all children.
+Child routes are rendered inside the parent's component via a nested `RouterView`. The parent route's path acts as a prefix for all children, so write a child's path without a slash at the start. With a slash it is a full path of its own: below `/admin`, `users` is `/admin/users`, but `/users` is `/users`.
 
 ```tsx
 const routes = [
@@ -598,6 +598,8 @@ const routes = [
 { path: "/legacy/:id", redirect: (to) => `/v2/${to.params.id}` }
 ```
 
+TypeScript asks for a `component` in these routes too ([#5550](https://github.com/pyreon/pyreon/issues/5550)). Add any component: it is never shown.
+
 Redirects are evaluated before guards. A chain of more than 10 redirects (a redirect loop) is stopped: see [Redirect loops](#redirect-loops).
 
 ```ts
@@ -724,7 +726,24 @@ After invalidation the next navigation to the affected route re-runs the loader 
 
 ### Pending Components
 
-Show a placeholder while a route's loader runs, without flashing on fast loads:
+While the next page loads its data, the page you are on stays on the screen. `useTransition()` tells you that a navigation is on its way, so a layout can show it:
+
+```tsx
+import { RouterView, useTransition } from '@pyreon/router'
+
+export function Layout() {
+  const loading = useTransition()
+
+  return (
+    <>
+      <progress hidden={!loading()} aria-label="Loading the page" />
+      <RouterView />
+    </>
+  )
+}
+```
+
+`pendingComponent` is for the moment when there is no page to stay on: the app opens on a route whose data is not there yet.
 
 ```ts
 const routes = [
@@ -733,17 +752,16 @@ const routes = [
     component: Dashboard,
     loader: loadDashboard,
     pendingComponent: DashboardSkeleton,
-    pendingMs: 150, // wait 150ms before showing the skeleton (default: 0)
-    pendingMinMs: 400, // once shown, keep it for at least 400ms (default: 200)
+    pendingMs: 150,
+    pendingMinMs: 400,
   },
 ]
 ```
 
-- **`pendingComponent`** — rendered while this route's loader is in flight.
-- **`pendingMs`** — delay before the pending component appears (default `0`). A loader that resolves faster than `pendingMs` never shows the placeholder, so quick navigations don't flash a skeleton.
-- **`pendingMinMs`** — once the pending component is shown, it stays for at least this long (default `200`) to avoid a jarring flicker if data arrives a moment later.
+- **`pendingMs`**: how long to wait before the skeleton appears (default `0`). A loader that is faster never shows it.
+- **`pendingMinMs`**: how long the skeleton stays at least once it is visible (default `200`), so that it does not flicker.
 
-Internally this is a signal-driven state machine: `hidden → pending → ready`.
+Set [`onError`](#routeroptions) on the router as well. It is called when a loader fails, and the router logs nothing by itself.
 
 ### Validated Search Params
 
@@ -1484,7 +1502,8 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
   //    `export const middleware`) reads the session cookie and gates the page,
   //    its data request and its actions alike.
   export const middleware = (ctx) => {
-    if (!sessionOf(ctx.req)) return Response.redirect(new URL('/login', ctx.url), 302)
+    // With a `base`, put it in the path: '/app/login'.
+    if (!sessionOf(ctx.req)) return new Response(null, { status: 302, headers: { Location: '/login' } })
   }
 
   // B. The guard only knows browser state: it PASSES on the server and
@@ -1618,6 +1637,15 @@ type AfterEachHook = (to: ResolvedRoute, from: ResolvedRoute) => void
 ## Data Loaders
 
 Route loaders run before navigation commits, in parallel with sibling loaders. The result is accessible via `useLoaderData()` inside the route component.
+
+A loader runs on every navigation. In an app without a server, make opening the app a navigation too, so that the first page gets its data ([#5466](https://github.com/pyreon/pyreon/issues/5466)):
+
+```tsx
+await router.replace(location.pathname + location.search + location.hash)
+mount(<App />, document.getElementById('app')!)
+```
+
+Leave out the `base` if you set one, and pass `location.hash.slice(1) || '/'` in hash mode. `@pyreon/zero` does this for you.
 
 ```ts
 const routes = [
@@ -2363,7 +2391,9 @@ For repeated lookups (e.g., inside navigation), the router internally uses `buil
 
 ```tsx
 // routes.ts
-const routes = [
+import type { RouteRecord } from '@pyreon/router'
+
+export const routes: RouteRecord[] = [
   { path: '/login', component: LoginPage },
   {
     path: '/dashboard',
@@ -2374,12 +2404,13 @@ const routes = [
       { path: 'settings', component: Settings },
     ],
   },
-  { path: '/', redirect: '/dashboard/overview' },
+  { path: '/', component: Overview, redirect: '/dashboard/overview' },
   { path: '(.*)', component: NotFound },
 ]
 
 // auth.ts
 import { createRouter } from '@pyreon/router'
+import { routes } from './routes'
 
 const router = createRouter({ routes, mode: 'history' })
 
@@ -2762,9 +2793,11 @@ For focus management on route change (moving keyboard focus to the new content),
 View Transitions are **opt-in**. Turn them on for the whole router, or for one route (and its children, since `meta` merges down the matched chain):
 
 ```ts
+// for all routes
 const router = createRouter({ routes, viewTransition: true })
 
-{ path: '/gallery', component: Gallery, meta: { viewTransition: true } }
+// or for one
+const gallery = { path: '/gallery', component: Gallery, meta: { viewTransition: true } }
 ```
 
 With it on, a navigation runs inside `document.startViewTransition()` where the browser has the API, and CSS-driven transitions between pages work with no further code.
@@ -2820,15 +2853,15 @@ The `errorComponent` on a route record catches render errors (not just loader er
 
 ## Middleware Chain
 
-Routes can define middleware that runs before guards and loaders. Middleware receives a context object with a `data` property for passing data downstream:
+Routes can define middleware that runs before guards and loaders. Middleware receives a context object with `to`, `from` and a `data` property for passing data downstream:
 
 ```ts
 import type { RouteMiddleware } from '@pyreon/router'
 
 const authMiddleware: RouteMiddleware = async (ctx) => {
-  const user = await getUser(ctx.request)
-  ctx.data.user = user
+  const user = await getUser() // your own function
   if (!user) return '/login' // redirect
+  ctx.data.user = user
 }
 
 const routes = [

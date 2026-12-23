@@ -69,6 +69,7 @@ describe('the docs S3 client and routes together', () => {
     const [[key, stored]] = [...bucket.objects] as [[string, { type: string; bytes: Uint8Array }]]
 
     expect(file.status()).toBe('done')
+    expect(file.result()).toEqual({ url: `http://bucket.test/${key}`, size: 5 })
     expect(key).toMatch(/^uploads\/u1\/[0-9a-f-]{36}\.png$/)
     expect(stored).toEqual({ type: 'image/png', bytes: new TextEncoder().encode('hello') })
   })
@@ -79,11 +80,33 @@ describe('the docs S3 client and routes together', () => {
     const [[key, stored]] = [...bucket.objects] as [[string, { type: string; bytes: Uint8Array }]]
 
     expect(file.error()).toBeNull()
-    expect(file.result()).toEqual({ key, size: bytes.length })
+    expect(file.result()).toEqual({ url: `http://bucket.test/${key}`, size: bytes.length })
     expect(stored.type).toBe('video/mp4')
     expect(Buffer.compare(stored.bytes, bytes)).toBe(0)
     expect(served.log.filter((l) => l.startsWith('PUT'))).toHaveLength(3)
     expect(bucket.uploads.size).toBe(0)
+  })
+
+  it('a big file is done when the last answer got lost on the way: it is joined once and sent once', async () => {
+    const answers = globalThis.fetch
+    let lost = 0
+
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const response = await answers(input, init)
+
+      if (input.startsWith('/api/s3/complete') && lost++ === 0) throw new TypeError('network')
+
+      return response
+    })
+    const uploader = createUploader({ transport, retry: { attempts: 3, backoff: () => 0 } })
+    const [file] = uploader.add([new File([new Uint8Array(PART + 1)], 'big.mp4', { type: 'video/mp4' })])
+
+    await vi.waitFor(() => expect(['done', 'failed']).toContain(file!.status()))
+    expect(file!.error()).toBeNull()
+    expect(file!.result()).toEqual({ url: `http://bucket.test/${[...bucket.objects.keys()][0]}`, size: PART + 1 })
+    expect(lost).toBe(2)
+    expect(bucket.objects.size).toBe(1)
+    expect(served.log.filter((l) => l.startsWith('PUT'))).toHaveLength(2)
   })
 
   it('a file your server refuses fails with its status and is never sent to the bucket', async () => {
@@ -153,8 +176,15 @@ describe('the reference presign routes', () => {
     expect(bucket.objects.size).toBe(0)
     await send(2, 1)
     expect((await as('ada', 'GET', 'list', { uploadId })).body).toMatchObject([{ partNumber: 1, size: PART }, { partNumber: 2, size: 1 }])
-    expect((await as('ada', 'POST', 'complete', { uploadId })).body).toMatchObject({ size: PART + 1 })
-    expect((await as('ada', 'POST', 'complete', { uploadId })).status).toBe(404)
+    const parts = (await as('ada', 'GET', 'list', { uploadId })).body
+    const done = await as('ada', 'POST', 'complete', { uploadId })
+
+    expect(done).toMatchObject({ status: 200, body: { size: PART + 1 } })
+    // A repeated request gets the same answers, although the upload no longer exists in the bucket.
+    expect(bucket.uploads.size).toBe(0)
+    expect((await as('ada', 'GET', 'list', { uploadId })).body).toEqual(parts)
+    expect(await as('ada', 'POST', 'complete', { uploadId })).toEqual(done)
+    expect((await as('eve', 'POST', 'complete', { uploadId })).status).toBe(404)
   })
 
   it('only the user who started an upload can sign, list, complete or abort it; anybody else gets the answer of an unknown upload', async () => {
@@ -191,6 +221,25 @@ describe('the reference presign routes', () => {
     const failing = routesFor({ ...awsOps, createMultipartUpload: () => Promise.reject(new Error('S3 is down')) })
 
     for (let i = 0; i < 12; i++) await expect(failing('ada', 'POST', 'create', VIDEO)).rejects.toThrow('S3 is down')
+
+    const noAbort = routesFor({ ...awsOps, abortMultipartUpload: () => Promise.reject(new Error('NoSuchUpload')) })
+
+    for (let i = 0; i < 12; i++) {
+      const { uploadId } = (await noAbort('ada', 'POST', 'create', VIDEO)).body! as { uploadId: string }
+
+      await expect(noAbort('ada', 'DELETE', 'abort', { uploadId })).rejects.toThrow('NoSuchUpload')
+    }
+  })
+
+  it('a finished upload no longer counts as open', async () => {
+    const as = routesFor()
+
+    for (let i = 0; i < 12; i++) {
+      const { uploadId } = (await as('ada', 'POST', 'create', { ...VIDEO, size: 1 })).body! as { uploadId: string }
+
+      await putToBucket(new Request((await as('ada', 'POST', 'sign-part', { uploadId, partNumber: 1 })).body!.url as string, { method: 'PUT', body: 'x' }))
+      expect((await as('ada', 'POST', 'complete', { uploadId })).status).toBe(200)
+    }
   })
 
   it('forgets an upload after a day', async () => {

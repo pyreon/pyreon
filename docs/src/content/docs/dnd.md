@@ -41,11 +41,9 @@ The `@atlaskit/pragmatic-drag-and-drop` engine (and its `-auto-scroll` and `-hit
 The three `@atlaskit/*` packages are runtime dependencies, not bundled into `@pyreon/dnd`'s output, so they tree-shake at your app's bundler the same way the hooks themselves do. Importing only `useDraggable` pulls in only the element adapter; `useFileDrop` pulls in only the external/file adapter; `useSortable` pulls in the auto-scroll + hitbox packages on top of the element adapter.
 :::
 
-<Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" title="Drag-to-reorder — useSortable distilled" />
+<Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" title="Drag-to-reorder with useSortable" />
 
-:::info
-The interactive example above is a **distilled illustration** built with the raw HTML5 drag-and-drop API so it runs in the docs sandbox. `useSortable` (documented below) wraps this same reorder pattern with pointer-event dragging, auto-scroll, closest-edge detection, keyboard accessibility, and smoother motion — you don't write the `onDragStart` / `onDrop` plumbing yourself.
-:::
+The example is one `useSortable` call and a `<For>`. The hook also scrolls the list while you drag near its edge, and it tells screen readers where the row is.
 
 ## Why a hook layer over Pragmatic DnD?
 

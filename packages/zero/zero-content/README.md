@@ -188,8 +188,10 @@ Optional default styles: `import '@pyreon/zero-content/blog.css'` before your ow
 To render a page type with your own design system instead, pass `views`. Each view gets the page's computed data as props; the blog still decides what exists (published posts only, not-found pages) and writes the head tags:
 
 ```tsx
-defineBlog({
-  // …
+export const blog = defineBlog({
+  siteUrl: 'https://example.com',
+  title: 'Example blog',
+  description: 'Notes from the team.',
   views: {
     index: (v) => <MyIndex posts={v.posts} page={v.page} pageCount={v.pageCount} href={v.href} tags={v.tags} />,
     tag: (v) => <MyTagPage tag={v.tag} posts={v.posts} />,

@@ -413,7 +413,8 @@ On the server, create a new `createPermissions(...)` instance per request from t
 ```tsx
 // server handler — per-request instance, no cross-request leakage
 function handler(req: Request) {
-  const can = createPermissions(fromSession(req.session))
+  const session = readSession(req) // your own function: who is signed in?
+  const can = createPermissions(fromSession(session))
   return renderToString(
     <PermissionsProvider value={can}>
       <App />

@@ -1,7 +1,9 @@
 ---
-title: Getting Started
-description: Install and configure Pyreon in your project.
+title: Add Pyreon to an existing project
+description: Install Pyreon in a Vite project, then add server rendering and routing when you need them.
 ---
+
+This page is for a project that already uses [Vite](https://vite.dev). For a new app, the [Quickstart](/docs/quickstart) is faster: one command gives you routing, server rendering and TypeScript.
 
 ## Installation
 
@@ -63,14 +65,12 @@ Or set the two options by hand:
 
 ## Your First Component
 
-```tsx title="src/main.tsx"
+```tsx title="src/App.tsx"
 import { signal, computed } from '@pyreon/reactivity'
 import { Show } from '@pyreon/core'
-import { mount } from '@pyreon/runtime-dom'
 
-const count = signal(0)
-
-function App() {
+export default function App() {
+  const count = signal(0)
   const doubled = computed(() => count() * 2)
 
   return (
@@ -86,6 +86,13 @@ function App() {
     </div>
   )
 }
+```
+
+Put it on the page:
+
+```tsx title="src/main.tsx"
+import { mount } from '@pyreon/runtime-dom'
+import App from './App'
 
 mount(<App />, document.getElementById('app')!)
 ```
@@ -150,19 +157,16 @@ export async function render() {
 }
 ```
 
-For streaming SSR with Suspense support — `renderToStream` returns a `ReadableStream<string>` you hand to a `Response` (or pipe to your platform's writable):
+To send the page in parts while it renders, use `renderToStream`. It returns a stream of text, and `TextEncoderStream` turns that into the bytes a `Response` needs:
 
 ```tsx title="src/entry-server.tsx"
 import { renderToStream } from '@pyreon/runtime-server'
 import App from './App'
 
-export function render(): ReadableStream<string> {
-  return renderToStream(<App />)
-}
-
-// e.g. in a Request-handling server entry:
 export function handleRequest() {
-  return new Response(render(), { headers: { 'Content-Type': 'text/html' } })
+  const body = renderToStream(<App />).pipeThrough(new TextEncoderStream())
+
+  return new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }
 ```
 
@@ -269,4 +273,4 @@ const Counter = memo(() => {
 - Explore the [Component Model](/docs/core) — component functions, lifecycle, control flow
 - Set up [Routing](/docs/router) — type-safe nested routes
 - Add [State Management](/docs/store) — Pinia-inspired stores
-- Style with [Styler](/docs/styler) — CSS-in-JS for signals
+- [Style your app](/docs/guides/style-your-app) — colours, buttons, a dialog and dark mode

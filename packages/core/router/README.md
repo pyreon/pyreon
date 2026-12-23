@@ -29,7 +29,7 @@ const router = createRouter<'home' | 'user'>({
       loader: ({ params }) => fetchUser(params.id) },
     { path: '/admin', component: AdminLayout,
       children: [{ path: 'users', component: AdminUsers }] },
-    { path: '/old-path', redirect: '/new-path' },
+    { path: '/old-path', component: Home, redirect: '/new-path' }, // Home is never shown
     { path: '/dashboard', component: lazy(() => import('./Dashboard')) },
     { path: '(.*)', component: NotFoundPage },
   ],
@@ -40,7 +40,7 @@ function App() {
     <RouterProvider router={router}>
       <nav>
         <RouterLink to="/" prefetch="intent">Home</RouterLink>
-        <RouterLink to={{ name: 'user', params: { id: '42' } }}>Profile</RouterLink>
+        <RouterLink to="/user/42">Profile</RouterLink>
       </nav>
       <NotFoundBoundary fallback={<p>404</p>}>
         <RouterView />
@@ -146,7 +146,6 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 
 ```tsx
 <RouterLink to="/user/42">Profile</RouterLink>
-<RouterLink to={{ name: 'user', params: { id: '42' } }}>Profile</RouterLink>
 <RouterLink to="/about" prefetch="hover">About</RouterLink>
 <RouterLink to="/feed" prefetch="viewport">Feed</RouterLink>
 <RouterLink to="/dashboard" activeClass="is-active">Dashboard</RouterLink>
@@ -218,24 +217,25 @@ Define `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time to drop t
 ## Guards + middleware
 
 ```ts
-{
-  path: '/admin',
-  component: AdminLayout,
-  beforeEnter: (to, from) => isAdmin() || '/login',
-  children: [...],
-}
-
-// Middleware is PER-ROUTE (runs for every matched record, root → leaf,
-// before guards). It receives ONE ctx argument: { to, from, data }.
-{
-  path: '/app',
-  component: AppLayout,
-  middleware: async (ctx) => {
-    ctx.data.user = await fetchUser(ctx.to)
-    if (!ctx.data.user) return '/login' // string = redirect, false = cancel
+const routes: RouteRecord[] = [
+  {
+    path: '/admin',
+    component: AdminLayout,
+    beforeEnter: () => isAdmin() || '/login',
+    children: [{ path: 'users', component: AdminUsers }],
   },
-  children: [...],
-}
+  // Middleware is PER-ROUTE (runs for every matched record, root → leaf,
+  // before guards). It receives ONE ctx argument: { to, from, data }.
+  {
+    path: '/app',
+    component: AppLayout,
+    middleware: async (ctx) => {
+      ctx.data.user = await fetchUser(ctx.to)
+      if (!ctx.data.user) return '/login' // string = redirect, false = cancel
+    },
+    children: [{ path: 'inbox', component: Inbox }],
+  },
+]
 
 // In components (per-navigation; resets when a middleware-less chain commits):
 const data = useMiddlewareData()
@@ -296,12 +296,12 @@ router.selectTab('me') // keeps every stack; re-selecting the active tab pops it
 ## Pending components
 
 ```ts
-{
+const dashboard: RouteRecord = {
   path: '/dashboard',
   component: Dashboard,
   loader: fetchDashboard,
   pendingComponent: DashboardSkeleton,
-  pendingMs: 200,    // delay before showing skeleton (avoid flash)
+  pendingMs: 200, // delay before showing skeleton (avoid flash)
   pendingMinMs: 500, // minimum display time (avoid flicker)
 }
 ```
@@ -311,13 +311,14 @@ Hidden → pending → ready state machine, signal-driven.
 ## Validated search params
 
 ```ts
-// Plain function
-{ path: '/search', validateSearch: (raw) => ({ page: Number(raw.page) || 1, q: raw.q ?? '' }) }
+const routes: RouteRecord[] = [
+  // A function of your own
+  { path: '/search', component: Search, validateSearch: (raw) => ({ page: Number(raw.page) || 1, q: raw.q ?? '' }) },
+  // or Zod
+  { path: '/products', component: Products, validateSearch: z.object({ page: z.coerce.number().default(1), q: z.string() }).parse },
+]
 
-// Zod
-{ path: '/search', validateSearch: z.object({ page: z.coerce.number().default(1), q: z.string() }).parse }
-
-// In component
+// In the component
 const search = useValidatedSearch<{ page: number; q: string }>()
 search().page // number
 ```

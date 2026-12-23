@@ -576,7 +576,7 @@ export default defineContentRoute('docs', {
   notFound: ({ slug }) => <My404 slug={slug} />,  // unresolved slug
   wrap: (entry, body) => <Layout entry={entry}>{body}</Layout>,
   articleClass: 'docs-content vp-doc',            // or null to drop the <article>
-  head: (entry) => ({ title: entry.data.title }), // or false to skip head emission
+  head: (entry) => ({ title: String(entry.data.title) }), // or false to skip head emission
 })
 ```
 

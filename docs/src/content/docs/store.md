@@ -753,6 +753,8 @@ const useTodos = defineStore('todos', () => {
 })
 ```
 
+`toggle` replaces the item, and a row of a keyed list is built once for each id. [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes) shows how the row follows the change.
+
 ## Async Operations in Stores
 
 Stores support async operations naturally. Actions can be `async` functions, and you manage loading/error state with signals:

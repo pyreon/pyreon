@@ -9,42 +9,52 @@ Svelte-compatible importable runtime — stores, lifecycle, context — running 
 ## Install
 
 ```bash
-bun add @pyreon/svelte-compat
+bun add @pyreon/svelte-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
+**1. Turn the layer on** in the Vite config:
+
 ```ts
-import { writable, derived, get } from '@pyreon/svelte-compat/store'
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-const count = writable(0)
-const doubled = derived(count, ($c) => $c * 2)
-
-const unsub = count.subscribe((c) => console.log(c))
-count.set(5)         // logs 5
-count.update((c) => c + 1)  // logs 6
-get(doubled)         // 12
-unsub()
+export default defineConfig({ plugins: [pyreon({ compat: 'svelte' })] })
 ```
+
+The option points `svelte` and `svelte/store` to this package, and it lets the layer handle the JSX of your app.
+
+**2. Keep your store code, and write the components in JSX.** The script and the markup of a `.svelte` file become one function:
 
 ```tsx
-import { onMount, onDestroy, setContext, getContext, createEventDispatcher } from '@pyreon/svelte-compat'
+import { mount } from 'svelte'
+import { derived, writable } from 'svelte/store'
 
-const THEME = Symbol('theme')
+const count = writable(0)
+const doubled = derived(count, (n) => n * 2)
 
-function ThemeProvider({ children }) {
-  setContext(THEME, { mode: 'dark' })
-  onMount(() => console.log('mounted'))
-  onDestroy(() => console.log('unmounted'))
-  return <div>{children}</div>
+function Counter() {
+  let current = 0
+  let twice = 0
+  count.subscribe((value) => (current = value)) // $count
+  doubled.subscribe((value) => (twice = value)) // $doubled
+
+  return (
+    <button onClick={() => count.update((n) => n + 1)}>
+      {current} times two is {twice}
+    </button>
+  )
 }
 
-function Child() {
-  const theme = getContext(THEME)
-  const dispatch = createEventDispatcher<{ click: { x: number } }>()
-  return <button onClick={() => dispatch('click', { x: 1 })}>{theme.mode}</button>
-}
+mount(Counter, { target: document.getElementById('app')! })
 ```
+
+Create every store outside the component. The body of a component runs again on every change here, so a store created inside it starts again.
+
+**With TypeScript**, set `"jsxImportSource": "@pyreon/svelte-compat"` in `tsconfig.json` and import from `@pyreon/svelte-compat`.
 
 ## Subpath exports
 
@@ -65,28 +75,7 @@ function Child() {
 | `readonly(store)`                    | Strips `set` / `update` from a writable.                                                |
 | `get(store)`                         | Synchronous one-shot read.                                                              |
 
-Stores are **NOT** Pyreon `Signal`s under the hood (load-bearing lesson PR #704 caught) — using `signal()` inside the wrapper would freeze the store after first write under compat-mode component re-renders. Stores are a plain subscriber-set + value-snapshot, matching Svelte's own runtime semantics.
-
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `svelte` / `svelte/store` / `svelte/internal` import to this package:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'svelte' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/svelte-compat"
-  }
-}
-```
+Stores are **NOT** Pyreon `Signal`s under the hood — using `signal()` inside the wrapper would freeze the store after first write under compat-mode component re-renders. Stores are a plain subscriber-set + value-snapshot, matching Svelte's own runtime semantics.
 
 ## Scope
 

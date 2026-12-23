@@ -420,13 +420,13 @@ When `mountChild` encounters a `NativeItem`, it inserts the element directly wit
 
 ```ts
 import { createTemplate } from '@pyreon/runtime-dom'
-import { signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
 
 interface Product {
   id: number
-  name: signal<string>
-  price: signal<number>
-  inStock: signal<boolean>
+  name: Signal<string>
+  price: Signal<number>
+  inStock: Signal<boolean>
 }
 
 const productRow = createTemplate<Product>(
@@ -475,7 +475,7 @@ const productRow = createTemplate<Product>(
 
 The compiler-emitted template instantiation function. Parses the HTML once (cached globally), clones for each call, and runs the bind function to wire up dynamic parts. You do not call this directly -- the compiler generates `_tpl` calls automatically.
 
-```ts
+```js
 // Compiler output example, for <div class="box"><span>{text()}</span></div>:
 _tpl('<div class="box"><span> </span></div>', (__root) => {
   const __e0 = __root.firstElementChild
@@ -616,7 +616,7 @@ In addition to standard DOM events (`onClick`, `onInput`, `onChange`, `onKeyDown
 Any non-event function prop is treated as reactive. A `renderEffect` re-evaluates it whenever its signal dependencies change:
 
 ```tsx
-<div
+<button
   class={isActive() ? 'active' : 'inactive'}
   style={() => ({ color: theme() === 'dark' ? 'white' : 'black' })}
   aria-label={() => `Item ${index()}`}
@@ -656,7 +656,8 @@ You can also use `cx()` directly for composing class names outside of JSX:
 ```ts
 import { cx } from '@pyreon/core'
 
-const className = cx('btn', props.variant && `btn-${props.variant}`, { disabled: props.disabled })
+// one argument: a string, an array or an object
+const className = cx(['btn', props.variant && `btn-${props.variant}`, { disabled: props.disabled }])
 ```
 
 #### Styles
@@ -725,7 +726,7 @@ For ordinary HTML boolean attributes, a boolean value toggles attribute **presen
 ```tsx
 <input
   disabled={isSubmitting()}
-  readonly={() => !canEdit()}
+  readOnly={() => !canEdit()}
   required
 />
 ```
@@ -1360,26 +1361,18 @@ function ExpensiveForm() {
   const name = signal('')
   const email = signal('')
   const bio = signal('')
-  const scrollPos = signal(0)
 
-  onMount(() => {
-    // This scroll position is preserved across tab switches
-    const el = document.querySelector('.form-container')
-    if (el) el.scrollTop = scrollPos.peek()
-    return undefined
-  })
-
-  return () => (
-    <div class="form-container" onScroll={(e) => scrollPos.set(e.currentTarget.scrollTop)}>
-      <input value={name()} onInput={(e) => name.set(e.currentTarget.value)} />
-      <input value={email()} onInput={(e) => email.set(e.currentTarget.value)} />
-      <textarea value={bio()} onInput={(e) => bio.set(e.currentTarget.value)} />
-    </div>
+  return (
+    <form>
+      <input aria-label="Name" value={name()} onInput={(e) => name.set(e.currentTarget.value)} />
+      <input aria-label="Email" value={email()} onInput={(e) => email.set(e.currentTarget.value)} />
+      <textarea aria-label="About you" value={bio()} onInput={(e) => bio.set(e.currentTarget.value)} />
+    </form>
   )
 }
 
-// When wrapped in KeepAlive, all form values, scroll position,
-// and signal state survive when the tab is switched away and back.
+// Inside KeepAlive the text stays in the fields when the user goes to
+// another tab and comes back.
 ```
 
 ### KeepAliveProps

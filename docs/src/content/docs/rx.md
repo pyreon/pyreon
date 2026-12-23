@@ -520,7 +520,9 @@ onCleanup(() => debounced.dispose())
 Emit at most once per `ms` — a steady max rate during continuous change (emits immediately on first change, then waits the interval). Ideal for scroll / resize / pointermove.
 
 ```tsx
-const throttled = rx.throttle(scrollY, 100)
+const scrollTop = signal(0) // set by your scroll listener
+
+const throttled = rx.throttle(scrollTop, 100)
 effect(() => updateHeader(throttled()))
 onCleanup(() => throttled.dispose())
 ```
@@ -573,6 +575,8 @@ const topRisks = pipe(
 Transforms can change the type at each step — the final type flows through:
 
 ```tsx
+const numbers = signal([20, 35, 60, 100])
+
 const summary = pipe(
   numbers, // Signal<number[]>
   (arr) => arr.filter((n) => n % 2 === 0), // number[]

@@ -21,6 +21,7 @@ import {
 } from '../doctor/gates/doc-claims'
 
 let root = ''
+
 const put = (rel: string, body: string): void => {
   const p = join(root, rel)
   mkdirSync(dirname(p), { recursive: true })
@@ -33,6 +34,7 @@ beforeEach(() => {
   put('packages/tools/cli/package.json', JSON.stringify({ name: '@pyreon/cli', bin: { pyreon: 'bin/pyreon.js' } }))
   put('packages/internal/x/package.json', JSON.stringify({ name: '@pyreon/x', private: true, bin: { secret: 'x.js' } }))
 })
+
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 const codes = () => findUnscopedRunnerCommands(root).map((f) => f.message)
@@ -195,5 +197,79 @@ describe('unscoped runner commands — parser blind spots', () => {
         'packages/tools/cli/src/d.ts:3: `npx pyreon` runs the npm package named "pyreon", not @pyreon/cli, when it is not installed locally.',
       ].sort(),
     )
+  })
+})
+
+// `bun create zero` in the examples index passed the gate: it read runners
+// only, and neither the examples nor the site's JSON.
+describe('create / init commands', () => {
+  beforeEach(() => {
+    put('packages/zero/create-zero/package.json', JSON.stringify({ name: '@pyreon/create-zero', bin: { 'create-pyreon-app': 'a.js', 'create-zero': 'b.js' } }))
+  })
+
+  it('reports an unscoped starter name for every package manager, with the scoped command as the fix', () => {
+    put('examples/README.md', ['bun create zero', 'npm create zero@latest my-app', 'pnpm create pyreon-app', 'yarn create zero', 'npm init zero'].join('\n'))
+    const findings = findUnscopedRunnerCommands(root)
+
+    expect(findings.map((f) => f.location?.relPath)).toEqual(Array.from({ length: 5 }, () => 'examples/README.md'))
+    expect(findings.map((f) => f.fix)).toEqual([
+      "Write `bun create @pyreon/zero` (the package's create-zero binary).",
+      "Write `npm create @pyreon/zero` (the package's create-zero binary).",
+      "Write `pnpm create @pyreon/zero` (the package's create-pyreon-app binary).",
+      "Write `yarn create @pyreon/zero` (the package's create-zero binary).",
+      "Write `npm init @pyreon/zero` (the package's create-zero binary).",
+    ])
+    expect(findings[0]!.message).toBe('examples/README.md:1: `bun create zero` runs the npm package named "create-zero", not @pyreon/create-zero, when it is not installed locally.')
+  })
+
+  it('accepts the scoped form, other starters, a plain word and a line that names ours on purpose', () => {
+    put(
+      'README.md',
+      [
+        'npm create @pyreon/zero@latest my-app',
+        'bun create @pyreon/zero my-app',
+        'npm create vite@latest',
+        'npm init -y',
+        'Viewport writes create zero new elements.',
+        'bun create zero-gravity',
+        'Use `bun create @pyreon/zero`, not `bun create zero`.',
+      ].join('\n'),
+    )
+    expect(codes()).toEqual([])
+  })
+
+  it('is silent when no published package ships a create- binary', () => {
+    rmSync(join(root, 'packages/zero/create-zero'), { recursive: true })
+    put('examples/README.md', 'bun create zero\nnpx lathe init\n')
+    expect(codes()).toHaveLength(1)
+  })
+})
+
+describe('the other ways to write a runner command', () => {
+  it('reports a versioned name, `bun x`, `npm exec` and a flag before the name', () => {
+    put('docs/src/content/docs/a.md', ['npx lathe@latest init', 'bunx lathe@^1.2.3 init', 'bun x lathe init', 'npm exec lathe', 'npm exec -- lathe init', 'npx --yes lathe init'].join('\n'))
+    expect(codes()).toHaveLength(6)
+  })
+
+  it('does not take an e-mail address or a package path for a versioned name', () => {
+    put('docs/src/content/docs/a.md', ['npx lathe-extra', 'npx lathe/sub', 'npx @lathe/x'].join('\n'))
+    expect(codes()).toEqual([])
+  })
+
+  it('reads the site JSON line by line: a code sample that installs the package does not excuse the command under it', () => {
+    put('docs/src/site/content/products/lathe.json', JSON.stringify({ code: 'bun add -D @pyreon/lathe\nbunx lathe init', other: 'x' }, null, 1))
+    expect(codes()).toEqual([
+      'docs/src/site/content/products/lathe.json:2: `bunx lathe` runs the npm package named "lathe", not @pyreon/lathe, when it is not installed locally.',
+    ])
+    put('docs/src/site/content/products/lathe.json', JSON.stringify({ code: 'bun add -D @pyreon/lathe\nbunx @pyreon/lathe init' }))
+    expect(codes()).toEqual([])
+  })
+
+  it('reads the docs of the examples, but not their source, dependencies or build output', () => {
+    put('examples/app/README.md', 'npx lathe init\n')
+    put('examples/app/NOTES.md', 'npx lathe init\n')
+    put('examples/app/src/a.ts', "const s = 'npx lathe init'\n")
+    for (const dir of ['node_modules/x', 'dist', 'build']) put(`examples/app/${dir}/README.md`, 'npx lathe init\n')
+    expect(codes().map((m) => m.split(':')[0]).sort()).toEqual(['examples/app/NOTES.md', 'examples/app/README.md'])
   })
 })

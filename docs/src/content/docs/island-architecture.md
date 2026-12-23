@@ -395,6 +395,7 @@ Without zero, a route declares `meta: { hydrate: 'islands' }` and `createHandler
 
 ```ts
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry)) })
@@ -425,6 +426,7 @@ Navigating back to the page mounts one fresh instance; an island is never hydrat
 
 ```ts title="entry-client.ts (static islands page)"
 import { hydrateIslandsAuto } from '@pyreon/server/client'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 const cleanup = hydrateIslandsAuto(registry)

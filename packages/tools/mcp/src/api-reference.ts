@@ -802,11 +802,11 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
 
   return <div>{count()}</div>
 }`,
-    notes: 'Register a callback that runs after the component mounts into the DOM. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. See also: onUnmount, onUpdate.',
+    notes: 'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. See also: onUnmount, onUpdate.',
     mistakes: `- Forgetting cleanup: \`onMount(() => { const id = setInterval(...) })\` leaks the interval. Return cleanup: \`return () => clearInterval(id)\`
 - Using \`onMount\` + separate \`onUnmount\` for paired setup/teardown — prefer returning cleanup from \`onMount\` instead
 - Calling \`onMount\` inside an \`effect()\` or async callback — it only works during synchronous component setup
-- Accessing DOM refs before mount — the callback runs AFTER mount, which is the right place for DOM measurements`,
+- Focusing or measuring directly in \`onMount\`: the element may not be in the page yet, so \`focus()\` does nothing and its size is 0. Do it one microtask later: \`onMount(() => queueMicrotask(() => ref.current?.focus()))\``,
   },
 
   'core/onUnmount': {
@@ -1048,14 +1048,14 @@ cx(["a", ["b", { c: true }]])            // nested arrays
 
   'core/useControllableState': {
     signature: 'useControllableState<T>(options: { value: () => T | undefined; defaultValue: T; onChange?: (value: T) => void }): [() => T, (next: T | ((prev: T) => T)) => void]',
-    example: `const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void }) => {
-  const [own, rest] = splitProps(props, ["checked", "onChange"])
+    example: `const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) => {
+  const [own, rest] = splitProps(props, ["checked", "onChange", "children"])
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? "true" : "false")} onClick={() => setChecked(!checked())} />
+  return <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>{own.children}</button>
 }`,
     notes: 'The controlled/uncontrolled state pattern, as one primitive. Returns a `[getter, setter]` pair that reads an external `value` prop when one is supplied and falls back to internal signal state when it is not, calling `onChange` on every write either way. `value` MUST be a getter (`() => own.checked`) so the controlled prop is read lazily inside reactive scopes — an eager read captures it once and the component stops tracking the owner. Every component with a `checked`/`value`/`open`-style prop needs this; it lives beside `splitProps` because it is a props primitive, not a hook (it owns no lifecycle). Re-exported from `@pyreon/hooks` for back-compat. See also: splitProps, mergeProps.',
     mistakes: `- Passing a VALUE instead of a getter — \`value: own.checked\` reads once at setup and freezes; it must be \`value: () => own.checked\`
@@ -1099,11 +1099,12 @@ const Badge = () => {
   'core/splitProps': {
     signature: 'splitProps<T, K extends keyof T>(props: T, keys: K[]): [Pick<T, K>, Omit<T, K>]',
     example: `const Button = (props: { class?: string; onClick: () => void; children: VNodeChild }) => {
-  const [local, rest] = splitProps(props, ["class"])
-  return <button {...rest} class={cx(["btn", local.class])} />
+  const [local, rest] = splitProps(props, ["class", "children"])
+  return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }`,
     notes: 'Split a props object into two parts: the picked keys and the rest. Both halves preserve signal reactivity — reads through either half still track the original reactive prop getters. This is the Pyreon replacement for `const { x, ...rest } = props` destructuring, which captures values once and loses reactivity. See also: mergeProps, cx.',
-    mistakes: `- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
+    mistakes: `- Spreading \`rest\` on an HTML element in a form that reads it once: an attribute after the spread (\`<button {...rest} class="btn">\`), a component written inside (\`<button {...rest}><Icon /></button>\`) or a self-closing tag (\`<input {...rest} />\`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, \`<input {...rest} value={props.value} />\`
+- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
 - Passing a non-props object — \`splitProps\` relies on reactive getter descriptors that the compiler creates on props objects
 - Forgetting that symbol-keyed props are preserved — \`splitProps\` uses \`Reflect.ownKeys\` so symbols (like \`REACTIVE_PROP\`) survive
 - Calling \`props.hasOwnProperty(k)\` or \`props.toString()\` — a component that receives ANY reactive (compiler-wrapped) prop gets a NULL-prototype props object, while a component with only static props gets the plain object it was passed; the prototype depends on the call site. Use \`Object.hasOwn(props, k)\` or \`k in props\`, and \`String(props.x)\`. The \`*-compat\` layers restore \`Object.prototype\` before third-party code sees props`,
@@ -1166,7 +1167,7 @@ const doubled = mapArray(() => items(), (item) => item.id, (item) => item.n * 2)
   'core/createRef': {
     signature: 'createRef<T>(): Ref<T>',
     example: `const inputRef = createRef<HTMLInputElement>()
-onMount(() => inputRef.current?.focus())
+onMount(() => queueMicrotask(() => inputRef.current?.focus()))
 return <input ref={inputRef} />`,
     notes: 'Create a mutable ref object (`{ current: T | null }`) for holding DOM element references. Pass as the `ref` prop on JSX elements — the runtime sets `.current` after mount and clears it on unmount. Callback refs (`(el: T | null) => void`) are also supported via `RefProp<T>`. See also: onMount.',
   },
@@ -2513,7 +2514,7 @@ useHead(() => ({
 - Calling \`useHead()\` outside any \`HeadProvider\` / \`renderWithHead()\` boundary — silent no-op, the entries simply go nowhere
 - Wrapping the input in \`computed()\` instead of a thunk — pass a plain \`() => ({...})\` arrow; \`useHead\` registers its own effect
 - Expecting \`</script>\` inside an inline script body to render verbatim — the SSR escaper rewrites it as \`<\\/script>\` to prevent breaking out of the inline tag
-- Treating \`speculationRules\` as a guaranteed perf win — it is a declarative HINT (like \`<link rel=prefetch>\`); supported browsers prefetch/prerender at their own discretion, unsupported ones ignore it. It is opt-in and zero-runtime-JS; it does not replace \`RouterLink prefetch\` (which warms loader data for client-side nav)`,
+- Treating \`speculationRules\` as a guaranteed perf win — it is a declarative HINT (like \`<link rel=prefetch>\`); supported browsers prefetch/prerender at their own discretion, unsupported ones ignore it. It is opt-in and zero-runtime-JS; it does not replace \`RouterLink prefetch\`, which loads a route's code for client-side navigation`,
   },
 
   'head/HeadProvider': {
@@ -3386,7 +3387,9 @@ const result = await renderPage(App, router, "/posts/42", {
   request: req,                  // loaders read cookies; redirect() works
   collectStyles: () => sheet.getStyleTag(),
 })
-if (result.kind === "redirect") return Response.redirect(result.to, result.status)
+if (result.kind === "redirect") {
+  return new Response(null, { status: result.status, headers: { Location: result.to } })
+}
 if (result.kind === "html") compose(template, result)`,
     notes: `The ONE string-mode page-render pipeline — preload (lazy components + loaders, with \`redirect()\` catching) → render with head collection → CSS-in-JS style collect → loader-data inline script → HTTP status (404 via the router's \`notFoundComponent\` chain). Shared by \`createHandler\`, zero's SSG prerender entry, and zero's dev SSR middleware so per-page concerns can never drift between them again. **Islands-only pages:** when the matched chain's merged meta declares \`hydrate: 'islands'\` (zero's \`export const hydrate = 'islands'\`), the head gets \`ISLANDS_ONLY_MARKER\` (\`<meta name="pyreon-hydrate" content="islands">\`), the loader-data script is left out (the loader output is in the HTML; store state is still shipped for islands that share a store), \`routeModules\` is empty, and \`result.hydrate\` is \`'islands'\` (\`'app'\` otherwise). \`createHandler\`'s streaming path honours the same meta. Returns discriminated parts (\`kind: "html" | "redirect" | "unmatched"\`) for the caller to compose into its own template; template injection and streaming stay caller-specific by design. The router MUST be a per-request instance created AT \`path\` — \`preloadRoute\` warms caches but does not navigate; pass a function that creates it to create it inside the render's own request scope (its computeds then belong to the render). Always renders in a FRESH request scope: called from middleware or an API route it sees none of the caller's stores, query cache or context. **\`collectStyles\` is OPTIONAL and defaults to the CSS-in-JS collector registered on \`globalThis.__PYREON_STYLER_COLLECT__\`** (set by \`@pyreon/styler\`'s singleton on SSR init), so a page never ships class names whose CSS was left behind — pass one explicitly only to override the engine or add reset semantics. See also: createHandler, useRequestLocals.`,
     mistakes: `- Creating the router at a DIFFERENT url than \`path\` — \`preloadRoute\` does not navigate; the render shows the router's creation url, not \`path\`
@@ -3587,6 +3590,7 @@ hydrateIslands({
     signature: 'hydrateIslandsAuto(registry: AutoIslandRegistry, options?: HydrateIslandsOptions): () => void',
     example: `// src/entry-client.ts
 import { hydrateIslandsAuto } from "@pyreon/server/client"
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)`,
@@ -3600,6 +3604,7 @@ hydrateIslandsAuto(registry)`,
     signature: 'islandsOnlyPages(start: () => () => void): IslandsOnlyPages',
     example: `// src/entry-client.ts
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })`,
@@ -3794,7 +3799,7 @@ window.__PYREON_DEVTOOLS__.reactive.getGraph()  // { nodes, edges }`,
     example: `import { renderToString } from "@pyreon/runtime-server"
 
 const html = await renderToString(<App />)`,
-    notes: 'Render a VNode tree to a single HTML string. Each call runs in a fresh isolated ALS context stack (and its own store registry) so concurrent requests never bleed `provide()` frames into each other. Signal accessors are invoked synchronously to snapshot their CURRENT value — there is no reactivity on the server, so a `<div>{count()}</div>` renders the value at render time and only becomes live after client hydration. Async component functions (`async function C()`) are awaited before the walk continues. Returns the empty string for a `null` root. See also: renderToStream, runWithRequestContext.',
+    notes: 'Render a VNode tree to a single HTML string. Each call runs in a fresh isolated ALS context stack (and its own store registry) so concurrent requests never bleed `provide()` frames into each other. Signals are read once, while the page renders: a `<div>{count()}</div>` gives the value of that moment and becomes live after hydration. Async component functions (`async function C()`) are awaited before the walk continues. Returns the empty string for a `null` root. See also: renderToStream, runWithRequestContext.',
     mistakes: `- Expecting signal writes after \`renderToString\` to change the output — SSR is one-shot; the string is already produced. Reactivity is a post-hydration (client) concern
 - Calling Pyreon context APIs (\`useHead\`, loaders) OUTSIDE \`renderToString\` and expecting per-request isolation — use \`runWithRequestContext\` for that; bare calls share the fallback stack across concurrent requests
 - Reaching for \`renderToString\` directly when you have an HTTP handler — the \`createHandler\` in \`@pyreon/server\` wraps it with template precompilation, middleware, and loader-data injection; prefer that for request handling`,
@@ -6047,7 +6052,11 @@ const feed = useStream((ctx) =>
     signature: '<TQueryFnData, TError, TData = TQueryFnData, TKey>(options: () => QueryObserverOptions<...>) => UseSuspenseQueryResult<TData, TError>',
     example: `const user = useSuspenseQuery(() => ({ queryKey: ['user', id()], queryFn: fetchUser }))
 
-<QuerySuspense query={user} fallback={<Spinner />}>
+<QuerySuspense
+  query={user}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The profile could not be loaded.</p>}
+>
   {() => <UserCard name={user.data().name} />}
 </QuerySuspense>`,
     notes: 'Like `useQuery` but `data` is narrowed to `Signal<TData>` (never undefined). Designed for use inside a `QuerySuspense` boundary that guarantees children only render after the query succeeds — read `user.data().name` unconditionally, no `undefined` guard needed. The Suspense-mode observer fires a background refetch but never transitions `data` back to `undefined` (the previous data is retained as placeholder). `useSuspenseInfiniteQuery` is the equivalent for paginated queries. See also: QuerySuspense, useSuspenseInfiniteQuery, useQuery.',
@@ -6064,7 +6073,11 @@ const feed = useStream((ctx) =>
   getNextPageParam: (last) => last.nextCursor,
 }))
 
-<QuerySuspense query={feed} fallback={<Spinner />}>
+<QuerySuspense
+  query={feed}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The feed could not be loaded.</p>}
+>
   {() => <Feed pages={feed.data().pages} onMore={feed.fetchNextPage} />}
 </QuerySuspense>`,
     notes: 'Like `useInfiniteQuery` but `data` is narrowed to `Signal<InfiniteData<TQueryFnData>>` (never undefined) — for use inside a `QuerySuspense` boundary. Returns the same `fetchNextPage` / `fetchPreviousPage` / `hasNextPage` / `hasPreviousPage` surface as `useInfiniteQuery`. Same caveats as `useSuspenseQuery` regarding Suspense boundary requirement. See also: useSuspenseQuery, useInfiniteQuery, QuerySuspense.',
@@ -6077,7 +6090,11 @@ const feed = useStream((ctx) =>
     example: `const users = useSuspenseQueries(() =>
   ids().map((id) => ({ queryKey: ['user', id], queryFn: () => fetchUser(id) })),
 )
-<QuerySuspense query={users} fallback={<Spinner />}>
+<QuerySuspense
+  query={users}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The users could not be loaded.</p>}
+>
   {() => <UserList users={users.data()} />}
 </QuerySuspense>`,
     notes: 'Like `useQueries` but shaped for a `QuerySuspense` boundary: aggregates the array of queries into ONE query-like (`isPending` = any pending, `isError` = any errored, `error` = first error) plus a `data` array. The returned object is itself a valid query-gate — pass the WHOLE result as the `query` of a `QuerySuspense`, and children render only after every query succeeds, at which point `data()` is the fully-populated (never-undefined) array. `queries` is reactive (signal-driven keys re-evaluate automatically). See also: useQueries, useSuspenseQuery, QuerySuspense.',
@@ -6095,9 +6112,9 @@ const feed = useStream((ctx) =>
 >
   {() => <Dashboard user={userQuery.data()} posts={postsQuery.data()} />}
 </QuerySuspense>`,
-    notes: 'Pyreon-native Suspense boundary for queries — replaces `<Suspense>` for the query use case with explicit error handling. Shows `fallback` while any query is `isPending`. On error, renders the `error` callback or re-throws to the nearest `ErrorBoundary`. Accepts a single query or an array — pass an array to gate on multiple queries in parallel. Children are a function (`{() => <UI />}`) so they only execute after all queries succeed. See also: useSuspenseQuery, useSuspenseInfiniteQuery.',
+    notes: 'Pyreon-native Suspense boundary for queries — replaces `<Suspense>` for the query use case with explicit error handling. Shows `fallback` while any query is `isPending`. When a query fails, it renders the `error` callback. Accepts a single query or an array — pass an array to gate on multiple queries in parallel. Children are a function (`{() => <UI />}`) so they only execute after all queries succeed. See also: useSuspenseQuery, useSuspenseInfiniteQuery.',
     mistakes: `- Passing children as plain JSX (\`<QuerySuspense query={q}><Data /></QuerySuspense>\`) instead of a function — plain children evaluate eagerly, defeating the Suspense gate. Always wrap: \`{() => <Data />}\`
-- Omitting the \`error\` callback — errors re-throw to the nearest \`ErrorBoundary\`, which may not exist or may be too far up the tree. Provide an explicit \`error\` fallback for precise error handling`,
+- Omitting the \`error\` callback: the \`fallback\` then stays on the page when a request fails, and an \`ErrorBoundary\` around it does not notice (#5496). Always pass \`error\``,
   },
 
   'query/useIsFetching': {
@@ -6116,25 +6133,24 @@ const feed = useStream((ctx) =>
 
   'query/QueryErrorResetBoundary': {
     signature: '(props: QueryErrorResetBoundaryProps) => VNode',
-    example: `<QueryErrorResetBoundary>
-  <ErrorBoundary
-    fallback={(err, retry) => {
-      const { reset } = useQueryErrorResetBoundary()
-      return <button onClick={() => { reset(); retry() }}>Retry</button>
-    }}
-  >
-    <QuerySuspense query={q}>{() => <Data />}</QuerySuspense>
-  </ErrorBoundary>
+    example: `function RetryAll() {
+  const { reset } = useQueryErrorResetBoundary()
+  return <button onClick={() => reset()}>Load the failed parts again</button>
+}
+
+<QueryErrorResetBoundary>
+  <Orders />
+  <Messages />
+  <RetryAll />
 </QueryErrorResetBoundary>`,
-    notes: 'Resets errored queries inside its subtree when a sibling `ErrorBoundary` recovers. Wrap around a `QuerySuspense` + `ErrorBoundary` pair to get clean retry semantics — without this, a recovered `ErrorBoundary` re-renders children but the queries still hold their error state, so the boundary immediately catches the same error again (infinite error loop). Takes a normal child subtree (its `children` is `VNodeChild`, NOT a render prop); reach for the reset action via `useQueryErrorResetBoundary()` inside the `ErrorBoundary` fallback. See also: QuerySuspense.',
+    notes: 'Gives the components inside it a `reset()` through `useQueryErrorResetBoundary()`. `reset()` starts every query of the client again whose last request failed, so one button can load all failed parts of a page. `children` is a normal subtree, not a function. For a single query, call its own `refetch()`. See also: QuerySuspense.',
   },
 
   'query/useQueryErrorResetBoundary': {
     signature: '() => { reset: () => void }',
     example: `const { reset } = useQueryErrorResetBoundary()
-// Inside an ErrorBoundary fallback:
-<button onClick={() => { reset(); retry() }}>Try again</button>`,
-    notes: `Imperative access to the nearest \`QueryErrorResetBoundary\`. Returns \`{ reset }\` — call \`reset()\` to clear errored queries in the subtree. Useful when an error fallback has its own retry button outside the render-prop form of \`QueryErrorResetBoundary\`, e.g. inside a standalone \`ErrorBoundary\` fallback component that isn't a direct child of the boundary. See also: QueryErrorResetBoundary.`,
+<button onClick={() => reset()}>Load the failed parts again</button>`,
+    notes: 'Returns `{ reset }`. `reset()` starts every query of the client again whose last request failed. It also works without a `QueryErrorResetBoundary` around it. See also: QueryErrorResetBoundary.',
   },
 
   'query/defineQueryClient': {
@@ -6583,8 +6599,8 @@ useFocusTrap(() => dialogRef())            // focus is trapped while the dialog 
     signature: '(breakpoints?: Record<string, number>) => () => string',
     example: `const bp = useBreakpoint()
 {() => bp() === 'lg' || bp() === 'xl' ? <DesktopNav /> : <MobileNav />}`,
-    notes: 'Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), driven by the **theme** breakpoints, not raw media queries — reads `theme.breakpoints` so swapping themes (or unit systems) Just Works. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries. See also: useMediaQuery.',
-    mistakes: '- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` reads theme breakpoints only; use `useMediaQuery` for arbitrary media queries',
+    notes: 'Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), from the width of the window. The names start at 0, 576, 768, 992 and 1200 px; pass your own map to use other names and widths. It does not read the theme. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries. See also: useMediaQuery.',
+    mistakes: '- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` knows window widths only; use `useMediaQuery` for arbitrary media queries',
   },
 
   'hooks/useDebouncedValue': {
@@ -6668,10 +6684,12 @@ const merged = useMergedRef(localRef, props.ref)
     signature: '(fn: () => void | (() => void)) => void',
     example: `const ref = signal<HTMLDivElement | null>(null)
 useIsomorphicLayoutEffect(() => {
-  const el = ref()
-  if (el) widthSig.set(el.getBoundingClientRect().width)
+  queueMicrotask(() => {
+    const el = ref()
+    if (el) widthSig.set(el.getBoundingClientRect().width)
+  })
 })`,
-    notes: 'Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. Use when you need to read DOM measurements before the next paint without triggering an SSR mismatch warning. See also: useUpdateEffect, useElementSize.',
+    notes: 'Another name for `onMount`: runs once, in the browser, and not on the server. To measure an element, wait one microtask. See also: useUpdateEffect, useElementSize.',
   },
 
   'hooks/useCounter': {
@@ -11020,15 +11038,13 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
   },
 
   'ui-core/useMode': {
-    signature: `useMode(): Signal<'light' | 'dark'>`,
+    signature: `useMode(): 'light' | 'dark'`,
     example: `import { useMode } from "@pyreon/ui-core"
 
-const mode = useMode()
-// mode() returns "light" or "dark" (resolved, reactive)
-// Reflects OS preference when PyreonUI mode="system"`,
-    notes: `Returns the currently resolved mode as a reactive signal — \`'light'\` or \`'dark'\`. When the nearest \`PyreonUI\` ancestor uses \`mode='system'\`, the signal reflects the OS preference and updates when the user changes their system setting. When \`inversed\` is true on any ancestor, the mode is flipped before resolution. Component-scoped subscription — readers re-run only when the resolved mode actually changes. See also: PyreonUI.`,
-    mistakes: `- Reading \`useMode()\` without calling it — the value is a \`Signal\`; use \`mode()\` to read
-- Using \`useMode()\` outside any \`PyreonUI\` ancestor — falls back to a default but loses the reactive system / inversed handling`,
+const Badge = () => <span>Mode: {useMode()}</span> // follows every change`,
+    notes: `Returns the mode of the nearest \`PyreonUI\` as a string, \`'light'\` or \`'dark'\`, with \`mode='system'\` and \`inversed\` worked out. A call directly in JSX or in an effect follows every change. A value kept in a \`const\` does not. Everywhere else use \`useColorMode()\` from \`@pyreon/core\`: call it once in the component, and it returns a function. See also: PyreonUI.`,
+    mistakes: `- Keeping the value: \`const mode = useMode()\` in a component body is the mode of that moment and never changes. Use \`const mode = useColorMode()\` and read \`mode()\`
+- Using \`useMode()\` without a \`PyreonUI\` around it: it always returns \`light\``,
   },
 
   'ui-core/useThemeValue': {
@@ -13417,6 +13433,7 @@ export default function Pricing() { /* static markup + <Calculator /> */ }
 
 // src/entry-client.ts — the app is loaded only on pages that start it
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })`,
     notes: `Per-route (cascading from \`_layout\`, leaf wins, like \`renderMode\`) choice of how the browser takes over the page. \`'app'\` (the default) hydrates the whole tree under the router. \`'islands'\` keeps the page as static HTML plus its \`island()\`s: the server (SSG, SSR string and streaming, ISR, dev) marks the page with \`<meta name="pyreon-hydrate" content="islands">\`, leaves out the loader-data script (the loader still runs, its output is in the HTML) and the route's modulepreloads; \`startClient\` / \`startClientLazy\` then hydrate the islands from the \`islands\` registry and start nothing else (no router, no app tree). A client-side navigation from an app page TO an islands-only route becomes a full page load; on an islands-only page every link, \`<RouterLink>\` included, is a plain link. \`@pyreon/head\` does not run in the browser there (head tags are server-rendered). Must be a string literal, and never on a page rendered \`'spa'\` (both are \`[Pyreon]\` errors at route-scan time). \`zero({ routeRules: { '/docs/**': { hydrate: 'islands' } } })\` declares it centrally, with the same validation and the precedence \`renderMode\` has (page export > nearest \`_layout\` export > the most specific rule > \`'app'\`); the rule is applied to the route records at generation, so server, SSG, dev and the navigation guard read one value. In dev, an edit to a module the server rendered an islands-only page with reloads that page (there is no client module to hot-swap). See also: startClientLazy, zero.`,
@@ -13432,6 +13449,7 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
     signature: `startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client-lazy`,
     example: `// src/entry-client.ts
 import { startClientLazy } from '@pyreon/zero/client-lazy'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({

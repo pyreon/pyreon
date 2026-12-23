@@ -132,8 +132,10 @@ const totals = rx.reduce(items, (acc, i) => acc + i.qty, 0) // Computed<number>
 
 ```ts
 const search = signal('')
+const scrollTop = signal(0)
+
 const debounced = rx.debounce(search, 300) // ReadableSignal<string> & { dispose }
-const throttled = rx.throttle(scrollY, 16) // ReadableSignal<number> & { dispose }
+const throttled = rx.throttle(scrollTop, 16) // ReadableSignal<number> & { dispose }
 
 effect(() => fetchResults(debounced()))
 ```

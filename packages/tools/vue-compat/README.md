@@ -9,34 +9,53 @@ Vue 3 Composition API shim — write Vue-style code that runs on Pyreon's reacti
 ## Install
 
 ```bash
-bun add @pyreon/vue-compat
+bun add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
-```tsx
-import { ref, computed, watch, onMounted } from '@pyreon/vue-compat'
+**1. Turn the layer on** in the Vite config:
 
-function Counter() {
-  const count = ref(0)
-  const doubled = computed(() => count.value * 2)
+```ts
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-  watch(count, (next, prev) => {
-    console.log(`count: ${prev} → ${next}`)
-  })
-
-  onMounted(() => {
-    console.log('mounted')
-  })
-
-  return (
-    <div>
-      <p>Count: {count.value}, doubled: {doubled.value}</p>
-      <button onClick={() => count.value++}>+1</button>
-    </div>
-  )
-}
+export default defineConfig({ plugins: [pyreon({ compat: 'vue' })] })
 ```
+
+The option points every import from `vue` to this package, and it lets the layer handle the JSX of your app.
+
+**2. Keep your code.** The imports stay as they are:
+
+```tsx
+import { computed, createApp, defineComponent, onMounted, ref, watch } from 'vue'
+
+const Counter = defineComponent({
+  name: 'Counter',
+  setup() {
+    const count = ref(0)
+    const doubled = computed(() => count.value * 2)
+
+    watch(count, (value, previous) => {
+      console.log(`count: ${previous} -> ${value}`)
+    })
+
+    onMounted(() => console.log('Counter is on the page'))
+
+    return () => (
+      <button class="counter" onClick={() => count.value++}>
+        {count.value} times two is {doubled.value}
+      </button>
+    )
+  },
+})
+
+createApp(Counter).mount('#app')
+```
+
+Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code.
 
 ## Subpath exports
 
@@ -62,27 +81,6 @@ function Counter() {
 | Built-ins        | `Teleport`, `KeepAlive`, `Transition`                                                          |
 | JSX              | `h`, `Fragment`                                                                                |
 
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `vue` import to this package:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'vue' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/vue-compat"
-  }
-}
-```
-
 ## Scope
 
 This is a **runtime** shim. It covers what code imports at runtime — the same boundary `@pyreon/solid-compat` draws around Solid's compiler.
@@ -104,7 +102,7 @@ Components are plain functions returning JSX that run on Pyreon's reactive engin
 - **`reactive(obj)` returns a Proxy** that delegates to Pyreon signals — mutating `obj.x = 5` triggers subscribers as Vue does.
 - **`watch` deps are tracked automatically** for function sources. For an array of sources, the watcher fires when any one changes.
 - **`createApp(App).mount(selector)`** maps to Pyreon's `mount()` — returns an app instance with `.unmount()`.
-- **Lifecycle hooks fire ONCE** per component instance (run-once model). Vue's render-driven re-fires (`onUpdated`) translate to per-subscription effects under the hood — the visible effect is the same for most use cases.
+- **Not every hook does something.** `onBeforeMount` runs together with `onMounted`, and `onBeforeUnmount` with `onUnmounted`. `onErrorCaptured`, `onRenderTracked` and `onRenderTriggered` can be imported but never run; catch errors with `<ErrorBoundary>` from `@pyreon/core`.
 
 ## Known limitation: a parent re-render mounts its children again
 

@@ -1,50 +1,37 @@
-# Kanban (audit example)
+# Kanban board
 
-A working kanban board built from scratch as the second user-shape audit
-(T4.2 from the open-work plan, following hn-clone as T4.1).
+A board with columns and cards. You add and delete cards, drag them between columns, filter them, and everything is still there after a reload.
 
-The audit surfaced **6 walls** (W18-W23); the highest-severity finding was
-**W23** — a real reactivity bug in `runUntracked` where child effects of
-`<For>`-mounted components silently lost their signal subscriptions after
-the For's source signal first re-fired. **W23 is fixed in this PR**
-(`packages/core/reactivity/src/tracking.ts`). See
-[`WALLS.md`](./WALLS.md) for the full catalog.
+It shows how to keep nested data that changes a lot in one place, with [`@pyreon/state-tree`](https://pyreon.dev/docs/state-tree).
 
-## What works
+## Run it
 
-- Initial render — 4 default cards across 3 columns.
-- Add / delete / move cards (reactively reflected in DOM).
-- Multi-mutation sequences (the W23 bug shape) — verified manually during the
-  audit: add 3 + delete 3 + filter + reload all green. (No automated e2e spec
-  is currently checked in for this example — `bun run test:e2e` at repo root
-  does not include a kanban suite.)
-- URL-synced + debounced search filter — every column filters its own
-  state-tree-sourced card list.
-- Cross-tab persistence via `@pyreon/storage` (`localStorage`).
-- Add / reorder columns. Toast notifications on column add.
+From the repository root, once:
 
-## What's incomplete
+```bash
+bun install
+```
 
-- Cross-column DND (`@pyreon/dnd` is wired with `useDraggable` + `useDroppable`
-  — see W18 for why not `useSortable` — but the e2e cross-column drag spec
-  hasn't been written yet).
-
-## Packages exercised
-
-- `@pyreon/state-tree` (schema mode with `zodSchema()`)
-- `@pyreon/validation` (`zodSchema`)
-- `@pyreon/dnd` (`useDraggable` + `useDroppable` — NOT `useSortable`, see W18)
-- `@pyreon/storage` (cross-tab synced persistence)
-- `@pyreon/url-state` (URL-synced search term)
-- `@pyreon/hooks` (`useDebouncedValue`)
-- `@pyreon/toast` (column add notifications)
-- `@pyreon/zero` (SPA mode with `nodeAdapter()`)
-- `@pyreon/reactivity`, `@pyreon/core`, `@pyreon/router`, `@pyreon/runtime-dom`
-
-## Run
+Then:
 
 ```bash
 cd examples/kanban
 bun run dev
-# open http://localhost:3000 (zero's framework default; auto-increments if occupied)
 ```
+
+## Read it in this order
+
+1. **[`src/lib/board.ts`](./src/lib/board.ts)**: the board. A Zod schema describes the data, and named actions such as `addCard` and `moveCard` are the only way to change it. The end of the file saves the board in the browser and follows changes made in another tab.
+2. **[`src/routes/index.tsx`](./src/routes/index.tsx)**: the page. The filter text lives in the address (`?q=…`), so you can share a filtered board.
+3. **[`src/components/BoardColumn.tsx`](./src/components/BoardColumn.tsx)** and **[`src/components/CardItem.tsx`](./src/components/CardItem.tsx)**: dragging with [`@pyreon/dnd`](https://pyreon.dev/docs/dnd). A column is a place to drop a card, a card is something to drag.
+
+## Good to know
+
+- The app uses `mode: 'spa'`: everything happens in the browser, and there is no server.
+- For a list in which you only change the order, `useSortable` from `@pyreon/dnd` is shorter.
+- The components use [Plain Mode](https://pyreon.dev/docs/plain-mode) (`state` and `derived` from `@pyreon/core/plain`), an experimental way to write signals. In your own app, start with `signal` and `computed`.
+- For a board that several people edit at the same time, see [collab-board](../collab-board/).
+
+## Tests
+
+`bun run test:e2e:kanban` from the repository root opens the app in a real browser.

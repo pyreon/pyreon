@@ -10,6 +10,7 @@ interface Upload {
   size: number
   chunkSize: number
   parts: Map<number, Uint8Array>
+  done: boolean
   expires: number
 }
 
@@ -48,10 +49,10 @@ async function create(request: Request, owner: string): Promise<Response> {
   if (typeof info?.name !== 'string' || !whole(info.size, 0, Number.MAX_SAFE_INTEGER) || !whole(info.chunkSize, 1, Number.MAX_SAFE_INTEGER)) return json({ error: 'bad request' }, 400)
   if (info.size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
   if (info.size / info.chunkSize > MAX_PARTS) return json({ error: 'too many parts' }, 400)
-  if ([...uploads.values()].filter((u) => u.owner === owner).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+  if ([...uploads.values()].filter((u) => u.owner === owner && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
   const uploadId = crypto.randomUUID()
 
-  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), expires: Date.now() + KEEP_FOR })
+  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), done: false, expires: Date.now() + KEEP_FOR })
 
   return json({ uploadId }, 201)
 }
@@ -78,12 +79,17 @@ async function putPart(request: Request, upload: Upload, n: string): Promise<Res
   return new Response(null, { status: 204 })
 }
 
-function complete(id: string, upload: Upload): Response {
+function complete(upload: Upload): Response {
   const missing = Array.from({ length: partCount(upload) }, (_, i) => i).filter((i) => !upload.parts.has(i))
 
   if (missing.length > 0) return json({ missing }, 409)
-  // Check the content here and save the parts under a key of your own: the next line drops the only copy.
-  uploads.delete(id)
+  if (!upload.done) {
+    // Check the content here and save the parts under a key of your own: the next line drops the only copy.
+    for (const n of upload.parts.keys()) upload.parts.set(n, new Uint8Array())
+    // The upload stays in the list, so a browser that did not get this answer can ask again and gets the same one.
+    upload.done = true
+    upload.expires = Date.now() + KEEP_FOR
+  }
 
   return json({ name: upload.name, size: upload.size })
 }
@@ -105,8 +111,8 @@ export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base 
   // An upload of another user answers exactly like one that does not exist.
   if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
   if (request.method === 'GET' && kind === undefined) return json({ received: [...upload.parts.keys()] })
-  if (request.method === 'PUT' && kind === 'parts') return putPart(request, upload, n ?? '')
-  if (request.method === 'POST' && kind === 'complete') return complete(id, upload)
+  if (request.method === 'PUT' && kind === 'parts' && !upload.done) return putPart(request, upload, n ?? '')
+  if (request.method === 'POST' && kind === 'complete') return complete(upload)
   if (request.method === 'DELETE' && kind === undefined) {
     uploads.delete(id)
 
@@ -117,4 +123,4 @@ export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base 
 }
 
 /** For the tests: how many uploads are still open. */
-export const openUploads = (): number => uploads.size
+export const openUploads = (): number => [...uploads.values()].filter((u) => !u.done).length

@@ -489,11 +489,11 @@ const Page = (props: { items: { id: number; name: string }[]; loggedIn: () => bo
 )
 
 // Props utilities — preserve reactivity
-const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-  const [local, rest] = splitProps(props, ["class", "size"])
+const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+  const [local, rest] = splitProps(props, ["class", "size", "children"])
   const merged = mergeProps({ size: "md" }, local)
   const id = createUniqueId()
-  return <button id={id} {...rest} class={cx(["btn", `btn-${merged.size}`, local.class])} />
+  return <button id={id} class={cx(["btn", `btn-${merged.size}`, local.class])} {...rest}>{local.children}</button>
 }
 
 // Code splitting
@@ -526,7 +526,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => cardEl()?.focus())
+  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }
 ```
@@ -756,7 +756,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 
 ## @pyreon/runtime-server — SSR Renderer
 
-Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
+Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
 
 ```typescript
 import { renderToString } from "@pyreon/runtime-server"
@@ -793,7 +793,7 @@ import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 decodeKeyFromMarker("a%2Db") // "a-b"
 ```
 
-> **No reactivity on the server**: Signal accessors are called synchronously to snapshot their value — no effects are created. A `{count()}` expression renders the value at render time; it only becomes live after client hydration. SSR is one-shot.
+> **One render on the server**: Signals are read once, while the page renders: a `{count()}` expression gives the value of that moment and becomes live after hydration. An `effect()` in a component body runs on the server too, `onMount` does not. Put work for the browser into `onMount`.
 >
 > **Usually consumed via @pyreon/server**: `createHandler` (SSR HTTP) and `prerender` (SSG) in `@pyreon/server` wrap this renderer with template precompilation, middleware, and loader-data injection. Call `renderToString` / `renderToStream` directly only for custom integrations; for request handling prefer `@pyreon/server`.
 >
@@ -2463,7 +2463,7 @@ const secret = useEncrypted('api-key', '')
 
 ## @pyreon/hooks — Signal-Based Hooks
 
-Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: hooks return `Signal<T>` / `Computed<T>` accessors, never plain values, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
+Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: a value that can change is a signal, an accessor or a property that reads one, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
 
 ```typescript
 import {
@@ -2508,7 +2508,7 @@ useInfiniteScroll(() => loadMore(), { threshold: 200, hasMore: () => more() })
 useFocusTrap(() => modalEl)                // traps Tab inside the element while it's present (null = inert)
 const scroll = useScrollLock()             // scroll.lock() / scroll.unlock() — one hold on the page lock shared with @pyreon/core lockScroll
 
-// 5. Responsive — driven by theme breakpoints, NOT raw media queries.
+// 5. Responsive — a breakpoint name, or the answer to one media query.
 const bp = useBreakpoint()                 // () => string — active breakpoint name ('xs'|'sm'|'md'|'lg'|'xl')
 const isMobile = useMediaQuery('(max-width: 640px)')
 const colorScheme = useColorScheme()       // Signal<'light' | 'dark'> from prefers-color-scheme
@@ -2535,7 +2535,7 @@ const notifs = useNotifications()           // local notification: notifs.notify
 // 8. Composition primitives.
 const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
 useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-useIsomorphicLayoutEffect(() => measure())          // useLayoutEffect on client, no-op on SSR
+useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
 
 // 9. More state + lifecycle.
 const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
@@ -2546,13 +2546,13 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
 
 > **Use `useControllableState` for controlled/uncontrolled — never reimplement**: `useControllableState({ value, defaultValue, onChange })` is the canonical controlled/uncontrolled pattern. Every primitive in `@pyreon/ui-primitives` uses it. Reimplementing the `isControlled + signal + getter` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass `value` as a FUNCTION (`() => props.checked`) so the controlled prop read tracks reactively; `defaultValue` is a PLAIN value captured once as the uncontrolled initial.
 >
-> **Hooks return signals, not plain values**: Every hook returns `Signal<T>` / `Computed<T>` / accessor objects — never plain values. Read by calling: `size().width`, `bp().md`, `online()`. This is the cost of fine-grained reactivity but the reward is composition: hooks chain into `effect` / `computed` directly without re-bridging into Pyreon's reactivity graph.
+> **Two ways to read a value**: Most hooks give functions that you call: `size().width`, `online()`, `open()`. Some, such as `useGeolocation`, give an object whose properties read a signal: `geo.latitude`. In JSX write such a property in a function, `{() => geo.latitude}`, and never take it out by destructuring, or it stops changing. Both kinds work in `effect` and `computed`.
 >
 > **SSR-safe by construction**: Every hook that touches a browser API (`window`, `document`, `navigator`, `IntersectionObserver`, `ResizeObserver`, `MediaQueryList`) is guarded so SSR returns a sensible default and the listener is registered inside `onMount`. Do not wrap hook calls in `if (typeof window !== "undefined")` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
 >
 > **Auto-cleanup on unmount — never call `addEventListener` directly**: Every observer/listener/timer hook (`useEventListener`, `useClickOutside`, `useElementSize`, `useIntersection`, `useInterval`, `useTimeout`, `useIdle`, etc.) registers an `onUnmount` cleanup. In primitives, never reach for raw `addEventListener` / `removeEventListener` — use `useEventListener`. The framework lint rules `pyreon/no-raw-addeventlistener` and `pyreon/no-raw-setinterval` flag direct DOM listener / timer registration in component code.
 >
-> **`useBreakpoint` reads the theme, `useMediaQuery` is raw**: `useBreakpoint()` reads `theme.breakpoints` so swapping themes (or unit systems) Just Works — use it for layout decisions tied to the design system. `useMediaQuery("(max-width: 640px)")` is a raw media-query escape hatch — use it for one-off queries that don't correspond to a theme breakpoint (`(prefers-contrast: more)`, `(orientation: landscape)`, etc.).
+> **`useBreakpoint` gives a name, `useMediaQuery` answers one query**: `useBreakpoint()` gives the name of the current breakpoint, such as `"md"`. It has its own widths and does not read the theme: pass your map, `useBreakpoint({ phone: 0, tablet: 768 })`, to use yours. `useMediaQuery("(prefers-contrast: more)")` is `true` or `false` for any media query.
 
 ## @pyreon/http — HTTP Client
 
@@ -3491,10 +3491,11 @@ setUrlRouter(router)  // replace() by default; push() honours { replace: false }
 
 ## @pyreon/ui-core — UI Provider + Config
 
-Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. `useMode()` returns the resolved mode as a reactive signal. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).
+Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. Components read the resolved mode with `useColorMode()` from `@pyreon/core`; `useMode()` gives it as a string, for a call directly in JSX or in an effect. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).
 
 ```typescript
-import { PyreonUI, useMode } from '@pyreon/ui-core'
+import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { enrichTheme } from '@pyreon/unistyle'
 
 // Single provider — wraps theme, mode, and config in one tree
@@ -3509,9 +3510,9 @@ const App = () => (
   </PyreonUI>
 )
 
-// useMode() reads the resolved mode reactively
+// useColorMode() gives a function that returns the resolved mode
 function ThemeBadge() {
-  const mode = useMode()
+  const mode = useColorMode()
   return <div class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>{mode()}</div>
 }
 
@@ -3525,7 +3526,7 @@ const InvertedSection = () => (
 
 > **Provider replacement**: The legacy split (separate theme / mode / config providers) is removed. `PyreonUI` is the only correct mount; calling `init()` directly is the escape hatch for SSR or test environments where the provider tree is unavailable.
 >
-> **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every `useMode()` consumer.
+> **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every component that reads the mode.
 >
 > **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment with default breakpoints/spacing, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. Missing default breakpoints/spacing or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
 >

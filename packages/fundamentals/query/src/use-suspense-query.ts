@@ -106,15 +106,14 @@ export interface QuerySuspenseProps {
   query: AnyQueryLike | AnyQueryLike[]
   /** Rendered while any query is pending. */
   fallback?: VNodeChild
-  /** Rendered when any query has errored. Defaults to re-throwing to nearest ErrorBoundary. */
+  /** Rendered when any query has errored. Always pass it: without it, a failed query leaves `fallback` on the page. */
   error?: (err: unknown) => VNodeChild
   children: VNodeChild
 }
 
 /**
  * Pyreon-native Suspense boundary for queries. Shows `fallback` while any query
- * is pending. On error, renders the `error` fallback or re-throws to the
- * nearest Pyreon `ErrorBoundary`.
+ * is pending, and `error` when one has failed.
  *
  * Pair with `useSuspenseQuery` / `useSuspenseInfiniteQuery` to get non-undefined
  * `data` types inside children.
@@ -125,7 +124,7 @@ export interface QuerySuspenseProps {
  * h(QuerySuspense, {
  *   query: userQuery,
  *   fallback: h(Spinner, null),
- *   error: (err) => h('p', null, `Failed: ${err}`),
+ *   error: () => h('button', { onClick: () => userQuery.refetch() }, 'Try again'),
  * }, () => h(UserProfile, { user: userQuery.data() }))
  */
 export function QuerySuspense(props: QuerySuspenseProps): VNodeChild {

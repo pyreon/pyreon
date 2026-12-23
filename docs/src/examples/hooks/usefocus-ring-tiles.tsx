@@ -1,43 +1,33 @@
 import { useFocus } from '@pyreon/hooks'
-import { h } from '@pyreon/core'
+
+function Tile(props: { name: string }) {
+  const { focused, props: focusProps } = useFocus()
+
+  return (
+    <button
+      {...focusProps}
+      style={{
+        flex: '1',
+        padding: '20px',
+        background: focused() ? 'var(--accent)' : 'var(--bg)',
+        color: focused() ? 'var(--bg)' : 'var(--text)',
+      }}
+    >
+      {props.name}: {focused() ? 'focused' : 'not focused'}
+    </button>
+  )
+}
 
 /**
- * useFocus tracks focus state reactively. Spread its `props` (onFocus/onBlur)
- * onto a focusable element and read `focused()` in a style thunk — each tile
- * lights up and lifts while it holds keyboard focus (Tab between them) and
- * returns to grey on blur. Each tile owns its own independent focus signal.
+ * Click a tile, then press Tab and Shift+Tab to move between them.
+ * Each tile calls `useFocus` and lights up while it has the focus.
  */
 export default function HooksUseFocusRingTiles() {
-  const tile = (accent: string, n: number) => {
-    const { focused, props } = useFocus()
-    return h('button', {
-      ...props,
-      class: 'tile',
-      'aria-label': `focus tile ${n}`,
-      style: () => ({
-        width: '92px',
-        height: '92px',
-        borderRadius: '16px',
-        border: 'none',
-        cursor: 'pointer',
-        background: focused() ? accent : '#cbd5e1',
-        transform: focused() ? 'scale(1.06)' : 'scale(1)',
-        transition: 'background 0.18s ease, transform 0.18s ease',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: '#1e293b',
-        fontSize: '20px',
-        fontWeight: 700,
-      }),
-    }, String(n))
-  }
-
-  return h(
-    'div',
-    { class: 'row', style: { justifyContent: 'center', gap: '20px', padding: '30px' } },
-    tile('#4ade80', 1),
-    tile('#60a5fa', 2),
-    tile('#a78bfa', 3),
+  return (
+    <div class="row">
+      <Tile name="One" />
+      <Tile name="Two" />
+      <Tile name="Three" />
+    </div>
   )
 }

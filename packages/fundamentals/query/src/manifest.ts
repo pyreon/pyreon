@@ -129,7 +129,7 @@ const feed = useInfiniteQuery(() => ({
     'useSubscription — reactive WebSocket with auto-reconnect and QueryClient cache integration',
     'useSSE — Server-Sent Events with QueryClient cache integration',
     'useIsFetching / useIsMutating — global count signals for spinners',
-    'QueryErrorResetBoundary — resets errored queries when an ErrorBoundary recovers',
+    'QueryErrorResetBoundary / useQueryErrorResetBoundary — start all failed queries again',
     'Offline persistence (`@pyreon/query/persist`): PersistQueryClientProvider + the framework-agnostic persist engine + sync/async storage persisters; queries defer their first fetch until restore completes (useIsRestoring)',
     'In-app devtools (`@pyreon/query/devtools`): QueryDevtools — the same TanStack panel React/Solid/Vue ship, as a thin shim; dev-only subpath, tree-shakes out of production',
   ],
@@ -449,7 +449,11 @@ const feed = useStream((ctx) =>
       ],
       example: `const user = useSuspenseQuery(() => ({ queryKey: ['user', id()], queryFn: fetchUser }))
 
-<QuerySuspense query={user} fallback={<Spinner />}>
+<QuerySuspense
+  query={user}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The profile could not be loaded.</p>}
+>
   {() => <UserCard name={user.data().name} />}
 </QuerySuspense>`,
       seeAlso: ['QuerySuspense', 'useSuspenseInfiniteQuery', 'useQuery'],
@@ -472,7 +476,11 @@ const feed = useStream((ctx) =>
   getNextPageParam: (last) => last.nextCursor,
 }))
 
-<QuerySuspense query={feed} fallback={<Spinner />}>
+<QuerySuspense
+  query={feed}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The feed could not be loaded.</p>}
+>
   {() => <Feed pages={feed.data().pages} onMore={feed.fetchNextPage} />}
 </QuerySuspense>`,
       seeAlso: ['useSuspenseQuery', 'useInfiniteQuery', 'QuerySuspense'],
@@ -487,7 +495,11 @@ const feed = useStream((ctx) =>
       example: `const users = useSuspenseQueries(() =>
   ids().map((id) => ({ queryKey: ['user', id], queryFn: () => fetchUser(id) })),
 )
-<QuerySuspense query={users} fallback={<Spinner />}>
+<QuerySuspense
+  query={users}
+  fallback={<Spinner />}
+  error={() => <p role="alert">The users could not be loaded.</p>}
+>
   {() => <UserList users={users.data()} />}
 </QuerySuspense>`,
       mistakes: [
@@ -502,10 +514,10 @@ const feed = useStream((ctx) =>
       kind: 'component',
       signature: '(props: QuerySuspenseProps) => VNodeChild',
       summary:
-        'Pyreon-native Suspense boundary for queries — replaces `<Suspense>` for the query use case with explicit error handling. Shows `fallback` while any query is `isPending`. On error, renders the `error` callback or re-throws to the nearest `ErrorBoundary`. Accepts a single query or an array — pass an array to gate on multiple queries in parallel. Children are a function (`{() => <UI />}`) so they only execute after all queries succeed.',
+        'Pyreon-native Suspense boundary for queries — replaces `<Suspense>` for the query use case with explicit error handling. Shows `fallback` while any query is `isPending`. When a query fails, it renders the `error` callback. Accepts a single query or an array — pass an array to gate on multiple queries in parallel. Children are a function (`{() => <UI />}`) so they only execute after all queries succeed.',
       mistakes: [
         'Passing children as plain JSX (`<QuerySuspense query={q}><Data /></QuerySuspense>`) instead of a function — plain children evaluate eagerly, defeating the Suspense gate. Always wrap: `{() => <Data />}`',
-        'Omitting the `error` callback — errors re-throw to the nearest `ErrorBoundary`, which may not exist or may be too far up the tree. Provide an explicit `error` fallback for precise error handling',
+        'Omitting the `error` callback: the `fallback` then stays on the page when a request fails, and an `ErrorBoundary` around it does not notice (#5496). Always pass `error`',
       ],
       example: `<QuerySuspense
   query={[userQuery, postsQuery]}
@@ -541,16 +553,16 @@ const feed = useStream((ctx) =>
       kind: 'component',
       signature: '(props: QueryErrorResetBoundaryProps) => VNode',
       summary:
-        'Resets errored queries inside its subtree when a sibling `ErrorBoundary` recovers. Wrap around a `QuerySuspense` + `ErrorBoundary` pair to get clean retry semantics — without this, a recovered `ErrorBoundary` re-renders children but the queries still hold their error state, so the boundary immediately catches the same error again (infinite error loop). Takes a normal child subtree (its `children` is `VNodeChild`, NOT a render prop); reach for the reset action via `useQueryErrorResetBoundary()` inside the `ErrorBoundary` fallback.',
-      example: `<QueryErrorResetBoundary>
-  <ErrorBoundary
-    fallback={(err, retry) => {
-      const { reset } = useQueryErrorResetBoundary()
-      return <button onClick={() => { reset(); retry() }}>Retry</button>
-    }}
-  >
-    <QuerySuspense query={q}>{() => <Data />}</QuerySuspense>
-  </ErrorBoundary>
+        'Gives the components inside it a `reset()` through `useQueryErrorResetBoundary()`. `reset()` starts every query of the client again whose last request failed, so one button can load all failed parts of a page. `children` is a normal subtree, not a function. For a single query, call its own `refetch()`.',
+      example: `function RetryAll() {
+  const { reset } = useQueryErrorResetBoundary()
+  return <button onClick={() => reset()}>Load the failed parts again</button>
+}
+
+<QueryErrorResetBoundary>
+  <Orders />
+  <Messages />
+  <RetryAll />
 </QueryErrorResetBoundary>`,
       seeAlso: ['QuerySuspense'],
     },
@@ -559,10 +571,9 @@ const feed = useStream((ctx) =>
       kind: 'hook',
       signature: '() => { reset: () => void }',
       summary:
-        "Imperative access to the nearest `QueryErrorResetBoundary`. Returns `{ reset }` — call `reset()` to clear errored queries in the subtree. Useful when an error fallback has its own retry button outside the render-prop form of `QueryErrorResetBoundary`, e.g. inside a standalone `ErrorBoundary` fallback component that isn't a direct child of the boundary.",
+        "Returns `{ reset }`. `reset()` starts every query of the client again whose last request failed. It also works without a `QueryErrorResetBoundary` around it.",
       example: `const { reset } = useQueryErrorResetBoundary()
-// Inside an ErrorBoundary fallback:
-<button onClick={() => { reset(); retry() }}>Try again</button>`,
+<button onClick={() => reset()}>Load the failed parts again</button>`,
       seeAlso: ['QueryErrorResetBoundary'],
     },
     {

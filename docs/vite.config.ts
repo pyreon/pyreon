@@ -11,6 +11,7 @@ import atlasDemo from './vite-plugins/atlas-demo'
 import openStats from './vite-plugins/open-stats'
 import blogCopy from './src/site/content/pages/channels/blog.json'
 import docsHomeContent from './vite-plugins/docs-home-content'
+import exampleCode from './vite-plugins/example-code'
 import productContent from './vite-plugins/product-content'
 import sitePagesContent from './vite-plugins/site-pages-content'
 import siteReleases from './vite-plugins/site-releases'
@@ -57,6 +58,8 @@ export default defineConfig({
     sitePagesContent(),
     // The docs home's code (`_docs-home.json`) → Shiki at build time.
     docsHomeContent(),
+    // `examples/…tsx?code` → the highlighted source of a live example, for its "Show code" button.
+    exampleCode(),
     // The custom pyreon-syntax Shiki themes mirror the brand handoff §3/§6.7
     // tokens (`--syn-*` in tokens.css). VitePress applied them via its
     // `markdown.theme: { light, dark }` config — same surface here, only

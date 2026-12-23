@@ -1,41 +1,41 @@
-import { ErrorBoundary, h } from '@pyreon/core'
+import { ErrorBoundary, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 
+function BrokenReport(): never {
+  throw new Error('The report has no data.')
+}
+
 /**
- * `<ErrorBoundary>` catches a throw from its subtree and renders `fallback`
- * instead of crashing. Here the green panel is healthy; pressing break mounts a
- * child that throws, so the red fallback appears — click it to `reset()` and
- * recover back to green.
+ * Press Break: the report throws, and the boundary shows its fallback instead.
+ * The rest of the page keeps working. `reset` builds the content again.
  */
 export default function CoreErrorBoundary() {
   const broken = signal(false)
-  const OkPanel = () =>
-    h('div', { class: 'ok', style: { width: '92px', height: '92px', borderRadius: '16px', background: '#4ade80' } })
-  const BoomPanel = () => {
-    throw new Error('boom')
+
+  const fallback = (error: unknown, reset: () => void) => {
+    const recover = () => {
+      broken.set(false)
+      reset()
+    }
+
+    return (
+      <div class="card row" role="alert">
+        <span>{error instanceof Error ? error.message : 'Something went wrong.'}</span>
+        <button onClick={recover}>Reset</button>
+      </div>
+    )
   }
 
-  return h(
-    'div',
-    { class: 'col', style: { alignItems: 'center', gap: '16px', padding: '20px' } },
-    h(
-      ErrorBoundary,
-      {
-        fallback: (_err: unknown, reset: () => void) =>
-          h('div', {
-            class: 'err',
-            onClick: () => {
-              broken.set(false)
-              reset()
-            },
-            style: { width: '92px', height: '92px', borderRadius: '16px', background: '#f87171', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '13px', fontWeight: 600 },
-          }, 'Reset'),
-      },
-      () => (broken() ? h(BoomPanel, {}) : h(OkPanel, {})),
-    ),
-    h('button', {
-      onClick: () => broken.set(true),
-      style: { padding: '6px 16px', border: 'none', borderRadius: '8px', cursor: 'pointer', background: '#cbd5e1', color: '#1e293b', fontSize: '13px', fontWeight: 600 },
-    }, 'Break'),
+  return (
+    <div class="col">
+      <div>
+        <button onClick={() => broken.set(true)}>Break</button>
+      </div>
+      <ErrorBoundary fallback={fallback}>
+        <Show when={() => broken()} fallback={<div class="card">The report is fine.</div>}>
+          <BrokenReport />
+        </Show>
+      </ErrorBoundary>
+    </div>
   )
 }

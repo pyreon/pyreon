@@ -34,8 +34,8 @@ function UserCard() {
 
   return (
     <div>
-      {() => user.isLoading() && <Spinner />}
-      {() => user.data() && <h1>{user.data()!.name}</h1>}
+      {user.isLoading() && <Spinner />}
+      {user.isSuccess() && <h1>{user.data()?.name}</h1>}
       <button onClick={() => userId.set('bob')}>Load Bob</button>
     </div>
   )
@@ -77,10 +77,10 @@ Pyreon components run once, so a plain options object would bake the initial val
 ## Anti-pattern
 
 ```tsx
-// BROKEN — options object evaluated ONCE at component setup,
-// user.data() never updates even though userId changes.
+// Does not compile: the options have to be a function,
+// because the query runs it again when `userId` changes.
 const user = useQuery({
-  queryKey: ['user', userId()],  // read at setup, captures 'alice' forever
+  queryKey: ['user', userId()],
   queryFn: () => api.fetchUser(userId()),
 })
 ```
@@ -97,5 +97,7 @@ const Correct = () => <button onClick={() => deleteUser.mutate(id)}>Delete</butt
 
 ## Related
 
-- Reference API: `useQuery`, `useMutation`, `useSubscription`, `useSSE` — `get_api({ package: "query", symbol: "..." })`
-- Related: WebSocket subscription via `useSubscription({ url, enabled })` uses the same options-as-function pattern
+- [Query](/docs/query): the full guide, with lists, pages, optimistic updates and server rendering
+- [Keyed list rendering](/docs/patterns/keyed-lists): rows that follow data that is loaded again
+- `useSubscription({ url, enabled })` takes a plain object. Pass a function for `url` to follow a signal.
+- Reference API: `useQuery`, `useMutation`, `useSubscription`, `useSSE`, see `get_api({ package: "query", symbol: "..." })`

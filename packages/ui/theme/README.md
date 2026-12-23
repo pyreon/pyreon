@@ -8,7 +8,7 @@ The default theme object for the `@pyreon/ui-components` library — colors, spa
 
 ```tsx
 import { PyreonUI } from '@pyreon/ui-core'
-import theme from '@pyreon/ui-theme'
+import { theme } from '@pyreon/ui-theme'
 import { Button } from '@pyreon/ui-components'
 
 <PyreonUI theme={theme} mode="system">
@@ -16,19 +16,19 @@ import { Button } from '@pyreon/ui-components'
 </PyreonUI>
 ```
 
-Type augmentation runs as a side effect of importing this package; the `import '@pyreon/ui-theme'` (or any import that pulls it into the graph — including `import theme from '@pyreon/ui-theme'`) is what activates it.
+Type augmentation runs as a side effect of importing this package; the `import '@pyreon/ui-theme'` (or any import that pulls it into the graph — including `import { theme } from '@pyreon/ui-theme'`) is what activates it.
 
 ## Exports
 
 | Export | Description |
 |---|---|
-| `theme` (default export) | The default theme object. |
+| `theme` | The default theme object. |
 | `brandTheme` | The Pyreon brand theme: the default theme with ember primary, ink text on fills, Space Grotesk / JetBrains Mono and softer radii. See [Brand theme](#brand-theme). |
 | `brandPackageDefaults` | The brand's look for charts, toast, flow and document, as the options those packages accept. See [Package defaults](#package-defaults). |
 | `Theme` (type) | The theme contract: the default theme's shape with its values widened to `string` / `number`, so any theme with the same keys (for example `brandTheme`) is a `Theme`. |
 
 ```ts
-import theme, { brandTheme, type Theme } from '@pyreon/ui-theme'
+import { brandTheme, theme, type Theme } from '@pyreon/ui-theme'
 ```
 
 ## Theme shape
@@ -142,7 +142,7 @@ declare module '@pyreon/rocketstyle' {
 There is no `createTheme()` factory in this package — extend the default theme by spreading:
 
 ```ts
-import theme, { type Theme } from '@pyreon/ui-theme'
+import { theme, type Theme } from '@pyreon/ui-theme'
 
 const myTheme: Theme = {
   ...theme,

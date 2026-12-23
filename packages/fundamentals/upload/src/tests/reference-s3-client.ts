@@ -1,12 +1,15 @@
 // src/upload/bucket.ts
-import { errorFromStatus } from '../core'
+import { errorFromStatus, uploadError } from '../core'
 import { s3Transport } from '../transport-s3'
 
 const partSize = 8 * 1024 * 1024
 
 /** Ask your server. Any answer but a 2xx is an error, so an upload your server refused never counts as done. */
 async function api<T>(method: string, action: string, values: Record<string, string>): Promise<T> {
-  const response = await fetch(`/api/s3/${action}?${new URLSearchParams(values)}`, { method })
+  // The queue tries again only after an error that says it can help, and a lost connection is one.
+  const response = await fetch(`/api/s3/${action}?${new URLSearchParams(values)}`, { method }).catch((cause: unknown) => {
+    throw uploadError('network', 'The server could not be reached.', { cause })
+  })
   const body = await response.json().catch(() => undefined)
 
   if (!response.ok) throw errorFromStatus(response.status, { retryAfter: response.headers.get('retry-after'), body })

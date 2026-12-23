@@ -5,7 +5,7 @@
 **Today** is a small todo app: a heading with a count, a field with an Add button, a list with a switch and a Remove
 action per todo, and an empty state. It is written once, in [`src/TodayApp.tsx`](src/TodayApp.tsx), with signals and the
 canonical `@pyreon/primitives`. One directory holds the source and all three hosts, the layout
-`bun create multiplatform` scaffolds:
+`bun create @pyreon/multiplatform` scaffolds:
 
 | Path | What it does |
 | --- | --- |

@@ -396,7 +396,7 @@ Per 1,000-row bench the `$`-marker handling was walk ~90ns + verify ~160ns + rem
 
 ### Hand-rolling `const isBrowser = typeof window !== 'undefined'`
 
-Use `isServer` / `isClient` from `@pyreon/reactivity` (re-exported by `@pyreon/core`; `isServer = typeof document === 'undefined'`). `typeof window` misreports polyfilled or DOM-capable environments, and per-package copies drift. The flags are runtime constants, not an export-condition fold. Use them for small env guards; for DOM access in components prefer `onMount`/`effect`, and for heavy server-only code a `/server` subpath. `no-window-in-ssr` accepts an `isClient`/`isServer`/`isBrowser`/`isSSR` guard only when imported from `@pyreon/reactivity` or `@pyreon/core`. Reference: `packages/core/reactivity/src/environment.ts`.
+Use `isServer` / `isClient` from `@pyreon/reactivity` (re-exported by `@pyreon/core`; `isServer = typeof document === 'undefined'`). `typeof window` misreports polyfilled or DOM-capable environments, and per-package copies drift. The flags are runtime constants, not an export-condition fold. Use them for small env guards; for DOM access in components prefer `onMount` (an `effect()` in the component body runs on the server too), and for heavy server-only code a `/server` subpath. `no-window-in-ssr` accepts an `isClient`/`isServer`/`isBrowser`/`isSSR` guard only when imported from `@pyreon/reactivity` or `@pyreon/core`. Reference: `packages/core/reactivity/src/environment.ts`.
 
 ---
 
@@ -519,7 +519,7 @@ WebSockets are not subject to CORS, and the browser attaches the endpoint's cook
 
 ### [FIXED, 2026-12] A component catch that only the browser runs (#5185).
 
-`<ErrorBoundary>` recovers through its reactive accessor (the child's throw sets its error signal, the accessor re-runs). A server render runs no effects, so `renderToString` rejected (the page answered 500) and the stream wrote `<!--pyreon-error-->` where the fallback belonged. Any component whose behaviour depends on an effect re-running needs an explicit server protocol (`ErrorBoundaryRender`), and the hydration side must agree with what the server then writes (`adoptServerFallback`).
+`<ErrorBoundary>` recovers through its reactive accessor (the child's throw sets its error signal, the accessor re-runs). A server render does not run an accessor again, so `renderToString` rejected (the page answered 500) and the stream wrote `<!--pyreon-error-->` where the fallback belonged. Any component whose behaviour depends on an effect re-running needs an explicit server protocol (`ErrorBoundaryRender`), and the hydration side must agree with what the server then writes (`adoptServerFallback`).
 
 ---
 
