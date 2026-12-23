@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bunAdapter } from '../adapters/bun'
 import { denoAdapter } from '../adapters/deno'
 import { nodeAdapter } from '../adapters/node'
-import { STATIC_PATH_RUNTIME, staticBasePrefix } from '../adapters/static-path'
+import { staticBasePrefix, staticPathRule } from '../adapters/static-path'
 import { type SentAnswer, send, startDenoRunner, startRunner, which } from './runner-harness'
 
 type Runner = Awaited<ReturnType<typeof startRunner>>
@@ -347,25 +347,6 @@ describe.each(runners)('$name runner, client built into the output folder', ({ k
   })
 })
 
-type RealPath = (path: string) => Promise<string>
-
-interface ClientFiles {
-  file: (path: string) => Promise<string | null>
-  beside: (file: string, suffix: string) => Promise<string | null>
-}
-
-/** The emitted resolver, with the path flavour of another platform. */
-function resolver(flavour: typeof path.posix): {
-  staticPath: (pathname: string, base: string) => string | null
-  clientFiles: (clientDir: string, realPath: RealPath) => Promise<ClientFiles>
-} {
-  return new Function(
-    'join',
-    'sep',
-    `${STATIC_PATH_RUNTIME}\nreturn { staticPath: __pyreonStaticPath, clientFiles: __pyreonClientFiles }`,
-  )(flavour.join, flavour.sep) as ReturnType<typeof resolver>
-}
-
 describe('the emitted resolver', () => {
   it.each([
     ['/.vite/manifest.json', null],
@@ -387,11 +368,11 @@ describe('the emitted resolver', () => {
     ['/_routes.js', '/_routes.js'],
     ['/_next/_headers', '/_next/_headers'],
   ])('%s names %j', (pathname, named) => {
-    expect(resolver(path.posix).staticPath(pathname, '')).toBe(named)
+    expect(staticPathRule(path.posix).staticPath(pathname, '')).toBe(named)
   })
 
   it('compares Windows paths with their own separator', async () => {
-    const { clientFiles, staticPath } = resolver(path.win32)
+    const { clientFiles, staticPath } = staticPathRule(path.win32)
     const moved: Record<string, string> = {
       'C:\\srv\\client\\outside.txt': 'C:\\srv\\client-notes\\notes.txt',
       'C:\\srv\\client\\hidden.txt': 'C:\\srv\\client\\.vite\\manifest.json',
@@ -407,7 +388,7 @@ describe('the emitted resolver', () => {
   it('serves nothing, and says why, when the client folder cannot be read', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const files = await resolver(path.posix).clientFiles('/srv/client', () => Promise.reject(new Error('denied')))
+      const files = await staticPathRule(path.posix).clientFiles('/srv/client', () => Promise.reject(new Error('denied')))
       expect(await files.file('/assets/app.js')).toBeNull()
       expect(await files.beside('/srv/client/assets/app.js', '.br')).toBeNull()
       expect(error).toHaveBeenCalledWith(expect.stringMatching(/\[Pyreon\] Static files are not served: cannot read \/srv\/client\./), expect.any(Error))
@@ -428,7 +409,7 @@ describe('the emitted resolver', () => {
 
       return links[p] ?? p.replace('/srv/current', '/srv/release-2')
     }
-    const files = await resolver(path.posix).clientFiles('/srv/current', realPath)
+    const files = await staticPathRule(path.posix).clientFiles('/srv/current', realPath)
     expect(await files.file('/assets/app.js')).toBe('/srv/current/assets/app.js')
     expect(await files.beside('/srv/current/assets/app.js', '.br')).toBe('/srv/current/assets/app.js.br')
     expect(await files.file('/link.txt')).toBe('/srv/current/docs/a.txt')
@@ -438,13 +419,13 @@ describe('the emitted resolver', () => {
 
   it('keeps the release it started with when the link to it moves', async () => {
     let release = '/srv/release-1'
-    const files = await resolver(path.posix).clientFiles('/srv/current', async (p) => p.replace('/srv/current', release))
+    const files = await staticPathRule(path.posix).clientFiles('/srv/current', async (p) => p.replace('/srv/current', release))
     release = '/srv/release-2'
     expect(await files.file('/assets/app.js')).toBe('/srv/release-1/assets/app.js')
   })
 
   it('works when the client folder is the filesystem root', async () => {
-    const files = await resolver(path.posix).clientFiles('/', async (p) => p)
+    const files = await staticPathRule(path.posix).clientFiles('/', async (p) => p)
     expect(await files.file('/app.js')).toBe('/app.js')
   })
 

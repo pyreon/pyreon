@@ -211,6 +211,8 @@ The redirected path produces **no** `index.html` (and is excluded from the sitem
 - `dist/_redirects` — Netlify / Cloudflare Pages format (`<from> <to> <status>` per line, with a leading `# Auto-generated` comment)
 - `dist/_redirects.json` — Vercel format (`{ redirects: [{ source, destination, permanent, statusCode }] }`; 301/308 → `permanent: true`, 302/307 → `permanent: false`)
 
+Under a `base` the target has the base in front, as the router puts it there in the browser: with `base: '/app/'`, `redirect('/login')` is recorded as `/app/login`. The source stays without it.
+
 Both ship together so you don't have to pick at build time. Set `emitRedirects: false` to treat redirect-throwing loaders as errors instead (pre-2026-Q3 behavior — the path silently disappears with no signal).
 
 For static hosts with no redirect-manifest support (plain S3, GitHub Pages), also emit a meta-refresh HTML stub at the source path:

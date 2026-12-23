@@ -7,8 +7,8 @@ import { definePlaywrightConfig } from '@pyreon/playwright-config'
  * prerendered page under `/blog/`, clicks a RouterLink, and confirms
  * client-side navigation works under the base prefix.
  *
- * `vite preview` is fine here — specs only assert on root /
- * RouterLink-href / asset-URL shapes, never per-route prerendered HTML.
+ * Served by `vite preview`, which answers a static build like a static host
+ * (`static-preview.ts` in @pyreon/zero).
  *
  * CI: `bun run test:e2e:ssg-subpath` (own step).
  */

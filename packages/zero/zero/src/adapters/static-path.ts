@@ -1,3 +1,5 @@
+import * as path from 'node:path'
+
 /**
  * `zero({ base })` as the prefix `__pyreonStaticPath` removes: `/app` for
  * `/app/` or `app`, `''` at the domain root.
@@ -115,3 +117,23 @@ async function __pyreonClientFiles(clientDir, realPath) {
   }
 }
 `
+
+/** The client folder as a set of public files. Both give the real path to read, or `null`. */
+export interface ClientFiles {
+  file: (path: string) => Promise<string | null>
+  beside: (file: string, suffix: string) => Promise<string | null>
+}
+
+export interface StaticPathRule {
+  staticPath: (pathname: string, base: string) => string | null
+  clientFiles: (clientDir: string, realPath: (path: string) => Promise<string>) => Promise<ClientFiles>
+}
+
+/** The rule above, to run here instead of in an emitted runner: `zero preview` answers by the same text. */
+export function staticPathRule(platform: Pick<typeof path, 'join' | 'sep'> = path): StaticPathRule {
+  return new Function(
+    'join',
+    'sep',
+    `${STATIC_PATH_RUNTIME}\nreturn { staticPath: __pyreonStaticPath, clientFiles: __pyreonClientFiles }`,
+  )(platform.join, platform.sep) as StaticPathRule
+}

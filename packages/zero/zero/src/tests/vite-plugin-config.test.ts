@@ -251,12 +251,12 @@ describe('zero vite-plugin config', () => {
       expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-build-summary'])
     })
 
-    it('mode: "ssg" returns main plugin AND ssg plugin', async () => {
+    it('mode: "ssg" returns main plugin AND ssg plugin AND the preview of a static build', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
       const plugins = zeroPlugin({ mode: 'ssg', image: false, font: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-static-preview', 'pyreon-zero-build-summary'])
     })
 
     it('mode: "ssr" returns main plugin AND ssr plugin', async () => {
