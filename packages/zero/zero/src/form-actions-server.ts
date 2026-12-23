@@ -38,6 +38,7 @@ import { redirectStatus } from './redirect-status'
 import { REDIRECT_STATUSES } from './data-endpoint-middleware'
 import { warmRouteModules } from './server-islands-middleware'
 import { _linkVisitorRequest } from './visitor-request'
+import { withBase } from './with-base'
 
 /** `ctx.locals` key the generated route-middleware sets to the matched route's `action`. */
 export const ROUTE_ACTION_LOCAL = 'zero:routeAction'
@@ -110,12 +111,6 @@ export interface FormActionMiddlewareOptions {
 
 function isAction(value: unknown): value is Action {
   return typeof value === 'function' && typeof (value as { actionId?: unknown }).actionId === 'string'
-}
-
-function withBase(base: string, to: string): string {
-  if (!base || !to.startsWith('/') || to.startsWith('//')) return to
-  if (to === base || to.startsWith(`${base}/`) || to.startsWith(`${base}?`)) return to
-  return `${base}${to}`
 }
 
 function text(status: number, body: string): Response {

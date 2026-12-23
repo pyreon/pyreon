@@ -60,6 +60,7 @@ import {
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
+import { withBase } from './with-base'
 import {
   type ViteManifest,
   computeClientStartKeys,
@@ -1790,9 +1791,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // HTML to link to, and redirect sources go to `_redirects`, not
       // sitemap.xml (linking to a redirect source confuses crawlers).
       const writtenPaths: string[] = []
-      // `ssg.speculationRules`: the URLs (route base included) of the pages
-      // this build prerenders. Speculation targets only these static files,
-      // never a server-rendered route (see `injectSpeculationRules`).
+      // In front of a redirect's target, and of the URLs of
+      // `ssg.speculationRules`: the pages this build prerenders. Speculation
+      // targets only these static files, never a server-rendered route (see
+      // `injectSpeculationRules`).
       const routeBase = (config.base ?? '/').replace(/\/$/, '')
       let prerenderedUrls: Set<string> | undefined
       // ssg.format — which on-disk form(s) each route writes. Default
@@ -1896,7 +1898,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             // PR B — loader threw `redirect()`. Record for the manifest;
             // optionally emit a meta-refresh HTML stub at the source path.
             assertSafeRedirectTarget(result.to, result.from)
-            redirects.push({ from: result.from, to: result.to, status: result.status })
+            const to = withBase(routeBase, result.to)
+            redirects.push({ from: result.from, to, status: result.status })
 
             if (config.ssg?.redirectsAsHtml === 'meta-refresh') {
               // Emit the meta-refresh stub in the same form(s) as a real
@@ -1905,7 +1908,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               await writeRouteOutputs(
                 distDir,
                 p,
-                renderMetaRefreshHtml(result.to),
+                renderMetaRefreshHtml(to),
                 ssgFormat,
                 errors,
               )
