@@ -82,7 +82,7 @@ function bare(ns: string | null, tag: string): Element {
   return el
 }
 
-const vnode = (ns: string | null, tag: string, props: Record<string, unknown>) => {
+const built = (ns: string | null, tag: string, props: Record<string, unknown>) => {
   const parent = parentOf(ns, tag)
 
   return parent === null ? h(tag, props) : h(parent, null, h(tag, props))
@@ -95,25 +95,25 @@ type Write = (ns: string | null, tag: string, name: string, text: string) => Ele
 /** Every way a client writes an attribute whose name it does not know. */
 const PATHS: Record<string, Write> = {
   'h()': (ns, tag, name, text) => {
-    mount(vnode(ns, tag, { [name]: text }), host)
+    mount(built(ns, tag, { [name]: text }), host)
 
     return found(ns, tag)
   },
   'h() with an accessor': (ns, tag, name, text) => {
-    mount(vnode(ns, tag, { [name]: () => text }), host)
+    mount(built(ns, tag, { [name]: () => text }), host)
 
     return found(ns, tag)
   },
   'h() with a signal that changes': (ns, tag, name, text) => {
     const value = signal<string | null>(null)
-    mount(vnode(ns, tag, { [name]: value }), host)
+    mount(built(ns, tag, { [name]: value }), host)
     value.set(text)
 
     return found(ns, tag)
   },
   hydration: (ns, tag, name, text) => {
     const el = bare(ns, tag)
-    hydrateRoot(host, vnode(ns, tag, { [name]: text }))
+    hydrateRoot(host, built(ns, tag, { [name]: text }))
     expect(found(ns, tag), `${tag} was adopted`).toBe(el)
 
     return el
