@@ -173,6 +173,25 @@ describe('LSP code actions', () => {
     expect(await codeActions('file:///proj/src/never-opened.ts')).toEqual([])
   })
 
+  it('offers no action whose result would not parse', async () => {
+    _reloadConfig(getPreset(['recommended', 'readable']))
+    const rule = allRules.find((r) => r.meta.id === 'pyreon/no-signal-call-write')!
+    const broken = vi.spyOn(rule, 'create').mockImplementation((context) => ({
+      ReturnStatement(node: any) {
+        context.report({ message: 'Broken.', span: node, fix: { span: { start: node.start, end: node.start }, replacement: '(' } })
+      },
+    }))
+    const uri = 'file:///proj/src/Broken.tsx'
+    await open(uri, SOURCE)
+    const titles = (await codeActions(uri)).map((action) => action.title)
+    broken.mockRestore()
+
+    // "Fix all" holds the broken fix too. The fixes of the other rules are still there one by one.
+    expect(titles.filter((title) => /no-signal-call-write|all auto-fixable/.test(title))).toEqual([])
+    expect(titles.filter((title) => title.includes('pyreon/padding-before-return')).length).toBeGreaterThan(0)
+    expect((await codeActions(uri, [FIX_ALL_KIND])).length).toBe(1)
+  })
+
   it('the pure core matches the RPC handler', () => {
     _reloadConfig(getPreset(['recommended', 'readable']))
     const actions = _computeCodeActions('file:///proj/src/D.tsx', SOURCE, undefined, [FIX_ALL_KIND])

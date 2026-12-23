@@ -91,6 +91,11 @@ function statusOf(verdict: VerifyVerdict | undefined, key: CheckKey): 'pass' | '
   return verdict?.[key]?.status ?? 'skip'
 }
 
+/** Was the check not run because its module waits for a closed request while it loads? */
+function waitsForRequest(verdict: VerifyVerdict | undefined, key: CheckKey): boolean {
+  return verdict?.[key]?.findings?.some(({ code }) => code === 'load-needs-request') ?? false
+}
+
 /**
  * Diff two sets of scenarios.
  *
@@ -98,10 +103,16 @@ function statusOf(verdict: VerifyVerdict | undefined, key: CheckKey): 'pass' | '
  * "failing for a different reason" are different events and a scenario-level
  * pass/fail flag cannot tell them apart. Iterates `CHECK_KEYS` so a seventh
  * check is included the day it lands.
+ *
+ * `requestsWereOpen`: the baseline is from an Atlas that let modules send
+ * requests while they load. One that waits for its answer no longer loads, and
+ * that is the upgrade, not a change of the project. Once the catalog is written
+ * again, a module that starts to do so is a check lost like any other.
  */
 export function diffVerdicts(
   baseline: readonly Scenario[],
   current: readonly Scenario[],
+  { requestsWereOpen = false }: { requestsWereOpen?: boolean } = {},
 ): VerifyDiff {
   const before = scenarioMap(baseline)
   const after = scenarioMap(current)
@@ -125,6 +136,7 @@ export function diffVerdicts(
       const was = statusOf(then.verify, key)
       const is = statusOf(now.verify, key)
       if (was === is) continue
+      if (requestsWereOpen && waitsForRequest(now.verify, key)) continue
       if (is === 'fail') nowFailing.push(key)
       else if (was === 'fail' && is === 'pass') nowPassing.push(key)
       if (was !== 'skip' && is === 'skip') checksLost.push(key)

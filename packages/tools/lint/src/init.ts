@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PresetName } from './types'
+import { hasEntryPoint, type Manifest } from './utils/project-deps'
 
 /**
  * `pyreon-lint --init` — write a starting `.pyreonlintrc.json`.
@@ -32,12 +33,9 @@ export interface InitResult {
   message: string
 }
 
-interface PkgJson {
+interface PkgJson extends Manifest {
   name?: string
   private?: boolean
-  main?: string
-  module?: string
-  exports?: unknown
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
 }
@@ -53,16 +51,13 @@ function readPkg(cwd: string): PkgJson | null {
 /**
  * `lib` for something that ships to a consumer, `app` otherwise.
  *
- * A published package is the one that needs the library-author rules
- * (dev-guard-warnings, no-process-dev-gate); an app can never satisfy them and
- * would just see noise. `private: true` is the strongest signal, then the
- * presence of an entry point.
+ * A published package is the one that needs the library-author rules, like
+ * `dev-guard-warnings`; in an app they are noise.
  */
 export function detectPreset(pkg: PkgJson | null): PresetName {
   if (!pkg) return 'recommended'
-  if (pkg.private === true) return 'app'
-  if (pkg.main || pkg.module || pkg.exports) return 'lib'
-  return 'app'
+
+  return pkg.private !== true && hasEntryPoint(pkg) ? 'lib' : 'app'
 }
 
 /** Pyreon libraries the project declares — reported, not written into config. */

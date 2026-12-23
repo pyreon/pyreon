@@ -288,3 +288,7 @@ export function revalidateExportProblem(result: Exclude<RevalidateExport, { stat
       return `\`revalidate\` is not a literal (a reference, an expression, a string or \`true\`): it must be ${want}, read without running the module.`
   }
 }
+
+// Which folders hold build output, for every tool that walks a project. It is on
+// this subpath because the subpath loads neither `typescript` nor `node:*`.
+export { isBuildOutput } from './build-output'

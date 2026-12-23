@@ -78,7 +78,7 @@ The dashboard template requires a server runtime (auth + db are server-mediated)
 - **Docs** — https://pyreon.dev/docs
 - **Zero meta-framework** — https://pyreon.dev/docs/zero
 - **`@pyreon/document-primitives`** — https://pyreon.dev/docs/document-primitives (one component tree, many output formats)
-- **Authentication patterns** — https://pyreon.dev/docs/router#guards
-- **The 67+ UI components** — https://pyreon.dev/docs/ui-components
+- **Authentication patterns** — https://pyreon.dev/docs/router#navigation-guards
+- **All Pyreon packages** — https://pyreon.dev/docs/package-catalog
 
 Found a bug or have a question? https://github.com/pyreon/pyreon/issues

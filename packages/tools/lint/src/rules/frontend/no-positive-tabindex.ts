@@ -1,5 +1,6 @@
-import type { Rule, Span, VisitorCallbacks } from '../../types'
+import type { Rule } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { isDomElement } from '../../utils/fix'
 
 /**
  * Opt-in frontend best-practice rule (fixable).
@@ -28,55 +29,30 @@ export const noPositiveTabindex: Rule = {
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
-
-    const callbacks: VisitorCallbacks = {
-      JSXAttribute(node: any) {
-        const attrName = node.name
-        if (
-          !attrName ||
-          attrName.type !== 'JSXIdentifier' ||
-          (attrName.name !== 'tabIndex' && attrName.name !== 'tabindex')
-        ) {
-          return
-        }
-
-        const value = node.value
-        if (!value) return
-
-        // `tabindex="3"` — direct string literal.
-        if (value.type === 'Literal' && typeof value.value === 'string') {
-          const parsed = Number(value.value.trim())
-          if (Number.isInteger(parsed) && parsed > 0) {
-            report(getSpan(value), '"0"')
-          }
-          return
-        }
-
-        // `tabIndex={3}` — expression container wrapping a numeric literal.
-        if (value.type === 'JSXExpressionContainer') {
-          const expr = value.expression
-          if (
-            expr &&
-            expr.type === 'Literal' &&
-            typeof expr.value === 'number' &&
-            Number.isInteger(expr.value) &&
-            expr.value > 0
-          ) {
-            report(getSpan(expr), '0')
-          }
-        }
+    return {
+      JSXOpeningElement(opening: any) {
+        for (const attribute of opening.attributes) check(opening, attribute)
       },
     }
 
-    function report(valueSpan: Span, replacement: string): void {
+    function check(opening: any, attribute: any): void {
+      const name = attribute.name?.name
+      if (name !== 'tabIndex' && name !== 'tabindex') return
+      // `tabindex="3"` or `tabIndex={3}`. Another expression is not known here.
+      const isText = attribute.value?.type === 'Literal'
+      const literal = isText ? attribute.value : attribute.value?.expression
+      if (literal?.type !== 'Literal' || typeof literal.value !== (isText ? 'string' : 'number')) return
+      const index = Number(literal.value)
+      if (!Number.isInteger(index) || index <= 0) return
+
+      const span = getSpan(literal)
+
       context.report({
         message:
           'Positive `tabIndex` breaks natural focus order — use `0` (focusable in DOM order) or `-1` (programmatic only).',
-        span: valueSpan,
-        fix: { span: valueSpan, replacement },
+        span,
+        ...(isDomElement(opening) && { fix: { span, replacement: isText ? '"0"' : '0' } }),
       })
     }
-
-    return callbacks
   },
 }

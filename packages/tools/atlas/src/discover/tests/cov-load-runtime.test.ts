@@ -13,7 +13,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ModuleLoader } from '../load'
-import { loadComponent, loadRuntime, runtimeLoader } from '../load'
+import { componentLoaderPlugin, loadComponent, loadRuntime, runtimeLoader } from '../load'
+import { discoverRocketstyle } from '../rocketstyle'
+import { whileVerifying } from '../../verify/request-guard'
 
 /** A vite-kind loader over a fixed module table. */
 const viteLoader = (modules: Record<string, Record<string, unknown> | Error>): ModuleLoader => ({
@@ -178,6 +180,30 @@ describe('loadComponent through an injected loader', () => {
     const result = await loadComponent('/p/Button.tsx', 'Button', loader)
     expect(result.reason).toContain('could not import')
     expect(result.reason).toContain('boom')
+  })
+
+  describe('of a module that waits for a request at its top level', () => {
+    const waiting: ModuleLoader = {
+      kind: 'vite',
+      close: async () => {},
+      load: async () => ({ Button: await fetch('https://api.example.com/flags?token=secret') }),
+    }
+    const REQUEST = 'GET https://api.example.com/flags'
+
+    it('names the closed request on the component', async () => {
+      const ci = { name: 'Button', source: '/p/Button.tsx', controls: [], axes: [], scenarios: [], tags: [] }
+      const loaded = await whileVerifying({}, async () => componentLoaderPlugin(waiting).decorate!(ci, { cwd: '/p' }))
+      expect(loaded.component).toBeUndefined()
+      expect(loaded.loadRequest).toBe(REQUEST)
+      expect(loaded.loadError).toContain('could not import /p/Button.tsx')
+    })
+
+    it('names it for a rocketstyle module, whose components a scan cannot even list', async () => {
+      const reported: (string | undefined)[] = []
+      const options = { loader: waiting, onLoadError: (_file: string, _message: string, request?: string) => reported.push(request) }
+      await whileVerifying({}, () => discoverRocketstyle(['/p/Button.tsx'], options))
+      expect(reported).toEqual([REQUEST])
+    })
   })
 
   it('takes the named export in preference to the default', async () => {

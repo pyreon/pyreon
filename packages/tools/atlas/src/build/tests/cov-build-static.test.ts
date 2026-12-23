@@ -61,6 +61,7 @@ function fixture(options: { config?: string; components?: boolean } = {}): strin
   )
   if (options.components !== false) writeFileSync(join(root, 'src', 'widgets', 'Hello.tsx'), HELLO, 'utf8')
   if (options.config !== undefined) writeFileSync(join(root, 'atlas.config.ts'), options.config, 'utf8')
+
   return root
 }
 

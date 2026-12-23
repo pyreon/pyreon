@@ -18,6 +18,7 @@ import { runScan } from '../../cli/run'
 import { decodePng } from '../png'
 import { runBrowserVerify, unsettledOutcome } from '../runner'
 import { SETTLE_SOURCE, unsettledMessage } from '../settle'
+import { provisionedChromium } from './chromium'
 
 /**
  * A port the OS says is free. A fixed port made this suite fail whenever
@@ -39,23 +40,7 @@ async function freePort(): Promise<number> {
 
 const FIXTURE = resolve(import.meta.dirname, 'fixtures/settle')
 
-async function chromiumAvailable(): Promise<boolean> {
-  try {
-    const pw = (await import('playwright-core')) as unknown as {
-      chromium: { executablePath(): string }
-    }
-    return existsSync(pw.chromium.executablePath())
-  } catch {
-    return false
-  }
-}
-
-const HAS_CHROMIUM = await chromiumAvailable()
-if (!HAS_CHROMIUM) {
-  console.warn(
-    '[atlas] settle.test.ts: real-Chromium specs SKIPPED — Chromium is not installed (bunx playwright-core install chromium). CI runs them in the atlas-verify-browser e2e suite, which sets PYREON_REQUIRE_CHROMIUM=1.',
-  )
-}
+const HAS_CHROMIUM = (await provisionedChromium('settle.test.ts')) !== undefined
 
 describe('capture readiness (pure)', () => {
   it('the in-page settle source is a parseable async function', () => {

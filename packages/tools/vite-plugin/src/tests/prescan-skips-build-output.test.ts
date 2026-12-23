@@ -47,6 +47,7 @@ function filesOf(plugin: ReturnType<typeof pyreon>): string[] {
 async function runBuild(
   plugin: ReturnType<typeof pyreon>,
   extra: { build: { outDir: string }; environments?: Record<string, EnvironmentOptions> },
+  entry = 'src/main.ts',
 ) {
   await build({
     root,
@@ -56,7 +57,7 @@ async function runBuild(
     build: {
       minify: false,
       emptyOutDir: true,
-      lib: { entry: join(root, 'src/main.ts'), formats: ['es'], fileName: 'main' },
+      lib: { entry: join(root, entry), formats: ['es'], fileName: 'main' },
       ...extra.build,
     },
     ...(extra.environments ? { environments: extra.environments } : {}),
@@ -123,6 +124,20 @@ describe('island prescan — build output is not source', () => {
       readFileSync(join(root, 'node_modules/.vite/pyreon-build-outputs.json'), 'utf-8'),
     )
     expect(record.map((d) => d.slice(d.lastIndexOf('/') + 1))).toEqual(['out-b', 'out-c'])
+  })
+
+  it('scans a lib/ folder when the Vite root is the source folder itself', async () => {
+    const plugin = pyreon()
+    write('app/lib/widgets.ts', bundledIsland('InLib').replace('./assets/InLib-x1y2.js', './InLib'))
+    write('app/lib/InLib.ts', `export default () => 'in lib'\n`)
+    write('app/main.ts', `export const main = 1\n`)
+    root = join(root, 'app')
+    try {
+      await runBuild(plugin, { build: { outDir: 'out' } }, 'main.ts')
+      expect(islandNames(plugin)).toEqual(['InLib'])
+    } finally {
+      root = join(root, '..')
+    }
   })
 
   it('still scans a source folder that merely shares a name with nothing configured', async () => {

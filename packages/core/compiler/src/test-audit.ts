@@ -29,6 +29,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { isBuildOutput } from './build-output'
 
 export type AuditRisk = 'high' | 'medium' | 'low'
 
@@ -94,7 +95,7 @@ function walkTestFiles(dir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || name === 'lib' || name === 'dist') continue
+    if (name === 'node_modules' || isBuildOutput(name, entries)) continue
     const full = join(dir, name)
     let isDir = false
     try {

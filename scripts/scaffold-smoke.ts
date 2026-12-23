@@ -96,6 +96,17 @@ interface Cell {
    * compat) only showed in the workspace dev pipeline.
    */
   compatRuntime?: true
+  /**
+   * Install with npm beside this TypeScript, with `@pyreon/cli` and
+   * `@pyreon/typescript` added; typecheck, and run a codemod. npm refuses the
+   * install when a peer range of ours excludes that TypeScript (#5391); the
+   * other cells use bun, which only warns. Needs `isolated`.
+   *
+   * An exact version, raised by a pull request: a required check must not turn
+   * red because npm has a new release. `--typescript-latest` replaces it with
+   * the newest one, for the daily `typescript-latest.yml`.
+   */
+  npmTypeScript?: string
 }
 
 // ─── Smoke helpers ──────────────────────────────────────────────────────────
@@ -417,6 +428,21 @@ const MATRIX: Cell[] = [
     },
     compatRuntime: true,
   })),
+
+  // app + npm + TypeScript 7. Last: `--fail-fast` stops at the first red cell,
+  // and this one says the least about the scaffolder.
+  {
+    name: 'cpa-smoke-app-npm-ts7',
+    template: 'app',
+    adapter: 'static',
+    mode: 'ssg',
+    isolated: true,
+    npmTypeScript: '7.1.2',
+    smoke: (dir) => {
+      assertPackageDep(dir, '@pyreon/cli')
+      assertPackageDep(dir, '@pyreon/typescript')
+    },
+  },
 ]
 
 // ─── Production-runtime helpers (A3) ────────────────────────────────────────
@@ -740,7 +766,7 @@ function collectPyreonDeps(projectDir: string): Set<string> {
 }
 
 /**
- * True when `bun install` failed on the REGISTRY, not on the scaffold: a
+ * True when an install failed on the REGISTRY, not on the scaffold: a
  * tarball that 404s (a just-published version whose tarball has not
  * replicated yet — `@types/node@26.6.0` did this on 2026-09-15 and answered
  * 200 an hour later), a 5xx, or a dropped connection. Such a failure says
@@ -750,14 +776,73 @@ function collectPyreonDeps(projectDir: string): Set<string> {
  */
 export function isTransientRegistryFailure(output: string): boolean {
   return (
+    // bun: `GET <url> - 404`; npm: `404 Not Found - GET <url>`, `503 Service Unavailable - GET <url> - …`
     /GET https:\/\/registry\.npmjs\.org\/\S+ - (404|5\d\d)\b/.test(output) ||
+    /\b(404|5\d\d) [A-Za-z ]+ - GET https:\/\/registry\.npmjs\.org\//.test(output) ||
     /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|socket hang up)\b/.test(output)
   )
 }
 
-/** Attempts for an isolated-cell `bun install`: one retry after a registry-side failure. */
+/** Attempts for a registry command of an isolated cell: one retry after a registry-side failure. */
 const INSTALL_ATTEMPTS = 2
 const INSTALL_RETRY_DELAY_MS = 20_000
+
+const NPM_CELL_PACKAGES = ['@pyreon/cli', '@pyreon/typescript']
+
+type ManifestDeps = Record<'dependencies' | 'devDependencies' | 'overrides', Record<string, string> | undefined>
+
+function editManifest(projectDir: string, edit: (manifest: ManifestDeps) => void): void {
+  const path = join(projectDir, 'package.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf-8')) as ManifestDeps
+  edit(manifest)
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+/** npm refuses an override that differs from a direct dependency's own spec, so each one takes the override's. */
+export function alignDirectDepsWithOverrides(manifest: ManifestDeps): void {
+  for (const deps of [manifest.dependencies, manifest.devDependencies]) {
+    for (const name of Object.keys(deps ?? {})) deps![name] = manifest.overrides?.[name] ?? deps![name]!
+  }
+}
+
+/**
+ * The `npmTypeScript` cell: npm installs, the scaffold's own config and our `app` preset typecheck, and the CLI runs a
+ * codemod, which needs the parser API that the app's TypeScript 7 does not have.
+ */
+function runNpmTypeScriptCell(projectDir: string, packDir: string, version: string): void {
+  console.log(`  TypeScript ${version}`)
+  editManifest(projectDir, (manifest) => {
+    manifest.devDependencies = { ...manifest.devDependencies, typescript: version }
+    // The range is a placeholder: `linkWorkspacePackages` maps the names to tarballs of this checkout.
+    for (const name of NPM_CELL_PACKAGES) manifest.devDependencies[name] = '*'
+  })
+  linkWorkspacePackages(projectDir, packDir)
+  editManifest(projectDir, alignDirectDepsWithOverrides)
+  runWithRetry(projectDir, ['npm', 'install', '--no-audit', '--no-fund'])
+
+  const { include, compilerOptions } = JSON.parse(readFileSync(join(projectDir, 'tsconfig.json'), 'utf-8')) as {
+    include: string[]
+    compilerOptions: { types: string[] }
+  }
+  writeFileSync(
+    join(projectDir, 'tsconfig.preset.json'),
+    JSON.stringify({ extends: '@pyreon/typescript/app', compilerOptions: { types: compilerOptions.types }, include }),
+  )
+  for (const config of ['tsconfig.json', 'tsconfig.preset.json']) {
+    const result = spawnSync('npm', ['exec', '--', 'tsc', '--noEmit', '-p', config], { cwd: projectDir, stdio: 'inherit' })
+    if (result.status !== 0) throw new Error(`tsc -p ${config} exited with code ${result.status} on TypeScript ${version}`)
+  }
+
+  // A folder of its own: the app's `@pyreon/*` ranges are tarballs, and codemods are chosen by the declared version.
+  const upgradeDir = join(projectDir, 'upgrade-check')
+  mkdirSync(upgradeDir)
+  writeFileSync(join(upgradeDir, 'package.json'), JSON.stringify({ dependencies: { '@pyreon/zero': '0.53.0' } }))
+  writeFileSync(join(upgradeDir, 'a.ts'), "export const image = { placeholder: 'dominant-color' }\n")
+  const cli = join(projectDir, 'node_modules/@pyreon/cli/bin/pyreon.js')
+  const result = spawnSync('node', [cli, 'upgrade', '--to', '0.54.0', '--write'], { cwd: upgradeDir, stdio: 'inherit' })
+  if (result.status !== 0) throw new Error(`pyreon upgrade exited with code ${result.status} beside TypeScript ${version}`)
+  assertFileContains(join(upgradeDir, 'a.ts'), "placeholder: 'color'")
+}
 
 function runBunInstall(projectDir: string, isolated: boolean): void {
   // Isolated cells (e.g. monorepo template) run install from inside the
@@ -776,24 +861,30 @@ function runBunInstall(projectDir: string, isolated: boolean): void {
 
     return
   }
+  runWithRetry(cwd, ['bun', 'install'])
+}
+
+/** Runs a command that talks to the registry, and returns its stdout. */
+function runWithRetry(cwd: string, [command, ...args]: [string, string, ...string[]]): string {
+  const label = `${command} ${args[0]}`
   // Third-party deps still come from the registry: CAPTURE the output so a
   // registry-side failure can be told apart and retried once.
   for (let attempt = 1; ; attempt++) {
-    const result = spawnSync('bun', ['install'], { cwd, encoding: 'utf-8' })
+    const result = spawnSync(command, args, { cwd, encoding: 'utf-8' })
     if (result.stdout) process.stdout.write(result.stdout)
     if (result.stderr) process.stderr.write(result.stderr)
-    if (result.status === 0) return
+    if (result.status === 0) return result.stdout
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
     if (attempt < INSTALL_ATTEMPTS && isTransientRegistryFailure(output)) {
       // The registry, not the scaffold: say so and try once more after the
       // replication window a fresh publish needs.
       console.warn(
-        `[scaffold-smoke] bun install hit a registry-side failure (attempt ${attempt}/${INSTALL_ATTEMPTS}); retrying in ${INSTALL_RETRY_DELAY_MS / 1000}s`,
+        `[scaffold-smoke] ${label} hit a registry-side failure (attempt ${attempt}/${INSTALL_ATTEMPTS}); retrying in ${INSTALL_RETRY_DELAY_MS / 1000}s`,
       )
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, INSTALL_RETRY_DELAY_MS)
       continue
     }
-    throw new Error(`bun install exited with code ${result.status}`)
+    throw new Error(`${label} exited with code ${result.status}`)
   }
 }
 
@@ -897,7 +988,7 @@ interface CellResult {
   durationMs: number
 }
 
-async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult> {
+async function runCell(cell: Cell, opts: { keep: boolean; typescriptLatest: boolean }): Promise<CellResult> {
   // Isolated cells get a fresh OS tmpdir so their own workspaces field
   // doesn't conflict with Pyreon's outer workspace discovery. Non-isolated
   // cells go under examples/ so @pyreon/* deps resolve to local source.
@@ -921,16 +1012,26 @@ async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult>
   try {
     console.log(`\n──── ${cell.name} ─────────────────────────────────────────`)
     runScaffolder(cell, parentDir)
-    if (isolated) linkWorkspacePackages(projectDir, join(parentDir, 'packs'))
-    runBunInstall(projectDir, isolated)
-    runBuild(projectDir)
+    if (cell.npmTypeScript) {
+      // The number, not the tag: beside a peer range that excludes it, npm quietly installs an older version for `latest`.
+      const version = opts.typescriptLatest
+        ? runWithRetry(parentDir, ['npm', 'view', 'typescript', 'dist-tags.latest']).trim()
+        : cell.npmTypeScript
+      if (!version) throw new Error('npm view typescript returned no version: an empty range would accept any')
+      runNpmTypeScriptCell(projectDir, join(parentDir, 'packs'), version)
+    } else {
+      if (isolated) linkWorkspacePackages(projectDir, join(parentDir, 'packs'))
+      runBunInstall(projectDir, isolated)
+      runBuild(projectDir)
+    }
     cell.smoke(projectDir)
     // Every non-isolated scaffold must pass its OWN gates: it typechecks,
     // and `doctor:ci` (the script it ships for users' CI, run from an
     // isolated copy — see `runDoctorCiIsolated`) exits 0. A
     // scaffold that fails either tells users their fresh app is broken.
-    // Isolated cells are exempt: their scaffold root is a workspace
-    // dispatcher with no typecheck / doctor scripts of its own.
+    // Isolated cells are exempt: the monorepo's root is a workspace dispatcher
+    // with no typecheck / doctor scripts of its own, and the npm cell has
+    // typechecked already.
     if (!isolated) {
       runProjectScript(projectDir, 'typecheck')
       await runDoctorCiIsolated(projectDir)
@@ -971,6 +1072,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const keep = args.includes('--keep')
   const failFast = args.includes('--fail-fast')
+  const typescriptLatest = args.includes('--typescript-latest')
   const filters = args.filter((a) => !a.startsWith('--'))
 
   const cells =
@@ -986,7 +1088,7 @@ async function main(): Promise<void> {
 
   const results: CellResult[] = []
   for (const cell of cells) {
-    const result = await runCell(cell, { keep })
+    const result = await runCell(cell, { keep, typescriptLatest })
     results.push(result)
     if (failFast && !result.ok) break
   }

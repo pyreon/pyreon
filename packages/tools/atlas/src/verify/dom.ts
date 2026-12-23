@@ -20,6 +20,7 @@
  */
 
 import { isClient } from '@pyreon/reactivity'
+import { guardWindow } from './request-guard'
 
 /** A DOM the harness can mount into. */
 export interface DomEnv {
@@ -30,7 +31,7 @@ export interface DomEnv {
   kind: 'ambient' | 'happy-dom'
 }
 
-/** Globals `@pyreon/runtime-dom` reaches for while mounting. */
+/** Globals `@pyreon/runtime-dom` and the components reach for while mounting. */
 const GLOBAL_KEYS = [
   'document',
   'window',
@@ -48,6 +49,9 @@ const GLOBAL_KEYS = [
   'cancelAnimationFrame',
   'MutationObserver',
   'ResizeObserver',
+  // Node has no `XMLHttpRequest`, and its own `WebSocket` cannot dispatch the `Event` from above.
+  'XMLHttpRequest',
+  'WebSocket',
 ] as const
 
 /** Why a DOM could not be obtained — surfaced verbatim in the skip reason. */
@@ -72,6 +76,7 @@ export async function ensureDom(): Promise<DomResult> {
   if (isClient) {
     const ambient = document
     if (typeof ambient.createElement === 'function') {
+      if (ambient.defaultView) guardWindow(ambient.defaultView)
       return { ok: true, env: { document: ambient, teardown: () => {}, kind: 'ambient' } }
     }
   }
@@ -95,6 +100,7 @@ export async function ensureDom(): Promise<DomResult> {
   if (!Window) return { ok: false, reason: 'happy-dom resolved without a `Window` export' }
 
   const win = new Window({ url: 'http://localhost' })
+  guardWindow(win)
   const target = globalThis as unknown as Record<string, unknown>
   // Every replaced key is recorded with its ORIGINAL descriptor, including the
   // absent case, so teardown restores "there was no `document` here" rather

@@ -60,7 +60,7 @@ describe('zero-remove-vite-option', () => {
     expect(out).not.toBeNull()
     expect(out).not.toMatch(/^\s*vite:/m)
     expect(out).toContain("zero({ mode: 'ssg', // Removed by `pyreon upgrade`")
-    expect(out).toContain("base: '/' })")
+    expect(out).toMatch(/^ *base: '\/' }\)/m)
     expect(out).toContain('// vite: { server: { port: 3000 } }')
   })
 
@@ -105,8 +105,9 @@ describe('pyreon upgrade runs the codemods it crosses', () => {
     const d = project('^0.51.0')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     expect(upgrade({ cwd: d, to: '0.52.0', json: true })).toBe(0)
-    const out = JSON.parse(String(log.mock.calls[0]?.[0])) as { codemods: { id: string; files: string[] }[] }
-    expect(out.codemods).toEqual([{ id: 'zero-remove-vite-option', files: ['vite.config.ts'] }])
+    const out = JSON.parse(String(log.mock.calls[0]?.[0])) as { codemods: { id: string; files: string[] }[]; skipped: string[] }
+    expect(out.codemods).toEqual([{ id: 'zero-remove-vite-option', files: ['vite.config.ts'], byHand: [] }])
+    expect(out.skipped).toEqual([])
     expect(readFileSync(join(d, 'vite.config.ts'), 'utf-8')).toBe(CONFIG)
   })
 

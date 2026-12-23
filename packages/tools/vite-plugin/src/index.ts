@@ -65,6 +65,7 @@ import {
   transformDeferInline,
   transformJSX,
 } from '@pyreon/compiler'
+import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
@@ -2276,8 +2277,8 @@ interface IslandDecl {
  * prescans (signal exports, `island()` declarations). ONE walker for both —
  * they were duplicated, and a fix landed in one of them and not the other.
  *
- * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT — i.e.
- * at the walk root or beside a `package.json`. Skipping every directory of
+ * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT
+ * (`isBuildOutput`). Skipping every directory of
  * that name at any depth made `src/lib/store.ts` (the `$lib` / shadcn
  * convention) invisible: its exported signal then rendered as its own
  * function SOURCE, non-reactively, in every importer, because a plain `.ts`
@@ -2299,14 +2300,8 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
     } catch {
       return // permission error / race — skip the directory
     }
-    const isPackageRoot = dir === root || existsSync(pathJoin(dir, 'package.json'))
     for (const entry of entries) {
-      if (
-        entry.startsWith('.') ||
-        entry === 'node_modules' ||
-        (isPackageRoot && (entry === 'dist' || entry === 'lib' || entry === 'build'))
-      )
-        continue
+      if (entry.startsWith('.') || entry === 'node_modules' || isBuildOutput(entry, entries)) continue
       const full = pathJoin(dir, entry)
       try {
         const stat = statSync(full)

@@ -57,6 +57,22 @@ describe('chrome palette contrast', () => {
   })
 })
 
+describe('contrast of colours as CSS writes them', () => {
+  it('reads the short form, `rgb()` and `rgba()`', () => {
+    expect(parseColor(' #f80 ')).toEqual(parseColor('#ff8800'))
+    expect(parseColor('rgb(255, 136, 0)')).toEqual([255, 136, 0, 1])
+    expect(parseColor('rgba(255, 136, 0, 0.5)')).toEqual([255, 136, 0, 0.5])
+    expect(() => parseColor('tomato')).toThrow('cannot parse colour "tomato"')
+  })
+
+  it('measures a translucent colour as it is painted', () => {
+    expect(contrastRatio('#000', '#fff')).toBeCloseTo(21)
+    // Half black over white is grey.
+    expect(contrastRatio('rgba(0, 0, 0, 0.5)', '#fff')).toBeCloseTo(contrastRatio([127.5, 127.5, 127.5, 1], '#fff'))
+    expect(contrastRatio('rgba(0, 0, 0, 0)', '#fff')).toBeCloseTo(1)
+  })
+})
+
 describe('chrome tokens', () => {
   it('both palettes define the same roles', () => {
     expect(Object.keys(CHROME_PALETTES.light).sort()).toEqual(Object.keys(CHROME_PALETTES.dark).sort())

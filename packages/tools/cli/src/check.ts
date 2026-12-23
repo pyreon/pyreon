@@ -9,7 +9,8 @@
  *
  * With no path args it scans the git-changed `.ts`/`.tsx` files (the pre-commit
  * inner-loop case); pass explicit files/dirs to scope it anywhere. Exits
- * non-zero when anything fires, so it doubles as a pre-commit / CI gate.
+ * non-zero when anything fires or a given path does not exist, so it doubles
+ * as a pre-commit / CI gate.
  *
  * Distinct from `pyreon doctor` (whole-project health + gates, slower) and
  * `pyreon lint` (the `@pyreon/lint` rule set): `check` is the fast, file-scoped
@@ -22,8 +23,7 @@
  * last), `--json` for tools (byte-stable, locked) and
  * `--gha` for GitHub annotations.
  */
-import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import {
   createTerm,
@@ -31,12 +31,16 @@ import {
   formatElapsed,
   ghaAnnotation,
   header,
+  missingAnnotations,
   nothingTo,
   plural,
+  reportMissing,
   type Term,
   verdict,
   writeOut,
 } from '@pyreon/ansi'
+import { skippedLines } from './note-lines'
+import { changedFiles, listPaths, skippedNote } from './project-files'
 
 export interface CheckOptions {
   /** Explicit file/dir args (may be empty → git-changed files). */
@@ -60,72 +64,24 @@ export interface Finding {
   fixable: boolean
 }
 
-const SKIP_DIR = /(?:^|\/)(?:node_modules|lib|dist|build|\.git|coverage)(?:\/|$)/
 const isSource = (f: string): boolean => /\.(?:tsx?|jsx?)$/.test(f) && !f.endsWith('.d.ts')
 
-
-/** Files changed vs HEAD + untracked, filtered to source. Empty if not a git repo. */
-function gitChangedFiles(cwd: string): string[] {
-  const run = (args: string[]): string[] => {
-    try {
-      return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-    } catch {
-      return []
-    }
-  }
-  const changed = [...run(['diff', '--name-only', 'HEAD']), ...run(['ls-files', '--others', '--exclude-standard'])]
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const rel of changed) {
-    if (!isSource(rel) || seen.has(rel)) continue
-    seen.add(rel)
-    const abs = resolve(cwd, rel)
-    try {
-      if (statSync(abs).isFile()) out.push(abs)
-    } catch {
-      // deleted/renamed — skip
-    }
-  }
-  return out
+interface Targets {
+  files: string[]
+  skipped: string[]
+  /** Given paths that do not exist: the run fails. */
+  missing: string[]
+  fromGit: boolean
 }
 
-/** Expand a path arg (file → itself; dir → recursive source files). */
-function expandPath(p: string, cwd: string): string[] {
-  const abs = isAbsolute(p) ? p : resolve(cwd, p)
-  let st: ReturnType<typeof statSync>
-  try {
-    st = statSync(abs)
-  } catch {
-    const t = createTerm({ isTTY: Boolean(process.stderr.isTTY) })
-    console.error(
-      findingLines(t, { severity: 'error', source: 'pyreon check', message: `path not found: ${p}`, fix: 'pass an existing file or directory' }, { indent: 0, width: t.width }).join('\n'),
-    )
-    return []
-  }
-  if (st.isFile()) return isSource(abs) ? [abs] : []
-  const out: string[] = []
-  for (const entry of readdirSync(abs, { recursive: true, encoding: 'utf8' }) as string[]) {
-    const rel = entry.replace(/\\/g, '/')
-    if (SKIP_DIR.test(rel) || !isSource(rel)) continue
-    const full = join(abs, entry)
-    try {
-      if (statSync(full).isFile()) out.push(full)
-    } catch {
-      // race — skip
-    }
-  }
-  return out
-}
+function resolveTargets(opts: CheckOptions): Targets {
+  if (opts.paths.length === 0) {
+    const files = changedFiles(opts.cwd).filter(isSource).map((path) => join(opts.cwd, path))
 
-function resolveTargets(opts: CheckOptions): { files: string[]; fromGit: boolean } {
-  if (opts.paths.length > 0) {
-    const files = [...new Set(opts.paths.flatMap((p) => expandPath(p, opts.cwd)))]
-    return { files, fromGit: false }
+    return { files, skipped: [], missing: [], fromGit: true }
   }
-  return { files: gitChangedFiles(opts.cwd), fromGit: true }
+
+  return { ...listPaths(opts.cwd, opts.paths, isSource), fromGit: false }
 }
 
 type Analyze = typeof import('@pyreon/compiler/analyze')
@@ -169,18 +125,31 @@ function syntaxErrorFinding(
   }
 }
 
+/** Checks the files, prints the report, and returns the exit code: 1 for a finding or a given path that does not exist. */
 export async function check(opts: CheckOptions): Promise<number> {
+  const targets = resolveTargets(opts)
+  const findingCount = await checkFiles(opts, targets)
+  // Last, so that the reason for the exit code is the last thing printed.
+  reportMissing('pyreon check', targets.missing)
+
+  return findingCount > 0 || targets.missing.length > 0 ? 1 : 0
+}
+
+/** The scan and its report. Returns the number of findings. */
+async function checkFiles(opts: CheckOptions, { files, skipped, missing, fromGit }: Targets): Promise<number> {
   const analyze = await import('@pyreon/compiler/analyze')
   const { migratePyreonCode, migrateReactCode, findSyntaxErrors } = analyze
 
   const started = performance.now()
-  const { files, fromGit } = resolveTargets(opts)
 
   if (files.length === 0) {
     if (opts.json) {
-      await writeOut(JSON.stringify({ findings: [], fileCount: 0, findingCount: 0, fixedCount: 0 }, null, 2))
-    } else if (!opts.gha) {
-      await writeOut(renderCheckEmpty(createTerm(), fromGit))
+      await writeOut(JSON.stringify({ findings: [], fileCount: 0, findingCount: 0, fixedCount: 0, skipped }, null, 2))
+    } else if (opts.gha) {
+      const annotations = renderCheckGha([], skipped, missing)
+      if (annotations) await writeOut(annotations)
+    } else {
+      await writeOut(renderCheckEmpty(createTerm(), fromGit, skipped))
     }
     return 0
   }
@@ -229,19 +198,20 @@ export async function check(opts: CheckOptions): Promise<number> {
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column)
 
   if (opts.json) {
-    await writeOut(JSON.stringify({ findings, fileCount: files.length, findingCount: findings.length, fixedCount }, null, 2))
-    return findings.length > 0 ? 1 : 0
+    await writeOut(JSON.stringify({ findings, fileCount: files.length, findingCount: findings.length, fixedCount, skipped }, null, 2))
+    return findings.length
   }
 
   if (opts.gha) {
-    await writeOut(renderCheckGha(findings))
-    return findings.length > 0 ? 1 : 0
+    await writeOut(renderCheckGha(findings, skipped, missing))
+    return findings.length
   }
 
   await writeOut(
     renderCheckText(createTerm(), {
       findings,
       fileCount: files.length,
+      skipped,
       fixedCount,
       fromGit,
       fix: opts.fix,
@@ -249,13 +219,16 @@ export async function check(opts: CheckOptions): Promise<number> {
       cwd: opts.cwd,
     }),
   )
-  return findings.length > 0 ? 1 : 0
+
+  return findings.length
 }
 
 /** What `renderCheckText` needs: the run's result, not its IO. */
 export interface CheckRun {
   findings: readonly Finding[]
   fileCount: number
+  /** What a scanned directory left out by its name, from `cwd`. */
+  skipped?: readonly string[]
   fixedCount: number
   fromGit: boolean
   fix: boolean
@@ -265,10 +238,13 @@ export interface CheckRun {
 }
 
 /** The empty run: nothing changed (git default) and nothing matched (paths) have different remedies. */
-export const renderCheckEmpty = (t: Term, fromGit: boolean): string =>
-  fromGit
-    ? nothingTo(t, 'No changed .ts/.tsx files to check', 'pass paths explicitly: pyreon check src/')
-    : nothingTo(t, 'No source files matched', 'pass a .ts/.tsx/.js/.jsx file or a directory')
+export const renderCheckEmpty = (t: Term, fromGit: boolean, skipped: readonly string[] = []): string =>
+  [
+    fromGit
+      ? nothingTo(t, 'No changed .ts/.tsx files to check', 'pass paths explicitly: pyreon check src/')
+      : nothingTo(t, 'No source files matched', 'pass a .ts/.tsx/.js/.jsx file or a directory'),
+    ...skippedLines(t, 'pyreon check', skipped),
+  ].join('\n')
 
 /**
  * The human report: header, then each finding as `✗ code · message` /
@@ -283,7 +259,7 @@ export function renderCheckText(t: Term, run: CheckRun): string {
   }
   const elapsed = formatElapsed(run.elapsedMs)
   if (run.findings.length === 0) {
-    lines.push('', verdict(t, 'ok', `no Pyreon anti-patterns in ${plural(run.fileCount, 'file')}`, [elapsed]))
+    lines.push(...skippedLines(t, 'pyreon check', run.skipped), '', verdict(t, 'ok', `no Pyreon anti-patterns in ${plural(run.fileCount, 'file')}`, [elapsed]))
     return lines.join('\n')
   }
   for (const f of run.findings) {
@@ -315,6 +291,7 @@ export function renderCheckText(t: Term, run: CheckRun): string {
   const fileWord = new Set(run.findings.map((f) => f.file)).size
   const fixable = run.findings.filter((f) => f.fixable).length
   lines.push(
+    ...skippedLines(t, 'pyreon check', run.skipped),
     '',
     verdict(t, 'err', `${plural(run.findings.length, 'finding')} in ${plural(fileWord, 'file')}`, [
       fixable > 0 && `${fixable} auto-fixable with --fix`,
@@ -325,17 +302,20 @@ export function renderCheckText(t: Term, run: CheckRun): string {
   return lines.join('\n')
 }
 
-/** `--gha`: one `::error` annotation per finding, the fix after an em dash. */
-export const renderCheckGha = (findings: readonly Finding[]): string =>
-  findings
-    .map((f) =>
-      ghaAnnotation({
-        level: 'error',
-        title: f.source === 'react' ? `react:${f.code}` : f.code,
-        file: f.file,
-        line: f.line,
-        column: f.column,
-        message: f.suggested ? `${f.message} — ${f.suggested}` : f.message,
-      }),
-    )
-    .join('\n')
+/** `--gha`: one `::error` annotation per finding, the fix after an em dash, one per missing path, and a notice for what was not checked. */
+export const renderCheckGha = (findings: readonly Finding[], skipped: readonly string[] = [], missing: readonly string[] = []): string => {
+  const annotations = findings.map((f) =>
+    ghaAnnotation({
+      level: 'error',
+      title: f.source === 'react' ? `react:${f.code}` : f.code,
+      file: f.file,
+      line: f.line,
+      column: f.column,
+      message: f.suggested ? `${f.message} — ${f.suggested}` : f.message,
+    }),
+  )
+  annotations.push(...missingAnnotations('pyreon check', missing))
+  if (skipped.length > 0) annotations.push(ghaAnnotation({ level: 'notice', title: 'pyreon check', message: skippedNote('pyreon check', skipped) }))
+
+  return annotations.join('\n')
+}

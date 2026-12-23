@@ -1,11 +1,14 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   createTerm,
   exitAfterFlush as flushThenExit,
   formatElapsed,
   interrupted,
+  missingAnnotations,
   onInterrupt,
+  reportMissing,
   writeOut,
 } from '@pyreon/ansi'
 import { formatInitResult, formatRuleList, parsePresetList, parseRuleOptionsOverride } from './cli-helpers'
@@ -173,7 +176,7 @@ function parseRuleOverride(val: string | undefined, overrides: Record<string, Se
  * `pyreon-lint` bin AND `pyreon lint` (the unified CLI) call this, sharing ONE
  * implementation instead of duplicating the arg-parsing + reporting.
  *
- * Returns `0` (ok) / `1` (errors), or `null` for the long-running modes
+ * Returns `0` (ok) / `1` (errors, or a given path that does not exist), or `null` for the long-running modes
  * (`--watch` / `--lsp`) that must keep the process alive — the caller leaves
  * the process running rather than exiting.
  */
@@ -229,7 +232,10 @@ export async function runCli(argv: string[]): Promise<number | null> {
     args.paths.push('.')
   }
 
+  const missing = args.paths.filter((path) => !existsSync(path))
+
   if (args.watchMode) {
+    reportMissing('pyreon-lint', missing)
     watchAndLint({
       paths: args.paths,
       preset: args.preset,
@@ -279,7 +285,7 @@ export async function runCli(argv: string[]): Promise<number | null> {
   if (args.format === 'json') {
     await writeOut(formatJSON(result))
   } else if (args.format === 'gha') {
-    const gha = formatGha(result)
+    const gha = [formatGha(result), ...missingAnnotations('pyreon-lint', missing)].filter(Boolean).join('\n')
     if (gha) await writeOut(gha)
   } else if (args.format === 'compact') {
     await writeOut(formatCompact(result))
@@ -291,7 +297,10 @@ export async function runCli(argv: string[]): Promise<number | null> {
     if (output) await writeOut(output)
   }
 
-  return result.totalErrors > 0 ? 1 : 0
+  // Last, so that the reason for the exit code is the last thing printed.
+  reportMissing('pyreon-lint', missing)
+
+  return result.totalErrors > 0 || missing.length > 0 ? 1 : 0
 }
 
 

@@ -66,6 +66,44 @@ describe('runCli — exit-code contract', () => {
     const root = fixture('clean2.ts', 'export const x = 1\n')
     expect(await quiet(() => runCli([root, '--quiet']))).toBe(0)
   })
+
+  it('a path that does not exist returns 1, is named, and the others are linted', async () => {
+    const root = fixture('clean3.ts', 'export const x = 1\n')
+    const missing = join(root, 'typo')
+    const run = async (...args: string[]): Promise<{ code: number | null; out: string; err: string }> => {
+      let out = ''
+      let err = ''
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((s: unknown) => {
+        out += String(s)
+
+        return true
+      }) as typeof process.stdout.write)
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(((s: unknown) => {
+        err += String(s)
+
+        return true
+      }) as typeof process.stderr.write)
+      try {
+        return { code: await runCli(args), out, err }
+      } finally {
+        stdout.mockRestore()
+        stderr.mockRestore()
+      }
+    }
+
+    const text = await run(root, missing)
+    expect(text.code).toBe(1)
+    expect(text.out).toContain('1 file')
+    expect(text.err).toContain('path not found')
+
+    const json = await run(root, missing, '--format', 'json')
+    expect(json.code).toBe(1)
+    expect(() => JSON.parse(json.out)).not.toThrow()
+
+    const gha = await run(root, missing, '--format', 'gha')
+    expect(gha.code).toBe(1)
+    expect(gha.out).toContain('::error title=pyreon-lint::path not found')
+  })
 })
 
 describe('runCli — the config file’s preset', () => {

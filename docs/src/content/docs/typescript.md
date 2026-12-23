@@ -29,7 +29,7 @@ yarn add -D @pyreon/typescript
 
 :::
 
-It's a dev dependency — the presets are plain JSON config files that TypeScript reads at type-check time. The package declares a peer dependency on `typescript >=5.9.0 <7.0.0` (TypeScript 7 is excluded).
+It's a dev dependency — the presets are plain JSON config files that TypeScript reads at type-check time. The package declares a peer dependency on `typescript >=5.9.0`, TypeScript 7 included.
 
 ## Quick Start
 
@@ -434,7 +434,7 @@ The pre-existing family — `ExtractProps` (multi-overload-aware), `ComponentFn`
 
 ## Versioning & compatibility
 
-- **Peer dependency:** `typescript >=5.9.0 <7.0.0` — TypeScript 7 is excluded. The presets use options stable in TypeScript 5.9+ (`module: "Preserve"`, `moduleResolution: "Bundler"`, `verbatimModuleSyntax`).
+- **Peer dependency:** `typescript >=5.9.0`. CI typechecks a new app with the `app` preset on TypeScript 7 for each change, and daily on the newest release. The presets use options stable in TypeScript 5.9+ (`module: "Preserve"`, `moduleResolution: "Bundler"`, `verbatimModuleSyntax`).
 - **`@pyreon/core` dependency:** the same Pyreon release (`^` the current version) — for the `@pyreon/core/jsx-runtime` that `jsxImportSource` points at. Your project already depends on `@pyreon/core` if it renders anything.
 - **`sideEffects: false`** — the presets are pure JSON config; nothing in the package executes.
 

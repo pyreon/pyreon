@@ -343,7 +343,7 @@ directly.
 
 ## Native (iOS / Android)
 
-`createTableState({ data, columns, pageSize })` lowers to the `PyreonTableState` engine on SwiftUI and Compose (sort / filter / paginate / select over a reactive row source). The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createTableState({ data, columns, pageSize })` lowers to the `PyreonTableState` engine on SwiftUI and Compose (sort / filter / paginate / select over a reactive row source). The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

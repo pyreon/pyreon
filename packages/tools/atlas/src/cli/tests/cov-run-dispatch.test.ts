@@ -229,6 +229,38 @@ describe('atlas verify-browser', () => {
     expect(errText()).toContain('capture-unsettled')
   })
 
+  it.each([
+    [['--allow-requests', 'https://api.example.com,self'], ['https://api.example.com', 'self']],
+    [['--allow-requests=all'], true],
+    [[], undefined],
+  ])('forwards %j and shows what was closed', async (flags, expected) => {
+    let seen: Record<string, unknown> = {}
+    vi.doMock('../../verify-browser/runner', () => ({
+      runBrowserVerify: async (o: Record<string, unknown>) => {
+        seen = o
+        return {
+          scenarios: 1, coverageMeasured: 1, snapshotsCreated: 0, snapshotsFailed: 0,
+          notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
+          suppressedRequests: [{ request: 'POST https://api.example.com/pay', scenarios: ['x-pay--default'] }],
+        }
+      },
+    }))
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, ...flags])).toBe(0)
+    expect(seen.allowRequests).toEqual(expected)
+    expect(errText()).toContain('POST https://api.example.com/pay')
+    expect(errText()).toContain('x-pay--default')
+  })
+
+  it('rejects an --allow-requests value that is not an origin before doing any work', async () => {
+    mockRunner(() => {
+      throw new Error('must not run')
+    })
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, '--allow-requests', 'https://api.example.com/v1'])).toBe(1)
+    expect(errText()).toContain('--allow-requests: "https://api.example.com/v1" is not an origin')
+  })
+
   it('rejects a non-numeric --settle-ms before doing any work', async () => {
     mockRunner(() => ({}))
     const runCli = await load()

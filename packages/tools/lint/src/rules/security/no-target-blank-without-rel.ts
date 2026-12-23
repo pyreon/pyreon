@@ -94,7 +94,8 @@ export const noTargetBlankWithoutRel: Rule = {
           // Insert after the `target` attribute rather than replacing it, so a
           // partially-correct `rel="noopener"` is left for the author to widen
           // — silently rewriting someone's existing rel is worse than a nag.
-          ...(relAttr
+          // Spread props can hold a `rel` that the new one would replace.
+          ...(relAttr || node.attributes.some((attr: any) => attr.type === 'JSXSpreadAttribute')
             ? {}
             : {
                 fix: {

@@ -229,7 +229,7 @@ const { ref: dropRef, isOver, overEdge } = useDroppable({
 
 The payload crosses as JSON, so the two hooks share no type: a draggable carries the object literal it was written with, and a droppable decodes it into the type its `onDrop` / `canDrop` source parameter is **annotated** with (`(src: Card) => …` — required, and reported when missing). Honest limits, each reported by name at the declaration: SwiftUI reports no drag start / end / cancel callback, so `onDragStart` / `onDragEnd` do not lower and `isDragging` clears on the next drop (not on a cancelled drag); `onDragEnter` cannot receive the source (read `isOver()`); `canDrop` runs when the drop lands, not while hovering; `preview`, `handle`, `element` and `sticky` are not used natively. `useDragMonitor` and `useFileDrop` have no native lowering.
 
-The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

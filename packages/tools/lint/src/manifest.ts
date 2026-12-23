@@ -160,15 +160,15 @@ export { readable as default } from '@pyreon/lint/oxfmt'
       kind: 'constant',
       signature: 'rule: pyreon/no-process-dev-gate (architecture, error, auto-fixable)',
       summary:
-        "The `typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'` pattern works in vitest (Node, `process` is defined) but is silently dead code in real Vite browser bundles because Vite does NOT polyfill `process` for the client. Every `console.warn` gated on the broken constant never fires for real users in dev mode — unit tests pass while users get nothing. Use `import.meta.env.DEV` instead — Vite/Rolldown literal-replace it at build time, prod tree-shakes the warning to zero bytes, and vitest sets it to `true` automatically. Server-only packages (`zero`, `core/server`, `core/runtime-server`, `vite-plugin`, `cli`, `lint`, `mcp`, `storybook`, `typescript`) and test files are exempt. Reference implementation: `packages/fundamentals/flow/src/layout.ts:warnIgnoredOptions`. The rule has an auto-fix that replaces the broken expression with `import.meta.env?.DEV === true`.",
-      example: `// ❌ Wrong — dead code in real Vite browser bundles
-const __DEV__ = typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
-if (__DEV__) console.warn('hello')
+        "Reports two dev gates that some bundlers leave dead. `typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'` works in vitest, but Vite does not polyfill `process` for the browser, so there the warning behind it never fires. `import.meta.env.DEV` is replaced by Vite and Rolldown only, so in a library it is `undefined` for everyone who builds with another bundler; in an application (a package without `main`, `module`, `browser` and `exports`) it is fine and not reported. A `private` workspace package that has one of them is a library, because other packages import it. Use the bare `process.env.NODE_ENV !== 'production'`, which every bundler replaces; the auto-fix writes it. Test files are exempt, and server-only folders can be with `exemptPaths`.",
+      example: `// ❌ Wrong — dead code in the browser build
+if (typeof process !== 'undefined' && process.env.NODE_ENV !== 'production') console.warn('hello')
 
-// ✅ Correct — Vite literal-replaces import.meta.env.DEV at build time
-// @ts-ignore — provided by Vite/Rolldown at build time
-const __DEV__ = import.meta.env?.DEV === true
-if (__DEV__) console.warn('hello')`,
+// ❌ Wrong in a library — only Vite and Rolldown replace it
+if (import.meta.env.DEV) console.warn('hello')
+
+// ✅ Correct — every bundler replaces it
+if (process.env.NODE_ENV !== 'production') console.warn('hello')`,
       mistakes: [
         "Copying the `typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'` pattern from existing codebases — it works in Node but is dead in browser bundles",
         "Trying to test with `delete globalThis.process` — vitest's own `import.meta.env` depends on `process`, so deleting it breaks the FIXED gate too (not because the gate is wrong, but because vitest can't resolve it)",

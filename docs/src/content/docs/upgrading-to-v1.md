@@ -22,7 +22,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
    npm install                                                  # or bun install / pnpm install
    ```
 
-   Use the newest release candidate in place of `1.0.0-rc.0`, and `@latest` with `--to 1.0.0` once 1.0.0 is out. The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which 1.0 requires (see [one version for every package](#one-version-for-every-package)).
+   Use the newest release candidate in place of `1.0.0-rc.0`, and `@latest` with `--to 1.0.0` once 1.0.0 is out. The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which 1.0 requires (see [one version for every package](#one-version-for-every-package)).
 3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 
@@ -358,6 +358,7 @@ A hosted page that waited for the bridge by polling can wait for the `pyreonread
 These need action only if your code depends on the old behaviour:
 
 - **`@pyreon/validate` `email()`** accepts internationalised domains (`jan@müller.de`, punycode TLDs such as `xn--p1ai`) at every precision, and `rfc5322` refuses a domain label longer than 63 characters.
+- **`pyreon check` and `pyreon-lint`** end with exit code 1 when a path you pass does not exist. They passed before, so a CI job with a mistyped or removed path turns red: correct the path, or remove it from the command. A list from `git diff --name-only` also contains deleted files. Leave them out with `--diff-filter=d`, and add `--relative` in a subfolder of the repository: `pyreon check $(git diff --name-only --diff-filter=d --relative main)`.
 - **Hydration** recovers from a server/client mismatch without leaving its range. A value that renders nothing (`null`, `false`, `''`) over server content now removes that content and reports the mismatch in development.
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 

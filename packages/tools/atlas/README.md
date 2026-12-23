@@ -513,6 +513,24 @@ unmounts, so the catalog reports the class no amount of type inference reaches:
 interaction, unmounts, without throwing — and covers a throw inside an effect
 or an event handler, neither of which propagates to the caller.
 
+Nobody asked for the payment or the deletion behind those buttons, so Atlas **closes
+the requests of your components** while it verifies, in a scan and in
+`verify-browser`. Only `GET` and `HEAD` to the workbench's own origin (in the
+browser) and `data:` / `blob:` addresses go through. Everything else fails like a
+lost connection, so the component shows its failure state, and a
+`requests-suppressed` finding names the method, origin and path. Answer such a
+request with a mock, or allow its origin:
+
+```ts
+// atlas.config.ts — `'self'` is the workbench's own origin, `true` is everywhere
+export const allowRequests = ['https://sandbox.example.com']
+```
+
+`--allow-requests <origin,origin|all>` does the same for one run. Images, styles
+and fonts from a CDN are requests too. A scan does not close UDP, worker threads,
+child processes, or (under Bun) the functions of the `Bun` object, and says so when
+it runs there. `atlas dev` closes nothing.
+
 Components are loaded through the project's own Vite pipeline, so what gets
 mounted is what the project ships. Two consequences worth knowing:
 

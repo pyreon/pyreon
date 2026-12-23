@@ -57,6 +57,17 @@ describe('a Vite-backed loader', () => {
     expect((mod.Button as (p: { label: string }) => string)({ label: 'hi' })).toBe('hi')
   })
 
+  it('loads a file from a path that a URL writes in another way', async () => {
+    const root = tempDir()
+    const loader = await loaderFor(root)
+
+    for (const path of ['src/routes/[id].tsx', 'my components/Button.tsx', 'součásti/Button.tsx', '(group)/50%.tsx']) {
+      const mod = await loader.load(write(root, path, 'export const Button = (): string => "here"\n'))
+
+      expect((mod.Button as () => string)(), path).toBe('here')
+    }
+  })
+
   it('applies the aliases it is given — an aliased import otherwise drops the component silently', async () => {
     const root = tempDir()
     write(root, 'src/theme.ts', 'export const accent = "#333"\n')

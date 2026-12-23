@@ -299,6 +299,8 @@ describe('ssg-audit — route walker skip arms', () => {
     for (const d of ['.hidden', 'node_modules', 'lib', 'dist', '__tests__', 'tests']) {
       t.write(`${d}/routes/[id].tsx`, dyn)
     }
+    // `lib/` is build output because a package.json sits beside it.
+    t.write('package.json', '{}')
     t.write('app/routes/[id].tsx', dyn)
     t.write('app/vite.config.ts', `export default { plugins: [zero({ mode: 'ssg' })] }`)
     // Only the non-skipped `app/routes` tree contributed a dynamic route.

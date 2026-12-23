@@ -9,6 +9,7 @@
  *   terminal theme (`PYREON_CLI_THEME`, `COLORFGBG`), Unicode support
  *   (locale) and layout width (window columns, capped at 100).
  * - `gha.ts`: GitHub Actions annotations for `--gha`.
+ * - `missing-paths.ts`: the error for a given path that does not exist.
  * - `exit.ts`: `exitAfterFlush(code)`, the only way a command that printed
  *   may exit (a bare `process.exit` truncates piped output).
  * - `output.ts`: `writeOut(text)`, how a command prints a large or structured
@@ -36,6 +37,7 @@ export {
 } from './detect.ts'
 export type { GhaAnnotation, GhaLevel } from './gha.ts'
 export { ghaAnnotation, ghaEscape, ghaLevel, ghaProperty } from './gha.ts'
+export { missingAnnotations, reportMissing } from './missing-paths.ts'
 export { exitAfterFlush } from './exit.ts'
 export type { OutputStream } from './output.ts'
 export { isClosed, outputError, writeOut } from './output.ts'

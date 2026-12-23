@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
 import { AstCache } from './cache'
-import { createIgnoreFilter } from './config/ignore'
+import { createIgnoreFilter, type IgnoreFilter } from './config/ignore'
 import { loadConfig, loadConfigFromPath } from './config/loader'
 import { getPreset } from './config/presets'
 import { groupOf } from './rules/groups'
@@ -21,8 +22,12 @@ import type {
 import { hasJsExtension } from './utils/index'
 import { diagnoseUnknownConfigKeys } from './utils/unknown-config'
 
-function isHiddenOrVendor(entry: string): boolean {
-  return entry.startsWith('.') || entry === 'node_modules' || entry === 'lib' || entry === 'dist'
+function isSkipped(entry: string, siblings: string[]): boolean {
+  if (entry.startsWith('.') || entry === 'node_modules') return true
+
+  // `build/` is often a folder of hand-written scripts. A generated one is in
+  // `.gitignore`, which the walk reads.
+  return entry !== 'build' && isBuildOutput(entry, siblings)
 }
 
 function matchesPatterns(
@@ -47,7 +52,7 @@ function matchesPatterns(
 function walkDirectory(
   dir: string,
   files: string[],
-  isIgnored: (filePath: string) => boolean,
+  isIgnored: IgnoreFilter,
   include?: string[] | undefined,
   exclude?: string[] | undefined,
 ): void {
@@ -61,17 +66,15 @@ function walkDirectory(
     return
   }
   for (const entry of entries) {
-    if (isHiddenOrVendor(entry)) continue
-    const full = join(dir, entry)
-    if (isIgnored(full)) continue
-    processEntry(full, files, isIgnored, include, exclude)
+    if (isSkipped(entry, entries)) continue
+    processEntry(join(dir, entry), files, isIgnored, include, exclude)
   }
 }
 
 function processEntry(
   full: string,
   files: string[],
-  isIgnored: (filePath: string) => boolean,
+  isIgnored: IgnoreFilter,
   include?: string[] | undefined,
   exclude?: string[] | undefined,
 ): void {
@@ -82,15 +85,20 @@ function processEntry(
     return
   }
   if (stat.isDirectory()) {
-    walkDirectory(full, files, isIgnored, include, exclude)
-  } else if (stat.isFile() && hasJsExtension(full) && matchesPatterns(full, include, exclude)) {
+    if (!isIgnored(full, true)) walkDirectory(full, files, isIgnored, include, exclude)
+  } else if (
+    stat.isFile() &&
+    hasJsExtension(full) &&
+    matchesPatterns(full, include, exclude) &&
+    !isIgnored(full)
+  ) {
     files.push(full)
   }
 }
 
 function collectFiles(
   dir: string,
-  isIgnored: (filePath: string) => boolean,
+  isIgnored: IgnoreFilter,
   include?: string[] | undefined,
   exclude?: string[] | undefined,
 ): string[] {
@@ -173,7 +181,7 @@ function buildConfig(options: LintOptions): {
   config: LintConfig
   include: string[] | undefined
   exclude: string[] | undefined
-  isIgnored: (filePath: string) => boolean
+  isIgnored: IgnoreFilter
 } {
   const cwd = resolve('.')
   const fileConfig = options.config ? loadConfigFromPath(options.config) : loadConfig(cwd)
@@ -187,7 +195,7 @@ function buildConfig(options: LintOptions): {
 
 function gatherFiles(
   paths: string[],
-  isIgnored: (filePath: string) => boolean,
+  isIgnored: IgnoreFilter,
   include?: string[] | undefined,
   exclude?: string[] | undefined,
 ): string[] {

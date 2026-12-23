@@ -218,8 +218,10 @@ The `@pyreon/code` minimap checked `classList.contains('cm-dark')`, but CodeMirr
 
 TypeScript 7 removed the classic Compiler API; `typescript: ">=5.0.0"` resolved to it and parse-backed tools crashed with `Cannot read properties of undefined (reading 'ESNext')`. Rules:
   - Use `">=5.0.0 <7.0.0"`, not a bare `>=X`.
+  - Cap only the package that calls the API. A peer cap on a package that does not (`@pyreon/typescript` holds JSON presets) makes npm refuse the install and protects nothing.
+  - A tool loads its parser through the package that depends on it, never from the project: `packages/tools/cli/src/typescript.ts:loadTs` resolves `typescript` from where `@pyreon/compiler` is installed. The project's copy can be TypeScript 7, which installs under the same name without the API.
   - A dependency the shipped `lib/` always imports is a `dependency`, not a `peer`.
-  - Guard at the use site, not at import time: `packages/core/compiler/src/ts.ts:assertClassicTs` runs before each `ts.createSourceFile` and throws a `[Pyreon]` message naming the pin. `diagnose.ts` has an `ERROR_PATTERNS` entry for `reading 'ESNext'`.
+  - Guard at the use site, not at import time: `packages/core/compiler/src/ts.ts:assertClassicTs` runs before each `ts.createSourceFile` and throws a `[Pyreon]` message naming the override that forces TypeScript 7. `diagnose.ts` has an `ERROR_PATTERNS` entry for `reading 'ESNext'`.
   - `bun install --frozen-lockfile` accepts the stale range metadata in `bun.lock`; do not stage lockfile churn for a range cap.
 
 ---

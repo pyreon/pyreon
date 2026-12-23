@@ -184,7 +184,7 @@ export async function serverLoader({ params }) {
     // Router 0.54 moved its server-only loader passes off the router object
     // (client bundles stop carrying them): `router.preload` and
     // `router.runServerLoaders` are gone. Old call sites throw a TypeError.
-    pattern: /\b(?:[\w$]+\.)*[\w$]*router\.(preload|runServerLoaders) is not a function/i,
+    pattern: /router\.(preload|runServerLoaders) is not a function/i,
     diagnose: (m) =>
       m[1] === 'runServerLoaders'
         ? {
@@ -303,7 +303,7 @@ registerErrorHandler((ctx) => report(ctx.error))`,
     }),
   },
   {
-    pattern: /\b([A-Za-z_$][\w$]*)\([^)]*\)\??\.(set|update|peek|trigger) is not a function/,
+    pattern: /\b([A-Za-z_$][\w$]*)\([^)\n]*\)\??\.(set|update|peek|trigger) is not a function/,
     diagnose: (m) => ({
       cause: `A signal method is called on its value: \`${m[1]}().${m[2]}\`.`,
       fix: `Use \`${m[1]}.${m[2]}(...)\`, or upgrade @pyreon/compiler and its native binary if source is correct.`,
@@ -453,7 +453,7 @@ import { ChartThemeProvider } from '@pyreon/charts'
     // in the compiler (every binding form shadows); a pinned app still sees
     // the JSC shape below, which names the non-function value it received.
     pattern:
-      /(\w+) is not a function\. \(In '\1\(\)', '\1' is an instance of (?:Error|Object|Array|\w+)\)/,
+      /\b(\w+) is not a function\. \(In '\1\(\)', '\1' is an instance of (?:Error|Object|Array|\w+)\)/,
     diagnose: (m) => ({
       cause: `The compiler auto-called \`${m[1]}\` as a module signal, but JSX resolves it to a local binding: a catch/loop binding, nested destructure or block-scoped variable. Compilers before 0.53 missed these shadows.`,
       fix: `Upgrade @pyreon/compiler — every binding form now shadows. If you are pinned, rename the local binding so it does not share a module signal's name.`,
@@ -1000,7 +1000,7 @@ onMount(() => width.set(window.innerWidth))`,
     // the ORIGINAL source, so sibling `.map()` callbacks could carry each
     // other's expressions. Kept narrow — only fires when the message names a
     // binding AND the page was being server-rendered.
-    pattern: /(\w+) is not defined/,
+    pattern: /\b(\w+) is not defined/,
     diagnose: (m) => ({
       cause: `\`${m[1]}\` was referenced from a scope that does not declare it. Under SSR this used to happen on its own: a prop-derived \`const\` whose initializer contains JSX was INLINED at its use sites by splicing the original source, which put pre-transform text into an \`_ssr\` hole — and two sibling \`.map()\` callbacks could end up carrying each other's expressions, so a binding from one appeared inside the other.`,
       fix: 'Update @pyreon/compiler — the SSR path now references such a const by name instead of inlining it. If you are pinned to an older version, compute the value into a plain (non-JSX) local first, or move the JSX into its own component. Under SSG this shows up as a silently EMPTY page rather than a failed build: prerender reports pages ATTEMPTED, so check `dist/_pyreon-ssg-errors.json`.',
@@ -1252,16 +1252,10 @@ return <span style={{ color: color }} />`,
       /reading '(ESNext|Latest|ScriptTarget|ScriptKind|forEachChild)'|ScriptTarget.*(undefined|is not)|typescript\s*7.*(classic|compiler api|tsgo)/i,
     diagnose: () => ({
       cause:
-        "TypeScript 7 (\"tsgo\", the native preview published as `latest` on npm) removed the classic Compiler API (`ScriptTarget` / `ScriptKind` and the parse + traverse primitives). `@pyreon/compiler`'s pattern detectors, audits, and migrators parse with that API, so under TS7 `ts.ScriptTarget` is `undefined` and the parse throws `Cannot read properties of undefined (reading 'ESNext')`. A fresh `bunx @pyreon/mcp` — or any clean install that resolved an uncapped `typescript` range to 7.x — hits this; a project pinned to 5.x/6.x works.",
-      fix: 'Pin `"typescript": ">=5.0.0 <7.0.0"` in your project — TypeScript 6.x is the supported classic-API line. Upgrade `@pyreon/compiler` / `@pyreon/mcp` / `@pyreon/cli` to a version whose `typescript` range is capped `<7`, so a fresh install stops pulling TS7 automatically.',
-      fixCode: `// package.json
-{
-  "devDependencies": {
-    "typescript": ">=5.0.0 <7.0.0"
-  }
-}`,
+        "TypeScript 7 (\"tsgo\", the native preview published as `latest` on npm) removed the classic Compiler API (`ScriptTarget` / `ScriptKind` and the parse + traverse primitives). `@pyreon/compiler`'s pattern detectors, audits, and migrators parse with that API, so under TS7 `ts.ScriptTarget` is `undefined` and the parse throws `Cannot read properties of undefined (reading 'ESNext')`. A fresh `bunx @pyreon/mcp` — or any clean install that resolved an uncapped `typescript` range to 7.x — hits this.",
+      fix: 'Your project can stay on TypeScript 7. `@pyreon/compiler` and `@pyreon/mcp` install a 6.x copy of their own, so either an override (`overrides`, `pnpm.overrides` or `resolutions`) forces 7 on them, or an old version of them has an open `typescript` range. Remove the override for those packages, upgrade `@pyreon/*`, and install again.',
       related:
-        'TypeScript 7 is a ground-up native rewrite that does not yet expose the classic Compiler API @pyreon/compiler depends on. Pyreon targets TypeScript 6.x until that API returns.',
+        'TypeScript 7 is a ground-up native rewrite that does not yet expose the classic Compiler API @pyreon/compiler depends on. The Pyreon packages that parse depend on TypeScript 6.x until that API returns; the published types and the tsconfig presets work on both.',
     }),
   },
   {
@@ -1693,7 +1687,7 @@ const { nonce } = useRequestLocals()`,
     // in EITHER word order — `_ssrNode is not a function` and
     // `does not provide an export named '_ssrNode'` are both real shapes.
     pattern:
-      /(?=[^\n]*\b_ssr\w*\b)[^\n]*(?:is not a function|is not defined|is not exported|(?:does not provide|has no) an? export named)/i,
+      /^(?=[^\n]*\b_ssr\w*\b)[^\n]*(?:is not a function|is not defined|is not exported|(?:does not provide|has no) an? export named)/im,
     diagnose: (m) => ({
       // Name the symbol from the FULL input, not `m[0]`: in the
       // `does not provide an export named '_ssrX'` word order the symbol sits
@@ -1726,7 +1720,7 @@ pyreon upgrade   # align them all to one release
     // TWO distinct Pyreon causes share this message shape — teaching only the
     // signal one was actively wrong for the reactive-prop variant (PZ-10),
     // where the fix is the OPPOSITE direction (stop calling it).
-    pattern: /(\w+) is not a function/,
+    pattern: /\b(\w+) is not a function/,
     diagnose: (m) => ({
       cause: `'${m[1]}' is not callable. Two common Pyreon causes: (1) it is a signal you meant to call — signals are callable functions: ${m[1]}(). (2) it is a component PROP the child typed as an accessor (\`${m[1]}: () => T\`) — but \`${m[1]}={expr}\` with a compiler-visible signal compiles to a reactive prop that Pyreon auto-unwraps, so \`props.${m[1]}\` is already the current VALUE and calling it throws. The prop variant is intermittent across call sites: raw arrows and hook-returned callables pass through un-wrapped and work.`,
       fix: `If '${m[1]}' is a signal: read with ${m[1]}(), write with ${m[1]}.set(value). If '${m[1]}' is a component prop: type it as the VALUE (not \`() => T\`) and read props.${m[1]} in a reactive scope (JSX accessor / effect / computed); if you genuinely need a lazy accessor, have the CALLER pass an explicit arrow: ${m[1]}={() => value}. In dev, Pyreon's setup-catch prints a "compiler-wrapped reactive prop" diagnosis when the throwing name matches a getter-backed prop.`,
@@ -3094,7 +3088,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
   {
     // Both run the guards of the path they serve, which are the router's own
     // only when it was created there.
-    pattern: /([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    pattern: /(?<![^\s(])([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
     diagnose: (m) => ({
       cause: `${m[1]} was asked for ${m[2] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its loaders.`,
       fix: `Create a router per request at the path whose data it serves, then call ${m[1]} with the same path. To warm another route, load its code only: router.preloadComponents(path).`,
@@ -3115,7 +3109,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // answers 500); a guard reading browser-only state throws there.
     // The subject is interpolated in the router source (`${what} threw …`),
     // so it is matched loosely and trimmed.
-    pattern: /([\w ]*?) ?threw (during SSR )?on the initial navigation/,
+    pattern: /(?<![\w ])([\w ]*?) ?threw (during SSR )?on the initial navigation/,
     diagnose: (m) => ({
       cause: m[2]
         ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
@@ -3251,14 +3245,32 @@ export const collections = {
   },
 ]
 
-/** Diagnose an error message and return structured fix information */
+/** Longer than any message of the catalog, and short enough for the patterns that read a line more than once. */
+const MAX_LINE = 1000
+const LONG_LINES = new RegExp(`([^\\n]{${MAX_LINE}})[^\\n]+`, 'g')
+
+/**
+ * Diagnose an error message, or a log that contains one, and return structured fix information. Only the first 1000
+ * characters of a line are read: a crash of minified code prints its whole source line, and some patterns take time
+ * that grows with the square of the line.
+ */
 export function diagnoseError(error: string): ErrorDiagnosis | null {
+  const text = error.replace(LONG_LINES, '$1')
   for (const { pattern, diagnose } of ERROR_PATTERNS) {
-    const match = error.match(pattern)
+    const match = text.match(pattern)
     if (match) {
       return diagnose(match)
     }
   }
 
   return null
+}
+
+/** A diagnosis as Markdown: what the MCP `diagnose` tool and `pyreon doctor diagnose` print. */
+export function formatDiagnosis({ cause, fix, fixCode, related }: ErrorDiagnosis): string {
+  const parts = [`**Cause:** ${cause}`, `**Fix:** ${fix}`]
+  if (fixCode) parts.push(`**Code:**\n\`\`\`typescript\n${fixCode}\n\`\`\``)
+  if (related) parts.push(`**Related:** ${related}`)
+
+  return parts.join('\n\n')
 }

@@ -2692,7 +2692,7 @@
         "@pyreon/vitest-config": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": "^21.0.4",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
         "zod": "^4.6.7",
       },
@@ -2705,7 +2705,7 @@
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": ">=15",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
       },
       "optionalPeers": [
@@ -2737,10 +2737,10 @@
         "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "typescript": "^6.0.3",
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:*",
-        "typescript": ">=5.0.0 <7.0.0",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -3068,7 +3068,7 @@
         "@pyreon/core": "workspace:^",
       },
       "peerDependencies": {
-        "typescript": ">=5.9.0 <7.0.0",
+        "typescript": ">=5.9.0",
       },
     },
     "packages/tools/vite-plugin": {

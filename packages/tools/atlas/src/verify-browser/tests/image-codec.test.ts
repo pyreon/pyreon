@@ -110,29 +110,53 @@ describe('decodePng — integrity and refusals', () => {
     expect(() => decodePng(withHeader(8, 6, 1))).toThrow(/interlaced/)
   })
 
-  it('rejects an unknown scanline filter type', () => {
-    // Re-encode with a bogus filter byte on row 0 and valid CRCs throughout.
-    const raw = Buffer.from([9, 1, 2, 3, 4])
+  /** A chunk with a valid CRC. */
+  function chunk(type: string, data = Buffer.alloc(0)): Buffer {
+    const c = Buffer.alloc(12 + data.length)
+    c.writeUInt32BE(data.length, 0)
+    c.write(type, 4, 'latin1')
+    data.copy(c, 8)
+    c.writeUInt32BE(crc32(c, 4, 8 + data.length), 8 + data.length)
+
+    return c
+  }
+
+  /** The header of an 8-bit truecolor image with alpha. */
+  function header(width = 1, height = 1, compression = 0): Buffer {
     const ihdr = Buffer.alloc(13)
-    ihdr.writeUInt32BE(1, 0)
-    ihdr.writeUInt32BE(1, 4)
+    ihdr.writeUInt32BE(width, 0)
+    ihdr.writeUInt32BE(height, 4)
     ihdr[8] = 8
     ihdr[9] = 6
-    const chunk = (type: string, data: Buffer): Buffer => {
-      const c = Buffer.alloc(12 + data.length)
-      c.writeUInt32BE(data.length, 0)
-      c.write(type, 4, 'latin1')
-      data.copy(c, 8)
-      c.writeUInt32BE(crc32(c, 4, 8 + data.length), 8 + data.length)
-      return c
-    }
-    const file = Buffer.concat([
-      good().subarray(0, 8),
-      chunk('IHDR', ihdr),
-      chunk('IDAT', deflateSync(raw)),
-      chunk('IEND', Buffer.alloc(0)),
-    ])
-    expect(() => decodePng(file)).toThrow(/unknown filter type 9/)
+    ihdr[10] = compression
+
+    return chunk('IHDR', ihdr)
+  }
+
+  const file = (...chunks: Buffer[]): Buffer => Buffer.concat([good().subarray(0, 8), ...chunks])
+  const PIXEL = chunk('IDAT', deflateSync(Buffer.from([0, 1, 2, 3, 4])))
+  const END = chunk('IEND')
+
+  it('reads the image these files are made of, with a chunk it does not know', () => {
+    const { width, height, data } = decodePng(file(header(), chunk('tEXt', Buffer.from('a note')), PIXEL, END))
+    expect([width, height, ...data]).toEqual([1, 1, 1, 2, 3, 4])
+  })
+
+  it.each([
+    ['whose first chunk is another one', [PIXEL, END], 'the first chunk is not IHDR'],
+    ['with two headers', [header(), header(), PIXEL, END], 'more than one IHDR'],
+    ['with a short header', [chunk('IHDR', Buffer.alloc(12)), PIXEL, END], 'IHDR has the wrong length'],
+    ['without an area', [header(0, 4), PIXEL, END], 'zero-sized image (0x4)'],
+    ['compressed in an unknown way', [header(1, 1, 1), PIXEL, END], 'unknown compression'],
+    ['with a critical chunk it does not know', [header(), chunk('ABCD'), PIXEL, END], 'unsupported critical chunk ABCD'],
+    ['cut off after a chunk', [header(), PIXEL], 'missing IEND'],
+    ['cut off inside a chunk', [header(), PIXEL, END.subarray(0, 6)], 'truncated chunk header'],
+    ['without a picture', [header(), END], 'no IDAT'],
+    ['whose picture is not compressed data', [header(), chunk('IDAT', Buffer.from('nonsense')), END], 'does not inflate'],
+    ['whose picture has another size', [header(2, 2), PIXEL, END], 'is 5 bytes, expected 18'],
+    ['with an unknown scanline filter', [header(), chunk('IDAT', deflateSync(Buffer.from([9, 1, 2, 3, 4]))), END], 'unknown filter type 9'],
+  ])('rejects a file %s', (_name, chunks, message) => {
+    expect(() => decodePng(file(...chunks))).toThrow(message)
   })
 })
 

@@ -19,8 +19,8 @@
  * is a project-level question — unlike `pyreon check`, whose no-arg default
  * is git-changed files).
  */
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
 import {
   columns,
   createTerm,
@@ -29,11 +29,13 @@ import {
   header,
   nothingTo,
   plural,
+  reportMissing,
   type Term,
   verdict,
-  wrap,
   writeOut,
 } from '@pyreon/ansi'
+import { noteLines, skippedLines } from './note-lines'
+import { listPaths } from './project-files'
 
 export interface PlainOptions {
   paths: string[]
@@ -50,49 +52,21 @@ export interface PlainOptions {
   includeTests?: boolean
 }
 
-const SKIP_DIR = /(?:^|\/)(?:node_modules|lib|dist|build|\.git|coverage)(?:\/|$)/
 const isSource = (f: string): boolean => /\.(?:tsx?|jsx?)$/.test(f) && !f.endsWith('.d.ts')
 /** Test/spec code — the conventions this repo and common setups use. */
 export const isTestFile = (f: string): boolean =>
   /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f) || /(?:^|[/\\])(?:__tests__|tests|e2e)[/\\]/.test(f)
 
 
-function expandPath(p: string, cwd: string, includeTests: boolean, skipped: { tests: number }): string[] {
-  const abs = isAbsolute(p) ? p : resolve(cwd, p)
-  let st
-  try {
-    st = statSync(abs)
-  } catch {
-    return []
-  }
-  if (st.isFile()) return isSource(abs) ? [abs] : []
-  if (!st.isDirectory()) return []
-  const out: string[] = []
-  const walk = (dir: string): void => {
-    if (SKIP_DIR.test(dir)) return
-    let entries: string[]
-    try {
-      entries = readdirSync(dir)
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const full = join(dir, entry)
-      let s
-      try {
-        s = statSync(full)
-      } catch {
-        continue
-      }
-      if (s.isDirectory()) walk(full)
-      else if (s.isFile() && isSource(full)) {
-        if (!includeTests && isTestFile(full)) skipped.tests++
-        else out.push(full)
-      }
-    }
-  }
-  walk(abs)
-  return out
+/** The files to report on, and what a folder's scan left out. */
+function resolveTargets({ paths, cwd, includeTests }: PlainOptions): { targets: string[]; tests: number; skipped: string[] } {
+  const { files, skipped, missing } = listPaths(cwd, paths.length > 0 ? paths : ['.'], isSource)
+  reportMissing('pyreon plain', missing)
+  const named = new Set(paths.map((path) => resolve(cwd, path)))
+  // From `cwd`: the project itself may be in a folder named `tests`.
+  const targets = files.filter((file) => includeTests === true || named.has(file) || !isTestFile(relative(cwd, file)))
+
+  return { targets, tests: files.length - targets.length, skipped }
 }
 
 export type FileStatus = 'already-plain' | 'full' | 'partial' | 'declined' | 'nothing'
@@ -109,22 +83,19 @@ export async function plain(opts: PlainOptions): Promise<number> {
   const { migrateToPlain } = await import('@pyreon/compiler')
   const started = performance.now()
 
-  const includeTests = opts.includeTests === true
-  const skipped = { tests: 0 }
-  const targets =
-    opts.paths.length > 0
-      ? [...new Set(opts.paths.flatMap((p) => expandPath(p, opts.cwd, includeTests, skipped)))]
-      : expandPath(opts.cwd, opts.cwd, includeTests, skipped)
+  const { targets, tests, skipped } = resolveTargets(opts)
 
   if (targets.length === 0) {
     // `--json` must ALWAYS emit JSON. Printing prose on this branch
     // hands a parser `No source files matched.` and it throws — the one
     // consumer the flag exists for is the one that breaks.
     if (opts.json) {
-      await writeOut(JSON.stringify({ files: [], declined: {}, matched: 0 }, null, 2))
+      await writeOut(JSON.stringify({ files: [], declined: {}, matched: 0, skipped }, null, 2))
       return 0
     }
-    await writeOut(nothingTo(createTerm(), 'No source files matched', 'pass a file or directory: pyreon plain src/'))
+    const t = createTerm()
+    const empty = nothingTo(t, 'No source files matched', 'pass a file or directory: pyreon plain src/')
+    await writeOut([empty, ...skippedLines(t, 'pyreon plain', skipped)].join('\n'))
     return 0
   }
 
@@ -172,9 +143,10 @@ export async function plain(opts: PlainOptions): Promise<number> {
             declined: by('declined').length,
             nothing: by('nothing').length,
             written: reports.filter((r) => r.written).length,
-            skippedTests: skipped.tests,
+            skippedTests: tests,
           },
           declinedHistogram: Object.fromEntries(histogram),
+          skipped,
         },
         null,
         2,
@@ -186,7 +158,8 @@ export async function plain(opts: PlainOptions): Promise<number> {
   await writeOut(
     renderPlainText(createTerm(), {
       reports,
-      skippedTests: skipped.tests,
+      skippedTests: tests,
+      skipped,
       histogram,
       write: opts.write,
       paths: opts.paths,
@@ -201,6 +174,8 @@ export async function plain(opts: PlainOptions): Promise<number> {
 export interface PlainRun {
   reports: readonly FileReport[]
   skippedTests: number
+  /** Code the scan left out by its folder name, from `cwd`. */
+  skipped?: readonly string[]
   histogram: ReadonlyMap<string, number>
   write: boolean
   paths: readonly string[]
@@ -264,10 +239,10 @@ export function renderPlainText(t: Term, run: PlainRun): string {
     lines.push(...columns(sorted.map(([code, n]) => [code, String(n)]), { align: ['left', 'right'], indent: 4 }))
   }
 
+  lines.push(...skippedLines(t, 'pyreon plain', run.skipped))
   if (run.skippedTests > 0) {
     const note = `${plural(run.skippedTests, 'test file')} skipped ${t.sym('dash')} Plain Mode needs the pyreon() plugin, which test runners often lack. Pass --include-tests if yours has it.`
-    const wrapped = wrap(note, t.width, t.width - 4, '    ')
-    lines.push('', `  ${t.info(t.sym('info'))} ${wrapped[0] ?? ''}`, ...wrapped.slice(1))
+    lines.push(...noteLines(t, note))
   }
 
   const convertible = count('full') + count('partial')

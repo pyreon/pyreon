@@ -5,6 +5,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import ts from 'typescript'
+import { isBuildOutput } from './build-output'
 import {
   apiFilePathToPattern,
   filePathToUrlPath,
@@ -80,10 +81,13 @@ export function generateContext(cwd: string): ProjectContext {
   }
 }
 
+function isSkippedDir(name: string, siblings: string[]): boolean {
+  return name.startsWith('.') || name === 'node_modules' || isBuildOutput(name, siblings)
+}
+
 function collectSourceFiles(cwd: string): string[] {
   const results: string[] = []
   const extensions = new Set(['.tsx', '.jsx', '.ts', '.js'])
-  const ignoreDirs = new Set(['node_modules', 'dist', 'lib', '.pyreon', '.git', 'build'])
 
   function walk(dir: string): void {
     let entries: fs.Dirent[]
@@ -92,9 +96,9 @@ function collectSourceFiles(cwd: string): string[] {
     } catch {
       return
     }
+    const names = entries.map((entry) => entry.name)
     for (const entry of entries) {
-      if (entry.name.startsWith('.') && entry.isDirectory()) continue
-      if (ignoreDirs.has(entry.name) && entry.isDirectory()) continue
+      if (entry.isDirectory() && isSkippedDir(entry.name, names)) continue
       const fullPath = path.join(dir, entry.name)
       if (entry.isDirectory()) {
         walk(fullPath)

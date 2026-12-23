@@ -19,6 +19,9 @@ import type { ClassValue } from './style'
 import type { ComponentFn, Props, VNode, VNodeChild } from './types'
 
 export { Fragment }
+// TypeScript names the return type of a component by this path when it writes
+// declarations and nothing in the project imports `@pyreon/core` itself.
+export type { VNode }
 
 export function jsx(
   type: string | ComponentFn | symbol,

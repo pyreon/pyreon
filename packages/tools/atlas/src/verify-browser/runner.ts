@@ -44,8 +44,18 @@ import { join } from 'node:path'
 import type { CheckStatus, VerifyCheck, VerifyVerdict } from '../core'
 import { CHECK_KEYS, finding } from '../core'
 import { skipped } from '../plugins/registry'
+import {
+  type AllowRequests,
+  requestRule,
+  type SeenRequest,
+  type SuppressedRequest,
+  suppressedRequestsOf,
+  withSuppressedRequests,
+} from '../verify/requests'
 import { pixelDiff } from './pixel-diff'
 import { decodePng, encodePng } from './png'
+import { type ContextLike, guardRequests } from './request-guard'
+import { type RequestProxy, startRequestProxy } from './request-proxy'
 import {
   DEFAULT_SETTLE_MS,
   DEFAULT_SETTLE_TIMEOUT_MS,
@@ -85,6 +95,8 @@ export interface BrowserVerifyOptions {
    * `minor`: everything); `rules` toggles individual axe rules.
    */
   axe?: false | { minImpact?: AxeImpact; rules?: Record<string, { enabled: boolean }> }
+  /** Where components may send requests; wins over the config's `allowRequests`. */
+  allowRequests?: AllowRequests
 }
 
 export type AxeImpact = 'minor' | 'moderate' | 'serious' | 'critical'
@@ -134,6 +146,8 @@ export interface BrowserVerifySummary {
    * animation). They were NOT screenshotted; each counts as a failed snapshot.
    */
   unsettled: string[]
+  /** Requests that were closed, with the scenarios that tried to send them. */
+  suppressedRequests?: readonly SuppressedRequest[]
   catalogPath?: string
 }
 
@@ -365,8 +379,8 @@ export async function runBrowserVerify(
   // Optional peers, resolved up front so the failure is one actionable
   // message, not a stack trace mid-run.
   let chromium: {
-    launch(): Promise<{
-      newPage(): Promise<PageLike>
+    launch(options: RequestProxy['launch']): Promise<{
+      newContext(): Promise<ContextLike & { newPage(): Promise<PageLike> }>
       close(): Promise<void>
     }>
   }
@@ -383,7 +397,9 @@ export async function runBrowserVerify(
     cwd,
     ...(options.dir ? { dir: options.dir } : {}),
     port: options.port ?? 5219,
+    ...(options.allowRequests !== undefined ? { allowRequests: options.allowRequests } : {}),
   })
+  const rule = requestRule(server.allowRequests, new URL(server.url).origin)
 
   const results: ScenarioBrowserResult[] = []
   const notDriven: string[] = []
@@ -398,9 +414,14 @@ export async function runBrowserVerify(
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS
   const settleTimeoutMs = options.settleTimeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS
 
-  const browser = await chromium.launch()
+  let whileLoading: SeenRequest[] = []
+
+  const proxy = await startRequestProxy(rule)
+  const browser = await chromium.launch(proxy.launch)
   try {
-    const page = await browser.newPage()
+    const context = await browser.newContext()
+    const takeRequests = await guardRequests(context, rule, proxy)
+    const page = await context.newPage()
 
     // Side effects the in-page guard cannot reach are caught from OUTSIDE the
     // document: a dialog is dismissed, a popup closed, a download cancelled,
@@ -438,6 +459,7 @@ export async function runBrowserVerify(
       })()`
 
     await bootWorkbench()
+    whileLoading = takeRequests()
 
     const catalog = (await page.evaluate(
       `(() => { const m = globalThis.__ATLAS_MODEL__; return { components: m.catalog.components.map((c) => ({ id: c.id, name: c.name, scenarios: (c.scenarios ?? []).map((s) => ({ id: s.id })) })) } })()`,
@@ -542,6 +564,7 @@ export async function runBrowserVerify(
         // A replaced document means the component navigated away in a way the
         // guard cannot stop. Reload the workbench, reselect the scenario (so
         // axe + the snapshot judge the un-interacted render) and carry on.
+        const requests = takeRequests()
         if (!(await docAlive())) {
           const url = navigations.at(-1) ?? 'an unknown location'
           navigatedAway.push({ id: scenario.id, url })
@@ -556,6 +579,8 @@ export async function runBrowserVerify(
             // The next scenario retries the boot; this one's axe/snapshot
             // report their own failure rather than aborting the run.
           }
+          // The reload mounted the workbench's first scenario and this one again.
+          takeRequests()
         }
 
         let reactivityCoverage: VerifyCheck
@@ -633,11 +658,18 @@ export async function runBrowserVerify(
         snapshotOutcomes.push({ snapshot, created })
         if (settle.status === 'unsettled') unsettled.push(scenario.id)
 
-        results.push({ id: scenario.id, reactivityCoverage, snapshot, ...(a11y ? { a11y } : {}) })
+        requests.push(...takeRequests())
+        results.push({
+          id: scenario.id,
+          reactivityCoverage: withSuppressedRequests(reactivityCoverage, requests),
+          snapshot,
+          ...(a11y ? { a11y } : {}),
+        })
       }
     }
   } finally {
     await browser.close()
+    await proxy.close()
     await server.close()
   }
 
@@ -682,6 +714,10 @@ export async function runBrowserVerify(
     unmatched,
     navigatedAway,
     unsettled,
+    ...suppressedRequestsOf(
+      results.map(({ id, reactivityCoverage }) => ({ id, checks: [reactivityCoverage] })),
+      whileLoading,
+    ),
     ...(wrote ? { catalogPath: wrote } : {}),
   }
 }

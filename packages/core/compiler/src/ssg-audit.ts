@@ -43,6 +43,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
+import { isBuildOutput } from './build-output'
 import { assertClassicTs } from './ts'
 
 export type SsgFindingCode =
@@ -109,7 +110,7 @@ function findMonorepoRoot(startDir: string): string | null {
 /**
  * Walk a directory looking for files under any `routes/` subdirectory.
  * fs-router treats files under `src/routes/` as routes; we mirror the
- * convention. Skips node_modules / lib / dist / test directories.
+ * convention. Skips node_modules, build output and test directories.
  */
 function findRouteFiles(rootDir: string, out: string[], depth = 0): void {
   if (depth > 12) return
@@ -121,7 +122,7 @@ function findRouteFiles(rootDir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || name === 'lib' || name === 'dist') continue
+    if (name === 'node_modules' || isBuildOutput(name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(rootDir, name)
     let isDir = false

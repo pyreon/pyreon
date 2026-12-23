@@ -158,12 +158,15 @@ export interface VerdictInput {
   regressed?: boolean | undefined
   /** `verify` fails a run that verified nothing; `scan` only warns. */
   nothingVerifiedFails?: boolean | undefined
+  /** Printed further up, and no reason to fail: see `UnhandledError`. */
+  unhandledErrors?: number | undefined
   elapsedMs?: number | undefined
 }
 
 /** Rule 1, last line. A run that verified nothing is never shown as a pass. */
 export function verdictLine(t: Term, v: VerdictInput, width = WRAP_WIDTH): string {
   const counts = [
+    v.unhandledErrors ? `${plural(v.unhandledErrors, 'error')} after a closed request, see above` : undefined,
     `${v.verified} verified`,
     `${v.unverified} unverified`,
     v.components === undefined ? undefined : plural(v.components, 'component'),

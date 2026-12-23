@@ -39,6 +39,7 @@ import type { ComponentIntelligence, ComponentRef } from '../core'
 import { defineAtlasPlugin } from '../plugins'
 import type { AtlasPlugin, DecorateContext } from '../plugins'
 import { hostCollectGarbage, type MountRuntime, sizeOfGraph } from '../verify/harness'
+import { closedRequestOf } from '../verify/request-guard'
 import {
   type PackageMap,
   resolveFromWorkspace,
@@ -234,10 +235,9 @@ export async function createModuleLoader(
 
   return {
     kind: 'vite',
-    // A bare specifier is passed through unchanged so the framework itself can
-    // be pulled from this same graph (see `loadRuntime`); only real paths are
-    // turned into URLs.
-    load: (file) => server.ssrLoadModule(file.startsWith('/') ? pathToFileURL(file).pathname : file),
+    // Takes a file path or a bare specifier, so the framework itself can be pulled from this same graph (see `loadRuntime`).
+    // Vite wants the path as it is on disk: a URL's `pathname` has `%20` for a space and `%5Bid%5D` for `[id]`.
+    load: (file) => server.ssrLoadModule(file),
     close: () => server.close(),
   }
 }
@@ -437,6 +437,8 @@ export interface LoadResult {
   component?: ComponentRef
   /** why nothing was attached — for a diagnostic, never for a verdict */
   reason?: string
+  /** the closed request the module waits for: `ComponentIntelligence.loadRequest` */
+  request?: string
 }
 
 /**
@@ -458,7 +460,11 @@ export async function loadComponent(
   try {
     mod = await loader.load(source)
   } catch (err) {
-    return { reason: `could not import ${source}: ${err instanceof Error ? err.message : String(err)}` }
+    const request = closedRequestOf(err)
+    return {
+      reason: `could not import ${source}: ${err instanceof Error ? err.message : String(err)}`,
+      ...(request ? { request } : {}),
+    }
   }
   const candidate = mod[name] ?? mod.default
   if (typeof candidate !== 'function') {
@@ -485,12 +491,12 @@ export function componentLoaderPlugin(loader?: ModuleLoader): AtlasPlugin {
       // `source` is already relative to the PROCESS cwd (discovery joins the
       // scan root itself), so it resolves against that — joining `ctx.cwd`
       // again produces `examples/x/examples/x/...` and every load fails.
-      const { component, reason } = await loadComponent(resolve(ci.source), ci.name, active)
+      const { component, reason, request } = await loadComponent(resolve(ci.source), ci.name, active)
       if (component) return { ...ci, component }
       // Recorded, not dropped: every runtime check downstream skips for this
       // component, and without the reason each one says "no plugin claimed
       // this check" — true of nothing here.
-      return reason ? { ...ci, loadError: reason } : ci
+      return reason ? { ...ci, loadError: reason, ...(request ? { loadRequest: request } : {}) } : ci
     },
   })
 }

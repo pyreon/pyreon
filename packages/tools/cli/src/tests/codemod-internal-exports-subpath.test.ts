@@ -52,10 +52,10 @@ describe('internal-exports-subpath', () => {
   })
 
   it('leaves a default import alone when only it remains', () => {
-    const t = createExportMoveCodemod([{ from: 'pkg-x', to: 'pkg-x/internal', names: ['_a'] }])
+    const { transform: t } = createExportMoveCodemod([{ from: 'pkg-x', to: 'pkg-x/internal', names: ['_a'] }])
     // The table is keyed by specifier, so a non-@pyreon module is a no-op...
     expect(t(`import def, { _a } from 'pkg-x'\n`, 'a.ts')).toBeNull()
-    const u = createExportMoveCodemod([{ from: '@pyreon/x', to: '@pyreon/x/internal', names: ['_a'] }])
+    const { transform: u } = createExportMoveCodemod([{ from: '@pyreon/x', to: '@pyreon/x/internal', names: ['_a'] }])
     expect(u(`import def, { _a } from '@pyreon/x'\n`, 'a.ts')).toBe(
       `import def from '@pyreon/x'\nimport { _a } from '@pyreon/x/internal'\n`,
     )

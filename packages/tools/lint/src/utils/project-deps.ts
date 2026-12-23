@@ -21,6 +21,16 @@ import { dirname, join, resolve } from 'node:path'
 
 /** dir → resolved package.json path (or null if none up the tree). */
 const manifestPathCache = new Map<string, string | null>()
+
+/** The fields of a `package.json` that make it importable. */
+export interface Manifest {
+  main?: string
+  module?: string
+  browser?: unknown
+  exports?: unknown
+  publishConfig?: { main?: string; module?: string; exports?: unknown }
+}
+
 /** package.json path → Set of every declared dependency name. */
 const depsCache = new Map<string, Set<string>>()
 
@@ -49,6 +59,47 @@ function findNearestManifest(fromDir: string): string | null {
   }
 }
 
+/**
+ * The `package.json` of the package that `filePath` belongs to: the nearest one
+ * with a `name` or dependencies. One like `src/package.json` with only
+ * `{ "type": "module" }` sets how Node loads a folder and is no package.
+ */
+function findPackageManifest(filePath: string): string | null {
+  const nearest = findNearestManifest(dirname(resolve(filePath)))
+  let manifest = nearest
+  while (manifest && !isPackageManifest(manifest)) {
+    const above = findNearestManifest(dirname(dirname(manifest)))
+    manifest = above === manifest ? null : above
+  }
+
+  return manifest ?? nearest
+}
+
+/** package.json path → does it describe a package? */
+const packageManifestCache = new Map<string, boolean>()
+
+function isPackageManifest(manifestPath: string): boolean {
+  const cached = packageManifestCache.get(manifestPath)
+  if (cached !== undefined) return cached
+  let is = true
+  try {
+    const pkg = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
+    is = ['name', ...DEPENDENCY_FIELDS].some((field) => field in pkg)
+  } catch {
+    // An unreadable manifest is still where the package is.
+  }
+  packageManifestCache.set(manifestPath, is)
+
+  return is
+}
+
+const DEPENDENCY_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+]
+
 function readDeclaredDeps(manifestPath: string): Set<string> {
   const cached = depsCache.get(manifestPath)
   if (cached) return cached
@@ -58,12 +109,7 @@ function readDeclaredDeps(manifestPath: string): Set<string> {
       string,
       unknown
     >
-    for (const field of [
-      'dependencies',
-      'devDependencies',
-      'peerDependencies',
-      'optionalDependencies',
-    ]) {
+    for (const field of DEPENDENCY_FIELDS) {
       const block = pkg[field]
       if (block && typeof block === 'object') {
         for (const name of Object.keys(block as Record<string, unknown>)) {
@@ -80,6 +126,7 @@ function readDeclaredDeps(manifestPath: string): Set<string> {
     // rule simply stays inactive (safe default — never false-fire).
   }
   depsCache.set(manifestPath, names)
+
   return names
 }
 
@@ -94,7 +141,7 @@ export function isProjectDependency(
   filePath: string,
   pkgName: string,
 ): boolean {
-  const manifest = findNearestManifest(dirname(resolve(filePath)))
+  const manifest = findPackageManifest(filePath)
   if (!manifest) return false
   return readDeclaredDeps(manifest).has(pkgName)
 }
@@ -106,7 +153,7 @@ export function isProjectDependency(
  * never fire in a consumer app.
  */
 export function getNearestPackageName(filePath: string): string | null {
-  const manifest = findNearestManifest(dirname(resolve(filePath)))
+  const manifest = findPackageManifest(filePath)
   if (!manifest) return null
   try {
     const pkg = JSON.parse(readFileSync(manifest, 'utf-8')) as { name?: unknown }
@@ -116,9 +163,30 @@ export function getNearestPackageName(filePath: string): string | null {
   }
 }
 
+/** Does a `package.json` name a file that another package can import, now or once published? */
+export function hasEntryPoint(pkg: Manifest): boolean {
+  return [pkg, pkg.publishConfig].some((from) => from?.main || from?.module || from?.exports) || Boolean(pkg.browser)
+}
+
+/**
+ * Is `filePath` part of an application, i.e. does no other package import it? A
+ * `private` workspace package with an entry point is a library: another package
+ * builds it with its own bundler. `false` without a manifest.
+ */
+export function isApplicationFile(filePath: string): boolean {
+  const manifest = findPackageManifest(filePath)
+  if (!manifest) return false
+  try {
+    return !hasEntryPoint(JSON.parse(readFileSync(manifest, 'utf-8')) as Manifest)
+  } catch {
+    return false
+  }
+}
+
 /** Test-only: clear the memoized manifest/deps caches. */
 export function _resetProjectDepsCache(): void {
   manifestPathCache.clear()
+  packageManifestCache.clear()
   depsCache.clear()
 }
 
@@ -138,6 +206,7 @@ export function isEsmFile(filePath: string): boolean {
   if (p.endsWith('.mjs') || p.endsWith('.mts')) return true
   const manifest = findNearestManifest(dirname(p))
   if (!manifest) return false
+
   return readModuleType(manifest) === 'module'
 }
 
@@ -155,5 +224,6 @@ function readModuleType(manifestPath: string): string | null {
     // Unparseable manifest → "not provably ESM", same conservative default.
   }
   moduleTypeCache.set(manifestPath, type)
+
   return type
 }

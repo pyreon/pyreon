@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
 import type { Rule, VisitorCallbacks } from '../../types'
 
 /**
@@ -118,7 +119,7 @@ export function _resetBrowserPackagesCache(): void {
 /**
  * Walk a directory looking for `*.browser.test.{ts,tsx}` files. Bails
  * on the first match — we only need to know `at least one exists`,
- * not enumerate them. Skips `node_modules`, `lib`, `dist`, and dot
+ * not enumerate them. Skips `node_modules`, build output and dot
  * directories so a package's own dependencies don't pollute the check.
  */
 function hasBrowserTest(dir: string): boolean {
@@ -129,9 +130,7 @@ function hasBrowserTest(dir: string): boolean {
     return false
   }
   for (const name of entries) {
-    if (name.startsWith('.') || name === 'node_modules' || name === 'lib' || name === 'dist') {
-      continue
-    }
+    if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(name, entries)) continue
     const full = path.join(dir, name)
     let isDir = false
     try {

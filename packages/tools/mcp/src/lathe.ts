@@ -28,13 +28,14 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
 import { resolveInsideProject } from './tool-input'
 import type { ApiSurface, SurfaceChange, SurfaceOperation } from '@pyreon/lathe/core'
 
 export const SURFACE_FILENAME = 'api-surface.json'
 /** Written by every generation run beside the surface — marks a Lathe OUTPUT. */
 const MANIFEST_FILENAME = 'lathe-manifest.json'
-const SKIP = new Set(['node_modules', '.git', 'lib', 'dist', 'build', 'coverage', '.cache'])
+const SKIP = new Set(['node_modules', 'coverage'])
 
 export const MISSING_SURFACE_MESSAGE = [
   'No generated API client found (no `api-surface.json` next to a `lathe-manifest.json` under the current directory).',
@@ -61,7 +62,7 @@ export function findSurfaces(root: string, maxDepth = 6): string[] {
     }
     if (depth >= maxDepth) return
     for (const name of entries.sort()) {
-      if (SKIP.has(name) || name.startsWith('.')) continue
+      if (SKIP.has(name) || name.startsWith('.') || isBuildOutput(name, entries)) continue
       const child = join(dir, name)
       try {
         if (statSync(child).isDirectory()) walk(child, depth + 1)

@@ -306,7 +306,7 @@ Reactive coverage and snapshots are claims only a real browser can make, and so 
 - runs **axe-core** against the live preview of every scenario and folds the result into the `a11y` verdict: violations fail it (code `axe-violation`, one finding per rule with its impact, help text and first offending node); axe's "needs a human" items are kept as an `axe-incomplete` finding on a pass; a run that could not happen is a `skip` with the reason (`axe-core did not run: …`), never a pass. The scan's static name check is kept — either side failing fails the verdict. `--no-axe` skips it (the verdict then stays the static check, and the summary says so); `--axe-min-impact <minor|moderate|serious|critical>` ignores lower-impact violations. The snapshot is captured only once the preview has stopped changing (DOM, geometry and canvas pixels) for `--settle-ms <ms>` (default 300); `--settle-timeout <ms>` (default 5000) caps that wait, and a preview still changing at the cap fails its snapshot (`capture-unsettled`) instead of recording an arbitrary frame. Page-level rules (landmarks, `region`, h1) are off, since a preview is a fragment. Violations do not change the exit code — read the catalog (or `atlas verify --check`); only visual diffs exit non-zero;
 - captures a **visual snapshot** of the preview and compares it against a per-scenario baseline (a perceptual YIQ comparison that forgives anti-aliasing). First run creates baselines; later runs fail on real diffs and write an `.actual.png` beside the baseline, plus a `.diff.png` with the differing pixels in red. `--update-snapshots` re-baselines.
 
-The click-walk **drives handlers without following them**. Anchor navigation, `<a download>` / `mailto:`, form submit and reset, `form.submit()`, `window.open`, `alert` / `confirm` / `prompt` and `history.pushState` are suppressed in-page for the duration (the handlers themselves still run, and see an un-prevented event so router links behave), and the coverage finding says which were suppressed (`interaction-side-effects-suppressed`). What no in-page guard can stop — `location.assign()` / `location.href = …`, which Chromium makes unforgeable — is detected from outside: that scenario's coverage is a **skip** with a `navigated-away` finding naming the destination, the workbench is reloaded, axe and the snapshot still judge the un-interacted render, the summary lists it, and the run carries on to the next scenario. A crash in one scenario's measurement is isolated to that scenario.
+The click-walk **drives handlers without following them**. Anchor navigation, `<a download>` / `mailto:`, form submit and reset, `form.submit()`, `window.open`, `alert` / `confirm` / `prompt` and `history.pushState` are suppressed in-page for the duration (the handlers themselves still run, and see an un-prevented event so router links behave), and the coverage finding says which were suppressed (`interaction-side-effects-suppressed`). What no in-page guard can stop — `location.assign()` / `location.href = …`, which Chromium makes unforgeable — is detected from outside: that scenario's coverage is a **skip** with a `navigated-away` finding naming the destination, the workbench is reloaded, axe and the snapshot still judge the un-interacted render, the summary lists it, and the run carries on to the next scenario. A crash in one scenario's measurement is isolated to that scenario. What the components send over the network is closed as well: see [Requests while verifying](#requests-while-verifying).
 
 Both verdicts merge back into `atlas-catalog.json`. Baselines are machine-specific (font antialiasing) — keep `atlas-snapshots/` gitignored and let each environment create its own.
 
@@ -345,6 +345,55 @@ Every scenario carries a `verify` verdict with three honest states — a check e
 
 `ok` means *at least one check ran and none failed*. A scenario with zero checks run reports **unverified** — Atlas never claims what it didn't measure.
 
+## Requests while verifying
+
+`atlas scan`, `atlas verify` and `atlas verify-browser` mount every component and press its buttons, so they close the requests your components send. Only these go through:
+
+- `GET` and `HEAD` to the workbench's own origin (`atlas verify-browser` only; a scan runs no server, so it has no origin to read from);
+- `data:` and `blob:` addresses.
+
+Everything else is closed: other origins, and any other method on the own origin too, since a dev server often proxies `/api` to a real backend. A closed request fails the way a lost connection does, so the component shows its failure state and nothing hangs: `fetch` rejects with a `TypeError` whose message starts with `[Pyreon Atlas]`, `XMLHttpRequest` fires `error`, `navigator.sendBeacon` returns `false`, and a `WebSocket` or `EventSource` fires `error` and closes. Every step of a redirect is judged by itself, so an allowed origin cannot send a request on to a closed one.
+
+The scenario still passes. A `requests-suppressed` finding names what it tried to send (method, origin and path, never the query string, headers or body), and the command lists them at the end:
+
+```
+atlas: these requests were closed while verifying — not sent, the components saw a lost connection:
+  POST https://api.example.com/pay
+    in checkout--default
+```
+
+A component that does not handle the lost connection does not end the scan. If one of its promises then rejects with another error that nobody handles, such as `Cannot read properties of undefined`, the scan prints that error with its stack and counts it in its last line (`1 error after a closed request, see above`; `unhandledErrors` under `--json`). The exit code stays the same. `atlas dev` prints such errors as well, after every rescan.
+
+Node decides for each scenario whether a request was closed before the error, and names the scenario. Bun does not say whose error it is, so there this holds for the whole scan: after the first closed request, no such rejection ends it. Every other unhandled error ends the run with its stack and exit code 1, also one thrown in a timer, and also one that comes after `atlas scan` or `atlas verify` has printed its last line. The command ends half a second after that line at the latest, so an even later error may not be seen.
+
+To see a component with data, answer its requests with a mock, for example by replacing `fetch` in the module of your [`wrapper`](#configuration-atlasconfigts), or with a service worker in the browser. A mocked request is answered before this rule sees it. To let components talk to a real server, allow its origin:
+
+```ts
+// atlas.config.ts
+export const allowRequests = ['https://sandbox.example.com', 'self']
+```
+
+An allowed origin is open for every method and for WebSockets. `'self'` is the workbench's own origin, for endpoints your Vite plugins serve; `true` allows everything. `--allow-requests <origin,origin>` or `--allow-requests all` does the same for one run, and wins over the config.
+
+An address that cannot be read is closed too, and is listed as `http://unreadable.invalid/`.
+
+Images, stylesheets and fonts from another origin are requests too. If your components load them from a CDN, allow that origin, or `atlas verify-browser` captures them without. The workbench's own web fonts always load.
+
+A module that waits for a request while it loads (`await fetch(…)` at its top level) cannot load without the answer. Its components are not checked, and a `load-needs-request` finding names the request: allow its origin, or ask for the data in the component. A request of `atlas.config.ts` itself can only be allowed with `--allow-requests`, because the config is not read yet.
+
+What is closed, exactly:
+
+| | closed | not closed |
+| --- | --- | --- |
+| `atlas scan`, `atlas verify` | `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, and every connection made through `node:http`, `node:https`, `node:http2`, `node:net` or `node:tls` (so also axios, or a database driver); under Bun also the packages it has built in, such as `undici`, `node-fetch` and `ws`, and a `fetch` to `s3:`, which only `allowRequests: true` opens | UDP, worker threads and child processes; under Bun also the functions of the `Bun` object, such as `Bun.fetch` or `Bun.sql`, and `fetch.preconnect`, which connects and sends nothing |
+| `atlas verify-browser` | everything the page, its frames and its workers send, WebRTC included | |
+
+Behind a proxy, set `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` as usual: `atlas verify-browser` reaches the allowed origins through it. Only these variables count, not the proxy settings of the operating system, and a SOCKS proxy is not used.
+
+In a scan the proxy itself is open only for a request that `fetch`, `node:http` or `node:https` sends to an allowed origin. A client that connects to the proxy on its own, such as undici's `ProxyAgent` or `https-proxy-agent` 5, is closed. Its request succeeds only if you allow the address of the proxy as well, and that opens every address behind it. Under Bun, `fetch(url, { proxy })` to an allowed origin goes to the proxy the caller names, whatever its address.
+
+`atlas dev` closes nothing: there, you are the one who presses the button.
+
 ## Configuration (`atlas.config.ts`)
 
 Everything is optional — scan and dev work with no config at all. A config adds what derivation can't know:
@@ -374,6 +423,7 @@ export const presets = {
 - **`scenarios`** — authored scenarios with `play` scripts (below). Authored entries win over generated ones with the same id. Args stay **live**: a render-prop child (`children: (state) => …`) or an `h()` tree written here reaches the canvas intact — the JSON catalog marks them as living in the config. An authored `Default` is the base every derived scenario is built on, so `size=medium` on a render-prop component is the authored composition at medium size, not an empty base.
 - **`matrix`** — how variant scenarios are derived from a component's axes. `'axes'` (default) fans one axis at a time (`Default` plus one scenario per axis value, the other axes at their defaults — `Σ|axis|`); `'full'` crosses every axis (`Π|axis|`) — opt in when the axes genuinely interact, knowing a `state × size × variant` component then carries 60+ scenarios. `Default` renders the component's own default: an axis the component defaults in its body (`props.size ?? 'md'`) uses that value, an optional axis with no readable default is left unset, and only a required axis is pinned to its first value.
 - **`browserOnly`** — component names that render `null` outside a browser (an overlay gated on `isServer`, which a Node scan decides before any DOM exists). Their empty render reports `browser-only` instead of failing; `atlas verify-browser` judges them.
+- **`allowRequests`** — origins your components may send requests to while they are verified (`['https://sandbox.example.com']`; `'self'` for the workbench's own, `true` for all). By default their requests are closed: see [Requests while verifying](#requests-while-verifying).
 - **`parts`** — `{ TabPanel: 'Tabs', AccordionContent: 'Accordion' }`. A part renders nothing on its own; the scan reports `part-of` for it, and the workbench canvas shows it inside its parent's opening scenario.
 
 Every scenario that mounts cleanly but produces **no DOM at all** — no element, no text, nothing portaled — fails the interaction check with `empty-render` and a fix that names where the missing data props or render-prop child belong. "Mounts, clicks and unmounts without throwing" was true of an empty container; this is the check that is not.

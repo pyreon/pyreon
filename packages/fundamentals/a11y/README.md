@@ -128,7 +128,7 @@ Imported from the `@pyreon/a11y/router` subpath (with `@pyreon/router` as an **o
 
 ## Native (iOS / Android)
 
-The imperative `announce("msg", { politeness })` call lowers to `PyreonA11y` (a VoiceOver / TalkBack announcement); the DOM-based helpers (`VisuallyHidden`, `LiveRegion`, `SkipLink`) have no native lowering. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+The imperative `announce("msg", { politeness })` call lowers to `PyreonA11y` (a VoiceOver / TalkBack announcement); the DOM-based helpers (`VisuallyHidden`, `LiveRegion`, `SkipLink`) have no native lowering. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 
