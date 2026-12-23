@@ -454,3 +454,32 @@ add(rules)`
     expect(() => compile(loads(statement, `${pre}\n${more}`), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
   })
 })
+
+// A getter runs when its member is read; nobody calls it.
+describe.each(TARGETS)('a member that a getter gives (%s)', (target) => {
+  const getters = (send: string): Record<string, readonly [string, string]> => ({
+    'of an object': [`class Client { send() { ${send} } }\nconst shared = new Client()\nconst kit = { get client() { return shared } }`, 'kit.client.send()'],
+    'of a class': [`class Client { static get instance() { return shared } send() { ${send} } }\nconst shared = new Client()`, 'Client.instance.send()'],
+    'of an instance': [`class Kit { get client() { return { send: () => { ${send} } } } }\nconst kit = new Kit()`, 'kit.client.send()'],
+    'that gives a function': [`const kit = { get send() { return () => { ${send} } } }`, 'kit.send()'],
+    'of an object that a getter gives': [`const kit = { get inner() { return { get client() { return { send: () => { ${send} } } } } } }`, 'kit.inner.client.send()'],
+  })
+
+  it.each(Object.entries(getters("console.log('sent')")))('%s', (_, [pre, statement]) => {
+    expect(() => compile(loads(statement, pre), target)).not.toThrow()
+  })
+
+  it.each(Object.entries(getters("redirect('/login')")))('%s, and what it does ends the page', (_, [pre, statement]) => {
+    expect(() => compile(loads(statement, `import { redirect } from '@pyreon/router'\n${pre}`), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
+  })
+})
+
+// TypeScript accepts these with a type, and they are in a file for as long as somebody types.
+it.each([
+  ['a constant', 'const own: any = own'],
+  ['a part of itself', 'const { in: own }: any = own'],
+  ['two of them', 'const own: any = other\nconst other: any = own'],
+  ['what it holds', 'const own: any = own.get("a")'],
+])('a value that is defined through itself has an end: %s', (_, pre) => {
+  expect(() => compile(loads('own.x(1)', pre), 'swift')).not.toThrow(/call stack/)
+})

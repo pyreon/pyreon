@@ -298,24 +298,24 @@ function ownersOf(node: AnyNode, file: RouteSource): readonly string[] | undefin
 }
 
 /** The declaration of a variable, or the name of a member or a global; undefined for a value that can be any of them. */
-function ownerOf(node: AnyNode, file: RouteSource): string | undefined {
+function ownerOf(node: AnyNode, file: RouteSource, seen: Set<AnyNode> = new Set()): string | undefined {
   const at = plainValue(node)
   switch (at?.type) {
     // `this.all[kind]`, `(this.all[kind] ??= [])`, `all.get(kind)`: what is in it counts as in what holds it.
     case 'AssignmentExpression':
-      return ownerOf(at.left as AnyNode, file)
+      return ownerOf(at.left as AnyNode, file, seen)
     case 'CallExpression':
-      return heldIn(plainValue(at.callee as AnyNode)!, file)
+      return heldIn(plainValue(at.callee as AnyNode)!, file, seen)
     case 'MemberExpression':
-      return readName(at) ?? ownerOf(at.object as AnyNode, file)
+      return readName(at) ?? ownerOf(at.object as AnyNode, file, seen)
     case 'Identifier':
-      return ownerOfVariable(at, file)
+      return ownerOfVariable(at, file, seen)
     default:
       return undefined
   }
 }
 
-function ownerOfVariable(node: AnyNode, file: RouteSource): string | undefined {
+function ownerOfVariable(node: AnyNode, file: RouteSource, seen: Set<AnyNode>): string | undefined {
   const name = node.name as string
   const own = declaredAt(name, node, file)
   if (own?.parameter === true) return undefined
@@ -323,12 +323,12 @@ function ownerOfVariable(node: AnyNode, file: RouteSource): string | undefined {
   if (own === undefined && from === undefined) return `global ${name}`
   const home = own !== undefined ? { node: own.node, file } : exportHome(from!, file).home
   const alias = plainValue(home?.node.init as AnyNode | null | undefined)
-  if (alias?.type === 'MemberExpression' || alias?.type === 'Identifier') return ownerOf(alias, home!.file)
+  if ((alias?.type === 'MemberExpression' || alias?.type === 'Identifier') && !seen.has(alias)) return ownerOf(alias, home!.file, seen.add(alias))
 
   return home === undefined ? `${from?.module} ${from?.name}` : identityOf(home)
 }
 
-const heldIn = (callee: AnyNode, file: RouteSource): string | undefined => (callee.type === 'MemberExpression' && /^(?:get|at)$/.test(readName(callee) ?? '') ? ownerOf(callee.object as AnyNode, file) : undefined)
+const heldIn = (callee: AnyNode, file: RouteSource, seen: Set<AnyNode>): string | undefined => (callee.type === 'MemberExpression' && /^(?:get|at)$/.test(readName(callee) ?? '') ? ownerOf(callee.object as AnyNode, file, seen) : undefined)
 
 /** The calls of methods of `to`, a variable or a member, anywhere in the app: `handlers.push(f)`, `current.set(f)`. */
 export function givenTo(to: AnyNode, file: RouteSource, isGiving: (method: string | undefined) => boolean): readonly Reached[] {

@@ -360,7 +360,7 @@ function heldIn(it: Known, name: string): readonly Known[] | undefined {
   const value = valueOf(member.value as AnyNode, it.file)
   if (member.kind !== 'get') return value
 
-  return value === undefined ? undefined : all(value.map((get) => resultOf(get, member, it.file)))
+  return value === undefined ? undefined : all(value.flatMap((get) => returnedBy(get.node).map((r) => valueOf(r, get.file))))
 }
 
 /** The members `new C()` has of its own class, or the class itself has. */
