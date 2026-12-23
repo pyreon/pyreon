@@ -53,7 +53,7 @@ describe('capture readiness (pure)', () => {
       300,
       5000,
     )
-    expect(outcome.created).toBe(false)
+    expect(outcome.image).toBe('none')
     expect(outcome.snapshot.status).toBe('fail')
     expect(outcome.snapshot.findings?.[0]?.code).toBe('capture-unsettled')
     expect(outcome.snapshot.findings?.[0]?.message).toContain('canvas #0 pixels')
@@ -190,6 +190,7 @@ describe('verify-browser capture readiness (real Chromium, end to end)', () => {
         cwd: work,
         port: await freePort(),
         axe: false,
+        updateSnapshots: true,
         settleMs: 300,
         settleTimeoutMs: 4500,
       })
@@ -222,8 +223,10 @@ describe('verify-browser capture readiness (real Chromium, end to end)', () => {
       const snap = (name: string) => catalog.components.find((c) => c.name === name)?.scenarios[0]?.verify.snapshot
       expect(snap('EndlessCanvas')?.status).toBe('fail')
       expect(snap('EndlessCanvas')?.findings?.[0]?.code).toBe('capture-unsettled')
-      expect(snap('MovingCanvas')?.status).toBe('pass')
-      expect(snap('StaticCard')?.status).toBe('pass')
+      // Recorded, and compared with nothing: not a pass.
+      for (const name of ['MovingCanvas', 'StaticCard']) {
+        expect(snap(name)).toMatchObject({ status: 'skip', findings: [{ code: 'baseline-updated' }] })
+      }
     },
     300_000,
   )

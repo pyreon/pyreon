@@ -37,6 +37,16 @@ describe('lint() — high-level API', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('lints src/lib/ beside a src/package.json that only sets how Node loads src/', () => {
+    const dir = makeTmp()
+    write(dir, 'package.json', '{ "name": "app" }')
+    write(dir, 'src/package.json', '{ "type": "module" }')
+    for (const file of ['src/lib/env.ts', 'lib/index.js']) write(dir, file, 'export const x = 1\n')
+    const files = lint({ paths: [dir] }).files.map((f) => f.filePath.slice(dir.length + 1))
+    expect(files).toEqual(['src/lib/env.ts'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('a `!pattern` in one ignore file does not undo the other', () => {
     const dir = makeTmp()
     write(dir, '.gitignore', '!notes.ts\n')

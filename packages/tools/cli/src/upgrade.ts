@@ -18,12 +18,11 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { term } from '@pyreon/ansi'
+import { nameSkipped, term } from '@pyreon/ansi'
 import cliPkg from '../package.json' with { type: 'json' }
 import { type CodemodResult, runCodemods, selectCodemods, unreadCode } from './codemods'
 import { detectSkew, scanInstalledPyreon } from './info'
 import { type NestedPackage, readWorkspace, usesPyreon, type Workspace } from './nested-packages'
-import { nameSkipped } from './project-files'
 import { rangeStart } from './range-start'
 import { upgradeCommand } from './upgrade-command'
 

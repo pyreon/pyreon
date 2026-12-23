@@ -24,16 +24,16 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 
 import type { WorkspaceRoots } from './workspace-roots'
 
 const SOURCE_EXTENSIONS = new Set(['.tsx', '.jsx', '.ts', '.js'])
 
-const shouldSkipDirEntry = (entry: fs.Dirent, siblings: string[]): boolean => {
+const shouldSkipDirEntry = (dir: string, entry: fs.Dirent, siblings: string[]): boolean => {
   if (!entry.isDirectory()) return false
   const { name } = entry
-  return name.startsWith('.') || name === 'node_modules' || isBuildOutput(name, siblings)
+  return name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, siblings)
 }
 
 const walk = (dir: string, results: string[]): void => {
@@ -46,7 +46,7 @@ const walk = (dir: string, results: string[]): void => {
 
   const names = entries.map((entry) => entry.name)
   for (const entry of entries) {
-    if (shouldSkipDirEntry(entry, names)) continue
+    if (shouldSkipDirEntry(dir, entry, names)) continue
 
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {

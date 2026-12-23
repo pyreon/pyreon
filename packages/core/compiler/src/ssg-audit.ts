@@ -122,7 +122,7 @@ function findRouteFiles(rootDir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || isBuildOutput(name, entries)) continue
+    if (name === 'node_modules' || isBuildOutput(rootDir, name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(rootDir, name)
     let isDir = false

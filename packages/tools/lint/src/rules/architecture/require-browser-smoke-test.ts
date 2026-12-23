@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import type { Rule, VisitorCallbacks } from '../../types'
 
 /**
@@ -130,7 +130,7 @@ function hasBrowserTest(dir: string): boolean {
     return false
   }
   for (const name of entries) {
-    if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(name, entries)) continue
+    if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, entries)) continue
     const full = path.join(dir, name)
     let isDir = false
     try {

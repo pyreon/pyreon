@@ -247,7 +247,9 @@ src/tests/fixtures/
 
 Patterns work as in git: the last one that matches decides. A `!pattern` brings back what an earlier pattern in the same file excluded, so `lib` followed by `!src/lib` lints `src/lib/`. It cannot bring back a file whose folder is excluded.
 
-Without any pattern, the linter skips `node_modules`, folders that start with a dot, and build output: a `lib` or `dist` folder beside a `package.json` or a `src` folder. Any other `lib` or `dist` folder, like `src/lib/`, is linted.
+Without any pattern, the linter skips `node_modules`, folders that start with a dot, and build output: a `lib` or `dist` folder beside a `src` folder or the `package.json` of a package. Any other `lib` or `dist` folder, like `src/lib/`, is linted. A `package.json` that only sets how Node loads a folder, like `{ "type": "module" }` in `src/`, is not one of a package.
+
+When a skipped `lib` or `dist` folder has code in it and git does not ignore it, the run names it on stderr, and in `--format json` under `skipped`. If it is your own code, pass the folder as a path too: `pyreon-lint . lib`. With `--quiet` there is no such note.
 
 ## Files that do not parse
 
@@ -801,7 +803,7 @@ Server-role request-handler correctness — files that run once per request, on 
 | `pyreon/no-await-in-loop-over-io`           | warn     | An awaited I/O call inside a loop runs N sequential round-trips where `Promise.all` would run one batch — on a request path that scales linearly with data nobody controls |
 | `pyreon/require-request-signal-forwarding`  | warn     | An outbound fetch that ignores the inbound request's abort signal keeps working after the client hangs up — a connection spent on a response nobody will read |
 | `pyreon/no-module-mutable-in-handler`       | error    | Request state written to a module-level binding is shared by every concurrent request — one request overwrites another between its own write and read, so a handler finishes using someone else's data |
-| `pyreon/no-secret-in-shared-module`         | error    | A non-public env var read from a file that also runs on the client — the bundler inlines the value, so the secret ships in the browser bundle without failing the build |
+| `pyreon/no-secret-in-shared-module`         | error    | A non-public env var read in a file that client code can import, so a secret can end up in the browser bundle without failing the build. A file that runs only on the server is named `*.server.ts` or is in a `server/` folder |
 
 ### Web Perf (7)
 
@@ -997,7 +999,7 @@ for (const rule of listRules()) {
 | `config`               | `string`                              | Path to a specific config file (skips auto-discovery)                    |
 | `ignore`               | `string`                              | Path to a custom ignore file                                             |
 
-Returns `LintResult`: `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }`. Each `files[i]` is a `LintFileResult` (`{ filePath, diagnostics, fixed?, fixedSource? }`). With `fix: true`, the diagnostics whose fix was written move from `diagnostics` to `fixed` (not counted in the totals); a fixable diagnostic whose fix was deferred because it overlapped another fix stays in `diagnostics`, so a second `--fix` pass applies it.
+Returns `LintResult`: `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }`. `skipped` names the folders with code that the run left out as [build output](#ignore-file). Each `files[i]` is a `LintFileResult` (`{ filePath, diagnostics, fixed?, fixedSource? }`). With `fix: true`, the diagnostics whose fix was written move from `diagnostics` to `fixed` (not counted in the totals); a fixable diagnostic whose fix was deferred because it overlapped another fix stays in `diagnostics`, so a second `--fix` pass applies it.
 
 ```ts
 // Severity + options overrides on a single run
@@ -1156,7 +1158,7 @@ The server also advertises `textDocumentSync: full` and `inlayHintProvider: true
   run: bunx @pyreon/lint --preset strict --quiet
 ```
 
-`--preset strict` promotes every warning to an error so the job fails on any deviation; `--quiet` keeps the output to errors only. The `--format json` output (`{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }`) feeds dashboards and custom gates. For a ratcheted burn-down (counts may only decrease), pair the JSON output with a baseline file.
+`--preset strict` promotes every warning to an error so the job fails on any deviation; `--quiet` keeps the output to errors only. The `--format json` output (`{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }`) feeds dashboards and custom gates. For a ratcheted burn-down (counts may only decrease), pair the JSON output with a baseline file.
 
 ## API Reference
 
@@ -1193,7 +1195,7 @@ The server also advertises `textDocumentSync: full` and `inlayHintProvider: true
 | Export                                        | Description                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------- |
 | `LintOptions`                                 | Input to `lint` (`paths` required; preset/fix/quiet/overrides/…)  |
-| `LintResult`                                  | `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }` |
+| `LintResult`                                  | `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }` |
 | `LintFileResult`                              | `{ filePath, diagnostics, fixed?, fixedSource? }`                 |
 | `Diagnostic`                                  | `{ ruleId, severity, message, span, loc, fix? }`                  |
 | `ConfigDiagnostic`                            | Config-level diagnostic (malformed rule options)                  |

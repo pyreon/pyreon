@@ -297,18 +297,18 @@ Recording is explicit rather than always-on: `addStorePlugin` attaches to every 
 
 ```bash
 pyreon atlas verify-browser .
-# atlas verify-browser: 26 scenario(s) — coverage measured on 26, 0 baseline(s) created, 0 visual diff(s).
+# atlas verify-browser: 26 scenario(s) — coverage measured on 26, axe-core run on 26 (0 with violations), 26 screenshot(s) compared, 0 visual diff(s).
 ```
 
 Reactive coverage and snapshots are claims only a real browser can make, and so is the full axe-core accessibility run. This command boots the workbench headlessly (playwright-core is an **optional** peer — `scan`/`dev` work without it), drives every scenario through the workbench model, and:
 
 - measures **reactive coverage** on the page's own devtools bridge — the same reactivity instance your components run on — reporting how many reactive nodes the scenario created and which never re-fired;
 - runs **axe-core** against the live preview of every scenario and folds the result into the `a11y` verdict: violations fail it (code `axe-violation`, one finding per rule with its impact, help text and first offending node); axe's "needs a human" items are kept as an `axe-incomplete` finding on a pass; a run that could not happen is a `skip` with the reason (`axe-core did not run: …`), never a pass. The scan's static name check is kept — either side failing fails the verdict. `--no-axe` skips it (the verdict then stays the static check, and the summary says so); `--axe-min-impact <minor|moderate|serious|critical>` ignores lower-impact violations. The snapshot is captured only once the preview has stopped changing (DOM, geometry and canvas pixels) for `--settle-ms <ms>` (default 300); `--settle-timeout <ms>` (default 5000) caps that wait, and a preview still changing at the cap fails its snapshot (`capture-unsettled`) instead of recording an arbitrary frame. Page-level rules (landmarks, `region`, h1) are off, since a preview is a fragment. Violations do not change the exit code — read the catalog (or `atlas verify --check`); only visual diffs exit non-zero;
-- captures a **visual snapshot** of the preview and compares it against a per-scenario baseline (a perceptual YIQ comparison that forgives anti-aliasing). First run creates baselines; later runs fail on real diffs and write an `.actual.png` beside the baseline, plus a `.diff.png` with the differing pixels in red. `--update-snapshots` re-baselines.
+- captures a **visual snapshot** of the preview and compares it against a per-scenario baseline. **Any differing pixel fails**, however close its colour is: the terminal names the scenario and the number of pixels, and the run writes an `.actual.png` beside the baseline, plus a `.diff.png` with the differing pixels in red. `--max-diff-pixels <n>` allows that many pixels per scenario (default 0); it is a number and not a share of the image, because all the text of a badge is less than one percent of the preview. A preview that changed its size always fails. Baselines are written only with `--update-snapshots`. A scenario without one is **not compared**: its verdict is a skip (`baseline-missing`), the summary names it, and a run in which nothing could be compared exits non-zero. Stored baselines that belong to no scenario any more are named, not deleted. `--no-snapshots` takes no screenshots at all (coverage and axe-core only). A run that finds no scenario exits non-zero, because it verified nothing.
 
 The click-walk **drives handlers without following them**. Anchor navigation, `<a download>` / `mailto:`, form submit and reset, `form.submit()`, `window.open`, `alert` / `confirm` / `prompt` and `history.pushState` are suppressed in-page for the duration (the handlers themselves still run, and see an un-prevented event so router links behave), and the coverage finding says which were suppressed (`interaction-side-effects-suppressed`). What no in-page guard can stop — `location.assign()` / `location.href = …`, which Chromium makes unforgeable — is detected from outside: that scenario's coverage is a **skip** with a `navigated-away` finding naming the destination, the workbench is reloaded, axe and the snapshot still judge the un-interacted render, the summary lists it, and the run carries on to the next scenario. A crash in one scenario's measurement is isolated to that scenario. What the components send over the network is closed as well: see [Requests while verifying](#requests-while-verifying).
 
-Both verdicts merge back into `atlas-catalog.json`. Baselines are machine-specific (font antialiasing) — keep `atlas-snapshots/` gitignored and let each environment create its own.
+Both verdicts merge back into `atlas-catalog.json`. **Record baselines on the same system that compares them**: the same operating system, the same fonts and the same Chromium. Two systems draw the same text with different pixels, so baselines from a Mac fail on a Linux runner. A component that shows **today's date, the time or a random value** differs without any change of yours, and a new baseline helps for one day only: give it a fixed value in its scenario. Keep `atlas-snapshots/` gitignored for that reason. On your machine, record them once with `--update-snapshots`, before the change you want to see. In CI, record them on `main` and compare pull requests with those: see [CI wiring](#ci-wiring).
 
 ### `atlas build` — a static, deployable site
 
@@ -461,11 +461,42 @@ The scan runs `play` **instead of** the automatic click-walk; a throw fails the 
 ## CI wiring
 
 ```yaml
-- run: bunx @pyreon/atlas scan .              # red exit on failing scenarios
-- run: bunx @pyreon/atlas verify-browser .    # red exit on visual diffs
+name: components
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - run: bunx @pyreon/atlas scan .            # red exit on failing scenarios
+      - run: bunx playwright-core install chromium
+
+      # main records the baselines …
+      - if: github.event_name == 'push'
+        run: bunx @pyreon/atlas verify-browser . --update-snapshots
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: atlas-snapshots
+          key: atlas-snapshots-${{ runner.os }}-${{ github.sha }}
+
+      # … and a pull request is compared with them: red exit on visual diffs
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: atlas-snapshots
+          key: atlas-snapshots-${{ runner.os }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: atlas-snapshots-${{ runner.os }}-
+      - if: github.event_name == 'pull_request'
+        run: bunx @pyreon/atlas verify-browser .
 ```
 
-`scan` under `bun` gets the leak check for free (GC hook present). `verify-browser` needs Playwright Chromium in the environment; snapshot baselines should be created per-runner (first run) rather than committed across platforms.
+`scan` under `bun` gets the leak check for free (GC hook present). `verify-browser` needs Playwright Chromium in the environment. Both events run on the same kind of machine, which is what makes the baselines comparable. How much two runs of a hosted Linux runner differ by themselves has not been measured: if unchanged components fail there, look at a `.diff.png` first, then set `--max-diff-pixels` to what you see. When the runner image, its fonts or Chromium change, every scenario can fail once: the next push to `main` records new baselines, and a pull request compares with them after you update it from `main`. A new component has no baseline until its pull request is merged: the summary names it and the run stays green. If the cache holds no baselines at all, the pull request goes red and says so. That is the case once, for the pull request that adds this file, because `main` has recorded nothing yet; and again after GitHub has removed an unused cache, where re-running the workflow on `main` records them anew.
 
 ## vs Storybook
 

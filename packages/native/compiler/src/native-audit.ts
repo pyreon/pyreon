@@ -32,7 +32,7 @@
  * where the previous TypeScript-API parser recovered from syntax errors.
  */
 
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseSync, type Program, type Statement } from 'oxc-parser'
@@ -91,7 +91,7 @@ function walkTsx(dir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || isBuildOutput(name, entries)) continue
+    if (name === 'node_modules' || isBuildOutput(dir, name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(dir, name)
     let stat

@@ -95,7 +95,7 @@ function walkTestFiles(dir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || isBuildOutput(name, entries)) continue
+    if (name === 'node_modules' || isBuildOutput(dir, name, entries)) continue
     const full = join(dir, name)
     let isDir = false
     try {

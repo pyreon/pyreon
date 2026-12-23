@@ -136,7 +136,7 @@ function walkSourceFiles(dir: string, out: string[], depth = 0): void {
   for (const name of entries) {
     if (name.startsWith('.')) continue
     if (name === 'node_modules') continue
-    if (isBuildOutput(name, entries)) continue
+    if (isBuildOutput(dir, name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(dir, name)
     let isDir = false

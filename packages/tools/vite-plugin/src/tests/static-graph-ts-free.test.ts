@@ -1,7 +1,7 @@
 /**
  * The plugin's STATIC import graph must not reach the TypeScript compiler API.
  *
- * `@pyreon/compiler`'s main entry and its `/fs-route-convention` subpath are
+ * `@pyreon/compiler`'s main entry and its `/build-output` subpath are
  * TypeScript-free (`main-entry-ts-free.test.ts` there checks both); the
  * `typescript`-backed subpaths (`/analyze`, `/audits`, `/validate`) are only
  * reachable from the plugin through DYNAMIC imports — `optimizeValidators`,
@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest'
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** The entries of the compiler that load without `typescript`. */
-const TS_FREE_ENTRIES = ['@pyreon/compiler', '@pyreon/compiler/fs-route-convention']
+const TS_FREE_ENTRIES = ['@pyreon/compiler', '@pyreon/compiler/build-output']
 
 describe('@pyreon/vite-plugin static graph is TypeScript-free', () => {
   it('reaches the TypeScript-backed @pyreon/compiler subpaths only through dynamic imports', async () => {

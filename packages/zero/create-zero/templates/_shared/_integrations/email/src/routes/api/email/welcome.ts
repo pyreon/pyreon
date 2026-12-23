@@ -17,7 +17,7 @@ export async function GET(ctx: ApiContext) {
   if (!to) return Response.json({ error: 'Missing ?to=' }, { status: 400 })
 
   const { default: WelcomeEmail } = await import('../../../emails/welcome')
-  const { appUrl, sendEmail } = await import('../../../lib/email')
+  const { appUrl, sendEmail } = await import('../../../lib/email.server')
   const result = await sendEmail({
     to,
     subject: 'Welcome',

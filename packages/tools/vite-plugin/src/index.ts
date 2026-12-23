@@ -65,7 +65,7 @@ import {
   transformDeferInline,
   transformJSX,
 } from '@pyreon/compiler'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
@@ -2301,7 +2301,7 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
       return // permission error / race — skip the directory
     }
     for (const entry of entries) {
-      if (entry.startsWith('.') || entry === 'node_modules' || isBuildOutput(entry, entries)) continue
+      if (entry.startsWith('.') || entry === 'node_modules' || isBuildOutput(dir, entry, entries)) continue
       const full = pathJoin(dir, entry)
       try {
         const stat = statSync(full)

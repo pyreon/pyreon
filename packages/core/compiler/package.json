@@ -52,6 +52,11 @@
       "bun": "./src/fs-route-convention.ts",
       "import": "./lib/fs-route-convention.js",
       "types": "./lib/types/fs-route-convention.d.ts"
+    },
+    "./build-output": {
+      "bun": "./src/build-output.ts",
+      "import": "./lib/build-output.js",
+      "types": "./lib/types/build-output.d.ts"
     }
   },
   "files": [

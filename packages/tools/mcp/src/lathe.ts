@@ -28,7 +28,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import { resolveInsideProject } from './tool-input'
 import type { ApiSurface, SurfaceChange, SurfaceOperation } from '@pyreon/lathe/core'
 
@@ -62,7 +62,7 @@ export function findSurfaces(root: string, maxDepth = 6): string[] {
     }
     if (depth >= maxDepth) return
     for (const name of entries.sort()) {
-      if (SKIP.has(name) || name.startsWith('.') || isBuildOutput(name, entries)) continue
+      if (SKIP.has(name) || name.startsWith('.') || isBuildOutput(dir, name, entries)) continue
       const child = join(dir, name)
       try {
         if (statSync(child).isDirectory()) walk(child, depth + 1)

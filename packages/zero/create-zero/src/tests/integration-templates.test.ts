@@ -92,7 +92,7 @@ describe('supabase integration', () => {
   ])(
     '%s: builds one client per request, with that visitor’s token',
     async (template, alice, bob) => {
-      const supabase = await load<SupabaseFile>(template, 'lib/supabase.ts')
+      const supabase = await load<SupabaseFile>(template, 'lib/supabase.server.ts')
       // No client exists until a request asks for one, and none is exported.
       expect(createClient).not.toHaveBeenCalled()
       expect(Object.keys(supabase).sort()).toEqual(['supabaseAuth', 'supabaseFor'])
@@ -108,7 +108,7 @@ describe('supabase integration', () => {
   )
 
   it('builds a new client for each auth call, with nothing kept or refreshed', async () => {
-    const supabase = await load<SupabaseFile>('dashboard', 'lib/supabase.ts')
+    const supabase = await load<SupabaseFile>('dashboard', 'lib/supabase.server.ts')
     expect(supabase.supabaseAuth()).not.toBe(supabase.supabaseAuth())
     for (const [, , options] of createClient.mock.calls) {
       expect(options.auth).toMatchObject({ persistSession: false, autoRefreshToken: false })
@@ -144,7 +144,7 @@ describe('email integration', () => {
   })
 
   it('needs APP_URL in production', async () => {
-    const { appUrl } = await load<{ appUrl(): string }>('dashboard', 'lib/email.ts')
+    const { appUrl } = await load<{ appUrl(): string }>('dashboard', 'lib/email.server.ts')
     vi.stubEnv('APP_URL', '')
     expect(appUrl()).toBe('http://localhost:3000')
     vi.stubEnv('NODE_ENV', 'production')

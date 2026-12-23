@@ -318,9 +318,9 @@ The qualifier is the component's directory **relative to its scan root**
 are identical on every machine, checkout location, invocation form and OS. If
 you committed baselines for a same-named collision from an older version they
 were keyed on a path-dependent id (`example-glyph-src-one--default…png`, or an
-absolute checkout path for browser runs) — delete those files and re-run
-`atlas verify-browser` to create baselines under the stable ids. Unique names
-are unaffected. A browser verdict whose id matches nothing in the catalog now
+absolute checkout path for browser runs) — delete those files and run
+`atlas verify-browser --update-snapshots` to record baselines under the stable
+ids. Unique names are unaffected. A browser verdict whose id matches nothing in the catalog now
 exits non-zero instead of being dropped.
 
 ## `atlas check` — the catalog as a guardrail

@@ -359,6 +359,7 @@ These need action only if your code depends on the old behaviour:
 
 - **`@pyreon/validate` `email()`** accepts internationalised domains (`jan@müller.de`, punycode TLDs such as `xn--p1ai`) at every precision, and `rfc5322` refuses a domain label longer than 63 characters.
 - **`pyreon check` and `pyreon-lint`** end with exit code 1 when a path you pass does not exist. They passed before, so a CI job with a mistyped or removed path turns red: correct the path, or remove it from the command. A list from `git diff --name-only` also contains deleted files. Leave them out with `--diff-filter=d`, and add `--relative` in a subfolder of the repository: `pyreon check $(git diff --name-only --diff-filter=d --relative main)`.
+- **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder.
 - **Hydration** recovers from a server/client mismatch without leaving its range. A value that renders nothing (`null`, `false`, `''`) over server content now removes that content and reports the mismatch in development.
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 
@@ -748,3 +749,40 @@ These fix bugs; they are listed because the output differs from 0.55:
 - **`@pyreon/native-compiler`**: on iOS, a sized `<Image>` with `fit="cover"` (the default) or `"none"` is clipped to its frame, as on web and Android; a block-bodied accessor (`each={() => { …; return kept }}`) is lifted into a computed instead of lowering to an empty string, and is named where it cannot be; an object literal with a conditional field lowers to a struct; `pyreon-native check` names a scroller nested in an unbounded scroller of its own axis, which throws at measure time on Android.
 - **`@pyreon/sized-map`**: an LRU `get` on a single-entry map no longer deletes and re-inserts it. Eviction order is unchanged.
 - **Dependency floors** of `@pyreon/code`, `query`, `http`, `table`, `virtual`, `rich-text`, `zero`, `zero-content` and `create-zero` were raised to current patch and minor releases. No API changes.
+
+## Upgrading from 0.59.1 to 0.60
+
+### 0.60 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [`atlas verify-browser` compares with stored baselines](#atlas-verify-browser-compares-with-stored-baselines) | atlas | CI jobs that run `atlas verify-browser` |
+
+### Tools in 0.60
+
+#### `atlas verify-browser` compares with stored baselines
+
+Before 0.60 a scenario without a baseline recorded one and passed. A CI machine starts empty, so every run recorded what it saw and no visual change could fail. Now nothing is recorded unless you ask for it, and a run that has nothing to compare with exits 1. **A CI job that only runs `atlas verify-browser` is red after the upgrade.** By hand, one of the two:
+
+```yaml
+# before
+- run: bunx @pyreon/atlas verify-browser .
+
+# after, without visual comparison: reactive coverage and axe-core only
+- run: bunx @pyreon/atlas verify-browser . --no-snapshots
+
+# after, with it: main records, pull requests compare
+- if: github.event_name == 'push'
+  run: bunx @pyreon/atlas verify-browser . --update-snapshots
+- if: github.event_name == 'pull_request'
+  run: bunx @pyreon/atlas verify-browser .
+```
+
+The second form also has to keep `atlas-snapshots/` between the two runs: [CI wiring](/docs/atlas#ci-wiring) has the whole workflow with the cache.
+
+**Baselines stored by 0.59.1: record all of them once after the upgrade**, on a state you trust, with `bunx @pyreon/atlas verify-browser . --update-snapshots`. 0.59.1 accepted small differences and kept the old image, so every component that changed a little since then fails now. If components load fonts or images from another origin, allow it first with [`allowRequests`](/docs/atlas#requests-while-verifying): requests to other origins are closed, and the images would show the components without them.
+
+Two more things can turn a green run red:
+
+- **Any differing pixel fails a scenario.** The old limit was one percent of the whole preview, and a badge could lose its text within it. A colour that changed only a little and the smoothed edge of a letter count now, too. Record baselines on the same system that compares them; `--max-diff-pixels <n>` allows a number of pixels where you have measured noise.
+- **A run without any scenario exits 1**, as `atlas verify` does.

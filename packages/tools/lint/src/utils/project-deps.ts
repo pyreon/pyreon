@@ -18,6 +18,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { isPackageManifest } from '@pyreon/compiler/build-output'
 
 /** dir → resolved package.json path (or null if none up the tree). */
 const manifestPathCache = new Map<string, string | null>()
@@ -61,13 +62,12 @@ function findNearestManifest(fromDir: string): string | null {
 
 /**
  * The `package.json` of the package that `filePath` belongs to: the nearest one
- * with a `name` or dependencies. One like `src/package.json` with only
- * `{ "type": "module" }` sets how Node loads a folder and is no package.
+ * that describes one ({@link isPackageManifest}).
  */
 function findPackageManifest(filePath: string): string | null {
   const nearest = findNearestManifest(dirname(resolve(filePath)))
   let manifest = nearest
-  while (manifest && !isPackageManifest(manifest)) {
+  while (manifest && !describesPackage(manifest)) {
     const above = findNearestManifest(dirname(dirname(manifest)))
     manifest = above === manifest ? null : above
   }
@@ -78,16 +78,8 @@ function findPackageManifest(filePath: string): string | null {
 /** package.json path → does it describe a package? */
 const packageManifestCache = new Map<string, boolean>()
 
-function isPackageManifest(manifestPath: string): boolean {
-  const cached = packageManifestCache.get(manifestPath)
-  if (cached !== undefined) return cached
-  let is = true
-  try {
-    const pkg = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
-    is = ['name', ...DEPENDENCY_FIELDS].some((field) => field in pkg)
-  } catch {
-    // An unreadable manifest is still where the package is.
-  }
+function describesPackage(manifestPath: string): boolean {
+  const is = packageManifestCache.get(manifestPath) ?? isPackageManifest(manifestPath)
   packageManifestCache.set(manifestPath, is)
 
   return is

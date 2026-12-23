@@ -27,14 +27,15 @@ import {
   finding as findingLines,
   formatElapsed,
   header,
+  noteLines,
   nothingTo,
   plural,
   reportMissing,
+  skippedLines,
   type Term,
   verdict,
   writeOut,
 } from '@pyreon/ansi'
-import { noteLines, skippedLines } from './note-lines'
 import { listPaths } from './project-files'
 
 export interface PlainOptions {

@@ -218,7 +218,9 @@ export type FindingCode =
   | 'snapshot-failed'
   /** The preview never held still (an endless animation) so no screenshot was taken. */
   | 'capture-unsettled'
-  | 'baseline-created'
+  /** No baseline is stored for the scenario: it was not compared. */
+  | 'baseline-missing'
+  /** The run recorded the baseline on request, so there was nothing to compare. */
   | 'baseline-updated'
   /** The click-walk's default actions / window / dialog / history effects were suppressed. */
   | 'interaction-side-effects-suppressed'

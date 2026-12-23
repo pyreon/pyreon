@@ -51,7 +51,7 @@ import {
   formatIslandAudit,
   formatTestAudit,
 } from '@pyreon/compiler/audits'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -811,7 +811,7 @@ server.registerTool(
         return false
       }
       for (const name of entries) {
-        if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(name, entries)) continue
+        if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, entries)) continue
         const full = path.join(dir, name)
         let isDir = false
         try {

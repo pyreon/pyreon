@@ -72,6 +72,7 @@ The main entry is lean and **does not load the TypeScript compiler API**. Everyt
 | `@pyreon/compiler/audits` | `pyreon doctor` audits (test-environment / islands / SSG / content) and the project scanner `generateContext` | yes |
 | `@pyreon/compiler/validate` | `@pyreon/validate` analyzer + emitters (`analyzeValidate`, `emitValidator`, `emitSchemaSource`) | yes |
 | `@pyreon/compiler/diagnose`, `/plain`, `/fs-route-convention` | browser-safe / pre-pass subpaths | no |
+| `@pyreon/compiler/build-output` | which folders the Pyreon tools skip as build output (`isBuildOutput`) | no |
 
 ## Reactive transform — Quick start
 

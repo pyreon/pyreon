@@ -10,6 +10,7 @@
  *   (locale) and layout width (window columns, capped at 100).
  * - `gha.ts`: GitHub Actions annotations for `--gha`.
  * - `missing-paths.ts`: the error for a given path that does not exist.
+ * - `note-lines.ts`: a note in a report, and the one about skipped code.
  * - `exit.ts`: `exitAfterFlush(code)`, the only way a command that printed
  *   may exit (a bare `process.exit` truncates piped output).
  * - `output.ts`: `writeOut(text)`, how a command prints a large or structured
@@ -38,6 +39,7 @@ export {
 export type { GhaAnnotation, GhaLevel } from './gha.ts'
 export { ghaAnnotation, ghaEscape, ghaLevel, ghaProperty } from './gha.ts'
 export { missingAnnotations, reportMissing } from './missing-paths.ts'
+export { nameSkipped, noteLines, reportSkipped, skippedLines, skippedNote } from './note-lines.ts'
 export { exitAfterFlush } from './exit.ts'
 export type { OutputStream } from './output.ts'
 export { isClosed, outputError, writeOut } from './output.ts'

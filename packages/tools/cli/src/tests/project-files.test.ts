@@ -15,6 +15,7 @@ import { upgrade } from '../upgrade'
 
 const REACT = "import { useState } from 'react'\nexport const a = useState(1)\n"
 const OLD_RENDER = "import { render } from '@pyreon/runtime-dom'\nrender(null, document.body)\n"
+const PACKAGE = '{ "name": "app" }'
 let root: string
 let printed: string
 
@@ -50,7 +51,7 @@ describe('projectFiles', () => {
   it('takes the files git tracks or would add, and names the code it leaves out', () => {
     git('init', '-q')
     write('.gitignore', '/server/generated\n*.gen.ts\n')
-    write('app/package.json', '{}')
+    write('app/package.json', PACKAGE)
     const own = ['app/src/coverage/plan.ts', 'app/src/dist/a.ts', 'app/src/lib/db.ts', 'server/src/index.ts']
     const names = ['.next', '.output', 'build', 'coverage', 'dist', 'dist-ssr', 'lib', 'out']
     const byName = [...names, 'node_modules'].map((name) => `app/${name}/index.js`)
@@ -85,6 +86,13 @@ describe('projectFiles', () => {
     expect(listProject(join(root, 'app'))).toEqual({ files, skipped })
   })
 
+  it('reads src/lib/ and src/out/ beside a package.json that only sets how Node loads src/', () => {
+    const files = ['package.json', 'src/lib/db.ts', 'src/out/print.ts', 'src/package.json']
+    for (const file of [...files, 'lib/a.js', 'out/a.js']) write(file, PACKAGE)
+    write('src/package.json', '{ "type": "module" }')
+    expect(listProject(root)).toEqual({ files, skipped: ['lib/', 'out/'] })
+  })
+
   it('does not read a tracked folder that is now a link', () => {
     git('init', '-q')
     for (const file of ['app/src/lib/db.ts', 'app/src/a.ts', 'app/src/a.gen.ts', 'outside/db.ts']) write(file)
@@ -116,7 +124,7 @@ describe('changedFiles', () => {
   it('goes by git alone, not by folder names', () => {
     const own = ['.vitepress/config.ts', 'build/a.ts', 'lib/a.ts', 'out/a.ts', 'src/a.ts']
     git('init', '-q')
-    write('package.json', '{}')
+    write('package.json', PACKAGE)
     write('.gitignore', '/dist\n*.gen.ts\n')
     write('src/same.ts')
     for (const file of [...own, 'src/gone.ts', 'src/api.gen.ts']) write(file)
@@ -204,7 +212,7 @@ describe('the commands that use it', () => {
     'check finds a changed %s without paths, and names its folder when it scans the project',
     async (file) => {
       git('init', '-q')
-      write('package.json', '{}')
+      write('package.json', PACKAGE)
       write('src/fine.ts', 'export const fine = 1\n')
       write(file, 'export const a = 1\n')
       git('add', '--force', '.')
@@ -233,7 +241,7 @@ describe('the commands that use it', () => {
   )
 
   it('check names the skipped folders also when nothing else is there to check', async () => {
-    write('package.json', '{}')
+    write('package.json', PACKAGE)
     write('lib/a.tsx', REACT)
     write('library/style.css')
     expect(await check({ paths: ['.'], cwd: root, json: false, fix: false })).toBe(0)
@@ -251,7 +259,7 @@ describe('the commands that use it', () => {
 
       return JSON.parse(printed)
     }
-    write('package.json', '{}')
+    write('package.json', PACKAGE)
     write('lib/a.tsx', REACT)
     write('lib/b.tsx', REACT)
     expect(await run()).toMatchObject({ matched: 0, skipped: ['lib/'] })

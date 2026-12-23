@@ -351,8 +351,8 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 
 | Integration | Files written | Dependencies | Env keys |
 | --- | --- | --- | --- |
-| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
-| `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
+| `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
+| `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
 
 Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. Only the dev server loads that file (through the generated `vite.config.ts`); for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). The `dashboard` template preselects both integrations; on `app` / `blog` they're off by default but selectable.
 
@@ -360,7 +360,7 @@ Each integration appends its env keys to a generated `.env.example`. Copy it to 
 npm create @pyreon/zero@latest my-saas -- --template dashboard --integrations supabase,email --yes
 ```
 
-**Supabase.** A client belongs to one visitor, so the integration has no shared one. `src/lib/supabase.ts` exports two functions, both for server code only:
+**Supabase.** A client belongs to one visitor, so the integration has no shared one. `src/lib/supabase.server.ts` exports two functions, both for server code only:
 
 ```ts
 // a server loader, an API route or middleware: queries as the visitor who sent the request

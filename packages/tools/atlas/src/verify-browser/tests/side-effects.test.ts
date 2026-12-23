@@ -81,7 +81,12 @@ describe('verify-browser side effects (real Chromium)', () => {
     async () => {
       cpSync(FIXTURE, work, { recursive: true })
       await runScan({ cwd: work, mount: false })
-      const summary = await runBrowserVerify({ cwd: work, port: await freePort(), axe: false })
+      const summary = await runBrowserVerify({
+        cwd: work,
+        port: await freePort(),
+        axe: false,
+        updateSnapshots: true,
+      })
 
       // Every scenario was driven — nothing aborted the catalog.
       expect(summary.scenarios).toBeGreaterThanOrEqual(7)

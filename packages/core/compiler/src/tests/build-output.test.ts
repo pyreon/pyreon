@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { findContentConfigs } from '../content-audit'
+import { isBuildOutput } from '../build-output'
 import { auditIslands } from '../island-audit'
 import { generateContext } from '../project-scanner'
 import { auditSsg } from '../ssg-audit'
@@ -71,4 +72,23 @@ describe('audits read src/lib/ and skip a built lib/', () => {
     const names = generateContext(root).components.map((c) => c.name)
     expect(names.sort()).toEqual(['BuildSource', 'Source'])
   })
+
+  it('beside a src/package.json that only sets how Node loads the folder', () => {
+    write('packages/app/src/package.json', '{ "type": "module" }')
+    both('widget.tsx', ISLAND)
+    expect(auditIslands(root).summary.islandsDeclared).toBe(1)
+  })
+})
+
+it.each([
+  ['{ "name": "app" }', true],
+  ['{ "private": true, "workspaces": ["packages/*"] }', true],
+  ['{ "devDependencies": { "typescript": "^6" } }', true],
+  ['not JSON', true],
+  ['{ "type": "module" }', false],
+  ['{ "private": true, "sideEffects": false, "type": "commonjs" }', false],
+])('lib/ beside a package.json of %s is build output: %s', (manifest, expected) => {
+  write('package.json', manifest)
+  expect(isBuildOutput(root, 'lib', ['lib', 'package.json'])).toBe(expected)
+  expect(isBuildOutput(root, 'routes', ['package.json', 'routes'])).toBe(false)
 })

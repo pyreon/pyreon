@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { isBuildOutput } from '@pyreon/compiler/fs-route-convention'
+import { join, relative, resolve } from 'node:path'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import { AstCache } from './cache'
 import { createIgnoreFilter, type IgnoreFilter } from './config/ignore'
 import { loadConfig, loadConfigFromPath } from './config/loader'
@@ -22,13 +23,18 @@ import type {
 import { hasJsExtension } from './utils/index'
 import { diagnoseUnknownConfigKeys } from './utils/unknown-config'
 
-function isSkipped(entry: string, siblings: string[]): boolean {
-  if (entry.startsWith('.') || entry === 'node_modules') return true
-
-  // `build/` is often a folder of hand-written scripts. A generated one is in
-  // `.gitignore`, which the walk reads.
-  return entry !== 'build' && isBuildOutput(entry, siblings)
+/** What a run reads, and what it leaves out. */
+interface Scope {
+  isIgnored: IgnoreFilter
+  include?: string[] | undefined
+  exclude?: string[] | undefined
+  /** The walk adds each folder here that it left out as build output, absolute. */
+  skipped: string[]
 }
+
+/** `build/` is often a folder of hand-written scripts. A generated one is in `.gitignore`, which the walk reads. */
+const isSkippedOutput = (dir: string, entry: string, siblings: string[]): boolean =>
+  entry !== 'build' && isBuildOutput(dir, entry, siblings)
 
 function matchesPatterns(
   filePath: string,
@@ -49,13 +55,7 @@ function matchesPatterns(
   return true
 }
 
-function walkDirectory(
-  dir: string,
-  files: string[],
-  isIgnored: IgnoreFilter,
-  include?: string[] | undefined,
-  exclude?: string[] | undefined,
-): void {
+function* walkDirectory(dir: string, scope: Scope): Generator<string> {
   let entries: string[]
   try {
     entries = readdirSync(dir)
@@ -66,18 +66,15 @@ function walkDirectory(
     return
   }
   for (const entry of entries) {
-    if (isSkipped(entry, entries)) continue
-    processEntry(join(dir, entry), files, isIgnored, include, exclude)
+    if (entry.startsWith('.') || entry === 'node_modules') continue
+    const full = join(dir, entry)
+    if (isSkippedOutput(dir, entry, entries)) scope.skipped.push(full)
+    else yield* walkEntry(full, scope)
   }
 }
 
-function processEntry(
-  full: string,
-  files: string[],
-  isIgnored: IgnoreFilter,
-  include?: string[] | undefined,
-  exclude?: string[] | undefined,
-): void {
+function* walkEntry(full: string, scope: Scope): Generator<string> {
+  const { isIgnored, include, exclude } = scope
   let stat: ReturnType<typeof statSync>
   try {
     stat = statSync(full)
@@ -85,26 +82,15 @@ function processEntry(
     return
   }
   if (stat.isDirectory()) {
-    if (!isIgnored(full, true)) walkDirectory(full, files, isIgnored, include, exclude)
+    if (!isIgnored(full, true)) yield* walkDirectory(full, scope)
   } else if (
     stat.isFile() &&
     hasJsExtension(full) &&
     matchesPatterns(full, include, exclude) &&
     !isIgnored(full)
   ) {
-    files.push(full)
+    yield full
   }
-}
-
-function collectFiles(
-  dir: string,
-  isIgnored: IgnoreFilter,
-  include?: string[] | undefined,
-  exclude?: string[] | undefined,
-): string[] {
-  const files: string[] = []
-  walkDirectory(dir, files, isIgnored, include, exclude)
-  return files
 }
 
 /**
@@ -193,13 +179,9 @@ function buildConfig(options: LintOptions): {
   }
 }
 
-function gatherFiles(
-  paths: string[],
-  isIgnored: IgnoreFilter,
-  include?: string[] | undefined,
-  exclude?: string[] | undefined,
-): string[] {
+function gatherFiles(paths: string[], scope: Omit<Scope, 'skipped'>): { files: string[]; skipped: string[] } {
   const files: string[] = []
+  const skipped: string[] = []
   for (const p of paths) {
     const resolved = resolve(p)
     let stat: ReturnType<typeof statSync>
@@ -209,12 +191,52 @@ function gatherFiles(
       continue
     }
     if (stat.isDirectory()) {
-      files.push(...collectFiles(resolved, isIgnored, include, exclude))
-    } else if (stat.isFile() && !isIgnored(resolved)) {
+      const left: string[] = []
+      files.push(...walkDirectory(resolved, { ...scope, skipped: left }))
+      skipped.push(...withoutGitIgnored(resolved, left))
+    } else if (stat.isFile() && !scope.isIgnored(resolved)) {
       files.push(resolved)
     }
   }
-  return files
+
+  return { files, skipped: skippedCode(skipped, files, scope) }
+}
+
+/** The names of the `folders` with code that no other path brought in, as in `pyreon-lint . lib`. */
+function skippedCode(folders: string[], files: string[], scope: Omit<Scope, 'skipped'>): string[] {
+  if (folders.length === 0) return []
+  const read = new Set(files)
+  const hasUnread = (folder: string): boolean => {
+    for (const file of walkEntry(folder, { ...scope, skipped: [] })) if (!read.has(file)) return true
+
+    return false
+  }
+  const names = folders.filter(hasUnread).map((folder) => `${relative(resolve('.'), folder).replaceAll('\\', '/')}/`)
+
+  return [...new Set(names)].sort()
+}
+
+/**
+ * The `folders` in `dir` without the ones git ignores: those are build output,
+ * and naming them would only be noise. The linter's own ignore filter reads the
+ * working directory's `.gitignore` and not those around it.
+ */
+function withoutGitIgnored(dir: string, folders: string[]): string[] {
+  if (folders.length === 0) return []
+  try {
+    const out = execFileSync('git', ['check-ignore', '--stdin', '-z'], {
+      cwd: dir,
+      encoding: 'utf8',
+      input: folders.map((folder) => relative(dir, folder)).join('\0'),
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    const ignored = new Set(out.split('\0'))
+
+    return folders.filter((folder) => !ignored.has(relative(dir, folder)))
+  } catch {
+    // Git ignores none of them, or there is no repository.
+    return folders
+  }
 }
 
 function countDiagnostics(fileResult: LintFileResult, results: LintResult): void {
@@ -223,6 +245,29 @@ function countDiagnostics(fileResult: LintFileResult, results: LintResult): void
     else if (d.severity === 'warn') results.totalWarnings++
     else if (d.severity === 'info') results.totalInfos++
   }
+}
+
+interface LintRun {
+  config: LintConfig
+  files: string[]
+  /** {@link LintResult.skipped} */
+  skipped: string[]
+}
+
+/**
+ * Resolve everything a run needs BEFORE any file is read: the merged config
+ * and the file list.
+ *
+ * Extracted so the parallel driver resolves config exactly once on the main
+ * thread and ships it to workers as data — a worker that re-read the config
+ * could silently disagree with its siblings about what is enabled.
+ *
+ * Internal: not part of the supported surface.
+ */
+export function _resolveRun(options: LintOptions): LintRun {
+  const { config, ...scope } = buildConfig(options)
+
+  return { config, ...gatherFiles(options.paths, scope) }
 }
 
 /**
@@ -236,25 +281,13 @@ function countDiagnostics(fileResult: LintFileResult, results: LintResult): void
  * console.log(result.totalErrors) // 0
  * ```
  */
-/**
- * Resolve everything a run needs BEFORE any file is read: the merged config
- * and the file list.
- *
- * Extracted so the parallel driver resolves config exactly once on the main
- * thread and ships it to workers as data — a worker that re-read the config
- * could silently disagree with its siblings about what is enabled.
- *
- * Internal: not part of the supported surface.
- */
-export function _resolveRun(options: LintOptions): { config: LintConfig; files: string[] } {
-  const { config, include, exclude, isIgnored } = buildConfig(options)
-  return { config, files: gatherFiles(options.paths, isIgnored, include, exclude) }
+export function lint(options: LintOptions): LintResult {
+  return _lintRun(_resolveRun(options), options)
 }
 
-export function lint(options: LintOptions): LintResult {
-  const { config, include, exclude, isIgnored } = buildConfig(options)
+/** Lint the files of a resolved run in this process. */
+export function _lintRun({ config, files, skipped }: LintRun, options: LintOptions): LintResult {
   const cache = new AstCache()
-  const files = gatherFiles(options.paths, isIgnored, include, exclude)
 
   // Keys that name nothing (a typo'd or removed rule id, a bad group name) are
   // reported BEFORE any file is read: such an entry is silently ignored
@@ -270,6 +303,7 @@ export function lint(options: LintOptions): LintResult {
     totalWarnings: 0,
     totalInfos: 0,
     configDiagnostics,
+    skipped,
   }
 
   for (const filePath of files) {

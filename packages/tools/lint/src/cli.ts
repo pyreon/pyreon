@@ -9,6 +9,7 @@ import {
   missingAnnotations,
   onInterrupt,
   reportMissing,
+  reportSkipped,
   writeOut,
 } from '@pyreon/ansi'
 import { formatInitResult, formatRuleList, parsePresetList, parseRuleOptionsOverride } from './cli-helpers'
@@ -18,7 +19,7 @@ import { resolveLintConfig } from './lint'
 import { lintAsync } from './parallel'
 import { startLspServer } from './lsp/index'
 import { formatCompact, formatGha, formatJSON, formatText } from './reporter'
-import type { PresetName, Severity } from './types'
+import type { LintResult, PresetName, Severity } from './types'
 import { watchAndLint } from './watcher'
 import { explainRuleState, formatRuleState } from './why-off'
 
@@ -170,6 +171,25 @@ function parseRuleOverride(val: string | undefined, overrides: Record<string, Se
   overrides[ruleId] = severity
 }
 
+/** The report, then on stderr which folders with code were skipped and which paths do not exist. */
+async function printReport(args: CliArgs, result: LintResult, missing: string[], elapsedMs: number): Promise<void> {
+  if (args.format === 'json') {
+    await writeOut(formatJSON(result))
+  } else if (args.format === 'gha') {
+    const gha = [formatGha(result), ...missingAnnotations('pyreon-lint', missing)].filter(Boolean).join('\n')
+    if (gha) await writeOut(gha)
+  } else if (args.format === 'compact') {
+    await writeOut(formatCompact(result))
+  } else {
+    const output = formatText(result, { elapsedMs, fixApplied: args.fix })
+    if (output) await writeOut(output)
+  }
+
+  if (!args.quiet) reportSkipped(['pyreon-lint', ...args.paths].join(' '), result.skipped)
+  // Last, so that the reason for the exit code is the last thing printed.
+  reportMissing('pyreon-lint', missing)
+}
+
 /**
  * Run the pyreon-lint CLI for a given argv (no `process.exit` — returns an
  * exit code so this is reusable as a library entry point: both the
@@ -282,23 +302,7 @@ export async function runCli(argv: string[]): Promise<number | null> {
     stopInterrupt()
   }
 
-  if (args.format === 'json') {
-    await writeOut(formatJSON(result))
-  } else if (args.format === 'gha') {
-    const gha = [formatGha(result), ...missingAnnotations('pyreon-lint', missing)].filter(Boolean).join('\n')
-    if (gha) await writeOut(gha)
-  } else if (args.format === 'compact') {
-    await writeOut(formatCompact(result))
-  } else {
-    const output = formatText(result, {
-      elapsedMs: performance.now() - startedAt,
-      fixApplied: args.fix,
-    })
-    if (output) await writeOut(output)
-  }
-
-  // Last, so that the reason for the exit code is the last thing printed.
-  reportMissing('pyreon-lint', missing)
+  await printReport(args, result, missing, performance.now() - startedAt)
 
   return result.totalErrors > 0 || missing.length > 0 ? 1 : 0
 }

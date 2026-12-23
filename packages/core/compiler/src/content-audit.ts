@@ -151,7 +151,7 @@ export function findContentConfigs(startDir: string, max = 32): string[] {
         // skip dotfiles except .pyreon (gitignored generated dir)
         continue
       }
-      if (SKIP_DIRS.has(name) || isBuildOutput(name, entries)) continue
+      if (SKIP_DIRS.has(name) || isBuildOutput(dir, name, entries)) continue
       const full = join(dir, name)
       let isDir = false
       try {

@@ -1,4 +1,4 @@
-import { supabaseAuth } from './supabase'
+import { supabaseAuth } from './supabase.server'
 
 /**
  * Supabase-backed auth implementation. Mirrors the in-memory stub's

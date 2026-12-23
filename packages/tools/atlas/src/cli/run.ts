@@ -39,6 +39,7 @@ import {
 } from '../verify/requests'
 import type { WorkbenchPresets } from '../ui/catalog'
 import type { AgentAsset } from '../plugins'
+import type { BrowserVerifySummary } from '../verify-browser/runner'
 import {
   aiAssetsPlugin,
   authoredScenariosPlugin,
@@ -741,6 +742,25 @@ function reportSuppressedRequests({
   }
 }
 
+/** What became of the screenshots: a scenario that was not compared is never counted as unchanged. */
+function formatSnapshotTally(
+  summary: Pick<
+    BrowserVerifySummary,
+    'snapshotsCompared' | 'snapshotsRecorded' | 'snapshotsMissing' | 'snapshotsFailed'
+  >,
+): string {
+  const { snapshotsCompared, snapshotsRecorded, snapshotsMissing, snapshotsFailed } = summary
+  const parts = [`${snapshotsCompared} screenshot(s) compared`, `${snapshotsFailed} visual diff(s)`]
+  if (snapshotsRecorded > 0) parts.push(`${snapshotsRecorded} baseline(s) recorded`)
+  if (snapshotsMissing.length > 0) {
+    const shown = snapshotsMissing.slice(0, 5).join(', ')
+    const more = snapshotsMissing.length > 5 ? ` +${snapshotsMissing.length - 5} more` : ''
+    parts.push(`${snapshotsMissing.length} NOT compared, no baseline stored (${shown}${more})`)
+  }
+
+  return parts.join(', ')
+}
+
 /** Write via tmp-then-rename — a reader sees the old file or the whole new one. */
 function writeAtomic(path: string, content: string): void {
   const tmp = `${path}.tmp.${process.pid}`
@@ -836,8 +856,16 @@ Usage: atlas <command> [dir] [options]
                       axe-core accessibility run on each scenario's preview,
                       and a per-scenario visual snapshot vs ./atlas-snapshots.
                       Needs playwright-core (optional peer). Merges verdicts
-                      into atlas-catalog.json; exits non-zero on visual diffs
-    --update-snapshots  re-baseline: overwrite stored snapshots with current
+                      into atlas-catalog.json; exits non-zero on visual diffs,
+                      when no scenario has a stored baseline to compare with,
+                      and when there is no scenario at all. A single missing
+                      baseline is reported, not compared
+    --update-snapshots  record the current render of every scenario as its
+                      baseline, instead of comparing
+    --no-snapshots    take no screenshots (coverage and axe-core only)
+    --max-diff-pixels <n>
+                      how many pixels of a screenshot may differ from its
+                      baseline (default 0)
     --no-axe          skip the axe-core accessibility run (the a11y verdict
                       then stays the scan's static name check)
     --axe-min-impact <minor|moderate|serious|critical>
@@ -930,6 +958,7 @@ const VALUE_FLAGS = new Set([
   '--axe-min-impact',
   '--settle-ms',
   '--settle-timeout',
+  '--max-diff-pixels',
   '--out',
   '--title',
   '--base',
@@ -989,7 +1018,16 @@ const COMMAND_FLAGS: Record<string, { flags: readonly string[]; positionals: num
   build: { flags: ['--out', '--title', '--base', '--dir'], positionals: 1 },
   verify: { flags: ['--json', '--check', '--cwd', '--no-mount', '--allow-requests'], positionals: 1 },
   'verify-browser': {
-    flags: ['--update-snapshots', '--no-axe', '--axe-min-impact', '--settle-ms', '--settle-timeout', '--allow-requests'],
+    flags: [
+      '--update-snapshots',
+      '--no-snapshots',
+      '--no-axe',
+      '--axe-min-impact',
+      '--settle-ms',
+      '--settle-timeout',
+      '--max-diff-pixels',
+      '--allow-requests',
+    ],
     positionals: 1,
   },
 }
@@ -1420,27 +1458,31 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       return 1
     }
     const axeImpact = impactArg as (typeof IMPACTS)[number] | undefined
-    const ms = (flag: string): number | undefined | 'bad' => {
+    const numbers: { settleMs?: number; settleTimeoutMs?: number; maxDiffPixels?: number } = {}
+    for (const [flag, option, unit] of [
+      ['--settle-ms', 'settleMs', 'milliseconds'],
+      ['--settle-timeout', 'settleTimeoutMs', 'milliseconds'],
+      ['--max-diff-pixels', 'maxDiffPixels', 'pixels'],
+    ] as const) {
       const raw = flagValue(rest, flag)
-      if (raw === undefined) return undefined
-      const n = Number(raw)
-      return Number.isFinite(n) && n >= 0 && /^\d+$/.test(raw) ? n : 'bad'
-    }
-    const settleMs = ms('--settle-ms')
-    const settleTimeoutMs = ms('--settle-timeout')
-    for (const [flag, v] of [['--settle-ms', settleMs], ['--settle-timeout', settleTimeoutMs]] as const) {
-      if (v === 'bad') {
-        problem('error', `${flag} must be a non-negative whole number of milliseconds (got "${flagValue(rest, flag)}")`)
+      if (raw === undefined) continue
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        problem('error', `${flag} must be a non-negative whole number of ${unit} (got "${raw}")`)
         return 1
       }
+      numbers[option] = Number(raw)
+    }
+    if (rest.includes('--update-snapshots') && rest.includes('--no-snapshots')) {
+      problem('error', '--update-snapshots records screenshots and --no-snapshots takes none: pass only one of them')
+      return 1
     }
     try {
       const summary = await runBrowserVerify({
         cwd: dir ?? '.',
-        ...(typeof settleMs === 'number' ? { settleMs } : {}),
-        ...(typeof settleTimeoutMs === 'number' ? { settleTimeoutMs } : {}),
+        ...numbers,
         ...optional('allowRequests', allowed.allowRequests),
         ...(rest.includes('--update-snapshots') ? { updateSnapshots: true } : {}),
+        ...(rest.includes('--no-snapshots') ? { snapshots: false as const } : {}),
         ...(rest.includes('--no-axe')
           ? { axe: false as const }
           : axeImpact
@@ -1453,8 +1495,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           (summary.axeChecked > 0
             ? `axe-core run on ${summary.axeChecked} (${summary.axeFailed} with violations), `
             : 'axe-core NOT run (a11y stays the static name check), ') +
-          `${summary.snapshotsCreated} baseline(s) created, ` +
-          `${summary.snapshotsFailed} visual diff(s).\n`,
+          `${formatSnapshotTally(summary)}.\n`,
       )
       if (summary.notDriven.length > 0) {
         out(
@@ -1486,8 +1527,40 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             `  A preview with an endless animation cannot be baselined; make it finish, or raise --settle-timeout.\n`,
         )
       }
+      for (const { id, message, fix } of summary.snapshotFailures.slice(0, FAILURE_PRINT_LIMIT)) {
+        problem('error', `${id}: ${message}`, fix)
+      }
+      const unprinted = summary.snapshotFailures.length - FAILURE_PRINT_LIMIT
+      if (unprinted > 0) problem('info', `${unprinted} more scenario(s) with a visual diff are not listed here`)
+      if (summary.snapshotsUnused.length > 0) {
+        out(
+          `  ${summary.snapshotsUnused.length} stored baseline(s) belong to no scenario of this run ` +
+            `(renamed, removed or not loaded): ${summary.snapshotsUnused.join(', ')}\n`,
+        )
+      }
       if (summary.catalogPath) out(`  → ${summary.catalogPath}\n`)
-      return summary.snapshotsFailed > 0 || summary.unmatched.length > 0 ? 1 : 0
+      // Zero of zero is not a pass, as for `atlas verify`.
+      const nothingRun = summary.scenarios === 0
+      if (nothingRun) {
+        problem(
+          'error',
+          'atlas verify-browser: no scenario was run, so nothing was verified',
+          'check the directory, and see with `atlas scan` which components it finds there',
+        )
+      }
+      // Nothing to compare with is not "no visual change": a fresh CI machine
+      // would otherwise report that on every run.
+      const nothingCompared = summary.snapshotsMissing.length > 0 && summary.snapshotsCompared === 0
+      if (nothingCompared) {
+        problem(
+          'error',
+          'atlas verify-browser: no baseline is stored, so no screenshot was compared',
+          'record them with `atlas verify-browser --update-snapshots` and keep atlas-snapshots/ for the next run ' +
+            '(in CI: record on main, restore from the cache on pull requests), or pass --no-snapshots',
+        )
+      }
+
+      return nothingRun || summary.snapshotsFailed > 0 || nothingCompared || summary.unmatched.length > 0 ? 1 : 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
       return 1

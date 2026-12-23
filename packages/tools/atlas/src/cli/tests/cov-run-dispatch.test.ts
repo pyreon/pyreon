@@ -185,8 +185,8 @@ describe('atlas verify-browser', () => {
     mockRunner(() => ({
       scenarios: 4,
       coverageMeasured: 3,
-      snapshotsCreated: 2,
-      snapshotsFailed: 0,
+      snapshotsCompared: 1, snapshotsRecorded: 0, snapshotsMissing: ['card--new'],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
       notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
       catalogPath: '/tmp/atlas-catalog.json',
     }))
@@ -194,7 +194,10 @@ describe('atlas verify-browser', () => {
     const code = await runCli(['verify-browser', dir])
     expect(code).toBe(0)
     expect(outText()).toContain('4 scenario(s)')
-    expect(outText()).toContain('2 baseline(s) created')
+    expect(outText()).toContain('1 screenshot(s) compared, 0 visual diff(s)')
+    expect(outText(), 'a new scenario is named, not counted as unchanged').toContain(
+      '1 NOT compared, no baseline stored (card--new)',
+    )
     expect(outText(), 'and where the verdicts were merged').toContain('atlas-catalog.json')
   })
 
@@ -202,12 +205,84 @@ describe('atlas verify-browser', () => {
     mockRunner(() => ({
       scenarios: 1,
       coverageMeasured: 1,
-      snapshotsCreated: 0,
-      snapshotsFailed: 1,
+      snapshotsCompared: 1, snapshotsRecorded: 0, snapshotsMissing: [],
+      snapshotsFailed: 25,
+      snapshotFailures: Array.from({ length: 25 }, (_, i) => ({
+        id: `badge--${i}`,
+        message: '129 pixel(s) differ from the baseline, the limit is 0 (--max-diff-pixels)',
+        fix: 'Compare them.',
+      })),
+      snapshotsUnused: ['old-name--default'],
       notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
     }))
     const runCli = await load()
     expect(await runCli(['verify-browser', dir])).toBe(1)
+    expect(errText(), 'which scenario, how much, and the option').toContain('badge--0: 129 pixel(s) differ')
+    expect(errText()).toContain('--max-diff-pixels')
+    expect(errText()).not.toContain('badge--20')
+    expect(errText()).toContain('5 more scenario(s) with a visual diff')
+    expect(outText()).toContain('1 stored baseline(s) belong to no scenario of this run')
+    expect(outText()).toContain('old-name--default')
+  })
+
+  it('exits NON-ZERO when no scenario was run, also when it records', async () => {
+    mockRunner(() => ({
+      scenarios: 0,
+      coverageMeasured: 0,
+      snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
+      notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
+    }))
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir])).toBe(1)
+    expect(errText()).toContain('no scenario was run, so nothing was verified')
+    expect(await runCli(['verify-browser', dir, '--update-snapshots'])).toBe(1)
+  })
+
+  it('exits NON-ZERO when nothing could be compared, and says how to keep the images', async () => {
+    mockRunner(() => ({
+      scenarios: 7,
+      coverageMeasured: 7,
+      snapshotsCompared: 0, snapshotsRecorded: 0,
+      snapshotsMissing: ['a--1', 'a--2', 'a--3', 'a--4', 'a--5', 'a--6', 'a--7'],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
+      notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
+    }))
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir])).toBe(1)
+    expect(outText()).toContain('7 NOT compared, no baseline stored (a--1, a--2, a--3, a--4, a--5 +2 more)')
+    expect(errText()).toContain('no screenshot was compared')
+    expect(errText()).toContain('--update-snapshots')
+  })
+
+  it('exits 0 when the run recorded baselines, and says how many', async () => {
+    mockRunner(() => ({
+      scenarios: 3,
+      coverageMeasured: 3,
+      snapshotsCompared: 0, snapshotsRecorded: 3, snapshotsMissing: [],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
+      notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
+    }))
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, '--update-snapshots'])).toBe(0)
+    expect(outText()).toContain('3 baseline(s) recorded')
+  })
+
+  it('takes no screenshots under --no-snapshots', async () => {
+    let seen: Record<string, unknown> = {}
+    vi.doMock('../../verify-browser/runner', () => ({
+      runBrowserVerify: async (o: Record<string, unknown>) => {
+        seen = o
+        return {
+          scenarios: 1, coverageMeasured: 1,
+          snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [], snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
+          notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
+        }
+      },
+    }))
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, '--no-snapshots'])).toBe(0)
+    expect(seen).toMatchObject({ snapshots: false })
   })
 
   it('forwards --settle-ms/--settle-timeout and names a scenario that never settled (#3837)', async () => {
@@ -216,7 +291,7 @@ describe('atlas verify-browser', () => {
       runBrowserVerify: async (o: Record<string, unknown>) => {
         seen = o
         return {
-          scenarios: 1, coverageMeasured: 1, snapshotsCreated: 0, snapshotsFailed: 1,
+          scenarios: 1, coverageMeasured: 1, snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [], snapshotsFailed: 1, snapshotFailures: [], snapshotsUnused: [],
           notDriven: [], unmatched: [], navigatedAway: [], unsettled: ['x-endless--default'],
         }
       },
@@ -239,7 +314,7 @@ describe('atlas verify-browser', () => {
       runBrowserVerify: async (o: Record<string, unknown>) => {
         seen = o
         return {
-          scenarios: 1, coverageMeasured: 1, snapshotsCreated: 0, snapshotsFailed: 0,
+          scenarios: 1, coverageMeasured: 1, snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [], snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
           notDriven: [], unmatched: [], navigatedAway: [], unsettled: [],
           suppressedRequests: [{ request: 'POST https://api.example.com/pay', scenarios: ['x-pay--default'] }],
         }
@@ -261,6 +336,47 @@ describe('atlas verify-browser', () => {
     expect(errText()).toContain('--allow-requests: "https://api.example.com/v1" is not an origin')
   })
 
+  it.each([['--max-diff-pixels', '12'], ['--max-diff-pixels=12']])('forwards %s %s', async (...flags) => {
+    let seen: Record<string, unknown> = {}
+    vi.doMock('../../verify-browser/runner', () => ({
+      runBrowserVerify: async (o: Record<string, unknown>) => {
+        seen = o
+        throw new Error('seen')
+      },
+    }))
+    const runCli = await load()
+    await runCli(['verify-browser', dir, ...flags])
+    expect(seen.maxDiffPixels).toBe(12)
+  })
+
+  it.each(['-1', '1.5', '1%', 'none', '1e3', '99999999999999999999'])('rejects --max-diff-pixels=%s before doing any work', async (value) => {
+    mockRunner(() => {
+      throw new Error('must not run')
+    })
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, `--max-diff-pixels=${value}`])).toBe(1)
+    expect(errText().replaceAll(/\s+/g, ' ')).toContain(
+      `--max-diff-pixels must be a non-negative whole number of pixels (got "${value}")`,
+    )
+    expect(errText()).not.toContain('must not run')
+  })
+
+  it('rejects --max-diff-pixels without a value', async () => {
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, '--max-diff-pixels'])).toBe(1)
+    expect(errText()).toContain('--max-diff-pixels needs a value')
+  })
+
+  it('rejects recording and taking no screenshots in one run', async () => {
+    mockRunner(() => {
+      throw new Error('must not run')
+    })
+    const runCli = await load()
+    expect(await runCli(['verify-browser', dir, '--update-snapshots', '--no-snapshots'])).toBe(1)
+    expect(errText().replaceAll(/\s+/g, ' ')).toContain('pass only one of them')
+    expect(errText()).not.toContain('must not run')
+  })
+
   it('rejects a non-numeric --settle-ms before doing any work', async () => {
     mockRunner(() => ({}))
     const runCli = await load()
@@ -274,8 +390,8 @@ describe('atlas verify-browser', () => {
     mockRunner(() => ({
       scenarios: 2,
       coverageMeasured: 1,
-      snapshotsCreated: 0,
-      snapshotsFailed: 0,
+      snapshotsCompared: 2, snapshotsRecorded: 0, snapshotsMissing: [],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
       notDriven: ['Workbench--default'], unmatched: [], navigatedAway: [], unsettled: [],
     }))
     const runCli = await load()
@@ -288,8 +404,8 @@ describe('atlas verify-browser', () => {
     mockRunner(() => ({
       scenarios: 2,
       coverageMeasured: 2,
-      snapshotsCreated: 0,
-      snapshotsFailed: 0,
+      snapshotsCompared: 2, snapshotsRecorded: 0, snapshotsMissing: [],
+      snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [],
       notDriven: [],
       unmatched: ['example-glyph-abs-one--default'],
     }))
@@ -303,7 +419,7 @@ describe('atlas verify-browser', () => {
     vi.doMock('../../verify-browser/runner', () => ({
       runBrowserVerify: async (options: unknown) => {
         seen = options
-        return { scenarios: 0, coverageMeasured: 0, snapshotsCreated: 0, snapshotsFailed: 0, notDriven: [], unmatched: [], navigatedAway: [], unsettled: [] }
+        return { scenarios: 0, coverageMeasured: 0, snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [], snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [], notDriven: [], unmatched: [], navigatedAway: [], unsettled: [] }
       },
     }))
     const runCli = await load()
@@ -318,7 +434,7 @@ describe('atlas verify-browser', () => {
     vi.doMock('../../verify-browser/runner', () => ({
       runBrowserVerify: async (options: Record<string, unknown>) => {
         seen = options
-        return { scenarios: 0, coverageMeasured: 0, snapshotsCreated: 0, snapshotsFailed: 0, notDriven: [], unmatched: [], navigatedAway: [], unsettled: [] }
+        return { scenarios: 0, coverageMeasured: 0, snapshotsCompared: 0, snapshotsRecorded: 0, snapshotsMissing: [], snapshotsFailed: 0, snapshotFailures: [], snapshotsUnused: [], notDriven: [], unmatched: [], navigatedAway: [], unsettled: [] }
       },
     }))
     const runCli = await load()

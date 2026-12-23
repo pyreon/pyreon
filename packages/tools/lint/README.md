@@ -72,6 +72,10 @@ Omitting the rule id suppresses every rule on the next line.
 
 ESLint-style tuple form: `[severity, options]`. Rules declare their option shape in `meta.schema`; invalid options disable the rule and emit a `LintResult.configDiagnostics` error.
 
+## Skipped folders
+
+The linter skips `node_modules`, folders that start with a dot, what `.gitignore` and `.pyreonlintignore` in the working directory name, and build output: a `lib` or `dist` folder beside a `src` folder or the `package.json` of a package. Any other `lib` or `dist` folder, like `src/lib/`, is linted. A `package.json` that only sets how Node loads a folder, like `{ "type": "module" }` in `src/`, is not one of a package. When a skipped `lib` or `dist` folder has code in it and git does not ignore it, the run names it: if it is your own code, pass the folder as a path, `pyreon-lint . lib`.
+
 ## Rule categories (19)
 
 | Category        | Count | Notes                                                                      |

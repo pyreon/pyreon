@@ -279,11 +279,11 @@ const MATRIX: Cell[] = [
       assertDirNonEmpty(join(dir, 'dist'))
       assertJsonValid(join(dir, 'vercel.json'))
       // Supabase integration replaced the in-memory stubs.
-      assertFileContains(join(dir, 'src/lib/auth.ts'), "from './supabase'")
-      assertFileContains(join(dir, 'src/lib/db.ts'), "from './supabase'")
-      assertFileExists(join(dir, 'src/lib/supabase.ts'))
+      assertFileContains(join(dir, 'src/lib/auth.ts'), "from './supabase.server'")
+      assertFileContains(join(dir, 'src/lib/db.ts'), "from './supabase.server'")
+      assertFileExists(join(dir, 'src/lib/supabase.server.ts'))
       // Email integration scaffolded the document-primitives template + lib + api endpoint.
-      assertFileExists(join(dir, 'src/lib/email.ts'))
+      assertFileExists(join(dir, 'src/lib/email.server.ts'))
       assertFileExists(join(dir, 'src/emails/welcome.tsx'))
       assertFileExists(join(dir, 'src/routes/api/email/welcome.ts'))
       // Env keys populated for both integrations.

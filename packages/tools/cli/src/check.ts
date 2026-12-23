@@ -35,12 +35,13 @@ import {
   nothingTo,
   plural,
   reportMissing,
+  skippedLines,
+  skippedNote,
   type Term,
   verdict,
   writeOut,
 } from '@pyreon/ansi'
-import { skippedLines } from './note-lines'
-import { changedFiles, listPaths, skippedNote } from './project-files'
+import { changedFiles, listPaths } from './project-files'
 
 export interface CheckOptions {
   /** Explicit file/dir args (may be empty → git-changed files). */
