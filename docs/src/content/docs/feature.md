@@ -50,7 +50,7 @@ A list of tasks, and a form that adds one:
 // @check
 import { For, Show } from '@pyreon/core'
 import { defineFeature } from '@pyreon/feature'
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 import { z } from 'zod'
 
 const taskSchema = z.object({
@@ -67,11 +67,11 @@ const tasks = defineFeature({
   api: '/api/tasks',
 })
 
-const queryClient = new QueryClient()
+const getQueryClient = defineQueryClient(() => new QueryClient())
 
 export function TaskApp() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={getQueryClient()}>
       <NewTask />
       <TaskList />
     </QueryClientProvider>
