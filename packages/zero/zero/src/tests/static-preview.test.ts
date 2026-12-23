@@ -5,7 +5,7 @@ import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { preview, type PreviewServer } from 'vite'
 import { zeroPlugin } from '../vite-plugin'
 import type { ZeroConfig } from '../types'
@@ -37,24 +37,33 @@ const redirecting = (redirects: { source: string; destination: string; statusCod
 const open: { server: PreviewServer; root: string }[] = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const { server, root } of open.splice(0)) {
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
-async function serve(mode: ZeroConfig['mode'], options: { files?: Record<string, string>; base?: string; headers?: Record<string, string> } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'static-preview-'))
-  for (const [name, text] of Object.entries(options.files ?? DIST)) {
+async function build(root: string, files: Record<string, string>): Promise<void> {
+  for (const [name, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, 'dist', name)), { recursive: true })
     await writeFile(join(root, 'dist', name), text)
   }
+}
+
+async function serve(mode: ZeroConfig['mode'], options: { files?: Record<string, string>; base?: string; headers?: Record<string, string> } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'static-preview-'))
+  await build(root, options.files ?? DIST)
   await writeFile(join(root, 'outside.html'), 'outside')
   await symlink(join(root, 'outside.html'), join(root, 'dist/linked.html'))
   await mkdir(join(root, 'outside'))
   await writeFile(join(root, 'outside/index.html'), 'outside')
   await symlink(join(root, 'outside'), join(root, 'dist/linked'))
 
+  return start(root, mode, options)
+}
+
+async function start(root: string, mode: ZeroConfig['mode'], options: { base?: string; headers?: Record<string, string> } = {}) {
   const server = await preview({
     configFile: false,
     logLevel: 'silent',
@@ -171,6 +180,57 @@ describe('the preview of a static build', () => {
     expect((await get('/')).text).toBe('home page')
   })
 
+  it.each([
+    ['a list', '[]', 'the whole file'],
+    ['broken JSON', '{ "redirects": [', 'the whole file'],
+    ['null', 'null', 'the whole file'],
+    ['an entry without a status', '{ "redirects": [{ "source": "/old", "destination": "/new" }, null] }', '2 of 2 entries'],
+    ['a status that is no redirect', '{ "redirects": [{ "source": "/old", "destination": "/new", "statusCode": 200 }] }', '1 of 1 entries'],
+  ])('a _redirects.json with %s is skipped, and said once', async (_what, text, skipped) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const get = await serve('ssg', { files: { 'index.html': 'home page', '404.html': 'not found page', '_redirects.json': text } })
+
+    for (const path of ['/old', '/old', '/other']) expect(await get(path)).toMatchObject({ status: 404, text: 'not found page' })
+    expect((await get('/')).text).toBe('home page')
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([expect.stringMatching(/^\[Pyreon\] .*_redirects\.json/)])
+    expect(warn.mock.calls[0]![0]).toContain(`skips ${skipped} in `)
+  })
+
+  it('the redirects beside a skipped entry are followed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const get = await serve('ssg', {
+      files: { 'index.html': 'home page', '_redirects.json': '{ "redirects": [{}, { "source": "/old", "destination": "/new", "statusCode": 308 }] }' },
+    })
+
+    expect((await get('/old')).headers.get('location')).toBe('/new')
+  })
+
+  it.each([
+    ['/caf\u00e9', '/caf%C3%A9'],
+    ['/\u65e5\u672c?q=a b', '/%E6%97%A5%E6%9C%AC?q=a%20b'],
+    ['/caf%C3%A9?q=1&r=%20', '/caf%C3%A9?q=1&r=%20'],
+  ])('a redirect to %s sends %s', async (destination, location) => {
+    const get = await serve('ssg', { files: redirecting([{ source: '/old', destination, statusCode: 307 }]) })
+    const answer = await get('/old')
+
+    expect([answer.status, answer.headers.get('location')]).toEqual([307, location])
+  })
+
+  it('shows a build that is made while the preview is open', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = await mkdtemp(join(tmpdir(), 'static-preview-'))
+    const get = await start(root, 'ssg')
+    expect((await get('/posts')).status).toBe(404)
+
+    await build(root, DIST)
+    expect(await get('/posts')).toMatchObject({ status: 200, text: 'posts page' })
+    expect((await get('/members')).headers.get('location')).toBe('/about')
+
+    await build(root, redirecting([{ source: '/members', destination: '/team', statusCode: 308 }]))
+    const answer = await get('/members')
+    expect([answer.status, answer.headers.get('location')]).toEqual([308, '/team'])
+  })
+
   it('works under a base', async () => {
     const get = await serve('ssg', { base: '/app/' })
 
@@ -193,6 +253,12 @@ describe('the preview of a static build', () => {
 
     expect(await get('/nope')).toMatchObject({ status: 404, text: '' })
     expect((await get('/posts', { method: 'POST' })).status).toBe(404)
+  })
+
+  it('without a 404 page, a hidden page is a bare 404 too', async () => {
+    const get = await serve('ssg', { files: { 'index.html': 'home page', '.env/index.html': 'secret', '.notes.html': 'secret' } })
+
+    for (const path of ['/.env', '/.env/', '/%2eenv/', '/.notes']) expect(await get(path)).toMatchObject({ status: 404, text: '' })
   })
 
   it.each(['spa', 'ssr'] as const)("mode '%s' still falls back to index.html", async (mode) => {

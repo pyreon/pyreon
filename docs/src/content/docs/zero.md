@@ -1902,7 +1902,7 @@ startClient({ routes })
 
 ### `zero preview`
 
-For a static build (`mode: 'ssg'`) `zero preview` answers like the static host that will serve `dist/`: the page written for the path, with or without a slash at the end; a redirect that the build recorded; and for every other path the nearest `404.html` with status 404. For `mode: 'spa'` every path without a file gets `index.html`. For an `ssr` / `isr` build with the `node` or `bun` adapter it runs the emitted production server (`dist/index.js` / `dist/index.ts`) on the preview port, so SSR pages and API routes work. A server build for a hosting platform (vercel / netlify / cloudflare) has no local runner: preview warns and serves only the static client — use the platform's CLI to run it locally.
+For a static build (`mode: 'ssg'`) `zero preview` answers like the static host that will serve `dist/`: the page written for the path, with or without a slash at the end; a redirect that the build recorded; and for every other path the nearest `404.html` with status 404, or an empty 404 without one. It reads `dist/` for each request, so an open preview shows the next build too. For `mode: 'spa'` every path without a file gets `index.html`. For an `ssr` / `isr` build with the `node` or `bun` adapter it runs the emitted production server (`dist/index.js` / `dist/index.ts`) on the preview port, so SSR pages and API routes work. A server build for a hosting platform (vercel / netlify / cloudflare) has no local runner: preview warns and serves only the static client — use the platform's CLI to run it locally.
 
 ## Base Path
 
