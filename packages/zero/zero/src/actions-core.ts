@@ -374,9 +374,12 @@ function resolveHandler<T>(
 /** Form fields as an object: a repeated name becomes an array of its values. */
 function formDataToObject(formData: FormData): Record<string, FormDataEntryValue | FormDataEntryValue[]> {
   const out: Record<string, FormDataEntryValue | FormDataEntryValue[]> = Object.create(null)
-  for (const key of new Set(formData.keys())) {
-    const all = formData.getAll(key)
-    out[key] = all.length === 1 ? all[0]! : all
+  // One pass over the entries, in the order they were posted.
+  for (const [name, value] of formData) {
+    const seen = out[name]
+    if (seen === undefined) out[name] = value
+    else if (Array.isArray(seen)) seen.push(value)
+    else out[name] = [seen, value]
   }
 
   return out
