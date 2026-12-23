@@ -1,9 +1,9 @@
 ---
 title: Upgrading to 1.0
-description: Every breaking change between Pyreon 0.54 and the 1.0 release candidate, with before-and-after code and the pyreon upgrade codemod that migrates it, or the step you take by hand.
+description: What to change in your app from Pyreon 0.54 to 0.56, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. 0.56 is the release between 0.55 and the release candidate, mostly fixes, with a few changes in behaviour: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each one with its reason, a before-and-after example and the step to take. An app crossing 0.56 on the way to 1.0 needs those steps too. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
+This page takes an app from **0.54** to **0.56**, on the way to 1.0. The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) cover 0.55. [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each change of 0.56 with its reason, a before-and-after example and the step to take. For the releases after that, read their posts: [0.57](/blog/pyreon-0-57), [0.58](/blog/pyreon-0-58) and [0.59](/blog/pyreon-0-59). From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)).
 
 **On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
 
@@ -14,15 +14,15 @@ On an older version than 0.54? The same command also runs the codemods of the re
 ## How to upgrade
 
 1. **Check the platform floors.** Pyreon 1.0 needs Node.js 22 or later (or Bun 1.3 or later); browsers at Baseline 2024; iOS 17 and Android `minSdk` 26 for the native targets. See the [support matrix](/docs/stability-and-direction#support-matrix).
-2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the release candidate's CLI, not the one your project has installed:
+2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@rc upgrade --to 1.0.0-rc.0 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@rc upgrade --to 1.0.0-rc.0 --exact --write  # apply
+   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact --write  # apply
    npm install                                                  # or bun install / pnpm install
    ```
 
-   Use the newest release candidate in place of `1.0.0-rc.0`, and `@latest` with `--to 1.0.0` once 1.0.0 is out. The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which 1.0 requires (see [one version for every package](#one-version-for-every-package)).
+   The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
 3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 
@@ -67,15 +67,15 @@ deploymentTarget:
 
 ### One version for every package
 
-Every `@pyreon/*` package depends on the others at **exactly** its own version (`"@pyreon/core": "1.0.0-rc.0"`, not `^…`), because packages share internals that change in any release. An install that mixes versions gets duplicate copies of stateful packages (core, router, styler) and fails at runtime. `pyreon upgrade --exact --write` sets every `@pyreon/*` dependency in your `package.json` to the same version; `pyreon info` reports any skew left in the installed tree.
+Every `@pyreon/*` package depends on the others at **exactly** its own version (`"@pyreon/core": "0.59.1"`, not `^…`), because packages share internals that change in any release. An install that mixes versions gets duplicate copies of stateful packages (core, router, styler) and fails at runtime. `pyreon upgrade --exact --write` sets every `@pyreon/*` dependency in your `package.json` to the same version; `pyreon info` reports any skew left in the installed tree.
 
 ```jsonc
 // before
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "1.0.0-rc.0",
-"@pyreon/router": "1.0.0-rc.0"
+"@pyreon/core": "0.59.1",
+"@pyreon/router": "0.59.1"
 ```
 
 ## Core and runtime
