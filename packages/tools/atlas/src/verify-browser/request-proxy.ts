@@ -147,7 +147,9 @@ function forward(
     headers: { ...headers, ...credentials(via) },
   })
   sent.on('response', (answer) => {
-    response.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.rawHeaders)
+    response.statusCode = answer.statusCode ?? 502
+    response.statusMessage = answer.statusMessage ?? ''
+    for (const [name, value] of headersToPassOn(answer)) response.appendHeader(name, value)
     // An event stream has nothing else to send for a while.
     response.flushHeaders()
     answer.pipe(response)
@@ -157,6 +159,28 @@ function forward(
   sent.on('error', () => request.socket.destroy())
   response.on('close', () => sent.destroy())
   request.pipe(sent)
+}
+
+/** What a server says about the connection to it. Chromium has another one, to this proxy. */
+const OF_ONE_CONNECTION = [
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]
+
+/** Every other header line as the server sent it: two cookies stay two `set-cookie` headers. */
+function headersToPassOn({ headers, rawHeaders }: http.IncomingMessage): [name: string, value: string][] {
+  const named = (headers.connection ?? '').toLowerCase().split(',').map((name) => name.trim())
+  const left = new Set([...OF_ONE_CONNECTION, ...named])
+
+  return rawHeaders.flatMap((name, at): [string, string][] =>
+    at % 2 === 0 && !left.has(name.toLowerCase()) ? [[name, rawHeaders[at + 1]!]] : [],
+  )
 }
 
 function tunnel(socket: Duplex, first: Buffer, url: URL, via: URL | undefined): void {

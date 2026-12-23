@@ -16,7 +16,7 @@ A signal-based UI framework with fine-grained reactivity. No virtual DOM, no com
 
 - **Components run once.** State changes update individual DOM nodes, not entire component subtrees.
 - **No dependency arrays.** Signals track their own subscribers automatically.
-- **~6 kB gzip** for core + runtime-dom. Tree-shakeable — only what you use ships to the client.
+- **Tree-shakeable.** Only what you import ships to the browser. A whole keyed-table app is 18.5 KB gzipped.
 - **Full-stack.** SSR streaming, static site generation, island architecture, and client-side SPA — all from one framework.
 - **Fast, measured honestly — including our losses.** On a synthetic row-list benchmark against nine other implementations (Vue 3.6 Vapor RC, Octane, Vue 3, Solid 1.9, Solid 2.0, Svelte 5, React 19, Preact, hand-written Vanilla), Pyreon is **statistically tied with the fastest** on create, replace, partial update, remove and append, and wins a batch-timed select (1.78–1.85× over Octane); clear rows, swap and create 10,000 split between runs, and a batch-timed clear cycle lost 1.02× to Octane in one of three sessions. It is ~2.7× faster than React and ~3.9× than Preact at 10,000 rows. It **loses** on memory per component (a mounted 2,047-component tree retains 1.72× Solid 1.9's heap; on the row suite its heap is level with Preact's, not lighter), on create and replace of a keyed list with conditional cells (1.02–1.08×, with `<For>` and with a plain `.map()`), and on bundle size: 18.5 KB for the same app against Solid (7.7 KB), Preact (10.1 KB) and Svelte (16.1 KB). The benchmark record publishes results that got worse, withdraws its own claims when a harness bug is found or a result stops reproducing, and holds back wins from a session whose baseline moved — most recently partial update, clear rows and append. Every figure, its confidence interval and every withdrawal are in [BENCHMARKS.md](BENCHMARKS.md) (Apple M3 Max, Chromium only, author-written and author-run, synthetic; see also [benchmarks](https://pyreon.dev/docs/benchmarks)).
 - **86 packages.** Forms, routing, state management, charts, drag & drop, i18n, multiplatform (SwiftUI + Compose), and more.
@@ -187,8 +187,10 @@ signal.set() -> re-run 1 effect -> update 1 DOM node
 | Component re-runs | Every state change | Every state change | Never | Never |
 | SSR streaming | Yes | Yes | Yes | Yes |
 | Island architecture | No | No | Partial | Yes |
-| Bundle (core) | ~42 kB | ~34 kB | ~7 kB | ~6 kB |
+| Bundle, the same keyed-table app (gzip) | 69.6 KB | 27.7 KB | 7.7 KB | 18.5 KB |
 | Migration support | -- | -- | -- | React, Preact, Vue, Solid, Svelte |
+
+The bundle sizes are our own measurement (2026-11-24, minified, gzip -9). The method and all other results are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Documentation
 

@@ -63,15 +63,17 @@ function ask(
   body = '',
   at = proxy,
   login = loginOf(at),
-): Promise<{ status: number; type: string; body: string }> {
+): Promise<{ status: number; type: string; body: string; lines: string[] }> {
   return new Promise((answered, lost) => {
     const headers = { 'x-mine': '1', 'proxy-connection': 'keep-alive', 'proxy-authorization': login }
     const request = http.request({ port: portOf(at), host: '127.0.0.1', method, path: url, headers, agent: false })
     request.on('response', (response) => {
       let text = ''
+      const { rawHeaders } = response
+      const lines = rawHeaders.flatMap((name, at) => (at % 2 === 0 ? [`${name}: ${rawHeaders[at + 1]}`] : []))
       response.on('data', (chunk) => (text += chunk))
       response.on('end', () =>
-        answered({ status: response.statusCode!, type: response.headers['content-type']!, body: text }),
+        answered({ status: response.statusCode!, type: response.headers['content-type']!, body: text, lines }),
       )
     })
     request.on('error', lost)
@@ -113,6 +115,43 @@ function tunnel(
 const handshake = (path: string): string =>
   `GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`
 
+/** A server that keeps the first bytes of each connection, and then does `answer`. */
+async function rawServer(
+  answer: (socket: net.Socket) => void,
+): Promise<{ port: number; first: Buffer[]; close(): Promise<unknown> }> {
+  const first: Buffer[] = []
+  const listening = net.createServer((socket) => {
+    socket.on('error', () => {})
+    socket.once('data', (data: Buffer) => {
+      first.push(data)
+      answer(socket)
+    })
+  })
+  await new Promise<void>((ready) => listening.listen(0, '127.0.0.1', ready))
+
+  return {
+    port: (listening.address() as net.AddressInfo).port,
+    first,
+    close: () => new Promise((closed) => listening.close(closed)),
+  }
+}
+
+/** An answer in the words of a server: headers for its reader, and those of the connection to it. */
+const answerWith = (...lines: string[]): string => `HTTP/1.1 200 OK\r\n${lines.join('\r\n')}\r\n\r\nok`
+
+const TWICE = ['Content-Type: text/html', 'Set-Cookie: a=1; Path=/', 'Set-Cookie: b=2', 'Content-Length: 2']
+
+const OF_THE_CONNECTION = [
+  'Connection: X-Hop, close',
+  'X-Hop: 1',
+  'Keep-Alive: timeout=77',
+  'Proxy-Connection: close',
+  'Proxy-Authenticate: Basic',
+  'TE: trailers',
+  'Trailer: X-End',
+  'Upgrade: h2c',
+]
+
 describe('an http: request', () => {
   it('is passed on as it is when it is open', async () => {
     const { status, type, body } = await ask('POST', `${server.origin}/save?x=1`, 'order')
@@ -136,6 +175,22 @@ describe('an http: request', () => {
     expect(server.connections()).toBe(connections)
   })
 
+  it('is answered with every header line of the server, also when a name repeats', async () => {
+    const origin = await rawServer((socket) => socket.end(answerWith(...TWICE)))
+    const { lines, body } = await ask('GET', `http://127.0.0.1:${origin.port}/`)
+    await origin.close()
+    expect(lines.slice(0, TWICE.length)).toEqual(TWICE)
+    expect(body).toBe('ok')
+  })
+
+  it('is not answered with the headers of the connection to the server', async () => {
+    const origin = await rawServer((socket) => socket.end(answerWith(...OF_THE_CONNECTION, ...TWICE)))
+    const { lines } = await ask('GET', `http://127.0.0.1:${origin.port}/`)
+    await origin.close()
+    const own = lines.filter((line) => !line.startsWith('Date: '))
+    expect(own, 'the last one is what the proxy says itself').toEqual([...TWICE, 'Connection: close'])
+  })
+
   it('ends without an answer when its server is not there', async () => {
     await expect(ask('GET', 'http://127.0.0.1:1/')).rejects.toThrow('socket hang up')
   })
@@ -143,27 +198,44 @@ describe('an http: request', () => {
 
 /** Bun has a `node:http` of its own, and `atlas` runs there as well. */
 describe('under Bun', () => {
-  it('a server that is not there is no empty answer, and the password counts', async () => {
+  /** What `steps` prints. In it, `ask(url, login)` gives the head of the answer, or nothing without one. */
+  async function printed(steps: string): Promise<string> {
     const script = `
       import net from 'node:net'
       import { startRequestProxy } from ${JSON.stringify(join(import.meta.dirname, '../request-proxy.ts'))}
       const proxy = await startRequestProxy({ open: [] }, {})
       proxy.judge = () => 'open'
       const { server, username, password } = proxy.launch.proxy
-      const ask = (url, login) => new Promise((done) => {
+      const ask = (url, login = username + ':' + password) => new Promise((done) => {
         let heard = ''
         const socket = net.connect(Number(new URL(server).port), '127.0.0.1')
         socket.on('data', (data) => { heard += data; if (heard.includes('\\r\\n\\r\\n')) socket.end() })
-        socket.on('close', () => done(heard.split(' ')[1] ?? 'lost'))
+        socket.on('close', () => done(heard.split('\\r\\n\\r\\n')[0]))
         socket.write('GET ' + url + ' HTTP/1.1\\r\\nHost: x\\r\\nProxy-Authorization: Basic ' + btoa(login) + '\\r\\n\\r\\n')
       })
-      const login = username + ':' + password
-      console.log(await ask('http://127.0.0.1:1/', login), await ask('${server.origin}/items', login), await ask('${server.origin}/items', 'a:b'))
+      ${steps}
       await proxy.close()
       process.exit(0)`
     const { stdout } = await promisify(execFile)('bun', ['-e', script], { timeout: 15_000 })
-    expect(stdout.trim()).toBe('lost 200 407')
+
+    return stdout.trim()
+  }
+
+  it('a server that is not there is no empty answer, and the password counts', async () => {
+    const statuses = await printed(`
+      const status = async (url, login) => (await ask(url, login)).split(' ')[1] ?? 'lost'
+      console.log(await status('http://127.0.0.1:1/'), await status('${server.origin}/items'), await status('${server.origin}/items', 'a:b'))`)
+    expect(statuses).toBe('lost 200 407')
     expect(server.hits).toEqual(['GET /items'])
+  })
+
+  it('an answer has the same headers', async () => {
+    const origin = await rawServer((socket) => socket.end(answerWith(...OF_THE_CONNECTION, ...TWICE)))
+    const head = await printed(`console.log(await ask('http://127.0.0.1:${origin.port}/'))`)
+    await origin.close()
+    const lines = head.split('\r\n').slice(1)
+    expect(lines.slice(0, TWICE.length)).toEqual(TWICE)
+    expect(lines.filter((line) => OF_THE_CONNECTION.includes(line))).toEqual([])
   })
 })
 
@@ -343,29 +415,8 @@ describe('the proxy of the environment', () => {
     ])
   })
 
-  /** A proxy that keeps the first bytes of each connection, and then does `answer`. */
-  async function rawUpstream(
-    answer: (socket: net.Socket) => void,
-  ): Promise<{ port: number; first: Buffer[]; close(): Promise<unknown> }> {
-    const first: Buffer[] = []
-    const upstream = net.createServer((socket) => {
-      socket.on('error', () => {})
-      socket.once('data', (data: Buffer) => {
-        first.push(data)
-        answer(socket)
-      })
-    })
-    await new Promise<void>((ready) => upstream.listen(0, '127.0.0.1', ready))
-
-    return {
-      port: (upstream.address() as net.AddressInfo).port,
-      first,
-      close: () => new Promise((closed) => upstream.close(closed)),
-    }
-  }
-
   it('hands over what the server says together with the answer of the proxy', async () => {
-    const upstream = await rawUpstream((socket) => socket.end('HTTP/1.1 200 OK\r\n\r\nwelcome'))
+    const upstream = await rawServer((socket) => socket.end('HTTP/1.1 200 OK\r\n\r\nwelcome'))
     const chained = await start({ HTTPS_PROXY: `http://127.0.0.1:${upstream.port}` })
     const hello = Buffer.from([0x16, 3, 1])
     expect(await tunnel('api.example.com:443', hello, chained)).toBe('welcome')
@@ -374,7 +425,7 @@ describe('the proxy of the environment', () => {
   })
 
   it('is spoken to encrypted when its address says `https:`', async () => {
-    const upstream = await rawUpstream((socket) => socket.destroy())
+    const upstream = await rawServer((socket) => socket.destroy())
     const address = `https://127.0.0.1:${upstream.port}`
     const chained = await start({ HTTP_PROXY: address, HTTPS_PROXY: address })
     // It hangs up on the handshake, so nothing else, the request above all, was sent to it.
