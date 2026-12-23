@@ -1,5 +1,17 @@
 # @pyreon/document-primitives
 
+## 0.59.1
+
+### Patch Changes
+
+- Updated dependencies [[`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219)]:
+  - @pyreon/document@0.59.1
+  - @pyreon/elements@0.59.1
+  - @pyreon/ui-core@0.59.1
+  - @pyreon/connector-document@0.59.1
+  - @pyreon/rocketstyle@0.59.1
+  - @pyreon/unistyle@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes

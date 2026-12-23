@@ -1,5 +1,207 @@
 # @pyreon/zero
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `mode: 'auto'` infers a page's render mode from the page and every `_layout` above it. A page without a declared mode is `'ssr'` when it or a layout has `middleware` or a `guard`, unless the page exports `revalidate` (then `'isr'`, with middleware in front of the cache). `middleware` and `guard` come before `getStaticPaths`. A `loader` on a layout counts like one on the page: `'ssr'`, unless the page has `getStaticPaths` or `revalidate`. A page with only a `.server.ts` loader selects the server pipeline for the app.
+
+  Declarations (`renderMode`, `routeRules`) still win. After prerendering, in every mode, the build prints one warning when it wrote pages that have middleware or a guard: on the page, on a layout, or app-wide in `src/entry-server.ts`. It names the pages, the files and what to change. Middleware runs per request, so it does not run when a prerendered page is served as a file, and a guard runs once, during the build. When the entry does not spell its middleware out, one line says that the build cannot tell. `cspMiddleware` in the server entry gets a line of its own: set the header for prerendered pages at your host or CDN.
+
+  A route file with `export * from '…'` now gets a warning with the line to write when a `middleware`, `guard`, `loader` or other route export is behind it: zero reads route exports by name.
+
+  The build-time `_pyreon-revalidate.json` takes a path's `revalidate` from the page the router serves it with, also when two dynamic patterns match the path.
+
+  When a directory has two special files of one kind (`_layout.ts` and `_layout.tsx`, or `_404.tsx` and `_not-found.tsx`), a production build now prints which one it uses, as the dev server does.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A cookie is read by its name exactly as the browser has it.
+
+  - Only spaces and tabs around a name or a value are ignored, as in browsers. Any other character belongs to it, so a cookie whose name starts with a no-break space is a different cookie. This holds for zero's signed cookies (sessions, preview mode) and locale cookie, for `useCookie`, for the session cookie of the `dashboard` template, and for how `@pyreon/server` matches the cookies a request sets with those its answer sets.
+  - `useCookie` still decodes a percent-encoded name. A start like `__Host-` or `__Secure-` counts only when the cookie was written with it, unencoded.
+  - When a request has several cookies with one name, the first one is used. The locale cookie and `useCookie` used the last one. The locale cookie skips an empty or undecodable value and takes the next one.
+
+  **Check this if your app changed the `domain` or `path` of a `useCookie` cookie.** Browsers send the cookie with the longest path first and, with equal paths, the older one. So an app that moved from a cookie with a `domain` to one without can keep reading the old value on the next page load, also after `useCookie(...).set()`. Delete the old cookie, with the `domain` and `path` it was set with:
+
+  ```ts
+  document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
+  ```
+
+  An app scaffolded from the `dashboard` template keeps its own copy of `src/lib/session-cookie.ts`. To get the same behaviour, change the line in `readSessionId` to:
+
+  ```ts
+  const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=[ \\t]*((?:[^;]*[^; \\t])?)`).exec(
+    cookie,
+  )?.[1]
+  ```
+
+- [#5564](https://github.com/pyreon/pyreon/pull/5564) [`2428ad6`](https://github.com/pyreon/pyreon/commit/2428ad62de20e2e24b4d43a1ea2da1fe05da51e0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An action with an input schema reads a posted form in one pass over its fields. The object the schema gets is the same as before: a name that is posted more than once becomes an array of its values.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server-rendered page behind a route guard is rendered for every request. ISR does not store it, and no shared cache may keep its response.
+
+  - It applies to a `guard` export on the page or on a layout above it, and to `beforeEnter` or `middleware` on a route record, in string and stream mode, with `mode: 'isr'`, a route's `renderMode` and `createISRHandler`.
+  - A `Cache-Control: public`, `s-maxage` or CDN cache header that your middleware sets on such a page is replaced with `private`. Its generated Open Graph image is `private, no-store`.
+  - For a guard that only picks a locale or redirects, move the check to the page's or layout's `middleware` export: it runs in front of the cache, and the page stays cached.
+  - The dev server and the build name the `isr` routes that have a guard.
+  - If you wrap `createHandler` in `createISRHandler` with a store that survives a deploy (Redis, files), clear the store once after upgrading. A guarded page saved earlier is otherwise served until its `revalidate` time is over, and with `revalidate: false` until you clear it. With `createServer` there is nothing to clear.
+  - If a CDN holds copies of guarded pages, purge them once.
+  - A per-visitor response that had no `Cache-Control` gets `private, no-cache`, like every other page.
+
+- [#5370](https://github.com/pyreon/pyreon/pull/5370) [`3c7fdd9`](https://github.com/pyreon/pyreon/commit/3c7fdd945999556e2281f3f8b3e134b2c196c9fe) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An ISR purge also covers renders in progress. Once `revalidateNow(key)`, `revalidateAll()` or `revalidateTag(tag)` resolves, a render that started before the purge leaves nothing in the store, whether it was still running, reading its body, or writing to a remote store. The next request for the page is a cold render that does not wait for an earlier one.
+
+  When the store cannot delete a page, a purge still tries all the others, 16 at a time, and then rejects: `revalidateNow(key)` when that page is still there, `revalidateTag(tag)` also for a page an earlier purge left behind. The handler remembers such a page (up to 10,000 of them; it logs an error once when it reaches that number), and every later purge of any kind on the same instance tries it again.
+
+  Two limits: a store write that takes longer than `isr.revalidateTimeoutMs` is taken out when it lands, not before the purge resolves, and a custom store without `delete` keeps the pages it has until a revalidation replaces them (`revalidateNow` reports `dropped: false`).
+
+  `revalidateTag` drops the stored pages and, at the same time, asks `tagsForRequest` about all renders in progress. A lookup that fails, or does not answer within `isr.revalidateTimeoutMs`, counts as tagged.
+
+  A store that fails while saving a page costs the cache entry, not the request: the visitor gets the rendered page, and the failure is logged.
+
+  `isr.revalidateTimeoutMs` now also bounds reading the body of a background render. A render that finishes after its timeout is not stored, so it cannot replace a newer page.
+
+  The purge covers the instance the method is called on. Another instance that shares the store can still finish a render it started earlier.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `webVitalsEndpoint` stops reading a body once it passes 4 KiB and answers `413`. It uses the same reader as server actions, so the limit counts bytes and also holds for a body without a `Content-Length`. The answer no longer waits for the rest of the body to be given up.
+
+  `cacheMiddleware` rules and `routeRules` are matched by one wildcard matcher that compares the pattern directly instead of building a regular expression, so matching a path takes time proportional to its length however many wildcards a pattern has. What a cache rule and a route rule match is unchanged.
+
+  In the `revalidate` values a build records, a page with its own static route always has that route's value: `/` next to `[...rest].tsx` used to get the catch-all's. A parameter is a whole path segment, as in the router, so a route such as `[2fa].tsx` gets its value too.
+
+  On the Node adapter, an answer sent before the request body has arrived (a refusal, a body over its limit) no longer blocks the connection. The rest of a body nobody reads is received and dropped, so the client gets the whole answer and its next request on that connection is answered. A client that goes on sending is cut off within about 3 seconds. A body the handler still reads after its answer, such as a `202` with the work in the background, is left to it, also when the connection ends with the answer; such work should start reading before the answer goes out, and has a second to do so unless the answer is an error (status 400 or higher).
+
+  In `@pyreon/http`, `bearer()` and `forwardHeaders()` compare the resolved origin of the request with the resolved origin of the `baseUrl` (or of the inbound request). With a root `baseUrl` such as `/`, that is the page's own origin, in the browser and on the server. For a custom scheme (`app://local`, `capacitor://localhost`, `http+unix://…`) the scheme and host are compared.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server middleware answers with a `Response` and continues by returning nothing. To redirect, return `Response.redirect(new URL('/login', ctx.url), 302)`; to refuse, return `new Response('Forbidden', { status: 403 })`.
+
+  - A `Response` of another class (undici's or node-fetch's) refuses the request with a 500, and a `[Pyreon]` log line names the middleware. `prerender()` stops with that message when its handler gets the `Request` it made.
+  - `false`, a string and an object with its own `redirect` (a string or a `URL`) continue, and the server log says so once per middleware. **From 0.60 on they refuse the request.** Write `(ctx) => { if (isAdminPath(ctx)) return new Response(…) }` instead of `(ctx) => isAdminPath(ctx) && new Response(…)`, and `(ctx) => { ctx.locals.lang = … }` instead of `(ctx) => (ctx.locals.lang = …)`.
+  - Any other value continues, with one development warning per middleware.
+
+  The rule covers app-wide and route middleware, API route handlers, `compose`, `testMiddleware` and `onLimit` of `rateLimitMiddleware`.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Middleware and the router read the same path, for a page and for every request that acts for a page.
+
+  - **One canonical path.** Before the first middleware runs (`createHandler`, zero's `createServer`, `zero dev`), runs of `/` in the request path become one, encoded letters, digits, `-`, `.`, `_` and `~` are decoded, and other escapes get upper-case digits. A `GET` or `HEAD` of a page under another spelling is answered with a `308` to the canonical path on the same origin. Other methods, API routes and framework endpoints are not redirected: `ctx.url` and `ctx.path` are rewritten, and `ctx.req.url` stays as sent. An app's `base` is read in the same form.
+  - **Middleware runs for each URL a request stands for.** A server action, an OG image and a server-island fragment run it for their own URL and then for the page they act for. A page with a second URL (outside `base`, or a param with an escape: `/users/%40me` is `/users/@me`) runs it for both. The first `Response` answers. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left.
+  - **Route middleware follows the router and its pattern.** A page file's `middleware` runs when the router serves that file, so `it/admin.tsx` keeps its own when `it` is also a locale, and also when its pattern matches the path, as before. Its `action` runs only when the router serves that file.
+
+  `oncePerRequest(middleware)` is new (`@pyreon/server`, `@pyreon/zero/middleware`). No API is removed or renamed.
+
+  **What an app can notice**
+
+  - The `308` is answered before any middleware, so a logger or a security-headers middleware does not see that one response.
+  - A proxy that rewrites the path of every request (adds a slash, encodes `~`) makes the browser redirect again and again. Let it pass the path on as it came.
+  - Middleware that reads the path, and what follows it, runs more than once for a server action, an OG image, a server-island fragment, a page whose param has an escape, and every request behind a proxy that removes `base`. If it consumes something (a one-time token), wrap it in `oncePerRequest`. `loggerMiddleware`, `rateLimitMiddleware`, `sessionMiddleware` and `compressionMiddleware` do their work once.
+  - For an action, middleware sees the URL of the page that declares it. Its params are those of the page the action is called from; when that page lacks one, middleware sees the route pattern (`/orgs/:id`) in `ctx.url`, not a value.
+  - `rateLimitMiddleware`: `include: ['/admin/*']` also counts the actions, images and fragments of those pages, and `/login` covers `/login/`. `exclude` on a page exempts that page and its data, not its actions, images or fragments.
+  - A page does not run the `action` of another page file whose pattern also matches its URL: `users/new.tsx` beside `users/[id].tsx`, or `admin/users.tsx` beside `admin/[...rest].tsx`.
+  - A redirect that middleware answers to a fragment request becomes a `403` (unless it goes to the same path, on https or with a trailing slash), so the island keeps its fallback.
+  - Middleware that answers a page's HTML itself also answers that page's OG image and fragments; check `requestUrl(ctx)` first.
+  - An API handler's `url` and `path` have runs of `/` as one; `request.url` is as sent.
+  - A route path written with an escape for a plain character (`/u/%7Ex`) no longer matches. Write `/u/~x`.
+  - Write a rule on a path with the plain character (`/files/R&D`), as the docs say: a visitor can always send that form. A rule in the escaped form alone does not cover it.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The URL guard decides on the string that is written. A URL attribute (`href`, `src`, `action`, `formaction`, `data`, `poster`, `cite`, `xlink:href`) is converted to a string once, the guard decides on that string, and that string is written. `h()` and compiled templates in the browser, both server renderers, `@pyreon/head`, react-compat's resource hints, `<WebView>` when its `reloadKey` changes, and zero's `<Script>` all use the same function. A refused URL means no attribute, on the first render and on an update, in the browser as on the server. zero's `<Script>` reports a refused `src`, which includes every `data:` URL, through `onError` and loads nothing; inline code goes into its `children`. A `TrustedScriptURL` with an allowed text is written as the object it is.
+
+  A URL constant in JSX is checked by the same guard in the browser as on the server, and a compile-time `vbscript:` URL is treated like `javascript:`.
+
+  Event-handler attribute names are recognised in any case, so `ONLOAD` is treated like `onload`. Such a name is left out in the browser as it is on the server, with any value, and a function under it is not called (use `onClick`). A name that is not a handler, such as `once`, is still an ordinary attribute.
+
+  A camelCase handler behind a getter (`get onClick()`) is attached as a listener and runs on the event. It is no longer called at mount.
+
+  `protocol`, `host`, `hash` and the other parts of a link's URL are plain attributes on `<a>` and `<area>`, as the server writes them. `outerHTML` and `outerText` are not props: they replace the element itself, so no renderer writes them, from JSX or from a spread. In development the browser logs a warning that names the props for content.
+
+  A sanitizer registered with `setSanitizer()` is used by the `innerHTML` prop in every browser.
+
+  `@pyreon/head` writes the same attributes in the browser as on the server: `true` is an empty attribute, and `false`, `null`, `undefined` and a refused URL mean no attribute, also on a tag that already has it.
+
+  `@pyreon/primitives` and `@pyreon/zero` need the exact `@pyreon/core` version they are released with, as `@pyreon/runtime-dom` does. Update the `@pyreon/*` packages together.
+
+- [#5331](https://github.com/pyreon/pyreon/pull/5331) [`e31cbeb`](https://github.com/pyreon/pyreon/commit/e31cbebab3122f1a2458f9db6baa7842448f996d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The Standard Schema v1 interfaces (`StandardSchemaV1`, and now also `StandardTypedV1`) are defined in `@pyreon/validation` instead of coming from the third-party `@standard-schema/spec` package. They are types only and structurally identical to the spec, so every schema library that implements Standard Schema (zod, valibot, arktype, Effect Schema, `@pyreon/validate`'s `s`) type-checks against them exactly as before; a type test locks them against the upstream package. `@pyreon/http`, `@pyreon/zero` and `@pyreon/zero-content` import the types from `@pyreon/validation` and no longer depend on `@standard-schema/spec`. `@pyreon/http` now lists `@pyreon/validation` as a regular dependency instead of an optional peer, because its published declarations name the type; its core still imports nothing from it at runtime.
+
+- [#5569](https://github.com/pyreon/pyreon/pull/5569) [`87f6cab`](https://github.com/pyreon/pyreon/commit/87f6cab9e5aaebede4ee2870f4944e260f82a08e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `createISRHandler` stores a page of a page handler only when that handler answered for the request, and said that the page is the same for every visitor. This holds for any function around the handler:
+
+  - One that queues its requests, or hands on copies of them, is cached like the handler itself. So is one that renders by itself with `runWithRequestContext(fn, { request })`.
+  - One that gives the handler a request of its own, or answers without the handler, is asked for every request: those answers are not stored. The console says so once in development. Hand on the `Request` the function gets.
+  - Two more combinations are not stored: `keepCacheFront` around a function that hands on a copy of the request, and a function without `keepCacheFront` around a server whose middleware calls that server again in the same process. Hand on the same `Request` with `keepCacheFront`.
+  - A page that such a function returns compressed is handed on as it is and not stored. Compress in the handler's middleware, which runs in front of the cache, or in front of `createISRHandler`.
+
+  A page is stored only when it was rendered to its end. One with a `<Suspense>` part that was not ready within `suspenseTimeoutMs` is not stored and leaves as `no-store`. A render for the cache goes on when the visitor who asked first leaves: those who wait get the page, and it is stored. `prerender()` reports a page with a part that timed out as an error, with its path, and does not write it.
+
+  A background render that is answered with a redirect or an error keeps the stored page. An answer without a body (`204`, `304`) keeps its status. A function without a page handler, a feed for example, decides itself what is stored, as before.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Prefetching a link no longer runs the route's loaders by default. It loads the route's code; the loaders run at the navigation, after the route's guards.
+
+  The rule: outside a navigation, a loader runs only for the exact URL the router is at (path and query) once its guards have passed, or when its route opted in.
+
+  **To keep a route's data prefetched, opt in**: add `prefetchLoader: true` to its record, or in zero `export const prefetchLoader = true` in the route file (a `true`/`false` literal; anything else fails the build). It states that the loader is safe to run for a visitor who may never open the page or whom its guards refuse: no side effects, and access checked at the data source.
+
+  What changes:
+
+  - `<RouterLink prefetch>` loads the route's code (lazy components, lazy `validateSearch`) and runs only opted-in loaders. It never runs a guard, and never prefetches a server loader.
+  - `prefetchLoaderData(router, path)` follows the same rule. A server warming its router's own URL works as before: the guards, then every loader of the chain.
+  - `preloadRoute(router, path, request)` throws when `path` is not the URL the router is at, as `runServerLoaders` already did. Create the router at the path you render: `createRouter({ routes, url: path })`. To warm another route's code, call `router.preloadComponents(path)`.
+  - `revalidate()` on a page the guards refused runs no local loader.
+  - zero: `<Link>` and `prefetchRoute()` warm code only and inject nothing into `<head>`. `ssg.speculationRules` lists only a page's links to other prerendered pages, and its link scan reads single-quoted and unquoted `href`s.
+
+  Also fixed: under a `base`, the dev server and SSG hand the router the URL with its base, so a route whose own path starts with the base (`/docs/x` under `/docs`) and the base root with a query resolve to the page that renders. `renderWithRouter({ router })` without a `route` settles the router at its own URL.
+
+- [#5409](https://github.com/pyreon/pyreon/pull/5409) [`d780aa7`](https://github.com/pyreon/pyreon/commit/d780aa7a9b84ef3a7e20ef4b1fdd31d7489b7eb0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A redirect after a form post is a 303, so the browser opens the new page with a GET.
+
+  A redirect while the page renders again after a form post is a 303, whatever status it names and wherever it goes. This holds for every redirect the framework makes in answer to a post: an action's `redirect()` (as before), a `redirect()` a loader, a guard or a component makes while the page renders again with the action's result, `requireUser({ redirectTo })`, and the preview handler. The status the redirect asks for (`307` by default) still answers a `GET` or `HEAD`. A redirect your middleware or API route builds itself as a `Response` keeps its status.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On the Node adapter, `request.signal` reaches a handler that only waits for it.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `node`, `bun` and `deno` runners share one static-file resolver, and every request gets an answer.
+
+  - A static path is decoded once and must name a public file inside the client folder. File names that need encoding (`/my%20file.pdf`) are served by all three runners, and the Deno runner now honours `base`. A symlink is served only when it leads to a public file inside the client folder; copy a file that lives elsewhere into `public/`.
+  - All three serve files without an extension (`/.well-known/apple-app-site-association`, `/CNAME`), answer `HEAD` for a file, match file types without regard to case (`/logo.PNG`), and revalidate `sw.js` and `*.webmanifest`. A path that names no file goes to the app, also one with a slash at the end or a malformed escape. The build's records (`_pyreon-*.json`) and platform configuration (`_headers`, `_redirects`, `_routes.json`, `_worker.js`) in the client folder are not served.
+  - The Deno runner needs to read the client folder only: `deno run --allow-net --allow-env --allow-read=dist/client dist/main.js`.
+  - A `TRACE` request is answered with 501, and a response that Node or Deno cannot write with 500. The runners and the dev server keep serving after either.
+  - `safeRedirectLocation` returns a value that is always a valid `Location` header: characters a header cannot carry are percent-encoded, so the redirect names the same URL. The preview endpoint, form posts and the dev server use it too.
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A build and a server start check the functions in `zero({ … })`. `vite.config.ts` is not part of the server, so a function there does not run: `middleware`, `isr.cacheKey`, `isr.responseFilter`, `isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest` belong in `createServer` in `src/entry-server.ts`:
+
+  ```ts
+  // src/entry-server.ts
+  import { createServer } from '@pyreon/zero/server'
+  import { apiRoutes } from 'virtual:zero/api-routes'
+  import { routeMiddleware } from 'virtual:zero/route-middleware'
+  import { routes } from 'virtual:zero/routes'
+
+  export default createServer({
+    routes,
+    routeMiddleware,
+    apiRoutes,
+    config: {
+      middleware: [auth], // from zero({ middleware })
+      isr: { revalidate: 60, cacheKey }, // from zero({ isr })
+    },
+  })
+  ```
+
+  - When the entry does not pass a `middleware`, `isr.cacheKey` or `isr.responseFilter` that `zero({ … })` has, the build stops and prints the lines to add. When the build cannot tell from the entry's source, the built server compares again and does not start without it.
+  - The other three options give a warning, at build and at start. They become errors in 0.60.
+  - A `middleware` list of only `loggerMiddleware()`, `corsMiddleware()`, `compressionMiddleware()` or `varyEncoding()` gives a warning instead, because the app is no less protected without them.
+  - An entry with its own `createServer({ middleware })` gives a warning: check that your function is in it, then remove it from `zero({ … })`. `securityHeaders()` in the entry does not count for a function of your own.
+  - `middleware` with `mode: 'ssg'` or `'spa'` gives a build warning, because static files are served without it.
+  - `zero dev` prints the same when it starts, as a warning.
+
+  The server entry can be `src/entry-server.ts`, `.tsx` or `.js`, in `zero dev` and in the build alike. The build ignored a `.tsx` or `.js` entry until now. It uses one that has a default export and imports from `@pyreon/zero` or `@pyreon/server`; for any other file it warns and generates the entry. A file that imports `createServer` and has a syntax error stops the build with that error. `.ts` comes before the others, with a warning that becomes an error in 0.60, and an SSR or ISR app with a `.tsx` and a `.js` entry does not build.
+
+  `zero dev` now also runs the middleware an entry passes as `createServer({ config: { middleware } })`, as production does.
+
+- Updated dependencies [[`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`b66aad3`](https://github.com/pyreon/pyreon/commit/b66aad3cadccd89ada4f2bee2fb810742a258f3b), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`016e24d`](https://github.com/pyreon/pyreon/commit/016e24d80abb87d83def92987634477cbe466446), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`e31cbeb`](https://github.com/pyreon/pyreon/commit/e31cbebab3122f1a2458f9db6baa7842448f996d), [`87f6cab`](https://github.com/pyreon/pyreon/commit/87f6cab9e5aaebede4ee2870f4944e260f82a08e), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`1a13d81`](https://github.com/pyreon/pyreon/commit/1a13d81280aee0976850825ba768038e65c0228e), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219)]:
+  - @pyreon/runtime-server@0.59.1
+  - @pyreon/core@0.59.1
+  - @pyreon/compiler@0.59.1
+  - @pyreon/head@0.59.1
+  - @pyreon/server@0.59.1
+  - @pyreon/router@0.59.1
+  - @pyreon/validation@0.59.1
+  - @pyreon/vite-plugin@0.59.1
+  - @pyreon/i18n@0.59.1
+  - @pyreon/sized-map@0.59.1
+
 ## 0.59.0
 
 ### Minor Changes

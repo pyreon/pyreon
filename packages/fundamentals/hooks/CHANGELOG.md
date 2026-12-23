@@ -1,5 +1,16 @@
 # @pyreon/hooks
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useLinking().openUrl` opens the same URLs on the web, iOS and Android: `http:`, `https:`, `mailto:`, `tel:` and `sms:`. Any other scheme, such as another app's own (`myapp://…`), is refused with a warning. On Android, `openUrl` returns `false` when the system cannot open the URL, and a link in a `<WebView>` page that cannot be opened is logged.
+
+  On Android, `usePush` receives broadcasts from the app itself on every API level, and logs a failed registration.
+
+- Updated dependencies [[`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219)]:
+  - @pyreon/storage@0.59.1
+
 ## 0.59.0
 
 ### Minor Changes

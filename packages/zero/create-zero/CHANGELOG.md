@@ -1,5 +1,113 @@
 # create-zero
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A cookie is read by its name exactly as the browser has it.
+
+  - Only spaces and tabs around a name or a value are ignored, as in browsers. Any other character belongs to it, so a cookie whose name starts with a no-break space is a different cookie. This holds for zero's signed cookies (sessions, preview mode) and locale cookie, for `useCookie`, for the session cookie of the `dashboard` template, and for how `@pyreon/server` matches the cookies a request sets with those its answer sets.
+  - `useCookie` still decodes a percent-encoded name. A start like `__Host-` or `__Secure-` counts only when the cookie was written with it, unencoded.
+  - When a request has several cookies with one name, the first one is used. The locale cookie and `useCookie` used the last one. The locale cookie skips an empty or undecodable value and takes the next one.
+
+  **Check this if your app changed the `domain` or `path` of a `useCookie` cookie.** Browsers send the cookie with the longest path first and, with equal paths, the older one. So an app that moved from a cookie with a `domain` to one without can keep reading the old value on the next page load, also after `useCookie(...).set()`. Delete the old cookie, with the `domain` and `path` it was set with:
+
+  ```ts
+  document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
+  ```
+
+  An app scaffolded from the `dashboard` template keeps its own copy of `src/lib/session-cookie.ts`. To get the same behaviour, change the line in `readSessionId` to:
+
+  ```ts
+  const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=[ \\t]*((?:[^;]*[^; \\t])?)`).exec(
+    cookie,
+  )?.[1]
+  ```
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New projects get updated Supabase and email integrations. **Upgrading the packages does not change a project you already have**: its files are yours. If you created it with `--integrations supabase` or `email`, follow the steps below.
+
+  **What is new**
+
+  - **Supabase**: a client belongs to one visitor. `src/lib/supabase.ts` exports `supabaseFor(request)`, which builds a client that queries as the visitor who sent the request, and `supabaseAuth()`, which builds one for a single auth call. `src/lib/db.ts` documents the row-level security its tables need, with starting policies.
+  - **Signing out** ends the visitor's session at Supabase. It no longer needs `SUPABASE_SERVICE_ROLE_KEY`.
+  - **Dashboard**: the pages load their rows on the server, in `.server.ts` loaders, and the `/app` layout's `middleware` checks the session before every page and its data.
+  - **Email**: the welcome route exists only in development; a production build answers 404. Links in emails use the new `APP_URL` setting.
+  - **Development**: with an integration, `vite.config.ts` gives server code the values in `.env.local`.
+  - `.gitignore` covers every `.env` file and `.dev.vars`; `.env.example` stays tracked.
+  - `--help`, usage errors and the comments in generated files show the scoped commands: `bun create @pyreon/zero` and `bun create @pyreon/multiplatform`.
+
+  **Update an existing project**
+
+  **Upgrade the `@pyreon/*` packages of your app to this release first.** Then create a fresh project next to yours, with the template and integrations you used, and copy files from it. In a monorepo project the paths are under `apps/web/`.
+
+  ```bash
+  npm create @pyreon/zero@latest reference -- --template dashboard --integrations supabase,email --yes
+  ```
+
+  With the Supabase integration:
+
+  1. Copy `src/lib/supabase.ts` and `src/lib/visitor-token.ts`. The shared `supabase` export is gone.
+  2. Change your own server code that imported it. `request` is the request being answered: `ctx.request` in a loader or an API route.
+
+     | Before                                | After                                   |
+     | ------------------------------------- | --------------------------------------- |
+     | `supabase.from('invoices')`           | `supabaseFor(request).from('invoices')` |
+     | `supabase.auth.signInWithPassword(…)` | `supabaseAuth().signInWithPassword(…)`  |
+
+  3. On the `dashboard` template, also copy the files below. If you edited one, carry your edits over.
+     - `src/lib/auth.ts`, `src/lib/db.ts`, `src/lib/models.ts`
+     - `src/routes/app/_layout.tsx`
+     - `src/routes/app/dashboard.tsx`, `users.tsx`, `invoices/index.tsx`, `invoices/[id].tsx`, and the `.server.ts` file next to each
+     - If you created the project before 0.54.0: `src/lib/session-cookie.ts`, `credentials.ts` and `post-credentials.ts`, `src/routes/api/*.ts`, `src/routes/login.tsx` and `signup.tsx`
+  4. For a page of your own that reads from `lib/db.ts`, move the call into a `.server.ts` loader next to the page and read it with `useLoaderData()`, as `users.tsx` does.
+  5. Set up row-level security on `users` and `invoices`, in this order.
+
+     First, give each invoice an owner. `on delete cascade` removes a visitor's invoices together with their account. Without it, an account that has invoices cannot be deleted.
+
+     ```sql
+     alter table public.invoices
+       add column owner_id uuid default auth.uid()
+         references auth.users (id) on delete cascade;
+     -- set owner_id on the rows you already have, then:
+     alter table public.invoices alter column owner_id set not null;
+     ```
+
+     Next, list the policies you already have, and drop the ones on these two tables that allow more than you want. Postgres allows a row if any one policy allows it, so a new policy does not narrow an old one.
+
+     ```sql
+     select tablename, policyname, roles, cmd, qual, with_check
+     from pg_policies where schemaname = 'public';
+     ```
+
+     `qual` is the rule for reading and changing rows, `with_check` the rule for new values.
+
+     Then run the statements from the comment in `src/lib/db.ts`, from the first `alter table … enable row level security` to the end. Skip the `create table` statements above them, because your tables exist.
+
+     Visitors now see their own profile and their own invoices. `users.id` must be the visitor's id in `auth.users`. Write wider policies for anyone who should see more. Server code that uses the service role key must set `owner_id` itself when it inserts an invoice.
+
+  With the email integration:
+
+  1. Copy `src/lib/email.ts` and `src/routes/api/email/welcome.ts`.
+  2. Set `APP_URL` in production to the public address of the app.
+  3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
+
+  With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
+
+  In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
+
+  ```text
+  .env*
+  !.env.example
+  .dev.vars
+  ```
+
+- [#5563](https://github.com/pyreon/pyreon/pull/5563) [`215ab37`](https://github.com/pyreon/pyreon/commit/215ab3797fc3c0abbd454e6b1916b3eb548a9108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New projects start without faults on their pages.
+
+  - The `+ New Post` link is there only with the feature that brings its page. Before, the default app project linked to a 404.
+  - The posts feature is added to the app template only. Blog and dashboard projects got a form that led to a page they do not have.
+  - The header of the app template wraps on a phone instead of making every page scroll sideways.
+  - Every text colour has a contrast of at least 4.5:1 on every background, in light and dark mode. Links use the new `--c-accent-text`. Links inside a sentence of the dashboard template are underlined.
+
 ## 0.59.0
 
 No changes in this release.

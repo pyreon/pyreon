@@ -1,5 +1,12 @@
 # @pyreon/command
 
+## 0.59.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/hotkeys@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes

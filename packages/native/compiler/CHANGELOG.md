@@ -1,5 +1,13 @@
 # @pyreon/native-compiler
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5295](https://github.com/pyreon/pyreon/pull/5295) [`85efcf4`](https://github.com/pyreon/pyreon/commit/85efcf4d0f4e310933c55a7b0ecfa2d4c99a00bb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, a prefix `++i` / `--i` read as a value now gives the stepped value. It used to be compiled exactly like the postfix `i++`, so `const b = ++i`, `xs[++i]`, `while (++i < n)` and `f(++i)` read the value before the step, with no warning ([#5287](https://github.com/pyreon/pyreon/issues/5287)). On iOS, an increment inside a statement condition (`while (i++ < n)`) also did not build; it does now.
+- Updated dependencies [[`b66aad3`](https://github.com/pyreon/pyreon/commit/b66aad3cadccd89ada4f2bee2fb810742a258f3b), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`016e24d`](https://github.com/pyreon/pyreon/commit/016e24d80abb87d83def92987634477cbe466446), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`1a13d81`](https://github.com/pyreon/pyreon/commit/1a13d81280aee0976850825ba768038e65c0228e)]:
+  - @pyreon/compiler@0.59.1
+
 ## 0.59.0
 
 ### Minor Changes
