@@ -5,7 +5,7 @@
   "date": "2026-11-11"
  },
  "current": {
-  "pageCount": 251,
+  "pageCount": 252,
   "pages": [
    {
     "path": "a11y.md",
@@ -233,8 +233,13 @@
     "href": "/docs/guides/state-management"
    },
    {
+    "path": "guides/style-your-app.md",
+    "title": "Style your app",
+    "href": "/docs/guides/style-your-app"
+   },
+   {
     "path": "guides/styling-theming.md",
-    "title": "Styling & Theming",
+    "title": "Build a design system",
     "href": "/docs/guides/styling-theming"
    },
    {
@@ -409,7 +414,7 @@
    },
    {
     "path": "native-compat.md",
-    "title": "Native marker contract",
+    "title": "Pyreon components in compat apps",
     "href": "/docs/native-compat"
    },
    {
@@ -2264,7 +2269,7 @@
        "href": "/docs/svelte-compat"
       },
       {
-       "title": "Native marker contract",
+       "title": "Pyreon components in compat apps",
        "href": "/docs/native-compat"
       }
      ]
@@ -2374,6 +2379,14 @@
     {
      "title": "Stores vs signals vs models",
      "href": "/docs/patterns/state-management"
+    },
+    {
+     "title": "Style your app",
+     "href": "/docs/guides/style-your-app"
+    },
+    {
+     "title": "Build a design system",
+     "href": "/docs/guides/styling-theming"
     },
     {
      "title": "Styling and theming with styled + PyreonUI",
@@ -2997,9 +3010,9 @@
    },
    {
     "path": "native-compat.md",
-    "title": "Native marker contract",
+    "title": "Pyreon components in compat apps",
     "placedIn": "Developer tools › Migrate",
-    "note": "Contract for library authors (nativeCompat()), not a migration guide."
+    "note": "How to use Pyreon components, your own included, in an app on a compat layer."
    },
    {
     "path": "migrating-from-angular.md",

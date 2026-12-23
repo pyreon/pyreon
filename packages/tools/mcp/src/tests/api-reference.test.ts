@@ -402,7 +402,7 @@ describe('api-reference', () => {
       const entry = API_REFERENCE['core/splitProps']
       expect(entry?.notes).toContain('reactivity')
       expect(entry?.mistakes).toContain('Object.hasOwn')
-      expect(entry?.mistakes?.split('\n').length).toBe(4)
+      expect(entry?.mistakes?.split('\n').length).toBe(5)
     })
 
     it('onMount documents cleanup return value', () => {

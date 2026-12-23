@@ -1,493 +1,573 @@
 ---
 title: "Examples"
-description: "A gallery of 126 runnable Pyreon examples — every one mounted live on this page, grouped by topic."
+description: "127 live examples you can use on this page, each with its code, and whole example apps to read."
 ---
 
-Every example below is a **real, typechecked Pyreon component mounted live on this page** — no sandbox, no install. 126 examples across 44 topics. (Generated from `docs/src/examples/` by `docs/scripts/gen-examples-gallery.ts`.)
+127 small examples run right on this page. Try them, then press **Show code** to see the whole file.
+
+## Example apps
+
+These are whole apps in the Pyreon repository. They run there together with the source of the packages, so read them for ideas and [start your own project](/docs/quickstart) with the scaffolder.
+
+| App | What you can see in it |
+| --- | --- |
+| [Kanban board](https://github.com/pyreon/pyreon/tree/main/examples/kanban) | Data inside data with State Tree, drag and drop, saved in the browser |
+| [Hacker News reader](https://github.com/pyreon/pyreon/tree/main/examples/hn-clone) | Many pages, live data from a public API, bookmarks, search |
+| [Shared board](https://github.com/pyreon/pyreon/tree/main/examples/collab-board) | Two people change one board at the same time |
+| [Islands](https://github.com/pyreon/pyreon/tree/main/examples/islands-showcase) | Six islands on one page, each one starts at a different moment |
+| [App showcase](https://github.com/pyreon/pyreon/tree/main/examples/app-showcase) | One app with about 30 packages: blog, shop, chat, diagrams and more |
+| [Bookshelf](https://github.com/pyreon/pyreon/tree/main/examples/lathe-bookshelf) | An app generated from an OpenAPI file |
+| [Component workshop](https://github.com/pyreon/pyreon/tree/main/examples/atlas-workshop) | A component library in the Atlas workbench |
+| [Today](https://github.com/pyreon/pyreon/tree/main/examples/native-showcase) | One source for web, iOS and Android (experimental) |
+| [React, Preact, Vue, Solid, Svelte](https://github.com/pyreon/pyreon/tree/main/examples/compat) | Small apps written with the API of another framework |
 
 ## Shared state and effects
 
-### Bridge Counter Button
+Explained in [Live Examples](/docs/live-examples).
+
+### One signal in two examples: the button
 
 <Example file="./examples/bridge-counter-button" />
 
-### Bridge Counter Readout
+### One signal in two examples: the number
 
 <Example file="./examples/bridge-counter-readout" />
 
-### Effects Log
+### Effect rerunning on signal change
 
 <Example file="./examples/effects-log" />
 
-## A11y
+## Accessibility
 
-### Save Button Live Region
+Explained in [Accessibility primitives (a11y)](/docs/a11y).
+
+### announce() + &lt;LiveRegion&gt; + &lt;VisuallyHidden&gt;
 
 <Example file="./examples/a11y/save-button-live-region" />
 
 ## Attrs
 
-### Button Variant Chain
+Explained in [Attrs](/docs/attrs).
+
+### A .attrs() chain
 
 <Example file="./examples/attrs/button-variant-chain" />
 
 ## Auth
 
-### Attempt Limiter
+Explained in [Auth](/docs/auth).
+
+### createAttemptLimiter
 
 <Example file="./examples/auth/attempt-limiter" />
 
-### Oidc Sign In
+### useOidc — a full sign-in, verified end to end
 
 <Example file="./examples/auth/oidc-sign-in" />
 
-### Pkce Explorer
+### PKCE — verifier and S256 challenge
 
 <Example file="./examples/auth/pkce-explorer" />
 
-### Return To Guard
+### createGuard and safeReturnTo
 
 <Example file="./examples/auth/return-to-guard" />
 
-### Signed Session
+### Signed sessions — tamper, rotate, revoke
 
 <Example file="./examples/auth/signed-session" />
 
-### Totp Live
+### TOTP — live codes and single-use verification
 
 <Example file="./examples/auth/totp-live" />
 
 ## Charts
 
-### Gallery 100k
+Explained in [Charts](/docs/charts), [Chart Gallery](/docs/charts-gallery).
+
+### 100,000 points, redrawn
 
 <Example file="./examples/charts/gallery-100k" />
 
-### Gallery Bar Colors
+### Per-datum colour
 
 <Example file="./examples/charts/gallery-bar-colors" />
 
-### Gallery Bar Geometry
+### Bar width and gaps
 
 <Example file="./examples/charts/gallery-bar-geometry" />
 
-### Gallery Bars
+### Orders by channel
 
 <Example file="./examples/charts/gallery-bars" />
 
-### Gallery Bars Time
+### Daily revenue with missing days
 
 <Example file="./examples/charts/gallery-bars-time" />
 
-### Gallery Boxplot
+### Boxplot
 
 <Example file="./examples/charts/gallery-boxplot" />
 
-### Gallery Calendar
+### Calendar
 
 <Example file="./examples/charts/gallery-calendar" />
 
-### Gallery Candlestick
+### Candlesticks with a navigator
 
 <Example file="./examples/charts/gallery-candlestick" />
 
-### Gallery Chord
+### Chord
 
 <Example file="./examples/charts/gallery-chord" />
 
-### Gallery Direct Labels
+### Direct labels
 
 <Example file="./examples/charts/gallery-direct-labels" />
 
-### Gallery Donut
+### Donut
 
 <Example file="./examples/charts/gallery-donut" />
 
-### Gallery Funnel
+### Funnel
 
 <Example file="./examples/charts/gallery-funnel" />
 
-### Gallery Gantt
+### Gantt
 
 <Example file="./examples/charts/gallery-gantt" />
 
-### Gallery Gauge
+### Gauge
 
 <Example file="./examples/charts/gallery-gauge" />
 
-### Gallery Graph
+### Graph
 
 <Example file="./examples/charts/gallery-graph" />
 
-### Gallery Heatmap
+### Heatmap
 
 <Example file="./examples/charts/gallery-heatmap" />
 
-### Gallery Horizontal
+### Horizontal bars
 
 <Example file="./examples/charts/gallery-horizontal" />
 
-### Gallery Map
+### Map with holes, selection and feature properties
 
 <Example file="./examples/charts/gallery-map" />
 
-### Gallery Map Bubbles
+### Bubble map with a size key
 
 <Example file="./examples/charts/gallery-map-bubbles" />
 
-### Gallery Map Flows
+### Flows along great circles
 
 <Example file="./examples/charts/gallery-map-flows" />
 
-### Gallery Map Us
+### US states in Albers USA
 
 <Example file="./examples/charts/gallery-map-us" />
 
-### Gallery Map World
+### World choropleth: Equal Earth, sphere, graticule, no-data hatch, fit to a country
 
 <Example file="./examples/charts/gallery-map-world" />
 
-### Gallery Parallel
+### Parallel coordinates
 
 <Example file="./examples/charts/gallery-parallel" />
 
-### Gallery Polar
+### Polar
 
 <Example file="./examples/charts/gallery-polar" />
 
-### Gallery Radar
+### Radar
 
 <Example file="./examples/charts/gallery-radar" />
 
-### Gallery Rank Inverse
+### Rank and depth, inverted
 
 <Example file="./examples/charts/gallery-rank-inverse" />
 
-### Gallery River
+### River
 
 <Example file="./examples/charts/gallery-river" />
 
-### Gallery Sankey
+### Sankey
 
 <Example file="./examples/charts/gallery-sankey" />
 
-### Gallery Scales
+### Linear, sqrt, symlog and log x
 
 <Example file="./examples/charts/gallery-scales" />
 
-### Gallery Single Axis
+### Single axis
 
 <Example file="./examples/charts/gallery-single-axis" />
 
-### Gallery Sliding Window
+### Sliding window
 
 <Example file="./examples/charts/gallery-sliding-window" />
 
-### Gallery Stream
+### Streaming
 
 <Example file="./examples/charts/gallery-stream" />
 
-### Gallery Sunburst
+### Sunburst
 
 <Example file="./examples/charts/gallery-sunburst" />
 
-### Gallery Time Axis
+### Time axis
 
 <Example file="./examples/charts/gallery-time-axis" />
 
-### Gallery Tree
+### Tree
 
 <Example file="./examples/charts/gallery-tree" />
 
-### Gallery Treemap
+### Treemap
 
 <Example file="./examples/charts/gallery-treemap" />
 
-### Gallery Trend
+### Revenue against target
 
 <Example file="./examples/charts/gallery-trend" />
 
-### Plot Grammar
+### The grammar — marks as children, a Show around one
 
 <Example file="./examples/charts/plot-grammar" />
 
-### Plot Marks
+### Marks, reactivity and formatting
 
 <Example file="./examples/charts/plot-marks" />
 
-### Plot Marks Intervals
+### The marks that are not one value per category
 
 <Example file="./examples/charts/plot-marks-intervals" />
 
-### Plot Theme
+### Themes — mode, palette and a live flip
 
 <Example file="./examples/charts/plot-theme" />
 
 ## Code
 
-### Reactive Code Editor
+Explained in [Code Editor](/docs/code).
+
+### Signal-backed editor
 
 <Example file="./examples/code/reactive-code-editor" />
 
 ## Coolgrid
 
-### 12 Column Responsive Grid
+Explained in [Coolgrid](/docs/coolgrid).
+
+### 12-column responsive grid
 
 <Example file="./examples/coolgrid/12-column-responsive-grid" />
 
 ## Core
 
-### Component Body Runs Once Only Thunks Re Run
+Explained in [@pyreon/core](/docs/core).
+
+### The component runs once, only the number changes
 
 <Example file="./examples/core/component-body-runs-once-only-thunks-re-run" />
 
-### Core Error Boundary
+### ErrorBoundary — break shows the fallback, reset recovers
 
 <Example file="./examples/core/core-error-boundary" />
 
-### Core For List
+### For — add/remove tiles, keyed reconciliation touches only that row
 
 <Example file="./examples/core/core-for-list" />
 
-### Core Show Toggle
+### Show — toggle swaps the panel for the fallback
 
 <Example file="./examples/core/core-show-toggle" />
 
-### Core Switch Match
+### Switch / Match — cycle the signal, one panel shows at a time
 
 <Example file="./examples/core/core-switch-match" />
 
-### H Reactive Children Reactive Class
+### h() — reactive children + reactive class
 
 <Example file="./examples/core/h-reactive-children-reactive-class" />
 
 ## Drag & Drop
 
-### Drag To Reorder Usesortable Distilled
+Explained in [Drag & Drop](/docs/dnd).
+
+### Drag-to-reorder with useSortable
 
 <Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" />
 
 ## Document
 
-### One Document Tree Many Formats Markdown Preview
+Explained in [Document](/docs/document).
+
+### One document tree → many formats (markdown preview)
 
 <Example file="./examples/document/one-document-tree-many-formats-markdown-preview" />
 
 ## Elements
 
-### Three Slot Layout Before Content After
+Explained in [Elements](/docs/elements).
+
+### Three-slot layout — [before] [content] [after]
 
 <Example file="./examples/elements/three-slot-layout-before-content-after" />
 
 ## Feature
 
-### Definefeature Crud From A Schema
+Explained in [Feature](/docs/feature).
+
+### defineFeature — CRUD from a schema
 
 <Example file="./examples/feature/definefeature-crud-from-a-schema" />
 
 ## Flow
 
-### Flow Playground
+Explained in [Flow](/docs/flow).
+
+### Flow playground
 
 <Example file="./examples/flow/flow-playground" />
 
-### Node Graph Drag Select Connect
+### Node graph — drag, select, connect
 
 <Example file="./examples/flow/node-graph-drag-select-connect" />
 
 ## Form
 
-### Disabled Read Only Fields
+Explained in [Form](/docs/form).
+
+### Disabled & read-only fields
 
 <Example file="./examples/form/disabled-read-only-fields" />
 
-### Dot Path Leaf Fields
+### Dot-path leaf fields — per-leaf validation + nested submit payload
 
 <Example file="./examples/form/dot-path-leaf-fields" />
 
-### Field Validation Error Gating On Blur
+### Field validation — error gating on blur
 
 <Example file="./examples/form/field-validation-error-gating-on-blur" />
 
 ## Head
 
-### Live Title And Meta Preview
+Explained in [@pyreon/head](/docs/head).
+
+### Reactive title + meta
 
 <Example file="./examples/head/live-title-and-meta-preview" />
 
 ## Hooks
 
-### Useclickoutside Dismiss Panel
+Explained in [Hooks](/docs/hooks).
+
+### useClickOutside — press outside to dismiss
 
 <Example file="./examples/hooks/useclickoutside-dismiss-panel" />
 
-### Usecounter Clamped
+### useCounter — clamped counter
 
 <Example file="./examples/hooks/usecounter-clamped" />
 
-### Usefocus Ring Tiles
+### useFocus — Tab between the tiles to light them
 
 <Example file="./examples/hooks/usefocus-ring-tiles" />
 
-### Usehover Color Tiles
+### useHover — hover to color the tiles
 
 <Example file="./examples/hooks/usehover-color-tiles" />
 
-### Useprevious Lag Swatches
+### usePrevious — the previous swatch lags one step
 
 <Example file="./examples/hooks/useprevious-lag-swatches" />
 
-### Usetoggle Disclosure Pattern
+### useToggle — disclosure pattern
 
 <Example file="./examples/hooks/usetoggle-disclosure-pattern" />
 
 ## Hotkeys
 
-### Hotkeys Key Tiles
+Explained in [Hotkeys](/docs/hotkeys).
+
+### Number keys 1–4 (or a click) each toggle their tile
 
 <Example file="./examples/hotkeys/hotkeys-key-tiles" />
 
-### Hotkeys Keypress Recorder
+### Hotkeys — keypress recorder
 
 <Example file="./examples/hotkeys/hotkeys-keypress-recorder" />
 
-### Hotkeys Move Dot
+### Arrow keys (or the pads) move the dot
 
 <Example file="./examples/hotkeys/hotkeys-move-dot" />
 
-## Http
+## HTTP
 
-### Mocked Crud Endpoints
+Explained in [HTTP](/docs/http).
+
+### Endpoints — mocked GET + POST, schema-validated
 
 <Example file="./examples/http/mocked-crud-endpoints" />
 
-## i18n
+## Translations
 
-### I18n Switch Locale Translate
+Explained in [i18n](/docs/i18n).
+
+### i18n — switch locale, translate
 
 <Example file="./examples/i18n/i18n-switch-locale-translate" />
 
 ## Kinetic
 
-### Animated Transition Opacity Transform
+Explained in [Kinetic](/docs/kinetic).
+
+### Animated transition — opacity + transform
 
 <Example file="./examples/kinetic/animated-transition-opacity-transform" />
 
 ## Machine
 
-### State Machine Only Valid Transitions Fire
+Explained in [Machine](/docs/machine).
+
+### State machine — only valid transitions fire
 
 <Example file="./examples/machine/state-machine-only-valid-transitions-fire" />
 
-### Toggle On Off
+### Toggle — the smallest state machine
 
 <Example file="./examples/machine/toggle-on-off" />
 
-### Traffic Light Cycle
+### Traffic light — matches() drives the visual
 
 <Example file="./examples/machine/traffic-light-cycle" />
 
 ## Permissions
 
-### Permissions Reactive Can
+Explained in [Permissions](/docs/permissions).
+
+### Permissions — reactive can()
 
 <Example file="./examples/permissions/permissions-reactive-can" />
 
-### Rbac Role Tiles
+### RBAC — a role switch lights the permitted tiles
 
 <Example file="./examples/permissions/rbac-role-tiles" />
 
-### Wildcard Grant Tiles
+### Wildcard — one grant lights the whole namespace
 
 <Example file="./examples/permissions/wildcard-grant-tiles" />
 
 ## Primitives
 
-### Todo App
+Explained in [@pyreon/primitives](/docs/primitives).
+
+### Quick start
 
 <Example file="./examples/primitives/todo-app" />
 
 ## Query
 
-### Usequery Fetch Cache By Key
+Explained in [Query](/docs/query).
+
+### useQuery — fetch + cache by key
 
 <Example file="./examples/query/usequery-fetch-cache-by-key" />
 
 ## Reactivity
 
-### Computed Derived Values
+Explained in [@pyreon/reactivity](/docs/reactivity).
+
+### Computed — derived values
 
 <Example file="./examples/reactivity/computed-derived-values" />
 
-### Effects Side Effects On Signal Change
+### Effects — side effects on signal change
 
 <Example file="./examples/reactivity/effects-side-effects-on-signal-change" />
 
-### Signals Read Write React
+### Signals — read, write, react
 
 <Example file="./examples/reactivity/signals-read-write-react" />
 
 ## Rich Text
 
-### Toolbar And Word Count
+Explained in [Rich Text](/docs/rich-text).
+
+### Toolbar + word count
 
 <Example file="./examples/rich-text/toolbar-and-word-count" />
 
 ## Rocketstyle
 
-### Multi Dimensional Button
+Explained in [Rocketstyle](/docs/rocketstyle).
+
+### state + size + variant, live
 
 <Example file="./examples/rocketstyle/multi-dimensional-button" />
 
 ## Router
 
-### Router Signal Backed Path Matching
+Explained in [@pyreon/router](/docs/router).
+
+### Router — signal-backed path matching
 
 <Example file="./examples/router/router-signal-backed-path-matching" />
 
 ## Runtime DOM
 
-### Mount Reactive Children
+Explained in [@pyreon/runtime-dom](/docs/runtime-dom).
+
+### mount() + reactive children
 
 <Example file="./examples/runtime-dom/mount-reactive-children" />
 
-### Runtime Keepalive Vs Show
+### KeepAlive keeps the bar's height across a toggle; Show resets it
 
 <Example file="./examples/runtime-dom/runtime-keepalive-vs-show" />
 
 ## Rx
 
-### Rx Aggregation Sum Avg Max
+Explained in [Rx](/docs/rx).
+
+### rx — aggregation (sum / avg / max)
 
 <Example file="./examples/rx/rx-aggregation-sum-avg-max" />
 
-### Rx Composable Reactive Pipeline
+### rx — composable reactive pipeline
 
 <Example file="./examples/rx/rx-composable-reactive-pipeline" />
 
-### Rx Map Derived Bars
+### map — the derived row stays twice the source, automatically
 
 <Example file="./examples/rx/rx-map-derived-bars" />
 
-### Rx Pipe Filter Bars
+### pipe — filter then map in one computed; green bars appear as values cross the threshold
 
 <Example file="./examples/rx/rx-pipe-filter-bars" />
 
 ## State Tree
 
-### St Model Progress Tiles
+Explained in [State Tree](/docs/state-tree).
+
+### Actions — next/back light the tiles, the view glows when complete
 
 <Example file="./examples/state-tree/st-model-progress-tiles" />
 
-### St Model Views Bars
+### Views — the derived bar stays twice the state bar
 
 <Example file="./examples/state-tree/st-model-views-bars" />
 
-### State Tree History Undo
+### State tree — history & undo
 
 <Example file="./examples/state-tree/state-tree-history-undo" />
 
 ## Storage
+
+Explained in [Storage](/docs/storage).
 
 ### Reactive Storage
 
@@ -495,35 +575,51 @@ Every example below is a **real, typechecked Pyreon component mounted live on th
 
 ## Store
 
-### Counter Store Signals Derived
+Explained in [Store](/docs/store).
+
+### Counter store — signals + derived
 
 <Example file="./examples/store/counter-store-signals-derived" />
 
-### Global Shared Store
+### Singleton — two panels, one store, bars grow together
 
 <Example file="./examples/store/global-shared-store" />
 
-### Store Color Channels
+### Per-field writes — store.r.set() recolors the swatch
 
 <Example file="./examples/store/store-color-channels" />
 
-### Todo Store List Derived Count
+### Todo store — list + derived count
 
 <Example file="./examples/store/todo-store-list-derived-count" />
 
 ## Styler
 
-### Dynamic Styling
+Explained in [Styler](/docs/styler).
+
+### Fixed colours, live text size
 
 <Example file="./examples/styler/dynamic-styling" />
 
+## Styling
+
+Explained in [Style your app](/docs/guides/style-your-app).
+
+### A button that changes its style on a click
+
+<Example file="./examples/styling/like-button" />
+
 ## Sync
 
-### Synced List Crdt
+Explained in [Sync](/docs/sync).
+
+### Synced list (CRDT) — a synced value is a signal
 
 <Example file="./examples/sync/synced-list-crdt" />
 
 ## Table
+
+Explained in [Table](/docs/table).
 
 ### Sortable Table
 
@@ -531,37 +627,43 @@ Every example below is a **real, typechecked Pyreon component mounted live on th
 
 ## Toast
 
+Explained in [Toast](/docs/toast).
+
 ### Toast Notifications
 
 <Example file="./examples/toast/toast-notifications" />
 
-## Tutorial
+## Build a todo app
 
-### Todo 1 List
+Explained in [Build a Real App in 30 Minutes](/docs/build-an-app).
+
+### Step 1: a list
 
 <Example file="./examples/tutorial/todo-1-list" />
 
-### Todo 2 Add
+### Step 2: add a todo
 
 <Example file="./examples/tutorial/todo-2-add" />
 
-### Todo 3 Toggle
+### Step 3: mark it as done
 
 <Example file="./examples/tutorial/todo-3-toggle" />
 
-### Todo 4 Counts
+### Step 4: count what is left
 
 <Example file="./examples/tutorial/todo-4-counts" />
 
-### Todo 5 Filter
+### Step 5: filter the list
 
 <Example file="./examples/tutorial/todo-5-filter" />
 
-### Todo App
+### The finished app
 
 <Example file="./examples/tutorial/todo-app" />
 
 ## UI Core
+
+Explained in [UI Core](/docs/ui-core).
 
 ### Theme Mode Provider
 
@@ -569,23 +671,31 @@ Every example below is a **real, typechecked Pyreon component mounted live on th
 
 ## Unistyle
 
+Explained in [Unistyle](/docs/unistyle).
+
 ### Live Breakpoint Detection
 
 <Example file="./examples/unistyle/live-breakpoint-detection" />
 
 ## URL State
 
-### Url Synced State
+Explained in [URL State](/docs/url-state).
+
+### URL-synced State
 
 <Example file="./examples/url-state/url-synced-state" />
 
 ## Validate
 
-### Reactive Parse With Field Metadata
+Explained in [Validate — validator + Standard Schema DX](/docs/validate).
+
+### withField + parseReactive
 
 <Example file="./examples/validate/reactive-parse-with-field-metadata" />
 
 ## Validation
+
+Explained in [Validation](/docs/validation).
 
 ### Field Validation
 
@@ -593,6 +703,8 @@ Every example below is a **real, typechecked Pyreon component mounted live on th
 
 ## Virtual
 
-### Virtual Scrolling 10 000 Rows
+Explained in [Virtual](/docs/virtual).
+
+### Virtual Scrolling (10,000 rows)
 
 <Example file="./examples/virtual/virtual-scrolling-10-000-rows" />

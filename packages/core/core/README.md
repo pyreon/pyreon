@@ -77,21 +77,28 @@ function App() {
 Components run once. What's reactive depends on **where** you read a signal:
 
 ```tsx
-// REACTIVE — compiler wraps DOM text in an accessor
-<div>{name()}</div>
+function List(props: { name: string; items: Item[] }) {
+  // STATIC: read once, when the component is created
+  const { items } = props
 
-// REACTIVE — explicit accessor
-<div>{`Hi ${name()}`}</div>
+  return (
+    <section>
+      {/* REACTIVE: text and props that read a prop or a signal */}
+      <h2>{props.name}</h2>
+      <Badge label={`Hi ${props.name}`} />
 
-// REACTIVE — props read inside a reactive scope
-<Comp title={name()} />
+      {/* REACTIVE: follows a new list */}
+      <For each={props.items} by={(item) => item.id}>
+        {(item) => <p>{item.name}</p>}
+      </For>
 
-// STATIC — destructured at component setup, captured once
-const { items } = props
-return <For each={items} ...>...</For>   // items is frozen at first read
-
-// REACTIVE — read live
-return <For each={props.items} ...>...</For>
+      {/* STATIC: stays on the first list */}
+      <For each={items} by={(item) => item.id}>
+        {(item) => <p>{item.name}</p>}
+      </For>
+    </section>
+  )
+}
 ```
 
 `const x = props.y` IS reactive: the compiler inlines `props.y` back at the use site when `x` is a `const`. `let x = props.y` is static (mutable, not safe to inline).
@@ -105,8 +112,7 @@ onMount(() => {
 })
 
 onUnmount(() => { /* … */ })
-onUpdate(() => { /* … */ })
-onErrorCaptured((err, info) => { /* return true to stop propagation */ })
+onUpdate(() => { /* after an effect of this component has run again */ })
 ```
 
 `onMount`'s return value is the cleanup function — there's no separate `useEffect`-style pair. Hook arrays are lazy-allocated; components with no hooks pay zero cost.
@@ -131,24 +137,27 @@ return <div>{getMode()}</div>
 ## Control flow
 
 ```tsx
-<Show when={isReady()}>{() => <Page />}</Show>
-<Show when={count} fallback={<Loading />}>{(n) => <p>{n}</p>}</Show>
+<Show when={() => isReady()} fallback={<Loading />}>
+  <Page />
+</Show>
 
 <Switch fallback={<NotFound />}>
-  <Match when={isAdmin()}><AdminPanel /></Match>
-  <Match when={isUser()}><UserPanel /></Match>
+  <Match when={() => isAdmin()}><AdminPanel /></Match>
+  <Match when={() => isUser()}><UserPanel /></Match>
 </Switch>
 
 <For each={items} by={item => item.id}>
   {(item) => <li>{item.name}</li>}
 </For>
 
-<Portal mount={document.body}><Modal /></Portal>
+<Portal target={document.body}><Modal /></Portal>
 <Dynamic component={tag()} {...props} />
-<Defer>{() => <Heavy />}</Defer>   // mount after first paint
+
+// Download and show the component when it scrolls into view
+<Defer on="visible" chunk={() => import('./Heavy')} fallback={<Loading />} />
 ```
 
-`<For>` uses **`by`** (not `key`) — JSX reserves `key` as a VNode reconciliation prop. `Show` / `Match` accept either a value (`when={isOpen()}`) or an accessor (`when={() => isOpen()}`) — both work, but only the accessor form re-evaluates on signal change.
+`<For>` uses **`by`** (not `key`) — JSX reserves `key` as a VNode reconciliation prop. For a condition that changes, give `Show` and `Match` a function: `when={() => isOpen()}`.
 
 ## Suspense + lazy
 
@@ -186,12 +195,12 @@ There is **no default for `error`** — `<ErrorBoundary>` cannot catch it. A rea
 import { splitProps, mergeProps, cx, createUniqueId } from '@pyreon/core'
 
 function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ['variant', 'size'])
+  const [local, rest] = splitProps(props, ['variant', 'size', 'children'])
   const merged = mergeProps({ type: 'button' }, rest)
   const id = createUniqueId()  // 'pyreon-1' — the same id on the server and after hydration
   return (
-    <button id={id} {...merged} class={cx('btn', `btn-${local.variant}`, local.size && `size-${local.size}`)}>
-      {props.children}
+    <button id={id} class={cx(['btn', `btn-${local.variant}`, local.size && `size-${local.size}`])} {...merged}>
+      {local.children}
     </button>
   )
 }
@@ -199,20 +208,27 @@ function Button(props: ButtonProps) {
 
 `splitProps` and `mergeProps` copy property **descriptors** (not values), so getter-shaped reactive props survive. Plain `result[key] = source[key]` fires the getter at copy time and collapses reactivity — use these helpers instead.
 
+On an HTML element, put the spread last and the children in braces between the tags, as above. The attributes from a spread are read once when another attribute follows it, when a component is written inside the tag, and on a self-closing tag. Write the attributes that change by name there: `<input {...rest} value={props.value} />`.
+
 **`useControllableState`** is the controlled/uncontrolled pattern as one primitive — it lives here (not in `@pyreon/hooks`) because it's a props primitive with no lifecycle, used in the same breath as `splitProps`. `@pyreon/hooks` re-exports it for back-compat.
 
 ```tsx
 import { splitProps, useControllableState } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
 
-function Switch(props: { checked?: boolean; onChange?: (v: boolean) => void }) {
-  const [own, rest] = splitProps(props, ['checked', 'onChange'])
+function Switch(props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) {
+  const [own, rest] = splitProps(props, ['checked', 'onChange', 'children'])
   // `value` MUST be a getter, or the controlled prop is read once and frozen.
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? 'true' : 'false')} onClick={() => setChecked(!checked())} />
+  return (
+    <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>
+      {own.children}
+    </button>
+  )
 }
 ```
 

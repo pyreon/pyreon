@@ -4,9 +4,9 @@ export default defineManifest({
   name: '@pyreon/ui-core',
   title: 'UI Provider + Config',
   tagline:
-    'Unified `PyreonUI` provider (theme + mode + config), `useMode()` hook, init() escape hatch',
+    'Unified `PyreonUI` provider (theme + mode + config), `useMode()`, init() escape hatch',
   description:
-    'Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. `useMode()` returns the resolved mode as a reactive signal. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).',
+    'Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. Components read the resolved mode with `useColorMode()` from `@pyreon/core`; `useMode()` gives it as a string, for a call directly in JSX or in an effect. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).',
   category: 'browser',
   multiplatform: {
     tier: 'shared',
@@ -17,7 +17,7 @@ export default defineManifest({
     'Optional native-plugin tooling entry: PyreonUI and PyreonUIProvider lower to SwiftUI Group / Compose Column without adding a compiler dependency to the web runtime',
     'PyreonUI({ theme, mode, inversed }) — single provider replaces 3 separate providers',
     'mode="system" auto-detects OS preference via matchMedia and updates reactively',
-    'useMode() returns Signal<"light" | "dark"> resolved against system preference + inversed',
+    'useColorMode() from @pyreon/core reads the mode, with the system preference and `inversed` worked out; useMode() gives it as a string',
     'init() callable directly for custom environments (tests, SSR without PyreonUI)',
     'init({ cssVariables: true }) — opt-in CSS-variables theming: theme becomes custom properties, dark/light is one attribute write (no re-render)',
     'cssVariablesPrePaintScript() — blocking <head> script that sets the mode attribute on documentElement before first paint (FOUC fix)',
@@ -25,7 +25,8 @@ export default defineManifest({
     'Zero-dep utilities: get, set, merge, pick, omit, throttle, isEmpty, isEqual',
     'HTML_TAGS / HTML_TEXT_TAGS constants drive Element / Text base tag dispatching',
   ],
-  longExample: `import { PyreonUI, useMode } from '@pyreon/ui-core'
+  longExample: `import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { enrichTheme } from '@pyreon/unistyle'
 
 // Single provider — wraps theme, mode, and config in one tree
@@ -40,9 +41,9 @@ const App = () => (
   </PyreonUI>
 )
 
-// useMode() reads the resolved mode reactively
+// useColorMode() gives a function that returns the resolved mode
 function ThemeBadge() {
-  const mode = useMode()
+  const mode = useColorMode()
   return <div class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>{mode()}</div>
 }
 
@@ -84,17 +85,15 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
     {
       name: 'useMode',
       kind: 'hook',
-      signature: "useMode(): Signal<'light' | 'dark'>",
+      signature: "useMode(): 'light' | 'dark'",
       summary:
-        "Returns the currently resolved mode as a reactive signal — `'light'` or `'dark'`. When the nearest `PyreonUI` ancestor uses `mode='system'`, the signal reflects the OS preference and updates when the user changes their system setting. When `inversed` is true on any ancestor, the mode is flipped before resolution. Component-scoped subscription — readers re-run only when the resolved mode actually changes.",
+        "Returns the mode of the nearest `PyreonUI` as a string, `'light'` or `'dark'`, with `mode='system'` and `inversed` worked out. A call directly in JSX or in an effect follows every change. A value kept in a `const` does not. Everywhere else use `useColorMode()` from `@pyreon/core`: call it once in the component, and it returns a function.",
       example: `import { useMode } from "@pyreon/ui-core"
 
-const mode = useMode()
-// mode() returns "light" or "dark" (resolved, reactive)
-// Reflects OS preference when PyreonUI mode="system"`,
+const Badge = () => <span>Mode: {useMode()}</span> // follows every change`,
       mistakes: [
-        'Reading `useMode()` without calling it — the value is a `Signal`; use `mode()` to read',
-        'Using `useMode()` outside any `PyreonUI` ancestor — falls back to a default but loses the reactive system / inversed handling',
+        'Keeping the value: `const mode = useMode()` in a component body is the mode of that moment and never changes. Use `const mode = useColorMode()` and read `mode()`',
+        'Using `useMode()` without a `PyreonUI` around it: it always returns `light`',
       ],
       seeAlso: ['PyreonUI'],
     },
@@ -356,7 +355,7 @@ hoistNonReactStatics(Wrapped, Original)`,
     },
     {
       label: 'System-mode subscription',
-      note: '`mode="system"` lazily creates a `matchMedia(\'(prefers-color-scheme: dark)\')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every `useMode()` consumer.',
+      note: '`mode="system"` lazily creates a `matchMedia(\'(prefers-color-scheme: dark)\')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every component that reads the mode.',
     },
     {
       label: 'Un-enriched theme means unistyle is not loaded',

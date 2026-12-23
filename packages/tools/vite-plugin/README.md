@@ -95,7 +95,8 @@ Pre-scans `island(() => import('PATH'), { name, hydrate })` calls at `buildStart
 ```ts
 // src/entry-client.ts
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-import islands from 'virtual:pyreon/islands-registry'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
+import * as islands from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islands)
 ```

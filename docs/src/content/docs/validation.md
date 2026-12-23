@@ -1049,7 +1049,7 @@ const RegistrationForm = defineComponent(() => {
         <label>Username</label>
         <input
           value={form.fields.username.value()}
-          onInput={(e) => form.fields.username.setValue(e.target.value)}
+          onInput={(e) => form.fields.username.setValue(e.currentTarget.value)}
         />
         {form.fields.username.error() && <span class="error">{form.fields.username.error()}</span>}
       </div>
@@ -1059,7 +1059,7 @@ const RegistrationForm = defineComponent(() => {
         <input
           type="email"
           value={form.fields.email.value()}
-          onInput={(e) => form.fields.email.setValue(e.target.value)}
+          onInput={(e) => form.fields.email.setValue(e.currentTarget.value)}
         />
         {form.fields.email.error() && <span class="error">{form.fields.email.error()}</span>}
       </div>
@@ -1069,7 +1069,7 @@ const RegistrationForm = defineComponent(() => {
         <input
           type="password"
           value={form.fields.password.value()}
-          onInput={(e) => form.fields.password.setValue(e.target.value)}
+          onInput={(e) => form.fields.password.setValue(e.currentTarget.value)}
         />
         {form.fields.password.error() && <span class="error">{form.fields.password.error()}</span>}
       </div>
@@ -1079,7 +1079,7 @@ const RegistrationForm = defineComponent(() => {
         <input
           type="password"
           value={form.fields.confirmPassword.value()}
-          onInput={(e) => form.fields.confirmPassword.setValue(e.target.value)}
+          onInput={(e) => form.fields.confirmPassword.setValue(e.currentTarget.value)}
         />
         {form.fields.confirmPassword.error() && (
           <span class="error">{form.fields.confirmPassword.error()}</span>
@@ -1091,7 +1091,7 @@ const RegistrationForm = defineComponent(() => {
         <input
           type="number"
           value={form.fields.age.value()}
-          onInput={(e) => form.fields.age.setValue(Number(e.target.value))}
+          onInput={(e) => form.fields.age.setValue(Number(e.currentTarget.value))}
         />
         {form.fields.age.error() && <span class="error">{form.fields.age.error()}</span>}
       </div>
@@ -1101,7 +1101,7 @@ const RegistrationForm = defineComponent(() => {
           <input
             type="checkbox"
             checked={form.fields.acceptTerms.value()}
-            onChange={(e) => form.fields.acceptTerms.setValue(e.target.checked)}
+            onChange={(e) => form.fields.acceptTerms.setValue(e.currentTarget.checked)}
           />
           I accept the terms and conditions
         </label>

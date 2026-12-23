@@ -6,7 +6,7 @@ export default defineManifest({
   tagline:
     'SSR/SSG VNode→HTML renderer — renderToString, renderToStream (out-of-order Suspense), per-request ALS context/store isolation',
   description:
-    "Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.",
+    "Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.",
   category: 'server',
   multiplatform: {
     tier: 'web-only',
@@ -29,7 +29,7 @@ export default defineManifest({
       kind: 'function',
       signature: 'renderToString(root: VNode | null): Promise<string>',
       summary:
-        'Render a VNode tree to a single HTML string. Each call runs in a fresh isolated ALS context stack (and its own store registry) so concurrent requests never bleed `provide()` frames into each other. Signal accessors are invoked synchronously to snapshot their CURRENT value — there is no reactivity on the server, so a `<div>{count()}</div>` renders the value at render time and only becomes live after client hydration. Async component functions (`async function C()`) are awaited before the walk continues. Returns the empty string for a `null` root.',
+        'Render a VNode tree to a single HTML string. Each call runs in a fresh isolated ALS context stack (and its own store registry) so concurrent requests never bleed `provide()` frames into each other. Signals are read once, while the page renders: a `<div>{count()}</div>` gives the value of that moment and becomes live after hydration. Async component functions (`async function C()`) are awaited before the walk continues. Returns the empty string for a `null` root.',
       example: `import { renderToString } from "@pyreon/runtime-server"
 
 const html = await renderToString(<App />)`,
@@ -119,8 +119,8 @@ decodeKeyFromMarker("a%2Db") // "a-b"`,
   ],
   gotchas: [
     {
-      label: 'No reactivity on the server',
-      note: 'Signal accessors are called synchronously to snapshot their value — no effects are created. A `{count()}` expression renders the value at render time; it only becomes live after client hydration. SSR is one-shot.',
+      label: 'One render on the server',
+      note: 'Signals are read once, while the page renders: a `{count()}` expression gives the value of that moment and becomes live after hydration. An `effect()` in a component body runs on the server too, `onMount` does not. Put work for the browser into `onMount`.',
     },
     {
       label: 'Usually consumed via @pyreon/server',

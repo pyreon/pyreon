@@ -1,49 +1,42 @@
-import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { getMeta, parseReactive, withField } from '@pyreon/validate'
 import { z } from 'zod'
 
-// withField() attaches Pyreon metadata (label/placeholder/hint) to ANY
-// Standard Schema — via a Symbol-keyed property, so the schema is STILL
-// a real Zod schema afterwards (.parse() / .optional() / etc. all work,
-// and JSON.stringify/for-in never see the metadata). Read it back with
-// getMeta(), not a plain property access.
-const emailSchema = withField(z.string().email('Enter a valid email'), {
+const emailSchema = withField(z.email('This is not an email address.'), {
   label: 'Email address',
   placeholder: 'you@example.com',
-  hint: 'We never share your email',
+  hint: 'We send you one message.',
 })
-const meta = getMeta(emailSchema)!
 
 /**
- * The live counterpart to the "Quick start" snippet on the Validate docs
- * page — a REAL Zod schema, decorated with `withField`, reactively
- * re-validated via `parseReactive` on every keystroke. `parseReactive`
- * allocates ONE `Computed` for the (schema, source) pair, at setup — not
- * per render.
+ * The label, the placeholder and the hint come from the schema: `withField` stores them and
+ * `getMeta` reads them. `parseReactive` checks the text again each time it changes.
  */
 export default function ReactiveParseWithFieldMetadata() {
   const email = signal('')
   const result = parseReactive(emailSchema, email)
+  const field = getMeta(emailSchema)
 
-  return h('div', { class: 'col' },
-    h('label', { class: 'col', style: { gap: '4px' } },
-      h('span', { class: 'muted', style: { fontSize: '13px' } }, meta.label),
-      h('input', {
-        type: 'text',
-        placeholder: meta.placeholder,
-        style: { width: '240px' },
-        value: email,
-        onInput: (e: Event) => email.set((e.target as HTMLInputElement).value),
-      }),
-      h('span', { class: 'muted', style: { fontSize: '11px' } }, meta.hint),
-    ),
-    h('div', { style: { marginTop: '8px' } }, () => {
-      if (email() === '') return null
-      const r = result()
-      return r.issues
-        ? h('span', { style: { color: '#FF1F8C', fontSize: '13px' } }, r.issues[0]?.message)
-        : h('span', { style: { color: '#4ade80', fontSize: '13px' } }, '✓ valid — ' + r.value)
-    }),
+  const message = () => {
+    if (!email()) return field?.hint
+    return result().issues?.[0]?.message ?? 'This address is fine.'
+  }
+
+  return (
+    <div class="col">
+      <label class="col" style={{ gap: '4px', maxWidth: '320px' }}>
+        {field?.label}
+        <input
+          type="email"
+          placeholder={field?.placeholder}
+          aria-describedby="docs-email-message"
+          value={email()}
+          onInput={(e) => email.set(e.currentTarget.value)}
+        />
+      </label>
+      <div id="docs-email-message" class="muted">
+        {message()}
+      </div>
+    </div>
   )
 }

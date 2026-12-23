@@ -42,10 +42,11 @@ export interface UseSSEOptions<T = string> {
    * ```ts
    * const lastId = useStorage('chat-last-id', '')
    * const sse = useSSE({
-   *   url: () => `/api/events?lastId=${lastId() || ''}`,
-   *   initialLastEventId: lastId,
-   *   onMessage: (msg) => lastId.set(msg.id),
+   *   // `peek()`: a signal that the URL reads opens a new connection when it changes.
+   *   url: () => `/api/events?lastId=${lastId.peek()}`,
+   *   initialLastEventId: lastId.peek(),
    * })
+   * effect(() => lastId.set(sse.lastEventId()))
    * ```
    *
    * Accepts a string or accessor. Read once at mount; subsequent changes

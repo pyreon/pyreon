@@ -350,7 +350,7 @@ One process logs at most 20 of these lines.
 
 ```ts
 const requireUser: Middleware = (ctx) => {
-  if (!ctx.locals.user) return Response.redirect(new URL('/login', ctx.url), 302)
+  if (!ctx.locals.user) return new Response(null, { status: 302, headers: { Location: '/login' } })
 }
 
 const requireAdmin: Middleware = (ctx) => {
@@ -377,7 +377,7 @@ const language: Middleware = (ctx) => {
 }
 ```
 
-With a `base`, a redirect names it: `new URL('/app/login', ctx.url)`.
+With a `base`, a redirect names it: `Location: '/app/login'`.
 
 `prerender()` stops with the message of a refused request when its `handler` gets the `Request` that `prerender()` made. A handler that builds a new `Request` first gets the refusal as one error per path.
 
@@ -399,9 +399,10 @@ const cacheMiddleware: Middleware = (ctx) => {
 
 ```ts
 const trailingSlashMiddleware: Middleware = (ctx) => {
-  if (ctx.path !== '/' && ctx.path.endsWith('/')) {
-    const target = ctx.path.slice(0, -1) + ctx.url.search
-    return Response.redirect(new URL(target, ctx.url.origin).href, 301)
+  const { pathname, search } = ctx.url
+  if (pathname !== '/' && pathname.endsWith('/')) {
+    const target = '/' + pathname.replace(/^\/+|\/+$/g, '') + search
+    return new Response(null, { status: 301, headers: { Location: target } })
   }
 }
 ```
@@ -588,45 +589,32 @@ interface PrerenderResult {
 
 ### Basic SSG build script
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
-
-const handler = createHandler({ App, routes })
-
+```js
 const result = await prerender({
   handler,
   paths: ['/', '/about', '/blog', '/contact'],
-  outDir: 'dist',
+  outDir: 'dist/site',
 })
 
-console.log(`Generated ${result.pages} pages in ${result.elapsed}ms`)
-if (result.errors.length > 0) {
-  console.error('Errors:', result.errors)
-  process.exit(1)
-}
+console.log(`Generated ${result.pages} pages in ${result.elapsed} ms`)
 ```
+
+[The full example](#full-example-static-site-generation) has every file, from the build to the folder you upload.
 
 ### Dynamic paths from a CMS
 
 The `paths` option accepts an async function for dynamic route discovery:
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
-
-const handler = createHandler({ App, routes })
-
+```js
 const result = await prerender({
   handler,
   paths: async () => {
-    const posts = await fetch('https://cms.example.com/api/posts').then((r) => r.json())
+    const res = await fetch('https://cms.example.com/api/posts')
+    const posts = await res.json()
 
-    return ['/', '/about', ...posts.map((p: { slug: string }) => `/blog/${p.slug}`)]
+    return ['/', '/about', ...posts.map((post) => `/blog/${post.slug}`)]
   },
-  outDir: 'dist',
+  outDir: 'dist/site',
 })
 ```
 
@@ -638,7 +626,7 @@ Use the `onPage` callback for progress logging, HTML post-processing, or conditi
 const result = await prerender({
   handler,
   paths: allPaths,
-  outDir: 'dist',
+  outDir: 'dist/site',
   onPage: (path, html) => {
     console.log(`  ✓ ${path} (${html.length} bytes)`)
     // Return false to skip writing
@@ -689,7 +677,9 @@ const CartBadge = serverIsland(() => import('./CartBadge'), {
 import { renderPage } from '@pyreon/server'
 
 const result = await renderPage(App, router, '/dashboard', { request, locals })
-if (result.kind === 'redirect') return Response.redirect(result.to, result.status)
+if (result.kind === 'redirect') {
+  return new Response(null, { status: result.status, headers: { Location: result.to } })
+}
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
   // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules,
@@ -758,6 +748,25 @@ startClient({
 })
 ```
 
+#### Page titles
+
+If your pages call [`useHead`](/docs/head), put a `HeadProvider` around them. The server fills in the first title either way, but only with the provider does the title follow when a visitor moves to another page:
+
+```tsx title="src/App.tsx"
+import { HeadProvider } from '@pyreon/head'
+import { RouterView } from '@pyreon/router'
+
+export function App() {
+  return (
+    <HeadProvider>
+      <RouterView />
+    </HeadProvider>
+  )
+}
+```
+
+`@pyreon/zero` does this for you.
+
 #### Loader data hydration
 
 When the server renders a page with route loaders, the loader results are serialized into `window.__PYREON_LOADER_DATA__`. The client reads this data and hydrates the router's loader cache, so the initial render uses server data without an extra fetch:
@@ -814,7 +823,8 @@ When using `@pyreon/vite-plugin` (`pyreon({ islands: true })` is the default), t
 
 ```ts title="src/entry-client.ts"
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-import islandsRegistry from 'virtual:pyreon/islands-registry'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
+import * as islandsRegistry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islandsRegistry)
 ```
@@ -962,186 +972,158 @@ Throws if the template does not contain `<!--pyreon-app-->`.
 
 ## Full Example — SSR Application
 
-### Project structure
+The complete app, file by file, is on the Vite plugin page: [Full SSR Example](/docs/vite-plugin#full-ssr-example). It has two pages and a not-found page, a build command, and production servers for Hono, Node and Express.
 
-```
-my-app/
-├── index.html
-├── src/
-│   ├── App.tsx
-│   ├── routes.ts
-│   ├── entry-client.ts
-│   ├── server.ts
-│   └── pages/
-│       ├── Home.tsx
-│       └── About.tsx
-├── package.json
-└── vite.config.ts
-```
+On Bun, use this server with the same app (`bun add hono @hono/bun`):
 
-### Server entry
+```js title="server.js"
+import { Hono } from 'hono'
+import { serveStatic } from '@hono/bun'
 
-```ts title="src/server.ts"
-import { createHandler } from '@pyreon/server'
-import { App } from './App'
-import { routes } from './routes'
+const { handler } = await import('./dist/server/entry-server.js')
 
-const template = await Bun.file('index.html').text()
+const app = new Hono()
 
-const handler = createHandler({
-  App,
-  routes,
-  template,
-  clientEntry: '/src/entry-client.ts',
-  middleware: [
-    // Add custom headers
-    (ctx) => {
-      ctx.headers.set('X-Powered-By', 'Pyreon')
-    },
-  ],
-})
+app.use('/assets/*', serveStatic({ root: './dist/client' }))
+app.all('*', (c) => handler(c.req.raw))
 
-Bun.serve({
-  fetch: handler,
-  port: Number(process.env.PORT ?? 3000),
-})
-
-console.log(`Server running at http://localhost:3000`)
+export default { fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }
 ```
 
-### Client entry
-
-```ts title="src/entry-client.ts"
-import { startClient } from '@pyreon/server/client'
-import { App } from './App'
-import { routes } from './routes'
-
-startClient({ App, routes })
+```bash
+NODE_ENV=production bun server.js
 ```
 
-### Routes
-
-```ts title="src/routes.ts"
-import type { RouteRecord } from '@pyreon/router'
-
-export const routes: RouteRecord[] = [
-  {
-    path: '/',
-    component: () => import('./pages/Home'),
-    loader: async () => {
-      const res = await fetch('https://api.example.com/featured')
-      return { featured: await res.json() }
-    },
-  },
-  {
-    path: '/about',
-    component: () => import('./pages/About'),
-  },
-]
-```
+A file from your `public/` folder needs its own line above `app.all`: `app.get('/favicon.svg', serveStatic({ path: './dist/client/favicon.svg' }))`.
 
 ---
 
 ## Full Example — Islands Mode
 
-### Server
+With islands, the browser runs only the parts of a page that need JavaScript. Take the [same app](/docs/vite-plugin#full-ssr-example) and change one page and the client entry.
 
-```ts title="src/server.ts"
-import { createHandler, island } from "@pyreon/server"
-import { defineComponent, h } from "@pyreon/core"
+The page marks its interactive parts with `island()`. Everything else stays plain HTML:
 
-// Define islands
-const Counter = island(() => import("./components/Counter"), {
-  name: "Counter",
+```tsx title="src/pages/Home.tsx"
+import { useHead } from '@pyreon/head'
+import { island } from '@pyreon/server/client'
+
+const Counter = island(() => import('../components/Counter'), { name: 'Counter' })
+const Newsletter = island(() => import('../components/Newsletter'), {
+  name: 'Newsletter',
+  hydrate: 'visible',
 })
-const Newsletter = island(() => import("./components/Newsletter"), {
-  name: "Newsletter",
-  hydrate: "visible",
-})
 
-// Static page shell — no JavaScript
-const Page = defineComponent(() => {
-  return () => (
+export default function Home() {
+  useHead({ title: 'Welcome' })
+
+  return (
     <main>
       <h1>Welcome</h1>
-      <p>This paragraph is static HTML. No JS.</p>
-
-      <Counter initial={0} />
-
-      <section>
-        <h2>More static content...</h2>
-        <p>Still no JavaScript here.</p>
-      </section>
-
+      <p>This paragraph is plain HTML.</p>
+      <Counter initial={3} />
       <Newsletter />
     </main>
   )
-})
-
-const handler = createHandler({
-  App: Page,
-  routes: [{ path: "/", component: Page }],
-  clientEntry: "/src/entry-client.ts",
-})
-
-Bun.serve({ fetch: handler, port: 3000 })
+}
 ```
 
-### Client (islands mode)
+The components are ordinary Pyreon components:
+
+```tsx title="src/components/Counter.tsx"
+import { signal } from '@pyreon/reactivity'
+
+export default function Counter(props: { initial: number }) {
+  const count = signal(props.initial)
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
+}
+```
+
+```tsx title="src/components/Newsletter.tsx"
+import { Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+export default function Newsletter() {
+  const email = signal('')
+  const sent = signal(false)
+
+  return (
+    <Show when={() => !sent()} fallback={<p>Thank you, {email()}!</p>}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          sent.set(true)
+        }}
+      >
+        <input
+          type="email"
+          aria-label="Email"
+          value={email()}
+          onInput={(event) => email.set(event.currentTarget.value)}
+        />
+        <button type="submit">Subscribe</button>
+      </form>
+    </Show>
+  )
+}
+```
+
+The client entry starts the islands instead of the whole app. The Vite plugin finds every `island()` in your source and lists them in the registry:
 
 ```ts title="src/entry-client.ts"
-import { hydrateIslands } from '@pyreon/server/client'
+import { hydrateIslandsAuto } from '@pyreon/server/client'
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
+import * as registry from 'virtual:pyreon/islands-registry'
 
-hydrateIslands({
-  Counter: () => import('./components/Counter'),
-  Newsletter: () => import('./components/Newsletter'),
-})
+hydrateIslandsAuto(registry)
 ```
+
+The counter works as soon as its script has loaded. The newsletter form loads its script when it scrolls into view. The [islands guide](/docs/island-architecture) has all six strategies.
 
 ---
 
 ## Full Example — Static Site Generation
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
+The [same app](/docs/vite-plugin#full-ssr-example) again, this time as a folder of finished HTML files that any static host can serve.
 
-const handler = createHandler({ App, routes })
+Let the server entry export `prerender` too, so that both come from one build:
 
-console.log('Building static site...')
+```ts title="src/entry-server.ts (add this line)"
+export { prerender } from '@pyreon/server'
+```
+
+This script copies the client build and writes one HTML file per page into it:
+
+```js title="ssg.js"
+import { cp } from 'node:fs/promises'
+
+const { handler, prerender } = await import('./dist/server/entry-server.js')
+
+// Scripts, styles and the files from public/
+await cp('dist/client', 'dist/site', { recursive: true })
 
 const result = await prerender({
   handler,
-  paths: async () => {
-    // Static pages
-    const staticPaths = ['/', '/about', '/contact']
-
-    // Dynamic blog posts from CMS
-    const posts = await fetch('https://cms.example.com/api/posts').then(
-      (r) => r.json() as Promise<Array<{ slug: string }>>,
-    )
-    const blogPaths = posts.map((p) => `/blog/${p.slug}`)
-
-    return [...staticPaths, ...blogPaths]
-  },
-  outDir: 'dist',
-  onPage: (path, html) => {
-    const kb = (html.length / 1024).toFixed(1)
-    console.log(`  ${path} → ${kb} KB`)
-  },
+  paths: ['/', '/about'],
+  outDir: 'dist/site',
+  onPage: (path, html) => console.log(`${path} ${(html.length / 1024).toFixed(1)} KB`),
 })
 
-console.log(`\nDone! ${result.pages} pages in ${result.elapsed}ms`)
+console.log(`${result.pages} pages in ${result.elapsed} ms`)
 
-if (result.errors.length > 0) {
-  console.error('\nFailed pages:')
-  for (const { path, error } of result.errors) {
-    console.error(`  ${path}: ${error}`)
-  }
-  process.exit(1)
-}
+for (const { path, error } of result.errors) console.error(path, error)
+if (result.errors.length > 0) process.exit(1)
 ```
+
+```bash
+npm run build
+NODE_ENV=production node ssg.js
+```
+
+Upload `dist/site`. The script ends with an error when a page fails to render, so a broken page stops your deployment instead of going live.
+
+With `@pyreon/zero` you get all of this from one setting: see [Static sites](/docs/ssg).
 
 ---
 
@@ -1182,26 +1164,26 @@ This server renders pages and nothing else. To serve your client build as well, 
 
 ### Express
 
+The same function works as Express middleware (`npm install express @hono/node-server`):
+
 ```ts
+import { getRequestListener } from '@hono/node-server'
 import express from 'express'
 
 const app = express()
 
-app.use(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.status(response.status)
-  response.headers.forEach((value, key) => res.setHeader(key, value))
-  res.send(await response.text())
-})
+app.use(getRequestListener(handler))
 
 app.listen(3000)
 ```
+
+Your own routes go above that line. Give a body parser such as `express.json()` only to the routes that need it: `app.post('/api/orders', express.json(), …)`. Used for the whole app, it reads the body before your handler can.
+
+The version with your client build is [the complete Express server](/docs/vite-plugin#production-with-express).
+
+### Behind a proxy
+
+Behind a proxy that handles HTTPS, `ctx.url` starts with `http://`. Redirect with a path instead: `new Response(null, { status: 302, headers: { Location: '/login' } })`.
 
 ---
 

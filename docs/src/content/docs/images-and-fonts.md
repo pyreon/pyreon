@@ -259,7 +259,7 @@ zero({
 
 Components styled with rocketstyle / styler take their font from the **theme**, not the cascade — so `applyTo` (a plain `body` rule) won't reach them. The **same variable** is the integration point: point your theme's font at it, and because styler passes `var()` through verbatim, it reaches every component.
 
-```ts
+```tsx
 <PyreonUI
   theme={{
     fontFamily: {
@@ -268,6 +268,8 @@ Components styled with rocketstyle / styler take their font from the **theme**, 
     },
   }}
 >
+  <App />
+</PyreonUI>
 ```
 
 The two surfaces are complementary — a fully-themed app typically does **both**: `applyTo` for inheriting/body content, and the theme `fontFamily` for component typography. One variable per family drives all of it.
@@ -705,9 +707,8 @@ export default function IconLibrary() {
       <Image src={icon1} alt="Heart" width={24} height={24} />
       <Image src={icon2} alt="Star" width={24} height={24} />
       <Image src={icon3} alt="Moon" width={24} height={24} />
-    </div>
-  </NoOptimize>
-)
+    </NoOptimize>
+  )
 }
 ```
 

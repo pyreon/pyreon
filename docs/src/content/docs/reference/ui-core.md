@@ -1,11 +1,11 @@
 ---
 title: "@pyreon/ui-core — API Reference"
-description: "Unified `PyreonUI` provider (theme + mode + config), `useMode()` hook, init() escape hatch"
+description: "Unified `PyreonUI` provider (theme + mode + config), `useMode()`, init() escape hatch"
 ---
 
 > **Generated** from `ui-core`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [ui-core](/docs/ui-core).
 
-Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. `useMode()` returns the resolved mode as a reactive signal. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).
+Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. Components read the resolved mode with `useColorMode()` from `@pyreon/core`; `useMode()` gives it as a string, for a call directly in JSX or in an effect. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).
 
 ## Multiplatform
 
@@ -20,7 +20,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Optional native-plugin tooling entry: PyreonUI and PyreonUIProvider lower to SwiftUI Group / Compose Column without adding a compiler dependency to the web runtime
 - PyreonUI(&#123; theme, mode, inversed &#125;) — single provider replaces 3 separate providers
 - mode="system" auto-detects OS preference via matchMedia and updates reactively
-- useMode() returns Signal&lt;"light" | "dark"&gt; resolved against system preference + inversed
+- useColorMode() from @pyreon/core reads the mode, with the system preference and `inversed` worked out; useMode() gives it as a string
 - init() callable directly for custom environments (tests, SSR without PyreonUI)
 - init(&#123; cssVariables: true &#125;) — opt-in CSS-variables theming: theme becomes custom properties, dark/light is one attribute write (no re-render)
 - cssVariablesPrePaintScript() — blocking &lt;head&gt; script that sets the mode attribute on documentElement before first paint (FOUC fix)
@@ -33,7 +33,8 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 A full, end-to-end usage of the package:
 
 ```tsx
-import { PyreonUI, useMode } from '@pyreon/ui-core'
+import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { enrichTheme } from '@pyreon/unistyle'
 
 // Single provider — wraps theme, mode, and config in one tree
@@ -48,9 +49,9 @@ const App = () => (
   </PyreonUI>
 )
 
-// useMode() reads the resolved mode reactively
+// useColorMode() gives a function that returns the resolved mode
 function ThemeBadge() {
-  const mode = useMode()
+  const mode = useColorMode()
   return <div class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>{mode()}</div>
 }
 
@@ -67,7 +68,7 @@ const InvertedSection = () => (
 | Symbol | Kind | Summary |
 | --- | --- | --- |
 | [`PyreonUI`](#pyreonui-component) | component | Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). |
-| [`useMode`](#usemode-hook) | hook | Returns the currently resolved mode as a reactive signal — `'light'` or `'dark'`. |
+| [`useMode`](#usemode-hook) | hook | Returns the mode of the nearest `PyreonUI` as a string, `'light'` or `'dark'`, with `mode='system'` and `inversed`… |
 | [`useThemeValue`](#usethemevalue-hook) | hook | Deep-reads a dot-path from the styler theme (e.g. |
 | [`useRootSize`](#userootsize-hook) | hook | Reads the styler theme root font size (default `16`) and returns it plus `pxToRem` / `remToPx` converters. |
 | [`useSpacing`](#usespacing-hook) | hook | Returns a `spacing(multiplier)` function producing a px string. |
@@ -126,25 +127,23 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
 ### `useMode` `hook`
 
 ```ts
-useMode(): Signal<'light' | 'dark'>
+useMode(): 'light' | 'dark'
 ```
 
-Returns the currently resolved mode as a reactive signal — `'light'` or `'dark'`. When the nearest `PyreonUI` ancestor uses `mode='system'`, the signal reflects the OS preference and updates when the user changes their system setting. When `inversed` is true on any ancestor, the mode is flipped before resolution. Component-scoped subscription — readers re-run only when the resolved mode actually changes.
+Returns the mode of the nearest `PyreonUI` as a string, `'light'` or `'dark'`, with `mode='system'` and `inversed` worked out. A call directly in JSX or in an effect follows every change. A value kept in a `const` does not. Everywhere else use `useColorMode()` from `@pyreon/core`: call it once in the component, and it returns a function.
 
 **Example**
 
 ```tsx
 import { useMode } from "@pyreon/ui-core"
 
-const mode = useMode()
-// mode() returns "light" or "dark" (resolved, reactive)
-// Reflects OS preference when PyreonUI mode="system"
+const Badge = () => <span>Mode: {useMode()}</span> // follows every change
 ```
 
 **Common mistakes**
 
-- Reading `useMode()` without calling it — the value is a `Signal`; use `mode()` to read
-- Using `useMode()` outside any `PyreonUI` ancestor — falls back to a default but loses the reactive system / inversed handling
+- Keeping the value: `const mode = useMode()` in a component body is the mode of that moment and never changes. Use `const mode = useColorMode()` and read `mode()`
+- Using `useMode()` without a `PyreonUI` around it: it always returns `light`
 
 **See also:** `PyreonUI`
 
@@ -539,7 +538,7 @@ hoistNonReactStatics(Wrapped, Original)
 
 > **Provider replacement:** The legacy split (separate theme / mode / config providers) is removed. `PyreonUI` is the only correct mount; calling `init()` directly is the escape hatch for SSR or test environments where the provider tree is unavailable.
 
-> **System-mode subscription:** `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every `useMode()` consumer.
+> **System-mode subscription:** `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every component that reads the mode.
 
 > **Un-enriched theme means unistyle is not loaded:** `@pyreon/unistyle` registers the theme engine (theme enrichment with default breakpoints/spacing, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. Missing default breakpoints/spacing or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
 

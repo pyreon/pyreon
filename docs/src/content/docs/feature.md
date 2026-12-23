@@ -1,457 +1,463 @@
 ---
 title: Feature
-description: Schema-driven CRUD primitives with auto-generated hooks for lists, mutations, forms, and tables.
+description: Describe a record once with a schema and get lists, forms, tables and changes for it from a REST API.
 ---
 
 <ProductPitch id="feature" />
 
 <LiveDemo id="feature" />
 
-`@pyreon/feature` eliminates CRUD boilerplate by deriving an entire feature's data layer from a single schema definition. Define your entity once with `defineFeature`, and get reactive hooks for listing, fetching, searching, creating, updating, and deleting records — all composed from `@pyreon/query` (server state), `@pyreon/form` (forms + validation), and `@pyreon/table` (tables).
+Many screens do the same work: show a list, open one record, create, change and delete it. With `@pyreon/feature` you describe the record once with a schema, name the address of your REST API, and get the parts for these screens:
+
+- **Hooks that load data**: `useList`, `useById`, `useSearch`
+- **Hooks that change data**: `useCreate`, `useUpdate`, `useDelete`. The lists on the page load again after a change.
+- **A form** that checks the input with your schema, for new records and for existing ones: `useForm` and `Field`
+- **A table** with sorting and a text filter: `useTable` and `Table`
+
+The hooks use [`@pyreon/query`](/docs/query), [`@pyreon/form`](/docs/form) and [`@pyreon/table`](/docs/table), and return what these packages return. You can use them directly wherever you need more.
 
 <PackageBadge name="@pyreon/feature" href="/docs/feature" />
 
 ## Installation
 
+You also install `@pyreon/query`, because your app creates its client, and a schema library. The examples use [Zod](https://zod.dev).
+
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/feature
+npm install @pyreon/feature @pyreon/query zod
 ```
 
 ```bash [bun]
-bun add @pyreon/feature
+bun add @pyreon/feature @pyreon/query zod
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/feature
+pnpm add @pyreon/feature @pyreon/query zod
 ```
 
 ```bash [yarn]
-yarn add @pyreon/feature
+yarn add @pyreon/feature @pyreon/query zod
 ```
 
-:::
-
-`@pyreon/feature` composes four Pyreon packages under the hood — `@pyreon/query`, `@pyreon/form`, `@pyreon/validation`, and `@pyreon/table`. They are declared as dependencies, so a single install pulls them in. You also need a validation library for your schema (`zod`, `valibot`, or `arktype`).
-
-:::warning
-The query hooks (`useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`, and `useForm` in edit mode) all run on `@pyreon/query`, which requires a `QueryClient` mounted in the component tree. Wrap your app in `<QueryClientProvider client={...}>` or every query hook throws.
 :::
 
 ## Quick Start
 
-Define a feature with a validation schema and an API base path, then use the auto-generated hooks in your components:
+A list of tasks, and a form that adds one:
 
-```ts
+```tsx title="src/TaskApp.tsx"
 // @check
+import { For, Show } from '@pyreon/core'
 import { defineFeature } from '@pyreon/feature'
+import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 import { z } from 'zod'
 
-const tasks = defineFeature({
-  name: 'tasks',
-  schema: z.object({
-    title: z.string().min(1),
-    status: z.enum(['todo', 'in-progress', 'done']),
-    assignee: z.string().optional(),
-    dueDate: z.string().optional(),
-  }),
-  api: '/api/tasks',
-})
-```
-
-:::note
-`schema` is a real validation schema (Zod, Valibot, or ArkType) — **not** a map of string type names. `api` is a **string** (the REST base path), not a config object. Endpoint URLs follow RESTful conventions automatically (see [API Conventions](#api-conventions)).
-:::
-
-Use the generated query hook in a component. `useList` returns `@pyreon/query`'s `UseQueryResult` — `data`, `isLoading`, `error`, etc. are all reactive signals you call:
-
-```tsx
-function TaskList() {
-  const { data, isLoading, error } = tasks.useList()
-
-  return () => (
-    <div>
-      {isLoading() && <p>Loading tasks…</p>}
-      {error() && <p>Error: {error()?.message}</p>}
-      <For each={() => data() ?? []} by={(t) => t.id}>
-        {(task) => <li>{task.title} — {task.status}</li>}
-      </For>
-    </div>
-  )
-}
-```
-
-Add a creation form with a single hook. `useForm` returns `@pyreon/form`'s `FormState` directly — `register`, `handleSubmit`, and `isSubmitting` live on it:
-
-```tsx
-function CreateTask() {
-  const form = tasks.useForm()
-
-  return () => (
-    <form onSubmit={form.handleSubmit}>
-      <input {...form.register('title')} placeholder="Task title" />
-      <button type="submit" disabled={form.isSubmitting()}>Create</button>
-    </form>
-  )
-}
-```
-
-<Example file="./examples/feature/definefeature-crud-from-a-schema" title="defineFeature — CRUD from a schema" />
-
-## `defineFeature` Configuration
-
-`defineFeature(config)` accepts a `FeatureConfig` object and returns a `Feature` with the generated hooks and metadata:
-
-```ts
-const tasks = defineFeature({
-  // Required: unique name — used as the query-key namespace
-  name: 'tasks',
-
-  // Required: a validation schema. Validation works for Zod AND any Standard
-  // Schema (Valibot / ArkType / modern Zod / `@pyreon/validate`'s `s`).
-  // NOTE: field INTROSPECTION (auto form fields, table columns, create-form
-  // defaults) is Zod-only — with a Valibot/ArkType schema you must supply
-  // `initialValues` + table `columns` explicitly. Zod's `_output` drives
-  // TypeScript inference of the entity type.
-  schema: z.object({
-    title: z.string().min(1),
-    status: z.enum(['todo', 'in-progress', 'done']),
-  }),
-
-  // Required: REST base path (a STRING, not a config object)
-  api: '/api/tasks',
-
-  // Optional: override schema-derived create-form defaults
-  initialValues: { status: 'todo' },
-
-  // Optional: custom schema-level validation (overrides auto-detection)
-  validate: myValidateFn,
-
-  // Optional: custom fetch implementation (defaults to global fetch)
-  fetcher: myAuthedFetch,
-})
-```
-
-### `FeatureConfig`
-
-| Property        | Type                              | Required | Description                                                                                                |
-| --------------- | --------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`          | `string`                          | Yes      | Unique feature name. Used as the query-key namespace.                                                      |
-| `schema`        | validation schema or field-type map | Yes    | Zod, or any Standard Schema (Valibot / ArkType / `s`) — see [Validators & introspection](#validators-introspection). Zod's `_output` infers the entity type. Alternatively a literal field-type map (`{ id: 'string', done: 'boolean' }`) — no validator, but the only form the native compiler can introspect (see [Multiplatform](#multiplatform)). |
-| `api`           | `string`                          | Yes      | REST base path, e.g. `'/api/tasks'`. Endpoint URLs derive from RESTful conventions.                        |
-| `initialValues` | `Partial<TValues>`                | No       | Override the schema-derived defaults used to seed `useForm` create-mode.                                   |
-| `validate`      | `SchemaValidateFn<TValues>`       | No       | Custom validation function. When provided, replaces auto-detection from the schema.                        |
-| `fetcher`       | `typeof fetch`                    | No       | Custom fetch (auth headers, base URL rewriting, mocking). Defaults to global `fetch`. Requests go through an [`@pyreon/http`](/docs/http) client built on it. An error it throws reaches the caller unchanged. |
-| `updateMethod`  | `'PUT' \| 'PATCH'`                | No       | The method `useUpdate()` and an edit-mode `useForm()` submit send to `<api>/<id>`. Default `'PUT'`.         |
-| `mapError`      | `(response) => Error`             | No       | Builds the error a non-2xx answer throws from `{ status, body, method, url, headers }` (`body` is the parsed JSON, or `undefined`). |
-| `unwrapList`    | `(body: unknown) => TValues[]`    | No       | Reads the records out of a list answer that is not a bare array (`{ items: [...] }`), for `useList` and `useSearch`. |
-| `keyScope`| `QueryKey \| (() => QueryKey)`    | No       | Put in front of every query key the feature builds: `[...keyScope, name, …]`. An accessor re-keys the queries when it changes (a tenant). |
-
-### Return Value
-
-`defineFeature` returns a `Feature<TValues>` object:
-
-| Property      | Type                                                                | Description                                                |
-| ------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `name`        | `string`                                                            | The feature name passed in.                                |
-| `api`         | `string`                                                            | The API base path passed in.                               |
-| `schema`      | `unknown`                                                           | The original schema (untyped — passed through verbatim).   |
-| `fields`      | `FieldInfo[]`                                                       | Schema fields introspected at definition time.             |
-| `queryKey`    | `(suffix?: string \| number) => QueryKey`                           | Namespaced query-key factory: `['tasks']` / `['tasks', 5]`. |
-| `useList`     | `(opts?: ListOptions) => UseQueryResult<TValues[]>`                 | Fetch a list (optionally paginated / filtered).            |
-| `useById`     | `(id: string \| number \| (() => string \| number \| null \| undefined)) => UseQueryResult<TValues>` | Fetch one entity by ID. An accessor re-keys and refetches when it changes, and stays idle while nullish. |
-| `useSearch`   | `(term: Signal<string>, opts?: ListOptions) => UseQueryResult<TValues[]>` | Reactive search keyed on a signal.                  |
-| `useCreate`   | `() => UseMutationResult<TValues, unknown, Partial<TValues>>`       | Create mutation (`POST`).                                  |
-| `useUpdate`   | `() => UseMutationResult<TValues, unknown, { id; data }>`           | Update mutation (`PUT`) with optimistic cache updates.     |
-| `useDelete`   | `() => UseMutationResult<void, unknown, string \| number>`          | Delete mutation (`DELETE`).                                |
-| `useForm`     | `(opts?: FeatureFormOptions) => FeatureFormState<TValues>`          | Form with create / edit modes + schema validation. Adds `isLoading` / `loadError` to `FormState`. |
-| `useTable`    | `(data, opts?: FeatureTableOptions) => FeatureTableResult<TValues>` | Table with schema-inferred columns.                        |
-| `Table`       | `(props: TableProps<TValues>) => VNodeChild`                        | Renders a `useTable()` result: `<feature.Table of={table} sortable? cell? empty? class? />`. `cell` overrides cells per column id with `({ value, row }) => VNodeChild`. |
-| `Field`       | `(props: FieldProps<TValues>) => VNodeChild`                        | Renders one schema field (label, typed control, error) from the form: `<feature.Field form={form} name="title" />`; `label` / `type` / `options` / `placeholder` / `class` / `inputClass` override the derived values. |
-
-### Validators & introspection
-
-`defineFeature` uses the schema for **two independent jobs**, and they have different validator coverage:
-
-| Job | What it powers | Validator support |
-| --- | --- | --- |
-| **Validation** | `useForm` submit/blur validation | **Zod AND any Standard Schema** — Valibot, ArkType (its callable schema included), modern Zod, `@pyreon/validate`'s `s`. A raw schema is routed through `standardSchemaToValidator`; errors land on the right field. |
-| **Field introspection** | `feature.fields`, auto create-form `initialValues`, auto `useTable` columns | **Zod only.** `extractFields` reads Zod's `_def.shape` / `_zod.def.shape`. There is no cross-library shape-introspection standard, so a Valibot / ArkType schema yields **no** fields. |
-
-The query hooks (`useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`) are **schema-agnostic** — they only touch `api` and the row type, so every validator works with them.
-
-:::note
-**Using Valibot / ArkType?** Validation works out of the box, but because field introspection is Zod-only you must supply what would otherwise be derived:
-
-```ts
-const users = defineFeature({
-  name: 'users',
-  schema: v.object({ name: v.pipe(v.string(), v.minLength(2)), email: v.pipe(v.string(), v.email()) }),
-  api: '/api/users',
-  initialValues: { name: '', email: '' }, // required — useForm() has no auto fields
+const taskSchema = z.object({
+  id: z.string(),
+  title: z.string().min(1, 'Please enter a title'),
+  status: z.enum(['todo', 'in-progress', 'done']),
 })
 
-users.useForm()      // validates via Valibot; fields come from initialValues
-users.useList()      // works — schema-agnostic
-```
+type Task = z.infer<typeof taskSchema>
 
-Because `useTable` derives its columns from Zod introspection, a non-Zod-schema table has no auto columns — build it with `@pyreon/table`'s `useTable` directly (declaring your own `tableFeatures({ … })` set and passing an explicit `ColumnDef<typeof features, T>[]`).
-
-`defineFeature` emits a one-time dev warning if a non-Zod schema yields no fields and no `initialValues` was provided, so the confusing downstream `Field … does not exist` error never surprises you.
-:::
-
-## API Conventions
-
-`api` is a base path. Each hook derives its endpoint URL from RESTful conventions:
-
-| Hook        | Method   | URL              |
-| ----------- | -------- | ---------------- |
-| `useList`   | `GET`    | `/api/tasks`     |
-| `useById`   | `GET`    | `/api/tasks/:id` |
-| `useSearch` | `GET`    | `/api/tasks?q=…` |
-| `useCreate` | `POST`   | `/api/tasks`     |
-| `useUpdate` | `PUT`    | `/api/tasks/:id` |
-| `useDelete` | `DELETE` | `/api/tasks/:id` |
-
-`useForm` submits via `POST /api/tasks` in create mode and `PUT /api/tasks/:id` in edit mode. Responses are parsed as JSON; a `204 No Content` resolves to `undefined`. A non-2xx response throws an `Error` carrying `status` and (when the body has an `errors` field) an `errors` property.
-
-The built-in fetcher sends `Content-Type: application/json` and JSON-stringifies the body for `POST` / `PUT`. To add auth headers or rewrite URLs, pass a custom `fetcher`:
-
-```ts
 const tasks = defineFeature({
   name: 'tasks',
   schema: taskSchema,
   api: '/api/tasks',
-  fetcher: (url, init) =>
-    fetch(url, {
-      ...init,
-      headers: { ...init?.headers, Authorization: `Bearer ${getToken()}` },
-    }),
 })
+
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
+export function TaskApp() {
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <NewTask />
+      <TaskList />
+    </QueryClientProvider>
+  )
+}
+
+function NewTask() {
+  const form = tasks.useForm({ onSuccess: () => form.reset() })
+
+  return (
+    <form onSubmit={form.handleSubmit}>
+      <tasks.Field form={form} name="title" />
+      <tasks.Field form={form} name="status" />
+      <button type="submit" disabled={form.isSubmitting()}>
+        Add
+      </button>
+      <Show when={form.submitError()}>
+        <p role="alert">The task could not be saved.</p>
+      </Show>
+    </form>
+  )
+}
+
+function TaskList() {
+  const list = tasks.useList()
+
+  return (
+    <section>
+      <Show when={list.isPending()}>
+        <p>Loading…</p>
+      </Show>
+      <Show when={list.isError()}>
+        <p role="alert">
+          The tasks could not be loaded.{' '}
+          <button type="button" onClick={() => list.refetch()}>
+            Try again
+          </button>
+        </p>
+      </Show>
+      <TaskItems tasks={list.data() ?? []} />
+    </section>
+  )
+}
+
+function TaskItems(props: { tasks: Task[] }) {
+  const find = (id: string) => props.tasks.find((task) => task.id === id)
+
+  return (
+    <ul>
+      <For each={props.tasks} by={(task) => task.id}>
+        {(task) => (
+          <li>
+            {find(task.id)?.title}: {find(task.id)?.status}
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}
 ```
 
-### Adapting an existing REST API
+What happens here:
 
-Four optional settings cover an API that does not follow the conventions above exactly:
+- **`defineFeature`** describes the feature. Call it once, outside your components. The type of a task comes from the schema.
+- **`QueryClientProvider`** holds the loaded data. All hooks of a feature must run in a component below it, otherwise they throw `No QueryClient found`.
+- **`tasks.useList()`** sends `GET /api/tasks`. The answer must be a JSON array of tasks. For other answers see [Adapting an existing REST API](#adapting-an-existing-rest-api).
+- **`tasks.useForm()`** checks the input with the schema. If the title is empty, `Field` shows "Please enter a title" and nothing is sent. Otherwise the form sends `POST /api/tasks`, and the list loads again.
+- **`data`, `isPending` and the others are functions.** Call them in the JSX, and the text stays up to date. See [Reactivity rules](/docs/reactivity-rules).
+- **`find(task.id)`** reads the current task. A row is built once for each `id`, so `task` in the row keeps the first values after a change on the server. See [Keyed lists](/docs/patterns/keyed-lists).
 
-```ts
-const items = defineFeature({
-  name: 'items',
-  schema: itemSchema,
-  api: '/v1/items',
-  fetcher: tenantFetch, // adds the tenant header
-  updateMethod: 'PATCH',
-  // `{ error: { code } }` bodies become typed errors.
-  mapError: ({ status, body }) => new ApiError(status, (body as ApiBody | undefined)?.error?.code),
-  // `{ items: [...], total }` list answers.
-  unwrapList: (body) => (body as { items: Item[] }).items,
-  // Keys become ['tenant', id, 'items', …]: switching tenant re-keys every query.
-  keyScope: () => ['tenant', currentTenant()],
-})
+If the list cannot be loaded, the request is sent three more times, with a pause before each. So the error text appears after about seven seconds. You can change this with the [`retry` option](/docs/query#per-query-retry) in the `defaultOptions` of the `QueryClient`.
+
+### Without a server
+
+To try the example before you have an API, answer the requests from memory:
+
+```ts title="src/fake-server.ts"
+// @check
+let tasks = [{ id: '1', title: 'Water the plants', status: 'todo' }]
+
+export const fakeServer: typeof fetch = async (_url, init) => {
+  if (init?.method === 'POST') {
+    const task = { ...JSON.parse(String(init.body)), id: crypto.randomUUID() }
+    tasks = [...tasks, task]
+    return Response.json(task, { status: 201 })
+  }
+  return Response.json(tasks)
+}
 ```
 
-An error your `fetcher` throws reaches the caller as it is and is never retried, unless it is a transport failure: a `TypeError` whose constructor is exactly `TypeError` (what `fetch` rejects with), an error named `FetchError` or `NetworkError`, a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`), a `DOMException` named `NetworkError` or `TimeoutError`, a plain `Error` whose message is a platform transport message (case-insensitive: "network connection lost", "fetch failed", "failed to fetch", "load failed", "NetworkError…", "socket hang up", "terminated"), `status: 0`, or a thrown non-object. That one becomes `@pyreon/http`'s `NetworkError`, with your error as `cause`. The rule never reads other own properties, so it decides the same on every engine. To decide yourself, return the response and build the error in `mapError` (it is never treated as a transport failure), or throw `new NetworkError(cause)` for one that is. `unwrapList` keeps only the records: read envelope fields such as a total count through your own query if you need them. `keyScope` (the same name `@pyreon/http` uses for its key namespace) scopes and invalidates the feature's cache; every write (`useCreate()`, `useUpdate()`, `useDelete()`, a `useForm()` submit) resolves its keys when it starts, so an optimistic rollback or an invalidation touches the scope it started in even if the scope changed while the request was in flight. It is not sent to the server; add tenant headers or parameters in `fetcher`.
+Import it in `src/TaskApp.tsx` and add `fetcher: fakeServer` to `defineFeature`.
 
-## Query Hooks
+<Example file="./examples/feature/definefeature-crud-from-a-schema" title="defineFeature — CRUD from a schema" />
+
+The examples below use `tasks`, `Task` and `TaskItems` from the quick start.
+
+## Loading Data
+
+The three hooks return the result of [`useQuery`](/docs/query):
+
+| Read | Meaning |
+| --- | --- |
+| `data()` | The answer, or `undefined` before the first answer |
+| `isPending()` | There is no answer yet, neither data nor an error |
+| `isLoading()` | The first request is running |
+| `isFetching()` | A request is running, the first one or a later one |
+| `isError()`, `error()` | The last request failed, and why. `error()` has the type `unknown` |
+| `isSuccess()`, `status()` | The state as a boolean and as a word: `'pending'`, `'error'`, `'success'` |
+| `refetch()` | Sends the request again |
 
 ### `useList`
 
-Fetches a list of entities. Returns `@pyreon/query`'s [`UseQueryResult`](/docs/query) — every field is a reactive signal you call:
+`tasks.useList()` loads the list. The options become part of the address:
 
 ```tsx
-function TaskList() {
-  const { data, isLoading, isError, error, refetch } = tasks.useList()
-
-  return () => (
-    <div>
-      {isLoading() && <p>Loading…</p>}
-      {isError() && <p>Error: {error()?.message}</p>}
-      <ul>
-        <For each={() => data() ?? []} by={(t) => t.id}>
-          {(task) => <li>{task.title}</li>}
-        </For>
-      </ul>
-      <button onClick={() => refetch()}>Reload</button>
-    </div>
-  )
-}
+const list = tasks.useList({ params: { status: 'todo', sort: 'title' } })
+// GET /api/tasks?status=todo&sort=title
 ```
 
-`UseQueryResult` exposes `result`, `data`, `error`, `status`, `isPending`, `isLoading`, `isFetching`, `isError`, `isSuccess`, and `refetch()`.
+| Option      | Type                                          | Description                                                       |
+| ----------- | --------------------------------------------- | ----------------------------------------------------------------- |
+| `params`    | `Record<string, string \| number \| boolean>` | Added to the address                                              |
+| `page`      | `number \| Signal<number>`                    | Adds `page` and `pageSize` to the address                         |
+| `pageSize`  | `number`                                      | Records on a page. `20` if you give only `page`                   |
+| `staleTime` | `number`                                      | How long loaded data counts as fresh, in milliseconds             |
+| `enabled`   | `boolean`                                     | With `false` nothing is loaded                                    |
 
-#### `ListOptions`
+#### Pages
 
-`useList` (and `useSearch`) accept a `ListOptions` object:
-
-| Option      | Type                                              | Description                                                                       |
-| ----------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `params`    | `Record<string, string \| number \| boolean>`     | Extra query params appended to the URL.                                           |
-| `page`      | `number \| Signal<number>`                        | Page number. When set, `page` + `pageSize` are appended to the query params.      |
-| `pageSize`  | `number`                                          | Items per page. Defaults to `20` when `page` is provided.                         |
-| `staleTime` | `number`                                          | Override the query's stale time.                                                  |
-| `enabled`   | `boolean`                                         | Enable / disable the query.                                                       |
-
-:::note
-Pagination is **server-driven**. `useList` appends `page` and `pageSize` to the request URL and returns whatever the server sends as `data()` — there are no client-side `nextPage()` / `totalPages()` helpers. Pass a `Signal<number>` as `page` to refetch reactively when the page changes; the query key includes the params, so changing the page automatically refetches.
-:::
+Your server does the paging. Give `page` as a signal, and a new page is loaded when it changes:
 
 ```tsx
-function PaginatedTasks() {
+function PagedTasks() {
+  const pageSize = 25
   const page = signal(1)
-  const { data, isFetching } = tasks.useList({ page, pageSize: 25 })
+  const list = tasks.useList({ page, pageSize })
 
-  return () => (
+  return (
     <div>
-      <For each={() => data() ?? []} by={(t) => t.id}>
-        {(task) => <li>{task.title}</li>}
-      </For>
-      <button onClick={() => page.update((p) => Math.max(1, p - 1))} disabled={page() <= 1}>
+      <Show when={list.isPending()}>
+        <p>Loading…</p>
+      </Show>
+      <TaskItems tasks={list.data() ?? []} />
+      <button type="button" disabled={page() === 1} onClick={() => page.update((n) => n - 1)}>
         Previous
       </button>
-      <span>Page {page()}{isFetching() && ' …'}</span>
-      <button onClick={() => page.update((p) => p + 1)}>Next</button>
+      <span>Page {page()}</span>
+      <button
+        type="button"
+        disabled={(list.data()?.length ?? 0) < pageSize}
+        onClick={() => page.update((n) => n + 1)}
+      >
+        Next
+      </button>
     </div>
   )
 }
 ```
 
-Filter by passing `params`:
+Each page is stored on its own. `data()` is `undefined` while a page loads for the first time, and a page that the reader has seen shortly before is shown at once.
+
+#### Filters
+
+`params` is an object, not a signal. Write it as a getter, and the list follows the signals that you read in it:
 
 ```tsx
-const { data } = tasks.useList({ params: { status: 'todo', sort: 'dueDate' } })
-// → GET /api/tasks?status=todo&sort=dueDate
+function FilteredTasks() {
+  const status = signal<Task['status']>('todo')
+
+  const list = tasks.useList({
+    get params() {
+      return { status: status() }
+    },
+  })
+
+  return (
+    <div>
+      <button type="button" onClick={() => status.set('todo')}>
+        Open
+      </button>
+      <button type="button" onClick={() => status.set('done')}>
+        Done
+      </button>
+      <TaskItems tasks={list.data() ?? []} />
+    </div>
+  )
+}
 ```
 
 ### `useById`
 
-Fetches a single entity by ID. The query is disabled when the id is `null` / `undefined`:
+`tasks.useById(id)` loads one record:
 
 ```tsx
 function TaskDetail(props: { id: string }) {
-  const { data, isLoading, error } = tasks.useById(props.id)
+  const task = tasks.useById(() => props.id)
 
-  return () => (
-    <div>
-      {isLoading() ? (
+  return (
+    <article>
+      <Show when={task.isLoading()}>
         <p>Loading…</p>
-      ) : error() ? (
-        <p>Error: {error()?.message}</p>
-      ) : (
-        <div>
-          <h2>{data()?.title}</h2>
-          <p>Status: {data()?.status}</p>
-        </div>
-      )}
-    </div>
+      </Show>
+      <Show when={task.isError()}>
+        <p role="alert">The task could not be loaded.</p>
+      </Show>
+      <Show when={task.data()}>
+        <h2>{task.data()?.title}</h2>
+        <p>Status: {task.data()?.status}</p>
+      </Show>
+    </article>
   )
 }
 ```
 
-:::warning
-Pass an accessor (`tasks.useById(() => props.id)`, or a signal) when the id can change: the query re-keys and refetches when it does, and stays idle while it is `null` / `undefined`. A plain `string | number` is read once.
-:::
+Pass a function or a signal, as here, and another record is loaded when the id changes. With `tasks.useById(props.id)` the id is read once. While the id is `null` or `undefined`, nothing is loaded.
 
 ### `useSearch`
 
-Reactive search keyed on a `Signal<string>`. The query is disabled while the term is empty, and the term is sent as the `q` query param:
+`tasks.useSearch(term)` takes a signal with the search text and sends it as `q`:
 
 ```tsx
 function TaskSearch() {
   const term = signal('')
-  const { data, isFetching } = tasks.useSearch(term)
+  const found = tasks.useSearch(term)
 
-  return () => (
+  return (
     <div>
-      <input value={term()} onInput={(e) => term.set(e.currentTarget.value)} placeholder="Search…" />
-      {isFetching() && <p>Searching…</p>}
-      <For each={() => data() ?? []} by={(t) => t.id}>
-        {(task) => <li>{task.title}</li>}
-      </For>
+      <input
+        type="search"
+        aria-label="Search tasks"
+        value={term()}
+        onInput={(e) => term.set(e.currentTarget.value)}
+      />
+      <Show when={found.isLoading()}>
+        <p>Searching…</p>
+      </Show>
+      <TaskItems tasks={found.data() ?? []} />
     </div>
   )
 }
 ```
 
-`useSearch` reads the signal inside the query key, so every keystroke that mutates `term` refetches. It accepts a second `ListOptions` argument for extra `params` / `staleTime`.
+With an empty text nothing is sent. `isPending()` is `true` then, because there is no data, so use `isLoading()` for the "Searching…" text. The second argument takes the options `params` and `staleTime`.
 
-:::tip
-To debounce, derive a debounced signal with `useDebouncedValue` from `@pyreon/hooks` and pass it to `useSearch` — keep the input bound to the raw signal and feed the debounced one to the hook.
-:::
+Each key press sends a request. To wait until the reader stops typing, keep the text of the input in a signal of its own and copy it to `term` with a delay:
 
-## Mutations
+```tsx
+import { useDebouncedValue } from '@pyreon/hooks'
 
-The three mutation hooks return `@pyreon/query`'s [`UseMutationResult`](/docs/query): `mutate` (fire-and-forget), `mutateAsync` (promise), `isPending`, `isSuccess`, `isError`, `error`, `data`, and `reset`.
+const text = signal('') // bind the input to this one
+const term = signal('')
+const settled = useDebouncedValue(text, 300)
+effect(() => term.set(settled()))
+
+const found = tasks.useSearch(term)
+```
+
+### Selecting a record from a list
+
+The records are already in the list, so store only the id of the selected one:
+
+```tsx
+function TaskBrowser() {
+  const list = tasks.useList()
+  const selectedId = signal<string | null>(null)
+  const find = (id: string | null) => list.data()?.find((task) => task.id === id)
+
+  return (
+    <div>
+      <For each={list.data() ?? []} by={(task) => task.id}>
+        {(task) => (
+          <button
+            type="button"
+            aria-pressed={selectedId() === task.id}
+            onClick={() => selectedId.set(task.id)}
+          >
+            {find(task.id)?.title}
+          </button>
+        )}
+      </For>
+      <Show when={find(selectedId())}>
+        <p>Selected: {find(selectedId())?.title}</p>
+        <button type="button" onClick={() => selectedId.set(null)}>
+          Close
+        </button>
+      </Show>
+    </div>
+  )
+}
+```
+
+If your server has more fields in the single record than in the list, load it with `tasks.useById(selectedId)`. This is a request of its own; it does not read the list. To use the selected id in several components, put it in a [store](/docs/store).
+
+## Changing Data
+
+The three hooks return the result of [`useMutation`](/docs/query#usemutation): `mutate`, `mutateAsync`, `isPending`, `isSuccess`, `isError`, `error`, `data` and `reset`. After a success, all data of the feature that is on the page is loaded again: lists, search results and single records.
 
 ### `useCreate`
 
-`POST`s to the API. On success it invalidates the list query so any `useList` / `useSearch` view refetches:
+`useCreate` sends `POST`:
 
 ```tsx
-function CreateButton() {
-  const { mutate, isPending, error } = tasks.useCreate()
+function AddExample() {
+  const create = tasks.useCreate()
 
-  return () => (
+  return (
     <div>
       <button
-        disabled={isPending()}
-        onClick={() => mutate({ title: 'New task', status: 'todo' })}
+        type="button"
+        disabled={create.isPending()}
+        onClick={() => create.mutate({ title: 'New task', status: 'todo' })}
       >
-        {isPending() ? 'Creating…' : 'Create'}
+        {create.isPending() ? 'Saving…' : 'Add an example'}
       </button>
-      {error() && <p>Failed: {error()?.message}</p>}
+      <Show when={create.isError()}>
+        <p role="alert">{String(create.error())}</p>
+      </Show>
     </div>
   )
 }
 ```
 
-For try/catch, use `mutateAsync`:
+`mutate` does not throw. If you want to wait for the answer, use `mutateAsync`:
 
 ```ts
-const { mutateAsync } = tasks.useCreate()
-try {
-  const created = await mutateAsync({ title: 'New task', status: 'todo' })
-} catch (err) {
-  // handle failure
+const create = tasks.useCreate()
+
+const addTask = async () => {
+  try {
+    const task = await create.mutateAsync({ title: 'New task', status: 'todo' })
+    console.log('The server saved', task.id)
+  } catch (error) {
+    console.error('Not saved', error)
+  }
 }
 ```
+
+These hooks do not check the data with the schema. Only the form does.
 
 ### `useUpdate`
 
-`PUT`s to `/:id` with **optimistic cache updates**. The mutation variable is `{ id, data }`:
+`useUpdate` sends `PUT` to the address of the record. It takes the `id` and the `data` to send:
 
 ```tsx
-function ToggleStatus(props: { task: Task }) {
-  const { mutate } = tasks.useUpdate()
+function ToggleDone(props: { task: Task }) {
+  const update = tasks.useUpdate()
+  const isDone = () => props.task.status === 'done'
 
   const toggle = () =>
-    mutate({
+    update.mutate({
       id: props.task.id,
-      data: { status: props.task.status === 'done' ? 'todo' : 'done' },
+      data: { ...props.task, status: isDone() ? 'todo' : 'done' },
     })
 
-  return () => <button onClick={toggle}>Toggle</button>
+  return (
+    <button type="button" disabled={update.isPending()} onClick={toggle}>
+      {isDone() ? 'Open again' : 'Done'}
+    </button>
+  )
 }
 ```
 
+`data` is sent as you give it. With `PUT`, servers usually replace the whole record, so the example sends all fields. If your server takes only the changed fields, set [`updateMethod: 'PATCH'`](#adapting-an-existing-rest-api) and send only these.
+
+In a row of `TaskItems`, write `<ToggleDone task={find(task.id) ?? task} />`.
+
 #### How the optimistic update works
 
-Optimism is built in — there is no opt-out flag. On `mutate({ id, data })`:
+A record that you show with `useById(id)` changes at once, before the server has answered:
 
-1. `onMutate` cancels any in-flight `useById(id)` query and snapshots the current cached entity.
-2. The cached entity at `[name, id]` is merged with `data` immediately, so the UI updates before the server responds.
-3. If the request **fails**, `onError` restores the snapshot — the optimistic change is rolled back.
-4. On **success**, both the list query and the `[name, id]` query are invalidated, so they refetch the server's authoritative value (including any server-computed fields).
+1. `data` is written into the stored record, and a running request for this record is cancelled.
+2. If the request fails, the old record comes back.
+3. If it succeeds, the record and the lists are loaded again, so you see what the server saved.
+
+A list does not change before the server has answered.
 
 ### `useDelete`
 
-`DELETE`s `/:id`. The mutation variable is the id directly. Invalidates the list on success:
+`useDelete` sends `DELETE`. It takes the id:
 
 ```tsx
-function DeleteButton(props: { id: string }) {
-  const { mutate, isPending } = tasks.useDelete()
-  return () => (
-    <button disabled={isPending()} onClick={() => mutate(props.id)}>
+function DeleteTask(props: { id: string }) {
+  const remove = tasks.useDelete()
+
+  return (
+    <button type="button" disabled={remove.isPending()} onClick={() => remove.mutate(props.id)}>
       Delete
     </button>
   )
@@ -460,235 +466,461 @@ function DeleteButton(props: { id: string }) {
 
 ## Forms
 
-`useForm` returns `@pyreon/form`'s [`FormState`](/docs/form) directly, pre-wired with schema validation (via `@pyreon/validation`), schema-derived initial values, and an API-submitting `onSubmit`. Spread `form.register(field)` onto inputs and bind `form.handleSubmit` to the `<form>`.
+`tasks.useForm()` returns a form of [`@pyreon/form`](/docs/form). It has a field for each field of the schema, checks the input with the schema, and sends the values.
 
 ### Create mode (default)
 
+`Field` in the quick start draws a label, the input and the error text. If you want your own markup, connect the parts yourself:
+
 ```tsx
 function CreateTask() {
-  const form = tasks.useForm()
+  const form = tasks.useForm({ onSuccess: () => form.reset() })
 
-  return () => (
+  return (
     <form onSubmit={form.handleSubmit}>
-      <input {...form.register('title')} placeholder="Title" />
+      <label {...form.labelProps('title')}>Title</label>
+      <input {...form.register('title')} />
+      <span {...form.errorProps('title')}>{form.errors().title}</span>
 
+      <label {...form.labelProps('status')}>Status</label>
       <select {...form.register('status')}>
-        <option value="todo">To Do</option>
-        <option value="in-progress">In Progress</option>
+        <option value="todo">To do</option>
+        <option value="in-progress">In progress</option>
         <option value="done">Done</option>
       </select>
 
-      <span {...form.errorProps('title')}>{form.errors().title?.message}</span>
-
-      <button type="submit" disabled={form.isSubmitting()}>Create</button>
+      <button type="submit" disabled={form.isSubmitting()}>
+        Create
+      </button>
     </form>
   )
 }
 ```
 
-On submit, create mode `POST`s the values to the API and invalidates the list query so a `useList` view shows the new item without a manual reload.
+`form.errors().title` is the error text, a string, or `undefined`. An input is checked when the reader leaves it, and all of them are checked when the form is submitted.
+
+Know what the form sends:
+
+- **Every field of the schema, also those without an input.** A new record is therefore sent with `id: ''`. To leave the id out, call `form.fields.id.disabled.set(true)` after `useForm`. The rule for `id` in the schema must accept the empty text: with `z.uuid()` the form is never valid.
+- **Empty inputs.** An empty text input has the value `''`, not `undefined`. An optional e-mail address needs a rule that allows this: `z.email().or(z.literal(''))`. `Field` draws a text input for such a rule, so add `type="email"`.
+- **Start values.** Text starts with `''`, a number with `0`, a boolean with `false`, an array with `[]`, an enum with its first value, a date with `undefined`. A `.default(…)` in the schema wins. Change the start values with `initialValues`, in `defineFeature` or in `useForm`.
+
+### `Field`
+
+```tsx
+<tasks.Field form={form} name="title" label="What is to do?" placeholder="Water the plants" />
+```
+
+The kind of input comes from the schema: a checkbox for `z.boolean()`, a select for `z.enum()`, a number or a date input, `type="email"` for `z.email()`, `type="url"` for `z.url()`, and a text input for everything else. The label comes from the name of the field, so `firstName` becomes "First Name". A field that is not optional has a `*` after the label and `aria-required`. An error is shown after the reader has left the input or submitted the form.
+
+| Prop          | Description                                                   |
+| ------------- | ------------------------------------------------------------- |
+| `form`        | The form from `useForm()`, required                           |
+| `name`        | The field of the schema, required                             |
+| `label`       | Another label                                                 |
+| `type`        | Another `type` for the input                                  |
+| `options`     | Other values for a select                                     |
+| `placeholder` | Text in an empty input                                        |
+| `class`       | Class of the `<div>` around the field. Without it, `field`    |
+| `inputClass`  | Class of the input                                            |
 
 ### Edit mode
 
-Pass `mode: 'edit'` and an `id`. The form auto-fetches the entity by id (toggling `isSubmitting` while loading), populates the fields, and `PUT`s on submit:
+With `mode: 'edit'` and an `id`, the form loads the record first and sends `PUT` to its address:
 
 ```tsx
-function EditTask(props: { id: string }) {
-  const form = tasks.useForm({ mode: 'edit', id: props.id })
+function EditTask(props: { id: string; onSaved: () => void }) {
+  const form = tasks.useForm({
+    mode: 'edit',
+    id: props.id,
+    onSuccess: () => props.onSaved(),
+  })
 
-  return () => {
-    if (form.isSubmitting()) return <p>Loading…</p>
-    return (
-      <form onSubmit={form.handleSubmit}>
-        <input {...form.register('title')} />
-        <select {...form.register('status')}>
-          <option value="todo">To Do</option>
-          <option value="in-progress">In Progress</option>
-          <option value="done">Done</option>
-        </select>
-        <button type="submit">Save</button>
-      </form>
-    )
-  }
+  return (
+    <Show when={!form.isLoading()} fallback={<p>Loading…</p>}>
+      <Show when={!form.loadError()} fallback={<p role="alert">The task could not be loaded.</p>}>
+        <form onSubmit={form.handleSubmit}>
+          <tasks.Field form={form} name="title" />
+          <tasks.Field form={form} name="status" />
+          <button type="submit" disabled={form.isSubmitting()}>
+            Save
+          </button>
+          <Show when={form.submitError()}>
+            <p role="alert">The task could not be saved.</p>
+          </Show>
+        </form>
+      </Show>
+    </Show>
+  )
 }
 ```
 
-:::note
-In edit mode `form.isLoading()` is `true` while the record is fetched (and `isSubmitting` is also held `true`, so `<Submit>` stays disabled). If the load fails, `form.loadError()` holds the error and submitting is refused, so a blank form is never `PUT` over the real record.
-:::
+- `isLoading()` is `true` while the record is loaded, and `isSubmitting()` is `true` at that time too. Use `isLoading()` to choose what to show, so the form stays on the page while it saves.
+- If the record cannot be loaded, `loadError()` holds the error and the form refuses to submit. Empty values never replace the real record.
+- The `id` is read once. To edit another record in the same place, build a new form for each id:
 
-The auto-fetch is unmount-safe: if the component unmounts before the `getById` promise settles (route nav, list re-render), the late resolution is dropped — no write to a disposed form.
+```tsx
+<For each={[selectedId()]} by={(id) => id}>
+  {(id) => <EditTask id={id} onSaved={closeEditor} />}
+</For>
+```
+
+### Errors from the server
+
+If the request fails, `form.submitError()` holds the error, and `onError` is called with it. To show errors next to the inputs, give them to the form. This example expects an answer such as `{ "errors": { "title": "This title is already used" } }`:
+
+```tsx
+class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly errors: Record<string, string>,
+  ) {
+    super(`The server answered with ${status}`)
+  }
+}
+
+const tasks = defineFeature({
+  name: 'tasks',
+  schema: taskSchema,
+  api: '/api/tasks',
+  mapError: ({ status, body }) =>
+    new ApiError(status, (body as { errors?: Record<string, string> } | undefined)?.errors ?? {}),
+})
+
+function CreateTask() {
+  const form = tasks.useForm({
+    onError: (error) => {
+      if (error instanceof ApiError) form.setErrors(error.errors)
+    },
+  })
+
+  return (
+    <form onSubmit={form.handleSubmit}>
+      <tasks.Field form={form} name="title" />
+      <button type="submit">Create</button>
+    </form>
+  )
+}
+```
 
 ### `FeatureFormOptions`
 
-| Option          | Type                                | Description                                                              |
-| --------------- | ----------------------------------- | ------------------------------------------------------------------------ |
-| `mode`          | `'create' \| 'edit'`                | `'create'` (default) `POST`s; `'edit'` auto-fetches by `id` and `PUT`s.  |
-| `id`            | `string \| number`                  | Required in edit mode — drives the auto-fetch and the `PUT /:id` URL.    |
-| `initialValues` | `Partial<TValues>`                  | Merged on top of the schema-derived + feature-level defaults.            |
-| `validateOn`    | `'blur' \| 'change' \| 'submit'`    | When to validate. Defaults to `'blur'`.                                  |
-| `onSuccess`     | `(result: unknown) => void`         | Called after a successful create / update.                              |
-| `onError`       | `(error: unknown) => void`          | Called when the submit throws (the error is re-thrown after).            |
-
-### Create vs Edit
-
-| Behavior          | `mode: 'create'`          | `mode: 'edit'`                          |
-| ----------------- | ------------------------- | --------------------------------------- |
-| Initial values    | Schema defaults + config  | Auto-fetched via `GET /:id`             |
-| Submit method     | `POST /api/…`             | `PUT /api/…/:id`                        |
-| Auto-fetch        | No                        | Yes (uses the built-in fetcher)         |
-| Loading signal    | `isSubmitting` → `false`  | `isSubmitting` → `true` until fetched   |
-| Invalidates       | list query                | list query + `[name, id]` query         |
+| Option          | Type                             | Description                                                                 |
+| --------------- | -------------------------------- | --------------------------------------------------------------------------- |
+| `mode`          | `'create' \| 'edit'`             | `'create'` sends `POST`. `'edit'` loads the record and sends `PUT`. Default `'create'` |
+| `id`            | `string \| number`               | The record to edit                                                          |
+| `initialValues` | `Partial<TValues>`               | Start values. They win over the values from the schema and from `defineFeature` |
+| `validateOn`    | `'blur' \| 'change' \| 'submit'` | When to check the input. Default `'blur'`                                   |
+| `onSuccess`     | `(result: unknown) => void`      | Called with the answer after the record is saved                            |
+| `onError`       | `(error: unknown) => void`       | Called when the record cannot be saved or, in edit mode, cannot be loaded   |
 
 ## Tables
 
-`useTable(data, options?)` infers columns from the schema and returns a configured `@pyreon/table` instance plus reactive sorting / filtering signals. **The data is the first argument** — an array or an accessor; the table does not fetch on its own. Pair it with `useList`:
+`tasks.useTable(rows)` makes a table with one column for each field of the schema. `tasks.Table` draws it, with a sort button in each header and `aria-sort`:
 
 ```tsx
-import { flexRender, flexRenderCell } from '@pyreon/table'
-
 function TaskTable() {
-  const { data } = tasks.useList()
-  const { table, sorting, globalFilter } = tasks.useTable(() => data() ?? [], {
-    columns: ['title', 'status', 'assignee'],
-  })
+  const list = tasks.useList()
+  const view = tasks.useTable(() => list.data() ?? [], { columns: ['title', 'status'] })
 
-  return () => (
+  return (
     <div>
       <input
-        value={globalFilter()}
-        onInput={(e) => globalFilter.set(e.currentTarget.value)}
-        placeholder="Filter…"
+        type="search"
+        aria-label="Filter tasks"
+        value={view.globalFilter()}
+        onInput={(e) => view.globalFilter.set(e.currentTarget.value)}
       />
-      <table>
-        <thead>
-          <For each={() => table.getHeaderGroups()} by={(g) => g.id}>
-            {(headerGroup) => (
-              <tr>
-                <For each={() => headerGroup.headers} by={(h) => h.id}>
-                  {(header) => (
-                    <th onClick={header.column.getToggleSortingHandler()}>
-                      {flexRender(header.column.columnDef.header, header.getContext())}
-                    </th>
-                  )}
-                </For>
-              </tr>
-            )}
-          </For>
-        </thead>
-        <tbody>
-          <For each={() => table.getRowModel().rows} by={(r) => r.id}>
-            {(row) => (
-              <tr>
-                {/* `getAllCells()` — the feature table does not register
-                    `columnVisibilityFeature`, so `getVisibleCells()` is absent.
-                    `flexRenderCell` in an accessor keeps cells fine-grained. */}
-                <For each={() => row.getAllCells()} by={(c) => c.id}>
-                  {(cell) => <td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>}
-                </For>
-              </tr>
-            )}
-          </For>
-        </tbody>
-      </table>
+      <tasks.Table
+        of={view}
+        empty={list.isPending() ? 'Loading…' : 'No tasks'}
+        cell={{ status: ({ row }) => <strong>{row.status}</strong> }}
+      />
     </div>
   )
 }
 ```
 
-`table` is a `Table<FeatureTableFeatures, TValues>` — the TanStack Table **instance**, not a
-`Computed`, so there is no `table()` call. Its state lives in Pyreon signals, so reading it
-inside a reactive scope (`each={() => table.getRowModel().rows}`) subscribes; a bare read
-outside one captures a snapshot.
+The first argument is an array, or a function that returns one. The table does not load data itself. Sorting and filtering work on the rows that are in the page, not on the server.
 
-Every feature table is built with one static feature set, `featureTableFeatures` — sorting,
-column filtering, global filtering, and pagination, plus their row models and the `sortFns` /
-`filterFns` registries. TanStack Table v9 makes the feature set a compile-time type
-parameter, so it cannot vary per call; `pageSize` therefore controls pagination *behaviour*
-(omitting it passes `manualPagination: true`, so the row model carries every row) rather than
-registration. Column visibility, ordering, pinning, sizing, grouping, expanding, faceting,
-and row selection are **not** registered — a table needing those (or a minimal bundle) should
-be built with `@pyreon/table`'s `useTable` directly.
+| Prop of `Table` | Description                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| `of`            | The result of `useTable()`, required                                                     |
+| `cell`          | For each column a function that draws the cell. It gets the `value` and the `row`        |
+| `empty`         | Shown when there are no rows                                                             |
+| `sortable`      | `false` draws headers without sort buttons                                               |
+| `class`         | Class of the `<table>`                                                                   |
 
-Use `FeatureTableFeatures` when you need to name the type outside the hook — e.g.
-`Table<FeatureTableFeatures, Task>` or `ColumnDef<FeatureTableFeatures, Task>` for a
-`columnOverrides` entry.
+### Pages in the browser
+
+With `pageSize` the table shows one page at a time. The methods are on `view.table`:
+
+```tsx
+function PagedTable() {
+  const list = tasks.useList()
+  const view = tasks.useTable(() => list.data() ?? [], { pageSize: 20 })
+
+  return (
+    <div>
+      <tasks.Table of={view} />
+      <button
+        type="button"
+        disabled={!view.table.getCanPreviousPage()}
+        onClick={() => view.table.previousPage()}
+      >
+        Previous
+      </button>
+      <button
+        type="button"
+        disabled={!view.table.getCanNextPage()}
+        onClick={() => view.table.nextPage()}
+      >
+        Next
+      </button>
+    </div>
+  )
+}
+```
 
 ### `FeatureTableOptions`
 
-| Option            | Type                                                       | Description                                                                 |
-| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `columns`         | `(keyof TValues & string)[]`                               | Subset of schema fields to show. Omit to show all fields.                   |
-| `columnOverrides` | `Partial<Record<keyof TValues & string, Record<string, unknown>>>` | Per-column overrides (custom `header`, `cell` renderer, `size`, etc.). |
-| `pageSize`        | `number`                                                   | Enables client-side pagination. Omitted → no pagination row model.          |
-
-```ts
-const { table } = tasks.useTable(() => data() ?? [], {
-  columns: ['title', 'status'],
-  columnOverrides: {
-    status: { header: 'State', cell: (info) => <Badge value={info.getValue()} /> },
-  },
-  pageSize: 20,
-})
-```
+| Option            | Type                          | Description                                                                    |
+| ----------------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| `columns`         | `(keyof TValues & string)[]`  | The fields to show. Without it, all fields                                     |
+| `columnOverrides` | one object for each field     | Options for a column, for example `{ status: { header: 'State', enableSorting: false } }`. See [Column Definitions](/docs/table#column-definitions) |
+| `pageSize`        | `number`                      | Rows on a page. Without it, all rows are shown                                 |
 
 ### `FeatureTableResult`
 
-| Property       | Type                                       | Description                                                     |
-| -------------- | ------------------------------------------ | --------------------------------------------------------------- |
-| `table`        | `Table<FeatureTableFeatures, TValues>`     | The reactive TanStack Table instance — read it, don't call it.   |
-| `sorting`      | `Signal<SortingState>`                     | Sorting state. Bind to header click handlers.                   |
-| `globalFilter` | `Signal<string>`                           | Global filter term. Bind to a search input.                     |
-| `columns`      | `FieldInfo[]`                              | The introspected metadata for the visible columns.               |
+| Property       | Type                                   | Description                                                                  |
+| -------------- | -------------------------------------- | ---------------------------------------------------------------------------- |
+| `table`        | `Table<FeatureTableFeatures, TValues>` | The TanStack Table object. It is an object, not a function                   |
+| `sorting`      | `Signal<SortingState>`                 | The sorting. `view.sorting.set([{ id: 'title', desc: false }])` sorts by title |
+| `globalFilter` | `Signal<string>`                       | The filter text                                                              |
+| `columns`      | `FieldInfo[]`                          | The fields that are shown                                                    |
 
-`sorting` and `globalFilter` are real two-way bindings, not mirrors: `useTable` supplies
-`onSortingChange` / `onGlobalFilterChange`, which under v9 puts those slices in **controlled**
-mode (core stops self-updating them). The callback writes the signal, the options function
-re-reads it, and the new `state` is pushed back into the table. So writing
-`sorting.set([{ id: 'title', desc: false }])` re-sorts the table, and a header click updates
-the signal.
+### Your own table markup
 
-## Selection
-
-The rows are already in `useList().data()`, so a selection is just the selected **id** in a signal, and the selected row is a `computed` over the list — no request:
+Install `@pyreon/table` and draw the table yourself. The parts are explained on the [Table](/docs/table) page:
 
 ```tsx
-function TaskBrowser() {
-  const list = tasks.useList()
-  const selectedId = signal<number | null>(null)
-  const selected = computed(() => list.data()?.find((t) => t.id === selectedId()))
+import { flexRender, flexRenderCell, visibleCells } from '@pyreon/table'
 
-  return () => (
-    <div>
-      <For each={() => list.data() ?? []} by={(t) => t.id}>
-        {(t) => <button onClick={() => selectedId.set(t.id)}>{t.title}</button>}
-      </For>
-      <Show when={selected}>
-        <h3>Selected: {selected()?.title}</h3>
-        <button onClick={() => selectedId.set(null)}>Deselect</button>
-      </Show>
-    </div>
+const ariaSort = { asc: 'ascending', desc: 'descending', none: 'none' } as const
+
+function PlainTable() {
+  const list = tasks.useList()
+  const { table } = tasks.useTable(() => list.data() ?? [], { columns: ['title', 'status'] })
+
+  return (
+    <table>
+      <thead>
+        <tr>
+          <For each={table.getFlatHeaders()} by={(header) => header.id}>
+            {(header) => (
+              <th scope="col" aria-sort={ariaSort[header.column.getIsSorted() || 'none']}>
+                <button type="button" onClick={() => header.column.toggleSorting()}>
+                  {flexRender(header.column.columnDef.header, header.getContext())}
+                </button>
+              </th>
+            )}
+          </For>
+        </tr>
+      </thead>
+      <tbody>
+        <For each={table.getRowModel().rows} by={(row) => row.id}>
+          {(row) => (
+            <tr>
+              <For each={visibleCells(table, row.id)} by={(cell) => cell.id}>
+                {(cell) => <td>{flexRenderCell(table, row.id, cell.column.id)}</td>}
+              </For>
+            </tr>
+          )}
+        </For>
+      </tbody>
+    </table>
   )
 }
 ```
 
-For the full record — a detail endpoint that returns more than the list row — use `tasks.useById(selectedId)`. It takes the id signal as an accessor and stays idle while it is `null`, but it is its own query: it sends `GET /api/tasks/:id` for each id; it does not read the row `useList` loaded.
+A feature table can sort, filter and show pages. It cannot hide, order, pin, resize or group columns, expand rows or select them. For these, build the table with [`useTable`](/docs/table#registering-features) of `@pyreon/table`. `featureTableFeatures` is the feature set of a feature table, and `FeatureTableFeatures` is its type, for example for `ColumnDef<FeatureTableFeatures, Task>`.
 
-:::note
-`useStore()` was removed in 0.58. Its `items` and `loading` signals were never filled by the feature, so `select(id)` found nothing unless you copied the rows in by hand. Before → after: `store.items()` → `tasks.useList().data()`, `store.loading()` → `tasks.useList().isPending()`, `store.select(id)` / `store.selected()` → `selectedId.set(id)` + `computed(() => list.data()?.find((t) => t.id === selectedId()))` (or `tasks.useById(selectedId).data()` for the full record, which sends its own GET), `store.clear()` → `selectedId.set(null)`. Share the id across components with a store of your own (`defineStore` from `@pyreon/store`) or a context.
-:::
+## Your API
 
-## Schema Introspection
+### API Conventions
 
-`defineFeature` introspects the schema at definition time (the result is on `feature.fields`). The same helpers are exported so you can build custom form / table renderers.
+`api` is the address of the list. The other addresses follow from it:
+
+| Hook        | Method   | Address                                      |
+| ----------- | -------- | -------------------------------------------- |
+| `useList`   | `GET`    | `/api/tasks`                                 |
+| `useById`   | `GET`    | `/api/tasks/:id`                             |
+| `useSearch` | `GET`    | `/api/tasks?q=…`                             |
+| `useCreate` | `POST`   | `/api/tasks`                                 |
+| `useUpdate` | `PUT`    | `/api/tasks/:id`                             |
+| `useDelete` | `DELETE` | `/api/tasks/:id`                             |
+| `useForm`   | `POST` or `PUT` | `/api/tasks`, in edit mode `/api/tasks/:id` |
+
+Data is sent and read as JSON. An answer with the status `204` has no data. A request without an answer fails after 30 seconds.
+
+A status outside 200 to 299 is an error. The error has the `status`, the `message` from the JSON answer (or `GET /api/tasks failed: 500` if there is none), and `errors` if the answer contains them.
+
+### Sending a token
+
+Give your own `fetcher` to change the requests, for example to add a header:
+
+```ts
+const tasks = defineFeature({
+  name: 'tasks',
+  schema: taskSchema,
+  api: '/api/tasks',
+  fetcher: (url, init) => {
+    const headers = new Headers(init?.headers)
+    headers.set('Authorization', `Bearer ${getToken()}`)
+    return fetch(url, { ...init, headers })
+  },
+})
+```
+
+`init.headers` is a `Headers` object. Copy it with `new Headers(…)`: `{ ...init.headers }` is empty, and the server would not know that the body is JSON.
+
+### Adapting an existing REST API
+
+Four options help with an API that works in another way:
+
+```ts
+const items = defineFeature({
+  name: 'items',
+  schema: itemSchema,
+  api: '/v1/items',
+
+  // Send PATCH instead of PUT.
+  updateMethod: 'PATCH',
+
+  // The list is inside an object: { items: [...], total: 3 }
+  unwrapList: (body) => (body as { items: Item[] }).items,
+
+  // Errors look like { error: { code: 'locked' } }
+  mapError: ({ status, body }) =>
+    new ApiError(status, (body as { error?: { code?: string } } | undefined)?.error?.code),
+
+  // Each tenant has its own data.
+  keyScope: () => ['tenant', currentTenant()],
+})
+```
+
+- **`unwrapList`** is used by `useList` and `useSearch` and returns only the records. If you need other parts of the answer, such as the total number, write [your own query](#your-own-queries).
+- **`mapError`** builds the error for a failed answer. It gets `status`, `body`, `method`, `url` and `headers`. `body` is `undefined` if the answer is not JSON.
+- **`keyScope`** keeps the loaded data of different tenants or users apart. When `currentTenant()` changes, the data is loaded again. The value is not sent to the server: add it to the request in `fetcher`. A change that is still on its way belongs to the tenant for which it started.
+
+An error that your `fetcher` throws arrives in `error()` as it is. Only an error that says that there was no connection, such as the `TypeError` of `fetch`, becomes a `NetworkError` with your error as its `cause`. See [Errors](/docs/http#errors) of `@pyreon/http` for the rules.
+
+### Your own queries
+
+For an address that the feature does not know, use `@pyreon/query` with a key from `tasks.queryKey()`. Then your query is loaded again after each change, like the others:
+
+```ts
+import { useQuery } from '@pyreon/query'
+
+async function fetchOverdue(): Promise<Task[]> {
+  const response = await fetch('/api/tasks/overdue')
+  if (!response.ok) throw new Error(`The server answered with ${response.status}`)
+  return response.json()
+}
+
+const overdue = useQuery<Task[]>(() => ({
+  queryKey: [...tasks.queryKey(), 'overdue'],
+  queryFn: fetchOverdue,
+}))
+```
+
+`tasks.queryKey()` is `['tasks']`, and `tasks.queryKey('5')` is `['tasks', '5']`, the key of the record with the id `'5'`.
+
+## Records that belong together
+
+A task can hold the id of a user. Load the user with the hooks of the other feature, and fill a select from its list:
+
+```tsx
+const userSchema = z.object({ id: z.string(), name: z.string() })
+const users = defineFeature({ name: 'users', schema: userSchema, api: '/api/users' })
+
+const ticketSchema = z.object({
+  id: z.string(),
+  title: z.string().min(1, 'Please enter a title'),
+  assigneeId: z.string().min(1, 'Please choose a person'),
+})
+type Ticket = z.infer<typeof ticketSchema>
+const tickets = defineFeature({ name: 'tickets', schema: ticketSchema, api: '/api/tickets' })
+
+function Assignee(props: { ticket: Ticket }) {
+  const user = users.useById(() => props.ticket.assigneeId)
+
+  return <p>Assigned to: {user.data()?.name ?? '…'}</p>
+}
+
+function NewTicket() {
+  const people = users.useList()
+  const form = tickets.useForm()
+
+  return (
+    <form onSubmit={form.handleSubmit}>
+      <tickets.Field form={form} name="title" />
+
+      <label {...form.labelProps('assigneeId')}>Assigned to</label>
+      <select {...form.register('assigneeId')}>
+        <option value="">Choose a person</option>
+        <For each={people.data() ?? []} by={(user) => user.id}>
+          {(user) => <option value={user.id}>{user.name}</option>}
+        </For>
+      </select>
+      <span {...form.errorProps('assigneeId')}>{form.errors().assigneeId}</span>
+
+      <button type="submit">Create</button>
+    </form>
+  )
+}
+```
+
+Several components that ask for the same user share one request.
+
+## Schemas
+
+### Validators & introspection
+
+A schema does two jobs: it checks the input of a form, and it tells the feature which fields exist. Not every library can do both:
+
+| Schema | Checks the form | Start values, `Field` and table columns | Type of a record |
+| --- | --- | --- | --- |
+| Zod | yes | yes | from the schema |
+| Valibot, ArkType, [`s`](/docs/validate) and other [Standard Schema](https://standardschema.dev) libraries | yes | give `initialValues`, write inputs and tables yourself | `defineFeature<User>({ … })` |
+| A field-type map: `{ id: 'string', done: 'boolean' }` | no | yes | `defineFeature<Todo>({ … })` |
+
+The hooks that load and change data work with all of them. An example with Valibot:
+
+```ts
+import * as v from 'valibot'
+
+type User = {
+  id: string
+  name: string
+}
+
+const users = defineFeature<User>({
+  name: 'users',
+  schema: v.object({ id: v.string(), name: v.pipe(v.string(), v.minLength(2)) }),
+  api: '/api/users',
+  initialValues: { id: '', name: '' }, // the fields of the form
+})
+```
+
+Write the type with `type`, not with `interface`. For a table, use [`useTable`](/docs/table#basic-usage) of `@pyreon/table` with your own columns.
 
 ### `extractFields`
 
-Returns a `FieldInfo[]` describing each field. Duck-types Zod v3 (`._def.shape`), Zod v4 (`._zod.def.shape`), and a direct `.shape` — without importing Zod:
+`tasks.fields` describes the fields of the schema. Use it for your own form or table components. `extractFields` does the same for a schema without a feature:
 
 ```ts
 import { extractFields } from '@pyreon/feature'
-import { z } from 'zod'
 
 const fields = extractFields(
   z.object({
@@ -698,164 +930,94 @@ const fields = extractFields(
   }),
 )
 // [
-//   { name: 'title',  type: 'string', optional: false, label: 'Title' },
-//   { name: 'views',  type: 'number', optional: true,  label: 'Views' },
-//   { name: 'status', type: 'enum',   optional: false, label: 'Status', enumValues: ['draft', 'published'] },
+//   { name: 'title', type: 'string', optional: false, label: 'Title' },
+//   { name: 'views', type: 'number', optional: true, label: 'Views' },
+//   { name: 'status', type: 'enum', optional: false, label: 'Status', enumValues: ['draft', 'published'] },
 // ]
 ```
 
 ### `FieldInfo`
 
-| Property      | Type                          | Description                                                                                             |
-| ------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `name`        | `string`                      | Field key from the schema.                                                                              |
-| `type`        | `FieldType`                   | `'string'`, `'number'`, `'boolean'`, `'date'`, `'enum'`, `'array'`, `'object'`, `'reference'`, `'unknown'`. |
-| `optional`    | `boolean`                     | Whether the field is wrapped in `.optional()` / `.nullable()`.                                          |
-| `label`       | `string`                      | Human-readable label from the field name (`firstName` → `First Name`, `created_at` → `Created At`).     |
-| `enumValues`  | `(string \| number)[]` *(opt)*| Allowed values for `enum` fields.                                                                       |
-| `referenceTo` | `string` *(opt)*              | Name of the referenced feature, for `reference()` fields.                                               |
+| Property       | Type                     | Description                                                                 |
+| -------------- | ------------------------ | --------------------------------------------------------------------------- |
+| `name`         | `string`                 | The name in the schema                                                      |
+| `type`         | `FieldType`              | `'string'`, `'number'`, `'boolean'`, `'date'`, `'enum'`, `'array'`, `'object'`, `'reference'` or `'unknown'` |
+| `optional`     | `boolean`                | Whether the field has `.optional()` or `.nullable()`                        |
+| `label`        | `string`                 | The name as text: `firstName` becomes `First Name`, `created_at` becomes `Created At` |
+| `enumValues`   | `(string \| number)[]`   | The values of an enum                                                       |
+| `defaultValue` | `unknown`                | The value of `.default(…)`                                                  |
+| `format`       | `'email' \| 'url'`       | For `z.email()` and `z.url()`                                               |
+| `referenceTo`  | `string`                 | The name of the other feature, for a [`reference()`](#standalone-exports)   |
 
-:::warning
-The field is named `optional` (not `required`), and references carry `referenceTo` (a feature-name string), not a `reference` object. There is no `defaultValue` on `FieldInfo` — Zod-level `.default()` modifiers flow through Zod's own parse, not through introspection. Labels come from the field name via humanize-case, never from a docs comment.
-:::
+The last four are there only if the schema has them.
 
 ### `defaultInitialValues`
 
-Generates create-mode seed values from extracted `FieldInfo[]` — **takes the fields, not a schema**:
+Makes the start values of a form from a list of fields:
 
 ```ts
-import { extractFields, defaultInitialValues } from '@pyreon/feature'
+import { defaultInitialValues } from '@pyreon/feature'
 
-const fields = extractFields(taskSchema)
-const initial = defaultInitialValues(fields)
-// strings → '', numbers → 0, booleans → false,
-// enums → first value (or ''), dates → '', anything else → ''
+const values = defaultInitialValues(tasks.fields)
+// { id: '', title: '', status: 'todo' }
 ```
-
-This is what `useForm()` uses internally to seed an empty create form. For edit mode the existing record (auto-fetched by id) supplies the values.
-
-## References
-
-`reference(feature)` marks a schema field as a foreign key to another feature. It returns a Zod-compatible validator (validates as `string | number`) carrying a `_featureName` so introspection can surface it. Use it **inside** your validation schema:
-
-```ts
-import { defineFeature, reference } from '@pyreon/feature'
-import { z } from 'zod'
-
-const users = defineFeature({
-  name: 'users',
-  schema: z.object({ name: z.string(), email: z.string().email() }),
-  api: '/api/users',
-})
-
-const tasks = defineFeature({
-  name: 'tasks',
-  schema: z.object({
-    title: z.string(),
-    status: z.enum(['todo', 'in-progress', 'done']),
-    assigneeId: reference(users),       // FK to the users feature
-    categoryId: reference({ name: 'categories' }), // or a bare { name }
-  }),
-  api: '/api/tasks',
-})
-```
-
-A `reference()` field shows up in `extractFields` as `{ type: 'reference', referenceTo: 'users' }`, letting custom form / table renderers special-case it (e.g. a select dropdown populated from the related feature's `useList`). Resolve the related entity with the other feature's `useById`:
-
-```tsx
-function TaskWithAssignee(props: { task: Task }) {
-  const { data: assignee } = users.useById(props.task.assigneeId)
-  return () => <p>Assigned to: {assignee()?.name ?? '…'}</p>
-}
-```
-
-:::warning
-- Pass the **Feature object** or a `{ name }` object — `reference('users')` (a bare string) does not typecheck.
-- The referenced feature must **also** be defined via `defineFeature`, and both sides share the same `QueryClient` for the FK to resolve end-to-end.
-- `reference()` only **marks** the field. It does not enforce existence at the foreign side or cascade deletes — that's your server's / consumer's concern.
-:::
-
-### `isReference`
-
-Type-guard for a value produced by `reference()`. References are symbol-tagged plain objects, so use this — never `instanceof`:
-
-```ts
-import { isReference } from '@pyreon/feature'
-
-for (const [key, value] of Object.entries(rawSchemaShape)) {
-  if (isReference(value)) {
-    console.log(`${key} → ${value._featureName}`)
-  }
-}
-```
-
-## Composed Packages
-
-`@pyreon/feature` is a composition layer. Reach for the underlying packages directly when you need more control:
-
-### `@pyreon/query`
-
-Every data hook is a thin `@pyreon/query` wrapper. Use the feature's `queryKey` factory for custom queries that share the cache namespace:
-
-```ts
-import { useQuery } from '@pyreon/query'
-
-const overdue = useQuery(() => ({
-  queryKey: [...tasks.queryKey(), 'overdue'],
-  queryFn: () => fetch('/api/tasks/overdue').then((r) => r.json()),
-}))
-```
-
-### `@pyreon/form`
-
-`useForm` wraps `@pyreon/form`'s `useForm` with schema-derived validation + initial values. The returned object IS a `FormState` — `register`, `handleSubmit`, `values`, `errors`, `setFieldValue`, `reset`, `trigger`, `errorProps`, `labelProps`, and friends are all available.
-
-### `@pyreon/validation`
-
-A Zod schema (it exposes `safeParseAsync`) is wrapped with `@pyreon/validation`'s `zodSchema()` adapter. Any other **Standard Schema** — Valibot, ArkType, `@pyreon/validate`'s `s`, or modern Zod — is routed through `standardSchemaToValidator` (detecting the `~standard` contract, callable schemas like ArkType included). Either way, submit/blur validation produces a per-field error record the form surfaces on the right field. Pass `validate` in the config to override with a custom validator.
-
-### `@pyreon/table`
-
-`useTable` wraps `@pyreon/table`'s `useTable` with schema-inferred `ColumnDef`s, built on the
-static `featureTableFeatures` set (sorting, column filtering, global filtering, pagination —
-each with its row model, plus the `sortFns` / `filterFns` registries). It returns the TanStack
-Table **instance** directly. Use `flexRender` for headers and `flexRenderCell` for cells;
-`row.getAllCells()` is the cell list (`columnVisibilityFeature` is not registered).
 
 ## API Reference
 
 ### `defineFeature(config)`
 
-`<TValues>(config: FeatureConfig<TValues>) => Feature<TValues>` — see [`FeatureConfig`](#featureconfig) and [Return Value](#return-value).
+Takes a [`FeatureConfig`](#featureconfig) and returns a [`Feature`](#return-value). Call it outside your components.
 
-### Generated hooks
+### `FeatureConfig`
 
-| Hook                                     | Returns                                                  | Notes                                                  |
-| ---------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------ |
-| `useList(opts?)`                         | `UseQueryResult<TValues[]>`                              | `GET /api`. `opts`: `ListOptions`.                     |
-| `useById(id)`                            | `UseQueryResult<TValues>`                                | `GET /api/:id`. `id` may be a value or an accessor; disabled while nullish. |
-| `useSearch(term, opts?)`                 | `UseQueryResult<TValues[]>`                              | `GET /api?q=…`. `term` is a `Signal<string>`.          |
-| `useCreate()`                            | `UseMutationResult<TValues, _, Partial<TValues>>`        | `POST /api`. Invalidates list on success.              |
-| `useUpdate()`                            | `UseMutationResult<TValues, _, { id, data }>`            | `PUT /api/:id`. Optimistic; rolls back on error.       |
-| `useDelete()`                            | `UseMutationResult<void, _, string \| number>`           | `DELETE /api/:id`. Invalidates list on success.        |
-| `useForm(opts?)`                         | `FeatureFormState<TValues>`                              | Create / edit form. `opts`: `FeatureFormOptions`.      |
-| `useTable(data, opts?)`                  | `FeatureTableResult<TValues>`                            | `data` is an array or accessor. `opts`: `FeatureTableOptions`. |
+| Option          | Type                             | Description                                                                    |
+| --------------- | -------------------------------- | ------------------------------------------------------------------------------ |
+| `name`          | `string`                         | Required. The first part of all query keys, so it must be unique in your app   |
+| `schema`        | a schema or a field-type map     | Required. See [Validators & introspection](#validators-introspection)          |
+| `api`           | `string`                         | Required. The address of the list, for example `'/api/tasks'`                  |
+| `initialValues` | `Partial<TValues>`               | Start values for new records                                                   |
+| `validate`      | `SchemaValidateFn<TValues>`      | Your own function that checks the whole form, in place of the schema           |
+| `fetcher`       | `typeof fetch`                   | Sends the requests. Default: `fetch`                                           |
+| `updateMethod`  | `'PUT' \| 'PATCH'`               | The method for changes. Default `'PUT'`                                        |
+| `mapError`      | `(response) => Error`            | Builds the error for a failed answer                                           |
+| `unwrapList`    | `(body: unknown) => TValues[]`   | Takes the records out of the answer                                            |
+| `keyScope`      | `QueryKey \| (() => QueryKey)`   | Put before `name` in all query keys                                            |
+
+### Return Value
+
+`defineFeature` returns a `Feature<TValues>`:
+
+| Property    | Type                                                                | Description                                   |
+| ----------- | ------------------------------------------------------------------- | --------------------------------------------- |
+| `useList`   | `(options?: ListOptions) => UseQueryResult<TValues[]>`              | [Loads the list](#uselist)                    |
+| `useById`   | `(id) => UseQueryResult<TValues>`                                   | [Loads one record](#usebyid). `id` is a string, a number, or a function that returns one, `null` or `undefined` |
+| `useSearch` | `(term: Signal<string>, options?: ListOptions) => UseQueryResult<TValues[]>` | [Searches](#usesearch)               |
+| `useCreate` | `() => UseMutationResult<TValues, unknown, Partial<TValues>>`       | [Creates a record](#usecreate)                |
+| `useUpdate` | `() => UseMutationResult<TValues, unknown, { id, data }>`           | [Changes a record](#useupdate)                |
+| `useDelete` | `() => UseMutationResult<void, unknown, string \| number>`          | [Deletes a record](#usedelete)                |
+| `useForm`   | `(options?: FeatureFormOptions) => FeatureFormState<TValues>`       | [A form](#forms): the `FormState` of `@pyreon/form` with `isLoading` and `loadError` |
+| `useTable`  | `(rows, options?: FeatureTableOptions) => FeatureTableResult<TValues>` | [A table](#tables)                         |
+| `Field`     | `(props: FieldProps<TValues>) => VNodeChild`                        | [Draws a field of a form](#field)             |
+| `Table`     | `(props: TableProps<TValues>) => VNodeChild`                        | [Draws a table](#tables)                      |
+| `queryKey`  | `(suffix?: string \| number) => QueryKey`                           | [The key for your own queries](#your-own-queries) |
+| `fields`    | `FieldInfo[]`                                                       | [The fields of the schema](#extractfields)    |
+| `name`, `api`, `schema` | `string`, `string`, `unknown`                           | What you passed in                            |
 
 ### Standalone exports
 
-| Export                       | Signature                                                | Description                                           |
-| ---------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| `reference(feature)`         | `(feature: { name: string }) => ReferenceSchema`         | Mark a schema field as a foreign key.                 |
-| `isReference(value)`         | `(value: unknown) => value is ReferenceSchema`           | Type-guard for `reference()` results.                 |
-| `extractFields(schema)`      | `(schema: unknown) => FieldInfo[]`                       | Introspect a schema's fields.                         |
-| `defaultInitialValues(fields)` | `(fields: FieldInfo[]) => Record<string, unknown>`     | Seed create-mode values from extracted fields.        |
-| `featureTableFeatures`       | `TableFeatures`                                          | The static v9 feature set every `useTable` builds with. |
-| `createFieldComponent(fields)` | `(fields: FieldInfo[]) => (props: FieldProps) => VNodeChild` | Build a `Field` component for any field list (what `feature.Field` is). |
-| `createTableComponent()`     | `() => (props: TableProps) => VNodeChild`                | Build a `Table` component (what `feature.Table` is).   |
+| Export                         | Description                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `extractFields(schema)`        | [Describes the fields of a schema](#extractfields)                               |
+| `defaultInitialValues(fields)` | [Makes start values](#defaultinitialvalues)                                      |
+| `createFieldComponent(fields)` | Makes a component like `tasks.Field` for any list of fields                      |
+| `createTableComponent()`       | Makes a component like `tasks.Table`                                             |
+| `featureTableFeatures`         | The feature set of `useTable`                                                    |
+| `reference(feature)`           | A mark for a field that holds the id of another feature. `extractFields` reports it as `type: 'reference'` with `referenceTo`. It is a mark for your own components. In the schema of a form, use `z.string()` |
+| `isReference(value)`           | Whether a value comes from `reference()`                                         |
 
 ### Exported types
 
-`Feature`, `FeatureConfig`, `FeatureFormOptions`, `FeatureFormState`, `FeatureTableOptions`, `FeatureTableResult`, `FeatureTableFeatures`, `InferSchemaValues`, `ListOptions`, `FieldInfo`, `FieldType`, `ReferenceSchema`, `FieldProps`, `TableProps`, `CellContext`.
+`Feature`, `FeatureConfig`, `FeatureErrorResponse`, `FeatureFormOptions`, `FeatureFormState`, `FeatureTableOptions`, `FeatureTableResult`, `FeatureTableFeatures`, `InferSchemaValues`, `ListOptions`, `FieldInfo`, `FieldType`, `ReferenceSchema`, `FieldProps`, `TableProps`, `CellContext`.
 
 ## Multiplatform
 
@@ -873,14 +1035,6 @@ How the lowered hooks match the web helper (`createFetcher`), identically on bot
 - **Missing fields.** A record that lacks a schema field decodes that field to its `initialValues` default (`''` / `0` / `false`) on both targets, where the web leaves it `undefined`. An unknown extra key is ignored. A field that is present but `null` or of the wrong type is a decode error on both.
 
 A relative or computed `api`, a custom `fetcher`, `updateMethod`, `mapError`, `unwrapList`, `keyScope`, `useSearch`, `useForm`, `useTable` and every `useList` option except a literal `staleTime` stay web and are warned by name.
-
-## Why
-
-A typical CRUD feature needs list queries, detail queries, search, create / update / delete mutations, optimistic updates, a validated form for both create and edit, table columns, and a client cache — easily ~200 lines of repetitive wiring per entity.
-
-`defineFeature` replaces that with roughly ten lines. You declare the schema and the API base path; the package generates every hook, infers form fields and table columns from the schema, applies optimistic updates, and keeps the client cache in sync.
-
-This is especially valuable in AI-assisted workflows: instead of reviewing 200 lines of boilerplate line by line, an agent produces a single `defineFeature` call — declarative, auditable at a glance, and consistent across every feature in the app.
 
 <BenchCallout id="feature" />
 

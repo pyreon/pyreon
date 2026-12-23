@@ -111,12 +111,12 @@ const ModeContext = createReactiveContext<ThemeMode>('light')
 const INVERSED: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
 
 /**
- * Read the resolved color mode ("light" | "dark") from the nearest PyreonUI.
- * Reactive — updates when the mode prop changes or when OS preference changes
- * (if mode="system").
+ * The resolved color mode ("light" | "dark") of the nearest PyreonUI, as a string.
+ * A call directly in JSX or in an effect follows every change. In a component
+ * body, use `useColorMode()` from `@pyreon/core`, which returns a function.
  *
  * @example
- * const mode = useMode() // "light" | "dark"
+ * const Badge = () => <span>Mode: {useMode()}</span>
  */
 export function useMode(): ThemeMode {
   return useContext(ModeContext)()

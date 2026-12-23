@@ -4,7 +4,7 @@
 
 65 signal-based reactive utilities across seven categories for Pyreon apps.
 
-A reactive-primitives library for the patterns Pyreon components reach for every day: controllable state, DOM observers, responsive layout, timing, interaction, and ref composition. Every hook is SSR-safe (browser-API access is guarded), auto-cleans on unmount (registers `onUnmount` for listeners / observers / timers), and signal-native (returns `Signal<T>` / `Computed<T>` / accessor objects — never plain values) so consumers compose directly with `effect` / `computed` without re-bridging. Used as the foundation by every `@pyreon/ui-primitives` component.
+A reactive-primitives library for the patterns Pyreon components reach for every day: controllable state, DOM observers, responsive layout, timing, interaction, and ref composition. Every hook is SSR-safe (browser-API access is guarded), auto-cleans on unmount (registers `onUnmount` for listeners / observers / timers), and signal-native: what a hook gives you is reactive, so it works directly in `effect`, `computed` and JSX. Used as the foundation by every `@pyreon/ui-primitives` component.
 
 ## Install
 
@@ -88,7 +88,7 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 
 | Hook | Notes |
 |---|---|
-| `useBreakpoint()` | Theme-driven active-breakpoint flags |
+| `useBreakpoint()` | The name of the current breakpoint, such as `'md'`. Pass your own map to use other names. |
 | `useMediaQuery(query)` | Raw CSS media-query escape hatch. `query` may be a getter; a change re-subscribes. |
 | `useColorScheme()` | `Signal<'light' \| 'dark'>` from `prefers-color-scheme` |
 | `useSizeClass()` | `() => 'compact' \| 'regular'` horizontal size class (`min-width: 600px`); PMTC lowers to iOS `@Environment(\.horizontalSizeClass)` / Android `LocalConfiguration` width |
@@ -154,8 +154,8 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | Hook | Notes |
 |---|---|
 | `useMergedRef(...refs)` | Combine multiple refs into one callback ref |
-| `useUpdateEffect(fn, deps)` | Effect that skips the first run |
-| `useIsomorphicLayoutEffect(fn)` | Layout-phase on client, no-op on server |
+| `useUpdateEffect(source, callback)` | Runs `callback(value, previous)` when `source` changes, not at the start |
+| `useIsomorphicLayoutEffect(fn)` | Another name for `onMount`: runs once, in the browser |
 
 ## `useControllableState` — the canonical pattern
 
@@ -182,10 +182,10 @@ Pass `value` as a function (`() => props.checked`) so the controlled read tracks
 
 ## Gotchas
 
-- **Every hook returns a signal or accessor**, never a plain value. Read by calling: `size().width`, `bp().md`, `online()`.
+- **Most hooks give functions that you call**: `size().width`, `online()`. Some, such as `useGeolocation`, give an object whose properties read a signal: `geo.latitude`. Never destructure those.
 - **Every hook is SSR-safe**. Do NOT wrap hook calls in `if (typeof window !== 'undefined')` — the hook does it for you, and your wrapper would skip SSR-rendered shell registration.
 - **Never reach for `addEventListener` / `removeEventListener` directly in primitives** — use `useEventListener`. Same for observers (`useIntersection` / `useElementSize`) and timers (`useInterval` / `useTimeout`). The cleanup is the hook's job.
-- **`useBreakpoint` reads the theme**, `useMediaQuery` is raw — the former for layout decisions tied to the design system, the latter for one-off queries like `(prefers-contrast: more)`.
+- **`useBreakpoint` gives a name**, `useMediaQuery` answers one query, such as `(prefers-contrast: more)`.
 - **`useFocusTrap(getEl, options?)` gates on the ref OR an `active` flag** — the getter is read live on every Tab, so the trap is inert while `getEl()` returns `null`; render the trapped element conditionally (a `<Show>` / reactive accessor) and it turns on/off with it. For an element you keep mounted, pass `{ active: () => isOpen() }` (or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) to disarm the listener without unmounting. By default the trap does NOT move focus — pass `{ initialFocus: true }` (or a selector / element / getter) to focus the first field on activation. Focus is placed one microtask after activation, so content the same write reveals (`hidden={!open()}`, a `<Show>`) can take it. For return-on-close focus, add `useFocusReturn(() => isOpen())`.
 - **`useInfiniteScroll` sentinel must live inside the scrollable container** — `overflow: hidden` with no scroll means `IntersectionObserver` never fires.
 - **`useDialog`** — the `<dialog>` must be present in the initial render (not gated behind `<Show>`) so the ref callback fires before `dialog.open()`.

@@ -9,14 +9,29 @@ React-compatible API shim — write React-style hooks that run on Pyreon's react
 ## Install
 
 ```bash
-bun add @pyreon/react-compat
+bun add @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
+**1. Turn the layer on** in the Vite config:
+
+```ts
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
+```
+
+The option points every import from `react` and `react-dom` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the first hook fails.
+
+**2. Keep your code.** Named imports stay as they are:
+
 ```tsx
-import { useState, useEffect } from '@pyreon/react-compat'
-import { createRoot } from '@pyreon/react-compat/dom'
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 
 function Counter() {
   const [count, setCount] = useState(0)
@@ -26,15 +41,18 @@ function Counter() {
   }, [count])
 
   return (
-    <div>
-      <p>Count: {count}</p>
-      <button onClick={() => setCount((c) => c + 1)}>+1</button>
-    </div>
+    <button className="counter" onClick={() => setCount((previous) => previous + 1)}>
+      Clicked {count} times
+    </button>
   )
 }
 
 createRoot(document.getElementById('app')!).render(<Counter />)
 ```
+
+`import React from 'react'` does not load in this version: write `import * as React from 'react'`.
+
+Keep `@types/react` and `@types/react-dom` installed, and your editor checks this code as before. You can also import from `@pyreon/react-compat` and `@pyreon/react-compat/dom` directly, which is the same code.
 
 ## Subpath exports
 
@@ -55,7 +73,7 @@ createRoot(document.getElementById('app')!).render(<Counter />)
 | **Nested child state across an _ancestor_ re-render** | Preserved (reconciliation by position/key) | **Reset** — a parent re-render rebuilds the child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to their initial values and `useEffect([])` re-fires. `memo` does not prevent this. Lift such state up, or avoid re-rendering the ancestor. |
 | Class components                                      | Full lifecycle support                     | **Unsupported** — `Component` / `PureComponent` are stubs; `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, `render()` returns `null`. Use function components with hooks. |
 | Concurrent mode                                       | `useTransition` / `useDeferredValue` defer updates | **No-ops** — all updates are synchronous; `useTransition` returns `[false, fn => fn()]`, `useDeferredValue` / `startTransition` / `flushSync` are synchronous pass-throughs |
-| `useLayoutEffect` / `useInsertionEffect`              | Distinct timing (sync before paint / before mutations) | Same as `useEffect` — Pyreon has no layout/paint distinction                                                                                                                                                                |
+| `useLayoutEffect` / `useInsertionEffect`              | Distinct timing (sync before paint / before mutations) | Both run before the elements are in the page; measure in `useEffect` |
 | `version`                                             | Real React version                         | Reports `19.0.0-pyreon` — gates on React 19 work; exact-version equality won't match                                                                                                                                                |
 
 ### Hooks behave like React
@@ -88,27 +106,6 @@ root.render(<App />)
 root.unmount()
 ```
 
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `react` / `react-dom` / `react-dom/client` import to this package — no code changes:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'react' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/react-compat"
-  }
-}
-```
-
 ## Gotchas
 
 - **Nested child state resets when an ancestor re-renders.** A parent re-render rebuilds the whole child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to their initial values and its `useEffect([])` runs again (re-subscribing / re-fetching). Keep state that must survive ancestor re-renders lifted up, or split the re-rendering ancestor out. (`memo` does not prevent this — the subtree is still rebuilt.)
@@ -118,24 +115,11 @@ export default { plugins: [pyreon({ compat: 'react' })] }
 - **The DOM is fully replaced on re-render in the compat layer** — there's no VDOM diffing. Pre-captured `elementHandle()` references in tests will point at detached nodes; always re-query the DOM after a state change.
 - **`version`** reports `19.0.0-pyreon` — code that gates on React 19 keeps working; code that asserts equality won't match.
 
-## Third-party React hook library compatibility
+## React libraries
 
-`@pyreon/react-compat` re-implements React's PUBLIC hook surface (`useState`, `useEffect`, `useReducer`, `useMemo`, `useRef`, etc.). Third-party hook libraries that build on these PUBLIC hooks generally work.
+`pyreon({ compat: 'react' })` also covers the imports inside your dependencies. No `resolve.alias` is needed. [React libraries on the layer](https://pyreon.dev/docs/react-compat#third-party-react-libraries) lists the ones that were tried in a browser, and says what stops the others.
 
-**What works:**
-- Libraries that compose only `useState` + `useEffect` + `useReducer` + `useMemo` + `useRef` + `useCallback` — e.g. ad-hoc form hooks, simple input controllers, debounce/throttle hooks.
-- Libraries with a vanilla / framework-agnostic core: `zustand/vanilla`, `xstate`, `nanostores` — call them imperatively from a Pyreon component body, subscribe via `effect()` or `useEffect`.
-- Libraries that use `useSyncExternalStore` for SSR-safe external-store subscription (Pyreon's react-compat ships `useSyncExternalStore` — verify on a per-library basis).
-
-**What's known to NOT work (and why):**
-- **`zustand/react` `useStore`** — relies on React's internal scheduler + concurrent-mode primitives that Pyreon's compat layer doesn't shim. Use `zustand/vanilla`'s `createStore` directly and subscribe via `effect()` instead.
-- **`react-aria` hooks** — many depend on React's `useId` semantics + React-internal portal context that don't map 1:1. Some primitives work; the heavier composables (`useOverlay`, `useFocusScope`) often don't.
-- **`@xyflow/react`** — uses React-internal store wiring (`useReactFlow`, `useStore` from `zustand/react`) that doesn't survive the compat boundary. Use the framework-agnostic `@xyflow/svelte` patterns + Pyreon-native primitives instead, or wait for a `@pyreon/flow` adapter (which exists but isn't 1:1).
-- **`virtua` and other virtual-list libs that subscribe via `useSyncExternalStore` to a store updated by `useLayoutEffect`** — Pyreon's layout-effect timing isn't identical to React's commit phase; observable timing differences can break the scroll-state contract.
-
-**Rule of thumb:** if the library only uses React's PUBLIC hooks (no `useSyncExternalStore` + custom-scheduler tricks, no React internals), it has a reasonable chance of working. If it has a `/vanilla` or `/core` framework-agnostic entry, prefer that — it's the supported integration path for any non-React reactive framework.
-
-If you hit a library that should work but doesn't, file an issue with a minimal repro — many gaps are fixable by adding the matching shim to `@pyreon/react-compat`.
+A library that needs the inside of React does not work: one with its own renderer, one that reads React's internal fields, or one built on class components.
 
 ## Known limitation: a parent re-render mounts its children again
 

@@ -157,7 +157,9 @@ const result = await renderPage(App, router, "/posts/42", {
   request: req,                  // loaders read cookies; redirect() works
   collectStyles: () => sheet.getStyleTag(),
 })
-if (result.kind === "redirect") return Response.redirect(result.to, result.status)
+if (result.kind === "redirect") {
+  return new Response(null, { status: result.status, headers: { Location: result.to } })
+}
 if (result.kind === "html") compose(template, result)
 ```
 
@@ -538,6 +540,7 @@ Auto-discovered counterpart to `hydrateIslands()`. Under `@pyreon/vite-plugin` (
 ```tsx
 // src/entry-client.ts
 import { hydrateIslandsAuto } from "@pyreon/server/client"
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)
@@ -566,6 +569,7 @@ Islands-only page support for `@pyreon/server`'s own `startClient` (apps without
 ```tsx
 // src/entry-client.ts
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
+// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })

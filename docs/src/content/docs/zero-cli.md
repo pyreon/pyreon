@@ -243,7 +243,7 @@ Your `vite.config.ts` is the single source of truth for everything else — plug
 
 ```ts title="vite.config.ts"
 import { defineConfig } from 'vite'
-import { pyreon } from '@pyreon/vite-plugin'
+import pyreon from '@pyreon/vite-plugin'
 // `zero` is the DEFAULT export of the server-only subpath — it touches
 // node:fs/node:path, so it can't live on the client-safe `@pyreon/zero`
 // main entry (that entry ships `<Image>`, `useLocale`, `island`, etc.).

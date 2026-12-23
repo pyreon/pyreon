@@ -1555,6 +1555,8 @@ undo() // un-toggles todo-1
 redo() // re-toggles todo-1
 ```
 
+`toggleItem` replaces the item, and a row of a keyed list is built once for each id. [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes) shows how the row follows the change.
+
 ## TypeScript Inference Patterns
 
 ### Inferring Instance Types

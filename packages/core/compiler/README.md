@@ -85,7 +85,6 @@ const { code, warnings, usesTemplates } = transformJSX(
     ssr: false,                           // Skip template emission for SSR
     knownSignals: ['count', 'color'],     // Cross-module signal names → auto-call
     reactivityLens: false,                // Opt-in sidecar
-    collapseRocketstyle: false,           // Advanced — see "Rocketstyle collapse" below
   },
 )
 ```
@@ -122,8 +121,7 @@ const { code, changes, manual } = migrateReactCode(reactSource, 'App.tsx')
 // One-shot codemod: useState → signal (reads → count(), setCount(v) → count.set(v)),
 // useEffect → effect, className → class, etc. `manual` lists what it left unconverted.
 
-const err = new Error('useState is not defined')
-diagnoseError(err, source) // ErrorDiagnosis — points users at the migration step
+diagnoseError('useState is not defined') // ErrorDiagnosis with a cause and a fix, or null for an unknown message
 ```
 
 The migration is a one-shot codemod, **not** a runtime adapter. For runtime compat layers, see `@pyreon/react-compat`.
@@ -154,11 +152,13 @@ This is what the MCP `validate({ code })` tool runs. Some shapes are caught synt
 ## Project audits
 
 ```ts
-import { auditIslands, auditSsg, auditTestEnvironment } from '@pyreon/compiler/audits'
+import { auditIslands, auditSsg, auditTestEnvironment, formatTestAudit } from '@pyreon/compiler/audits'
 
 const islandResult = auditIslands(projectRoot)
 const ssgResult = auditSsg(projectRoot)
-const testResult = auditTestEnvironment(projectRoot, { minRisk: 'high' })
+const testResult = auditTestEnvironment(projectRoot)
+
+console.log(formatTestAudit(testResult, { minRisk: 'high' }))
 ```
 
 Three syntactic project-wide audits consumed by `pyreon doctor --only islands-audit` / `--only ssg-audit` / `--only audit-tests`. Pure-AST, no type-check pass — designed for CI speed.

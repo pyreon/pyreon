@@ -2,7 +2,7 @@
 
 Every example is a private workspace package (`@pyreon/example-*`). The top level holds the apps worth reading, the native apps and the benchmark harnesses; `compat/` holds one app per framework compat layer, and `fixtures/` holds apps that exist for a test suite and are not written to be read. This index lists every one. Code that needs an example's directory goes through `scripts/example-dirs.ts`, which fails on a missing example.
 
-New to Pyreon? Scaffold an app with `bun create zero`, then read [app-showcase](./app-showcase/), then the reference app that matches your render mode: [hn-clone](./hn-clone/) (SSG), [kanban](./kanban/) (SPA), [islands-showcase](./islands-showcase/) (islands).
+New to Pyreon? Scaffold an app with `bun create @pyreon/zero`, then read [app-showcase](./app-showcase/), then the reference app that matches your render mode: [hn-clone](./hn-clone/) (SSG), [kanban](./kanban/) (SPA), [islands-showcase](./islands-showcase/) (islands).
 
 Run any app from the repo root after `bun install`:
 
@@ -11,25 +11,29 @@ cd examples/<name>
 bun run dev        # most apps; native hosts use build/check, see their README
 ```
 
+These apps run inside this repository. They use the packages from the source folders next to them, so a copied folder does not install anywhere else. For your own project, start with the scaffolder and take the parts you like from here.
+
+Several apps use [Plain Mode](https://pyreon.dev/docs/plain-mode) (`state` and `derived` from `@pyreon/core/plain`), an experimental way to write signals. The documentation teaches `signal` and `computed`, and so should your first app.
+
 Examples are never published and never versioned: `.changeset/config.json` ignores `@pyreon/example-*`, so they carry no `CHANGELOG.md`.
 
 ## Start here
 
 | Example | What it shows |
 | --- | --- |
-| [app-showcase](./app-showcase/) | One Zero app with every package in real feature slices (blog, shop, kanban, chat, flow, …); `/chat/live` is the chat against a real server (SSE stream, optimistic send) |
-| [hn-clone](./hn-clone/) | SSG reference app: a read-heavy Hacker News reader |
-| [kanban](./kanban/) | SPA reference app: write-heavy CRUD with state-tree, dnd and i18n |
+| [app-showcase](./app-showcase/) | One Zero app with about 30 packages in real feature slices (blog, shop, kanban, chat, flow, …); `/chat/live` is the chat against a real server (SSE stream, optimistic send) |
+| [hn-clone](./hn-clone/) | A Hacker News reader: many pages, live data from a public API, bookmarks, search |
+| [kanban](./kanban/) | A board you change all the time: nested data with state-tree, dragging with dnd, saved in the browser |
 | [collab-board](./collab-board/) | Real-time collaboration with `@pyreon/sync` |
-| [islands-showcase](./islands-showcase/) | `@pyreon/server` islands, one per hydration strategy |
-| [ui-showcase](./ui-showcase/) | Every `@pyreon/ui-components` component |
-| [fundamentals-playground](./fundamentals-playground/) | One demo per fundamentals package |
+| [islands-showcase](./islands-showcase/) | Six islands on one page, each waking up at a different moment |
+| [ui-showcase](./ui-showcase/) | A gallery of the components in `@pyreon/ui-components`, which is not on npm |
+| [fundamentals-playground](./fundamentals-playground/) | Small demos of the fundamentals packages. A test suite uses it, and it is not written to be read |
 | [lathe-bookshelf](./lathe-bookshelf/) | An app generated from `openapi.yaml` by `@pyreon/lathe` |
 | [atlas-workshop](./atlas-workshop/) | The `@pyreon/atlas` component workbench over a rocketstyle kit |
 
 ## Migrating from another framework
 
-Each app is shaped like the source framework and runs on its Pyreon compat layer. Each one is also that layer's e2e fixture, in dev and against the shipped `lib/`.
+Each app uses the other framework's API and runs on its Pyreon compat layer. Each one is also that layer's e2e fixture, in dev and against the shipped `lib/`.
 
 | Example | Compat layer |
 | --- | --- |
@@ -41,11 +45,11 @@ Each app is shaped like the source framework and runs on its Pyreon compat layer
 
 ## Multiplatform: one source, web + iOS + Android
 
-One `.tsx` source compiled by PMTC to SwiftUI and Jetpack Compose, plus a web host. `bun create multiplatform` scaffolds this as one directory (`src/`, `ios/`, `android/`, web entry). Every app here uses that layout. The analytics and viz apps that were compile-only now live as `packages/native/compiler/src/fixtures/showcase-{analytics,viz}.tsx`.
+One `.tsx` source compiled by PMTC to SwiftUI and Jetpack Compose, plus a web host. `bun create @pyreon/multiplatform` scaffolds this as one directory (`src/`, `ios/`, `android/`, web entry). Every app here uses that layout. The analytics and viz apps that were compile-only now live as `packages/native/compiler/src/fixtures/showcase-{analytics,viz}.tsx`.
 
 | App | Source | Hosts | Role |
 | --- | --- | --- | --- |
-| Tasks | [native-tasks](./native-tasks/) (`src/`) | web (root) · iOS (`ios/`) · Android (`android/`), one package | The multi-feature showcase: store, auth gate, editors, charts. Device-gated; the web build is e2e-tested |
+| Tasks | [native-tasks](./native-tasks/) (`src/`) | web (root) · iOS (`ios/`) · Android (`android/`), one package | The multi-feature showcase: store, editors, charts. Device-gated; the web build is e2e-tested |
 | Today | [native-showcase](./native-showcase/) (`src/`) | web (root) · iOS (`ios/`) · Android (`android/`), one package | The pyreon.dev home-page demo. CI builds both native hosts; its device tests are not run in CI yet |
 | TodoMVC | [native-todomvc](./native-todomvc/) (`src/`) | web (root) · iOS (`ios/`) · Android (`android/`), one package | The oldest PMTC device gate, with the Android R8 release lane and the iOS device-SDK archive lane |
 | Counter | [native-counter](./native-counter/) (`src/`) | iOS (`ios/`) · Android (`android/`), one package | Device APIs: geolocation, haptics, share, picker. Device-gated |

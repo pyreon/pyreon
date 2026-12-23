@@ -59,4 +59,5 @@ Presets compose: `compose(preset1, preset2)`, and `withDuration(preset, ms)` ove
 ## Related
 
 - [Kinetic guide](/docs/kinetic) · [Kinetic Presets](/docs/kinetic-presets)
-- [Styling & Theming](/docs/guides/styling-theming)
+- [Style your app](/docs/guides/style-your-app)
+- [Build a design system](/docs/guides/styling-theming)

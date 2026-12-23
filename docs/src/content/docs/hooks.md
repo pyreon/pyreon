@@ -1,13 +1,13 @@
 ---
 title: Hooks
-description: Collection of reactive hooks for DOM interactions, media queries, focus management, and more.
+description: Ready-made functions for state, focus, dialogs, element size, scrolling, timers, device features and app data.
 ---
 
 <ProductPitch id="hooks" />
 
 <LiveDemo id="hooks" />
 
-`@pyreon/hooks` provides a comprehensive set of reactive hooks built on Pyreon's signal-based reactivity system. Each hook returns reactive signals that automatically update your UI when values change. All hooks that attach DOM listeners use `onMount`/`onUnmount` for proper lifecycle management, so they must be called inside a Pyreon component.
+`@pyreon/hooks` is a set of small functions for things that most apps need: keep an on/off value, follow the size of an element, close a menu on an outside click, run a timer, copy text, open the camera. The values that change are signals, so the parts of your JSX that read them stay up to date.
 
 <PackageBadge name="@pyreon/hooks" href="/docs/hooks" />
 
@@ -33,2163 +33,2207 @@ yarn add @pyreon/hooks
 
 :::
 
-:::note[Secure-context hooks]
-Eight hooks wrap browser APIs that exist only in a secure context: `useGeolocation`, `useDeviceMotion`, `useAudioRecorder`, `useBluetooth`, `useClipboard`, `useNotifications`, `useShare` and `useWakeLock`. `localhost` is secure, but a phone opening your dev server at `http://192.168.x.x` is not, so the browser simply does not define those APIs there. The hooks dev-warn when they detect an insecure origin. To test on a real device, serve dev over HTTPS — `@pyreon/zero/server`'s `https({ lan: true })` does this.
-:::
+## First example
 
-## useToggle
-
-A simple boolean toggle with convenience methods. Useful for disclosure patterns, visibility toggles, and binary UI state.
-
-### Signature
-
-```ts
-function useToggle(initial?: boolean): UseToggleResult
-```
-
-### Parameters
-
-| Parameter | Type      | Default | Description          |
-| --------- | --------- | ------- | -------------------- |
-| `initial` | `boolean` | `false` | Initial toggle state |
-
-### Returns: `UseToggleResult`
-
-| Property   | Type            | Description             |
-| ---------- | --------------- | ----------------------- |
-| `value`    | `() => boolean` | Reactive boolean getter |
-| `toggle`   | `() => void`    | Flip the current value  |
-| `setTrue`  | `() => void`    | Set to `true`           |
-| `setFalse` | `() => void`    | Set to `false`          |
-
-### Example
-
-```ts
-// @check
+```tsx
+import { Show } from '@pyreon/core'
 import { useToggle } from '@pyreon/hooks'
 
-const { value, toggle, setTrue, setFalse } = useToggle(false)
+function Delivery() {
+  const { value: open, toggle } = useToggle()
 
-value() // false
-toggle()
-value() // true
-setFalse()
-value() // false
-setTrue()
-value() // true
+  return (
+    <div>
+      <button onClick={toggle}>{open() ? 'Hide' : 'Show'} delivery times</button>
+      <Show when={() => open()}>
+        <p>Orders arrive in two days.</p>
+      </Show>
+    </div>
+  )
+}
+```
+
+Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. One hook needs your help: [`usePush`](#usepush) stays connected until you call `push.stop()`. All hooks can run during server rendering: there they return a start value and do nothing else.
+
+## Find a hook
+
+A name with `()` is a function that you call. A name without `()` is a value. The note “properties” marks the hooks whose values need one more step in JSX: see [Two ways to read a value](#two-ways-to-read-a-value). `…` means that the section lists more.
+
+| Hook | Use it to | You get | Note |
+| ---- | --------- | ------- | ---- |
+| **State** | | | |
+| [`useToggle`](#usetoggle) | Keep an on/off value | `value()`, `toggle()`, `setTrue()`, `setFalse()` | |
+| [`useCounter`](#usecounter) | Count up and down between limits | `count()`, `inc()`, `dec()`, `set()`, `reset()` | |
+| [`usePrevious`](#useprevious) | Know the value before the last change | A function that returns the value or `undefined` | |
+| [`useControllableState`](#usecontrollablestate) | Write an input that the parent may control or leave alone | `[get(), set()]` | |
+| **Mouse, keyboard and focus** | | | |
+| [`useHover`](#usehover) | Know if the pointer is over an element | `hovered()`, `props` to spread | |
+| [`useFocus`](#usefocus) | Know if an element has the focus | `focused()`, `props` to spread | |
+| [`useClickOutside`](#useclickoutside) | Close a menu when the user presses outside it | Nothing | |
+| [`useKeyboard`](#usekeyboard) | Run code when a key is pressed | Nothing | |
+| [`useEventListener`](#useeventlistener) | Listen to any event of the window, the document or an element | Nothing | |
+| **Dialogs and overlays** | | | |
+| [`useDialog`](#usedialog) | Open and close a `<dialog>` element | `open()`, `show()`, `showModal()`, `close()`, `toggle()`, `ref()` | |
+| [`useFocusTrap`](#usefocustrap) | Keep the focus inside an open panel | Nothing | |
+| [`useFocusReturn`](#usefocusreturn) | Give the focus back when a panel closes | Nothing | |
+| [`useInertOthers`](#useinertothers) | Disable everything outside an open panel | Nothing | |
+| [`useScrollLock`](#usescrolllock) | Stop the page from scrolling behind a panel | `lock()`, `unlock()` | |
+| **Size and layout** | | | |
+| [`useElementSize`](#useelementsize) | Follow the size of an element | A function that returns `{ width, height }` | |
+| [`useWindowResize`](#usewindowresize) | Know the window size after the user stops resizing | A function that returns `{ width, height }` | |
+| [`useMediaQuery`](#usemediaquery) | Follow a CSS media query | A function that returns `true` or `false` | |
+| [`useBreakpoint`](#usebreakpoint) | Know the name of the current breakpoint | A function that returns a name such as `'md'` | |
+| [`useSizeClass`](#usesizeclass) | Choose between a narrow and a wide layout | A function that returns `'compact'` or `'regular'` | |
+| [`useSafeArea`](#usesafearea) | Keep content clear of the notch and the home indicator | A function that returns `{ top, right, bottom, left }` | |
+| [`useScreenOrientation`](#usescreenorientation) | Know if the screen is upright or sideways | `type()`, `angle()` | |
+| **User preferences** | | | |
+| [`useColorScheme`](#usecolorscheme) | Know if the system is in light or dark mode | A function that returns `'light'` or `'dark'` | |
+| [`useReducedMotion`](#usereducedmotion) | Know if the user wants less animation | A function that returns `true` or `false` | |
+| **Scrolling** | | | |
+| [`useWindowScroll`](#usewindowscroll) | Follow the scroll position of the page, or change it | `position()`, `scrollTo()` | |
+| [`useIntersection`](#useintersection) | Know when an element comes into view | A function that returns the last observer entry or `null` | |
+| [`useInfiniteScroll`](#useinfinitescroll) | Load more items near the end of a list | `ref()`, `triggered()` | |
+| **Timers and delays** | | | |
+| [`useDebouncedValue`](#usedebouncedvalue) | Get a value after it stops changing | A function that returns the delayed value | |
+| [`useDebouncedCallback`](#usedebouncedcallback) | Run a function after the calls stop | The function, with `cancel()` and `flush()` | |
+| [`useThrottledCallback`](#usethrottledcallback) | Run a function at most once per interval | The function, with `cancel()` | |
+| [`useInterval`](#useinterval) | Repeat a function, with pause | Nothing | |
+| [`useTimeout`](#usetimeout) | Run a function once after a delay | `reset()`, `clear()` | |
+| [`useTimeAgo`](#usetimeago) | Show “5 minutes ago” and keep it current | A function that returns the text | |
+| **Page and network state** | | | |
+| [`useOnline`](#useonline) | Know if the browser is online | A function that returns `true` or `false` | |
+| [`useDocumentVisibility`](#usedocumentvisibility) | Know if the tab is visible | A function that returns `'visible'` or `'hidden'` | |
+| [`useAppState`](#useappstate) | Know if the app is in the foreground | A function that returns `'active'`, `'inactive'` or `'background'` | |
+| [`useIdle`](#useidle) | Know if the user has done nothing for a while | A function that returns `true` or `false` | |
+| **Device and browser features** | | | |
+| [`useClipboard`](#useclipboard) | Copy text and show “Copied” | `copy()`, `copied()`, `text()` | [https](#hooks-that-need-https) |
+| [`useShare`](#useshare) | Open the share dialog of the system | `text()`, `url()`, `textUrl()`, `canShare()` | [https](#hooks-that-need-https) |
+| [`useLinking`](#uselinking) | Open a web, mail, phone or text message link | `openUrl()` | |
+| [`useNotifications`](#usenotifications) | Show a notification of the system | `requestPermission()`, `notify()` | [https](#hooks-that-need-https), permission |
+| [`useGeolocation`](#usegeolocation) | Follow the position of the device | `latitude`, `longitude`, `accuracy`, `error`, `isTracking`, `start()`, `stop()` | [properties](#two-ways-to-read-a-value), [https](#hooks-that-need-https), permission |
+| [`useDeviceMotion`](#usedevicemotion) | Follow movement and rotation of the device | `acceleration()`, `rotation()`, `start()`, `stop()`, `active()`, `supported()` | [https](#hooks-that-need-https), permission on iOS |
+| [`useBluetooth`](#usebluetooth) | Find Bluetooth devices | `devices()`, `scan()`, `stopScan()`, `scanning()`, `available()`, `error()` | [https](#hooks-that-need-https) |
+| [`useAudioRecorder`](#useaudiorecorder) | Record from the microphone | `start()`, `stop()`, `recording()`, `supported()`, `error()` | [https](#hooks-that-need-https), permission |
+| [`useSpeech`](#usespeech) | Read a text aloud | `speak()`, `stop()`, `speaking()`, `supported()` | |
+| [`useWakeLock`](#usewakelock) | Keep the screen on | `request()`, `release()`, `active()`, `supported()` | [https](#hooks-that-need-https) |
+| [`useHaptics`](#usehaptics) | Give a short vibration as feedback | `impact()`, `notification()`, `selection()` | |
+| [`useBiometrics`](#usebiometrics) | Ask for a face or a fingerprint on iOS and Android | `authenticate()`, `isAvailable()` | always `false` on the web |
+| [`useDeviceInfo`](#usedeviceinfo) | Know the platform and the screen size | `platform()`, `model()`, `osVersion()`, `isTouch()`, `screen()` | |
+| **Files and camera** | | | |
+| [`useImagePicker`](#useimagepicker) | Let the user choose a picture | `pick()`, `isAvailable()` | |
+| [`useFilePicker`](#usefilepicker) | Let the user choose a file | `pick()`, `isAvailable()` | |
+| [`useCamera`](#usecamera) | Take a photo | `capture()`, `isAvailable()` | |
+| [`fileFromUri`](#filefromuri) | Turn a picked file into a `File` for an upload | A promise of a `File` | not a hook |
+| **Data and app services** | | | |
+| [`useFetch`](#usefetch) | Load JSON | `data()`, `error()`, `isPending()`, `refetch()` | |
+| [`useWebSocket`](#usewebsocket) | Receive and send text over a WebSocket | `lastMessage`, `messages`, `isConnected`, `error`, `connect()`, `send()`, `close()` | [properties](#two-ways-to-read-a-value) |
+| [`useDatabase`](#usedatabase) | Store small records on the device | `insert()`, `get()`, `all()`, `delete()`, `find()`, `count()` | |
+| [`useSecureStorage`](#usesecurestorage) | Store tokens and other secrets | `write()`, `read()`, `remove()`, `contains()` | |
+| [`useAuth`](#useauth) | Hold the sign-in state | `status`, `user`, `error`, `isAuthenticated`, `isSigningIn`, `beginSignIn()`, `signOut()`, … | [properties](#two-ways-to-read-a-value) |
+| [`useMap`](#usemap) | Hold the state of a map | `camera`, `markers`, `selectedMarker`, `selectedMarkerId`, `moveTo()`, `addMarker()`, … | [properties](#two-ways-to-read-a-value) |
+| [`usePush`](#usepush) | Hold the push token and the received notifications | `token`, `isAuthorized`, `lastNotification`, `notifications`, `error`, `start()`, `stop()`, … | [properties](#two-ways-to-read-a-value) |
+| [`usePayments`](#usepayments) | Sell products inside the app | `products`, `ownedProductIds`, `purchasing`, `error`, `owns()`, `purchase()`, `restore()`, … | [properties](#two-ways-to-read-a-value) |
+| [`useBackgroundTasks`](#usebackgroundtasks) | Run a named task later or regularly | `runs`, `lastRun`, `isScheduled()`, `schedule()`, `schedulePeriodic()`, `cancel()` | [properties](#two-ways-to-read-a-value) |
+| [`useCrashReporter`](#usecrashreporter) | Know after a restart that the app crashed | `hadCrash`, `lastCrash`, `start()`, `recordError()`, `breadcrumb()`, `clear()` | [properties](#two-ways-to-read-a-value) |
+| **Component helpers** | | | |
+| [`useUpdateEffect`](#useupdateeffect) | Run code when a value changes, but not at the start | Nothing | |
+| [`useMergedRef`](#usemergedref) | Give one element to two refs | A ref | |
+| [`useLatest`](#uselatest) | Put a value into a `{ current }` object | `current` | does not update |
+| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect) | Another name for `onMount` | Nothing | [`onMount`](/docs/core#onmount) |
+
+## Two ways to read a value
+
+Most hooks give you functions. Call them in JSX:
+
+```tsx
+import { useOnline } from '@pyreon/hooks'
+
+function Status() {
+  const online = useOnline()
+
+  return <p>{online() ? 'Online' : 'Offline'}</p>
+}
+```
+
+Eight hooks give you an object with plain properties: `useAuth`, `useBackgroundTasks`, `useCrashReporter`, `useGeolocation`, `useMap`, `usePayments`, `usePush` and `useWebSocket`. JSX reads a plain property only once, so put it into a function:
+
+```tsx
+import { useGeolocation } from '@pyreon/hooks'
+
+function Latitude() {
+  const geo = useGeolocation()
+
+  return (
+    <div>
+      <button onClick={geo.start}>Find me</button>
+      <p>{() => geo.latitude}</p>
+    </div>
+  )
+}
+```
+
+- `{geo.latitude}` without the function stays empty, and there is no error message.
+- Do not take the property out of the object: `const { latitude } = useGeolocation()` keeps the first value.
+- To pass the value to a component of your own, make a `computed` first: `const latitude = computed(() => geo.latitude)`, then `<Place latitude={latitude()} />`.
+- Inside `computed`, `effect` and event handlers, read the property as it is: `geo.latitude`.
+
+More about this: [Reactivity rules](/docs/reactivity-rules).
+
+## Hooks that need https
+
+Eight hooks use browser features that work only on a secure page: `useAudioRecorder`, `useBluetooth`, `useClipboard`, `useDeviceMotion`, `useGeolocation`, `useNotifications`, `useShare` and `useWakeLock`. A page is secure when it is loaded over `https`, or from `localhost`.
+
+A phone that opens your development server at `http://192.168.x.x` does not have a secure page. If the browser leaves the feature out for this reason, the hook prints a warning during development. To test on a real phone, use the [`https` plugin of `@pyreon/zero`](/docs/zero#https-in-development).
+
+## Pass an element to a hook
+
+Some hooks work on an element of your component. Create it with [`elementRef`](/docs/core#elementref) and give it to `ref` and to the hook:
+
+```tsx
+import { elementRef } from '@pyreon/core'
+import { useElementSize } from '@pyreon/hooks'
+
+function Panel() {
+  const panel = elementRef<HTMLDivElement>()
+  const size = useElementSize(panel)
+
+  return <div ref={panel}>{size().width} px wide</div>
+}
+```
+
+If the element is not there from the start, for example inside `<Show>`, keep it in a signal. Then `useElementSize`, `useIntersection` and `useInertOthers` follow the element when it appears and when it goes away:
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useElementSize, useToggle } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Preview() {
+  const { value: open, toggle } = useToggle()
+  const box = signal<HTMLElement | null>(null)
+  const size = useElementSize(box)
+
+  return (
+    <div>
+      <button onClick={toggle}>Preview</button>
+      <Show when={() => open()}>
+        <div ref={(el) => box.set(el)}>{size().width} px wide</div>
+      </Show>
+    </div>
+  )
+}
+```
+
+## State
+
+### useToggle
+
+Keep an on/off value, such as an open panel or a checked box.
+
+```tsx
+// @check
+import { Show, type VNodeChild } from '@pyreon/core'
+import { useToggle } from '@pyreon/hooks'
+
+function Accordion(props: { title: string; children?: VNodeChild }) {
+  const { value: open, toggle } = useToggle()
+
+  return (
+    <section>
+      <button onClick={toggle} aria-expanded={open()}>
+        {props.title}
+      </button>
+      <Show when={() => open()}>
+        <div>{props.children}</div>
+      </Show>
+    </section>
+  )
+}
 ```
 
 <Example file="./examples/hooks/usetoggle-disclosure-pattern" title="useToggle — disclosure pattern" />
 
-### Disclosure Pattern
-
-```tsx
-import { defineComponent } from '@pyreon/core'
-import { useToggle } from '@pyreon/hooks'
-
-const Accordion = defineComponent<{ title: string }>((props) => {
-  const { value: isOpen, toggle } = useToggle(false)
-
-  return () => (
-    <div class="accordion">
-      <button onClick={toggle} aria-expanded={isOpen()}>
-        {props.title}
-        <span class={isOpen() ? 'arrow-up' : 'arrow-down'} />
-      </button>
-      {isOpen() && (
-        <div class="accordion-content" role="region">
-          {props.children}
-        </div>
-      )}
-    </div>
-  )
-})
-```
-
-### Modal Visibility
-
-```tsx
-const ModalTrigger = defineComponent(() => {
-  const { value: isOpen, setTrue: open, setFalse: close } = useToggle()
-
-  return () => (
-    <div>
-      <button onClick={open}>Open Modal</button>
-      {isOpen() && <Modal onClose={close} />}
-    </div>
-  )
-})
-```
-
-## useCounter
-
-The numeric companion to `useToggle`. Returns a reactive `count` signal plus `inc` / `dec` / `set` / `reset` helpers; when `min` / `max` are given, every write (including the initial value) is clamped into range.
-
-### Signature
-
 ```ts
-function useCounter(
-  initial?: number,
-  options?: { min?: number; max?: number },
+function useToggle(
+  initial?: boolean, // default: false
 ): {
-  count: Signal<number>
-  inc: (delta?: number) => void
-  dec: (delta?: number) => void
-  set: (value: number) => void
-  reset: () => void
+  value: () => boolean
+  toggle: () => void
+  setTrue: () => void
+  setFalse: () => void
 }
 ```
 
-### Example
+### useCounter
 
-<Example file="./examples/hooks/usecounter-clamped" title="useCounter — clamped counter" />
+Count up and down. With `min` and `max`, the value never leaves these limits.
 
 ```tsx
 import { useCounter } from '@pyreon/hooks'
 
 function Quantity() {
   const { count, inc, dec } = useCounter(1, { min: 1, max: 99 })
+
   return (
     <div>
       <button onClick={() => dec()}>−</button>
-      <span>{count}</span>
+      <span>{count()}</span>
       <button onClick={() => inc()}>+</button>
     </div>
   )
 }
 ```
 
-## usePrevious
+<Example file="./examples/hooks/usecounter-clamped" title="useCounter — clamped counter" />
 
-Track the previous value of a reactive getter. Returns `undefined` on the first read, then returns the prior value each time the source changes.
+```ts
+function useCounter(
+  initial?: number, // default: 0
+  options?: { min?: number; max?: number },
+): {
+  count: Signal<number>
+  inc: (delta?: number) => void // default step: 1
+  dec: (delta?: number) => void
+  set: (value: number) => void
+  reset: () => void // back to the initial value
+}
+```
 
-### Signature
+Write `onClick={() => inc()}`. With `onClick={inc}` the click event becomes the step.
+
+### usePrevious
+
+Know the value that a signal had before its last change.
+
+```tsx
+import { usePrevious } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Slides() {
+  const slide = signal(1)
+  const previous = usePrevious(slide)
+  const direction = () => (slide() > (previous() ?? 0) ? 'forward' : 'backward')
+
+  return (
+    <div class={`slides ${direction()}`}>
+      <button onClick={() => slide.update((n) => n - 1)}>Back</button>
+      <span>Slide {slide()}</span>
+      <button onClick={() => slide.update((n) => n + 1)}>Next</button>
+    </div>
+  )
+}
+```
+
+<Example file="./examples/hooks/useprevious-lag-swatches" title="usePrevious — the previous swatch lags one step" />
 
 ```ts
 function usePrevious<T>(getter: () => T): () => T | undefined
 ```
 
-### Parameters
+The result is `undefined` until the first change. Setting a signal to the value that it already has is not a change.
 
-| Parameter | Type      | Description                                               |
-| --------- | --------- | --------------------------------------------------------- |
-| `getter`  | `() => T` | A reactive getter (signal or function that reads signals) |
+### useControllableState
 
-### Returns
-
-`() => T | undefined` -- a reactive getter returning the previous value, or `undefined` before the first change.
-
-### Example
-
-```ts
-import { usePrevious } from '@pyreon/hooks'
-import { signal } from '@pyreon/reactivity'
-
-const count = signal(0)
-const prev = usePrevious(count)
-
-prev() // undefined (no previous value yet)
-count.set(1)
-prev() // 0
-count.set(5)
-prev() // 1
-count.set(5) // same value
-prev() // 5 (tracks every call, even if value doesn't change)
-```
-
-<Example file="./examples/hooks/useprevious-lag-swatches" title="usePrevious — the previous swatch lags one step" />
-
-### Animation Direction Example
+Write an input component that works in two ways: the parent sets its value, or the component keeps the value itself.
 
 ```tsx
-const Carousel = defineComponent(() => {
-  const currentSlide = signal(0)
-  const previousSlide = usePrevious(currentSlide)
+// @check
+import { useControllableState } from '@pyreon/hooks'
 
-  const direction = () => {
-    const prev = previousSlide()
-    if (prev === undefined) return 'none'
-    return currentSlide() > prev ? 'forward' : 'backward'
-  }
-
-  return () => (
-    <div class={`carousel slide-${direction()}`}>
-      <div class="slide">{slides[currentSlide()]}</div>
-      <button onClick={() => currentSlide.update((n) => n - 1)}>Prev</button>
-      <button onClick={() => currentSlide.update((n) => n + 1)}>Next</button>
-    </div>
-  )
-})
-```
-
-### Undo Pattern
-
-```tsx
-const Editor = defineComponent(() => {
-  const text = signal('')
-  const previousText = usePrevious(text)
-
-  const undo = () => {
-    const prev = previousText()
-    if (prev !== undefined) {
-      text.set(prev)
-    }
-  }
-
-  return () => (
-    <div>
-      <textarea value={text()} onInput={(e) => text.set(e.target.value)} />
-      <button onClick={undo} disabled={previousText() === undefined}>
-        Undo
-      </button>
-    </div>
-  )
-})
-```
-
-## useDebouncedValue
-
-Return a debounced version of a reactive value. The output signal only updates after the specified delay has elapsed since the last change. The debounce timer is cleaned up on component unmount.
-
-### Signature
-
-```ts
-function useDebouncedValue<T>(getter: () => T, delayMs: number): () => T
-```
-
-### Parameters
-
-| Parameter | Type      | Description                    |
-| --------- | --------- | ------------------------------ |
-| `getter`  | `() => T` | A reactive getter to debounce  |
-| `delayMs` | `number`  | Debounce delay in milliseconds |
-
-### Returns
-
-`() => T` -- a reactive getter that updates `delayMs` after the last change to the source.
-
-### Example
-
-```ts
-import { useDebouncedValue } from '@pyreon/hooks'
-import { signal } from '@pyreon/reactivity'
-
-const search = signal('')
-const debouncedSearch = useDebouncedValue(search, 300)
-
-search.set('h')
-search.set('he')
-search.set('hel')
-search.set('hello')
-// debouncedSearch() is still '' at this point
-// After 300ms with no more changes, debouncedSearch() becomes 'hello'
-```
-
-### Search Input Example
-
-```tsx
-const SearchPage = defineComponent(() => {
-  const query = signal('')
-  const debouncedQuery = useDebouncedValue(query, 300)
-  const results = signal<SearchResult[]>([])
-
-  // Fetch results when the debounced query changes
-  effect(async () => {
-    const q = debouncedQuery()
-    if (!q) {
-      results.set([])
-      return
-    }
-    const data = await fetch(`/api/search?q=${encodeURIComponent(q)}`)
-    results.set(await data.json())
+function Switch(props: {
+  checked?: boolean
+  defaultChecked?: boolean
+  onChange?: (checked: boolean) => void
+}) {
+  const [checked, setChecked] = useControllableState({
+    value: () => props.checked,
+    defaultValue: props.defaultChecked ?? false,
+    onChange: props.onChange,
   })
 
-  return () => (
-    <div>
-      <input
-        type="search"
-        placeholder="Search..."
-        value={query()}
-        onInput={(e) => query.set(e.target.value)}
-      />
-      {query() !== debouncedQuery() && <span class="spinner" />}
-      <ul>
-        {results().map((r) => (
-          <li key={r.id}>{r.title}</li>
-        ))}
-      </ul>
-    </div>
+  return (
+    <button role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())}>
+      {checked() ? 'On' : 'Off'}
+    </button>
   )
-})
+}
 ```
 
-### Auto-Save Example
+```ts
+function useControllableState<T>(options: {
+  value: () => T | undefined
+  defaultValue: T
+  onChange?: (value: T) => void
+}): [get: () => T, set: (next: T | ((previous: T) => T)) => void]
+```
+
+- `value` must be a function, so that a change of the prop is seen.
+- The hook decides once, when the component is created: if `value()` is not `undefined`, the parent is in control. Then `set` only calls `onChange`, and the parent must pass the new value.
+- Do not switch between the two later. To clear a value that the parent controls, pass `null` or `''`, not `undefined`.
+- `onChange` is called in both cases.
+
+See also [Controlled / uncontrolled components](/docs/patterns/controllable-state).
+
+## Mouse, keyboard and focus
+
+### useHover
+
+Know if the pointer is over an element.
 
 ```tsx
-const AutoSaveEditor = defineComponent(() => {
-  const content = signal('')
-  const debouncedContent = useDebouncedValue(content, 2000)
-
-  effect(async () => {
-    const text = debouncedContent()
-    if (text) {
-      await fetch('/api/drafts', {
-        method: 'PUT',
-        body: JSON.stringify({ content: text }),
-      })
-    }
-  })
-
-  return () => (
-    <textarea
-      value={content()}
-      onInput={(e) => content.set(e.target.value)}
-      placeholder="Start writing... (auto-saves after 2s)"
-    />
-  )
-})
-```
-
-## useHover
-
-Track hover state reactively. Returns a `hovered` signal and event handler props to spread onto an element.
-
-### Signature
-
-```ts
-function useHover(): UseHoverResult
-```
-
-### Returns: `UseHoverResult`
-
-| Property             | Type            | Description                     |
-| -------------------- | --------------- | ------------------------------- |
-| `hovered`            | `() => boolean` | Reactive hover state            |
-| `props.onMouseEnter` | `() => void`    | Handler to set hovered to true  |
-| `props.onMouseLeave` | `() => void`    | Handler to set hovered to false |
-
-### Example
-
-```ts
 import { useHover } from '@pyreon/hooks'
-import { h } from '@pyreon/core'
 
-const { hovered, props } = useHover()
+function Card() {
+  const { hovered, props } = useHover()
 
-<div
-  {...props}
-  class={hovered() ? 'bg-blue-100' : 'bg-gray-100'}
->Hover me</div>
+  return (
+    <div {...props} class={hovered() ? 'card raised' : 'card'}>
+      Move the pointer here
+    </div>
+  )
+}
 ```
 
 <Example file="./examples/hooks/usehover-color-tiles" title="useHover — hover to color the tiles" />
 
-### Tooltip Example
+```ts
+function useHover(): {
+  hovered: () => boolean
+  props: { onMouseEnter: () => void; onMouseLeave: () => void }
+}
+```
+
+Spread `props` on the element that you want to watch. If only the style changes, the CSS `:hover` selector is enough.
+
+### useFocus
+
+Know if an element has the focus, for example to style the label around an input.
 
 ```tsx
-const TooltipTrigger = defineComponent<{ text: string }>((props) => {
-  const { hovered, props: hoverProps } = useHover()
-
-  return () => (
-    <span class="tooltip-trigger" {...hoverProps}>
-      {props.children}
-      {hovered() && (
-        <div class="tooltip" role="tooltip">
-          {props.text}
-        </div>
-      )}
-    </span>
-  )
-})
-```
-
-### Interactive Card
-
-```tsx
-const HoverCard = defineComponent(() => {
-  const { hovered, props: hoverProps } = useHover()
-
-  return () => (
-    <div
-      class="card"
-      {...hoverProps}
-      style={{
-        transform: hovered() ? 'translateY(-4px)' : 'none',
-        boxShadow: hovered() ? '0 8px 24px rgba(0,0,0,0.15)' : '0 2px 8px rgba(0,0,0,0.08)',
-        transition: 'all 0.2s ease',
-      }}
-    >
-      <h3>Hover me</h3>
-      <p>This card lifts on hover</p>
-    </div>
-  )
-})
-```
-
-## useFocus
-
-Track focus state reactively. Returns a `focused` signal and event handler props (`onFocus`, `onBlur`) to spread onto an element.
-
-### Signature
-
-```ts
-function useFocus(): UseFocusResult
-```
-
-### Returns: `UseFocusResult`
-
-| Property        | Type            | Description                     |
-| --------------- | --------------- | ------------------------------- |
-| `focused`       | `() => boolean` | Reactive focus state            |
-| `props.onFocus` | `() => void`    | Handler to set focused to true  |
-| `props.onBlur`  | `() => void`    | Handler to set focused to false |
-
-### Example
-
-```ts
 import { useFocus } from '@pyreon/hooks'
-import { h } from '@pyreon/core'
 
-const { focused, props } = useFocus()
+function NameField() {
+  const { focused, props } = useFocus()
 
-<input
-  {...props}
-  class={focused() ? 'ring-2 ring-blue-500' : 'ring-1 ring-gray-300'}
-/>
+  return (
+    <label class={focused() ? 'field active' : 'field'}>
+      Name <input {...props} />
+    </label>
+  )
+}
 ```
 
 <Example file="./examples/hooks/usefocus-ring-tiles" title="useFocus — Tab between the tiles to light them" />
 
-### Focus Ring with Label
-
-```tsx
-const FloatingLabelInput = defineComponent<{ label: string }>((props) => {
-  const { focused, props: focusProps } = useFocus()
-
-  return () => (
-    <div class={`input-wrapper ${focused() ? 'focused' : ''}`}>
-      <label class={focused() ? 'label-float' : 'label-default'}>{props.label}</label>
-      <input {...focusProps} />
-    </div>
-  )
-})
+```ts
+function useFocus(): {
+  focused: () => boolean
+  props: { onFocus: () => void; onBlur: () => void }
+}
 ```
 
-## useClickOutside
+### useClickOutside
 
-Call a handler function when a click (or touch) occurs outside the referenced element. Listens on both `mousedown` and `touchstart` in the capture phase for reliable detection.
+Run a function when the user presses outside an element, for example to close a menu.
 
-### Signature
+```tsx
+import { elementRef, Show } from '@pyreon/core'
+import { useClickOutside, useToggle } from '@pyreon/hooks'
+
+function Menu() {
+  const { value: open, toggle, setFalse: close } = useToggle()
+  const menu = elementRef<HTMLDivElement>()
+
+  useClickOutside(menu, close)
+
+  return (
+    <div ref={menu}>
+      <button onClick={toggle}>Menu</button>
+      <Show when={() => open()}>
+        <ul>
+          <li><a href="/profile">Profile</a></li>
+          <li><a href="/settings">Settings</a></li>
+        </ul>
+      </Show>
+    </div>
+  )
+}
+```
+
+<Example file="./examples/hooks/useclickoutside-dismiss-panel" title="useClickOutside — press outside to dismiss" />
 
 ```ts
 function useClickOutside(getEl: () => HTMLElement | null, handler: () => void): void
 ```
 
-### Parameters
+- Put the button that opens the menu inside the element. Otherwise a press on the button closes the menu and the click opens it again.
+- `handler` runs at the start of the press (`pointerdown`), with a mouse, a finger or a pen. It also runs while the menu is closed.
 
-| Parameter | Type                        | Description                                    |
-| --------- | --------------------------- | ---------------------------------------------- |
-| `getEl`   | `() => HTMLElement \| null` | Getter returning the target element            |
-| `handler` | `() => void`                | Called when a click occurs outside the element |
+### useKeyboard
 
-### Example
-
-```ts
-import { useClickOutside } from '@pyreon/hooks'
-
-let dropdownEl: HTMLElement | null = null
-
-useClickOutside(
-  () => dropdownEl,
-  () => {
-    /* close the dropdown */
-  },
-)
-```
-
-<Example file="./examples/hooks/useclickoutside-dismiss-panel" title="useClickOutside — press outside to dismiss" />
-
-### Dropdown Menu Example
+Run a function when the user presses a certain key.
 
 ```tsx
-const DropdownMenu = defineComponent(() => {
-  const { value: isOpen, toggle, setFalse: close } = useToggle()
-  let menuEl: HTMLElement | null = null
+import { Show } from '@pyreon/core'
+import { useKeyboard, useToggle } from '@pyreon/hooks'
 
-  useClickOutside(() => menuEl, close)
+function CommandPalette() {
+  const { value: open, toggle, setFalse: close } = useToggle()
 
-  return () => (
-    <div ref={(el) => (menuEl = el)} class="dropdown">
-      <button onClick={toggle}>Menu {isOpen() ? '▲' : '▼'}</button>
-      {isOpen() && (
-        <ul class="dropdown-menu">
-          <li>
-            <a href="/profile">Profile</a>
-          </li>
-          <li>
-            <a href="/settings">Settings</a>
-          </li>
-          <li>
-            <button
-              onClick={() => {
-                logout()
-                close()
-              }}
-            >
-              Logout
-            </button>
-          </li>
-        </ul>
-      )}
-    </div>
-  )
-})
-```
-
-### Popover Example
-
-```tsx
-const Popover = defineComponent<{ content: string }>((props) => {
-  const { value: isOpen, toggle, setFalse: close } = useToggle()
-  let popoverEl: HTMLElement | null = null
-
-  useClickOutside(() => popoverEl, close)
-
-  // Also close on Escape
+  useKeyboard('k', (event) => {
+    if (!event.metaKey && !event.ctrlKey) return
+    event.preventDefault()
+    toggle()
+  })
   useKeyboard('Escape', close)
 
-  return () => (
-    <div ref={(el) => (popoverEl = el)} class="popover-wrapper">
-      <button onClick={toggle}>Info</button>
-      {isOpen() && (
-        <div class="popover-content" role="dialog">
-          {props.content}
-        </div>
-      )}
-    </div>
+  return (
+    <Show when={() => open()}>
+      <input placeholder="Type a command" />
+    </Show>
   )
-})
-```
-
-## useKeyboard
-
-Listen for a specific key press and call the handler when it fires. The listener is attached on mount and removed on unmount.
-
-### Signature
-
-```ts
-function useKeyboard(
-  key: string,
-  handler: (event: KeyboardEvent) => void,
-  options?: { event?: 'keydown' | 'keyup'; target?: EventTarget },
-): void
-```
-
-### Parameters
-
-| Parameter        | Type                             | Default     | Description                                                                         |
-| ---------------- | -------------------------------- | ----------- | ----------------------------------------------------------------------------------- |
-| `key`            | `string`                         | (required)  | The `KeyboardEvent.key` value to match (e.g., `"Escape"`, `"Enter"`, `"ArrowDown"`) |
-| `handler`        | `(event: KeyboardEvent) => void` | (required)  | Called when the key matches                                                         |
-| `options.event`  | `'keydown' \| 'keyup'`           | `'keydown'` | Which keyboard event to listen for                                                  |
-| `options.target` | `EventTarget`                    | `document`  | The target to attach the listener to                                                |
-
-### Example
-
-```ts
-import { useKeyboard } from '@pyreon/hooks'
-
-// Close modal on Escape
-useKeyboard('Escape', () => {
-  closeModal()
-})
-
-// Submit on Enter with keyup
-useKeyboard(
-  'Enter',
-  (e) => {
-    e.preventDefault()
-    submitForm()
-  },
-  { event: 'keyup' },
-)
-```
-
-### Keyboard Shortcut Example
-
-```tsx
-const CommandPalette = defineComponent(() => {
-  const { value: isOpen, toggle, setFalse: close } = useToggle()
-
-  // Ctrl+K / Cmd+K to toggle
-  useKeyboard('k', (e) => {
-    if (e.metaKey || e.ctrlKey) {
-      e.preventDefault()
-      toggle()
-    }
-  })
-
-  // Escape to close
-  useKeyboard('Escape', close)
-
-  return () => (
-    <div>
-      {isOpen() && (
-        <div class="command-palette">
-          <input placeholder="Type a command..." />
-          <div class="results">{/* ... */}</div>
-        </div>
-      )}
-    </div>
-  )
-})
-```
-
-### Arrow Key Navigation
-
-```tsx
-const ListNavigator = defineComponent(() => {
-  const items = ['Home', 'Products', 'About', 'Contact']
-  const activeIndex = signal(0)
-
-  useKeyboard('ArrowDown', (e) => {
-    e.preventDefault()
-    activeIndex.update((i) => Math.min(i + 1, items.length - 1))
-  })
-
-  useKeyboard('ArrowUp', (e) => {
-    e.preventDefault()
-    activeIndex.update((i) => Math.max(i - 1, 0))
-  })
-
-  useKeyboard('Enter', () => {
-    navigate(items[activeIndex()])
-  })
-
-  return () => (
-    <ul role="listbox">
-      {items.map((item, i) => (
-        <li
-          role="option"
-          aria-selected={activeIndex() === i}
-          class={activeIndex() === i ? 'active' : ''}
-        >
-          {item}
-        </li>
-      ))}
-    </ul>
-  )
-})
-```
-
-## useFocusTrap
-
-Trap Tab and Shift+Tab navigation within a container element. When the user tabs past the last focusable element, focus wraps to the first, and vice versa. Essential for accessible modals and dialogs. The trap only acts while focus is actually inside its container, so nested traps do not fight each other.
-
-The focusable query is spec-grade: it includes `a[href]`, `button`, `input`, `select`, `textarea`, `audio[controls]`, `video[controls]`, `[contenteditable]`, `details > summary`, and any `[tabindex]`; it filters out `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `Element.checkVisibility` in real browsers); and it orders positive-`tabindex` elements first (ascending) before the natural / `tabindex="0"` group.
-
-### Signature
-
-```ts
-function useFocusTrap(
-  getEl: () => HTMLElement | null,
-  options?: UseFocusTrapOptions | boolean | (() => boolean),
-): void
-
-interface UseFocusTrapOptions {
-  /** Arm the trap reactively — a getter arms/disarms it without unmounting. Default `true`. */
-  active?: boolean | (() => boolean)
-  /** Move focus into the container on activation. Default `false` (no move). */
-  initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null)
 }
 ```
 
-### Parameters
-
-| Parameter | Type                                                     | Description                                                                                                   |
-| --------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `getEl`   | `() => HTMLElement \| null`                              | Getter returning the container element. Read live on every Tab, so the trap is inert while it returns `null`. |
-| `options` | `UseFocusTrapOptions \| boolean \| (() => boolean)`      | Optional. An options object, or a plain `active` boolean / getter shorthand.                                  |
-
-### Example
-
 ```ts
-import { signal } from '@pyreon/reactivity'
-import { useFocusTrap } from '@pyreon/hooks'
-
-const modalRef = signal<HTMLElement | null>(null)
-
-// Single-arg (unchanged): inert while the ref is null, no focus move.
-useFocusTrap(() => modalRef())
-
-// Arm reactively + move focus to the first field on open.
-useFocusTrap(() => modalRef(), {
-  active: () => isOpen(),
-  initialFocus: true, // or a selector like '[name=email]', an element, or a getter
-})
-
-// Positional shorthand for `active`:
-useFocusTrap(() => modalRef(), () => isOpen())
+function useKeyboard(
+  key: string, // a KeyboardEvent.key value: 'Escape', 'Enter', 'ArrowDown', 'k'
+  handler: (event: KeyboardEvent) => void,
+  options?: {
+    event?: 'keydown' | 'keyup' // default: 'keydown'
+    target?: EventTarget // default: document
+    ignoreInputs?: boolean // default: false
+  },
+): void
 ```
 
-Initial focus is placed one microtask after activation, so content the same write reveals (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `initialFocus: true` never moves it. A named target (selector, element, getter) moves it only on the first activation, or when the activation ran inside a user event (click, key) at the focused element — so a menu button that sits inside the trapped header, focused by its own click, still sends focus to the menu on every open, while a trap that re-arms after `saving()` clears leaves the field the user is typing in alone. It never moves focus that is already inside the target:
+Set `ignoreInputs: true` for a shortcut that is a single letter. Otherwise it also runs while the user types in a field. For many shortcuts, or for key combinations, use [`@pyreon/hotkeys`](/docs/hotkeys).
 
-```ts
-// The toggle lives inside `headerEl`; the sheet renders on the same click.
-useFocusTrap(() => headerEl, {
-  active: () => sheetOpen(),
-  initialFocus: () => headerEl?.querySelector<HTMLElement>('#sheet a') ?? null,
-})
-```
+### useEventListener
 
-### Accessible Modal Example
-
-```tsx
-const Modal = defineComponent<{ onClose: () => void }>((props) => {
-  let modalEl: HTMLElement | null = null
-
-  useFocusTrap(() => modalEl)
-  useKeyboard('Escape', props.onClose)
-
-  const { lock, unlock } = useScrollLock()
-
-  // Lock scroll when modal opens, unlock when it closes
-  onMount(() => {
-    lock()
-  })
-  onUnmount(unlock)
-
-  return () => (
-    <div class="modal-overlay" onClick={props.onClose}>
-      <div
-        ref={(el) => (modalEl = el)}
-        class="modal-content"
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2>Modal Title</h2>
-        <p>Modal content here.</p>
-        <div class="modal-actions">
-          <button onClick={props.onClose}>Cancel</button>
-          <button>Confirm</button>
-        </div>
-      </div>
-    </div>
-  )
-})
-```
-
-## useElementSize
-
-Observe an element's dimensions reactively via `ResizeObserver`. Takes an initial measurement from `getBoundingClientRect` on mount, then tracks changes through the observer.
-
-### Signature
-
-```ts
-function useElementSize(getEl: () => HTMLElement | null): () => Size
-```
-
-### Parameters
-
-| Parameter | Type                        | Description                             |
-| --------- | --------------------------- | --------------------------------------- |
-| `getEl`   | `() => HTMLElement \| null` | Getter returning the element to observe |
-
-### Returns
-
-`() => Size` where `Size` is `&#123; width: number; height: number &#125;`. Returns `&#123; width: 0, height: 0 &#125;` before mount or if the element is null.
-
-### Example
-
-```ts
-import { useElementSize } from '@pyreon/hooks'
-
-let containerEl: HTMLElement | null = null
-
-const size = useElementSize(() => containerEl)
-
-// In a reactive context:
-size().width // current width in pixels
-size().height // current height in pixels
-```
-
-### Responsive Container Example
-
-```tsx
-const ResponsiveGrid = defineComponent(() => {
-  let containerEl: HTMLElement | null = null
-  const size = useElementSize(() => containerEl)
-
-  const columns = () => {
-    const w = size().width
-    if (w >= 1200) return 4
-    if (w >= 800) return 3
-    if (w >= 500) return 2
-    return 1
-  }
-
-  return () => (
-    <div ref={(el) => (containerEl = el)} class="grid-container">
-      <div
-        class="grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${columns()}, 1fr)`,
-          gap: '16px',
-        }}
-      >
-        {items.map((item) => (
-          <div class="grid-item">{item.name}</div>
-        ))}
-      </div>
-      <p class="debug">
-        Container: {size().width}x{size().height}px ({columns()} columns)
-      </p>
-    </div>
-  )
-})
-```
-
-### Aspect Ratio Box
-
-```tsx
-const AspectRatioImage = defineComponent<{ ratio: number }>((props) => {
-  let wrapperEl: HTMLElement | null = null
-  const size = useElementSize(() => wrapperEl)
-
-  return () => (
-    <div ref={(el) => (wrapperEl = el)} class="aspect-wrapper">
-      <img
-        src="/image.jpg"
-        style={{
-          width: `${size().width}px`,
-          height: `${size().width / props.ratio}px`,
-          objectFit: 'cover',
-        }}
-      />
-    </div>
-  )
-})
-```
-
-## useWindowResize
-
-Track window dimensions reactively with built-in throttling to avoid excessive updates during resize. Uses `setTimeout`-based throttling.
-
-### Signature
-
-```ts
-function useWindowResize(throttleMs?: number): () => WindowSize
-```
-
-### Parameters
-
-| Parameter    | Type     | Default | Description                       |
-| ------------ | -------- | ------- | --------------------------------- |
-| `throttleMs` | `number` | `200`   | Throttle interval in milliseconds |
-
-### Returns
-
-`() => WindowSize` where `WindowSize` is `&#123; width: number; height: number &#125;`. Initializes with the current window dimensions (or `&#123; width: 0, height: 0 &#125;` on the server).
-
-### Example
-
-```ts
-import { useWindowResize } from '@pyreon/hooks'
-
-const windowSize = useWindowResize(200)
-
-windowSize().width // window.innerWidth
-windowSize().height // window.innerHeight
-```
-
-### Responsive Layout Example
-
-```tsx
-const ResponsiveLayout = defineComponent(() => {
-  const windowSize = useWindowResize(150)
-
-  const layout = () => {
-    if (windowSize().width >= 1024) return 'desktop'
-    if (windowSize().width >= 768) return 'tablet'
-    return 'mobile'
-  }
-
-  return () => (
-    <div class={`layout layout-${layout()}`}>
-      {layout() === 'desktop' && <Sidebar />}
-      <main>
-        <p>
-          Window: {windowSize().width} x {windowSize().height}
-        </p>
-        {props.children}
-      </main>
-    </div>
-  )
-})
-```
-
-## useMediaQuery
-
-Subscribe to a CSS media query and return a reactive boolean that updates when the match state changes. Uses `window.matchMedia` and the `change` event.
-
-### Signature
-
-```ts
-function useMediaQuery(query: string): () => boolean
-```
-
-### Parameters
-
-| Parameter | Type     | Description                                             |
-| --------- | -------- | ------------------------------------------------------- |
-| `query`   | `string` | A CSS media query string (e.g., `"(min-width: 768px)"`) |
-
-### Returns
-
-`() => boolean` -- reactive getter that reflects the current match state.
-
-### Example
-
-```ts
-import { useMediaQuery } from '@pyreon/hooks'
-
-const isWide = useMediaQuery('(min-width: 1024px)')
-isWide() // true or false
-
-const isPortrait = useMediaQuery('(orientation: portrait)')
-const supportsHover = useMediaQuery('(hover: hover)')
-const prefersContrast = useMediaQuery('(prefers-contrast: high)')
-```
-
-### Responsive Logic Example
-
-```tsx
-const Navigation = defineComponent(() => {
-  const isMobile = useMediaQuery('(max-width: 767px)')
-
-  return () => {
-    if (isMobile()) {
-      return <MobileNav />
-    }
-    return <DesktopNav />
-  }
-})
-```
-
-### Responsive Image Source
-
-```tsx
-const ResponsiveImage = defineComponent<{ alt: string }>((props) => {
-  const isRetina = useMediaQuery('(min-resolution: 2dppx)')
-  const isWide = useMediaQuery('(min-width: 1024px)')
-
-  const src = () => {
-    const size = isWide() ? 'large' : 'small'
-    const density = isRetina() ? '@2x' : ''
-    return `/images/hero-${size}${density}.webp`
-  }
-
-  return () => <img src={src()} alt={props.alt} />
-})
-```
-
-## useBreakpoint
-
-Return the currently active breakpoint name as a reactive signal. Updates on window resize using `requestAnimationFrame` for smooth performance. The breakpoint is determined by comparing `window.innerWidth` against the sorted breakpoint thresholds.
-
-### Signature
-
-```ts
-function useBreakpoint(breakpoints?: BreakpointMap): () => string
-```
-
-### Parameters
-
-| Parameter     | Type            | Default                                                    | Description                                         |
-| ------------- | --------------- | ---------------------------------------------------------- | --------------------------------------------------- |
-| `breakpoints` | `BreakpointMap` | `&#123; xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 &#125;` | Map of breakpoint names to minimum widths in pixels |
-
-### Returns
-
-`() => string` -- reactive getter returning the name of the currently active breakpoint.
-
-### Default Breakpoints
-
-| Name  | Min Width |
-| ----- | --------- |
-| `xs`  | 0px       |
-| `sm`  | 576px     |
-| `md`  | 768px     |
-| `lg`  | 992px     |
-| `xl`  | 1200px    |
-| `xxl` | 1400px    |
-
-### Example
-
-```ts
-import { useBreakpoint } from '@pyreon/hooks'
-
-const bp = useBreakpoint()
-bp() // 'xs' | 'sm' | 'md' | 'lg' | 'xl'
-```
-
-### Custom Breakpoints
-
-```ts
-const bp = useBreakpoint({
-  mobile: 0,
-  tablet: 768,
-  desktop: 1024,
-  wide: 1440,
-})
-bp() // 'mobile' | 'tablet' | 'desktop' | 'wide'
-```
-
-### Responsive Component Example
-
-```tsx
-const AdaptiveLayout = defineComponent(() => {
-  const bp = useBreakpoint()
-
-  return () => {
-    const current = bp()
-
-    return (
-      <div class={`layout-${current}`}>
-        {(current === 'lg' || current === 'xl') && <Sidebar />}
-        <main>
-          <p>Current breakpoint: {current}</p>
-          {current === 'xs' && <MobileWarning />}
-        </main>
-      </div>
-    )
-  }
-})
-```
-
-### Grid Column Adjustment
-
-```tsx
-const ProductGrid = defineComponent(() => {
-  const bp = useBreakpoint()
-
-  const columns = () => {
-    switch (bp()) {
-      case 'xl':
-        return 4
-      case 'lg':
-        return 3
-      case 'md':
-        return 2
-      default:
-        return 1
-    }
-  }
-
-  return () => (
-    <div style={{ gridTemplateColumns: `repeat(${columns()}, 1fr)` }}>
-      {products.map((p) => (
-        <ProductCard product={p} />
-      ))}
-    </div>
-  )
-})
-```
-
-## useColorScheme
-
-Return the user's OS color scheme preference as a reactive `'light'` or `'dark'` signal. Built on top of `useMediaQuery('(prefers-color-scheme: dark)')`.
-
-### Signature
-
-```ts
-function useColorScheme(): () => 'light' | 'dark'
-```
-
-### Returns
-
-`() => 'light' | 'dark'` -- reactive getter reflecting the current OS preference.
-
-### Example
-
-```ts
-import { useColorScheme } from '@pyreon/hooks'
-
-const scheme = useColorScheme()
-scheme() // 'light' or 'dark'
-```
-
-### Theme Toggling Example
-
-```tsx
-const ThemeProvider = defineComponent(() => {
-  const osScheme = useColorScheme()
-  const manualOverride = signal<'light' | 'dark' | 'auto'>('auto')
-
-  const activeTheme = computed(() => {
-    const override = manualOverride()
-    if (override !== 'auto') return override
-    return osScheme()
-  })
-
-  // Sync theme to body class
-  useHead(() => ({
-    bodyAttrs: { class: `theme-${activeTheme()}` },
-    htmlAttrs: { 'data-theme': activeTheme() },
-  }))
-
-  return () => (
-    <div>
-      <select
-        value={manualOverride()}
-        onChange={(e) => manualOverride.set(e.target.value as 'light' | 'dark' | 'auto')}
-      >
-        <option value="auto">System ({osScheme()})</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-      {props.children}
-    </div>
-  )
-})
-```
-
-### Conditional Styling
-
-```tsx
-const Logo = defineComponent(() => {
-  const scheme = useColorScheme()
-
-  return () => <img src={scheme() === 'dark' ? '/logo-light.svg' : '/logo-dark.svg'} alt="Logo" />
-})
-```
-
-## useReducedMotion
-
-Return `true` when the user prefers reduced motion. Built on top of `useMediaQuery('(prefers-reduced-motion: reduce)')`. Use this to respect the user's accessibility preferences by disabling or simplifying animations.
-
-### Signature
-
-```ts
-function useReducedMotion(): () => boolean
-```
-
-### Returns
-
-`() => boolean` -- `true` when the user prefers reduced motion.
-
-### Example
-
-```ts
-import { useReducedMotion } from '@pyreon/hooks'
-
-const prefersReduced = useReducedMotion()
-prefersReduced() // true or false
-```
-
-### Accessible Animation Example
-
-```tsx
-const AnimatedCard = defineComponent(() => {
-  const prefersReduced = useReducedMotion()
-  const { hovered, props: hoverProps } = useHover()
-
-  return () => (
-    <div
-      {...hoverProps}
-      style={{
-        transition: prefersReduced() ? 'none' : 'transform 0.3s ease, box-shadow 0.3s ease',
-        transform: hovered() && !prefersReduced() ? 'scale(1.05)' : 'scale(1)',
-      }}
-    >
-      Content
-    </div>
-  )
-})
-```
-
-### Conditional Animation Library
-
-```tsx
-const FadeIn = defineComponent(() => {
-  const prefersReduced = useReducedMotion()
-
-  return () => (
-    <div
-      class="fade-in"
-      style={{
-        animationDuration: prefersReduced() ? '0ms' : '500ms',
-        animationName: prefersReduced() ? 'none' : 'fadeIn',
-      }}
-    >
-      {props.children}
-    </div>
-  )
-})
-```
-
-## useScrollLock
-
-Lock page scrolling by setting `overflow: hidden` on `document.body`. Uses reference counting so that multiple concurrent locks (e.g., nested modals) work correctly -- scrolling is only restored when all locks are released. Automatically unlocks on component unmount.
-
-### Signature
-
-```ts
-function useScrollLock(): { lock: () => void; unlock: () => void }
-```
-
-### Returns
-
-| Property | Type         | Description                              |
-| -------- | ------------ | ---------------------------------------- |
-| `lock`   | `() => void` | Lock scrolling (increments lock count)   |
-| `unlock` | `() => void` | Unlock scrolling (decrements lock count) |
-
-### Example
-
-```ts
-import { useScrollLock } from '@pyreon/hooks'
-
-const { lock, unlock } = useScrollLock()
-
-lock() // body overflow set to 'hidden'
-unlock() // body overflow restored
-```
-
-Multiple calls to `lock()` from the same hook instance are idempotent -- calling `lock()` when already locked is a no-op. The same applies to `unlock()`.
-
-### Modal Overlay Example
-
-```tsx
-const FullScreenOverlay = defineComponent<{ onClose: () => void }>((props) => {
-  const { lock, unlock } = useScrollLock()
-
-  onMount(() => {
-    lock()
-  })
-  onUnmount(unlock)
-
-  return () => (
-    <div class="overlay" onClick={props.onClose}>
-      <div class="overlay-content" onClick={(e) => e.stopPropagation()}>
-        {props.children}
-      </div>
-    </div>
-  )
-})
-```
-
-### Reference Counting
-
-When multiple components lock scrolling simultaneously, the scroll is only restored when all locks are released:
-
-```tsx
-// Modal A locks scroll
-const modalA = useScrollLock()
-modalA.lock()
-
-// Modal B (nested dialog) also locks scroll
-const modalB = useScrollLock()
-modalB.lock()
-
-// Closing Modal B does not restore scroll (Modal A is still locked)
-modalB.unlock()
-
-// Closing Modal A restores scroll
-modalA.unlock()
-// Now body overflow is restored to its original value
-```
-
-## useIntersection
-
-Observe element visibility using `IntersectionObserver`. Returns a reactive signal containing the latest `IntersectionObserverEntry`, or `null` before the first observation. The observer is disconnected on unmount.
-
-### Signature
-
-```ts
-function useIntersection(
-  getEl: () => HTMLElement | null,
-  options?: IntersectionObserverInit,
-): () => IntersectionObserverEntry | null
-```
-
-### Parameters
-
-| Parameter | Type                        | Description                                                               |
-| --------- | --------------------------- | ------------------------------------------------------------------------- |
-| `getEl`   | `() => HTMLElement \| null` | Getter returning the element to observe                                   |
-| `options` | `IntersectionObserverInit`  | Standard IntersectionObserver options (`root`, `rootMargin`, `threshold`) |
-
-### Returns
-
-`() => IntersectionObserverEntry | null` -- reactive getter returning the latest observation entry.
-
-### Example
-
-```ts
-import { useIntersection } from '@pyreon/hooks'
-
-let sectionEl: HTMLElement | null = null
-
-const entry = useIntersection(() => sectionEl, {
-  threshold: 0.5,
-})
-
-// Check visibility reactively
-const isVisible = () => entry()?.isIntersecting ?? false
-const ratio = () => entry()?.intersectionRatio ?? 0
-```
-
-### Lazy Loading Example
-
-```tsx
-const LazyImage = defineComponent<{ src: string; alt: string }>((props) => {
-  let imgEl: HTMLElement | null = null
-  const entry = useIntersection(() => imgEl, { rootMargin: '200px' })
-  const loaded = signal(false)
-
-  const shouldLoad = () => loaded() || (entry()?.isIntersecting ?? false)
-
-  effect(() => {
-    if (shouldLoad()) loaded.set(true)
-  })
-
-  return () => (
-    <div ref={(el) => (imgEl = el)} class="lazy-image-wrapper">
-      {loaded() ? <img src={props.src} alt={props.alt} /> : <div class="placeholder" />}
-    </div>
-  )
-})
-```
-
-### Infinite Scroll Example
-
-```tsx
-const InfiniteList = defineComponent(() => {
-  const items = signal<Item[]>([])
-  const page = signal(1)
-  const isLoading = signal(false)
-  let sentinelEl: HTMLElement | null = null
-
-  const entry = useIntersection(() => sentinelEl, { threshold: 0 })
-
-  effect(async () => {
-    if (entry()?.isIntersecting && !isLoading()) {
-      isLoading.set(true)
-      const newItems = await fetchItems(page())
-      items.update((prev) => [...prev, ...newItems])
-      page.update((p) => p + 1)
-      isLoading.set(false)
-    }
-  })
-
-  return () => (
-    <div>
-      {items().map((item) => (
-        <ItemCard item={item} key={item.id} />
-      ))}
-      <div ref={(el) => (sentinelEl = el)} class="scroll-sentinel">
-        {isLoading() && <Spinner />}
-      </div>
-    </div>
-  )
-})
-```
-
-### Scroll-Triggered Animations
-
-```tsx
-const AnimateOnScroll = defineComponent(() => {
-  let sectionEl: HTMLElement | null = null
-  const entry = useIntersection(() => sectionEl, { threshold: 0.3 })
-  const hasAppeared = signal(false)
-
-  effect(() => {
-    if (entry()?.isIntersecting) hasAppeared.set(true)
-  })
-
-  return () => (
-    <section ref={(el) => (sectionEl = el)} class={hasAppeared() ? 'animate-in' : 'animate-hidden'}>
-      {props.children}
-    </section>
-  )
-})
-```
-
-## Combining Multiple Hooks
-
-Hooks compose naturally. Here are patterns that combine several hooks together.
-
-### Accessible Modal (Full Example)
-
-```tsx
-const AccessibleModal = defineComponent<{
-  title: string
-  onClose: () => void
-}>((props) => {
-  let modalEl: HTMLElement | null = null
-
-  // Focus trap -- keep Tab within the modal
-  useFocusTrap(() => modalEl)
-
-  // Close on Escape
-  useKeyboard('Escape', props.onClose)
-
-  // Close on click outside
-  useClickOutside(() => modalEl, props.onClose)
-
-  // Lock page scroll
-  const { lock, unlock } = useScrollLock()
-  onMount(() => {
-    lock()
-  })
-  onUnmount(unlock)
-
-  // Respect reduced motion
-  const prefersReduced = useReducedMotion()
-
-  return () => (
-    <div
-      class="modal-backdrop"
-      style={{ animation: prefersReduced() ? 'none' : 'fadeIn 0.2s ease' }}
-    >
-      <div
-        ref={(el) => (modalEl = el)}
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-title"
-        style={{
-          animation: prefersReduced() ? 'none' : 'slideUp 0.3s ease',
-        }}
-      >
-        <h2 id="modal-title">{props.title}</h2>
-        <div class="modal-body">{props.children}</div>
-        <button onClick={props.onClose}>Close</button>
-      </div>
-    </div>
-  )
-})
-```
-
-### Responsive Dashboard
-
-```tsx
-const Dashboard = defineComponent(() => {
-  const bp = useBreakpoint()
-  const scheme = useColorScheme()
-  const windowSize = useWindowResize()
-  const prefersReduced = useReducedMotion()
-
-  return () => {
-    const isMobile = bp() === 'xs' || bp() === 'sm'
-
-    return (
-      <div class={`dashboard theme-${scheme()}`}>
-        {!isMobile && <Sidebar />}
-        <main>
-          <p>
-            {windowSize().width}x{windowSize().height} |{bp()} | {scheme()} |
-            {prefersReduced() ? 'reduced motion' : 'full motion'}
-          </p>
-          {isMobile && <MobileNav />}
-          {props.children}
-        </main>
-      </div>
-    )
-  }
-})
-```
-
-### Smart Tooltip with Debounce
-
-```tsx
-const SmartTooltip = defineComponent<{ text: string }>((props) => {
-  const { hovered, props: hoverProps } = useHover()
-  // Only show tooltip after hovering for 500ms
-  const debouncedHover = useDebouncedValue(hovered, 500)
-
-  return () => (
-    <span class="tooltip-trigger" {...hoverProps}>
-      {props.children}
-      {debouncedHover() && <div class="tooltip">{props.text}</div>}
-    </span>
-  )
-})
-```
-
-## Additional hooks
-
-The hooks below are documented in a more compact form — one description, one signature, one runnable-shaped example each. All are exported from `@pyreon/hooks` the same way as the hooks above.
-
-### DOM
-
-#### `useEventListener`
-
-Register a DOM event listener with automatic cleanup on unmount. Signature is `(event, handler, options?, target?)` — event FIRST, and `target` is the optional last argument, a getter resolved ONCE at setup (defaults to `window`). Use this instead of raw `addEventListener` in primitives — never `addEventListener` / `removeEventListener` directly in component code (the cleanup is the hook's whole job). SSR-safe: no-ops on the server.
-
-```ts
-<K extends keyof WindowEventMap>(event: K, handler: (e: WindowEventMap[K]) => void, options?: boolean | AddEventListenerOptions, target?: () => EventTarget | null) => void
-```
+Listen to an event of the window, the document or an element.
 
 ```tsx
 // @check
 import { useEventListener } from '@pyreon/hooks'
 import { signal } from '@pyreon/reactivity'
 
-declare function measure(): { width: number; height: number }
-declare function onDocClick(e: MouseEvent): void
+function Editor() {
+  const text = signal('')
 
-const layoutSig = signal(measure())
-const open = signal(false)
-
-useEventListener('resize', () => layoutSig.set(measure()))
-useEventListener('keydown', (e) => {
-  if (e.key === 'Escape') open.set(false)
-})
-// A specific element via the 4th (target) argument, resolved once at setup:
-useEventListener('click', onDocClick, {}, () => document)
-```
-
-#### `useFocusReturn`
-
-The companion to useFocusTrap: captures the focused element (the trigger) when `isOpen()` flips true and restores focus to it when `isOpen()` flips false — so keyboard / screen-reader users return to where they were when an overlay closes, instead of the top of the page. Pass `returnTo` when the trigger may have unmounted by close time. SSR-safe (no-op on the server), self-cleaning (the watcher is removed on unmount).
-
-```ts
-(isOpen: () => boolean, options?: { returnTo?: () => HTMLElement | null }) => void
-```
-
-```tsx
-const open = signal(false)
-useFocusReturn(() => open())               // focus returns to the opener on close
-useFocusTrap(() => dialogRef())            // focus is trapped while the dialog is present
-```
-
-#### `useInertOthers`
-
-Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level's sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert), and stacked overlays share a per-element refcount so an inner overlay's cleanup never un-inerts what the outer still needs. Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `active` additionally arms/disarms without unmounting. `script`/`style`/`template`/`link`/`meta` and live regions (`[aria-live]`, `[data-live-announcer]`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning.
-
-```ts
-(getEl: () => HTMLElement | null, options?: { active?: boolean | (() => boolean) } | boolean | (() => boolean)) => void
-```
-
-```tsx
-const dialogRef = signal<HTMLElement | null>(null)
-
-// The dialog renders only while open, so the ref IS the lifecycle:
-useInertOthers(() => dialogRef())
-useFocusTrap(() => dialogRef(), { active: () => isOpen() })
-useFocusReturn(() => isOpen())
-```
-
-#### `useInfiniteScroll`
-
-`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `loading` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`).
-
-```ts
-(onLoadMore: () => void | Promise<void>, opts?: { threshold?: number; loading?: () => boolean; hasMore?: () => boolean; direction?: "up" | "down" }) => { ref: (el: HTMLElement | null) => void; triggered: () => boolean }
-```
-
-```tsx
-const { ref, triggered } = useInfiniteScroll(loadNextPage, { threshold: 200, loading: () => loading(), hasMore: () => hasMore() })
-<div ref={ref} style={{ overflowY: 'auto', height: '400px' }}>
-  <For each={items()} by={(i) => i.id}>{(item) => <Row data={item} />}</For>
-</div>
-```
-
-#### `useWindowScroll`
-
-Track the window scroll offset reactively via a passive `scroll` listener (auto-removed on unmount), plus an SSR-safe imperative `scrollTo` (omitted axes keep their current value). Use for scroll-to-top buttons, scroll-progress bars, sticky-header reveal, parallax. SSR-safe: `position()` is `{ x: 0, y: 0 }` on the server.
-
-```ts
-() => { position: () => { x: number; y: number }; scrollTo: (o: { x?: number; y?: number; behavior?: ScrollBehavior }) => void }
-```
-
-```tsx
-const { position, scrollTo } = useWindowScroll()
-<Show when={() => position().y > 400}>
-  <button onClick={() => scrollTo({ y: 0, behavior: 'smooth' })}>Top</button>
-</Show>
-```
-
-### State & composition
-
-#### `useLatest`
-
-Wraps `value` in a `{ current }` ref object. Does NOT auto-update — it captures once (Pyreon bodies run once). The return type is `readonly`, so prefer calling `useLatest` again (or passing a reactive getter as `value`) over casting past the `readonly` to mutate `.current` by hand.
-
-```ts
-useLatest<T>(value: T) => { readonly current: T }
-```
-
-```tsx
-// @check
-import { useLatest } from '@pyreon/hooks'
-
-declare const props: { onSave?: () => void }
-
-const latest = useLatest(props.onSave)
-// later, in a stale-closure-prone callback: latest.current?.()
-```
-
-#### `useControllableState`
-
-Canonical controlled/uncontrolled state pattern. Returns a `[getValue, setValue]` tuple where the getter reads the controlled `value()` when defined, else an internal signal, and the setter mutates the internal signal when uncontrolled and always fires `onChange`. Used by every primitive in `@pyreon/ui-primitives`. Never reimplement the `isControlled + signal + getter` shape by hand. `value` MUST be a FUNCTION so the controlled prop is read reactively; `defaultValue` is a PLAIN value (captured once as the uncontrolled initial). Controlled-vs-uncontrolled is detected once at setup from whether `value()` is defined.
-
-```ts
-<T>(opts: { value: () => T | undefined; defaultValue: T; onChange?: (v: T) => void }) => [() => T, (next: T | ((prev: T) => T)) => void]
-```
-
-```tsx
-// @check
-import { useControllableState } from '@pyreon/hooks'
-
-function MyToggle(props: { checked?: boolean; defaultChecked?: boolean; onChange?: (v: boolean) => void }) {
-  const [checked, setChecked] = useControllableState({
-    value: () => props.checked,           // controlled — function so the signal read tracks
-    defaultValue: props.defaultChecked ?? false,  // uncontrolled initial — plain value
-    onChange: props.onChange,
+  // Ask before the user leaves the page with unsaved text.
+  useEventListener('beforeunload', (event) => {
+    if (text() !== '') event.preventDefault()
   })
-  return <button onClick={() => setChecked(!checked())}>{checked() ? 'on' : 'off'}</button>
+
+  return <textarea value={text()} onInput={(event) => text.set(event.currentTarget.value)} />
 }
 ```
 
-#### `useMergedRef`
-
-Combine multiple refs into a single callback ref — used when forwarding `props.ref` while also keeping a local ref to the same element. Each provided ref (callback or object) receives the element on mount and `null` on unmount.
-
 ```ts
-<T>(...refs: (Ref<T> | RefCallback<T> | null | undefined)[]) => RefCallback<T>
+function useEventListener<K extends keyof WindowEventMap>(
+  event: K,
+  handler: (event: WindowEventMap[K]) => void,
+  options?: boolean | AddEventListenerOptions,
+  target?: EventTarget | (() => EventTarget | null | undefined), // default: window
+): void
 ```
+
+For another target, pass a function as the fourth argument: `useEventListener('scroll', onScroll, {}, () => document)`. If it returns `null` while the component is created, as an element ref does, the hook calls it again after the component is mounted. After that the target stays the same.
+
+## Dialogs and overlays
+
+For most dialogs, start with `useDialog`: the browser does the hard parts. The other four hooks are for overlays that you build yourself. [Combine hooks](#combine-hooks) has an example that uses them together.
+
+### useDialog
+
+Open and close a native `<dialog>` element.
 
 ```tsx
-// @check
-import { useMergedRef } from '@pyreon/hooks'
+import { useDialog } from '@pyreon/hooks'
 
-declare const props: { ref?: (node: HTMLDivElement | null) => void }
+function DeleteButton() {
+  const dialog = useDialog()
 
-const localRef = { current: null as HTMLDivElement | null }
-const merged = useMergedRef(localRef, props.ref)
-const view = <div ref={merged}>...</div>
+  return (
+    <div>
+      <button onClick={dialog.showModal}>Delete</button>
+      <dialog ref={dialog.ref}>
+        <p>Delete this file?</p>
+        <button onClick={dialog.close}>Cancel</button>
+      </dialog>
+    </div>
+  )
+}
 ```
-
-#### `useUpdateEffect`
-
-Watch-style effect that skips the initial run — tracks `source` and fires `callback(newVal, oldVal)` only when `source`'s value changes *after* mount (`oldVal` is `undefined` on the first change). Use for "save on change but not on first render" patterns where the initial value is already persisted. Note the argument order is `(source, callback)` — NOT React's `(effect, deps)`.
 
 ```ts
-<T>(source: () => T, callback: (newVal: T, oldVal: T | undefined) => void | (() => void)) => void
+function useDialog(options?: { onClose?: () => void }): {
+  open: () => boolean
+  show: () => void // without a backdrop
+  showModal: () => void // with a backdrop, and the focus stays inside
+  close: () => void
+  toggle: () => void // opens with showModal
+  ref: (el: HTMLDialogElement | null) => void
+}
 ```
+
+When the user closes the dialog with Escape, `open()` changes to `false` and `onClose` runs, as after `close()`.
+
+### useFocusTrap
+
+Keep the keyboard focus inside a panel while it is open. Tab on the last element goes to the first one, and Shift+Tab on the first goes to the last.
 
 ```tsx
-useUpdateEffect(() => value(), (val) => api.save(val))
-// Doesn't fire on initial mount — only on subsequent value changes
+import { elementRef, Show } from '@pyreon/core'
+import { useFocusTrap, useToggle } from '@pyreon/hooks'
+
+function Filter() {
+  const { value: open, setTrue: show, setFalse: close } = useToggle()
+  const panel = elementRef<HTMLDivElement>()
+
+  useFocusTrap(panel, { active: open, initialFocus: true })
+
+  return (
+    <div>
+      <button onClick={show}>Filter</button>
+      <Show when={() => open()}>
+        <div ref={panel} role="dialog" aria-modal="true" aria-label="Filter">
+          <input type="search" />
+          <button onClick={close}>Done</button>
+        </div>
+      </Show>
+    </div>
+  )
+}
 ```
-
-#### `useIsomorphicLayoutEffect`
-
-Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. Use when you need to read DOM measurements before the next paint without triggering an SSR mismatch warning.
 
 ```ts
-(fn: () => void | (() => void)) => void
+function useFocusTrap(
+  getEl: () => HTMLElement | null,
+  options?: UseFocusTrapOptions | boolean | (() => boolean), // a boolean or a function is `active`
+): void
+
+interface UseFocusTrapOptions {
+  active?: boolean | (() => boolean) // default: true
+  initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null) // default: false
+}
 ```
+
+- The trap does nothing while `getEl` returns `null`. When several traps are active, only the one that was activated last works.
+- Focus that lands outside, for example after a click, comes back to the element with `data-autofocus`, or else to the first element that can have the focus.
+- Hidden, `inert` and disabled elements are skipped. Elements with a positive `tabindex` come first.
+- Safari skips buttons and links with Tab unless the user changes a setting, and Option+Tab reaches them. With both, the focus does not get to the controls behind the panel.
+- `initialFocus: true` moves the focus to the same place when the trap starts, unless the focus is already inside.
+- With a selector, an element or a function, `initialFocus` moves the focus to that element when the trap starts for the first time. Later it does so only when a click or a key on the focused element started the trap, for example on a menu button inside the panel. So a trap that starts again after saving does not disturb a user who is typing.
+
+### useFocusReturn
+
+Give the focus back to the button that opened a panel when the panel closes. Without it, keyboard and screen reader users start again at the top of the page.
 
 ```tsx
-const ref = signal<HTMLDivElement | null>(null)
-useIsomorphicLayoutEffect(() => {
-  const el = ref()
-  if (el) widthSig.set(el.getBoundingClientRect().width)
-})
-```
-
-### Responsive
-
-#### `useSizeClass`
-
-Reactive size-class accessor — `computed` over `(min-width: 600px)` (wraps `useMediaQuery`), mapping wide → `'regular'`, narrow → `'compact'` (the SwiftUI/Android size-class analog for shared multi-platform code).
-
-```ts
-useSizeClass() => () => 'compact' | 'regular'
-```
-
-```tsx
-// @check
-import { useSizeClass } from '@pyreon/hooks'
 import { Show } from '@pyreon/core'
+import { useFocusReturn, useToggle } from '@pyreon/hooks'
 
-declare function TwoColumn(): JSX.Element
+function Help() {
+  const { value: open, setTrue: show, setFalse: close } = useToggle()
 
-const size = useSizeClass()
-const view = <Show when={() => size() === 'regular'}><TwoColumn /></Show>
+  useFocusReturn(open)
+
+  return (
+    <div>
+      <button onClick={show}>Help</button>
+      <Show when={() => open()}>
+        <div role="dialog" aria-label="Help">
+          <button onClick={close}>Close</button>
+        </div>
+      </Show>
+    </div>
+  )
+}
 ```
-
-### Timing
-
-#### `useDebouncedCallback`
-
-Returns a debounced wrapper that resets a timer on each call and invokes `callback` after `delay`ms of quiet, plus `.cancel()` (drop the pending call) and `.flush()` (invoke now with the last args). Pending timer auto-cancelled on unmount.
 
 ```ts
-useDebouncedCallback<T extends (...args: any[]) => any>(callback: T, delay: number) => T & { cancel: () => void; flush: () => void }
+function useFocusReturn(
+  isOpen: () => boolean,
+  options?: { returnTo?: () => HTMLElement | null }, // default: the element that had the focus
+): void
 ```
+
+Pass `returnTo` if the button may be gone when the panel closes.
+
+### useInertOthers
+
+Disable everything outside an open panel. The rest of the page cannot be clicked, focused or read by a screen reader. `aria-modal="true"` only announces this, the hook makes it true.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useInertOthers, useToggle } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Consent() {
+  const { value: open, setFalse: close } = useToggle(true)
+  const panel = signal<HTMLElement | null>(null)
+
+  useInertOthers(panel)
+
+  return (
+    <Show when={() => open()}>
+      <div ref={(el) => panel.set(el)} role="dialog" aria-modal="true" aria-label="Cookies">
+        <button onClick={close}>Accept</button>
+      </div>
+    </Show>
+  )
+}
+```
+
+```ts
+function useInertOthers(
+  getEl: () => HTMLElement | null,
+  options?: { active?: boolean | (() => boolean) } | boolean | (() => boolean), // default: true
+): void
+```
+
+- When the element goes away, every other element gets back the state that it had before. Several open panels work together.
+- An element with the attribute `aria-live` stays active when it is directly in `<body>`. Inside another part of the page, such as `<main>`, it is disabled with that part, and an element that has only `role="status"` is disabled everywhere. To tell something to a screen reader while the panel is open, use [`announce()`](/docs/a11y) or put the message into the panel.
+- An element that is added to the page later, such as a toast, is not disabled.
+
+### useScrollLock
+
+Stop the page from scrolling behind an overlay.
+
+```tsx
+import { onMount } from '@pyreon/core'
+import { useScrollLock } from '@pyreon/hooks'
+
+function FullScreen(props: { onClose: () => void }) {
+  const { lock } = useScrollLock()
+
+  onMount(() => lock())
+
+  return (
+    <div class="full-screen">
+      <button onClick={props.onClose}>Close</button>
+    </div>
+  )
+}
+```
+
+```ts
+function useScrollLock(): { lock: () => void; unlock: () => void }
+```
+
+- The lock ends with `unlock()` or when the component is removed.
+- Each call of the hook holds one lock, however often you call `lock()`. The page scrolls again when all locks are gone, so a dialog inside a dialog works.
+
+## Size and layout
+
+### useElementSize
+
+Follow the width and height of an element.
+
+```tsx
+import { elementRef, type VNodeChild } from '@pyreon/core'
+import { useElementSize } from '@pyreon/hooks'
+
+function Grid(props: { children?: VNodeChild }) {
+  const grid = elementRef<HTMLDivElement>()
+  const size = useElementSize(grid)
+  const columns = () => Math.max(1, Math.floor(size().width / 240))
+
+  return (
+    <div ref={grid} style={{ display: 'grid', gridTemplateColumns: `repeat(${columns()}, 1fr)` }}>
+      {props.children}
+    </div>
+  )
+}
+```
+
+```ts
+function useElementSize(getEl: () => HTMLElement | null): () => Size
+```
+
+`Size` is an object with `width` and `height` in pixels. Both are `0` until the element is on the page.
+
+For an element that appears later, see [Pass an element to a hook](#pass-an-element-to-a-hook).
+
+### useWindowResize
+
+Know the size of the window. The value changes once, after the user stops resizing.
+
+```tsx
+import { useWindowResize } from '@pyreon/hooks'
+
+function WindowSize() {
+  const size = useWindowResize()
+
+  return (
+    <p>
+      {size().width} × {size().height}
+    </p>
+  )
+}
+```
+
+```ts
+function useWindowResize(
+  debounceMs?: number, // wait after the last resize event, default: 200
+): () => WindowSize
+```
+
+`WindowSize` is an object with `width` and `height` in pixels. On the server both are `0`.
+
+To change the layout at a certain width, use CSS, `useMediaQuery` or `useBreakpoint`.
+
+### useMediaQuery
+
+Follow a CSS media query.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useMediaQuery } from '@pyreon/hooks'
+
+function Navigation() {
+  const wide = useMediaQuery('(min-width: 768px)')
+
+  return (
+    <Show when={() => wide()} fallback={<button>Menu</button>}>
+      <nav>
+        <a href="/">Home</a>
+        <a href="/about">About</a>
+      </nav>
+    </Show>
+  )
+}
+```
+
+```ts
+function useMediaQuery(query: string | (() => string)): () => boolean
+```
+
+- Pass a function if the query itself changes.
+- The value is `false` on the server and until the component is mounted. For a layout that must be right in the first paint, use CSS.
+
+### useBreakpoint
+
+Know the name of the current breakpoint, for values that CSS cannot set.
+
+```tsx
+import { For } from '@pyreon/core'
+import { useBreakpoint } from '@pyreon/hooks'
+
+const names = ['Ada', 'Grace', 'Linus', 'Margaret', 'Alan', 'Edsger']
+
+function Team() {
+  const breakpoint = useBreakpoint()
+  const visible = () => (breakpoint() === 'xs' ? names.slice(0, 3) : names)
+
+  return (
+    <ul>
+      <For each={visible()} by={(name) => name}>
+        {(name) => <li>{name}</li>}
+      </For>
+    </ul>
+  )
+}
+```
+
+```ts
+function useBreakpoint(breakpoints?: Record<string, number>): () => string
+```
+
+| Parameter     | Type            | Default                                                    | Description                                         |
+| ------------- | --------------- | ---------------------------------------------------------- | --------------------------------------------------- |
+| `breakpoints` | `BreakpointMap` | `&#123; xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 &#125;` | Map of breakpoint names to minimum widths in pixels |
+
+A name is active from its width up to the next one. Pass your own map to use other names: `useBreakpoint({ phone: 0, tablet: 768, desktop: 1024 })`. On the server the result is the smallest breakpoint.
+
+### useSizeClass
+
+Choose between a narrow and a wide layout. The result is `'regular'` from a width of 600 px, else `'compact'`.
+
+```tsx
+// @check
+import { Show } from '@pyreon/core'
+import { useSizeClass } from '@pyreon/hooks'
+
+function Mail() {
+  const size = useSizeClass()
+
+  return (
+    <div>
+      <main>Messages</main>
+      <Show when={() => size() === 'regular'}>
+        <aside>Preview</aside>
+      </Show>
+    </div>
+  )
+}
+```
+
+```ts
+function useSizeClass(): () => 'compact' | 'regular'
+```
+
+- The names are those of iOS and Android, so the same component also works in an app for these systems.
+- On the server and until the component is mounted the result is `'compact'`.
+
+### useSafeArea
+
+Keep content clear of the notch, rounded corners, the home indicator and the gesture bar.
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+import { useSafeArea } from '@pyreon/hooks'
+
+function Screen(props: { children?: VNodeChild }) {
+  const safe = useSafeArea()
+
+  return (
+    <main style={() => ({ paddingTop: `${safe().top}px`, paddingBottom: `${safe().bottom}px` })}>
+      {props.children}
+    </main>
+  )
+}
+```
+
+```ts
+function useSafeArea(): () => { top: number; right: number; bottom: number; left: number }
+```
+
+- The values are pixels. They change together when the device is turned.
+- In a browser they are the CSS values `env(safe-area-inset-*)`. They stay `0` unless the `viewport` meta tag has `viewport-fit=cover`.
+- On iOS they come from `safeAreaInsets`, on Android from `WindowInsets`.
+
+### useScreenOrientation
+
+Know if the screen is upright or sideways.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useScreenOrientation } from '@pyreon/hooks'
+
+function Player() {
+  const orientation = useScreenOrientation()
+
+  return (
+    <Show when={() => orientation.type() === 'portrait'}>
+      <p>Turn your phone for a larger picture.</p>
+    </Show>
+  )
+}
+```
+
+```ts
+function useScreenOrientation(): {
+  type: () => 'portrait' | 'landscape'
+  angle: () => number // 0, 90, 180 or 270
+}
+```
+
+The hook only reads the orientation. It cannot lock it, because iOS and most browsers do not let a page do that.
+
+## User preferences
+
+### useColorScheme
+
+Know if the system is in light or dark mode.
+
+```tsx
+import { useColorScheme } from '@pyreon/hooks'
+
+function Logo() {
+  const scheme = useColorScheme()
+
+  return <img src={scheme() === 'dark' ? '/logo-light.svg' : '/logo-dark.svg'} alt="Acme" />
+}
+```
+
+```ts
+function useColorScheme(): () => 'light' | 'dark'
+```
+
+- On the server and until the component is mounted the result is `'light'`.
+- The hook reads the setting of the system. If users can choose a mode in your app, read that mode with [`useColorMode`](/docs/core#color-mode).
+
+### useReducedMotion
+
+Know if the user asked the system for less animation.
+
+```tsx
+import { useReducedMotion, useToggle } from '@pyreon/hooks'
+
+function Panel() {
+  const reduced = useReducedMotion()
+  const { value: open, toggle } = useToggle()
+
+  return (
+    <div>
+      <button onClick={toggle}>Move</button>
+      <div
+        style={{
+          transition: reduced() ? 'none' : 'transform 0.3s',
+          transform: open() ? 'translateX(200px)' : 'none',
+        }}
+      >
+        Box
+      </div>
+    </div>
+  )
+}
+```
+
+```ts
+function useReducedMotion(): () => boolean
+```
+
+On the server and until the component is mounted the result is `false`.
+
+## Scrolling
+
+### useWindowScroll
+
+Follow the scroll position of the page, or scroll it.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useWindowScroll } from '@pyreon/hooks'
+import { computed } from '@pyreon/reactivity'
+
+function BackToTop() {
+  const { position, scrollTo } = useWindowScroll()
+  const far = computed(() => position().y > 400)
+
+  return (
+    <Show when={() => far()}>
+      <button onClick={() => scrollTo({ y: 0, behavior: 'smooth' })}>Back to top</button>
+    </Show>
+  )
+}
+```
+
+```ts
+function useWindowScroll(): {
+  position: () => { x: number; y: number }
+  scrollTo: (options: { x?: number; y?: number; behavior?: ScrollBehavior }) => void
+}
+```
+
+`scrollTo` keeps the axis that you leave out. The `computed` in the example keeps the button in place while the user scrolls on: `far` changes only at 400 px.
+
+### useIntersection
+
+Know when an element comes into view, for example to load a picture late or to start an animation.
+
+```tsx
+import { elementRef, Show } from '@pyreon/core'
+import { useIntersection } from '@pyreon/hooks'
+import { effect, signal } from '@pyreon/reactivity'
+
+function LazyImage(props: { src: string; alt: string }) {
+  const box = elementRef<HTMLDivElement>()
+  const entry = useIntersection(box, { rootMargin: '200px' })
+  const seen = signal(false)
+
+  effect(() => {
+    if (entry()?.isIntersecting) seen.set(true)
+  })
+
+  return (
+    <div ref={box} style="min-height: 200px">
+      <Show when={() => seen()}>
+        <img src={props.src} alt={props.alt} />
+      </Show>
+    </div>
+  )
+}
+```
+
+```ts
+function useIntersection(
+  getEl: () => HTMLElement | null,
+  options?: IntersectionObserverInit, // root, rootMargin, threshold
+): () => IntersectionObserverEntry | null
+```
+
+The result is `null` until the browser reports for the first time. The options are read once. To load the next page of a list, use `useInfiniteScroll`.
+
+### useInfiniteScroll
+
+Load more items when the user comes near the end of a list.
+
+```tsx
+import { For } from '@pyreon/core'
+import { useInfiniteScroll } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+type Post = { id: number; title: string }
+
+function Posts() {
+  const posts = signal<Post[]>([])
+  const hasMore = signal(true)
+
+  const loadMore = async () => {
+    const response = await fetch(`/api/posts?after=${posts().at(-1)?.id ?? 0}`)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const next: Post[] = await response.json()
+    posts.update((all) => [...all, ...next])
+    if (next.length === 0) hasMore.set(false)
+  }
+
+  const { ref } = useInfiniteScroll(loadMore, { hasMore })
+
+  return (
+    <div ref={ref} style="height: 400px; overflow-y: auto">
+      <For each={posts()} by={(post) => post.id}>
+        {(post) => <article>{post.title}</article>}
+      </For>
+    </div>
+  )
+}
+```
+
+```ts
+function useInfiniteScroll(
+  onLoadMore: () => void | Promise<void>,
+  options?: {
+    threshold?: number // distance from the end in pixels, default: 100
+    hasMore?: () => boolean // no more calls while this is false
+    loading?: () => boolean // no calls while this is true
+    direction?: 'up' | 'down' // default: 'down'
+  },
+): {
+  ref: (el: HTMLElement | null) => void
+  triggered: () => boolean // the end is in view
+}
+```
+
+- Give `ref` to the element that scrolls. It needs a height and `overflow-y: auto`.
+- Set `hasMore` to `false` after the last page. If a page does not fill the element, the hook loads the next one.
+- If `onLoadMore` returns a promise, the hook waits for it before the next call. Pass `loading` only if it does not return one.
+- If the promise rejects, the hook tries again when the user comes back to the end. It does not report the error, so catch it yourself if you want to show it.
+
+## Timers and delays
+
+### useDebouncedValue
+
+Get a value only after it has stopped changing for a while, for example a search text.
+
+```tsx
+import { useDebouncedValue } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Search() {
+  const text = signal('')
+  const query = useDebouncedValue(text, 300)
+
+  return (
+    <div>
+      <input
+        type="search"
+        value={text()}
+        onInput={(event) => text.set(event.currentTarget.value)}
+      />
+      <p>Results for “{query()}”</p>
+    </div>
+  )
+}
+```
+
+```ts
+function useDebouncedValue<T>(getter: () => T, delayMs: number): () => T
+```
+
+To load results, use `query()` in the key of a [`useQuery`](/docs/query) call. A late answer to an old text is then ignored.
+
+### useDebouncedCallback
+
+Run a function only after its calls have stopped for a while, for example to save a text.
 
 ```tsx
 // @check
 import { useDebouncedCallback } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
 
-declare function fetchResults(q: string): void
+function Draft() {
+  const status = signal('')
 
-const onSearch = useDebouncedCallback((q: string) => fetchResults(q), 300)
-const view = <input onInput={(e) => onSearch(e.currentTarget.value)} />
+  const save = useDebouncedCallback(async (text: string) => {
+    try {
+      const response = await fetch('/api/draft', { method: 'PUT', body: text })
+      status.set(response.ok ? 'Saved' : 'Not saved')
+    } catch {
+      status.set('Not saved')
+    }
+  }, 1000)
+
+  return (
+    <label>
+      Draft
+      <textarea
+        onInput={(event) => save(event.currentTarget.value)}
+        onBlur={() => save.flush()}
+      />
+      <span role="status">{status()}</span>
+    </label>
+  )
+}
 ```
-
-#### `useThrottledCallback`
-
-Returns a throttled wrapper (rate-limited to once per `delay`ms; leading + trailing edge, latest-args) with a `.cancel()` method. Auto-cancelled on unmount. Use over debounce when you want steady updates during a continuous stream (scroll, drag).
 
 ```ts
-useThrottledCallback<T extends (...args: any[]) => any>(callback: T, delay: number) => T & { cancel: () => void }
+function useDebouncedCallback<T extends (...args: any[]) => any>(
+  callback: T,
+  delay: number,
+): {
+  (...args: Parameters<T>): void
+  cancel: () => void // drop the waiting call
+  flush: () => void // run the waiting call now
+}
 ```
+
+A call that still waits when the component is removed is dropped.
+
+### useThrottledCallback
+
+Run a function at most once per interval while its calls keep coming, for example during a drag.
 
 ```tsx
-const onScroll = useThrottledCallback(() => updateParallax(), 16)
+import { useThrottledCallback } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Pointer() {
+  const x = signal(0)
+  const follow = useThrottledCallback((event: PointerEvent) => x.set(event.clientX), 100)
+
+  return <div onPointerMove={(event) => follow(event)}>x: {x()}</div>
+}
 ```
-
-#### `useInterval`
-
-Declarative `setInterval`. A number sets a fixed interval, `null` PAUSES, and a getter `() => number | null` makes the delay REACTIVE (an effect restarts/pauses the timer when the returned value changes). Auto-cleared on unmount. Returns nothing.
 
 ```ts
-useInterval(callback: () => void, delay: number | null | (() => number | null)) => void
+function useThrottledCallback<T extends (...args: any[]) => any>(
+  callback: T,
+  delay: number,
+): {
+  (...args: Parameters<T>): void
+  cancel: () => void
+}
 ```
+
+The first call runs at once. After a burst, the function runs once more with the last arguments.
+
+### useInterval
+
+Repeat a function, and pause it when you want.
 
 ```tsx
 // @check
-import { useInterval } from '@pyreon/hooks'
+import { useInterval, useToggle } from '@pyreon/hooks'
 import { signal } from '@pyreon/reactivity'
 
-declare function tick(): void
+function Stopwatch() {
+  const seconds = signal(0)
+  const { value: running, toggle } = useToggle()
 
-const paused = signal(false)
-useInterval(() => tick(), () => paused() ? null : 1000)
+  useInterval(() => seconds.update((n) => n + 1), () => (running() ? 1000 : null))
+
+  return (
+    <button onClick={toggle}>
+      {running() ? 'Pause' : 'Start'}: {seconds()} s
+    </button>
+  )
+}
 ```
-
-#### `useTimeout`
-
-Declarative `setTimeout` that STARTS immediately at setup (fires once after `delay`ms unless `delay` is `null`). Returns `reset` (restart with the original delay) / `clear` (stop). Auto-cleared on unmount.
 
 ```ts
-useTimeout(callback: () => void, delay: number | null) => { reset: () => void; clear: () => void }
+function useInterval(
+  callback: () => void,
+  delay: number | null | (() => number | null), // null pauses
+): void
 ```
+
+### useTimeout
+
+Run a function once after a delay. The timer starts when the component is created.
 
 ```tsx
 // @check
 import { useTimeout } from '@pyreon/hooks'
 
-declare function hideToast(): void
+function Toast(props: { message: string; onClose: () => void }) {
+  const timer = useTimeout(() => props.onClose(), 3000)
 
-const t = useTimeout(() => hideToast(), 3000)
-const view = <div onMouseEnter={t.clear} onMouseLeave={t.reset}>…</div>
+  return (
+    <div role="status" onMouseEnter={timer.clear} onMouseLeave={timer.reset}>
+      {props.message}
+    </div>
+  )
+}
 ```
-
-#### `useTimeAgo`
-
-Reactive "5 minutes ago" / "in 2 hours" relative-time string. Auto-updates on a sensible interval (every minute under an hour, every hour under a day, etc.) so the UI stays accurate without manual scheduling. Cleans up the interval on unmount.
 
 ```ts
-(date: Date | number | (() => Date | number), opts?: UseTimeAgoOptions) => () => string
+function useTimeout(
+  callback: () => void,
+  delay: number | null, // null: no timer
+): {
+  reset: () => void // start again with the full delay
+  clear: () => void // stop
+}
 ```
+
+### useTimeAgo
+
+Show a time as “5 minutes ago” or “in 2 hours”, and keep it current.
 
 ```tsx
 // @check
 import { useTimeAgo } from '@pyreon/hooks'
 
-const message = { sentAt: new Date() }
-const sent = useTimeAgo(message.sentAt)
-const view = <span>{sent}</span>
-```
+function Posted(props: { at: Date }) {
+  const ago = useTimeAgo(() => props.at)
 
-### Device & interaction
-
-#### `useBluetooth`
-
-Bluetooth DISCOVERY only, on all three targets — Web Bluetooth, CoreBluetooth, and the Android adapter. GATT (connect / read / write a characteristic) is deliberately out of scope: it is where the three platforms stop resembling each other, and a surface that only half-crosses is worse than one that states what it covers. `devices` is FIRST-SEEN order deduped by id, asserted on every target rather than inherited from whatever the platform hands back.
-
-```ts
-useBluetooth() => { available: () => boolean; scanning: () => boolean; devices: () => BluetoothDevice[]; error: () => string; scan: () => void; stopScan: () => void }
-```
-
-```tsx
-const bt = useBluetooth()
-<Show when={() => bt.available()}>
-  <Button onClick={() => bt.scan()}>Scan</Button>
-  <For each={bt.devices()} by={(d) => d.id}>{(d) => <Text>{d.name}</Text>}</For>
-</Show>
-```
-
-#### `useDeviceMotion`
-
-Device motion — shake gestures, tilt controls. Has an explicit `start()` rather than listening on mount, because an always-on hook would be wrong on ALL THREE targets: iOS Safari gates `DeviceMotionEvent` behind a permission prompt that only works from a user gesture, and both native targets want an explicit start/stop so the sensor is not draining battery for a screen nobody is looking at. `start()` resolves `false` on denial rather than throwing. On engines WITHOUT `requestPermission` (everything but iOS Safari) its absence is a GRANT, not a failure.
-
-```ts
-useDeviceMotion() => { supported: () => boolean; active: () => boolean; start: () => Promise<boolean>; stop: () => void; acceleration: () => { x: number; y: number; z: number }; rotation: () => { x: number; y: number; z: number } }
-```
-
-```tsx
-const motion = useDeviceMotion()
-<Button onClick={() => motion.start()}>Enable tilt</Button>
-<Show when={() => motion.active()}><Tilt v={motion.rotation()} /></Show>
-```
-
-#### `useSpeech`
-
-Speak text aloud — `speechSynthesis` on the web, `AVSpeechSynthesizer` on iOS, `TextToSpeech` on Android. CANCELS before each `speak()`: queueing is the platform default on all three, so without it a second press talks OVER the first instead of replacing it, and the assertion is identical across the three arms. Rate, pitch and voice selection are deliberately out of scope — the platforms disagree on their ranges and on how voices are identified, so one name would mean three different things, or a lowest-common-denominator useless on all three. Disposal cancels: speech outlives the DOM on every browser, so an in-flight utterance would talk over the next screen.
-
-```ts
-useSpeech() => { supported: () => boolean; speaking: () => boolean; speak: (text: string) => Promise<boolean>; stop: () => void }
-```
-
-```tsx
-const speech = useSpeech()
-<Button onClick={() => speech.speak(article())}>Read aloud</Button>
-```
-
-#### `useDeviceInfo`
-
-Describe the device — platform branching, real screen geometry, device context for analytics. `platform` needs no runtime on native: it is a COMPILE-TIME constant per target. `model` and `osVersion` are real on iOS/Android and deliberately EMPTY STRINGS on the web, because the browser cannot answer them reliably (navigator.platform is deprecated, UA Client Hints are Chromium-only, and UA parsing rots as browsers change their strings) — and these are the fields that end up in analytics and support tickets, where a plausible wrong answer costs more than a missing one. `screen` reads through on every access rather than caching, so a fold, rotation or Stage Manager resize is reflected instead of silently reporting the old geometry.
-
-```ts
-useDeviceInfo() => { platform: () => 'web' | 'ios' | 'android'; model: () => string; osVersion: () => string; isTouch: () => boolean; screen: () => { width: number; height: number; scale: number } }
-```
-
-```tsx
-const device = useDeviceInfo()
-<Show when={() => device.platform() !== 'web'}>
-  <Text>{device.model()} · {device.osVersion()}</Text>
-</Show>
-```
-
-#### `useAudioRecorder`
-
-Record from the microphone — voice notes, voice messages, dictation. `start()` RESOLVES `false` on a denied permission rather than throwing: that is the single most likely outcome of the call and an ordinary branch in any UI that uses it, so callers get an `if`, not a `try` (the same contract `useWakeLock.request()` uses). `stop()` resolves a URL — an object URL on the web, a file URL on iOS/Android — because that is the one representation all three targets produce and every consumer can use; handing back a platform-shaped buffer would push the difference onto the caller. A zero-length capture resolves `null` rather than an empty URL. Disposal releases the microphone tracks, which is what turns the OS recording indicator off.
-
-```ts
-useAudioRecorder() => { supported: () => boolean; recording: () => boolean; start: () => Promise<boolean>; stop: () => Promise<string | null>; error: () => string }
-```
-
-```tsx
-const rec = useAudioRecorder()
-const done = async () => {
-  const url = await rec.stop()
-  if (url !== null) clip.set(url)
+  return <time datetime={props.at.toISOString()}>{ago()}</time>
 }
 ```
 
-#### `useWakeLock`
-
-Keep the screen awake — video, navigation, recipe steps. Lowers to `isIdleTimerDisabled` on iOS and `FLAG_KEEP_SCREEN_ON` on Android. The WEB arm carries a normalization the native ones do not need: a `WakeLockSentinel` is released by the browser whenever the document hides and is NOT reacquired, while the native flag survives backgrounding — so the hook listens for the sentinel's `release` event and re-acquires on `visibilitychange` unless the caller explicitly released. Without both halves the same call leaves the screen sleeping on web and lit on native.
-
 ```ts
-useWakeLock() => { active: () => boolean; supported: () => boolean; request: () => Promise<boolean>; release: () => Promise<void> }
+function useTimeAgo(
+  date: Date | number | (() => Date | number),
+  options?: {
+    interval?: number // milliseconds between updates
+    formatter?: (value: number, unit: TimeUnit, isPast: boolean) => string
+  },
+): () => string
+
+type TimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year'
 ```
+
+- The text is English. For another language pass a `formatter`. It gets `0` and `'second'` for “just now”, which is less than 5 seconds.
+- Without `interval` the text is updated every second in the first minute, then every 30 seconds in the first hour, every 5 minutes in the first day, and every hour after that.
+
+## Page and network state
+
+### useOnline
+
+Know if the browser has a network connection.
 
 ```tsx
 // @check
-import { useWakeLock } from '@pyreon/hooks'
-import { onMount, Show } from '@pyreon/core'
+import { Show } from '@pyreon/core'
+import { useOnline } from '@pyreon/hooks'
 
-declare function Badge(props: { children: unknown }): JSX.Element
+function OfflineNote() {
+  const online = useOnline()
 
-const wake = useWakeLock()
-onMount(() => { void wake.request() })
-const view = <Show when={() => wake.active()}><Badge>Screen stays on</Badge></Show>
+  return (
+    <Show when={() => !online()}>
+      <p role="status">You are offline.</p>
+    </Show>
+  )
+}
 ```
-
-#### `useClipboard`
-
-`navigator.clipboard.writeText` wrapped with a reactive `copied` flag that auto-resets after `options.timeout` ms (default 2000). `copy` resolves `true` on success / `false` on failure (never throws). `text()` is the last successfully-copied string. Use the `copied` signal to flash a "Copied!" UI cue without manual timer management.
 
 ```ts
-(options?: { timeout?: number }) => { copy: (text: string) => Promise<boolean>; copied: () => boolean; text: () => string }
+function useOnline(): () => boolean
 ```
+
+The value comes from `navigator.onLine`. On the server it is `true`.
+
+### useDocumentVisibility
+
+Know if the user can see the browser tab, for example to stop work while it is hidden.
+
+```tsx
+import { useDocumentVisibility, useInterval } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function TimeOnPage() {
+  const visibility = useDocumentVisibility()
+  const seconds = signal(0)
+
+  useInterval(
+    () => seconds.update((n) => n + 1),
+    () => (visibility() === 'visible' ? 1000 : null),
+  )
+
+  return <p>You have read this page for {seconds()} s</p>
+}
+```
+
+```ts
+function useDocumentVisibility(): () => 'visible' | 'hidden'
+```
+
+On the server the value is `'visible'`.
+
+### useAppState
+
+Know if the app is in front. The value is the same on the web, iOS and Android.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useAppState } from '@pyreon/hooks'
+
+function Player() {
+  const state = useAppState()
+
+  return (
+    <Show when={() => state() === 'active'} fallback={<p>Paused</p>}>
+      <p>Playing</p>
+    </Show>
+  )
+}
+```
+
+```ts
+function useAppState(): () => 'active' | 'inactive' | 'background'
+```
+
+- `'active'`: visible and focused. This is also the value on the server.
+- `'inactive'`: visible, but another window has the focus.
+- `'background'`: hidden, for example because the user changed to another tab.
+
+### useIdle
+
+Know if the user has done nothing for a while.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useIdle } from '@pyreon/hooks'
+
+function AwayNote() {
+  const idle = useIdle(30_000)
+
+  return (
+    <Show when={() => idle()}>
+      <p role="status">Are you still there?</p>
+    </Show>
+  )
+}
+```
+
+```ts
+function useIdle(
+  timeoutMs?: number, // default: 60000
+  options?: {
+    events?: readonly string[] // events on document that count as activity
+    initialState?: boolean // default: false
+  },
+): () => boolean
+```
+
+By default these events count: `mousemove`, `mousedown`, `keydown`, `touchstart`, `scroll` and `wheel`.
+
+## Device and browser features
+
+The hooks in this group and in [Files and camera](#files-and-camera) also work in apps for iOS and Android. There, use elements from [`@pyreon/primitives`](/docs/primitives), such as `<Text>` and `<Button onPress>`, in place of the HTML elements in the examples.
+
+### useClipboard
+
+Copy text to the clipboard and show for a moment that it worked.
 
 ```tsx
 // @check
 import { useClipboard } from '@pyreon/hooks'
 
-const token = 'invite-abc123'
-const { copy, copied } = useClipboard()
-const view = <button onClick={() => copy(token)}>{copied() ? 'Copied!' : 'Copy'}</button>
-```
+function InviteCode(props: { code: string }) {
+  const { copy, copied } = useClipboard()
 
-#### `useShare`
-
-Imperative Web Share API wrapper (lowers to native `PyreonShare` under PMTC). `canShare()` feature-detects `navigator.share`; the share methods no-op where it is unavailable.
-
-```ts
-useShare() => { text: (text: string) => void; url: (url: string) => void; textUrl: (text: string, url: string) => void; canShare: () => boolean }
-```
-
-```tsx
-const share = useShare()
-<Show when={() => share.canShare()}>
-  <button onClick={() => share.url(location.href)}>Share</button>
-</Show>
-```
-
-#### `useLinking`
-
-Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.
-
-```ts
-useLinking() => { openUrl: (url: string) => void }
-```
-
-```tsx
-const { openUrl } = useLinking()
-<button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>
-```
-
-#### `useNotifications`
-
-Imperative LOCAL notifications (Web Notifications API; lowers to native `PyreonNotifications` under PMTC). `notify` auto-requests permission on first use; `requestPermission` prompts ahead of time.
-
-```ts
-useNotifications() => { requestPermission: () => void; notify: (title: string, body: string) => void }
-```
-
-```tsx
-const notifications = useNotifications()
-onMount(() => notifications.requestPermission())
-notifications.notify('Done', 'Your export is ready')
-```
-
-#### `useBiometrics`
-
-A biometric authentication gate — Face ID / Touch ID (iOS `LAContext`), BiometricPrompt (Android), feature-detected on the web. The FIRST @pyreon/hooks service with an ASYNC RESULT: `authenticate(reason)` returns a `Promise<boolean>` you `await`. Under PMTC this lowers to the native biometric APIs, and the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. WEB v1: a real assertion is a WebAuthn ceremony (needs a server-issued challenge + a registered credential), so the web `authenticate` resolves `false` and `isAvailable` feature-detects `window.PublicKeyCredential` — native is the primary target.
-
-```ts
-useBiometrics() => { authenticate: (reason: string) => Promise<boolean>; isAvailable: () => boolean }
-```
-
-```tsx
-const bio = useBiometrics()
-const status = signal<'idle' | 'unlocked' | 'denied'>('idle')
-
-<button onClick={async () => {
-  const ok = await bio.authenticate('Unlock your vault')
-  status.set(ok ? 'unlocked' : 'denied')
-}}>Unlock</button>
-```
-
-#### `useDialog`
-
-Native `<dialog>` element wrapper. `open` is the reactive OPEN-STATE signal (call it to read: `dialog.open()`); `show()` opens non-modal, `showModal()` opens with backdrop + focus, `close()` closes, `toggle()` flips. Wires the native `close` event so `open` stays in sync (and fires `options.onClose`) when the user presses Escape.
-
-```ts
-(options?: { onClose?: () => void }) => { open: () => boolean; show: () => void; showModal: () => void; close: () => void; toggle: () => void; ref: (el: HTMLDialogElement | null) => void }
-```
-
-```tsx
-const dialog = useDialog()
-<button onClick={dialog.showModal}>Open</button>
-<dialog ref={dialog.ref}><button onClick={dialog.close}>Close</button></dialog>
-```
-
-#### `useOnline`
-
-Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
-
-```ts
-useOnline() => () => boolean
-```
-
-```tsx
-// @check
-import { useOnline } from '@pyreon/hooks'
-import { Show } from '@pyreon/core'
-
-declare function OfflineBanner(): JSX.Element
-
-const online = useOnline()
-const view = <Show when={() => !online()}><OfflineBanner /></Show>
-```
-
-#### `useDocumentVisibility`
-
-Track the Page Visibility state (`document.visibilityState`) reactively — `"hidden"` when the tab is backgrounded/minimized, `"visible"` otherwise. Use it to pause work the user can't see (polling, video, animations, expensive timers) and resume on return. SSR-safe (returns `"visible"` on the server); the `visibilitychange` listener is removed on unmount.
-
-```ts
-() => () => "visible" | "hidden"
-```
-
-```tsx
-const visibility = useDocumentVisibility()
-effect(() => { visibility() === 'hidden' ? pausePolling() : resumePolling() })
-```
-
-#### `useIdle`
-
-Reactive user-idle detection — `true` once no activity event (pointer / key / scroll / wheel by default) has fired for `timeoutMs` (default 60000), back to `false` on the next interaction. Every listener and the timer are removed on unmount. Use for auto-logout, "are you still there?" prompts, presence away-status, pausing background work. SSR-safe (listeners register in `onMount`).
-
-```ts
-(timeoutMs?: number, opts?: { events?: readonly string[]; initialState?: boolean }) => () => boolean
-```
-
-```tsx
-const idle = useIdle(30_000)
-effect(() => { if (idle()) showAwayBanner() })
-```
-
-#### `useCamera`
-
-Take a photo with the device camera, through the SYSTEM capture UI on every target — `<input capture>` on the web, UIImagePickerController on iOS, an image-capture intent on Android. Mirrors `useImagePicker` exactly, since the two differ only in which system flow they open: `capture()` resolves a URI or `null`, and NEVER rejects — a cancel and an unavailable camera are the same outcome to a caller (no photo). Because the system UI owns the permission prompt, there is no permission plumbing to get subtly different per platform. A CUSTOM in-app viewfinder is deliberately out of scope: an AVCaptureSession layer, a CameraX PreviewView and a `<video>` element are not one thing wearing three hats — reach for `useNativeModule` there, the same escape hatch `useBluetooth` names for GATT.
-
-```ts
-useCamera() => { capture: () => Promise<string | null>; isAvailable: () => boolean }
-```
-
-```tsx
-const cam = useCamera()
-const shoot = async () => {
-  const uri = await cam.capture()
-  if (uri !== null) photo.set(uri)
+  return <button onClick={() => copy(props.code)}>{copied() ? 'Copied' : 'Copy the code'}</button>
 }
 ```
 
-#### `useFilePicker`
-
-Pick a document/file from the device — UIDocumentPickerViewController (iOS), the Storage Access Framework `OpenDocument` (Android), a hidden file input (web). The document sibling of `useImagePicker` (any file — a PDF, a `.csv`, a `.zip` — not just photos), and the THIRD async-result hook: `pick()` returns a `Promise<string | null>` you `await`, resolving a URI string or `null` when the user cancels; it never rejects. Under PMTC the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. Requires NO storage permission on either native platform — both system pickers run out of process and hand back only the chosen document, so there is no iOS entitlement and no Android runtime permission. Saving/exporting a file is a separate native flow and is intentionally out of scope (tracked follow-up).
-
 ```ts
-useFilePicker() => { pick: () => Promise<string | null>; isAvailable: () => boolean }
+function useClipboard(options?: {
+  timeout?: number // how long copied() stays true, default: 2000 ms
+}): {
+  copy: (text: string) => Promise<boolean> // false if it failed, never throws
+  copied: () => boolean
+  text: () => string // the last text that was copied with this hook
+}
 ```
+
+The hook writes to the clipboard. It does not read it. In a browser it [needs https](#hooks-that-need-https).
+
+### useShare
+
+Open the share dialog of the system.
 
 ```tsx
-const files = useFilePicker()
-const status = signal<'idle' | 'picked' | 'cancelled'>('idle')
+import { onMount, Show } from '@pyreon/core'
+import { useShare } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
 
-<button onClick={async () => {
-  const uri = await files.pick()
-  status.set(uri === null ? 'cancelled' : 'picked')
-}}>Pick a file</button>
+function ShareButton(props: { url: string }) {
+  const share = useShare()
+  const supported = signal(false)
+
+  onMount(() => supported.set(share.canShare()))
+
+  return (
+    <Show when={() => supported()}>
+      <button onClick={() => share.url(props.url)}>Share</button>
+    </Show>
+  )
+}
 ```
-
-#### `useHaptics`
-
-Imperative haptic feedback. Fire-and-forget methods that call `navigator.vibrate` on web (mapped patterns) and lower to native `PyreonHaptics` under PMTC. `impact` defaults to `medium`.
 
 ```ts
-useHaptics() => { impact: (style?: 'light' | 'medium' | 'heavy' | 'soft' | 'rigid') => void; notification: (type: 'success' | 'warning' | 'error') => void; selection: () => void }
+function useShare(): {
+  text: (text: string) => void
+  url: (url: string) => void
+  textUrl: (text: string, url: string) => void
+  canShare: () => boolean
+}
 ```
+
+Not every browser can share. There `canShare()` is `false` and the other functions do nothing, so offer a copy button with `useClipboard` as well. In a browser the hook [needs https](#hooks-that-need-https).
+
+### useLinking
+
+Open a link outside the app: a web page, an e-mail, a phone number or a text message.
 
 ```tsx
-const haptics = useHaptics()
-<button onClick={() => { haptics.impact('light'); submit() }}>Pay</button>
+import { useLinking } from '@pyreon/hooks'
+
+function Contact() {
+  const { openUrl } = useLinking()
+
+  return <button onClick={() => openUrl('mailto:hello@example.com')}>Write to us</button>
+}
 ```
-
-#### `useImagePicker`
-
-Pick an image from the device's photo library — PHPickerViewController (iOS), the Android Photo Picker (`PickVisualMedia`), a hidden file input (web). The SECOND async-result hook (after `useBiometrics`): `pick()` returns a `Promise<string | null>` you `await`, resolving a URI string or `null` when the user cancels; it never rejects. Under PMTC the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. Requires NO photo-library permission on either native platform — both system pickers run out of process and hand back only the chosen asset, so there is no Info.plist usage description and no Android runtime permission to request.
 
 ```ts
-useImagePicker() => { pick: () => Promise<string | null>; isAvailable: () => boolean }
+function useLinking(): { openUrl: (url: string) => void }
 ```
+
+It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. In a browser the link opens in a new tab. On a web page, prefer a normal `<a href>`.
+
+### useNotifications
+
+Show a notification of the system, for example when a long task is done.
 
 ```tsx
-const picker = useImagePicker()
-const status = signal<'idle' | 'picked' | 'cancelled'>('idle')
+import { useNotifications } from '@pyreon/hooks'
 
-<button onClick={async () => {
-  const uri = await picker.pick()
-  status.set(uri === null ? 'cancelled' : 'picked')
-}}>Pick a photo</button>
+function ExportButton() {
+  const { requestPermission, notify } = useNotifications()
+
+  const runExport = async () => {
+    requestPermission()
+    const response = await fetch('/api/export', { method: 'POST' })
+    if (response.ok) notify('Export finished', 'Your file is ready')
+  }
+
+  return <button onClick={runExport}>Export</button>
+}
 ```
-
-#### `fileFromUri`
-
-Turn the URI a picker or the camera resolved into a file a request can send. A URI is a HANDLE, not the file: passing it straight into a request body sends the URI's text on every platform. On the web it returns the picker's own `File` (its real name and type) when the URI came from one of the pickers above, else it reads the bytes through `fetch`. Under PMTC it lowers to `PyreonUploadFile.from` — on Android through the app's `ContentResolver` — and a request carrying it STREAMS the file from disk, so a large video is never read into memory. Must be awaited; rejects when the URI cannot be read. See [Uploading a picked file](/docs/http#uploading-a-picked-file).
 
 ```ts
-fileFromUri(uri: string, options?: { name?: string; type?: string }) => Promise<File>
+function useNotifications(): {
+  requestPermission: () => void
+  notify: (title: string, body: string) => void
+}
 ```
+
+- The user must give permission. `notify` asks for it if nobody has asked yet, and does nothing if the user said no.
+- In a browser the hook [needs https](#hooks-that-need-https).
+- For messages that a server sends, see [`usePush`](#usepush).
+
+### useGeolocation
+
+Follow the position of the device.
 
 ```tsx
-const uri = await picker.pick()
-if (uri === null) return
-await uploadAvatar({ multipart: { avatar: await fileFromUri(uri, { name: 'avatar.jpg' }), caption: caption() } })
+import { useGeolocation } from '@pyreon/hooks'
+
+function Position() {
+  const geo = useGeolocation()
+
+  return (
+    <div>
+      <button onClick={geo.start}>Find me</button>
+      <p>
+        {() => geo.latitude}, {() => geo.longitude}
+      </p>
+      <p>{() => geo.error}</p>
+    </div>
+  )
+}
 ```
-
-Pass `name` (and `type`) when the server cares: a native picker hands back a temporary copy whose name is not always the original's, so naming it is what makes every platform send the same part.
-
-#### `useSafeArea`
-
-The safe-area insets of the current display — notch / Dynamic Island, home indicator, gesture bar, rounded corners. The one device fact a multiplatform app cannot work around at the app level: without it content draws under the notch, or every screen pads by a hard-coded guess that is wrong on the next device. Returns ONE accessor rather than four because the values move together on rotation and separate accessors invite a torn read. Sources: `env(safe-area-inset-*)` read off an inert probe element on the web (CSS environment variables are not exposed to script any other way — needs `viewport-fit=cover`, and reports zeros without it, which is correct rather than broken), `safeAreaInsets` on iOS, `WindowInsets` on Android.
 
 ```ts
-useSafeArea() => () => { top: number; right: number; bottom: number; left: number }
+function useGeolocation(options?: {
+  enableHighAccuracy?: boolean // default: false
+  timeout?: number // default: 10000 ms
+  maximumAge?: number // accept a position up to this old, default: 0 ms
+}): {
+  readonly latitude: number | null
+  readonly longitude: number | null
+  readonly accuracy: number | null // meters
+  readonly error: string | null
+  readonly isTracking: boolean
+  start(): void
+  stop(): void
+}
 ```
+
+- These are [plain properties](#two-ways-to-read-a-value): write `{() => geo.latitude}`.
+- The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error`.
+- In a browser the hook [needs https](#hooks-that-need-https).
+
+### useDeviceMotion
+
+Follow how the device moves and turns, for a shake gesture or a tilt control.
 
 ```tsx
-const safe = useSafeArea()
-<Stack style={() => ({ paddingTop: \
+import { useDeviceMotion } from '@pyreon/hooks'
+
+function Tilt() {
+  const motion = useDeviceMotion()
+
+  return (
+    <div>
+      <button onClick={() => motion.start()}>Use tilt</button>
+      <p>{motion.active() ? `Turning at ${Math.round(motion.rotation().x)}° per second` : 'Off'}</p>
+    </div>
+  )
+}
 ```
-
-#### `useScreenOrientation`
-
-Which way the display is oriented. READ-ONLY by design: locking does not cross — `screen.orientation.lock()` is Chromium-only and fullscreen-gated on the web, and on iOS orientation is an app-level declaration (`supportedInterfaceOrientations`) rather than something a view can request. A `lock()` that silently no-ops on two of three targets is worse than a surface that states what it covers. `type` is normalised to the part that is true everywhere; the primary/secondary distinction the web exposes lives in `angle` (0 / 90 / 180 / 270), so nothing is lost.
 
 ```ts
-useScreenOrientation() => { type: () => 'portrait' | 'landscape'; angle: () => number }
+function useDeviceMotion(): {
+  supported: () => boolean
+  active: () => boolean
+  start: () => Promise<boolean> // false if refused or not supported, never throws
+  stop: () => void
+  acceleration: () => { x: number; y: number; z: number } // m/s², with gravity
+  rotation: () => { x: number; y: number; z: number } // degrees per second
+}
 ```
+
+- Safari on iOS asks the user for permission, and only when `start()` is called from a click or a tap. Other browsers do not ask.
+- In a browser the hook [needs https](#hooks-that-need-https).
+
+### useBluetooth
+
+Find Bluetooth devices. The hook only finds them: it does not connect to them.
 
 ```tsx
-const o = useScreenOrientation()
-<Show when={() => o.type() === 'landscape'}><WideLayout /></Show>
+import { For, Show } from '@pyreon/core'
+import { useBluetooth } from '@pyreon/hooks'
+
+function Devices() {
+  const bluetooth = useBluetooth()
+
+  return (
+    <div>
+      <button onClick={() => bluetooth.scan()}>
+        {bluetooth.scanning() ? 'Searching…' : 'Search'}
+      </button>
+      <ul>
+        <For each={bluetooth.devices()} by={(device) => device.id}>
+          {(device) => <li>{device.name || device.id}</li>}
+        </For>
+      </ul>
+      <Show when={() => bluetooth.error() !== ''}>
+        <p>{bluetooth.error()}</p>
+      </Show>
+    </div>
+  )
+}
 ```
-### Cross-platform data hooks
 
-These are the WEB halves of hooks the Pyreon Multi-Target Compiler already lowers natively (iOS/Compose). Import them from `@pyreon/hooks` the same way on web, iOS, and Android — one `import { useAuth } from '@pyreon/hooks'` line resolves on all three targets.
+```ts
+function useBluetooth(): {
+  available: () => boolean
+  scanning: () => boolean
+  devices: () => { id: string; name: string }[] // in the order they were found, each one once
+  error: () => string // '' if there is none
+  scan: () => Promise<void>
+  stopScan: () => void
+}
+```
 
-#### `useFetch`
+- In a browser, `scan()` opens a dialog where the user chooses one device. `devices()` then has this one device. A closed dialog sets `error()`.
+- `available()` is `false` in browsers without Web Bluetooth. The hook [needs https](#hooks-that-need-https) there.
 
-Thin reactive JSON fetch — `{ data, error, isPending, refetch }`, all signals. Fires once at setup (client-only; SSR renders the not-yet-loaded state). Each `refetch()` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than `@pyreon/query`: no cache, no dedup, no retries — reach for `@pyreon/query` when you need those. The same call compiles to native `PyreonFetch<T>` containers on iOS/Android via PMTC.
+### useAudioRecorder
+
+Record from the microphone.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useAudioRecorder } from '@pyreon/hooks'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
+
+function VoiceNote() {
+  const recorder = useAudioRecorder()
+  const clip = signal<string | null>(null)
+
+  // Release the file in memory when there is a new recording, and at the end.
+  effect(() => {
+    const uri = clip()
+    if (uri !== null) onCleanup(() => URL.revokeObjectURL(uri))
+  })
+
+  const toggle = async () => {
+    if (recorder.recording()) clip.set(await recorder.stop())
+    else await recorder.start()
+  }
+
+  return (
+    <div>
+      <button onClick={toggle}>{recorder.recording() ? 'Stop' : 'Record'}</button>
+      <p>{recorder.error()}</p>
+      <Show when={() => clip() !== null}>
+        <audio controls src={clip() ?? ''} />
+      </Show>
+    </div>
+  )
+}
+```
+
+```ts
+function useAudioRecorder(): {
+  supported: () => boolean
+  recording: () => boolean
+  start: () => Promise<boolean> // false if the user refused, never throws
+  stop: () => Promise<string | null> // a URL, or null if nothing was recorded
+  error: () => string // '' if there is none
+}
+```
+
+- The user must allow the microphone. The hook lets go of it after `stop()` and when the component is removed.
+- In a browser the URL is an [object URL](#files-and-camera), so the example releases it. On iOS and Android it is the URL of a file.
+- In a browser the hook [needs https](#hooks-that-need-https).
+
+### useSpeech
+
+Read a text aloud with the voice of the system.
+
+```tsx
+import { useSpeech } from '@pyreon/hooks'
+
+function ReadAloud(props: { text: string }) {
+  const speech = useSpeech()
+
+  return (
+    <button onClick={() => (speech.speaking() ? speech.stop() : speech.speak(props.text))}>
+      {speech.speaking() ? 'Stop' : 'Read aloud'}
+    </button>
+  )
+}
+```
+
+```ts
+function useSpeech(): {
+  supported: () => boolean
+  speaking: () => boolean
+  speak: (text: string) => Promise<boolean> // false if not supported
+  stop: () => void
+}
+```
+
+- A new `speak()` replaces the text that is being read. Speech stops when the component is removed.
+- There is no option for speed, pitch or voice, because browsers, iOS and Android define them differently. The hook does not listen: there is no speech recognition.
+
+### useWakeLock
+
+Keep the screen on, for a video, a map or a recipe.
+
+```tsx
+// @check
+import { useWakeLock } from '@pyreon/hooks'
+
+function CookingMode() {
+  const wake = useWakeLock()
+
+  return (
+    <button onClick={() => (wake.active() ? wake.release() : wake.request())}>
+      {wake.active() ? 'Let the screen turn off' : 'Keep the screen on'}
+    </button>
+  )
+}
+```
+
+```ts
+function useWakeLock(): {
+  supported: () => boolean
+  active: () => boolean
+  request: () => Promise<boolean> // false if it was not possible, never throws
+  release: () => Promise<void>
+}
+```
+
+- A browser ends the lock when the tab is hidden. The hook asks for it again when the tab is visible. The lock ends when the component is removed.
+- In a browser the hook [needs https](#hooks-that-need-https).
+
+### useHaptics
+
+Give a short vibration as feedback for a tap.
+
+```tsx
+import { useHaptics } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function LikeButton() {
+  const haptics = useHaptics()
+  const likes = signal(0)
+
+  const like = () => {
+    haptics.impact('light')
+    likes.update((n) => n + 1)
+  }
+
+  return <button onClick={like}>Like ({likes()})</button>
+}
+```
+
+```ts
+function useHaptics(): {
+  impact: (style?: 'light' | 'medium' | 'heavy' | 'soft' | 'rigid') => void // default: 'medium'
+  notification: (type: 'success' | 'warning' | 'error') => void
+  selection: () => void
+}
+```
+
+In a browser it uses `navigator.vibrate`. Where that is missing, nothing happens.
+
+### useBiometrics
+
+Ask the user for a face or a fingerprint, on iOS (Face ID, Touch ID) and Android (BiometricPrompt).
+
+```tsx
+import { useBiometrics } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Unlock() {
+  const biometrics = useBiometrics()
+  const status = signal('Locked')
+
+  const unlock = async () => {
+    const ok = await biometrics.authenticate('Unlock your notes')
+    status.set(ok ? 'Unlocked' : 'Not recognized')
+  }
+
+  return <button onClick={unlock}>{status()}</button>
+}
+```
+
+```ts
+function useBiometrics(): {
+  authenticate: (reason: string) => Promise<boolean>
+  isAvailable: () => boolean
+}
+```
+
+In a browser `authenticate` always gives `false`, because the browser can do this only together with your server. There, use [passkeys](/docs/auth). `isAvailable()` tells you if the browser knows WebAuthn.
+
+### useDeviceInfo
+
+Know the platform, the kind of input and the size of the screen.
+
+```tsx
+import { useDeviceInfo } from '@pyreon/hooks'
+
+function SupportInfo() {
+  const device = useDeviceInfo()
+
+  return (
+    <p>
+      {device.platform()} {device.model()} {device.osVersion()}
+    </p>
+  )
+}
+```
+
+```ts
+function useDeviceInfo(): {
+  platform: () => 'web' | 'ios' | 'android'
+  model: () => string // '' in a browser
+  osVersion: () => string // '' in a browser
+  isTouch: () => boolean
+  screen: () => { width: number; height: number; scale: number }
+}
+```
+
+- `model()` and `osVersion()` are empty in a browser, because browsers do not give them reliably.
+- In a browser the values are read once, when the component is created. On iOS and Android, `screen()` also follows a fold or a rotation.
+
+## Files and camera
+
+In a browser, `useImagePicker`, `useFilePicker`, `useCamera` and `useAudioRecorder` give you an object URL such as `blob:https://…`. The file stays in memory until you call `URL.revokeObjectURL(uri)` or the page is closed, and the hooks do not call it. Do it when you no longer show the file, as the examples do. On iOS and Android the result is the address of a file, and there is nothing to release.
+
+### useImagePicker
+
+Let the user choose a picture.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useImagePicker } from '@pyreon/hooks'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
+
+function Avatar() {
+  const picker = useImagePicker()
+  const picture = signal<string | null>(null)
+
+  // Release the file in memory when another one is chosen, and at the end.
+  effect(() => {
+    const uri = picture()
+    if (uri !== null) onCleanup(() => URL.revokeObjectURL(uri))
+  })
+
+  const choose = async () => {
+    const uri = await picker.pick()
+    if (uri !== null) picture.set(uri)
+  }
+
+  return (
+    <div>
+      <button onClick={choose}>Choose a picture</button>
+      <Show when={() => picture() !== null}>
+        <img src={picture() ?? ''} alt="Your avatar" />
+      </Show>
+    </div>
+  )
+}
+```
+
+```ts
+function useImagePicker(): {
+  pick: () => Promise<string | null>
+  isAvailable: () => boolean
+}
+```
+
+- The result is a URI, or `null` if the user cancels. The promise never rejects.
+- To upload the picture, pass the URI to [`fileFromUri`](#filefromuri).
+- iOS uses `PHPickerViewController`, Android the Photo Picker, a browser a file input. None of them needs permission for the photo library.
+
+### useFilePicker
+
+Let the user choose a file of any kind.
+
+```tsx
+import { useFilePicker } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Import() {
+  const files = useFilePicker()
+  const status = signal('No file yet')
+
+  const choose = async () => {
+    const uri = await files.pick(['application/pdf', '.csv'])
+    status.set(uri === null ? 'Cancelled' : 'File chosen')
+  }
+
+  return (
+    <div>
+      <button onClick={choose}>Choose a file</button>
+      <p>{status()}</p>
+    </div>
+  )
+}
+```
+
+```ts
+function useFilePicker(): {
+  pick: (accept?: readonly string[]) => Promise<string | null>
+  isAvailable: () => boolean
+}
+```
+
+- `accept` takes MIME types such as `'application/pdf'` or `'image/*'`, and extensions such as `'.csv'`. Without it, every file can be chosen.
+- The result is a URI, or `null` if the user cancels. The promise never rejects.
+- iOS uses `UIDocumentPickerViewController`, Android the Storage Access Framework, a browser a file input. None of them needs a storage permission. The hook does not save files.
+
+### useCamera
+
+Take a photo with the camera app of the device.
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useCamera } from '@pyreon/hooks'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
+
+function Receipt() {
+  const camera = useCamera()
+  const photo = signal<string | null>(null)
+
+  // Release the file in memory when another one is chosen, and at the end.
+  effect(() => {
+    const uri = photo()
+    if (uri !== null) onCleanup(() => URL.revokeObjectURL(uri))
+  })
+
+  const shoot = async () => {
+    const uri = await camera.capture()
+    if (uri !== null) photo.set(uri)
+  }
+
+  return (
+    <div>
+      <button onClick={shoot}>Take a photo</button>
+      <Show when={() => photo() !== null}>
+        <img src={photo() ?? ''} alt="Receipt" />
+      </Show>
+    </div>
+  )
+}
+```
+
+```ts
+function useCamera(): {
+  capture: () => Promise<string | null>
+  isAvailable: () => boolean
+}
+```
+
+- The result is a URI, or `null` if the user cancels or there is no camera. The promise never rejects.
+- In a browser it is a file input with `capture`. A desktop browser usually shows a file dialog instead.
+- A camera view inside your own screen is not part of this hook. On iOS and Android, build it with `useNativeModule` from `@pyreon/primitives`.
+
+### fileFromUri
+
+Turn the URI from a picker or the camera into a `File` that you can upload. The URI only points to the file: if you send the URI itself, the server receives a short text.
+
+```tsx
+import { fileFromUri, useImagePicker } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function AvatarUpload() {
+  const picker = useImagePicker()
+  const status = signal('')
+
+  const upload = async () => {
+    const uri = await picker.pick()
+    if (uri === null) return
+    try {
+      const body = new FormData()
+      body.append('avatar', await fileFromUri(uri, { name: 'avatar.jpg' }))
+      const response = await fetch('/api/avatar', { method: 'POST', body })
+      status.set(response.ok ? 'Saved' : 'Not saved')
+    } catch {
+      status.set('Not saved')
+    } finally {
+      URL.revokeObjectURL(uri)
+    }
+  }
+
+  return (
+    <div>
+      <button onClick={upload}>Change the picture</button>
+      <span role="status">{status()}</span>
+    </div>
+  )
+}
+```
+
+```ts
+function fileFromUri(uri: string, options?: { name?: string; type?: string }): Promise<File>
+```
+
+- In a browser the default is the name and type of the file that the user chose. On iOS and Android the name can differ from the original, so pass `name`, and `type` if the server needs it.
+- The promise rejects if the URI cannot be read.
+- For an upload that also works on iOS and Android, see [Uploading a picked file](/docs/http#uploading-a-picked-file). There the file is sent from disk and not read into memory.
+
+## Data and app services
+
+You can use these hooks in one component for the web, iOS and Android. For that reason the examples use `<Text>`, `<Button>` and `<Stack>` from [`@pyreon/primitives`](/docs/primitives). In an app for the web only, HTML elements work as well.
+
+Each call of `useAuth`, `useMap`, `usePush`, `usePayments`, `useWebSocket` or `useBackgroundTasks` creates its own state. To share it, call the hook once in a parent and pass the result down with props or [context](/docs/core#context).
+
+### useFetch
+
+Load JSON when the component is created.
+
+```tsx
+// @check
+import { For, Show } from '@pyreon/core'
+import { useFetch } from '@pyreon/hooks'
+import { Stack, Text } from '@pyreon/primitives'
+
+type Quote = { id: number; text: string }
+
+function Quotes() {
+  const quotes = useFetch<Quote[]>('/api/quotes.json')
+
+  return (
+    <Stack>
+      <Show when={() => quotes.isPending()}>
+        <Text>Loading…</Text>
+      </Show>
+      <Show when={() => quotes.error() !== undefined}>
+        <Text>The quotes could not be loaded.</Text>
+      </Show>
+      <For each={() => quotes.data() ?? []} by={(quote) => quote.id}>
+        {(quote) => <Text>{quote.text}</Text>}
+      </For>
+    </Stack>
+  )
+}
+```
 
 ```ts
 function useFetch<T>(
   source: string | PromiseLike<T>,
-  init?: UseFetchInit, // { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string }
-): { data: Signal<T | undefined>; error: Signal<unknown>; isPending: Signal<boolean>; refetch: () => void }
+  init?: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+    headers?: Record<string, string>
+    body?: string
+  },
+): {
+  data: Signal<T | undefined>
+  error: Signal<unknown>
+  isPending: Signal<boolean>
+  refetch: () => void
+}
 ```
 
-`source` is a URL, or a promise such as an [`@pyreon/http`](/docs/http) endpoint call (`useFetch(getUser({ params: { id: '1' } }))`). Pass `init` for a non-GET request; on native it lowers to `PyreonHttp`; the method must be a literal there, while the body may be any string expression (`JSON.stringify(draft)`), read once at setup like the web reads it. `init.headers` are read once, when the request is built at setup — a value that changes later (a token after sign-in) belongs in `@pyreon/query`, whose `queryFn` builds the request on each run.
+- `refetch()` cancels the request before it, and so does removing the component. The request does not run on the server: the page is rendered in the loading state.
+- An HTTP status such as 404 or 500 sets `error()`.
+- `source` can be a promise, such as an endpoint call of [`@pyreon/http`](/docs/http): `useFetch(getUser({ params: { id: '1' } }))`. Then `refetch()` does nothing.
+- `init` is read once. For iOS and Android, write `method` as a literal. If a header changes later, such as a token after sign-in, use `@pyreon/query`.
+- There is no cache and no retry. For these, use [`@pyreon/query`](/docs/query).
+
+### useWebSocket
+
+Receive and send text over a WebSocket. It connects when the component is created and closes when the component is removed.
+
+```tsx
+import { useWebSocket } from '@pyreon/hooks'
+import { Text } from '@pyreon/primitives'
+
+function Feed() {
+  const socket = useWebSocket('wss://example.com/feed')
+
+  return <Text>{() => (socket.isConnected ? socket.lastMessage : 'Connecting…')}</Text>
+}
+```
+
+```ts
+function useWebSocket(
+  url: string,
+  options?: {
+    autoConnect?: boolean // default: true
+    maxMessages?: number // keep only the newest ones, default: all
+  },
+): {
+  readonly isConnected: boolean
+  readonly lastMessage: string | null
+  readonly messages: string[]
+  readonly error: string | null
+  connect(): void // does nothing if the socket is open
+  send(text: string): void // does nothing if the socket is not open
+  close(): void
+}
+```
+
+- These are [plain properties](#two-ways-to-read-a-value): write `{() => socket.lastMessage}`.
+- The hook does not connect again after a lost connection. Call `connect()` for that.
+- Set `maxMessages` for a feed that runs for a long time. Binary messages are ignored.
+
+### useDatabase
+
+Store small records on the device. In a browser they are in `localStorage`, in an app for iOS or Android in a store on the device.
+
+```tsx
+import { onMount } from '@pyreon/core'
+import { useDatabase } from '@pyreon/hooks'
+import { Button, Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+
+function Notes() {
+  const db = useDatabase()
+  const count = signal(0)
+
+  onMount(() => {
+    count.set(db.count('notes'))
+  })
+
+  const add = () => {
+    db.insert('notes', { id: String(Date.now()), fields: { text: 'New note' } })
+    count.set(db.count('notes'))
+  }
+
+  return (
+    <Stack>
+      <Text>Notes: {count()}</Text>
+      <Button onPress={add}>Add a note</Button>
+    </Stack>
+  )
+}
+```
+
+```ts
+type PyreonRecord = { readonly id: string; readonly fields: Readonly<Record<string, string>> }
+
+function useDatabase(): {
+  insert(collection: string, record: PyreonRecord): void // replaces a record with the same id
+  get(collection: string, id: string): PyreonRecord | null
+  all(collection: string): PyreonRecord[]
+  delete(collection: string, id: string): boolean
+  find(collection: string, field: string, equals: string): PyreonRecord[]
+  count(collection: string): number
+}
+```
+
+- The records are not signals. After a change, read them again into a signal, as in the example.
+- All fields are strings. On the server the store is empty. If a browser blocks `localStorage`, the records stay in memory until the page is reloaded.
+- If the storage of the browser is full, `insert` does not store the record and does not report it ([#5512](https://github.com/pyreon/pyreon/issues/5512)). For data that must not be lost, read it back with `get`, or send it to your server.
+- For values that are signals, use [`@pyreon/storage`](/docs/storage).
+
+### useSecureStorage
+
+Store auth tokens, API keys and other secrets. Use it instead of `useStorage` for them, because every script on your page can read `localStorage`.
 
 ```tsx
 // @check
-import { useFetch } from '@pyreon/hooks'
-import { Show, For } from '@pyreon/core'
+import { onMount } from '@pyreon/core'
+import { useSecureStorage } from '@pyreon/hooks'
+import { Button, Field, Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
 
-declare function Text(props: { children: unknown }): JSX.Element
+function ApiKey() {
+  const secrets = useSecureStorage()
+  const key = signal('')
+  const saved = signal(false)
 
-type Quote = { id: number; text: string }
-const quotes = useFetch<Quote[]>('/api/quotes.json')
-const view = (
-  <>
-    <Show when={quotes.isPending}><Text>Loading…</Text></Show>
-    <For each={() => quotes.data() ?? []} by={(q) => q.id}>{(q) => <Text>{q.text}</Text>}</For>
-  </>
-)
+  onMount(() => {
+    saved.set(secrets.contains('api-key'))
+  })
+
+  const save = () => {
+    saved.set(secrets.write('api-key', key()))
+  }
+
+  return (
+    <Stack>
+      <Field placeholder="API key" value={key()} onChangeText={(text) => key.set(text)} />
+      <Button onPress={save}>Save the key</Button>
+      <Text>{saved() ? 'A key is saved' : 'No key yet'}</Text>
+    </Stack>
+  )
+}
 ```
-
-#### `useSecureStorage`
-
-The imperative secret store for auth tokens / API keys / PII — use this instead of `useStorage` for secrets (`localStorage` is plaintext and same-origin-script-readable). **Key-first**: `write(key, value)`. Backed by the OS Keychain/Keystore on iOS/Android; on web, a module-scoped **in-memory** store (there is no OS secret store in a browser — persisting to `localStorage` would be the exact bug this hook prevents, so web secrets are process-lifetime only, by design). Imperative, not reactive — a secret is fetched at an auth boundary, not rendered as live UI. Inert on the server (reads return `null`, `write` returns `false`) so a value written during one SSR render can never leak into another request.
 
 ```ts
-function useSecureStorage(options?: { accessibility?: SecureStorageAccessibility }): { write(key: string, value: string): boolean; read(key: string): string | null; remove(key: string): boolean; contains(key: string): boolean }
+function useSecureStorage(options?: { accessibility?: SecureStorageAccessibility }): {
+  write(key: string, value: string): boolean // the key comes first
+  read(key: string): string | null
+  remove(key: string): boolean
+  contains(key: string): boolean
+}
 ```
+
+| Where | The secrets are in | They last until |
+| ----- | ------------------ | --------------- |
+| iOS | Keychain | you remove them |
+| Android | encrypted storage, with a key from the Keystore | you remove them |
+| Browser | memory, because a browser has no store for secrets | the page is reloaded |
+| Server | nowhere: `read` gives `null`, `write` gives `false` | – |
+
+The methods are not signals: read a secret where you need it, for example `secrets.read('api-key')` for the header of a request.
 
 **Secrets stay on the device.** On iOS every item is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` unless you pass another class: readable from the first unlock after a boot (background refresh, push handlers and background tasks can read a token while the screen is locked), never restored onto another device from an encrypted backup or a device-to-device transfer, never synced to iCloud Keychain. A user who moves to a new phone signs in again there. Items written by 0.55 and earlier (`AfterFirstUnlock`, which an encrypted backup moved) are re-protected in place the next time they are read or written; the item is never deleted to change its class, so a refused upgrade leaves the secret readable and is retried on the next access.
 
@@ -2207,159 +2251,294 @@ Upgrading from 0.55, including what users notice after a restore and how to keep
 
 **Encryption keys for backed-up data.** If you keep the key of data that IS backed up (an encrypted database, end-to-end encryption keys) in `useSecureStorage`, a restore or device transfer brings the data back without the key, and the data is permanently unreadable. Choose deliberately: `accessibility: 'afterFirstUnlock'` so the key travels with the backup (iOS; on Android the Keystore key never travels, so exclude the data there), or exclude the encrypted data from backup too.
 
-```tsx
-// @check
-import { useSecureStorage } from '@pyreon/hooks'
+### useAuth
 
-declare const api: { login(): Promise<string> }
-
-const secrets = useSecureStorage()
-const signIn = async () => {
-  const token = await api.login()
-  secrets.write('auth-token', token) // KEY first
-}
-const authed = () => fetch('/api/me', { headers: { Authorization: 'Bearer ' + (secrets.read('auth-token') ?? '') } })
-const signOut = () => secrets.remove('auth-token')
-```
-
-#### `useAuth`
-
-Shared auth-state container. `status` is `'signedOut' | 'signingIn' | 'signedIn' | 'error'`; `user` and `error` clear/persist per transition to match the native `PyreonAuth` state machine exactly (a token refresh via `beginSignIn` keeps the current `user`; only `signOut` clears it).
-
-```ts
-function useAuth<User = unknown>(): UseAuthResult<User>
-```
+Hold the sign-in state: who is signed in, and if a sign-in is running or has failed. The hook does not sign anybody in, your code does and reports the result.
 
 ```tsx
 // @check
-import { useAuth } from '@pyreon/hooks'
 import { Show } from '@pyreon/core'
+import { useAuth } from '@pyreon/hooks'
+import { Button, Field, Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
 
-declare function SignInForm(props: { onSubmit: () => void }): JSX.Element
-declare function Text(props: { children: unknown }): JSX.Element
-declare function Button(props: { onPress: () => void; children: unknown }): JSX.Element
+function Account() {
+  const auth = useAuth<{ name: string }>()
+  const name = signal('')
 
-const auth = useAuth<{ id: string; name: string }>()
+  // This example accepts every name. In your app, ask your server here.
+  const signIn = () => {
+    if (name() === '') auth.signInFailed('Enter your name')
+    else auth.signInSucceeded({ name: name() })
+  }
 
-const view = (
-  <Show when={() => auth.status === 'signedIn'} fallback={<SignInForm onSubmit={auth.beginSignIn} />}>
-    <Text>Welcome, {auth.user?.name}</Text>
-    <Button onPress={auth.signOut}>Sign out</Button>
-  </Show>
-)
+  return (
+    <Stack>
+      <Show
+        when={() => auth.status === 'signedIn'}
+        fallback={
+          <Stack>
+            <Field placeholder="Name" value={name()} onChangeText={(text) => name.set(text)} />
+            <Button onPress={signIn}>Sign in</Button>
+          </Stack>
+        }
+      >
+        <Text>Welcome, {() => auth.user?.name}</Text>
+        <Button onPress={() => auth.signOut()}>Sign out</Button>
+      </Show>
+      <Text>{() => auth.error}</Text>
+    </Stack>
+  )
+}
 ```
-
-#### `useDatabase`
-
-A tiny local record store (`insert` / `get` / `all` / `delete` / `find` / `count`), backed by `localStorage` on web (namespaced, falls back to an in-memory `Map` when storage is unavailable — SSR, Safari private mode) and lowered to a native on-device store on iOS/Android.
 
 ```ts
-function useDatabase(): UseDatabaseResult
+function useAuth<User = unknown>(): {
+  readonly status: 'signedOut' | 'signingIn' | 'signedIn' | 'error'
+  readonly user: User | null
+  readonly error: string | null
+  readonly isAuthenticated: boolean // status is 'signedIn'
+  readonly isSigningIn: boolean // status is 'signingIn'
+  beginSignIn(): void
+  signInSucceeded(user: User): void
+  signInFailed(failure: string): void
+  signOut(): void
+}
 ```
+
+- Around a request to your server, call `beginSignIn()` before it and `signInSucceeded(user)` or `signInFailed(text)` after it.
+- `beginSignIn` and `signInFailed` keep the current `user`, so the page stays as it is while you refresh a token. Only `signOut` removes the user.
+- The hook does not store the token. Use [`useSecureStorage`](#usesecurestorage) for that, and remove the token when the user signs out. In a browser such a token is gone after a reload: use a session cookie from your server there.
+- For a complete sign-in with sessions, see [`@pyreon/auth`](/docs/auth).
+
+### useMap
+
+Hold the state of a map: the camera, the markers and the selected marker.
 
 ```tsx
-const db = useDatabase()
-db.insert('notes', { id: '1', fields: { at: 'tap' } })
-return <Text>Notes: {db.count('notes')}</Text>
+import { onMount } from '@pyreon/core'
+import { useMap } from '@pyreon/hooks'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+function Places() {
+  const map = useMap()
+
+  onMount(() => {
+    map.moveTo(51.5, -0.1, 12)
+    map.addMarker({ id: 'museum', latitude: 51.519, longitude: -0.127, title: 'Museum' })
+  })
+
+  return (
+    <Stack>
+      <Text>Selected: {() => map.selectedMarker?.title ?? 'none'}</Text>
+      <Button onPress={() => map.selectMarker('museum')}>Select the museum</Button>
+    </Stack>
+  )
+}
 ```
-
-#### `useGeolocation`
-
-Reactive device position — `latitude` / `longitude` / `accuracy` update as signals while watching is active; `start()` / `stop()` control the underlying `watchPosition` subscription (never started automatically — a location prompt must follow a user gesture).
 
 ```ts
-function useGeolocation(options?: UseGeolocationOptions): UseGeolocationResult
+type PyreonMapCamera = { latitude: number; longitude: number; zoom: number }
+type PyreonMapMarker = { id: string; latitude: number; longitude: number; title?: string }
+
+function useMap(options?: { camera?: PyreonMapCamera; markers?: PyreonMapMarker[] }): {
+  readonly camera: PyreonMapCamera
+  readonly markers: PyreonMapMarker[]
+  readonly selectedMarkerId: string | null
+  readonly selectedMarker: PyreonMapMarker | null
+  setCamera(camera: PyreonMapCamera): void
+  moveTo(latitude: number, longitude: number, zoom?: number): void // keeps the zoom if you leave it out
+  setMarkers(markers: PyreonMapMarker[]): void
+  addMarker(marker: PyreonMapMarker): void // replaces a marker with the same id
+  removeMarker(id: string): void
+  selectMarker(id: string | null): void
+}
 ```
+
+The hook does not draw the map. In a browser, `<MapView map={map} />` from `@pyreon/hooks` shows the state on a map from OpenStreetMap, or pass `map.camera` and `map.markers` to another map library. For iOS and Android, see [`MapView` in the reference](/docs/reference/hooks#mapview-component).
+
+### usePush
+
+Hold the state of push notifications: the token of the device, the permission and the notifications that arrived.
 
 ```tsx
-const geo = useGeolocation()
-return (
-  <Stack>
-    <Text>{geo.latitude}</Text>
-    <Button onPress={() => geo.start()}>Locate</Button>
-  </Stack>
-)
+import { usePush } from '@pyreon/hooks'
+import { Text } from '@pyreon/primitives'
+
+function PushStatus() {
+  const push = usePush()
+
+  return <Text>{() => (push.isAuthorized ? `Token: ${push.token}` : 'Not authorized')}</Text>
+}
 ```
-
-#### `useMap`
-
-Shared map-view state — `camera`, `markers`, and the selected marker — with imperative mutators (`setCamera`, `moveTo`, `setMarkers`, `addMarker`/`removeMarker`, `selectMarker`) that the native map view and a web map renderer both drive from the same instance.
 
 ```ts
-function useMap(options?: UseMapOptions): UseMapResult
+type PyreonPushNotification = {
+  readonly title: string | null
+  readonly body: string | null
+  readonly data: Readonly<Record<string, string>>
+}
+
+function usePush(): {
+  readonly token: string | null // null until the device is registered
+  readonly isAuthorized: boolean
+  readonly lastNotification: PyreonPushNotification | null
+  readonly notifications: PyreonPushNotification[]
+  readonly error: string | null
+  readonly isRegistered: boolean // between start and stop, not a signal
+  start(register: (handlers: PyreonPushHandlers) => () => void): void
+  stop(): void
+  // to report a result yourself:
+  tokenReceived(token: string): void
+  notificationReceived(notification: PyreonPushNotification): void
+  authorize(granted: boolean): void
+  fail(failure: string): void
+}
 ```
+
+In a browser nothing arrives until you connect your push service. `push.start(register)` calls your `register` function with four handlers. The function connects the service and returns another function that disconnects it:
 
 ```tsx
-const map = useMap()
-map.addMarker({ id: 'pin-1', latitude: 51.5, longitude: -0.1 })
-map.selectMarker('pin-1')
-return <Text>Selected: {map.selectedMarker?.id ?? 'none'}</Text>
+import { onMount } from '@pyreon/core'
+import { type PyreonPushHandlers, usePush } from '@pyreon/hooks'
+
+function connectPush(handlers: PyreonPushHandlers) {
+  const onMessage = (event: MessageEvent) => {
+    handlers.onNotification({ title: event.data.title, body: event.data.body, data: {} })
+  }
+
+  navigator.serviceWorker.addEventListener('message', onMessage)
+  return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+}
+
+function News() {
+  const push = usePush()
+
+  onMount(() => {
+    push.start(connectPush)
+    return () => push.stop()
+  })
+
+  return <p>{() => push.lastNotification?.title ?? 'No news yet'}</p>
+}
 ```
 
-#### `useWebSocket`
+- **Call `push.stop()` when the component is removed**, as above. The hook does not do it, and the service would stay connected ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- The other handlers are `onToken`, `onAuthorization` and `onError`.
+- In this example your service worker sends each message to the page with `client.postMessage({ title, body })`.
 
-A reactive WebSocket client — `isConnected` / `lastMessage` / `messages` / `error` track connection state; `connect()` is a no-op while already open (matches the native guard). `autoConnect` defaults to `true` so identical source behaves identically on every target.
+### usePayments
+
+Sell products inside the app: load the products, start a purchase, and know what the user owns.
+
+```tsx
+import { onMount } from '@pyreon/core'
+import { usePayments } from '@pyreon/hooks'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+function Upgrade() {
+  const payments = usePayments()
+
+  onMount(() => payments.connectStore(['pro', 'coins']))
+
+  return (
+    <Stack>
+      <Text>{payments.owns('pro') ? 'Pro is unlocked' : 'You have the free plan'}</Text>
+      <Button onPress={() => payments.purchase('pro')}>Buy Pro</Button>
+      <Button onPress={() => payments.restore()}>Restore purchases</Button>
+    </Stack>
+  )
+}
+```
 
 ```ts
-function useWebSocket(url: string, options?: UseWebSocketOptions): UseWebSocketResult
+function usePayments(): {
+  readonly products: PyreonProduct[] // { id, displayName, price }
+  readonly ownedProductIds: ReadonlySet<string>
+  readonly purchasing: string | null // the product that is being bought
+  readonly error: string | null
+  owns(productId: string): boolean
+  purchase(productId: string): void
+  restore(): void
+  connectStore(productIds: readonly string[]): void // the store of the platform
+  connect(register: () => PyreonPaymentActions): void // your own payment provider
+  // to report a result, see below:
+  productsStarted(): PyreonProductsLoad
+  productsLoaded(load: PyreonProductsLoad, products: readonly PyreonProduct[]): void
+  productsFailed(load: PyreonProductsLoad, failure: string): void
+  purchaseStarted(productId: string): PyreonPurchase
+  purchaseSucceeded(purchase: PyreonPurchase): void
+  purchaseFailed(purchase: PyreonPurchase, failure: string): void
+  restoreStarted(): PyreonRestore
+  restored(restore: PyreonRestore, productIds: readonly string[]): void
+  restoreFailed(restore: PyreonRestore, failure: string): void
+  entitled(productIds: readonly string[]): void
+}
 ```
+
+`connectStore(productIds)` connects the store of the platform without more code:
+
+- **iOS**: StoreKit 2. The products load in the order in which you pass them. `purchase(id)` runs `Product.purchase()` and finishes the verified transaction. What the user owns comes from the store, when it connects and after `restore()`. The hook also follows transactions that arrive later.
+- **Android**: Google Play Billing is not included. `connectStore` sets `error`, and the compiler prints a warning.
+- **Browser**: there is no store. `connectStore` sets `error` and prints a warning during development.
+
+On Android and in a browser, connect your payment provider with `connect`. Here `shop` stands for your provider:
 
 ```tsx
-const socket = useWebSocket('wss://example.com/feed')
-return <Text>{socket.isConnected ? socket.lastMessage : 'connecting…'}</Text>
-```
-
-#### `usePush`
-
-Push-notification registration and inbox — `token` is the device/subscription token (`null` until registered), `isAuthorized` reflects the permission grant, `notifications` / `lastNotification` track inbound pushes.
-
-```ts
-function usePush(): UsePushResult
-```
-
-```tsx
-const push = usePush()
-return <Text>{push.isAuthorized ? `Token: ${push.token}` : 'Not authorized'}</Text>
-```
-
-#### `usePayments`
-
-In-app purchase state — `products` (loaded catalog), `ownedProductIds`, `purchasing` (the product id mid-purchase, or `null`), and `owns(productId)` as the convenience check for gating premium content.
-
-```ts
-function usePayments(): UsePaymentsResult
-```
-
-```tsx
-const payments = usePayments()
-<Show when={() => payments.owns('pro')} fallback={<UpgradeButton />}>
-  <ProFeatures />
-</Show>
-```
-
-`connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
-
-**Every result names its operation.** A purchase, a restore and a catalog load each start with a token (`purchaseStarted(id)`, `restoreStarted()`, `productsStarted()`); `purchase(id)` and `restore()` hand it to your action, which reports its result with it. A result of an operation that a newer one of the same kind superseded is dropped, so a slow restore or catalog never wipes the failure of a purchase made meanwhile, and an older purchase never ends a newer one. The full rule, with what clears `error`, is in the [usePayments reference](/docs/reference/hooks#usepayments-hook).
-
-```tsx
-pay.connect(() => ({
-  purchase: (p) => store.buy(p.productId).then(() => pay.purchaseSucceeded(p), (e) => pay.purchaseFailed(p, String(e))),
-  restore: (r) => store.restorePurchases().then((ids) => pay.restored(r, ids), (e) => pay.restoreFailed(r, String(e))),
+payments.connect(() => ({
+  purchase: (purchase) =>
+    shop.buy(purchase.productId).then(
+      () => payments.purchaseSucceeded(purchase),
+      (error) => payments.purchaseFailed(purchase, String(error)),
+    ),
+  restore: (restore) =>
+    shop.restorePurchases().then(
+      (ids) => payments.restored(restore, ids),
+      (error) => payments.restoreFailed(restore, String(error)),
+    ),
 }))
 ```
 
-Known limit: `ownedProductIds` only grows. A refund or an expired subscription stays owned until the container is recreated (the next launch re-reads entitlements).
+**Report each result with the object that you received.** Your `purchase` and `restore` functions receive an object that stands for this one operation. Pass it back with the result. Then a slow answer to an older operation does not end a newer one and does not hide its error. What was bought still counts as owned. For the product list, call `productsStarted()` first and pass its result to `productsLoaded` or `productsFailed`. The [usePayments reference](/docs/reference/hooks#usepayments-hook) has the full rule and says what clears `error`.
+
+**Check the purchase on your server too.** `owns()` tells you what the device knows, and it is right for showing or hiding a button. Before your server sends anything that costs money, it has to ask the store or the payment provider itself.
+
+`ownedProductIds` only grows. After a refund or the end of a subscription, the product stays in the set until the app starts again and reads the purchases from the store.
+
+### useBackgroundTasks
+
+Run a named task as soon as the system has time, or repeat it.
 
 ```tsx
-const pay = usePayments()
-<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
-<Button onPress={() => pay.purchase('pro')}>Buy Pro</Button>
-<Text>{pay.owns('pro') ? 'Pro unlocked' : 'Free plan'}</Text>
+import { useBackgroundTasks } from '@pyreon/hooks'
+import { Button, Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+
+function Sync() {
+  const tasks = useBackgroundTasks()
+  const synced = signal(0)
+
+  return (
+    <Stack>
+      <Button onPress={() => tasks.schedule('sync', () => synced.set(synced() + 1))}>
+        Sync later
+      </Button>
+      <Text>Runs: {() => tasks.runs}</Text>
+    </Stack>
+  )
+}
 ```
 
-#### `useBackgroundTasks`
-
-Named deferred work, run by each platform's own mechanism. `schedule(name, run)` runs `run` once as soon as the platform allows; `schedulePeriodic(name, everyMinutes, run)` repeats it (at least every 15 minutes, WorkManager's floor, on every target); `cancel(name)` unschedules. `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session. Scheduling a name again replaces the earlier task.
+```ts
+function useBackgroundTasks(): {
+  readonly runs: number // finished runs since the component was created
+  readonly lastRun: string // the name of the last task that ran, or ''
+  isScheduled(name: string): boolean
+  schedule(name: string, run: () => void): void
+  schedulePeriodic(name: string, everyMinutes: number, run: () => void): void // at least 15
+  cancel(name: string): void
+}
+```
 
 | Target | Runs a task with | Runs outside the foreground |
 | --- | --- | --- |
@@ -2367,52 +2546,54 @@ Named deferred work, run by each platform's own mechanism. `schedule(name, run)`
 | iOS | The main queue and a run-loop timer, while the screen is shown | No: BGTaskScheduler is not used, and the compiler warns by name |
 | Web | `requestIdleCallback` (or a 0 ms timer) and `setInterval`, while the page is open | No: a one-time development warning says so |
 
-```ts
-function useBackgroundTasks(): UseBackgroundTasksResult
-```
+- A second task with the same name replaces the first one.
+- `run` is not async: the run counts as finished when the function returns. You can start async work in it and put the result into a signal.
+
+### useCrashReporter
+
+Record an error that nobody caught, and know about it after the next start of the app.
 
 ```tsx
-const bg = useBackgroundTasks()
-const synced = signal(0)
-<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
-<Text>Runs: {bg.runs}</Text>
+import { onMount, Show } from '@pyreon/core'
+import { useCrashReporter } from '@pyreon/hooks'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+function CrashNotice() {
+  const crash = useCrashReporter()
+
+  onMount(() => crash.start())
+
+  return (
+    <Show when={() => crash.hadCrash}>
+      <Stack>
+        <Text>Something went wrong last time. We are sorry.</Text>
+        <Button onPress={() => crash.clear()}>Close</Button>
+      </Stack>
+    </Show>
+  )
+}
 ```
-
-The handler is synchronous: the run counts as done when it returns. Start async work from it and keep the result in a signal.
-
-#### `useAppState`
-
-Reactive foreground/background phase (`'active' | 'inactive' | 'background'`) — use it to pause work (polling, animation, media) while the app isn't visible.
 
 ```ts
-function useAppState(): () => AppStatePhase
+function useCrashReporter(): {
+  readonly hadCrash: boolean
+  readonly lastCrash: string // the report as JSON, or ''
+  start(): void // read the last report and listen for errors
+  recordError(message: string): void // record an error that you caught
+  breadcrumb(message: string): void // a note for the next report, at most 32 are kept
+  clear(): void // forget the last report
+}
+
+function setCrashTransport(send: ((report: string) => void) | undefined): void
 ```
 
-```tsx
-const state = useAppState()
-// Pause a live poll while the app isn't in the foreground:
-<Show when={() => state() === 'active'}><LivePoll /></Show>
-```
+- **Call `start()` in `onMount` of your top component.** It listens until this component is removed. Do not call it in a click handler: then the listeners stay for ever ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- **A report stays until you call `clear()`.** Until then every start of the app finds it again, `hadCrash` is `true`, and the report is sent again.
+- **`recordError` stores a report too.** After it, `hadCrash` is `true` on the next start, although the app did not stop.
 
-#### `useCrashReporter`
+To send reports to a service such as Sentry or to your own server, call `setCrashTransport(send)` from `@pyreon/hooks`. In a browser, `send` gets the last report as JSON when `start()` finds one, and the message of each `recordError`. Pass `undefined` to stop.
 
-Records the last crash (message + stack) across app restarts and exposes `hadCrash` so the UI can show a "we're sorry" banner on the next launch. `breadcrumbs` accumulate context (route changes, key actions) that gets attached to the next reported crash.
-
-```ts
-function useCrashReporter(): UseCrashReporterResult
-```
-
-```tsx
-const crash = useCrashReporter()
-onMount(() => crash.start())
-<Show when={() => crash.hadCrash}>
-  <Banner>We're sorry — the app crashed last time.</Banner>
-</Show>
-```
-
-On the web, forward reports to a vendor (Sentry, your own endpoint) with `setCrashTransport(send)` from `@pyreon/hooks`. `send(report: string)` is called with the rehydrated report on `start()` and with each recorded error; pass `undefined` to unset it. It mirrors the native crash-transport registry.
-
-`lastCrash` (and what the transport receives) is a JSON-encoded `CrashReport`, the same object on web, iOS and Android:
+A report is this object, the same on the web, iOS and Android:
 
 ```ts
 interface CrashReport {
@@ -2430,78 +2611,204 @@ interface CrashReport {
 
 A native release stack is unreadable by design (R8 renames classes; an iOS release binary reports addresses). The `build` / `image` fields name the exact build, so `pyreon-native symbolicate crash.json --symbols=symbols` can pick that build's retained R8 `mapping.txt` or dSYM and print the original classes, methods and lines — see [Readable crash stacks](/docs/native-packages#readable-crash-stacks-symbolicate).
 
-## API Reference
+## Component helpers
 
-| Hook                | Signature                                                      | Description                                         |
-| ------------------- | -------------------------------------------------------------- | --------------------------------------------------- |
-| `useToggle`         | `(initial?) => UseToggleResult`                                | Boolean toggle with `toggle`, `setTrue`, `setFalse` |
-| `useCounter`        | `(initial?, opts?) => UseCounterResult`                        | Numeric counter with `inc`/`dec`/`set`/`reset`, optional `min`/`max` |
-| `usePrevious`       | `(getter) => () => T \| undefined`                             | Track the previous value of a reactive getter       |
-| `useDebouncedValue` | `(getter, delayMs) => () => T`                                 | Debounce a reactive value                           |
-| `useHover`          | `() => UseHoverResult`                                         | Track hover state with spreadable props             |
-| `useFocus`          | `() => UseFocusResult`                                         | Track focus/blur state with spreadable props        |
-| `useClickOutside`   | `(getEl, handler) => void`                                     | Call handler on clicks outside an element           |
-| `useKeyboard`       | `(key, handler, options?) => void`                             | Listen for specific key presses                     |
-| `useFocusTrap`      | `(getEl, options?) => void`                                    | Trap Tab focus within a container; optional reactive `active` + `initialFocus` |
-| `useElementSize`    | `(getEl) => () => Size`                                        | Observe element dimensions via ResizeObserver       |
-| `useWindowResize`   | `(debounceMs?) => () => WindowSize`                            | Track window size with debouncing                   |
-| `useWindowScroll`   | `() => UseWindowScrollResult`                                  | Reactive `{ x, y }` scroll offset + `scrollTo`      |
-| `useMediaQuery`     | `(query) => () => boolean`                                     | Subscribe to a CSS media query                      |
-| `useBreakpoint`     | `(breakpoints?) => () => string`                               | Get the active breakpoint name                      |
-| `useColorScheme`    | `() => () => 'light' \| 'dark'`                                | Detect light/dark mode preference                   |
-| `useReducedMotion`  | `() => () => boolean`                                          | Detect reduced-motion preference                    |
-| `useScrollLock`     | `() => &#123; lock, unlock &#125;`                             | Lock/unlock page scrolling                          |
-| `useIntersection`   | `(getEl, options?) => () => IntersectionObserverEntry \| null` | Observe element intersection                        |
-| `useDocumentVisibility` | `() => () => 'visible' \| 'hidden'`                        | Track tab visibility (Page Visibility API)          |
-| `useIdle`           | `(timeoutMs?, opts?) => () => boolean`                         | User-idle detection after `timeoutMs` of no activity |
-| `useEventListener` | `(event, handler, options?, target?) => void` | DOM event listener, auto-cleanup — event-first |
-| `useFocusReturn` | `(isOpen, options?) => void` | Restore focus to the trigger element when an overlay closes |
-| `useInertOthers` | `(getEl, options?) => void` | Make everything outside an element `inert` while it is open |
-| `useInfiniteScroll` | `(onLoadMore, opts?) => { ref, triggered }` | IntersectionObserver-based infinite loading sentinel |
-| `useLatest` | `<T>(value: T) => { readonly current: T }` | Always-current ref to a reactive value, for stable-identity callbacks |
-| `useControllableState` | `(opts) => [get, set]` | Controlled (`value`+`onChange`) / uncontrolled (`defaultValue`) state, one hook |
-| `useMergedRef` | `<T>(...refs) => RefCallback<T>` | Merge multiple ref callbacks into one |
-| `useUpdateEffect` | `(source, callback) => void` | Like `effect()` but skips the first (mount) run |
-| `useIsomorphicLayoutEffect` | `(fn) => void` | Layout effect on the client, `effect()` on the server |
-| `useSizeClass` | `() => () => 'compact' \| 'regular'` | Reactive `'compact' \| 'regular'` size class |
-| `useDebouncedCallback` | `(callback, delay) => callback & { cancel, flush }` | Debounce a callback invocation |
-| `useThrottledCallback` | `(callback, delay) => callback & { cancel }` | Throttle a callback invocation |
-| `useInterval` | `(callback, delay) => void` | Reactive `setInterval` with auto-cleanup |
-| `useTimeout` | `(callback, delay) => { reset, clear }` | Reactive `setTimeout` with auto-cleanup |
-| `useTimeAgo` | `(date, opts?) => () => string` | Reactive "3 minutes ago"-style relative time string |
-| `useBluetooth` | `() => UseBluetoothResult` | Web Bluetooth device scan/connect (SSR/unsupported-safe) |
-| `useDeviceMotion` | `() => UseDeviceMotionResult` | Reactive accelerometer/gyroscope readings |
-| `useSpeech` | `() => UseSpeechResult` | Speech synthesis (`speak`) + recognition |
-| `useDeviceInfo` | `() => UseDeviceInfoResult` | Reactive device/platform/OS info |
-| `useAudioRecorder` | `() => UseAudioRecorderResult` | Microphone recording via MediaRecorder |
-| `useWakeLock` | `() => UseWakeLockResult` | Keep the screen awake (Screen Wake Lock API) |
-| `useClipboard` | `(options?) => UseClipboardResult` | Copy to / read from the clipboard, reactive `copied` flag |
-| `useShare` | `() => UseShareResult` | Web Share API with clipboard fallback |
-| `useLinking` | `() => { openUrl }` | Open external http(s), mailto, tel and sms URLs |
-| `useNotifications` | `() => UseNotificationsResult` | Web Notification permission + display |
-| `useBiometrics` | `() => UseBiometricsResult` | Biometric auth availability + prompt (native-backed) |
-| `useDialog` | `(options?) => UseDialogResult` | Native `<dialog>` open/close state + focus handling |
-| `useOnline` | `() => () => boolean` | Reactive `navigator.onLine` connectivity flag |
-| `useCamera` | `() => UseCameraResult` | Photo capture via an `<input type=file capture>` picker |
-| `useFilePicker` | `() => UseFilePickerResult` | Open a native file picker |
-| `useHaptics` | `() => UseHapticsResult` | Imperative haptic feedback |
-| `useImagePicker` | `() => UseImagePickerResult` | Pick an image from the gallery/camera roll |
-| `useSafeArea` | `() => () => SafeAreaInsets` | Reactive safe-area insets (notch-aware) |
-| `useScreenOrientation` | `() => UseScreenOrientationResult` | Reactive orientation + angle (read-only) |
-| `useFetch` | `<T>(source: string \| PromiseLike<T>, init?) => UseFetchResult<T>` | Thin reactive JSON fetch — `{ data, error, isPending, refetch }` |
-| `useSecureStorage` | `(options?) => SecureStorage` | Imperative Keychain/Keystore-backed secret store; secrets stay on the device |
-| `useAuth` | `<User = unknown>() => UseAuthResult<User>` | Shared auth-state container (status/user/error + transitions) |
-| `useDatabase` | `() => UseDatabaseResult` | A tiny local record store (insert/get/all/delete/find/count) |
-| `useGeolocation` | `(options?) => UseGeolocationResult` | Reactive device position (latitude/longitude/accuracy) |
-| `useMap` | `(options?) => UseMapResult` | Shared map-view state (camera/markers/selection) |
-| `useWebSocket` | `(url, options?) => UseWebSocketResult` | Reactive WebSocket client (isConnected/messages/error) |
-| `usePush` | `() => UsePushResult` | Push-notification registration + inbox |
-| `usePayments` | `() => UsePaymentsResult` | In-app purchase state (products/owned/purchasing); `connectStore` is StoreKit 2 on iOS |
-| `useBackgroundTasks` | `() => UseBackgroundTasksResult` | Named deferred work: WorkManager on Android, in-process on iOS and the web |
-| `useAppState` | `() => () => AppStatePhase` | Reactive foreground/background app phase |
-| `useCrashReporter` | `() => UseCrashReporterResult` | Crash record across restarts + breadcrumbs |
+You need these only sometimes. A Pyreon component runs once, so most reasons to use them in React do not exist here.
+
+### useUpdateEffect
+
+Run code when a value changes, but not when the component is created.
+
+```tsx
+import { useUpdateEffect } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Volume() {
+  const volume = signal(50)
+
+  useUpdateEffect(volume, (value) => {
+    localStorage.setItem('volume', String(value))
+  })
+
+  return (
+    <input
+      type="range"
+      value={volume()}
+      onInput={(event) => volume.set(event.currentTarget.valueAsNumber)}
+    />
+  )
+}
+```
+
+```ts
+function useUpdateEffect<T>(
+  source: () => T,
+  callback: (newValue: T, oldValue: T | undefined) => undefined | (() => void),
+): void
+```
+
+- The order is source first, callback second. This is not the order of React's `useEffect`.
+- Only `source` is followed, not the signals that the callback reads.
+- Write the callback with braces. It can return a function that cleans up before the next change, and nothing else, so an `async` function is a type error.
+
+### useMergedRef
+
+Give one element to two refs, for example to your own ref and to the one that the parent passed.
+
+```tsx
+// @check
+import { elementRef } from '@pyreon/core'
+import { useMergedRef } from '@pyreon/hooks'
+
+function TextField(props: { inputRef?: (el: HTMLInputElement | null) => void }) {
+  const input = elementRef<HTMLInputElement>()
+  const ref = useMergedRef(input, props.inputRef)
+
+  return (
+    <div>
+      <input ref={ref} aria-label="Name" />
+      <button type="button" onClick={() => input()?.focus()}>
+        Edit the name
+      </button>
+    </div>
+  )
+}
+```
+
+```ts
+function useMergedRef<T>(
+  ...refs: (((el: T | null) => void) | { current: T | null } | undefined)[]
+): (el: T | null) => void
+```
+
+Every ref gets the element when it is added and `null` when it is removed.
+
+### useLatest
+
+Put a value into an object with a `current` property. The object does not follow later changes. React libraries have a hook with this name that does: there the component runs again and stores the new value. A Pyreon component runs once.
+
+```tsx
+// @check
+import { useLatest } from '@pyreon/hooks'
+
+function SaveButton(props: { onSave: () => void }) {
+  const save = useLatest(() => props.onSave())
+
+  return <button onClick={() => save.current()}>Save</button>
+}
+```
+
+```ts
+function useLatest<T>(value: T): { readonly current: T }
+```
+
+You rarely need it. In Pyreon, `props.onSave` and a signal always give the current value when you read them, so read them in the callback.
+
+### useIsomorphicLayoutEffect
+
+Another name for [`onMount`](/docs/core#onmount), for code that comes from React. To measure an element, wait one microtask, [as in `onMount`](/docs/core#focus-and-measure):
+
+```tsx
+import { elementRef } from '@pyreon/core'
+import { useIsomorphicLayoutEffect } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+function Measured() {
+  const box = elementRef<HTMLDivElement>()
+  const width = signal(0)
+
+  useIsomorphicLayoutEffect(() => {
+    queueMicrotask(() => width.set(box()?.getBoundingClientRect().width ?? 0))
+  })
+
+  return <div ref={box}>{width()} px wide at the start</div>
+}
+```
+
+```ts
+function useIsomorphicLayoutEffect(fn: () => void | (() => void)): void
+```
+
+It does not run on the server, and it does not run again when a signal changes. In new code use `onMount`.
+
+## Combine hooks
+
+A dialog of your own needs several hooks at once. The parent shows this one inside `<Show>`, so everything ends when the dialog is removed:
+
+```tsx
+import { elementRef, onMount, type VNodeChild } from '@pyreon/core'
+import { useClickOutside, useFocusTrap, useKeyboard, useScrollLock } from '@pyreon/hooks'
+
+function Modal(props: { title: string; onClose: () => void; children?: VNodeChild }) {
+  const panel = elementRef<HTMLDivElement>()
+  const { lock } = useScrollLock()
+
+  onMount(() => lock())
+  useFocusTrap(panel, { initialFocus: true })
+  useKeyboard('Escape', () => props.onClose())
+  useClickOutside(panel, () => props.onClose())
+
+  return (
+    <div class="backdrop">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={props.title}>
+        <h2>{props.title}</h2>
+        {props.children}
+        <button onClick={() => props.onClose()}>Close</button>
+      </div>
+    </div>
+  )
+}
+```
+
+The parent keeps the open state and gives the focus back with `useFocusReturn`:
+
+```tsx
+import { Show } from '@pyreon/core'
+import { useFocusReturn, useToggle } from '@pyreon/hooks'
+import { Modal } from './Modal'
+
+function Page() {
+  const { value: open, setTrue: show, setFalse: close } = useToggle()
+
+  useFocusReturn(open)
+
+  return (
+    <main>
+      <button onClick={show}>Terms</button>
+      <Show when={() => open()}>
+        <Modal title="Terms" onClose={close}>
+          <p>You can send everything back within 30 days.</p>
+        </Modal>
+      </Show>
+    </main>
+  )
+}
+```
+
+A tooltip that waits half a second combines `useHover` and `useDebouncedValue`:
+
+```tsx
+import { Show, type VNodeChild } from '@pyreon/core'
+import { useDebouncedValue, useHover } from '@pyreon/hooks'
+
+function Tooltip(props: { text: string; children?: VNodeChild }) {
+  const { hovered, props: hover } = useHover()
+  const visible = useDebouncedValue(hovered, 500)
+
+  return (
+    <span {...hover}>
+      {props.children}
+      <Show when={() => visible()}>
+        <span role="tooltip">{props.text}</span>
+      </Show>
+    </span>
+  )
+}
+```
 
 ## Type Exports
+
+Every export with its exact type is in the [hooks reference](/docs/reference/hooks). Types that you may want to import:
 
 | Type              | Description                                                                                         |
 | ----------------- | --------------------------------------------------------------------------------------------------- |

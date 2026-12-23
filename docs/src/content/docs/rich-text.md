@@ -151,7 +151,12 @@ editor.chain()?.selectAll().run()
 
 `editor.isActive(name, attrs?)` is the reactive primitive for active-state highlighting. Pair it with `editor.chain()` for commands and `editor.canUndo()` / `editor.canRedo()` for history buttons.
 
+TypeScript does not know the commands of the editor yet, such as `toggleBold()` ([#5550](https://github.com/pyreon/pyreon/issues/5550)). The first line of the example adds them. With pnpm, install `@tiptap/starter-kit` for it.
+
 ```tsx
+import type {} from '@tiptap/starter-kit'
+import type { RichTextEditor } from '@pyreon/rich-text'
+
 function Toolbar({ editor }: { editor: RichTextEditor }) {
   return (
     <div class="toolbar">

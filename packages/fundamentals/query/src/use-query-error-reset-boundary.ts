@@ -17,23 +17,20 @@ export interface QueryErrorResetBoundaryProps extends Props {
 }
 
 /**
- * Wraps a subtree so that `useQueryErrorResetBoundary()` descendants can reset
- * all errored queries within this boundary.
- *
- * Pair with Pyreon's `ErrorBoundary` to retry failed queries when the user
- * dismisses the error fallback:
+ * Gives the components inside it a `reset()` through `useQueryErrorResetBoundary()`.
+ * `reset()` starts every query of the client again whose last request failed.
  *
  * @example
- * h(QueryErrorResetBoundary, null,
- *   h(ErrorBoundary, {
- *     fallback: (err, boundaryReset) => {
- *       const { reset } = useQueryErrorResetBoundary()
- *       return h('button', {
- *         onClick: () => { reset(); boundaryReset() },
- *       }, 'Retry')
- *     },
- *   }, h(MyComponent, null)),
- * )
+ * function RetryAll() {
+ *   const { reset } = useQueryErrorResetBoundary()
+ *   return <button onClick={() => reset()}>Load the failed parts again</button>
+ * }
+ *
+ * <QueryErrorResetBoundary>
+ *   <Orders />
+ *   <Messages />
+ *   <RetryAll />
+ * </QueryErrorResetBoundary>
  */
 function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNode {
   const client = _useHookClient()
@@ -66,14 +63,12 @@ export { _QueryErrorResetBoundary as QueryErrorResetBoundary }
 // ─── useQueryErrorResetBoundary ──────────────────────────────────────────────
 
 /**
- * Returns the `reset` function provided by the nearest `QueryErrorResetBoundary`.
- * If called outside a boundary, falls back to resetting all errored queries
- * on the current `QueryClient`.
+ * Returns `{ reset }`. `reset()` starts every query of the client again whose
+ * last request failed. It also works without a `QueryErrorResetBoundary` around it.
  *
  * @example
- * // Inside an ErrorBoundary fallback:
  * const { reset } = useQueryErrorResetBoundary()
- * h('button', { onClick: () => { reset(); boundaryReset() } }, 'Retry')
+ * <button onClick={() => reset()}>Load the failed parts again</button>
  */
 export function useQueryErrorResetBoundary(): ErrorResetBoundaryValue {
   const boundary = useContext(QueryErrorResetBoundaryContext)

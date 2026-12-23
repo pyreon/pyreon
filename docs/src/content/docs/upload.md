@@ -246,7 +246,7 @@ A big file over a flaky connection should not start over. The three resumable tr
 | `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize`; 413 if the file is too large |
 | `GET BASE/:uploadId` | | `{ received: number[] }`: the parts it has (used to resume; the server's list wins over the saved state) |
 | `PUT BASE/:uploadId/parts/:n` | the raw bytes of part `n` (from 0); with `checksum: 'sha-256'` the header `x-part-sha256` is the part's hex digest | 2xx; putting a part twice is harmless |
-| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing |
+| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing; the same result again if the browser repeats the request |
 | `DELETE BASE/:uploadId` | | 204; sent when the file is cancelled or removed |
 
 Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route.
@@ -255,7 +255,7 @@ It decides three things on the server, whatever the client says:
 
 - **Who.** `userIdOf` is your own check: it gets the request and returns the id of the signed-in user, or nothing for a 401. Only the user who started an upload can continue, finish or delete it. Everybody else gets the same 404 as for an upload that does not exist.
 - **How much.** The size is checked when the upload is created (`MAX_SIZE`), a part must have exactly the bytes it stands for, and one user has at most ten unfinished uploads (`MAX_OPEN`).
-- **How long.** An upload that receives nothing for an hour is dropped (`KEEP_FOR`).
+- **How long.** An upload that receives nothing for an hour is dropped (`KEEP_FOR`). A finished one is remembered for an hour too: when the last answer gets lost on the way, the browser asks again and the upload still counts as done.
 
 It keeps parts in memory to stay short: store them on disk or in object storage in a real server, and check the content on `complete`. The package's browser tests run exactly this file as their server.
 
@@ -272,6 +272,7 @@ interface Upload {
   size: number
   chunkSize: number
   parts: Map<number, Uint8Array>
+  done: boolean
   expires: number
 }
 
@@ -310,10 +311,10 @@ async function create(request: Request, owner: string): Promise<Response> {
   if (typeof info?.name !== 'string' || !whole(info.size, 0, Number.MAX_SAFE_INTEGER) || !whole(info.chunkSize, 1, Number.MAX_SAFE_INTEGER)) return json({ error: 'bad request' }, 400)
   if (info.size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
   if (info.size / info.chunkSize > MAX_PARTS) return json({ error: 'too many parts' }, 400)
-  if ([...uploads.values()].filter((u) => u.owner === owner).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+  if ([...uploads.values()].filter((u) => u.owner === owner && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
   const uploadId = crypto.randomUUID()
 
-  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), expires: Date.now() + KEEP_FOR })
+  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), done: false, expires: Date.now() + KEEP_FOR })
 
   return json({ uploadId }, 201)
 }
@@ -340,12 +341,17 @@ async function putPart(request: Request, upload: Upload, n: string): Promise<Res
   return new Response(null, { status: 204 })
 }
 
-function complete(id: string, upload: Upload): Response {
+function complete(upload: Upload): Response {
   const missing = Array.from({ length: partCount(upload) }, (_, i) => i).filter((i) => !upload.parts.has(i))
 
   if (missing.length > 0) return json({ missing }, 409)
-  // Check the content here and save the parts under a key of your own: the next line drops the only copy.
-  uploads.delete(id)
+  if (!upload.done) {
+    // Check the content here and save the parts under a key of your own: the next line drops the only copy.
+    for (const n of upload.parts.keys()) upload.parts.set(n, new Uint8Array())
+    // The upload stays in the list, so a browser that did not get this answer can ask again and gets the same one.
+    upload.done = true
+    upload.expires = Date.now() + KEEP_FOR
+  }
 
   return json({ name: upload.name, size: upload.size })
 }
@@ -367,8 +373,8 @@ export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base 
   // An upload of another user answers exactly like one that does not exist.
   if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
   if (request.method === 'GET' && kind === undefined) return json({ received: [...upload.parts.keys()] })
-  if (request.method === 'PUT' && kind === 'parts') return putPart(request, upload, n ?? '')
-  if (request.method === 'POST' && kind === 'complete') return complete(id, upload)
+  if (request.method === 'PUT' && kind === 'parts' && !upload.done) return putPart(request, upload, n ?? '')
+  if (request.method === 'POST' && kind === 'complete') return complete(upload)
   if (request.method === 'DELETE' && kind === undefined) {
     uploads.delete(id)
 
@@ -379,7 +385,7 @@ export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base 
 }
 
 /** For the tests: how many uploads are still open. */
-export const openUploads = (): number => uploads.size
+export const openUploads = (): number => [...uploads.values()].filter((u) => !u.done).length
 ```
 
 In a [`@pyreon/zero`](/docs/zero) app, one catch-all API route passes every request to it:
@@ -420,18 +426,21 @@ The file goes from the browser straight to your bucket, and your server only sig
 
 A file up to `partSize` (8 MiB by default, at least 5 MiB) is one signed `PUT`. A bigger one is a multipart upload: your server starts it, signs each part and joins the parts at the end. It takes four files.
 
-**1. The browser** asks your server for URLs. `api` turns every answer that is not a 2xx into an error with `errorFromStatus`, so an upload your server refused shows up as failed, with the reason in `file.error().body`:
+**1. The browser** asks your server for URLs. `api` turns every answer that is not a 2xx into an error with `errorFromStatus`, so an upload your server refused shows up as failed, with the reason in `file.error().body`. A lost connection becomes a `network` error, which the queue tries again:
 
 ```ts
 // src/upload/bucket.ts
-import { errorFromStatus } from '@pyreon/upload/core'
+import { errorFromStatus, uploadError } from '@pyreon/upload/core'
 import { s3Transport } from '@pyreon/upload/transport-s3'
 
 const partSize = 8 * 1024 * 1024
 
 /** Ask your server. Any answer but a 2xx is an error, so an upload your server refused never counts as done. */
 async function api<T>(method: string, action: string, values: Record<string, string>): Promise<T> {
-  const response = await fetch(`/api/s3/${action}?${new URLSearchParams(values)}`, { method })
+  // The queue tries again only after an error that says it can help, and a lost connection is one.
+  const response = await fetch(`/api/s3/${action}?${new URLSearchParams(values)}`, { method }).catch((cause: unknown) => {
+    throw uploadError('network', 'The server could not be reached.', { cause })
+  })
   const body = await response.json().catch(() => undefined)
 
   if (!response.ok) throw errorFromStatus(response.status, { retryAfter: response.headers.get('retry-after'), body })
@@ -470,6 +479,8 @@ export function BucketUpload() {
 }
 ```
 
+When a file is done, `file.result()` is `{ url, size }`, for a small file and for a big one. `url` is the address in your bucket without a signature, so it opens nothing by itself. Its path ends with the key, `uploads/<user id>/<file>`, and the key is what you save. When the browser sends it to your server, accept only a key that starts with the folder of the signed-in user.
+
 **2. Your server decides**: who may upload (401), which types (415), how much (413 for one file, 429 for more than ten unfinished uploads of one user) and under which key. The file name from the client is never part of the key, and the extension comes from the type. An upload belongs to the user who started it; everybody else gets the 404 of an upload that does not exist.
 
 ```ts
@@ -500,6 +511,8 @@ interface Upload {
   uploadId: string
   size: number
   partSize: number
+  /** The parts that were joined, once the file is complete. */
+  done?: S3Part[]
   expires: number
 }
 
@@ -525,7 +538,7 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
 
   async function create(user: string, type: string, extension: string, size: number, partSize: number): Promise<Response> {
     if (partSize < MIN_PART || size / partSize > MAX_PARTS) return json({ error: 'bad part size' }, 400)
-    if ([...uploads.values()].filter((u) => u.owner === user).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+    if ([...uploads.values()].filter((u) => u.owner === user && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
     const id = crypto.randomUUID()
     const upload: Upload = { owner: user, key: objectKey(user, extension), uploadId: '', size, partSize, expires: Date.now() + KEEP_FOR }
 
@@ -548,14 +561,20 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
   }
 
   /** Joins what S3 really has. The list of parts the client sends is not needed. */
-  async function complete(id: string, { key, uploadId, size }: Upload): Promise<Response> {
-    const parts = await ops.listParts(key, uploadId)
+  async function complete(upload: Upload): Promise<Response> {
+    const { key, uploadId, size } = upload
 
-    if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
-    await ops.completeMultipartUpload(key, uploadId, parts)
-    uploads.delete(id)
+    // A browser that did not get this answer asks again. The file is joined once, and the answer is the same.
+    if (!upload.done) {
+      const parts = await ops.listParts(key, uploadId)
 
-    return json({ key, size })
+      if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
+      await ops.completeMultipartUpload(key, uploadId, parts)
+      upload.done = parts
+    }
+
+    // The same result as for a small file: the address in the bucket, which is a signed URL without its signature.
+    return json({ url: (await ops.signUploadPart(key, uploadId, 1, size)).split('?')[0], size })
   }
 
   return async (request, action) => {
@@ -587,11 +606,11 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
     // An upload of another user answers exactly like one that does not exist.
     if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
     if (route === 'POST sign-part') return signPart(upload, number('partNumber'))
-    if (route === 'GET list') return json(await ops.listParts(upload.key, upload.uploadId))
-    if (route === 'POST complete') return complete(id, upload)
+    if (route === 'GET list') return json(upload.done ?? (await ops.listParts(upload.key, upload.uploadId)))
+    if (route === 'POST complete') return complete(upload)
     if (route === 'DELETE abort') {
+      uploads.delete(id) // first, so the user's place is free again even when S3 does not answer
       await ops.abortMultipartUpload(upload.key, upload.uploadId)
-      uploads.delete(id)
 
       return new Response(null, { status: 204 })
     }
@@ -681,7 +700,7 @@ Set up the bucket once:
 - **CORS**: allow `PUT` from your site with the `content-type` header, and list `ETag` in `ExposeHeaders`. The transport reads the ETag of every part and says so when it is missing.
 - **A lifecycle rule** that deletes incomplete multipart uploads after a day or two. It clears up what a closed tab or a restart of your server leaves behind.
 
-A signed URL limits what can be sent, not what is inside. Treat `uploads/` as an inbox: check the content there, then copy the file to its final place. And limit how often one user can call `sign`, as you would for any route that costs you storage.
+A signed URL limits what can be sent, not what is inside. Treat `uploads/` as an inbox: copy the file to its final place first, then check the copy and use only that one. The signed URL works until it expires, so the file in the inbox can still change after you looked at it. And limit how often one user can call `sign`, as you would for any route that costs you storage.
 
 ### tus
 

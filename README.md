@@ -25,61 +25,28 @@ A signal-based UI framework with fine-grained reactivity. No virtual DOM, no com
 ## Quick Start
 
 ```bash
-bun add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add @pyreon/vite-plugin --dev
+npm create @pyreon/zero@latest my-app -- --yes
+cd my-app
+npm install
+npm run dev
 ```
 
-**vite.config.ts**
-
-```ts
-import { defineConfig } from 'vite'
-import pyreon from '@pyreon/vite-plugin'
-
-export default defineConfig({
-  plugins: [pyreon()],
-})
-```
-
-**tsconfig.json**
-
-```json
-{
-  "compilerOptions": {
-    "jsx": "preserve",
-    "jsxImportSource": "@pyreon/core"
-  }
-}
-```
-
-**src/App.tsx**
+Open http://localhost:3000. The app has routing, server rendering and TypeScript set up, and every file in `src/routes` is a page:
 
 ```tsx
+// src/routes/clicks.tsx
 import { signal } from '@pyreon/reactivity'
 
-function Counter() {
+export default function Clicks() {
   const count = signal(0)
-  return (
-    <div>
-      <button onClick={() => count.update((n) => n - 1)}>-</button>
-      <span>{count()}</span>
-      <button onClick={() => count.update((n) => n + 1)}>+</button>
-    </div>
-  )
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
 }
-
-export default Counter
 ```
 
-**src/main.tsx**
+`Clicks` runs once. When `count` changes, Pyreon updates the number in the button and nothing else.
 
-```tsx
-import { mount } from '@pyreon/runtime-dom'
-import Counter from './App'
-
-mount(<Counter />, document.getElementById('app')!)
-```
-
-The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect automatically, so only that text node updates when `count` changes. The `Counter` function itself runs exactly once.
+The [Quickstart](https://pyreon.dev/docs/quickstart) continues from here: a page with a list, data from the server and a production build. To use Pyreon in a Vite project you already have, see [Add Pyreon to an existing project](https://pyreon.dev/docs/getting-started).
 
 ## Packages
 
@@ -175,7 +142,7 @@ The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect
 | [`@pyreon/zero`](packages/zero/zero/) | Zero-config full-stack framework — SSR / SSG / ISR / SPA, fs-router, islands, per-route render modes, deploy adapters (Vercel / Cloudflare / Netlify / Node / Bun) |
 | [`@pyreon/zero-content`](packages/zero/zero-content/) | Content layer — compile-time `.md` / `.mdx` → Pyreon JSX, typed collections (zod), convention-scanned MDX components |
 | [`@pyreon/zero-cli`](packages/zero/cli/) | `zero` CLI — dev, build, preview |
-| [`@pyreon/create-zero`](packages/zero/create-zero/) | Scaffold a new Pyreon app (`create-pyreon-app`) |
+| [`@pyreon/create-zero`](packages/zero/create-zero/) | Scaffold a new Pyreon app (`npm create @pyreon/zero@latest`) |
 | [`@pyreon/create-multiplatform`](packages/zero/create-multiplatform/) | Scaffold a web + iOS (SwiftUI) + Android (Compose) app from one source |
 | [`@pyreon/meta`](packages/zero/meta/) | Barrel package re-exporting the full Pyreon fundamentals ecosystem |
 

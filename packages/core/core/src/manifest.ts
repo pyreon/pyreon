@@ -50,11 +50,11 @@ const Page = (props: { items: { id: number; name: string }[]; loggedIn: () => bo
 )
 
 // Props utilities — preserve reactivity
-const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-  const [local, rest] = splitProps(props, ["class", "size"])
+const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+  const [local, rest] = splitProps(props, ["class", "size", "children"])
   const merged = mergeProps({ size: "md" }, local)
   const id = createUniqueId()
-  return <button id={id} {...rest} class={cx(["btn", \`btn-\${merged.size}\`, local.class])} />
+  return <button id={id} class={cx(["btn", \`btn-\${merged.size}\`, local.class])} {...rest}>{local.children}</button>
 }
 
 // Code splitting
@@ -87,7 +87,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => cardEl()?.focus())
+  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }`,
   features: [
@@ -149,7 +149,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
       kind: 'function',
       signature: 'onMount(fn: () => CleanupFn | void): void',
       summary:
-        'Register a callback that runs after the component mounts into the DOM. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.',
+        'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.',
       example: `const Timer = () => {
   const count = signal(0)
 
@@ -164,7 +164,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
         'Forgetting cleanup: `onMount(() => { const id = setInterval(...) })` leaks the interval. Return cleanup: `return () => clearInterval(id)`',
         'Using `onMount` + separate `onUnmount` for paired setup/teardown — prefer returning cleanup from `onMount` instead',
         'Calling `onMount` inside an `effect()` or async callback — it only works during synchronous component setup',
-        'Accessing DOM refs before mount — the callback runs AFTER mount, which is the right place for DOM measurements',
+        'Focusing or measuring directly in `onMount`: the element may not be in the page yet, so `focus()` does nothing and its size is 0. Do it one microtask later: `onMount(() => queueMicrotask(() => ref.current?.focus()))`',
       ],
       seeAlso: ['onUnmount', 'onUpdate'],
     },
@@ -485,14 +485,14 @@ cx(["a", ["b", { c: true }]])            // nested arrays
         'useControllableState<T>(options: { value: () => T | undefined; defaultValue: T; onChange?: (value: T) => void }): [() => T, (next: T | ((prev: T) => T)) => void]',
       summary:
         'The controlled/uncontrolled state pattern, as one primitive. Returns a `[getter, setter]` pair that reads an external `value` prop when one is supplied and falls back to internal signal state when it is not, calling `onChange` on every write either way. `value` MUST be a getter (`() => own.checked`) so the controlled prop is read lazily inside reactive scopes — an eager read captures it once and the component stops tracking the owner. Every component with a `checked`/`value`/`open`-style prop needs this; it lives beside `splitProps` because it is a props primitive, not a hook (it owns no lifecycle). Re-exported from `@pyreon/hooks` for back-compat.',
-      example: `const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void }) => {
-  const [own, rest] = splitProps(props, ["checked", "onChange"])
+      example: `const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) => {
+  const [own, rest] = splitProps(props, ["checked", "onChange", "children"])
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? "true" : "false")} onClick={() => setChecked(!checked())} />
+  return <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>{own.children}</button>
 }`,
       mistakes: [
         'Passing a VALUE instead of a getter — `value: own.checked` reads once at setup and freezes; it must be `value: () => own.checked`',
@@ -552,10 +552,11 @@ const Badge = () => {
       summary:
         'Split a props object into two parts: the picked keys and the rest. Both halves preserve signal reactivity — reads through either half still track the original reactive prop getters. This is the Pyreon replacement for `const { x, ...rest } = props` destructuring, which captures values once and loses reactivity.',
       example: `const Button = (props: { class?: string; onClick: () => void; children: VNodeChild }) => {
-  const [local, rest] = splitProps(props, ["class"])
-  return <button {...rest} class={cx(["btn", local.class])} />
+  const [local, rest] = splitProps(props, ["class", "children"])
+  return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }`,
       mistakes: [
+        'Spreading `rest` on an HTML element in a form that reads it once: an attribute after the spread (`<button {...rest} class="btn">`), a component written inside (`<button {...rest}><Icon /></button>`) or a self-closing tag (`<input {...rest} />`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, `<input {...rest} value={props.value} />`',
         '`const { class: cls, ...rest } = props` — destructuring captures once, loses reactivity. Use `splitProps(props, ["class"])`',
         'Passing a non-props object — `splitProps` relies on reactive getter descriptors that the compiler creates on props objects',
         'Forgetting that symbol-keyed props are preserved — `splitProps` uses `Reflect.ownKeys` so symbols (like `REACTIVE_PROP`) survive',
@@ -647,7 +648,7 @@ const doubled = mapArray(() => items(), (item) => item.id, (item) => item.n * 2)
       summary:
         'Create a mutable ref object (`{ current: T | null }`) for holding DOM element references. Pass as the `ref` prop on JSX elements — the runtime sets `.current` after mount and clears it on unmount. Callback refs (`(el: T | null) => void`) are also supported via `RefProp<T>`.',
       example: `const inputRef = createRef<HTMLInputElement>()
-onMount(() => inputRef.current?.focus())
+onMount(() => queueMicrotask(() => inputRef.current?.focus()))
 return <input ref={inputRef} />`,
       seeAlso: ['onMount'],
     },

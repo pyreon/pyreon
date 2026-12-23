@@ -6,22 +6,6 @@ Signal-based form management — fields, validation, arrays, and context.
 
 Every field on a Pyreon form is its own `Signal<T>` (one each for `value`, `error`, `touched`, `dirty`), so templates only re-run for the slice they read. One option shape, `useForm({ initialValues, validators, onSubmit })`, which infers `FormState` from `initialValues`; `useField('name')` reads a field from context and skips prop drilling via `<Form of={form}>` / `FormProvider`. Pairs with `@pyreon/validation` for Zod/Valibot/ArkType schema integration.
 
-## Native compiler plugin
-
-`@pyreon/form/native-plugin` owns the native `useForm` and `useFieldArray` lowering. `pyreon-native` discovers its built entry when app source imports `@pyreon/form`. Direct compiler callers install it explicitly:
-
-```ts
-import { createCompiler } from '@pyreon/native-compiler'
-import formPlugin from '@pyreon/form/native-plugin'
-
-const compiler = createCompiler({ plugins: [formPlugin] })
-const result = compiler.transform(source, { target: 'swift' })
-```
-
-The current native subset accepts `useForm({ initialValues, validators, schema, onSubmit })` with literal string defaults, single-parameter expression validators, and schema declarations in the same file. It preserves `<Field>` bindings, map/accessor reads, submit callback field reads, and `useForm` result destructuring. `useFieldArray` accepts a literal string array or no initial argument; `<For>` scopes its row accessors and restores the enclosing row when nested.
-
-Context-based `useField()` reads and the rest of the web form API still need native lowerings. This plugin move preserves the existing native capability and emitted output.
-
 ## Install
 
 ```bash
@@ -32,30 +16,54 @@ bun add @pyreon/form @pyreon/core @pyreon/reactivity
 
 ```tsx
 // @check
+import { Show } from '@pyreon/core'
 import { useForm } from '@pyreon/form'
 
-function LoginForm() {
+type Account = { email: string; password: string }
+
+async function createAccount(values: Account) {
+  const response = await fetch('/api/accounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(values),
+  })
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
+}
+
+export function SignUp() {
   const form = useForm({
     initialValues: { email: '', password: '' },
     validators: {
-      email: (v) => (!v.includes('@') ? 'Invalid email' : undefined),
-      password: (v) => (v.length < 8 ? 'Too short' : undefined),
+      email: (value) => (value.includes('@') ? undefined : 'Enter your email address'),
+      password: (value) => (value.length >= 8 ? undefined : 'Use at least 8 characters'),
     },
-    validateOn: 'blur',
-    onSubmit: async (values) => {
-      await fetch('/api/login', { method: 'POST', body: JSON.stringify(values) })
-    },
+    onSubmit: createAccount,
   })
+  const { email, password } = form.fields
 
   return (
     <form onSubmit={form.handleSubmit}>
-      <input type="email" {...form.register('email')} />
-      <input type="password" {...form.register('password')} />
-      <button type="submit">Login</button>
+      <label {...form.labelProps('email')}>Email</label>
+      <input type="email" autoComplete="email" {...form.register('email')} />
+      <p {...form.errorProps('email')}>{email.touched() ? email.error() : ''}</p>
+
+      <label {...form.labelProps('password')}>Password</label>
+      <input type="password" autoComplete="new-password" {...form.register('password')} />
+      <p {...form.errorProps('password')}>{password.touched() ? password.error() : ''}</p>
+
+      <Show when={form.submitError() != null}>
+        <p role="alert">Your account could not be created. Please try again.</p>
+      </Show>
+
+      <button type="submit" disabled={form.isSubmitting()}>
+        {form.isSubmitting() ? 'Creating…' : 'Create account'}
+      </button>
     </form>
   )
 }
 ```
+
+An error appears when the user leaves a field. `handleSubmit` checks every field and moves the focus to the first one that is not valid.
 
 ## `<Form>` + `useField` (no prop drilling)
 
@@ -407,6 +415,22 @@ const stop = onFormChange(() => {
 ## Documentation
 
 Full docs: [pyreon.dev/docs/form](https://pyreon.dev/docs/form) (or `docs/src/content/docs/form.md` in this repo).
+
+## Native compiler plugin
+
+`@pyreon/form/native-plugin` owns the native `useForm` and `useFieldArray` lowering. `pyreon-native` discovers its built entry when app source imports `@pyreon/form`. Direct compiler callers install it explicitly:
+
+```ts
+import { createCompiler } from '@pyreon/native-compiler'
+import formPlugin from '@pyreon/form/native-plugin'
+
+const compiler = createCompiler({ plugins: [formPlugin] })
+const result = compiler.transform(source, { target: 'swift' })
+```
+
+The current native subset accepts `useForm({ initialValues, validators, schema, onSubmit })` with literal string defaults, single-parameter expression validators, and schema declarations in the same file. It preserves `<Field>` bindings, map/accessor reads, submit callback field reads, and `useForm` result destructuring. `useFieldArray` accepts a literal string array or no initial argument; `<For>` scopes its row accessors and restores the enclosing row when nested.
+
+Context-based `useField()` reads and the rest of the web form API still need native lowerings. This plugin move preserves the existing native capability and emitted output.
 
 ## License
 

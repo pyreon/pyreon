@@ -57,7 +57,8 @@ import { useInfiniteScroll } from '@pyreon/hooks'
 function Feed() {
   const q = useInfiniteQuery(() => ({
     queryKey: ['feed'],
-    queryFn: ({ pageParam = 0 }) => fetchPage(pageParam),
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: 0,
     getNextPageParam: (last) => last.nextCursor,
   }))
   // useInfiniteScroll returns { ref } — put it on the SCROLL CONTAINER

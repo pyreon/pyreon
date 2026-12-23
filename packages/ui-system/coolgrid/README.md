@@ -96,15 +96,19 @@ Width is calculated as `(size / columns)` of the parent Row.
 
 Every numeric prop accepts three shapes:
 
-```ts
-// Single value — applies at every breakpoint
-size={6}
+```tsx
+const columns = (
+  <Row>
+    {/* one value for every breakpoint */}
+    <Col size={6} />
 
-// Mobile-first array — positional [xs, sm, md, lg, xl]
-size={[12, 6, 4]}
+    {/* from the smallest breakpoint up: xs, sm, md, lg, xl */}
+    <Col size={[12, 6, 4]} />
 
-// Breakpoint-keyed object — explicit
-size={{ xs: 12, md: 6, lg: 4 }}
+    {/* by the name of the breakpoint */}
+    <Col size={{ xs: 12, md: 6, lg: 4 }} />
+  </Row>
+)
 ```
 
 ## Custom breakpoints / columns

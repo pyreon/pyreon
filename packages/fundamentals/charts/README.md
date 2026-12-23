@@ -119,13 +119,25 @@ iOS and Android.
 ### Bar thickness, per-datum colour, gaps
 
 ```tsx
-import { Bar, Chart, Line, fillBy, shadeBy } from '@pyreon/charts'
+import { Bar, Chart, Line, shadeBy } from '@pyreon/charts'
 
-<Chart data={rows} x="region" barWidth={28} barGap={0.2} barCategoryGap={0.4}>
-  <Bar y="revenue" group />
-  <Bar y="target" group fill={shadeBy('margin')} />   {/* each bar shaded by its margin */}
-  <Line y="trend" connectNulls />                      {/* one stroke across the gaps */}
-</Chart>
+interface Region {
+  region: string
+  revenue: number
+  target: number
+  margin: number
+  trend: number | null
+}
+
+const chart = (
+  <Chart data={regions} x="region" barWidth={28} barGap={0.2} barCategoryGap={0.4}>
+    <Bar<Region> y="revenue" group />
+    {/* each bar shaded by its margin */}
+    <Bar<Region> y="target" group fill={shadeBy<Region>('margin')} />
+    {/* one stroke across the gaps */}
+    <Line<Region> y="trend" connectNulls />
+  </Chart>
+)
 ```
 
 Bars on a time or numeric axis: `<Chart data={days} xValue="at" barSpan={86_400_000}>` with `<Axis x time />`

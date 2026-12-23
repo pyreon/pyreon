@@ -923,7 +923,7 @@ onMount(() => {
 })
 ```
 
-Work that must re-run when a signal changes stays an effect, created after mount: `onMount(() => { effect(() => { el.scrollTop = offset() }) })`. `pyreon/no-effect-in-mount` judges an effect by the same detector, so it accepts an imperative effect inside `onMount` and flags only a pure one there; every effect is accepted in exactly one placement. For `document.title` and other head tags, use `useHead(() => ({ title: 'Count: ' + count() }))` from `@pyreon/head`.
+Work that must re-run when a signal changes stays an effect, created after mount: `onMount(() => { effect(() => { document.documentElement.dataset.theme = theme() }) })`. `pyreon/no-effect-in-mount` judges an effect by the same detector, so it accepts an imperative effect inside `onMount` and flags only a pure one there; every effect is accepted in exactly one placement. For `document.title` and other head tags, use `useHead(() => ({ title: 'Count: ' + count() }))` from `@pyreon/head`.
 
 Pure effects (`effect(() => sum.set(a() + b()))`, `effect(() => console.log(count()))`) are **not** flagged. Foundation hooks (`@pyreon/hooks`, `@pyreon/rx`) are exempt via `exemptPaths` — they're the abstraction layer that wraps timers/listeners for users.
 
@@ -1089,11 +1089,13 @@ console.log(formatCompact(result))  // one line per diagnostic
 ### `isProjectDependency` / file-role utilities
 
 ```ts
-import { isProjectDependency, isTestFile, isPathExempt } from '@pyreon/lint'
+import { isPathExempt, isProjectDependency, isTestFile } from '@pyreon/lint'
 
-isProjectDependency('@pyreon/query', '/abs/path/to/file.ts') // dep-gating used by opt-in rules
+isProjectDependency('/abs/path/to/file.ts', '@pyreon/query') // true if the file's package.json lists it
 isTestFile('/abs/src/foo.test.ts')                            // true
-isPathExempt('/abs/src/foundation/x.ts', ['src/foundation/']) // true — the exemptPaths helper
+
+// In your own rule: is this file listed in the rule's `exemptPaths` option?
+if (isPathExempt(context)) return {}
 ```
 
 `@pyreon/lint` also re-exports import-analysis helpers used by the rules themselves — `extractImportInfo`, `getLocalName`, `importsName`, `isPyreonImport`, `isPyreonPackage`, and the `LineIndex` offset→line/column mapper — for authors building their own AST tooling on top of the same primitives.

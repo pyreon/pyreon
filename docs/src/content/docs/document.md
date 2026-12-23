@@ -380,7 +380,7 @@ createDocument().list(['First step', 'Second step'], { ordered: true })
 ### Code blocks
 
 ```tsx
-<Code language="typescript">const total = items.reduce((s, i) => s + i.price, 0)</Code>
+<Code language="typescript">{'const total = items.reduce((s, i) => s + i.price, 0)'}</Code>
 ```
 
 ### Links, dividers, spacers, quotes

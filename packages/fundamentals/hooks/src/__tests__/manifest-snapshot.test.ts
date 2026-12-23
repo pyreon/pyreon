@@ -16,14 +16,13 @@ import hooksManifest from '../manifest'
 describe('gen-docs — hooks snapshot', () => {
   it('renders @pyreon/hooks to its expected llms.txt bullet', () => {
     expect(renderLlmsTxtLine(hooksManifest)).toMatchInlineSnapshot(`"- [@pyreon/hooks](https://pyreon.dev/docs/reference/hooks): 65 signal-based hooks: state (useToggle/useCounter/usePrevious/useLatest/useControllableState), DOM (useEventListener/useClickOutside/useFocus/useHover/useFocusTrap/useFocusReturn/useInertOthers/useElementSize/useWindowResize/useWindowScroll/useScrollLock/useIntersection/useInfiniteScroll), responsive (useBreakpoint/useMediaQuery/useColorScheme/useSizeClass/useReducedMotion), timing (useDebouncedValue/useDebouncedCallback/useThrottledCallback/useInterval/useTimeout/useTimeAgo), interaction (useBluetooth/useSafeArea/useScreenOrientation/useDeviceMotion/useSpeech/useDeviceInfo/useCamera/useAudioRecorder/useWakeLock/useClipboard/useHaptics/useShare/useLinking/useNotifications/useBiometrics/useImagePicker/useFilePicker/useDialog/useKeyboard/useOnline/useAppState/useCrashReporter/useDocumentVisibility/useIdle), data (useFetch/useAuth/useDatabase/useGeolocation/useMap/useWebSocket/useSecureStorage/usePush/usePayments; \`MapView\` renders a \`useMap\` state), composition (useMergedRef/useUpdateEffect/useIsomorphicLayoutEffect). \`useControllableState({ value, defaultValue, onChange })\` is the canonical controlled/uncontrolled pattern. Every primitive in \`@pyreon/ui-primitives\` uses it. Reimplementing the \`isControlled + signal + getter\` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass \`value\` as a FUNCTION (\`() => props.checked\`) so the controlled prop read tracks reactively; \`defaultValue\` is a PLAIN value captured once as the uncontrolled initial."`)
-    expect(renderLlmsTxtLine(hooksManifest)).toMatchInlineSnapshot(`"- [@pyreon/hooks](https://pyreon.dev/docs/reference/hooks): 65 signal-based hooks: state (useToggle/useCounter/usePrevious/useLatest/useControllableState), DOM (useEventListener/useClickOutside/useFocus/useHover/useFocusTrap/useFocusReturn/useInertOthers/useElementSize/useWindowResize/useWindowScroll/useScrollLock/useIntersection/useInfiniteScroll), responsive (useBreakpoint/useMediaQuery/useColorScheme/useSizeClass/useReducedMotion), timing (useDebouncedValue/useDebouncedCallback/useThrottledCallback/useInterval/useTimeout/useTimeAgo), interaction (useBluetooth/useSafeArea/useScreenOrientation/useDeviceMotion/useSpeech/useDeviceInfo/useCamera/useAudioRecorder/useWakeLock/useClipboard/useHaptics/useShare/useLinking/useNotifications/useBiometrics/useImagePicker/useFilePicker/useDialog/useKeyboard/useOnline/useAppState/useCrashReporter/useDocumentVisibility/useIdle), data (useFetch/useAuth/useDatabase/useGeolocation/useMap/useWebSocket/useSecureStorage/usePush/usePayments; \`MapView\` renders a \`useMap\` state), composition (useMergedRef/useUpdateEffect/useIsomorphicLayoutEffect). \`useControllableState({ value, defaultValue, onChange })\` is the canonical controlled/uncontrolled pattern. Every primitive in \`@pyreon/ui-primitives\` uses it. Reimplementing the \`isControlled + signal + getter\` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass \`value\` as a FUNCTION (\`() => props.checked\`) so the controlled prop read tracks reactively; \`defaultValue\` is a PLAIN value captured once as the uncontrolled initial."`)
   })
 
   it('renders @pyreon/hooks to its expected llms-full.txt section — full body snapshot', () => {
     expect(renderLlmsFullSection(hooksManifest)).toMatchInlineSnapshot(`
       "## @pyreon/hooks — Signal-Based Hooks
 
-      Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers \`onUnmount\` for listeners/observers/timers), and signal-native: hooks return \`Signal<T>\` / \`Computed<T>\` accessors, never plain values, so consumers compose with \`effect\`/\`computed\` without re-bridging. \`useControllableState\` is the canonical controlled/uncontrolled pattern used by every \`@pyreon/ui-primitives\` component — never reimplement the \`isControlled + signal + getter\` shape by hand.
+      Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers \`onUnmount\` for listeners/observers/timers), and signal-native: a value that can change is a signal, an accessor or a property that reads one, so consumers compose with \`effect\`/\`computed\` without re-bridging. \`useControllableState\` is the canonical controlled/uncontrolled pattern used by every \`@pyreon/ui-primitives\` component — never reimplement the \`isControlled + signal + getter\` shape by hand.
 
       \`\`\`typescript
       import {
@@ -68,7 +67,7 @@ describe('gen-docs — hooks snapshot', () => {
       useFocusTrap(() => modalEl)                // traps Tab inside the element while it's present (null = inert)
       const scroll = useScrollLock()             // scroll.lock() / scroll.unlock() — one hold on the page lock shared with @pyreon/core lockScroll
 
-      // 5. Responsive — driven by theme breakpoints, NOT raw media queries.
+      // 5. Responsive — a breakpoint name, or the answer to one media query.
       const bp = useBreakpoint()                 // () => string — active breakpoint name ('xs'|'sm'|'md'|'lg'|'xl')
       const isMobile = useMediaQuery('(max-width: 640px)')
       const colorScheme = useColorScheme()       // Signal<'light' | 'dark'> from prefers-color-scheme
@@ -95,7 +94,7 @@ describe('gen-docs — hooks snapshot', () => {
       // 8. Composition primitives.
       const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
       useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-      useIsomorphicLayoutEffect(() => measure())          // useLayoutEffect on client, no-op on SSR
+      useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
 
       // 9. More state + lifecycle.
       const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
@@ -106,13 +105,13 @@ describe('gen-docs — hooks snapshot', () => {
 
       > **Use \`useControllableState\` for controlled/uncontrolled — never reimplement**: \`useControllableState({ value, defaultValue, onChange })\` is the canonical controlled/uncontrolled pattern. Every primitive in \`@pyreon/ui-primitives\` uses it. Reimplementing the \`isControlled + signal + getter\` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass \`value\` as a FUNCTION (\`() => props.checked\`) so the controlled prop read tracks reactively; \`defaultValue\` is a PLAIN value captured once as the uncontrolled initial.
       >
-      > **Hooks return signals, not plain values**: Every hook returns \`Signal<T>\` / \`Computed<T>\` / accessor objects — never plain values. Read by calling: \`size().width\`, \`bp().md\`, \`online()\`. This is the cost of fine-grained reactivity but the reward is composition: hooks chain into \`effect\` / \`computed\` directly without re-bridging into Pyreon's reactivity graph.
+      > **Two ways to read a value**: Most hooks give functions that you call: \`size().width\`, \`online()\`, \`open()\`. Some, such as \`useGeolocation\`, give an object whose properties read a signal: \`geo.latitude\`. In JSX write such a property in a function, \`{() => geo.latitude}\`, and never take it out by destructuring, or it stops changing. Both kinds work in \`effect\` and \`computed\`.
       >
       > **SSR-safe by construction**: Every hook that touches a browser API (\`window\`, \`document\`, \`navigator\`, \`IntersectionObserver\`, \`ResizeObserver\`, \`MediaQueryList\`) is guarded so SSR returns a sensible default and the listener is registered inside \`onMount\`. Do not wrap hook calls in \`if (typeof window !== "undefined")\` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
       >
       > **Auto-cleanup on unmount — never call \`addEventListener\` directly**: Every observer/listener/timer hook (\`useEventListener\`, \`useClickOutside\`, \`useElementSize\`, \`useIntersection\`, \`useInterval\`, \`useTimeout\`, \`useIdle\`, etc.) registers an \`onUnmount\` cleanup. In primitives, never reach for raw \`addEventListener\` / \`removeEventListener\` — use \`useEventListener\`. The framework lint rules \`pyreon/no-raw-addeventlistener\` and \`pyreon/no-raw-setinterval\` flag direct DOM listener / timer registration in component code.
       >
-      > **\`useBreakpoint\` reads the theme, \`useMediaQuery\` is raw**: \`useBreakpoint()\` reads \`theme.breakpoints\` so swapping themes (or unit systems) Just Works — use it for layout decisions tied to the design system. \`useMediaQuery("(max-width: 640px)")\` is a raw media-query escape hatch — use it for one-off queries that don't correspond to a theme breakpoint (\`(prefers-contrast: more)\`, \`(orientation: landscape)\`, etc.).
+      > **\`useBreakpoint\` gives a name, \`useMediaQuery\` answers one query**: \`useBreakpoint()\` gives the name of the current breakpoint, such as \`"md"\`. It has its own widths and does not read the theme: pass your map, \`useBreakpoint({ phone: 0, tablet: 768 })\`, to use yours. \`useMediaQuery("(prefers-contrast: more)")\` is \`true\` or \`false\` for any media query.
       "
     `)
   })

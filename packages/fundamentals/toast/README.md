@@ -118,15 +118,14 @@ The Toaster:
 ## Loading → success/error via `toast.promise`
 
 ```ts
-const id = toast.promise(fetch('/api/save'), {
+const saved = await toast.promise(saveTodo(), {
   loading: 'Saving…',
-  success: (response) => `Saved (${response.status})`,
-  error: (err) => `Failed: ${(err as Error).message}`,
+  success: (todo) => `Saved "${todo.title}"`,
+  error: (err) => `Not saved: ${err instanceof Error ? err.message : 'unknown error'}`,
 })
-
-// Returns the toast ID — use to dismiss manually if needed
-toast.dismiss(id)
 ```
+
+`toast.promise` returns the promise you passed in, so you can `await` the result. A rejected promise still rejects: catch it where you call it.
 
 `success` and `error` accept either a `string`/`VNodeChild` or a function `(data) => string|VNodeChild` so the eventual message can read the resolved value.
 

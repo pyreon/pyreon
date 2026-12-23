@@ -83,14 +83,14 @@ Pyreon ships `llms.txt`, `llms-full.txt`, and a real [MCP server](/docs/mcp) (`g
 
 ## How it compares, in one table
 
-| | **Pyreon** | Solid | React | Vue | Svelte |
+| | **Pyreon** | Solid 1.9 | React 19 | Vue 3 | Svelte 5 |
 | --- | --- | --- | --- | --- | --- |
 | Reactivity | fine-grained signals | fine-grained signals | VDOM + hooks | proxy + VDOM | compiled signals |
 | Re-renders components | no | no | yes | yes | no |
 | Full-stack meta-framework | built-in (zero) | SolidStart | Next/Remix | Nuxt | SvelteKit |
 | AI-native docs (llms + MCP) | yes | no | no | no | no |
-| Synthetic bench (this suite) | leads most ops | close behind (leads deep-tree mount) | mid | mid | mid |
-| Retained memory | lowest (tied with Preact) | low | highest of the suite | mid | mid |
+| Create 10,000 rows (our own benchmark) | 74.3ms | 80.5ms | 198.6ms | 75.9ms | 89.9ms |
+| Memory after that benchmark | 3.16MB | 3.23MB (and less than Pyreon for a mounted component tree) | 3.56MB | 3.37MB | 3.33MB |
 | Ecosystem maturity | young | growing | huge | huge | large |
 
 Pick the framework whose trade-offs match your project. For a lot of apps that's still React or Vue, and that's a fine answer. Pyreon is built for the cases where fine-grained reactivity, an integrated full-stack story, and AI-native tooling matter more than ecosystem size — and it tries to be honest about the rest.

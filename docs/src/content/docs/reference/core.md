@@ -76,11 +76,11 @@ const Page = (props: { items: { id: number; name: string }[]; loggedIn: () => bo
 )
 
 // Props utilities — preserve reactivity
-const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-  const [local, rest] = splitProps(props, ["class", "size"])
+const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+  const [local, rest] = splitProps(props, ["class", "size", "children"])
   const merged = mergeProps({ size: "md" }, local)
   const id = createUniqueId()
-  return <button id={id} {...rest} class={cx(["btn", `btn-${merged.size}`, local.class])} />
+  return <button id={id} class={cx(["btn", `btn-${merged.size}`, local.class])} {...rest}>{local.children}</button>
 }
 
 // Code splitting
@@ -113,7 +113,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => cardEl()?.focus())
+  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }
 ```
@@ -124,7 +124,7 @@ const Card = () => {
 | --- | --- | --- |
 | [`h`](#h-function) | function | Create a VNode from a component function, HTML tag string, or symbol (Fragment, Portal). |
 | [`Fragment`](#fragment-constant) | constant | Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. |
-| [`onMount`](#onmount-function) | function | Register a callback that runs after the component mounts into the DOM. |
+| [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser, when the elements of the component exist. |
 | [`onUnmount`](#onunmount-function) | function | Register a callback that runs when the component is removed from the DOM. |
 | [`onUpdate`](#onupdate-function) | function | Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). |
 | [`onErrorCaptured`](#onerrorcaptured-function) | function | Register an error handler that captures errors thrown by descendant components. |
@@ -227,7 +227,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
 onMount(fn: () => CleanupFn | void): void
 ```
 
-Register a callback that runs after the component mounts into the DOM. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
+Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
 
 **Example**
 
@@ -249,7 +249,7 @@ const Timer = () => {
 - Forgetting cleanup: `onMount(() => { const id = setInterval(...) })` leaks the interval. Return cleanup: `return () => clearInterval(id)`
 - Using `onMount` + separate `onUnmount` for paired setup/teardown — prefer returning cleanup from `onMount` instead
 - Calling `onMount` inside an `effect()` or async callback — it only works during synchronous component setup
-- Accessing DOM refs before mount — the callback runs AFTER mount, which is the right place for DOM measurements
+- Focusing or measuring directly in `onMount`: the element may not be in the page yet, so `focus()` does nothing and its size is 0. Do it one microtask later: `onMount(() => queueMicrotask(() => ref.current?.focus()))`
 
 **See also:** `onUnmount` · `onUpdate`
 
@@ -746,14 +746,14 @@ The controlled/uncontrolled state pattern, as one primitive. Returns a `[getter,
 **Example**
 
 ```tsx
-const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void }) => {
-  const [own, rest] = splitProps(props, ["checked", "onChange"])
+const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) => {
+  const [own, rest] = splitProps(props, ["checked", "onChange", "children"])
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? "true" : "false")} onClick={() => setChecked(!checked())} />
+  return <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>{own.children}</button>
 }
 ```
 
@@ -842,13 +842,14 @@ Split a props object into two parts: the picked keys and the rest. Both halves p
 
 ```tsx
 const Button = (props: { class?: string; onClick: () => void; children: VNodeChild }) => {
-  const [local, rest] = splitProps(props, ["class"])
-  return <button {...rest} class={cx(["btn", local.class])} />
+  const [local, rest] = splitProps(props, ["class", "children"])
+  return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }
 ```
 
 **Common mistakes**
 
+- Spreading `rest` on an HTML element in a form that reads it once: an attribute after the spread (`<button {...rest} class="btn">`), a component written inside (`<button {...rest}><Icon /></button>`) or a self-closing tag (`<input {...rest} />`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, `<input {...rest} value={props.value} />`
 - `const { class: cls, ...rest } = props` — destructuring captures once, loses reactivity. Use `splitProps(props, ["class"])`
 - Passing a non-props object — `splitProps` relies on reactive getter descriptors that the compiler creates on props objects
 - Forgetting that symbol-keyed props are preserved — `splitProps` uses `Reflect.ownKeys` so symbols (like `REACTIVE_PROP`) survive
@@ -993,7 +994,7 @@ Create a mutable ref object (`{ current: T | null }`) for holding DOM element re
 
 ```tsx
 const inputRef = createRef<HTMLInputElement>()
-onMount(() => inputRef.current?.focus())
+onMount(() => queueMicrotask(() => inputRef.current?.focus()))
 return <input ref={inputRef} />
 ```
 

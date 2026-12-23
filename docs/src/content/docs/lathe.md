@@ -646,10 +646,14 @@ and unique (file names case-insensitively) — and a collision names both sides.
 ### Format the output (`format`)
 
 ```ts
+// pyreon.config.ts
 import { format as prettier } from 'prettier'
 
-lathe: {
-  format: (code, path) => prettier(code, { filepath: path }),
+export default {
+  lathe: {
+    input: './openapi.yaml',
+    format: (code: string, path: string) => prettier(code, { filepath: path }),
+  },
 }
 ```
 

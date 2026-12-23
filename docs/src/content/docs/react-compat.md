@@ -16,44 +16,47 @@ The compat layer is at **near-full public-API parity** with React, not complete 
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/react-compat
+npm install @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+npm install -D vite @pyreon/vite-plugin
 ```
 
 ```bash [bun]
-bun add @pyreon/react-compat
+bun add @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/react-compat
+pnpm add @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+pnpm add -D vite @pyreon/vite-plugin
 ```
 
 ```bash [yarn]
-yarn add @pyreon/react-compat
+yarn add @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+yarn add -D vite @pyreon/vite-plugin
 ```
 
 :::
 
 ## Quick Start
 
-Replace your React imports:
+**1. Turn the layer on** in the Vite config:
 
-```tsx
-// Before
-import { useState, useEffect, memo } from 'react'
-import { createRoot } from 'react-dom/client'
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-// After
-import { useState, useEffect, memo } from '@pyreon/react-compat'
-import { createRoot } from '@pyreon/react-compat/dom'
+export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
 ```
 
-Then use hooks exactly as you would in React:
+The option points every import from `react` and `react-dom` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the first hook fails.
 
-```tsx
-import { useState, useEffect, memo } from '@pyreon/react-compat'
-import { createRoot } from '@pyreon/react-compat/dom'
+**2. Keep your code.** Named imports stay as they are:
 
-const Counter = memo(() => {
+```tsx title="src/main.tsx"
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+
+function Counter() {
   const [count, setCount] = useState(0)
 
   useEffect(() => {
@@ -61,15 +64,20 @@ const Counter = memo(() => {
   }, [count])
 
   return (
-    <div>
-      <p>Count: {count}</p>
-      <button onClick={() => setCount((prev) => prev + 1)}>Increment</button>
-    </div>
+    <button className="counter" onClick={() => setCount((previous) => previous + 1)}>
+      Clicked {count} times
+    </button>
   )
-})
+}
 
 createRoot(document.getElementById('app')!).render(<Counter />)
 ```
+
+The default imports, `import React from 'react'` and `import ReactDOM from 'react-dom/client'`, do not load ([#5553](https://github.com/pyreon/pyreon/issues/5553)). Write `import * as React from 'react'`, and `React.useState` and the rest work.
+
+Keep `@types/react` and `@types/react-dom` installed, and your editor checks this code as before. You can also import from `@pyreon/react-compat` and `@pyreon/react-compat/dom` directly, which is the same code. The examples below use names from there.
+
+A component written for Pyreon itself needs one extra step in such an app: see [Your own Pyreon components](/docs/native-compat#your-own-pyreon-components).
 
 ## Key Differences from React
 
@@ -81,7 +89,7 @@ createRoot(document.getElementById('app')!).render(<Counter />)
 | **Nested child state across an _ancestor_ re-render** | Preserved (reconciliation by position/key) | **Reset** -- a parent re-render rebuilds the child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to initial and `useEffect([])` re-fires. Lift such state up, or avoid re-rendering the ancestor. (`memo` does not prevent this.) |
 | Class components                                      | Full lifecycle support                     | **Unsupported** -- `Component` / `PureComponent` are stubs; `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, `render()` returns `null` |
 | Concurrent mode                                       | `useTransition` / `useDeferredValue` defer updates | **No-ops** -- all updates are synchronous; `useTransition` returns `[false, fn => fn()]`, `useDeferredValue` / `startTransition` / `flushSync` are synchronous pass-throughs |
-| `useLayoutEffect` / `useInsertionEffect`              | Distinct timing (sync before paint / before mutations) | Same as `useEffect` -- Pyreon has no layout/paint distinction                                                                                                                                                            |
+| `useLayoutEffect` / `useInsertionEffect`              | Distinct timing (sync before paint / before mutations) | Both run before the elements are in the page; measure in [`useEffect`](#uselayouteffect)                                                                                                                                                            |
 | `version`                                             | Real React version                         | Reports `19.0.0-pyreon`                                                                                                                                                                                                              |
 
 ### Reading State
@@ -297,7 +305,7 @@ useEffect(() => {
 // DOM measurement
 function AutoSizeTextarea() {
   const [text, setText] = useState('')
-  const ref = useRef<HTMLTextAreaElement>()
+  const ref = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     const el = ref.current
@@ -318,7 +326,7 @@ function AutoSizeTextarea() {
 // Intersection observer
 function LazyImage(props: { src: string }) {
   const [visible, setVisible] = useState(false)
-  const ref = useRef<HTMLDivElement>()
+  const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const el = ref.current
@@ -362,7 +370,7 @@ function useMediaQuery(query: string): boolean {
 
 #### `useLayoutEffect`
 
-Alias for `useEffect`. Pyreon does not distinguish between layout and passive effects. In React, `useLayoutEffect` fires synchronously before browser paint; in Pyreon, all effects run synchronously.
+Runs at the end of each render, before the elements of that render are in the page. A ref is `null` the first time, and afterwards the element still has its old content. Measure in `useEffect` instead: here it runs before the browser paints, so nothing flickers.
 
 ### Memoization
 
@@ -443,7 +451,9 @@ function memo<P>(
 ): (props: P) => VNodeChild
 ```
 
-Wraps a component to skip re-render when its props are shallowly equal -- exactly like React. As in React, a render the component triggers itself (its own `useState` / `useReducer` update, a context it reads, `useSyncExternalStore`) is never skipped. Each `<MemoComp />` usage gets its own per-instance props/result cache. Pass a custom `areEqual` to override the default shallow comparison.
+Compares a component's props before it runs again: shallowly, or with your `areEqual`. As in React, an update the component starts itself (its own `useState` / `useReducer`, a context it reads, `useSyncExternalStore`) is never skipped.
+
+**Different from React:** when a parent component updates, its children are mounted again, and a memoized child runs again too, even with equal props ([known limitation](#known-limitation-a-parent-re-render-mounts-its-children-again)). Your `memo` wrappers can stay. If the work in a child is expensive, do it with `useMemo` in the component whose state changes, and pass the result down: there it runs again only when its dependencies change. In a child of that component, `useMemo` starts over with each update.
 
 ```tsx
 const MyComponent = memo((props: { name: string }) => <div>{props.name}</div>)
@@ -459,10 +469,10 @@ function useRef<T>(initial: T | null): { current: T | null }
 function useRef<T = undefined>(): { current: T | undefined }
 ```
 
-Returns a mutable `&#123; current &#125;` object, identical in shape to React's ref. Like React, `useRef()` with no argument starts at `undefined`; use `useRef<HTMLInputElement>(null)` for a DOM ref.
+Returns a mutable `{ current }` object, identical in shape to React's ref. Like React, `useRef()` with no argument starts at `undefined`; use `useRef<HTMLInputElement>(null)` for a DOM ref.
 
 ```tsx
-const inputRef = useRef<HTMLInputElement>()
+const inputRef = useRef<HTMLInputElement>(null)
 
 // Attach to an element
 <input ref={inputRef} />
@@ -476,7 +486,7 @@ inputRef.current?.focus()
 ```tsx
 function Stopwatch() {
   const [elapsed, setElapsed] = useState(0)
-  const intervalRef = useRef<number>()
+  const intervalRef = useRef<number | null>(null)
 
   const start = () => {
     intervalRef.current = window.setInterval(() => {
@@ -486,7 +496,7 @@ function Stopwatch() {
 
   const stop = () => {
     if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current!)
+      clearInterval(intervalRef.current)
       intervalRef.current = null
     }
   }
@@ -521,7 +531,7 @@ interface FancyInputAPI {
 }
 
 function FancyInput(props: { ref?: { current: FancyInputAPI | null } }) {
-  const inputRef = useRef<HTMLInputElement>()
+  const inputRef = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState('')
 
   useImperativeHandle(props.ref, () => ({
@@ -544,7 +554,7 @@ function FancyInput(props: { ref?: { current: FancyInputAPI | null } }) {
 
 // Parent component
 function Form() {
-  const fancyRef = useRef<FancyInputAPI>()
+  const fancyRef = useRef<FancyInputAPI>(null)
 
   return (
     <div>
@@ -684,9 +694,12 @@ function AccessibleCombobox() {
   const [open, setOpen] = useState(false)
 
   return (
-    <div role="combobox" aria-expanded={open} aria-owns={listboxId}>
+    <div>
+      <label for={inputId}>Fruit</label>
       <input
         id={inputId}
+        role="combobox"
+        aria-expanded={open}
         aria-autocomplete="list"
         aria-controls={listboxId}
         onFocus={() => setOpen(true)}
@@ -694,8 +707,8 @@ function AccessibleCombobox() {
       />
       {open && (
         <ul id={listboxId} role="listbox" aria-labelledby={inputId}>
-          <li role="option">Option 1</li>
-          <li role="option">Option 2</li>
+          <li role="option" aria-selected="false">Apple</li>
+          <li role="option" aria-selected="false">Cherry</li>
         </ul>
       )}
     </div>
@@ -806,7 +819,7 @@ function Modal(props: { open: boolean; children: VNodeChild }) {
 ```tsx
 function Dropdown(props: { trigger: VNodeChild; children: VNodeChild }) {
   const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLDivElement>()
+  const triggerRef = useRef<HTMLDivElement>(null)
 
   return (
     <div ref={triggerRef} onClick={() => setOpen((prev) => !prev)}>
@@ -834,7 +847,7 @@ function Dropdown(props: { trigger: VNodeChild; children: VNodeChild }) {
 #### `lazy`
 
 ```ts
-function lazy<P>(load: () => Promise<{ default: ComponentFn<P> }>): LazyComponent<P>
+function lazy<P extends object>(load: () => Promise<{ default: ComponentFn<P> }>): LazyComponent<P>
 ```
 
 Wraps a dynamic import. The returned component renders `null` until the module resolves. Pair with `<Suspense>` to show a fallback.
@@ -931,34 +944,6 @@ async function fetchAndUpdate() {
 
 ### Additional Exports
 
-#### `createSelector`
-
-```ts
-function createSelector<T>(source: () => T): (key: T) => boolean
-```
-
-An O(1) equality selector from `@pyreon/reactivity`. Useful for large lists where only the selected item should react to selection changes. No direct React equivalent. Its `source` is a Pyreon accessor, so pass `() => selectedId` when bridging from a `useState` value.
-
-```tsx
-function SelectableList(props: { items: Item[] }) {
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  const isSelected = createSelector(() => selectedId)
-
-  return (
-    <ul>
-      {props.items.map((item) => (
-        <li
-          class={isSelected(item.id) ? 'selected' : ''}
-          onClick={() => setSelectedId(item.id)}
-        >
-          {item.name}
-        </li>
-      ))}
-    </ul>
-  )
-}
-```
-
 #### Lifecycle Hooks
 
 `@pyreon/react-compat` does not export `onMount` / `onUnmount` / `onUpdate`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`, and they only work in a component that runs in Pyreon's setup frame — in a compat app that means a component marked with [`nativeCompat()`](/docs/native-compat), because compat-wrapped components run their body inside a re-rendering accessor:
@@ -994,7 +979,16 @@ function SafeWrapper(props: { children: VNodeChild }) {
 
 #### Other exports
 
-Also exported, with React semantics: `cloneElement`, `isValidElement`, `useSyncExternalStore`, `useDebugValue` (a no-op), `useActionState`, `use()` (reads a context or unwraps a promise), and `Profiler` (renders its children; `onRender` is not called).
+| Export | Behaviour |
+| --- | --- |
+| `createElement`, `h`, `Fragment` | Build elements without JSX. `h` is the same function as `createElement`. |
+| `cloneElement`, `isValidElement`, `createRef` | As in React. |
+| `useSyncExternalStore`, `useActionState` | As in React. |
+| `use()` | Reads a context. With a promise that is still pending, nothing is shown, also inside `<Suspense>` ([#5449](https://github.com/pyreon/pyreon/issues/5449)): load the data in `useEffect` and keep it in `useState`. |
+| `act` | Runs a function and waits for its updates, for tests. |
+| `batch` | Groups several updates into one, from `@pyreon/reactivity`. |
+| `useDebugValue` | Does nothing. |
+| `Profiler` | Renders its children. `onRender` is not called. |
 
 ## DOM Entry Point
 
@@ -1098,35 +1092,45 @@ function Parent() {
 
 ### Third-Party React Libraries
 
-Libraries that depend on React internals (reconciler, fiber, etc.) will not work with `@pyreon/react-compat`. Libraries that only use the public hook API (`useState`, `useEffect`, etc.) may work with alias configuration:
+`pyreon({ compat: 'react' })` also covers the imports inside your dependencies. No `resolve.alias` is needed. These libraries were tried in a browser:
 
-```ts
-// vite.config.ts
-export default defineConfig({
-  resolve: {
-    alias: {
-      react: '@pyreon/react-compat',
-      'react-dom': '@pyreon/react-compat/dom',
-      'react-dom/client': '@pyreon/react-compat/dom',
-    },
-  },
-})
+| Library | Result |
+| --- | --- |
+| `@tanstack/react-query` | Works |
+| `zustand/vanilla` with `useSyncExternalStore` | Works, see below |
+| `zustand` (`create`), `jotai`, `swr`, `react-hook-form`, `@xyflow/react` | Stops the build: the library uses React's default import ([#5553](https://github.com/pyreon/pyreon/issues/5553)) |
+| `virtua` | Shows no rows: it measures in a layout effect ([#5543](https://github.com/pyreon/pyreon/issues/5543)) |
+| `react-error-boundary` | Fails: it is a class component. Use [`ErrorBoundary`](#suspense-errorboundary) of the layer |
+
+A zustand store works through its vanilla entry:
+
+```tsx
+import { useSyncExternalStore } from 'react'
+import { createStore } from 'zustand/vanilla'
+
+const counter = createStore(() => ({ count: 0 }))
+const increment = () => counter.setState((state) => ({ count: state.count + 1 }))
+
+export function Counter() {
+  const count = useSyncExternalStore(counter.subscribe, () => counter.getState().count)
+  return <button onClick={increment}>Clicked {count} times</button>
+}
 ```
+
+A library that needs the inside of React does not work: one with its own renderer, one that reads React's internal fields, or one built on class components. An import that the layer does not provide, such as `react-dom/server`, prints a warning that names it.
 
 ### forwardRef
 
 `forwardRef` is implemented as a pass-through — the render function receives `(props, ref)` and the ref is merged into props, so existing `forwardRef` code keeps working. In new Pyreon code you can also pass refs as regular props directly:
 
 ```tsx
-// forwardRef still works
-const FancyInput = forwardRef<HTMLInputElement, Props>((props, ref) => (
+// Code with forwardRef from 'react' stays as it is
+const TextInput = forwardRef<HTMLInputElement, { name: string }>((props, ref) => (
   <input ref={ref} {...props} />
 ))
 
-// Or just pass ref as a prop
-const FancyInput = (props: Props & { ref?: Ref<HTMLInputElement> }) => (
-  <input ref={props.ref} {...props} />
-)
+// In new code, ref is an ordinary prop
+const PlainInput = (props: { name: string; ref?: Ref<HTMLInputElement> }) => <input {...props} />
 ```
 
 ### React.Children
@@ -1135,7 +1139,7 @@ The `Children` API is supported (`map`, `forEach`, `count`, `toArray`, `only`), 
 
 ### Class components
 
-`Component` / `PureComponent` exist for import compatibility, but they are stubs: `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, and `render()` returns `null`. Refactor class components to function components with hooks, and use `onMount` / `onUnmount` from `@pyreon/core` for lifecycle.
+`Component` / `PureComponent` exist for import compatibility, but they are stubs: `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, and `render()` returns `null`. Change them to function components with hooks. `useEffect` with an empty list takes the place of `componentDidMount`, and the function it returns that of `componentWillUnmount`.
 
 ### Strict Mode
 
@@ -1143,7 +1147,7 @@ The `Children` API is supported (`map`, `forEach`, `count`, `toArray`, `only`), 
 
 ## Migration Checklist
 
-1. Replace `react` / `react-dom` imports with `@pyreon/react-compat` / `@pyreon/react-compat/dom`.
+1. Turn the layer on with `pyreon({ compat: 'react' })` in `vite.config.ts`. Imports from `react` and `react-dom` can stay.
 2. Hook state reads are unchanged -- `useState` / `useReducer` / `useMemo` return values directly (`count`, not `count()`), and deps arrays are honored, so most hook code ports as-is.
 3. Lift any state that must survive an **ancestor** re-render -- a parent re-render rebuilds the child subtree, resetting nested `useState` and re-firing `useEffect([])`.
 4. Refactor class components to function components with hooks -- `Component` / `PureComponent` are stubs (`setState` / `forceUpdate` warn-and-no-op, lifecycle never fires).

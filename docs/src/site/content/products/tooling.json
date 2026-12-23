@@ -300,12 +300,12 @@
   {
    "title": "Gate every pull request",
    "text": "One job prints annotations on the diff and fails when an error finding is left. Warnings still lower the score but do not fail the job.",
-   "code": "# .github/workflows/health.yml\nname: Health\non: [pull_request]\njobs:\n  doctor:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx pyreon doctor --gha --ci"
+   "code": "# .github/workflows/health.yml\nname: Health\non: [pull_request]\njobs:\n  doctor:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx @pyreon/cli doctor --gha --ci"
   },
   {
    "title": "Block the commit, not the review",
    "text": "With no paths, `pyreon check` scans files changed since HEAD plus untracked ones and exits 1 on any finding. Silence a line you mean with `// pyreon-lint-ignore <code>`.",
-   "code": "#!/bin/sh\n# .githooks/pre-commit  (git config core.hooksPath .githooks)\nexec bunx pyreon check"
+   "code": "#!/bin/sh\n# .githooks/pre-commit  (git config core.hooksPath .githooks)\nexec bunx @pyreon/cli check"
   },
   {
    "title": "Prove a theme switch leaves the cart alone",

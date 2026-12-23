@@ -33,35 +33,68 @@ yarn add @pyreon/form
 
 :::
 
-## One option shape
+## Quick Start
 
-`useForm({ initialValues, validators, onSubmit })` declares a form; `initialValues` types it end to end. To read fields from context instead of passing the form down, render it through `<Form of={form}>` (or `<FormProvider>`) and call `useField('name')` in the input components — see the [Form fields pattern](/docs/patterns/form-fields).
+A form with labels, error messages, a message for a failed request, and a button that is off while the form is sent:
 
-Earlier versions also accepted `useForm({ fields: [field('email', '', validator), …] })`, a translation to the same options. It was removed in 0.55 together with `field()`; `pyreon upgrade` rewrites it (codemod `form-use-form-fields`).
-
-## Basic Usage
-
-Use `useForm` to create a form with initial values, validators, and a submit handler.
-
-```ts
+```tsx
 // @check
+import { Show } from '@pyreon/core'
 import { useForm } from '@pyreon/form'
 
-declare function loginApi(values: unknown): Promise<void>
+type Account = { email: string; password: string }
 
-const form = useForm({
-  initialValues: { email: '', password: '', remember: false },
-  validators: {
-    email: (value) => (!value ? 'Email is required' : undefined),
-    password: (value) => (value.length < 8 ? 'Password must be at least 8 characters' : undefined),
-  },
-  onSubmit: async (values) => {
-    await loginApi(values)
-  },
-})
+async function createAccount(values: Account) {
+  const response = await fetch('/api/accounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(values),
+  })
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
+}
+
+export function SignUp() {
+  const form = useForm({
+    initialValues: { email: '', password: '' },
+    validators: {
+      email: (value) => (value.includes('@') ? undefined : 'Enter your email address'),
+      password: (value) => (value.length >= 8 ? undefined : 'Use at least 8 characters'),
+    },
+    onSubmit: createAccount,
+  })
+  const { email, password } = form.fields
+
+  return (
+    <form onSubmit={form.handleSubmit}>
+      <label {...form.labelProps('email')}>Email</label>
+      <input type="email" autoComplete="email" {...form.register('email')} />
+      <p {...form.errorProps('email')}>{email.touched() ? email.error() : ''}</p>
+
+      <label {...form.labelProps('password')}>Password</label>
+      <input type="password" autoComplete="new-password" {...form.register('password')} />
+      <p {...form.errorProps('password')}>{password.touched() ? password.error() : ''}</p>
+
+      <Show when={form.submitError() != null}>
+        <p role="alert">Your account could not be created. Please try again.</p>
+      </Show>
+
+      <button type="submit" disabled={form.isSubmitting()}>
+        {form.isSubmitting() ? 'Creating…' : 'Create account'}
+      </button>
+    </form>
+  )
+}
 ```
 
-`useForm` must be called inside a Pyreon component (it uses `onUnmount` for debounce timer cleanup).
+- `initialValues` lists the fields and gives them their types.
+- A validator returns the message to show, or `undefined` when the value is fine.
+- `register()` connects an input to its field. `labelProps()` and `errorProps()` connect the label and the message, also for screen readers.
+- `handleSubmit` checks every field first. If one is not valid, it moves the focus there and does not call `onSubmit`.
+- An error thrown in `onSubmit` ends up in `form.submitError()`.
+
+Call `useForm` inside a component, so that each visitor and each place on the page gets a form of its own.
+
+An error appears when the user leaves a field, not while they type. Try it:
 
 <Example file="./examples/form/field-validation-error-gating-on-blur" title="Field validation — error gating on blur" />
 
@@ -360,7 +393,7 @@ Each field in `form.fields` has its own reactive state with fine-grained signals
 ```ts
 const { fields } = form
 
-// Reactive reads -- trigger re-render in components
+// Signals: a read in the JSX stays up to date
 fields.email.value() // current value (e.g., "alice@example.com")
 fields.email.error() // validation error or undefined
 fields.email.touched() // true after first blur
@@ -415,7 +448,7 @@ form.fields.tags.setValue(['a', 'b'])
 form.fields.tags.dirty() // false
 ```
 
-Object fields compare keys and values shallowly:
+Objects are compared by their content, at every depth:
 
 ```ts
 const form = useForm({
@@ -606,69 +639,33 @@ const form = useForm({
 
 Async validators use version tracking to discard stale results. If the value changes while an async validator is running, the result of the stale validation is ignored.
 
-### Validation with Zod Integration
+### Validation with Zod, Valibot or ArkType
 
-Use the `schema` option to integrate with Zod or similar validation libraries:
+Pass the schema as it is:
 
-```ts
+```tsx
+import { useForm } from '@pyreon/form'
 import { z } from 'zod'
 
-const loginSchema = z.object({
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(8, 'Must be at least 8 characters'),
+const account = z.object({
+  email: z.string().trim().email('Enter your email address'),
+  password: z.string().min(8, 'Use at least 8 characters'),
 })
 
-const form = useForm({
-  initialValues: { email: '', password: '' },
-  schema: (values) => {
-    const result = loginSchema.safeParse(values)
-    if (result.success) return {}
+function SignUp() {
+  const form = useForm({
+    initialValues: { email: '', password: '' },
+    schema: account,
+    onSubmit: (values) => createAccount(account.parse(values)),
+  })
 
-    const errors: Partial<Record<string, string>> = {}
-    for (const issue of result.error.issues) {
-      const field = issue.path[0] as string
-      if (field && !errors[field]) {
-        errors[field] = issue.message
-      }
-    }
-    return errors
-  },
-  onSubmit: async (values) => {
-    /* ... */
-  },
-})
+  // …
+}
 ```
 
-### Validation with Valibot Integration
+Each message goes to the field that it belongs to. Valibot, ArkType and Pyreon's own [`s`](/docs/validate) work the same way.
 
-```ts
-import * as v from 'valibot'
-
-const schema = v.object({
-  email: v.pipe(v.string(), v.email('Invalid email')),
-  password: v.pipe(v.string(), v.minLength(8, 'Too short')),
-})
-
-const form = useForm({
-  initialValues: { email: '', password: '' },
-  schema: (values) => {
-    const result = v.safeParse(schema, values)
-    if (result.success) return {}
-
-    const errors: Partial<Record<string, string>> = {}
-    for (const issue of result.issues) {
-      const field = issue.path?.[0]?.key as string
-      if (field && !errors[field]) {
-        errors[field] = issue.message
-      }
-    }
-    return errors
-  },
-  onSubmit: async (values) => {
-    /* ... */
-  },
-})
-```
+The schema checks the values and does not change them. `onSubmit` receives what the user typed, so call `account.parse(values)` when the schema trims or converts something, as above.
 
 ### Validation Timing Examples
 
@@ -810,7 +807,7 @@ The primary submit handler. When called:
 4. Marks all fields as touched
 5. Runs validation on all fields (field-level then schema-level)
 6. If all valid, sets `isSubmitting` to `true` and calls `onSubmit`
-7. If `onSubmit` throws, captures the error in `submitError` and re-throws
+7. If `onSubmit` throws, stores the error in `submitError`. `handleSubmit({ rethrow: true })` also throws it again
 
 ```tsx
 // Use directly as form onSubmit handler
@@ -1378,12 +1375,7 @@ function LoginForm() {
         <label {...form.labelProps('email')}>Email</label>
         <input type="email" {...form.register('email')} />
         <span class="error" {...form.errorProps('email')}>
-          {() => {
-            // Read both signals every time, so a later error still repaints.
-            const error = form.fields.email.error()
-
-            return form.fields.email.touched() ? (error ?? '') : ''
-          }}
+          {form.fields.email.touched() ? form.fields.email.error() : ''}
         </span>
       </div>
 
@@ -1391,12 +1383,7 @@ function LoginForm() {
         <label {...form.labelProps('password')}>Password</label>
         <input type="password" {...form.register('password')} />
         <span class="error" {...form.errorProps('password')}>
-          {() => {
-            // Read both signals every time, so a later error still repaints.
-            const error = form.fields.password.error()
-
-            return form.fields.password.touched() ? (error ?? '') : ''
-          }}
+          {form.fields.password.touched() ? form.fields.password.error() : ''}
         </span>
       </div>
 
@@ -1405,7 +1392,7 @@ function LoginForm() {
         Remember me
       </label>
 
-      {form.submitError() && (
+      {form.submitError() != null && (
         <div class="error-banner">{(form.submitError() as Error).message}</div>
       )}
 
@@ -1631,10 +1618,10 @@ form.fields.tags.value() // string[]
 form.fields.name.setValue(42)
 ```
 
-You can also provide an explicit type parameter:
+You can also provide the type yourself. Use `type`, because an `interface` is not accepted here:
 
 ```ts
-interface ProfileForm {
+type ProfileForm = {
   name: string
   bio: string
   website: string

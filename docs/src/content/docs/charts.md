@@ -35,6 +35,28 @@ The package has three entries:
 
 <PackageBadge name="@pyreon/charts" href="/docs/charts" />
 
+## Installation
+
+:::code-group
+
+```bash [npm]
+npm install @pyreon/charts
+```
+
+```bash [bun]
+bun add @pyreon/charts
+```
+
+```bash [pnpm]
+pnpm add @pyreon/charts
+```
+
+```bash [yarn]
+yarn add @pyreon/charts
+```
+
+:::
+
 ## Quick start
 
 ```tsx

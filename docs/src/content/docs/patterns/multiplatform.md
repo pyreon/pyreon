@@ -1,6 +1,6 @@
 ---
 title: 'Multiplatform app (one source → web + iOS + Android)'
-summary: 'Write ONE .tsx that PMTC compiles to SwiftUI + Compose. Stay inside the supported declarative subset + the 22 canonical primitives. @pyreon/charts (first-party engine, <Chart> + marks) and @pyreon/flow render natively; @pyreon/query lowers ONLY useQuery (+ useStream) — useMutation / useInfiniteQuery / useQueryClient do not; web-only packages (code editor, rich-text, table) run only via a <WebView>. Knowing the boundary is how you build native correctly first-try.'
+summary: 'Write ONE .tsx that PMTC compiles to SwiftUI + Compose. Stay inside the supported declarative subset + the 22 canonical primitives. @pyreon/charts (first-party engine, <Chart> + marks) and @pyreon/flow render natively; from @pyreon/query, useQuery, useStream, useQueryClient, useMutation over a same-file @pyreon/http endpoint and useInfiniteQuery over a plain GET fetch lower, the Suspense hooks do not; web-only packages (code editor, rich-text, table) run only via a <WebView>. Knowing the boundary is how you build native correctly first-try.'
 seeAlso: [routing-setup, state-management, data-fetching]
 ---
 
@@ -109,7 +109,10 @@ Native-ported: reactivity, the 22 canonical primitives, `store`, `machine`, `sta
 | `useQuery(() => endpoint.query({ params }))` over a same-file `@pyreon/http` endpoint | ✅ lowers; a runtime `:param` re-fetches when the value changes |
 | `new QueryClient()` / `<QueryClientProvider>` | ✅ accepted and emits nothing (the native query holds its own state), so one shared source still builds |
 | `useStream` over `@pyreon/http/stream` | ✅ lowers to `PyreonStream` |
-| `useMutation`, `useInfiniteQuery`, `useQueryClient`, `useQueries`, `useSuspenseQuery`, query persistence/devtools | ❌ no native lowering — the compiler warns by name; call them only behind `<Web>` or hand-roll from signals + `useFetch` |
+| `useMutation` over a same-file `@pyreon/http` endpoint | ✅ lowers to `PyreonMutation` |
+| `useQueryClient()` with `invalidateQueries` | ✅ lowers to `PyreonQueryCache`, see [query](/docs/query#multiplatform) |
+| `useInfiniteQuery<Page>` with a fixed key and a plain GET `fetch` whose URL contains `pageParam` | ✅ lowers to `PyreonInfiniteQuery`; other shapes warn by name |
+| `useQueries`, `useSuspenseQuery`, query persistence/devtools | ❌ no native lowering — the compiler warns by name; call them only behind `<Web>` or hand-roll from signals + `useFetch` |
 
 `useQuery` native shape (anything else warns and bails rather than mis-lowering):
 
@@ -132,8 +135,8 @@ export function TodoPage() {
   }))
   return (
     <Stack gap="sm">
-      <Text>{q.isPending}</Text>
-      <Text>{q.data}</Text>
+      <Text>{q.isPending() ? 'Loading…' : 'Loaded'}</Text>
+      <Text>{q.data()?.title ?? ''}</Text>
     </Stack>
   )
 }
@@ -239,7 +242,7 @@ Reaching outside the multiplatform lane — the native build breaks (the compile
 // ❌ DON'T — every line here breaks the native (iOS/Android) build:
 import { Card, Button } from '@pyreon/ui-components'  // web-only CSS-in-JS — won't render native
 import { CodeEditor } from '@pyreon/code'             // CodeMirror (DOM) — web-only, host it in a <WebView>
-import { useMutation } from '@pyreon/query'           // no native lowering (only useQuery lowers) — warns by name
+import { useSuspenseQuery } from '@pyreon/query'      // no native lowering — warns by name
 enum Status { Open, Done }                            // enum — out of the subset, warns
 class TodoStore { items = [] }                        // class — out of the subset, warns
 
@@ -268,5 +271,5 @@ Catch these BEFORE the device build with `pyreon doctor --only native-audit` (pr
 
 - `get_pattern({ name: "routing-setup" })` — the router works on native (nested routes, `beforeEnter`, `loader`); `useNavigate`/`useParams`/`useLoaderData` emit per target.
 - `get_pattern({ name: "state-management" })` — `defineStore` / `@pyreon/store` is native-ported.
-- `get_pattern({ name: "data-fetching" })` — on native, `useFetch` and `useQuery` (the keyed shape above) lower; `useMutation` / `useInfiniteQuery` do not.
+- `get_pattern({ name: "data-fetching" })` — on native, `useFetch`, `useQuery`, `useMutation` and `useInfiniteQuery` lower in the shapes of the table above.
 - `get_api({ package: "primitives", symbol: "Stack" })` (and the other canonical primitives + `WebView`) — per-primitive props, per-target mapping, and gotchas.

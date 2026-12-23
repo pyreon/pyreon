@@ -413,10 +413,13 @@ const { stage, ref, shouldMount, complete } = useTransitionState({
 Listens for `transitionend` / `animationend` on an element while `active` is true, and calls `onEnd` exactly once when the animation finishes — or after `timeout` ms as a safety fallback if the event never fires. It ignores events bubbling from child elements.
 
 ```tsx
+import { createRef } from '@pyreon/core'
 import { useAnimationEnd } from '@pyreon/kinetic'
 
+const box = createRef<HTMLElement>() // <div ref={box}>
+
 useAnimationEnd({
-  ref: elementRef, // a Ref<HTMLElement>
+  ref: box,
   active: () => stage() === 'entering' || stage() === 'leaving',
   timeout: 5000,
   onEnd: () => complete(),

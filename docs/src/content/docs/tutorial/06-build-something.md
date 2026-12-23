@@ -25,7 +25,7 @@ Pick the concern you need next — each guide is task-oriented with runnable exa
 - **[Client-Side Routing](/docs/guides/routing)** — pages, params, loaders, guards
 - **[Forms & Validation](/docs/guides/forms)** — reactive fields, schema validation
 - **[Global State Management](/docs/guides/state-management)** — stores & structured models
-- **[Styling & Theming](/docs/guides/styling-theming)** — CSS-in-JS, rocketstyle, dark mode
+- **[Style your app](/docs/guides/style-your-app)** — colours, buttons, a dialog and dark mode, or a [design system](/docs/guides/styling-theming)
 - **[SSR, SSG & ISR](/docs/guides/ssr-ssg-isr)** — rendering modes with `@pyreon/zero`
 
 Or browse the **[Examples gallery](/docs/examples)** (every runnable demo on this site) and the **[Recipes](/docs/recipes)** (copy-paste solutions).

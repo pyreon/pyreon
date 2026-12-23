@@ -583,8 +583,8 @@ import { Num, DateTime, RelativeTime } from '@pyreon/format/components'
 import { useRelativeTime } from '@pyreon/format'
 import { RelativeTime } from '@pyreon/format/components'
 
-function Comment(props: { comment: Comment }) {
-  const ago = useRelativeTime(() => props.comment.createdAt)
+function Posted(props: { at: Date }) {
+  const ago = useRelativeTime(() => props.at)
 
   return <span>{ago}</span> // "now", "30 seconds ago", "3 minutes ago", "yesterday" ... changes by itself
 }
@@ -655,7 +655,8 @@ Right-align the cell and use `tabular` so the digits line up and a live-updating
 const size = bytesFormatter({ locale: 'en-US' })
 ;[0, 999, 1536, 5_000_000, 3_200_000_000].map(size) // → ["0 B","999 B","1.5 kB","5 MB","3.2 GB"]
 const sizeOf = size.from((file: { bytes: number }) => file.bytes)
-sizeOf({ name: 'report.pdf', bytes: 2_500_000 }) // → "2.5 MB"
+const report = { name: 'report.pdf', bytes: 2_500_000 }
+sizeOf(report) // → "2.5 MB"
 ```
 
 ### "Updated 3 minutes ago" with the exact time on hover

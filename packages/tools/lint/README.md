@@ -142,12 +142,8 @@ Watch mode:
 ```ts
 import { watchAndLint } from '@pyreon/lint'
 
-const stop = watchAndLint({
-  paths: ['src/'],
-  preset: 'recommended',
-  onResult: (r) => console.log(`${r.totalErrors} errors`),
-})
-// later: stop()
+// Prints the results and prints them again after each change, until the process ends.
+watchAndLint({ paths: ['src/'], preset: 'recommended', format: 'text' })
 ```
 
 LSP (also reachable via `pyreon-lint --lsp`):
@@ -161,11 +157,7 @@ Each document is linted with its nearest `.pyreonlintrc.json`. A document with n
 
 ## CLI subpath
 
-```ts
-import { /* internal cli entry */ } from '@pyreon/lint/cli'
-```
-
-The `./cli` export wires `process.argv` to `lint()` + a `formatText` / `formatJSON` / `formatCompact` reporter; the `pyreon-lint` bin file is a thin shim that imports it.
+`@pyreon/lint/cli` is the entry of the `pyreon-lint` command. It is internal and has no type declarations. In your own scripts, call `lint()` and one of the reporters: `formatText`, `formatJSON` or `formatCompact`.
 
 ## CLI colors
 

@@ -95,6 +95,22 @@ describe('the reference chunked handler', () => {
     await call('ada', 'DELETE', `/${id}`)
   })
 
+  it('gives the answers of a finished upload again for an hour, and takes no more parts', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const before = openUploads()
+    const id = await start('ada', 4, 2)
+
+    for (const n of [0, 1]) await call('ada', 'PUT', `/${id}/parts/${n}`, 'xx')
+    const first = await (await call('ada', 'POST', `/${id}/complete`)).json()
+
+    expect(openUploads()).toBe(before)
+    vi.setSystemTime(Date.now() + 59 * 60 * 1000)
+    expect(await (await call('ada', 'GET', `/${id}`)).json()).toEqual({ received: [0, 1] })
+    expect(await (await call('ada', 'POST', `/${id}/complete`)).json()).toEqual(first)
+    expect((await call('eve', 'POST', `/${id}/complete`)).status).toBe(404)
+    expect((await call('ada', 'PUT', `/${id}/parts/0`, 'xx')).status).toBe(404)
+  })
+
   it('drops an upload that receives nothing for an hour; a part keeps it for another hour', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const id = await start('ada', 4, 2)

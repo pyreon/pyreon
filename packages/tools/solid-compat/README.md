@@ -9,14 +9,29 @@ SolidJS-compatible API shim — write Solid-style code that runs on Pyreon's rea
 ## Install
 
 ```bash
-bun add @pyreon/solid-compat
+bun add @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
+**1. Turn the layer on** in the Vite config:
+
+```ts
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({ plugins: [pyreon({ compat: 'solid' })] })
+```
+
+The option points every import from `solid-js`, `solid-js/web` and `solid-js/store` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the page keeps showing the first value.
+
+**2. Keep your code.** The imports stay as they are:
+
 ```tsx
-import { createSignal, createEffect } from '@pyreon/solid-compat'
-import { render } from '@pyreon/solid-compat'
+import { createEffect, createSignal, Show } from 'solid-js'
+import { render } from 'solid-js/web'
 
 function Counter() {
   const [count, setCount] = createSignal(0)
@@ -27,14 +42,20 @@ function Counter() {
 
   return (
     <div>
-      <p>Count: {count()}</p>
-      <button onClick={() => setCount((c) => c + 1)}>+1</button>
+      <button onClick={() => setCount((previous) => previous + 1)}>Clicked {count()} times</button>
+      <Show when={count() > 5}>
+        <p>That is a lot.</p>
+      </Show>
     </div>
   )
 }
 
 render(() => <Counter />, document.getElementById('app')!)
 ```
+
+You can also import from `@pyreon/solid-compat` directly, which is the same code. **With TypeScript**, do that, and set `"jsxImportSource": "@pyreon/solid-compat"` in `tsconfig.json`: Solid's own types do not know the `by` prop that `<For>` needs here.
+
+Some everyday Solid forms need a small change. The most common one is a key on every list: `<For each={items()} by={(item) => item.id}>`. The docs have [the whole table](https://pyreon.dev/docs/solid-compat#what-to-change).
 
 ## Subpath exports
 
@@ -62,27 +83,6 @@ render(() => <Counter />, document.getElementById('app')!)
 | Observables      | `observable`, `from`                                                                           |
 | Misc             | `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `DEV`              |
 | Render           | `render(code, element)`, `hydrate(code, element)`                                              |
-
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `solid-js` import to this package — no code changes:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'solid' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "preserve",
-    "jsxImportSource": "@pyreon/solid-compat"
-  }
-}
-```
 
 ## `createResource` state
 

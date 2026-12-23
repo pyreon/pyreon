@@ -212,7 +212,7 @@ import { createI18n, I18nProvider, useI18n } from '@pyreon/i18n'
 
 const i18n = createI18n({ locale: 'en', messages: { en: { greeting: 'Hello {{name}}' } } })
 
-;<I18nProvider instance={i18n}>
+;<I18nProvider value={i18n}>
   <App />
 </I18nProvider>
 

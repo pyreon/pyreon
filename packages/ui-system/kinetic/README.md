@@ -51,7 +51,7 @@ Returns a renderable Pyreon component with chain methods. Default mode: **transi
 
 Every method returns a new component (immutable). The tag generic flows through, preserving HTML attribute types.
 
-```ts
+```text
 // Inline style-based config
 .enter(styles)            // CSSProperties at enter start
 .enterTo(styles)          // CSSProperties after first frame
@@ -167,17 +167,26 @@ const TailwindFade = kinetic('div')
 
 ## Composition with rocketstyle
 
-Kinetic and rocketstyle compose naturally:
+Let kinetic animate a box, and put the styled component inside:
 
-```ts
-import rocketstyle from '@pyreon/rocketstyle'
+```tsx
+import { Element } from '@pyreon/elements'
+import { fade, kinetic } from '@pyreon/kinetic'
+import { signal } from '@pyreon/reactivity'
+import { rocketstyle } from '@pyreon/rocketstyle'
 
-const Button = rocketstyle()({ component: 'button', name: 'Button' })
-  .theme({ primaryColor: 'blue' })
+const Button = rocketstyle()({ name: 'Button', component: Element })
+  .attrs({ tag: 'button' })
+  .states({ primary: { backgroundColor: 'blue' }, danger: { backgroundColor: 'red' } })
 
-const AnimatedButton = kinetic(Button).preset(fade)
-// Has BOTH rocketstyle dimension props AND kinetic show/lifecycle props
-<AnimatedButton show={isVisible} state="primary" size="large">Click me</AnimatedButton>
+const FadeBox = kinetic('div').preset(fade)
+
+const isVisible = signal(true)
+const example = (
+  <FadeBox show={() => isVisible()}>
+    <Button state="primary">Click me</Button>
+  </FadeBox>
+)
 ```
 
 ## Built-in presets

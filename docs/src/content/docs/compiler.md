@@ -139,7 +139,7 @@ function C(props) {
 ```
 
 :::warning{title="A helper function call is conservatively treated as dynamic too"}
-Rule 3 is broader than "signal reads" suggests: **any** call expression that isn't on the pure-static allowlist is wrapped, not just direct signal calls. `<div>{someHelper()}</div>` wraps reactively even if `someHelper` is an ordinary function with no signal reads inside it — the compiler can't see through an arbitrary function body, so it conservatively assumes the call might be dynamic. The one shape that actually goes static is capturing a value into a plain `const`/`let` *before* the JSX and referencing that binding instead — see [Reactivity Rules → Reading a signal to pass as static value](/docs/reactivity-rules#reading-a-signal-to-pass-as-static-value).
+Rule 3 is broader than "signal reads" suggests: **any** call expression that isn't on the pure-static allowlist is wrapped, not just direct signal calls. `<div>{someHelper()}</div>` wraps reactively even if `someHelper` is an ordinary function with no signal reads inside it — the compiler can't see through an arbitrary function body, so it conservatively assumes the call might be dynamic. The one shape that actually goes static is capturing a value into a plain `const`/`let` *before* the JSX and referencing that binding instead — see [Reading a signal into a variable first](/docs/reactivity-rules#reading-a-signal-into-a-variable-first).
 :::
 
 ### Component vs DOM Element Props
@@ -230,15 +230,24 @@ What follows from "evaluated once":
 
 ### Spread Attributes
 
-Spread attributes on a **DOM element** are left unchanged by the compiler — reactivity for a DOM-element spread is handled entirely at the runtime layer (`_applyProps`/`_bindSpread`, see [DOM-element spread is fully first-class](/docs/reactivity-rules)), not at the JSX call site:
+A spread on a **DOM element** becomes part of the template when it is the last attribute, the tag is not self-closing and no component stands directly inside. The runtime binds it (`_applyProps`), and each attribute follows its signal:
+
+```tsx
+// Input
+<div class={cls()} {...props}>text</div>
+```
+
+In every other case the compiler leaves the spread as it is, and the attributes from it are read once:
 
 ```tsx
 // Input
 <div {...props} class={cls()} />
 
-// Output — DOM spread unchanged, the co-existing dynamic `class` prop still wrapped
+// Output — the spread is unchanged, the `class` after it is live
 <div {...props} class={() => cls()} />
 ```
+
+How to write components that pass props on: [Reactive prop forwarding](/docs/patterns/reactive-spread).
 
 Spread attributes on a **component**, by contrast, ARE rewritten — the compiler wraps the spread source in `_wrapSpread()` so the object's getter-shaped reactive props survive a plain object spread (`{...source}` in JS re-copies VALUES, which would collapse a compiler-emitted getter to a static snapshot at the spread's call time):
 
