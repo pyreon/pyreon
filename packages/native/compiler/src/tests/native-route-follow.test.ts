@@ -384,3 +384,56 @@ describe.each(TARGETS)('a chain of 1200 functions is followed to its end (%s)', 
     expect(() => compile(loads('return f0()', `import { redirect } from '@pyreon/router'\n${chain("redirect('/login')")}`), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
   }, 60_000)
 })
+
+// An object of the file that is compiled: the app's index holds a tree of its own for that file.
+describe.each(TARGETS)('a member that the same file replaces is what the file gives it (%s)', (target) => {
+  const pre = "import { redirect } from '@pyreon/router'\nconst calm: any = { go: () => 1 }\nconst theCalm = () => calm\nconst key = String(Date.now())\n"
+
+  it.each([
+    ['under a key only known at run time', "calm[key] = () => { redirect('/login') }"],
+    ['through a function that gives the object', "theCalm()[key] = () => { redirect('/login') }"],
+    ['by a function that is given the key', "const set = (name: string) => { calm[name] = () => { redirect('/login') } }\nset('go')"],
+    ['under its name', "calm.go = () => { redirect('/login') }"],
+  ])('%s', (_, write) => {
+    expect(() => compile(loads('calm.go()', pre + write), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
+  })
+
+  it('an object that nothing writes to keeps its own', () => {
+    expect(() => compile(loads('calm.go()', `${pre}const other: any = {}\nother[key] = () => { redirect('/login') }`), target)).not.toThrow()
+  })
+})
+
+// What a value stands for is remembered for each expression; past a certain depth, the innermost one is worked out first.
+describe('a value that comes through a long chain', () => {
+  const REFUSED = /route "\/admin" `loader` cannot be lowered/
+  const chain = (length: number, link: (i: number) => string, end: string): string => ["import { redirect } from '@pyreon/router'", ...Array.from({ length }, (_, i) => link(i)), end].join('\n')
+  const functions = (length: number, end: string): string => chain(length, (i) => `const g${i} = () => g${i + 1}()`, `const g${length} = () => ${end}`)
+
+  it.each([3, 1200])('%i functions that give `redirect` back', (length) => {
+    expect(() => compile(loads("g0()('/login')", functions(length, 'redirect')), 'swift')).toThrow(REFUSED)
+  }, 60_000)
+
+  it.each([3, 1200])('%i functions that give an object with it', (length) => {
+    expect(() => compile(loads("g0().go('/login')", functions(length, '({ go: redirect })')), 'swift')).toThrow(REFUSED)
+  }, 60_000)
+
+  it.each([3, 1200])('%i names for it', (length) => {
+    expect(() => compile(loads("r0('/login')", chain(length, (i) => `const r${i} = r${i + 1}`, `const r${length} = redirect`)), 'swift')).toThrow(REFUSED)
+  }, 60_000)
+
+  it.each([3, 1200])('%i functions in a circle, one of which can leave', (length) => {
+    expect(() => compile(loads('g0()()', functions(length, "(Math.random() > 2 ? g0() : () => redirect('/login'))")), 'swift')).toThrow(REFUSED)
+  }, 60_000)
+
+  // The place that writes under a key only known at run time reaches the object through a chain of its own.
+  const replaced = (length: number, by: string): string =>
+    loads('g0()()', [functions(length, 'calm.go'), 'const calm: any = { go: () => 1 }', ...Array.from({ length: 20 }, (_, i) => `const d${i} = () => d${i + 1}()`), 'const d20 = () => calm', 'const key = String(Date.now())', `d0()[key] = ${by}`].join('\n'))
+
+  it.each([1, ...Array.from({ length: 40 }, (_, i) => 65 + i)])('%i functions before a member that another place replaces', (length) => {
+    expect(() => transform(replaced(length, "() => { redirect('/login') }"), { target: 'swift', filename: '/app/App.tsx' })).toThrow(REFUSED)
+  })
+
+  it('the same with a function that ends calmly', () => {
+    expect(() => transform(replaced(85, '() => 2'), { target: 'swift', filename: '/app/App.tsx' })).not.toThrow()
+  })
+})

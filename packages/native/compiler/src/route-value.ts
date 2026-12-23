@@ -7,7 +7,7 @@
 import { activeRegistries } from './active-registries'
 import type { ExportRole } from './export-roles'
 import { isFunctionNode } from './request-scope'
-import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, HOLDS_DATA, keyName, list, plainParameter, plainValue, readName, returnedBy, type AnyNode, type ImportedName, type Known, type Origin, type RouteSource } from './route-source'
+import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, HOLDS_DATA, identityOf, keyName, list, plainParameter, plainValue, readName, returnedBy, type AnyNode, type ImportedName, type Known, type Origin, type RouteSource } from './route-source'
 
 /** The name of an export only known at run time (`Router[key]`): it can be any of them. */
 const ANY_EXPORT = '[]'
@@ -73,17 +73,72 @@ const all = (values: readonly (readonly Known[] | undefined)[]): readonly Known[
 /** Expressions that hold no function: a text, a number, an element. */
 export const DATA = /^(?:Literal|TemplateLiteral|BinaryExpression|UnaryExpression|UpdateExpression|JSX\w+|MetaProperty)$/
 
+/** How many values are worked out inside each other. An app can have a longer chain than the stack has room for. */
+const DEEPEST = 100
+
+let depth = 0
+
+/** Ends the work on a chain of values that is too long, until the value of `node` is there. */
+class Awaited {
+  constructor(
+    readonly node: AnyNode,
+    readonly file: RouteSource,
+  ) {}
+}
+
 /** What `node` can be; empty for data, `undefined` when the source does not say. */
 export function valueOf(node: AnyNode | null | undefined, file: RouteSource): readonly Known[] | undefined {
   const at = plainValue(node)
   if (at === undefined) return []
   if (file.values.has(at)) return file.values.get(at)
-  // A value defined through itself is not known.
-  file.values.set(at, undefined)
-  const value = computeValue(at, file)
-  file.values.set(at, value)
+  if (depth === DEEPEST) throw new Awaited(at, file)
 
-  return value
+  return depth === 0 ? inTurn(at, file) : remembered(at, file)
+}
+
+/** The value of `node`, after the values it waits for. */
+function inTurn(node: AnyNode, file: RouteSource): readonly Known[] | undefined {
+  const waiting = [{ node, file }]
+  for (let last = waiting.at(-1); last !== undefined; last = waiting.at(-1)) {
+    try {
+      remembered(last.node, last.file)
+      waiting.pop()
+    } catch (e) {
+      if (!(e instanceof Awaited)) throw e
+      last.file.values.set(last.node, undefined)
+      waiting.push(e)
+    }
+  }
+
+  return file.values.get(node)
+}
+
+function remembered(node: AnyNode, file: RouteSource): readonly Known[] | undefined {
+  // A value defined through itself is not known.
+  file.values.set(node, undefined)
+  depth++
+  try {
+    const value = computeValue(node, file)
+    file.values.set(node, value)
+
+    return value
+  } catch (e) {
+    file.values.delete(node)
+    throw e
+  } finally {
+    depth--
+  }
+}
+
+/** What `work` gives, with room for a chain of its own: nothing it starts is ended half-way. */
+function apart<T>(work: () => T): T {
+  const outer = depth
+  depth = 0
+  try {
+    return work()
+  } finally {
+    depth = outer
+  }
 }
 
 function computeValue(node: AnyNode, file: RouteSource): readonly Known[] | undefined {
@@ -270,19 +325,22 @@ function pathTo(pattern: AnyNode, name: string): readonly string[] | undefined {
 }
 
 /** Whether some place of the app gives a member of this name something that is not plain data, or `it` any member. */
-const isAssigned = (it: Known, name: string): boolean => appOf(it.file).held.get(name)?.some((one) => one.assigned && !DATA.test(one.value.type)) === true || extendedIn(it.file).has(it.node)
+const isAssigned = (it: Known, name: string): boolean => appOf(it.file).held.get(name)?.some((one) => one.assigned && !DATA.test(one.value.type)) === true || extendedIn(it.file).has(identityOf(it))
 
 /** The objects that are given members under a key only known at run time; an entry goes with the facts of its app. */
-const extended = new WeakMap<object, Set<AnyNode>>()
+const extended = new WeakMap<object, Set<string>>()
 
-function extendedIn(file: RouteSource): ReadonlySet<AnyNode> {
+function extendedIn(file: RouteSource): ReadonlySet<string> {
   const app = appOf(file)
-  let objects = extended.get(app)
+  const objects = extended.get(app)
   if (objects !== undefined) return objects
-  extended.set(app, (objects = new Set()))
-  for (const { to, value, file: from } of app.unnamed) if (!DATA.test(value.type)) for (const it of objectsOf(to!, from)) objects.add(it.node)
+  const found = new Set<string>()
+  extended.set(app, found)
+  apart(() => {
+    for (const { to, value, file: from } of app.unnamed) if (!DATA.test(value.type)) for (const it of objectsOf(to!, from)) found.add(identityOf(it))
+  })
 
-  return objects
+  return found
 }
 
 /** The objects `to` can be; for a parameter, what the calls of a function of its name give it. */

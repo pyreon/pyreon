@@ -238,6 +238,7 @@ const KOTLIN_VIEWS = `package answers
 import androidx.compose.runtime.Composable
 import com.pyreon.router.PyreonRouter
 annotation class Serializable
+annotation class SerialName(val value: String)
 val shown = StringBuilder()
 lateinit var router: PyreonRouter
 lateinit var screen: @Composable () -> Unit
