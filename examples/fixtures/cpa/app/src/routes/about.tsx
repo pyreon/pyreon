@@ -87,7 +87,7 @@ export default function About() {
                 class="card"
                 style="display: flex; align-items: center; gap: var(--space-md); padding: var(--space-md) var(--space-lg);"
               >
-                <code style="min-width: 130px; font-weight: 600; color: var(--c-accent);">
+                <code style="min-width: 130px; font-weight: 600; color: var(--c-accent-text);">
                   {name}
                 </code>
                 <span style="color: var(--c-text-secondary); font-size: 0.9rem;">{desc}</span>

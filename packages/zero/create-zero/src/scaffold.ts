@@ -72,6 +72,16 @@ export async function scaffold(config: ProjectConfig): Promise<void> {
   await scaffoldFlat(config)
 }
 
+/** On the list of posts, and only with the feature that brings the page it leads to. */
+const NEW_POST_LINK = `
+        <Link
+          href="/posts/new"
+          class="btn"
+          style="margin-top: var(--space-md);"
+        >
+          + New Post
+        </Link>`
+
 async function scaffoldFlat(config: ProjectConfig): Promise<void> {
   const projectName = basename(config.name)
   const sharedVars = {
@@ -89,6 +99,7 @@ async function scaffoldFlat(config: ProjectConfig): Promise<void> {
     name: projectName,
     install: `${pm} install`,
     run: `${pm} run`,
+    newPostLink: config.features.includes('feature') ? NEW_POST_LINK : '',
   })
 
   // 2. Shared base files (gitignore, env.d.ts, entry-server.ts).

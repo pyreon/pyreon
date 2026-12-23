@@ -19,9 +19,11 @@
   --c-border-subtle: #1e1e22;
   --c-text: #fafafa;
   --c-text-secondary: #a1a1aa;
-  --c-text-muted: #71717a;
+  --c-text-muted: #8a8a94;
   --c-accent: #6d5cff;
-  --c-accent-hover: #7d6fff;
+  --c-accent-hover: #5d4cf0;
+  /* Links. The button colour is too dark to read on a dark page. */
+  --c-accent-text: #8d80ff;
   --c-accent-subtle: rgba(109, 92, 255, 0.12);
   --c-success: #22c55e;
   --c-warning: #eab308;
@@ -50,9 +52,13 @@
   --c-border-subtle: #e4e4e7;
   --c-text: #18181b;
   --c-text-secondary: #3f3f46;
-  --c-text-muted: #71717a;
+  --c-text-muted: #62626b;
   --c-accent: #5b4fd6;
   --c-accent-hover: #4a3fb8;
+  --c-accent-text: var(--c-accent);
+  --c-success: #166534;
+  --c-warning: #854d0e;
+  --c-danger: #b91c1c;
   --c-accent-subtle: rgba(91, 79, 214, 0.1);
 }
 
@@ -70,12 +76,17 @@ body {
 }
 
 a {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   text-decoration: none;
 }
 
+/* Inside a sentence, colour alone does not tell a link from the text around it. */
+p a {
+  text-decoration: underline;
+}
+
 a:hover {
-  color: var(--c-accent-hover);
+  color: var(--c-text);
 }
 
 button {
@@ -136,7 +147,7 @@ label {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   font: inherit;
   cursor: pointer;
 }
