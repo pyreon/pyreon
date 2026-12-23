@@ -25,6 +25,7 @@ const REDIRECTS = {
   '/has-base': ['/app/login', '/app/login'],
   '/other-origin': ['https://other.test/x', 'https://other.test/x'],
 } as const
+
 const paths = Object.keys(REDIRECTS) as (keyof typeof REDIRECTS)[]
 
 const FILES = {
