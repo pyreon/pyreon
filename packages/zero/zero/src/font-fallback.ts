@@ -72,8 +72,9 @@ export function defaultSystemFallback(category?: string): string {
   return 'Arial'
 }
 
-// capsize maps a system-font name to its metrics module slug.
-const SYSTEM_FALLBACK_SLUGS: Record<string, string> = {
+// System font name → its module in @capsizecss/metrics. The slug is a directory
+// name, so its case matters on Linux.
+export const SYSTEM_FALLBACK_SLUGS: Record<string, string> = {
   arial: 'arial',
   'times new roman': 'timesNewRoman',
   'courier new': 'courierNew',
@@ -81,7 +82,7 @@ const SYSTEM_FALLBACK_SLUGS: Record<string, string> = {
   helvetica: 'helvetica',
   verdana: 'verdana',
   tahoma: 'tahoma',
-  'trebuchet ms': 'trebuchetMs',
+  'trebuchet ms': 'trebuchetMS',
 }
 
 /** Resolve a system fallback font's precomputed metrics (capsize). null if unknown. */

@@ -1,5 +1,3 @@
-import { transformWithOxc } from 'vite'
-
 /**
  * Compile a page module's JSX to `h(tag, props, ...children)` calls.
  *
@@ -11,8 +9,12 @@ import { transformWithOxc } from 'vite'
  *
  * `tsconfig: false`: the output must not depend on the app's own `jsx`,
  * `target` or `verbatimModuleSyntax` settings.
+ *
+ * `vite` is a peer, so it loads here and not with the module: a production
+ * install without Vite can still import the package's entries.
  */
 export async function compileJsx(code: string, filename: string): Promise<string> {
+  const { transformWithOxc } = await import('vite')
   const compiled = await transformWithOxc(code, filename, {
     lang: 'tsx',
     jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment' },
