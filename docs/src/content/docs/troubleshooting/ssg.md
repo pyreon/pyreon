@@ -5,9 +5,9 @@ description: "Common ssg / e2e test-server mistakes in Pyreon and how to fix the
 
 > **Generated** from `.agents/rules/anti-patterns.md` (the same source as MCP `get_anti_patterns`). Each entry is a real mistake + its fix; where a detector code is listed, the linter / `pyreon doctor` / MCP `validate` catches it automatically.
 
-### `vite preview` for SSG e2e gates that read per-route HTML
+### Vite's own SPA fallback in front of a static build
 
-`vite preview` serves `dist/index.html` for any URL without a literal file, so `/cs/posts` returns the home page and tests report phantom framework bugs (missing loader data, missing meta). Use `scripts/serve-ssg.ts`, which rewrites `/cs/posts` → `dist/cs/posts/index.html` like real static hosts. Webserver shape: `bun run --filter=… build && bun scripts/serve-ssg.ts <dist> <port>` (see `e2e-configs/ssg-i18n.config.ts`). The `ssg-subpath` gate is exempt; it only checks link and asset prefixes.
+A plain `vite preview` serves `dist/index.html` for any URL without a literal file, so `/cs/posts` returns the home page with status 200 and tests report phantom framework bugs (missing loader data, missing meta). With `zero({ mode: 'ssg' })` the preview answers like a static host (`static-preview.ts`, #5577): the page's own file, a recorded redirect, else the nearest `404.html` with status 404. For any other `dist/` use `scripts/serve-ssg.ts` (see `e2e-configs/ssg-i18n.config.ts`). "Which file does this path name" has one owner, `adapters/static-path.ts`: the emitted runners carry its text, and `staticPathRule()` runs the same text here. Do not write another.
 
 ---
 

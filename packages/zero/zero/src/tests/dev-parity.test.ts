@@ -23,6 +23,7 @@ import { https } from '../https'
 import { iconsPlugin } from '../icons-plugin'
 import { ogImagePlugin } from '../og-image'
 import * as pipeline from '../pipeline'
+import { staticPreviewPlugin } from '../static-preview'
 import { zeroPlugin } from '../vite-plugin'
 
 const SRC = join(import.meta.dirname, '..')
@@ -35,6 +36,7 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'icons-plugin.ts': () => iconsPlugin({ dir: 'src/icons' }),
   'https/index.ts': () => https(),
   'vite-plugin.ts': () => zeroPlugin({ mode: 'ssr' }),
+  'static-preview.ts': () => staticPreviewPlugin(),
 }
 
 /**

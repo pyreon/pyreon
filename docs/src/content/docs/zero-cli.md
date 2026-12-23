@@ -158,7 +158,7 @@ Older versions ran extra CLI-owned passes on top of the plugin: a duplicate serv
 
 ### `zero preview [root]`
 
-Serve the production build locally for smoke-testing, via `vite preview`.
+Serve the production build locally for smoke-testing, via `vite preview`. A static build (`mode: 'ssg'`) is answered as by a static host, with `404.html` and status 404 for an unknown path; a `spa` build falls back to `index.html`.
 
 | Flag | Description |
 | --- | --- |

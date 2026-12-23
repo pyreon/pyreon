@@ -1,0 +1,203 @@
+// @vitest-environment node
+/** What `vite preview` / `zero preview` answers for a static build, over a real socket (#5577). */
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { preview, type PreviewServer } from 'vite'
+import { zeroPlugin } from '../vite-plugin'
+import type { ZeroConfig } from '../types'
+
+const DIST = {
+  'index.html': 'home page',
+  '404.html': 'not found page',
+  'posts/index.html': 'posts page',
+  'posts/1/index.html': 'post 1 page',
+  'caf\u00e9/index.html': 'café page',
+  'flat.html': 'flat page',
+  'de/index.html': 'german home page',
+  'de/404.html': 'german not found page',
+  'assets/app.js': 'app()',
+  '.env/index.html': 'secret',
+  '_redirects.json': JSON.stringify({
+    redirects: [
+      { source: '/members', destination: '/about', permanent: false, statusCode: 307 },
+      { source: '/posts', destination: '/never', permanent: false, statusCode: 307 },
+    ],
+  }),
+}
+
+const redirecting = (redirects: { source: string; destination: string; statusCode: number }[]): Record<string, string> => ({
+  'index.html': 'home page',
+  '_redirects.json': JSON.stringify({ redirects }),
+})
+
+const open: { server: PreviewServer; root: string }[] = []
+
+afterEach(async () => {
+  for (const { server, root } of open.splice(0)) {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+async function serve(mode: ZeroConfig['mode'], options: { files?: Record<string, string>; base?: string; headers?: Record<string, string> } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'static-preview-'))
+  for (const [name, text] of Object.entries(options.files ?? DIST)) {
+    await mkdir(dirname(join(root, 'dist', name)), { recursive: true })
+    await writeFile(join(root, 'dist', name), text)
+  }
+  await writeFile(join(root, 'outside.html'), 'outside')
+  await symlink(join(root, 'outside.html'), join(root, 'dist/linked.html'))
+  await mkdir(join(root, 'outside'))
+  await writeFile(join(root, 'outside/index.html'), 'outside')
+  await symlink(join(root, 'outside'), join(root, 'dist/linked'))
+
+  const server = await preview({
+    configFile: false,
+    logLevel: 'silent',
+    root,
+    ...(options.base ? { base: options.base } : {}),
+    plugins: [zeroPlugin({ mode })],
+    preview: { port: 0, host: '127.0.0.1', headers: options.headers },
+  })
+  open.push({ server, root })
+  const { port } = server.httpServer.address() as AddressInfo
+
+  return async (path: string, init: RequestInit = {}) => {
+    const answer = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init })
+
+    return { status: answer.status, text: await answer.text(), headers: answer.headers, port }
+  }
+}
+
+/** The path exactly as written: fetch() resolves the dots before it asks. */
+const asWritten = (port: number, path: string): Promise<{ status: number | undefined; body: string }> =>
+  new Promise((done, fail) => {
+    request({ host: '127.0.0.1', port, path }, (answer) => {
+      let body = ''
+      answer.on('data', (part) => (body += part)).on('end', () => done({ status: answer.statusCode, body }))
+    }).on('error', fail).end()
+  })
+
+describe('the preview of a static build', () => {
+  it.each([
+    ['/', 200, 'home page'],
+    ['/?from=mail', 200, 'home page'],
+    ['/posts', 200, 'posts page'],
+    ['/posts/', 200, 'posts page'],
+    ['/posts?page=2', 200, 'posts page'],
+    ['/posts/1', 200, 'post 1 page'],
+    ['/posts/index.html', 200, 'posts page'],
+    ['/caf%C3%A9', 200, 'café page'],
+    ['/flat', 200, 'flat page'],
+    ['/flat.html', 200, 'flat page'],
+    ['/de', 200, 'german home page'],
+    ['/assets/app.js', 200, 'app()'],
+    ['/does-not-exist', 404, 'not found page'],
+    ['/posts/2', 404, 'not found page'],
+    ['/posts/2/', 404, 'not found page'],
+    ['/assets/gone.js', 404, 'not found page'],
+    ['/de/gibt-es-nicht', 404, 'german not found page'],
+    ['/de/a/b', 404, 'german not found page'],
+  ])('%s answers %i with the %s', async (path, status, text) => {
+    const get = await serve('ssg')
+    const answer = await get(path)
+
+    expect([answer.status, answer.text]).toEqual([status, text])
+  })
+
+  it.each([
+    ['a hidden folder', '/.env'],
+    ['an encoded one', '/%2eenv'],
+    ['a malformed escape', '/caf%E9'],
+    ['a folder that a link leads out of the build to', '/linked'],
+    ['the folder above, encoded', '/posts/%2e%2e/%2e%2e/outside'],
+    ['the folder above, with a backslash', '/..%5Coutside'],
+  ])('%s is not a page', async (_what, path) => {
+    const get = await serve('ssg')
+    const { port } = await get('/')
+    const answer = await asWritten(port, path)
+
+    expect(answer.status).toBe(404)
+    expect(answer.body).not.toMatch(/outside|secret/)
+  })
+
+  it('a redirect of the build is followed, a page of the same path comes first', async () => {
+    const get = await serve('ssg')
+
+    for (const path of ['/members', '/members/', '/members?a=1']) {
+      const answer = await get(path)
+      expect([answer.status, answer.headers.get('location')]).toEqual([307, '/about'])
+    }
+    expect((await get('/posts')).text).toBe('posts page')
+  })
+
+  it('a redirect to another host goes to the browser, the preview asks that host for nothing', async () => {
+    let asked = 0
+    const other = createServer((_req, res) => {
+      asked++
+      res.end('other host')
+    })
+    await new Promise<void>((ready) => other.listen(0, '127.0.0.1', ready))
+    const target = `http://127.0.0.1:${(other.address() as AddressInfo).port}/shop?a=1&b=2`
+    try {
+      const get = await serve('ssg', { files: redirecting([{ source: '/shop', destination: target, statusCode: 308 }]) })
+      const answer = await get('/shop')
+
+      expect([answer.status, answer.headers.get('location'), answer.text]).toEqual([308, target, ''])
+      expect(asked).toBe(0)
+    } finally {
+      await new Promise((closed) => other.close(closed))
+    }
+  })
+
+  it('two redirects that point at each other are one answer each, the browser ends the circle', async () => {
+    const get = await serve('ssg', {
+      files: redirecting([
+        { source: '/a', destination: '/b', statusCode: 307 },
+        { source: '/b', destination: '/a', statusCode: 307 },
+        { source: '/self', destination: '/self', statusCode: 307 },
+      ]),
+    })
+
+    for (const [path, to] of [['/a', '/b'], ['/b', '/a'], ['/self', '/self']] as const) {
+      const answer = await get(path)
+      expect([answer.status, answer.headers.get('location')]).toEqual([307, to])
+    }
+    await expect(get('/a', { redirect: 'follow' })).rejects.toThrow('fetch failed')
+    expect((await get('/')).text).toBe('home page')
+  })
+
+  it('works under a base', async () => {
+    const get = await serve('ssg', { base: '/app/' })
+
+    expect((await get('/app/')).text).toBe('home page')
+    expect((await get('/app/posts')).text).toBe('posts page')
+    expect((await get('/app/posts/')).text).toBe('posts page')
+    expect(await get('/app/nope')).toMatchObject({ status: 404, text: 'not found page' })
+  })
+
+  it('sends the headers of `preview.headers`, and no body for HEAD', async () => {
+    const get = await serve('ssg', { headers: { 'x-from-config': 'yes' } })
+
+    for (const path of ['/posts', '/nope', '/members']) expect((await get(path)).headers.get('x-from-config')).toBe('yes')
+    expect(await get('/posts', { method: 'HEAD' })).toMatchObject({ status: 200, text: '' })
+    expect((await get('/posts')).headers.get('content-type')).toBe('text/html; charset=utf-8')
+  })
+
+  it('without a 404 page an unknown path is a bare 404, and POST is no page', async () => {
+    const get = await serve('ssg', { files: { 'index.html': 'home page', 'posts/index.html': 'posts page' } })
+
+    expect(await get('/nope')).toMatchObject({ status: 404, text: '' })
+    expect((await get('/posts', { method: 'POST' })).status).toBe(404)
+  })
+
+  it.each(['spa', 'ssr'] as const)("mode '%s' still falls back to index.html", async (mode) => {
+    const get = await serve(mode)
+
+    expect(await get('/any/path')).toMatchObject({ status: 200, text: 'home page' })
+  })
+})

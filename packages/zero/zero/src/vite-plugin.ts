@@ -22,6 +22,7 @@ import { adoptRouteBase } from './adopt-route-base'
 import { isRelativeBase, resolveConfig } from './config'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { isRoutePath } from './route-path'
+import { staticPreviewPlugin } from './static-preview'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
@@ -1156,7 +1157,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			}),
 		);
 	}
-	if (config.mode === "ssg") plugins.push(ssgPlugin(userConfig));
+	if (config.mode === "ssg") plugins.push(ssgPlugin(userConfig), staticPreviewPlugin());
 	if (config.mode === "ssr" || config.mode === "isr") {
 		// Phase 2 — hybrid rendering: the SSG plugin ALSO joins server-mode
 		// builds to prerender routes that declare `renderMode = 'ssg'`. Its

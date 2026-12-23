@@ -32,11 +32,9 @@ import { expect, test } from '@playwright/test'
  *      page's signal-driven counter actually patches the DOM under
  *      base (proves hydration wired the click handler correctly).
  *
- * What this DOESN'T cover:
- *   - Direct-link navigation to `/blog/about` (no trailing slash).
- *     Requires the static host to do directory rewriting (Netlify /
- *     Cloudflare Pages / GitHub Pages do this; vite preview doesn't).
- *     That's a host-config concern, not a framework concern.
+ *   5. **Direct visit** — `/blog/about` without a slash at the end is
+ *      the prerendered about page, and an unknown path is the 404 page
+ *      with status 404, as on a static host (`static-preview.ts`).
  *
  * Bisect targets: removing the `base: config.base` line from
  * `vite-plugin.ts:config()` breaks asset URL prefixing → spec #2 fails.
@@ -129,6 +127,24 @@ test.describe('SSG subpath / base-path runtime', () => {
       () => (window as unknown as Record<string, unknown>).__pyreonNavSentinel,
     )
     expect(sentinel).toBe('preserved')
+  })
+
+  test('a direct visit gets the page of the path, an unknown path the 404 page', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+
+    // The answer itself: in the page, the router would draw /about over a wrong one.
+    const about = await request.get('/blog/about')
+    expect(about.status()).toBe(200)
+    expect(await about.text()).toContain('data-testid="about-page"')
+
+    await page.goto('/blog/about')
+    await expect(page.getByTestId('about-page')).toBeVisible()
+    expect(errors).toEqual([])
+
+    const unknown = await request.get('/blog/no-such-page')
+    expect(unknown.status()).toBe(404)
+    expect(await unknown.text()).toContain('<meta name="pyreon-ssg-fallback" content="404">')
   })
 
   test('post-hydration counter signal works under base', async ({ page }) => {
