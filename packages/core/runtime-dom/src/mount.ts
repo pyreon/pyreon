@@ -1195,7 +1195,8 @@ export function createPolyTextCore(
       }
       // Non-text value — mount it as a subtree at this binding's position.
       if (mode === 'text') {
-        if (!marker) marker = document.createComment('pyreon')
+        // Without a name: it goes when the value is text again (see `rowEnd` in nodes.ts).
+        if (!marker) marker = document.createComment('')
         // Live parent at swap time (the frag-then-move discipline — see the
         // mountReactive stale-parent bug class in anti-patterns).
         const p = text.parentNode ?? parentAtSetup

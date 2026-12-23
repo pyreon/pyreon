@@ -358,6 +358,12 @@ A primitive whose effect body mounts children (`mountFor`, `mountKeyedList`, `Ke
 
 ---
 
+### [FIXED, 2026-12] The end of a list row kept in a node the row can remove.
+
+A slot without a value is held by a comment that goes when the value is there. `mountFor` kept that comment as the end of a row whose slot was still empty, and the next reorder looked for it forever. **Rule: keep only nodes that nothing inside can replace or remove**: an element, or the boundary `mountReactive` leaves (the comment named `pyreon`, a name for boundaries that stay). Anything else gets a comment of its own behind it (`rowEnd` in `nodes.ts`). A loop that walks to a node it was given first checks that the node is still there (`moveEntryBefore`). Locked by `row-end.test.tsx` and its Chromium run, `for-entry-range-move.test.tsx`.
+
+---
+
 ### Re-entrant signal write inside an effect's own flush
 
 An effect that writes a signal it depends on must re-fire on the next pass. The batch flush in `packages/core/reactivity/src/batch.ts` has two tiers: tier 1 (`recomputeQueue`) settles computeds, marked via `_markRecompute`, before any effect runs; tier 2 runs effects in passes (`curEffects`, then `nextEffects`), so an already-run effect is re-queued for the next pass. `MAX_PASSES` caps effect passes at 32. `ErrorBoundary`'s handler relies on this: it calls `error.set(err)` synchronously and the boundary re-renders with its fallback on the next pass.

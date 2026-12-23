@@ -1302,6 +1302,21 @@ h('select', { value: 'b' }, h('option', { value: 'a' }, 'A'), h('option', { valu
     }),
   },
   {
+    // `moveEntryBefore`, the development and the production text.
+    pattern: /A list cannot move one of its rows|A list row lost its end/,
+    diagnose: () => ({
+      cause:
+        'A row of a `<For>`, or of a `.map()` with keys, that is more than a single element ends in a node the list keeps to move the row. When the order changed, that node was no longer in the list. Either code outside of Pyreon removed or moved it (a sortable or DOM library, a browser extension, your own `remove()` or `innerHTML`), or the row ends in a `lazy()` component whose chunk came after the page was hydrated. The list stops the move, because it cannot tell which nodes belong to the row.',
+      fix: 'For a `lazy()` row in a server-rendered page: load the chunk before hydration, or put the content of the row into `<Suspense>` or `<Show>`. For other code: change the order or the length of the list through its signal, and let the list move the nodes. When a library has already moved an element, writing the new order is not enough for a row of several nodes: undo the move of the library first, or make the row a single element.',
+      fixCode: `// lazy() rows in a server-rendered page: the chunk first
+await Row.preload()
+hydrateRoot(root, <App />)
+
+// a sortable library: every row is a single element
+<For each={rows} by={(r) => r.id}>{(r) => <li>{() => r.label()}</li>}</For>`,
+    }),
+  },
+  {
     // Template ref-hoist fix (PZ-08): a reactive/conditional slot
     // (`{cond() ? <A/> : <B/>}`, `{cond && <el/>}`) BEFORE static siblings
     // broke the compiled template's sibling ref-walk — `_mountSlot` mounts
