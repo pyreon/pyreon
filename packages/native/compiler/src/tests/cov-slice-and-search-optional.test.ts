@@ -30,8 +30,8 @@ const named = (t: 'Swift' | 'Kotlin') => `\`.indexOf(…)\` on a string with 2 a
 describe('slice / split / positioned search at their edges', () => {
   it('Swift', () => {
     const { code, warnings } = transform(SRC, { target: 'swift' })
-    expect(code).toContain('out = (s.map { pyreonSlice($0, n) } ?? "")')
-    expect(code).toContain('out = String((ys.map { pyreonSlice($0, n) }?.count ?? 0))')
+    expect(code).toContain('out = (s.map({ pyreonSlice($0, n) }) ?? "")')
+    expect(code).toContain('out = String((ys.map({ pyreonSlice($0, n) })?.count ?? 0))')
     expect(code).toContain('out = pyreonSplit(t, "o", 1).joined(separator: "|")')
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain(named('Swift'))
@@ -39,8 +39,8 @@ describe('slice / split / positioned search at their edges', () => {
 
   it('Kotlin', () => {
     const { code, warnings } = transform(SRC, { target: 'kotlin' })
-    expect(code).toContain('out = (s?.let { pyreonSlice(it, n) } ?: "")')
-    expect(code).toContain('out = ((ys?.let { pyreonSlice(it, n) }?.length ?: 0L)).toString()')
+    expect(code).toContain('out = (s?.let { pyreonRecv -> pyreonSlice(pyreonRecv, n) } ?: "")')
+    expect(code).toContain('out = ((ys?.let { pyreonRecv -> pyreonSlice(pyreonRecv, n) }?.length ?: 0L)).toString()')
     expect(code).toContain('out = (xs.toList().length).toString()')
     expect(code).toMatch(/\n\s+out = t\n/)
     expect(code).toContain('out = pyreonSplit(t, "o", 1L).joinToString("|")')
