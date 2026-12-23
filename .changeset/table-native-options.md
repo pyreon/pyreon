@@ -8,7 +8,7 @@ On iOS and Android, `createTableState` now honours every option it accepts. A co
 - `pageSize` and a column `id` may be a module-scope `const`; a `pageSize` that is not a literal used to become 0 silently;
 - a nullable column value is an empty cell, as on the web. On iOS it used to be compared as the text `Optional("…")`.
 
-What cannot lower is refused by name in `pyreon native check` and the table is not lowered: a block-body or referenced callback, `filterFn`'s third `columns` parameter, a computed `pageSize` or column `id`, a spread, and any option the native engine does not have. No option is dropped silently.
+What cannot lower is refused by name in `pyreon-native check` and the table is not lowered: a block-body or referenced callback, `filterFn`'s third `columns` parameter, a computed `pageSize` or column `id`, a spread, and any option the native engine does not have. No option is dropped silently.
 
 A string-union or string-`enum` cell is its string on both targets (on iOS it was the native case name, so it sorted and filtered differently).
 

@@ -113,7 +113,7 @@ describe('a pyreonTruthy emit passes each type gate', () => {
     const r = validateSwiftWithStubs(swift)
     expect(r.ok, r.error).toBe(true)
   })
-  it.runIf(isSwiftUIAvailable())('validateSwiftTypecheck (real SDK, what `pyreon native check --typecheck` runs)', () => {
+  it.runIf(isSwiftUIAvailable())('validateSwiftTypecheck (real SDK, what `pyreon-native check --typecheck` runs)', () => {
     const r = validateSwiftTypecheck(swift)
     expect(r.ok, r.error).toBe(true)
   })
