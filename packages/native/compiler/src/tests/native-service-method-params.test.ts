@@ -40,6 +40,14 @@ describe('pay.connect(() => ({ purchase, restore })) builds the runtime actions 
       expect(r.code, target).toBe(transform(CONNECT, { target }).code)
     }
   })
+  it('a name for the method builds the same as the method', () => {
+    const named = CONNECT.replace('usePayments()\n', 'usePayments()\n  const connect = pay.connect\n').replace('=> pay.connect(', '=> connect(')
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(named, { target })
+      expect(r.warnings, target).toEqual([])
+      expect(r.code, target).toBe(transform(CONNECT, { target }).code)
+    }
+  })
   it('Swift: the labelled register closure returns PyreonPaymentActions, with no warning', () => {
     const r = transform(CONNECT, { target: 'swift' })
     expect(r.warnings).toEqual([])
@@ -263,7 +271,9 @@ describe('a shape the parameter cannot be built from stops the compile and names
     ],
     ['no argument', '', 'pay.connect()', /`pay\.connect\(…\)`: it is passed 0 arguments and declares 1/],
     ['an extra argument', '', 'pay.connect(() => actions, 1)', /it is passed 2 arguments and declares 1/],
-    ['the method read as a value', '  const c = pay.connect', 'c(() => actions)', /`pay\.connect`: the method is read as a value/],
+    ['the method given to a function', '  const run = (f: any) => f(() => 1)', 'run(pay.connect)', /`pay\.connect`: the method is read as a value/],
+    ['the method in a list', '  const all = [pay.connect]', 'all[0]!(() => 1)', /`pay\.connect`: the method is read as a value/],
+    ['a name for the method, called with a value of unknown type', '  const c = pay.connect', 'c(() => actions)', /argument 1 of `pay\.connect\(…\)`: `PyreonPaymentActions` is given a value the compiler cannot type/],
     ['the method called on a fresh hook result', '', 'usePayments().connect(() => actions)', /`usePayments\(\)\.connect\(…\)`: the method is called on a fresh hook result/],
   ]
   it.each(cases)('%s', (_why, pre, call, message) => {

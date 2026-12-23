@@ -74,22 +74,26 @@ export function collectConstStringLists(body: readonly Node[]): Map<string, stri
   return out
 }
 
-/** The lists `body` imports from other files of the app, by local name. */
-export function importedConstStringLists(body: readonly Node[], filename: string | undefined, resolution: ImportResolution | undefined): Map<string, string[]> {
+/**
+ * The lists `body` imports from other files of the app, by local name. Only those whose type `source` asks for
+ * (`typeof X`): a file that asks for none reads no other file.
+ */
+export function importedConstStringLists(body: readonly Node[], source: string, filename: string | undefined, resolution: ImportResolution | undefined): Map<string, string[]> {
   const out = new Map<string, string[]>()
-  if (filename === undefined || resolution === undefined) return out
+  const asked = new Set([...source.matchAll(/\btypeof\s+([\w$]+)/g)].map((m) => m[1]!))
+  if (filename === undefined || resolution === undefined || asked.size === 0) return out
   const { index, view } = resolution
   const caller = isAbsolute(filename) ? filename : resolve(filename)
   for (const imp of body) {
-    if (imp.type !== 'ImportDeclaration' || !index.isAppImport(caller, imp.source.value as string)) continue
+    const wanted = imp.type === 'ImportDeclaration' ? (imp.specifiers as Node[]).filter((sp) => sp.type === 'ImportSpecifier' && asked.has(sp.local.name as string)) : []
+    if (wanted.length === 0 || !index.isAppImport(caller, imp.source.value as string)) continue
     const mod = index.resolve(caller, imp.source.value as string)
-    for (const sp of mod === undefined ? [] : (imp.specifiers as Node[])) {
-      if (sp.type !== 'ImportSpecifier') continue
+    for (const sp of mod === undefined ? [] : wanted) {
       const found = index.resolveExport(mod!.path, (sp.imported.name ?? sp.imported.value) as string, view)
       if ('reason' in found) continue
       const lists = index.memo(`const-lists\0${view.key}\0${found.path}`, () => {
-        const source = index.source(found.path, view)
-        const parsed = source === undefined ? undefined : parseSync(found.path, source, { sourceType: 'module', lang: 'tsx' })
+        const text = index.source(found.path, view)
+        const parsed = text === undefined ? undefined : parseSync(found.path, text, { sourceType: 'module', lang: 'tsx' })
 
         return parsed === undefined || parsed.errors.length > 0 ? new Map<string, string[]>() : collectConstStringLists((parsed.program as Node).body as Node[])
       })

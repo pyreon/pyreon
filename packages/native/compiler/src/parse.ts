@@ -615,7 +615,7 @@ function parsePyreonClassic(
   // tryStructFromTypeAlias re-parses the same annotation and owns the
   // user-facing diagnostics, so nothing double-fires.
   const statements = ast.program.body as AnyNode[]
-  ctx.constStringLists = new Map([...importedConstStringLists(statements, ctx.filename, ctx.resolution), ...collectConstStringLists(statements)])
+  ctx.constStringLists = new Map([...importedConstStringLists(statements, ctx.source, ctx.filename, ctx.resolution), ...collectConstStringLists(statements)])
   ctx.plainAliases = collectPlainAliases(statements)
   collectObjectTypeAliases(ast.program.body as AnyNode[], ctx)
   // Pre-pass: warn on imports of WEB-ONLY @pyreon/* packages. These render
