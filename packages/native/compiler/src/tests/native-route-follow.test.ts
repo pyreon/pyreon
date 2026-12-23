@@ -437,3 +437,20 @@ describe('a value that comes through a long chain', () => {
     expect(() => transform(replaced(85, '() => 2'), { target: 'swift', filename: '/app/App.tsx' })).not.toThrow()
   })
 })
+
+// What a list of unknown origin is given is asked for once; a list that is known before it says nothing about the next.
+describe.each(TARGETS)('a list that a function fills through its parameter (%s)', (target) => {
+  const pre = `import { redirect } from '@pyreon/router'
+const others: any[] = [() => 1]
+const rules: any[] = [() => 1]
+function add(all: any) { all.push(() => { redirect('/login') }) }
+add(rules)`
+
+  it.each([
+    ['alone', 'for (const rule of rules) rule()', ''],
+    ['after a function that goes over another one under a name of its own', 'run(others); for (const rule of rules) rule()', 'function run(all: any) { const own = all; for (const f of own) f() }'],
+    ['in a function that goes over both', 'run(others)', 'function run(all: any) { const own = all; for (const f of own) f(); for (const f of rules) f() }'],
+  ])('%s', (_, statement, more) => {
+    expect(() => compile(loads(statement, `${pre}\n${more}`), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
+  })
+})

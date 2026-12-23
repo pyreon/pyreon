@@ -38,6 +38,12 @@ describe('a script that the build does not compile is part of the app', () => {
       '/app/setup.ts': "import { effect } from '@pyreon/reactivity'\nimport { registered } from 'shared'\neffect(() => registered())",
     },
     'when scripts that import each other name something global': { '/app/a.ts': `import { b } from './b'\nexport const rules = ${THROWS}\nwindow.b = b`, '/app/b.ts': "import { rules } from './a'\nexport const b = () => rules" },
+    'when it imports a file of the app by a name of the bundler': { '/app/setup.ts': `import { App } from '@app/App'\nexport const rules = ${THROWS}\nrules.x = App` },
+    'when it does so from the root of the sources': { '/app/setup.ts': `import { App } from 'app/App.tsx'\nexport const rules = ${THROWS}\nrules.x = App` },
+    'when a file of the app imports it by such a name': { '/app/main.ts': "import { App } from './App'\nimport { rules } from '@app/checks/rules'\nrules.x = App", '/app/checks/rules.ts': `export const rules = ${THROWS}` },
+    'when a file of the app imports its folder by such a name': { '/app/main.ts': "import { App } from './App'\nimport { rules } from '@app/checks'\nrules.x = App", '/app/checks/index.ts': `export const rules = ${THROWS}` },
+    'when a file of the app takes modules by a pattern': { '/app/main.ts': "import { App } from './App'\nexport const all: any = import.meta.glob('./rules/*.ts', { eager: true })\nall.x = App", '/app/rules/one.ts': `export const rules = ${THROWS}` },
+    'when a file of the app imports a module by a name only known at run time': { '/app/main.ts': "import { App } from './App'\nexport const load = (name: string) => import(`./rules/${name}.ts`)\nexport const app = App", '/app/rules/one.ts': `export const rules = ${THROWS}` },
   }
   for (const [name, files] of Object.entries(parts)) it(name, () => expect(refuses(files)).toBe(true))
 })
@@ -49,6 +55,8 @@ describe('a script is no part of the app', () => {
     'when only such a tool imports it': { '/app/tool.ts': "import { writeFileSync } from 'node:fs'\nimport { rules } from './rules'\nwriteFileSync('out', rules)", '/app/rules.ts': `export const rules = ${THROWS}\nexport const here = () => window.location` },
     'when nothing connects it with the app': { '/app/names.ts': `const known = new Set(['a'])\nexport const rules = ${THROWS}\nexport const has = (o: object) => Object.prototype.hasOwnProperty.call(o, 'a') && Object.getPrototypeOf(o) === Object.prototype && known.size > 0` },
     'when it imports another package': { '/app/names.ts': `import { parse } from 'parser'\nexport const rules = ${THROWS}\nparse(rules)` },
+    'when a file of the app takes only texts by a pattern': { '/app/main.ts': "import { App } from './App'\nexport const all: any = import.meta.glob('./texts/*.md', { eager: true })\nall.x = App", '/app/rules/one.ts': `export const rules = ${THROWS}` },
+    'when it is named like a package of Pyreon that the app imports': { '/app/router.ts': `export const rules = ${THROWS}` },
   }
   for (const [name, files] of Object.entries(tools)) it(name, () => expect(refuses(files)).toBe(false))
 })

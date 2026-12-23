@@ -7,7 +7,7 @@
 import { activeRegistries } from './active-registries'
 import type { ExportRole } from './export-roles'
 import { isFunctionNode } from './request-scope'
-import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, HOLDS_DATA, identityOf, keyName, list, plainParameter, plainValue, readName, returnedBy, type AnyNode, type ImportedName, type Known, type Origin, type RouteSource } from './route-source'
+import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, HOLDS_DATA, identityOf, importedModule, isGlob, keyName, list, plainParameter, plainValue, readName, returnedBy, type AnyNode, type ImportedName, type Known, type Origin, type RouteSource } from './route-source'
 
 /** The name of an export only known at run time (`Router[key]`): it can be any of them. */
 const ANY_EXPORT = '[]'
@@ -176,21 +176,6 @@ function computeValue(node: AnyNode, file: RouteSource): readonly Known[] | unde
   }
 }
 
-/** `import.meta.glob`, whose modules only the bundler knows. */
-export const isGlob = (node: AnyNode): boolean => node.type === 'MemberExpression' && (node.object as AnyNode).type === 'MetaProperty' && readName(node) === 'glob'
-
-/** Whether a call of `import.meta.glob` asks for files that hold no code. */
-export function holdsDataOnly(call: AnyNode): boolean {
-  const [asked] = list(call.arguments)
-  const patterns = asked?.type === 'ArrayExpression' ? list(asked.elements) : [asked]
-
-  return patterns.every((one) => one?.type === 'Literal' && HOLDS_DATA.test(String(one.value)))
-}
-
-/** Whether `node` imports files that only the bundler, or the running app, knows. */
-export const importsUnknown = (node: AnyNode): boolean =>
-  (node.type === 'ImportExpression' && importedModule(node) === undefined) || (node.type === 'CallExpression' && isGlob(plainValue(node.callee as AnyNode)!) && !holdsDataOnly(node))
-
 /** Why the module that `node` is, or that it reads a member of, cannot be read; undefined when it can be, or is none. */
 export function unreadModule(node: AnyNode, file: RouteSource): string | undefined {
   if (node.type === 'ImportExpression') {
@@ -253,13 +238,6 @@ const outOf = (origin: Origin | undefined, values: readonly Known[] | undefined)
   origin === undefined ? values : values?.map((it) => ({ ...it, origin: it.origin === undefined ? origin : { of: [origin, it.origin] } }))
 
 const isClass = (it: Known): boolean => it.made === undefined && (it.node.type === 'ClassDeclaration' || it.node.type === 'ClassExpression')
-
-/** The module `import('./x')` names, as a namespace import of it. */
-export function importedModule(node: AnyNode): ImportedName | undefined {
-  const source = node.source as AnyNode | undefined
-
-  return source?.type === 'Literal' && typeof source.value === 'string' ? { module: source.value, name: '*' } : undefined
-}
 
 function resultOf(it: Known, call: AnyNode, file: RouteSource): readonly Known[] | undefined {
   if (it.made === 'package') return [{ node: call, file, made: 'package' }]

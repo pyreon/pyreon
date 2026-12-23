@@ -5,10 +5,10 @@
 
 import { isFunctionNode, namesBoundBy, walkFree } from './request-scope'
 import { assignedTo, callsOf, callsOfUnknown, givenTo, givenToGlobal, givenToUnknown, isHandedOut, isNamedElsewhere, memberName, ReachedCalls, runBy, writtenCall } from './route-calls'
-import { appOf, declaredAt, exportHome, givenLater, isSame, list, plainParameter, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Given, type Held, type Known, type Origin, type Reached, type RouteSource } from './route-source'
+import { appOf, declaredAt, exportHome, givenLater, holdsDataOnly, isGlob, isSame, list, plainParameter, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Given, type Held, type Known, type Origin, type Reached, type RouteSource } from './route-source'
 import { attributeValue, isComponent, propsGiven } from './route-props'
 import { isCaught } from './route-errors'
-import { bindingIn, DATA, holdsDataOnly, isDefiner, isGlob, packageOf, unreadModule, valueOf } from './route-value'
+import { bindingIn, DATA, isDefiner, packageOf, unreadModule, valueOf } from './route-value'
 
 /** What the search cannot tell, and where. */
 export interface Unknown extends Reached {
@@ -647,7 +647,8 @@ export class Follower {
     for (const call of givenTo(to, file, isPut)) this.keptIn(home, () => put(call))
     // What puts something into an object that can be any does not say where it is kept.
     this.keptIn(undefined, () => {
-      if (this.isNewList('puts', file, inner)) for (const call of givenToUnknown(to, file, isPut)) put(call)
+      const unknown = givenToUnknown(to, file, isPut)
+      if (unknown.length > 0 && this.isNewList('puts', file, inner)) for (const call of unknown) put(call)
     })
   }
 
@@ -656,7 +657,8 @@ export class Follower {
     if (!/^(?:Identifier|MemberExpression)$/.test(plainValue(client)!.type) || !this.isNew(client, ANY_CALLED)) return
     if (!this.isGlobal(client, file)) for (const one of assignedTo(client, file)) this.heldUnder(one, 'called')
     const isSetting = (method: string | undefined): boolean => method === undefined || !PLATFORM_METHODS.has(method)
-    const all = this.isNewList('handlers', file, 'called') ? givenToUnknown(client, file, isSetting) : []
+    const unknown = givenToUnknown(client, file, isSetting)
+    const all = unknown.length > 0 && this.isNewList('handlers', file, 'called') ? unknown : []
     for (const { node: call, file: from } of [...givenTo(client, file, isSetting), ...all]) {
       for (const arg of list(call.arguments)) {
         const node = plainValue(arg)!

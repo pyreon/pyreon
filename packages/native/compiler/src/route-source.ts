@@ -458,6 +458,28 @@ export const both = <K, T>(first: Lists<K, T>, second: Lists<K, T>): Lists<K, T>
   },
 })
 
+/** `import.meta.glob`, whose modules only the bundler knows. */
+export const isGlob = (node: AnyNode): boolean => node.type === 'MemberExpression' && (node.object as AnyNode).type === 'MetaProperty' && readName(node) === 'glob'
+
+/** Whether a call of `import.meta.glob` asks for files that hold no code. */
+export function holdsDataOnly(call: AnyNode): boolean {
+  const [asked] = list(call.arguments)
+  const patterns = asked?.type === 'ArrayExpression' ? list(asked.elements) : [asked]
+
+  return patterns.every((one) => one?.type === 'Literal' && HOLDS_DATA.test(String(one.value)))
+}
+
+/** Whether `node` imports files that only the bundler, or the running app, knows. */
+export const importsUnknown = (node: AnyNode): boolean =>
+  (node.type === 'ImportExpression' && importedModule(node) === undefined) || (node.type === 'CallExpression' && isGlob(plainValue(node.callee as AnyNode)!) && !holdsDataOnly(node))
+
+/** The module `import('./x')` names, as a namespace import of it. */
+export function importedModule(node: AnyNode): ImportedName | undefined {
+  const source = node.source as AnyNode | undefined
+
+  return source?.type === 'Literal' && typeof source.value === 'string' ? { module: source.value, name: '*' } : undefined
+}
+
 /** A module of Node: a page that imports it does not load. */
 const needsNode = ({ program }: RouteSource): boolean =>
   list(program.body).some((st) => st.type === 'ImportDeclaration' && st.importKind !== 'type' && ((st.source as { value: string }).value).startsWith('node:'))
@@ -470,9 +492,34 @@ const isPrototype = (node: AnyNode): boolean => /^(?:prototype|__proto__)$/.test
 /** `@pyreon/http` of `@pyreon/http/schema` */
 const packageName = (module: string): string => module.split('/', module.startsWith('@') ? 2 : 1).join('/')
 
-/** The packages a file imports; a module that is neither one nor a file, such as `virtual:routes`, counts as one. */
-const packagesOf = (file: RouteSource, resolution: ImportResolution): string[] =>
-  [...factsOf(file).modules].filter((module) => pathOf(module, file.path!, resolution) === undefined).map(packageName)
+/** The modules a file imports that are no file the build knows: a package, `virtual:routes`, an alias of the bundler. */
+const notFiles = (file: RouteSource, resolution: ImportResolution): string[] => [...factsOf(file).modules].filter((module) => pathOf(module, file.path!, resolution) === undefined)
+
+const FIRST_PARTY = '@pyreon/'
+
+/** The files an import can mean when its name is an alias: `@app/bus` and `src/bus` end like `/app/src/bus.ts`. */
+const asAlias = (module: string): string[] => (module.startsWith(FIRST_PARTY) ? [] : [module, module.slice(module.indexOf('/') + 1)].map((name) => name.replace(/\.\w+$/, '')))
+
+/** The ends of a file's path, without its extension: `bus`, `src/bus`, … */
+function endsOf(path: string): string[] {
+  const parts = path.replace(/(?:\/index)?\.\w+$/, '').split('/').filter((part) => part !== '')
+
+  return parts.map((_, i) => parts.slice(i).join('/'))
+}
+
+/** Whether a file takes modules that only the bundler, or the running app, knows: any script can be one. */
+function findsAtRunTime(file: RouteSource): boolean {
+  let finds = false
+  for (const st of list(file.program.body)) {
+    walkFree(st, () => {}, (node) => {
+      finds ||= importsUnknown(node)
+
+      return !finds
+    })
+  }
+
+  return finds
+}
 
 /** Whether a script names something global, which code that it does not import can name too. */
 function namesGlobals(file: RouteSource): boolean {
@@ -512,15 +559,27 @@ function namesGlobals(file: RouteSource): boolean {
 /**
  * The scripts of `others` that are part of the app. One that imports nothing that is compiled, there or in what it imports, is
  * none of it when only Node can load it (a tool that imports `node:fs`), or when nothing connects it with the app: no
- * package that both import, and nothing global. A script that another one imports runs where that one does.
+ * package that both import, no import that can be an alias, nothing global, and no file of the app that finds modules
+ * while it runs. A script that another one imports runs where that one does.
  */
 function scriptsOfApp(others: readonly string[], compiled: readonly string[], resolution: ImportResolution): readonly string[] {
   const own = new Set(importedBy(compiled, resolution))
   const app = new Set<RouteSource>()
   const packages = new Set<string>()
+  const aliases = new Set<string>()
+  const ends = new Set<string>()
+  let findsAny = false
   const add = (files: readonly RouteSource[]): void => {
-    for (const file of files) app.add(file)
-    for (const name of files.flatMap((file) => packagesOf(file, resolution))) packages.add(name)
+    for (const file of files) {
+      if (app.has(file)) continue
+      app.add(file)
+      findsAny ||= findsAtRunTime(file)
+      for (const end of endsOf(file.path!)) ends.add(end)
+      for (const module of notFiles(file, resolution)) {
+        packages.add(packageName(module))
+        for (const name of asAlias(module)) aliases.add(name)
+      }
+    }
   }
   const closures = new Map(others.map((path) => [path, importedBy([path], resolution)] as const))
   const importers = new Map<string | undefined, Set<string>>()
@@ -529,13 +588,18 @@ function scriptsOfApp(others: readonly string[], compiled: readonly string[], re
   }
   // In a circle of imports every script is imported by another one: then each counts for itself.
   const isEntry = (path: string): boolean => [...(importers.get(path) ?? [])].every((by) => importers.get(by)?.has(path) === true)
+  const connects = (module: string): boolean => {
+    const name = packageName(module)
+
+    return packages.has(name) || !/^@?\w[^:]*$/.test(name) || asAlias(module).some((alias) => ends.has(alias))
+  }
   const isPart = (path: string): boolean => {
     const files = closures.get(path)!
     if (files.length === 0 || files.some((file) => own.has(file))) return true
     if (!isEntry(path) || files.some(needsNode)) return false
-    if (files.some((file) => app.has(file))) return true
+    if (findsAny || files.some((file) => app.has(file))) return true
 
-    return files.some((file) => packagesOf(file, resolution).some((name) => packages.has(name) || !/^@?\w[^:]*$/.test(name)) || namesGlobals(file))
+    return files.some((file) => notFiles(file, resolution).some(connects) || endsOf(file.path!).some((end) => aliases.has(end)) || namesGlobals(file))
   }
   add([...own])
   const parts = new Set<string>()

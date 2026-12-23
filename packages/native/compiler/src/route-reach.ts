@@ -17,8 +17,8 @@
 
 import { isFunctionNode, namesBoundBy, walkFree } from './request-scope'
 import { Follower, type PackageCall, type Reaching, type Unknown } from './route-follow'
-import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, keyName, list, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Held, type Known, type Reached, type RouteSource } from './route-source'
-import { holdsDataOnly, importedModule, isDefiner, isForLater, isGlob, keepsOptions, unreadModule, valueOf } from './route-value'
+import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, holdsDataOnly, importedModule, isGlob, keyName, list, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Held, type Known, type Reached, type RouteSource } from './route-source'
+import { isDefiner, isForLater, keepsOptions, unreadModule, valueOf } from './route-value'
 
 /** Whether this node is what the search is for. */
 export type Finds = (node: AnyNode, file: RouteSource) => boolean
