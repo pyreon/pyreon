@@ -1,5 +1,12 @@
 # @pyreon/form
 
+## 0.59.1
+
+### Patch Changes
+
+- Updated dependencies [[`e31cbeb`](https://github.com/pyreon/pyreon/commit/e31cbebab3122f1a2458f9db6baa7842448f996d)]:
+  - @pyreon/validation@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes

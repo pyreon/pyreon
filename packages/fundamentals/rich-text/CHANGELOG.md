@@ -1,5 +1,12 @@
 # @pyreon/rich-text
 
+## 0.59.1
+
+### Patch Changes
+
+- Updated dependencies [[`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219)]:
+  - @pyreon/primitives@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @pyreon/query
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5562](https://github.com/pyreon/pyreon/pull/5562) [`91098d0`](https://github.com/pyreon/pyreon/commit/91098d0ee1baa860a0575f7672fd17e81a66da22) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useSubscription`, `useSSE` and `useStream` connect in the browser only. The server renders the status the browser starts with: `connecting`, or while `enabled` is false `disconnected` (`idle` for `useStream`). `useSSE().readyState()` is the same on both sides too, and `useSSE().close()` works during a server render.
+- Updated dependencies [[`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219)]:
+  - @pyreon/reactivity@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes

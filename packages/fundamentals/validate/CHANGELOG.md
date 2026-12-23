@@ -1,5 +1,13 @@
 # @pyreon/validate
 
+## 0.59.1
+
+### Patch Changes
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Format checks take linear time. `s.string().emoji()` reads each code point once: its pattern is one character class instead of two alternatives, and accepts exactly the same strings. In `@pyreon/document`, the check of an `rgb()` / `hsl()` colour is linear in the length of the value and accepts the same colours. So are the worksheet name of the Excel renderer and the escape at the start of a line in a Discord message, with the same output, and `isDisposableEmail` looks up only the parts of a domain that are short enough to be listed. Every built-in string format of `@pyreon/validate`, and every sanitizer and text renderer of `@pyreon/document`, is now covered by a test that counts matcher steps and requires them to grow in proportion to the input.
+- Updated dependencies [[`e31cbeb`](https://github.com/pyreon/pyreon/commit/e31cbebab3122f1a2458f9db6baa7842448f996d)]:
+  - @pyreon/validation@0.59.1
+
 ## 0.59.0
 
 ### Patch Changes
