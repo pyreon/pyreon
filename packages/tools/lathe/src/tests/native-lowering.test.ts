@@ -152,7 +152,7 @@ describe('generated native modules lower', () => {
     expect(split).not.toBe(nativeModule!.contents)
     for (const target of ['swift', 'kotlin'] as const) {
       expect(() => transform(split, { target }), target).toThrow(
-        /^\[Pyreon\] `\w+` is read in \w+Data, but its declaration/,
+        /^\[Pyreon\] input\.tsx:\d+:\d+: this statement of a component's body cannot be lowered to iOS\/Android: `api` cannot be read: '\.\/client' was not found/,
       )
     }
     // The verifier reports the refusal as a broken module, naming it.

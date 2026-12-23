@@ -22,7 +22,7 @@
 
 import type { ResolvedNativeAuth } from '../core/config'
 import type { GeneratedFile } from '../emit/writer'
-import { nativeAuthCheck } from './native-auth'
+import { namingNativeAuth, nativeAuthCheck, RefusedModule } from './native-auth'
 
 /**
  * `partial` — the module lowers, but PMTC DROPPED part of it (a field it
@@ -321,7 +321,7 @@ function verifyFile(
         path: file.path,
         target,
         verdict: 'broken',
-        warnings: [`transform threw: ${(err as Error).message}`],
+        warnings: [`transform threw: ${(err as Error).message}`, ...(err instanceof RefusedModule ? err.problems : []), ...checks.warnings],
         markers: [],
         leaked: [],
         declarations: [],
@@ -729,14 +729,15 @@ export async function resolveNativeCompiler(checks: { nativeAuth?: ResolvedNativ
     const own = checks.nativeAuth ? [nativeAuthCheck(checks.nativeAuth)] : []
     const compiler =
       plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins, plugins: own }) : undefined
+    const transform = compiler && checks.nativeAuth ? namingNativeAuth(compiler.transform, checks.nativeAuth) : compiler?.transform
     const options = stubs.length > 0 ? { augment: stubs } : undefined
 
     return {
       app:
-        compiler !== undefined && typeof mod.createModuleIndex === 'function'
-          ? { createModuleIndex: mod.createModuleIndex, transform: compiler.transform }
+        transform !== undefined && typeof mod.createModuleIndex === 'function'
+          ? { createModuleIndex: mod.createModuleIndex, transform }
           : undefined,
-      transform: compiler?.transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
+      transform: transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
       compile: {
         swift: (code) => validators.validateSwiftWithStubs(code, options),
         kotlin: (code) => validators.validateKotlin(code, options),
