@@ -1,6 +1,6 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, signal } from '@pyreon/reactivity'
+import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -108,6 +108,11 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   }
 
   function connect(): void {
+    // The browser connects. The server only says what the browser starts with.
+    if (isServer) {
+      status.set(isEnabled() ? 'connecting' : 'disconnected')
+      return
+    }
     if (typeof WebSocket === 'undefined') return
     // A connect supersedes any pending reconnect — drop the orphan timer.
     clearReconnect()

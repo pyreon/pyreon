@@ -1,6 +1,6 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, signal } from '@pyreon/reactivity'
+import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -163,6 +163,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
         // oxlint-disable-next-line no-console
         console.error('[Pyreon] useSSE: parse() threw for an incoming message:', err)
       }
+
       return
     }
 
@@ -241,6 +242,15 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   }
 
   function connect(): void {
+    // The browser connects. The server only says what the browser starts with.
+    if (isServer) {
+      const enabled = isEnabled()
+      status.set(enabled ? 'connecting' : 'disconnected')
+      // `EventSource.CONNECTING` and `.CLOSED`: Node has no `EventSource`.
+      readyState.set(enabled ? 0 : 2)
+
+      return
+    }
     // A connect supersedes any pending reconnect — drop the orphan timer.
     clearReconnect()
     // Clean up existing connection
@@ -322,7 +332,8 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
       es = null
     }
     status.set('disconnected')
-    readyState.set(EventSource.CLOSED)
+    if (isServer) readyState.set(2)
+    else readyState.set(EventSource.CLOSED)
   }
 
   function manualReconnect(): void {

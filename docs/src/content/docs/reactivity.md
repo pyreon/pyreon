@@ -1484,7 +1484,7 @@ effect(() => {
 
 ## Environment
 
-`isServer` and `isClient` are plain constants evaluated once at module load: `isServer = typeof document === 'undefined'`, `isClient` is its inverse. Use them for small environment guards (module-level singletons, lazy globals). For DOM access inside a component, prefer `onMount` / `effect`, which never run during SSR; for heavy server-only code, prefer a `/server` subpath export. Both are re-exported from `@pyreon/core`.
+`isServer` and `isClient` are plain constants evaluated once at module load: `isServer = typeof document === 'undefined'`, `isClient` is its inverse. Use them for small environment guards (module-level singletons, lazy globals). For DOM access inside a component, prefer `onMount`, which never runs during SSR. An `effect` does run there, once, and `onUnmount` does not: an effect that opens a connection, starts a timer or adds a listener starts with `if (isServer) return`. For heavy server-only code, prefer a `/server` subpath export. Both are re-exported from `@pyreon/core`.
 
 ```ts
 import { isServer } from '@pyreon/reactivity'

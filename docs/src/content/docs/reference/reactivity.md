@@ -201,7 +201,8 @@ window.addEventListener('resize', onResize)
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — `typeof window` misreports Deno / polyfilled Node; import `isServer` / `isClient`
-- Reaching for `isClient` to gate DOM access inside a component — prefer `onMount` / `effect`, which never run during SSR
+- Reaching for `isClient` to gate DOM access inside a component — prefer `onMount`, which never runs during SSR
+- Opening a connection, starting a timer or adding a listener in an `effect` without `if (isServer) return` — an effect runs once during SSR and `onUnmount` never does
 - Putting heavy server-only code behind `isServer` in a client-imported module — it still ships to the client bundle; use a `/server` subpath export instead
 
 **See also:** `isClient`
@@ -214,7 +215,7 @@ window.addEventListener('resize', onResize)
 const isClient: boolean
 ```
 
-Inverse of `isServer` — `true` on a browser main thread where a DOM is available (`typeof document !== 'undefined'`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer `onMount` / `effect` (which never run during SSR).
+Inverse of `isServer` — `true` on a browser main thread where a DOM is available (`typeof document !== 'undefined'`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer `onMount` (which never runs during SSR).
 
 **Example**
 
@@ -226,7 +227,7 @@ const initial = isClient ? navigator.onLine : true
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — import `isClient`
-- Using `isClient` to defer DOM work that belongs in `onMount` / `effect`
+- Using `isClient` to defer DOM work that belongs in `onMount`
 
 **See also:** `isServer`
 

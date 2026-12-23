@@ -1,6 +1,6 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, signal } from '@pyreon/reactivity'
+import { batch, effect, isServer, signal } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 
@@ -166,6 +166,12 @@ export function useStream<T>(
     // URL and the body). Everything after the first `await` — later events,
     // reconnection attempts — runs outside the effect and tracks nothing, so
     // a reconnect simply reads the current value.
+    //
+    // The browser streams. The server only says what the browser starts with:
+    // it stops the source before the first step, so nothing is opened. It
+    // still takes that step, because a source that began at once now fails,
+    // and in Node an error nobody reads ends the process.
+    if (isServer) stop()
     void consume(iterable, gen)
   }
 

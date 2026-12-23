@@ -20,10 +20,12 @@
  * server vs client).
  *
  * **Reach for these only for the residual case.** For DOM access inside a
- * component, prefer `onMount` / `effect` — they never run during
- * `renderToString`, so no guard is needed. To keep a heavy SERVER-ONLY module
- * out of the client bundle, use a `/server` subpath export, not these flags
- * (a runtime flag cannot tree-shake the module away).
+ * component, prefer `onMount`: it never runs during `renderToString`, so no
+ * guard is needed. An `effect` DOES run there, once, and `onUnmount` does not:
+ * an effect that opens a connection, starts a timer or adds a listener needs
+ * `if (isServer) return` first. To keep a heavy SERVER-ONLY module out of the
+ * client bundle, use a `/server` subpath export, not these flags (a runtime
+ * flag cannot tree-shake the module away).
  *
  * @example
  * import { isServer, isClient } from '@pyreon/reactivity' // or '@pyreon/core'
