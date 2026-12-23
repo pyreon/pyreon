@@ -16,7 +16,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { validateKotlinFiles } from '@pyreon/native-compiler'
+import { validateKotlinFiles } from '@pyreon/native-compiler/validators'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {

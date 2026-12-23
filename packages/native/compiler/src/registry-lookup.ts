@@ -752,6 +752,11 @@ export function pluginDeclIsCallable(d: DeclIR): boolean {
   return d.kind === 'ext' && activeRegistries().calls.emitter(d.plugin, d.type)?.callable === true
 }
 
+/** True when `d` is an `ext` declaration Compose reads as a plain value (`DeclEmitter.snapshot`). */
+export function pluginDeclIsSnapshot(d: DeclIR): boolean {
+  return pluginDeclFeatures(d)?.snapshot === true
+}
+
 /** True when `d` is an `ext` declaration that reads the active router (the SwiftUI View needs it in its environment). */
 export function pluginDeclUsesRouter(d: DeclIR): boolean {
   return d.kind === 'ext' && activeRegistries().calls.emitter(d.plugin, d.type)?.usesRouter === true

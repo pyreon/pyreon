@@ -34,6 +34,22 @@ export function moduleStateClassName(): string {
   return `PyreonModuleState${synthStructSuffix()}`
 }
 
+/** What a call by its name reaches inside a store or a model: its own functions, and the file's it has no name for. */
+export function callableNames(decls: readonly DeclIR[], leftOut: readonly string[] | undefined, ofFile: ReadonlySet<string>): Set<string> {
+  const own = namesDeclared(decls, leftOut)
+
+  return new Set([...[...ofFile].filter((name) => !own.has(name)), ...functionNames(decls)])
+}
+
+/** The names a store declares, with the ones that have no native form: none of them is the file's. */
+export function namesDeclared(decls: readonly DeclIR[], leftOut: readonly string[] | undefined): Set<string> {
+  return new Set([...shadowingNames(decls, []), ...(leftOut ?? [])])
+}
+
+export function functionNames(decls: readonly DeclIR[]): string[] {
+  return decls.flatMap((d) => (d.kind === 'function' ? [d.name] : []))
+}
+
 /** The names a component (or helper) binds itself, which shadow module state of the same name. */
 export function shadowingNames(decls: readonly DeclIR[], props: readonly { name: string }[]): Set<string> {
   const out = new Set<string>()

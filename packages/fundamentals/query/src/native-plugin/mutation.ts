@@ -445,7 +445,8 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
     // error (`@pyreon/http`'s `HttpError`) rather than a bare status.
     middleware: true,
   })
-  if (resolved === null) return null
+  // Dropped, the call would leave a handler that sends nothing on iOS/Android while the web sends the request.
+  if (resolved === null) return ctx.fail(`\`${where}(…)\` cannot build its request on iOS/Android, and without it the call would do nothing there:`)
   // The response decodes into `useMutation<T>`'s T: record it, so the endpoint's `response` schema refines T's number
   // fields (without it an `s.number()` field stayed an integer and a fractional reply failed to decode), and with no
   // schema an integer-default field is named (#3956).
@@ -673,7 +674,8 @@ function callbackLocals(
   cb.params.forEach((p, i) => {
     const kind = kinds[i]
     if (kind === 'data') out.set(p, { kind: 'union', branches: [data, { kind: 'undefined' }] })
-    else if (kind === 'error') out.set(p, ERROR_TYPE)
+    // `onSettled` is handed `null` when nothing failed; `onError` is only called with an error.
+    else if (kind === 'error') out.set(p, kinds.length === 2 ? { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] } : ERROR_TYPE)
   })
   // onSuccess's data is never absent — unless a 204 resolves with none.
   if (kinds.length === 1 && kinds[0] === 'data' && cb.params[0] !== undefined && !noContent) out.set(cb.params[0], data)
@@ -685,7 +687,7 @@ function swiftCallbacks(c: Callbacks, data: TypeIR, ctx: EmitContext, noContent 
   const parts: string[] = []
   const closure = (cb: Callback, names: readonly string[], kinds: readonly ('data' | 'error')[]): string => {
     const params = names.map((n, i) => (cb.params[i] !== undefined ? ctx.ident(cb.params[i] as string) : '_'))
-    const lines = ctx.statements(cb.body, ctx.indent + 2, callbackLocals(cb, kinds, data, noContent))
+    const lines = ctx.statements(cb.body, ctx.indent + 2, callbackLocals(cb, kinds, data, noContent), { callback: true })
     if (lines.length === 0) return `{ ${params.join(', ')} in }`
 
     return `{ ${params.join(', ')} in\n${lines.join('\n')}\n${ctx.pad(ctx.indent)}}`
@@ -701,7 +703,7 @@ function kotlinCallbacks(c: Callbacks, data: TypeIR, ctx: EmitContext, noContent
   const parts: string[] = []
   const lambda = (cb: Callback, arity: number, kinds: readonly ('data' | 'error')[]): string => {
     const params = Array.from({ length: arity }, (_, i) => (cb.params[i] !== undefined ? ctx.ident(cb.params[i] as string) : '_'))
-    const lines = ctx.statements(cb.body, ctx.indent + 2, callbackLocals(cb, kinds, data, noContent))
+    const lines = ctx.statements(cb.body, ctx.indent + 2, callbackLocals(cb, kinds, data, noContent), { callback: true })
     if (lines.length === 0) return `{ ${params.join(', ')} -> }`
 
     return `{ ${params.join(', ')} ->\n${lines.join('\n')}\n${ctx.pad(ctx.indent)}}`
@@ -932,7 +934,7 @@ export function mutationFieldType(d: ExtDecl, property: string, callForm: boolea
     case 'data':
       return { kind: 'union', branches: [type, { kind: callForm ? 'undefined' : 'null' }] }
     case 'error':
-      return { kind: 'union', branches: [ERROR_TYPE, { kind: callForm ? 'undefined' : 'null' }] }
+      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] }
     case 'status':
       return { kind: 'string' }
     case 'isPending':

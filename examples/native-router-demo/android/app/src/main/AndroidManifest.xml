@@ -56,5 +56,11 @@
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- The signed-out start (SignInApp.tsx), launched by its device test. -->
+        <activity
+            android:name="com.pyreon.SignInDemoActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

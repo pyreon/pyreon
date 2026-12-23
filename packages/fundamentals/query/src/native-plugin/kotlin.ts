@@ -125,7 +125,7 @@ export function streamLifecycleKotlin(decl: ExtDecl, ctx: EmitContext): readonly
   if (bodyJson !== undefined) key.push(`\${${bodyJson}}`)
   const onEvent =
     d.onEvent !== undefined
-      ? `, onEvent = { ${d.onEvent.param === '_' ? '_' : ctx.ident(d.onEvent.param)} -> ${ctx.statements(d.onEvent.body, 6).join('; ')} }`
+      ? `, onEvent = { ${d.onEvent.param === '_' ? '_' : ctx.ident(d.onEvent.param)} -> ${ctx.statements(d.onEvent.body, 6, undefined, { callback: true }).join('; ')} }`
       : ''
   const out = [`DisposableEffect("${key.join('#')}") {`]
   const pad = enabled !== undefined ? '    ' : '  '

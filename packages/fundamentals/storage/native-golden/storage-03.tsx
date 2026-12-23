@@ -1,4 +1,4 @@
-import { useStorage } from './mine'
+import { useStorage } from '@acme/mine'
 import { createStorage } from '@pyreon/storage'
 import { Stack, Text } from '@pyreon/primitives'
 

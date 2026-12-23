@@ -16,6 +16,12 @@ struct PyreonRouterDemoApp: App {
     init() {
         // UI tests launch from a fresh-install state (see UITestAppState.swift).
         UITestAppState.resetIfRequested()
+        // A URL cannot carry launch arguments, so the sign-in demo gets its
+        // launch link here, through the channel `onOpenURL` uses: no router
+        // exists yet, so the first one takes it.
+        if ProcessInfo.processInfo.arguments.contains("-pyreonSignInDemo") {
+            PyreonDeepLink.receive(path: "/signin/notes")
+        }
     }
 
     var body: some Scene {

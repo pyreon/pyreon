@@ -85,12 +85,14 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['if (JSON.stringify(cur) === before)', STRUCTURAL],
     ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Swift property", DIAGNOSTIC],
     ['the key ${JSON.stringify(f.name)} is no Swift property name', DIAGNOSTIC],
+    ["swiftJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
   ],
   'native/compiler/src/emit-kotlin.ts': [
     ['.test(JSON.stringify(stmts))', STRUCTURAL],
     ['const hasReturn = JSON.stringify(e.stmts)', STRUCTURAL],
     ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property", DIAGNOSTIC],
     ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
+    ["kotlinJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
   ],
   'native/compiler/src/infer-type.ts': [
     ['JSON.stringify(elemType) !== JSON.stringify(t)', STRUCTURAL],
@@ -101,6 +103,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['return JSON.stringify(t.fields)', STRUCTURAL],
     ['a second tab named ${JSON.stringify(name)}', DIAGNOSTIC],
   ],
+  'native/compiler/src/nil-only.ts': [['may be given \\`undefined\\`, for which the web returns', DIAGNOSTIC]],
   'native/compiler/src/render-slots.ts': [['return JSON.stringify([...fields].sort(', STRUCTURAL]],
   'native/compiler/src/validate-cache.ts': [
     ['JSON.stringify(verdict)', 'the on-disk verdict cache file, not emitted code'],
@@ -108,6 +111,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'native/compiler/src/ts-enum-desugar.ts': [['raw: JSON.stringify(value)', 'the `raw` of a synthesized JS ESTree Literal, read back as JS, not emitted'],],
   'native/compiler/src/date-field-shape.ts': [['${name}=${JSON.stringify(stat)}>', DIAGNOSTIC]],
+  'native/compiler/src/inline-hooks.ts': [['const union = cases.map((c) => JSON.stringify(c))', 'the TypeScript text of a type from another file, parsed again as TypeScript, never emitted']],
   'native/compiler/src/intl-options.ts': [['${key}: ${JSON.stringify(v.value)}', DIAGNOSTIC]],
   'native/compiler/src/jsx-slot-attrs.ts': [['`the literal ${JSON.stringify(v.value)}`', DIAGNOSTIC]],
   'native/compiler/src/plugin-scope.ts': [['ctx.deferred key ${JSON.stringify(key)}', DIAGNOSTIC]],
@@ -134,7 +138,6 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'fundamentals/form/src/native-plugin/emit.ts': [['JSON.stringify(callback.body).includes(', STRUCTURAL]],
   'fundamentals/hooks/src/native-plugin/stateful-emit.ts': [['JSON.stringify(payload.fn.body).includes(', STRUCTURAL]],
-  'fundamentals/hooks/src/native-plugin/stateful-recognize.ts': [['JSON.stringify(body).includes(', STRUCTURAL]],
   'fundamentals/http/src/native-plugin/endpoint.ts': [
     ["typeof item === 'object' ? JSON.stringify(item)", `${JSON_DATA} (a query-param value, held as a literal IR string)`],
     ["typeof lit.value === 'object' ? JSON.stringify(lit.value)", `${JSON_DATA} (a query-param value, held as a literal IR string)`],

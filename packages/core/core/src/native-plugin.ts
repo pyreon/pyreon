@@ -4,12 +4,14 @@ export const corePlugin: CompilerPlugin = {
   name: '@pyreon/core',
   apiVersion: 2,
   modules: ['@pyreon/core'],
+  exportRoles: { onMount: 'later', onUpdate: 'later', onUnmount: 'later' },
   calls: { useColorMode: () => ({ type: 'color-mode' }) },
   destructureCalls: ['useColorMode'],
   decls: {
     'color-mode': {
       legacyKind: 'color-scheme',
       usesColorScheme: true,
+      snapshot: true,
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: String { pyreonColorScheme == .dark ? "dark" : "light" }`,
       kotlin: (decl, ctx) =>

@@ -212,18 +212,19 @@ describe('Boolean(x) — JS truthiness as a VALUE, one arm per type', () => {
   const e = computed(() => Boolean(s()))`)
     expect(body(code, 'a')).toBe('b')
     expect(body(code, 'c')).toBe('(n != 0)')
-    expect(body(code, 'e')).toBe('!(s).isEmpty')
+    expect(body(code, 'e')).toBe('(!(s).isEmpty)')
   })
 
-  it('OPTIONAL number/string check the INNER value; any other optional checks presence', () => {
+  it('OPTIONAL number/string/boolean check the INNER value', () => {
     // JS `Boolean(undefined) === Boolean(0) === false`, so an optional
     // number must not collapse to a mere nil check.
     const { code } = sw(`  const a = computed(() => Boolean(optN()))
   const c = computed(() => Boolean(optS()))
   const e = computed(() => Boolean(optB()))`)
     expect(body(code, 'a')).toBe('((optN ?? 0) != 0)')
-    expect(body(code, 'c')).toBe('!((optS ?? "").isEmpty)')
-    expect(body(code, 'e')).toBe('(optB != nil)')
+    expect(body(code, 'c')).toBe('(optS?.isEmpty == false)')
+    // An optional boolean is true only when present AND true: `Boolean(false)` is false (#5191).
+    expect(body(code, 'e')).toBe('(optB == true)')
   })
 
   it('an UNRESOLVABLE type keeps the raw call AND names it', () => {

@@ -15,7 +15,8 @@ type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
  * "A type ANNOTATION must never override the evidence sitting beside it", applied to the other end of the call.)
  *
  * Additive by construction: a parameter only ever flips `number → float`, and only on a call that PROVES a Double
- * (an argument whose inferred type is a float number). An unknown argument is no evidence. The pass runs to a
+ * (an argument whose inferred type is a float number). A `number[]` parameter widens its element the same way when a
+ * call passes an array of Doubles (`h([1, 2.5])`). An unknown argument is no evidence. The pass runs to a
  * fixed point because a widened parameter is itself evidence — `fmt(twice(price()))`, or a helper that forwards its
  * own parameter to another. When a parameter widens, a `number` return is re-inferred from the body, so
  * `function twice(n: number): number { return n * 2 }` stops declaring an `Int` it can no longer return.
@@ -50,10 +51,10 @@ export function refineParamFloatsFromCallSites(
         if (fn === undefined) return
         for (let i = 0; i < fn.params.length && i < e.args.length; i++) {
           const p = fn.params[i]!
-          if (p.type.kind !== 'number' || p.type.float === true) continue
-          const argT = inferType(e.args[i]!, ctx)
-          if (argT.kind === 'number' && argT.float === true) {
-            p.type = { kind: 'number', float: true }
+          if (!holdsInteger(p.type)) continue
+          const widened = widenedBy(p.type, inferType(e.args[i]!, ctx))
+          if (widened !== undefined) {
+            p.type = widened
             widenNumberReturn(fn, ctx)
             changed = true
           }
@@ -91,6 +92,24 @@ export function refineParamFloatsFromCallSites(
     }
     if (!changed) return
   }
+}
+
+/** `number`, or an array of them (any depth), still stored as an integer. */
+function holdsInteger(t: TypeIR): boolean {
+  if (t.kind === 'number') return t.float !== true
+  return t.kind === 'array' && holdsInteger(t.element)
+}
+
+/**
+ * The parameter type widened by one argument's evidence, or undefined when the argument proves nothing new: a Double
+ * argument for a `number`, and an array of Doubles for a `number[]` (`h([1, 2.5])`), element by element.
+ */
+function widenedBy(param: TypeIR, arg: TypeIR): TypeIR | undefined {
+  if (param.kind === 'number') return param.float !== true && arg.kind === 'number' && arg.float === true ? { kind: 'number', float: true } : undefined
+  if (param.kind !== 'array' || arg.kind !== 'array') return undefined
+  const element = widenedBy(param.element, arg.element)
+
+  return element === undefined ? undefined : { ...param, element }
 }
 
 /** A widened parameter can turn a `number` return fractional (`return n * 2`); re-infer it from the body. */

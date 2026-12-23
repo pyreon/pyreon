@@ -48,6 +48,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [The `pyreon` bin moved; importing `@pyreon/cli` runs nothing](#the-pyreon-bin-moved) | cli | by hand |
 | [Native router stack elements carry no query](#native-router-stack-elements-carry-no-query) | native-router-swift, native-router-kotlin | by hand |
 | [Android remote images use Coil 3](#android-remote-images-use-coil-3) | native-cli, create-multiplatform | by hand |
+| [The Swift and Kotlin validators have their own entry](#the-swift-and-kotlin-validators-have-their-own-entry) | native-compiler | codemod `native-compiler-validators`, plus by hand for mocks and `validateSwift` |
 | [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom | by hand, rarely needed |
 
 ## Everyone
@@ -352,6 +353,25 @@ proguardFile("pyreon-native-rules.pro")
 androidx.webkit 1.18 needs compileSdk 33 and minSdk 24; every create-multiplatform app uses compileSdk 35 or higher and minSdk 26.
 
 A hosted page that waited for the bridge by polling can wait for the `pyreonready` window event instead (see the WebView section of the multiplatform guide).
+
+### The Swift and Kotlin validators have their own entry
+
+Since 0.60, the functions that run `swiftc` and `kotlinc` over emitted code come from `@pyreon/native-compiler/validators`: `validateSwiftWithStubs`, `validateSwiftFilesWithStubs`, `validateSwiftTypecheck`, `validateKotlin`, `validateKotlinFiles`, `isSwiftcAvailable`, `isSwiftUIAvailable`, `isKotlincAvailable`, `typecheckSwiftAppModule`, `swiftSourcesIn` and their types. The main entry no longer exports them, so it no longer carries the Swift and Kotlin stubs they compile against. The commands of `pyreon-native` need no change.
+
+`validateSwift` is gone: it only parsed the source. Use `validateSwiftWithStubs`, which type-checks it with the same toolchain. The types `AppModuleTypecheckEnv` and `SwiftRunResult` are no longer exported.
+
+**Codemod `native-compiler-validators`** rewrites `import { … }` and `export { … }` declarations. By hand:
+
+- a namespace import, `export * from`, `require()` or a dynamic `import()`;
+- `vi.mock('@pyreon/native-compiler', …)` or `jest.mock`. The codemod moves the import and leaves the mock, so the test then runs the real validator. Mock `@pyreon/native-compiler/validators` instead.
+
+```ts
+// before
+import { transform, validateSwiftWithStubs } from '@pyreon/native-compiler'
+// after
+import { transform } from '@pyreon/native-compiler'
+import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
+```
 
 ## Smaller behaviour changes
 

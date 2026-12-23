@@ -34,9 +34,10 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { parseSync, type Program, type Statement } from 'oxc-parser'
+import type { Program, Statement } from 'oxc-parser'
 import { isLowerableTsEnum } from './ts-enum-shape'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
+import { parseModule } from './module-language'
 
 export type NativeFindingCode = 'web-only-package-import' | 'native-unsupported-decl'
 
@@ -122,7 +123,7 @@ function indexLines(code: string): number[] {
 }
 
 function parseCode(filename: string, code: string): ParsedFile | null {
-  const result = parseSync(filename, code, { lang: 'tsx' })
+  const result = parseModule(filename, code)
   // An unrecoverable parse leaves an empty program: nothing to audit.
   if (result.errors.length > 0 && result.program.body.length === 0) return null
   return { program: result.program, lineStarts: indexLines(code) }

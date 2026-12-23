@@ -136,9 +136,7 @@ const submit = (decl: ExtDecl, ctx: EmitContext): readonly string[] => {
   const locals = new Map([[callback.param, type]])
   const hasReturn = JSON.stringify(callback.body).includes('"kind":"return"')
   const control =
-    ctx.target === 'kotlin' && hasReturn
-      ? { kotlin: { returnLabel: '__pyreonSubmit', discardReturnValue: true } }
-      : undefined
+    ctx.target === 'swift' ? { callback: true } : hasReturn ? { kotlin: { returnLabel: '__pyreonSubmit', discardReturnValue: true } } : undefined
   const body = ctx.withBindings([{ name: callback.param, declaration: binding, type }], () =>
     ctx.statements(callback.body, at, locals, control),
   )

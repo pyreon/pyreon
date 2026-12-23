@@ -1,7 +1,7 @@
 // A client or endpoint another app module declares, read where it is imported (#5162). See `importSiblingFacts`.
 import type { ModuleScan } from '@pyreon/native-compiler/plugin-api'
 import { FACTS_KEY, HTTP_NONLITERAL_BASEURL, type HttpFacts } from './endpoint'
-import type { ClientMiddleware } from './middleware'
+import { crossFileTokenProblem, respelledTokens, type ClientMiddleware } from './middleware'
 
 /**
  * The clients and endpoints this file IMPORTS from the app module that declares them (`.ts` or `.tsx`, through barrels
@@ -11,9 +11,9 @@ import type { ClientMiddleware } from './middleware'
  * imported client registers too (this runs before {@link collectEndpointDefs}).
  *
  * An imported endpoint brings its client along under the client's declared name, or `name (file)` when this file already
- * has a client by that name. What cannot cross the file boundary is named, never dropped: a `bearer` token is an
- * expression of the DECLARING file (lowered where the request is built, it would name that file's bindings), so such a
- * client's calls stay web here with a reason. A `response` schema is a binding of the declaring file, so the endpoint
+ * has a client by that name. A `bearer` token is an expression of the DECLARING file, lowered where the request is built:
+ * it lowers here when each name it reads is the same declaration here (a store the client's file imports, which the
+ * compiler carries into this file), and otherwise is named, never dropped. A `response` schema is a binding of the declaring file, so the endpoint
  * carries where it lives (`responseSchema.home`): the compiler reads the schema's number evidence from that module, for
  * this file's decode AND for the file that declares the decode type (`decode-evidence.ts`).
  *
@@ -35,7 +35,7 @@ export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
     const timeout = sibling.timeouts.get(name)
     if (timeout !== undefined) facts.timeouts.set(key, timeout)
     const mw = sibling.middleware.get(name)
-    if (mw !== undefined) facts.middleware.set(key, crossFileMiddleware(mw, key, path))
+    if (mw !== undefined) facts.middleware.set(key, crossFileMiddleware(mw, path, scan))
   }
   const freeKey = (name: string, path: string): string => {
     const file = path.split(/[\\/]/).pop() ?? path
@@ -66,17 +66,12 @@ export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
 
 /**
  * A client's middleware as a file that imports the client sees it: every entry but a `bearer` token is data and lowers the
- * same; a token is an expression of the declaring file, so it makes the client's calls here stay web, by name.
+ * same. A token is an expression of the declaring file, built into each request here: it lowers when every name it reads
+ * is the same declaration in this file (a store the client's file imports), and otherwise makes the client's calls here
+ * decline, by name (`crossFileTokenProblem`).
  */
-function crossFileMiddleware(mw: ClientMiddleware, client: string, path: string): ClientMiddleware {
-  if (!mw.entries.some((e) => e.tokenNode !== undefined)) return mw
-  const file = path.split(/[\\/]/).pop() ?? path
+function crossFileMiddleware(mw: ClientMiddleware, path: string, scan: ModuleScan): ClientMiddleware {
+  const problem = crossFileTokenProblem(mw, path.split(/[\\/]/).pop() ?? path, scan)
 
-  return {
-    entries: mw.entries,
-    unlowerable: [
-      ...mw.unlowerable,
-      `its \`bearer\` token is read in ${file}, where client ${client} is declared, and a native request built in this file cannot evaluate an expression of that file — call the endpoint from a component in ${file}, or declare the client in this file`,
-    ],
-  }
+  return problem === undefined ? respelledTokens(mw) : { entries: mw.entries, unlowerable: [...mw.unlowerable, problem] }
 }

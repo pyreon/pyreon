@@ -13,13 +13,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createCompiler } from '@pyreon/native-compiler'
 import {
-  createCompiler,
   isKotlincAvailable,
   isSwiftcAvailable,
   validateKotlin,
   validateSwiftWithStubs,
-} from '@pyreon/native-compiler'
+} from '@pyreon/native-compiler/validators'
 import { reactivityPlugin } from '@pyreon/reactivity/native-plugin'
 import { describe, expect, it } from 'vitest'
 import { parseArgs, writeScaffold } from '../index'

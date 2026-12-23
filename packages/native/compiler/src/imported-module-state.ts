@@ -13,8 +13,8 @@
  * and an import it re-exports — so a barrel `index.ts` names the state the same way.
  */
 import { isAbsolute, resolve } from 'node:path'
-import { parseSync } from 'oxc-parser'
 import { isAppImport, resolveModule } from './module-resolve'
+import { parseModule } from './module-language'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -127,7 +127,7 @@ function exportedState(
   const key = `${path}#${exportName}`
   if (seen.has(key) || seen.size > MAX_DEPTH) return undefined
   seen.add(key)
-  const parsed = parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(path, source)
   if (parsed.errors.length > 0) return undefined
   const body = (parsed.program as Node).body as Node[]
   const view: ModuleView = {

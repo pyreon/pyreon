@@ -50,8 +50,8 @@ const APP = `
 
 describe('a static route resolves through the router matcher, not a comparison', () => {
   for (const [target, cur, nullLit] of [
-    ['swift', 'path', 'nil'],
-    ['kotlin', 'currentPath', 'null'],
+    ['swift', '__pyreonPath', 'nil'],
+    ['kotlin', '__pyreonPath', 'null'],
   ] as const) {
     describe(target, () => {
       const out = transform(APP, { target }).code

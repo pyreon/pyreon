@@ -140,34 +140,34 @@ public class PyreonRouter(
     routes: List<RouteRecord> = emptyList(),
     notFoundComponent: (@Composable () -> Unit)? = null,
     tabs: List<PyreonRouterTab> = emptyList(),
+    // The global guards and hooks of `createRouter({ beforeEach, afterEach })`.
+    // The guards apply to the initial path as they do to a [push], and to the
+    // root page before it shows ([rootRefused]). The hooks run after a
+    // navigation; the page the app opens on is not one, as on the web.
+    beforeEach: List<(String) -> Boolean> = emptyList(),
+    afterEach: List<(String) -> Unit> = emptyList(),
 ) {
     /** The tabs from `createRouter({ tabs })`, in bar order. Empty for a
      *  single-stack router. */
     public val tabs: List<PyreonRouterTab> = tabs
 
-    /** Whether the route-level `beforeEnter` chain admits the initial path.
+    /** Whether the guards admit the initial path: the global `beforeEach`
+     *  guards, then the matched chain's `beforeEnter`, in the order
+     *  [allowNavigation] runs them. Every route entry goes through the guards,
+     *  the link that launches the app as much as one it receives while running.
      *
-     *  The initial path used to be assigned straight to [path], and the guards
-     *  run only from [push]/[replace]/[selectTab] — so an app COLD-launched by
-     *  a deep link (the default `initialPath` is [PyreonDeepLink.takePendingPath])
-     *  opened on a route whose `beforeEnter` refuses it, while a WARM link to
-     *  the same route was gated. Every route entry, cold or warm, goes through
-     *  the guard.
+     *  A guard added to [beforeEachGuards] later applies to the next transition
+     *  only. Re-validating the standing path at that moment would make
+     *  registering a guard navigate, and a `beforeEach { false }` "block while
+     *  saving" guard would move the user off their page. Same contract as the
+     *  Swift router.
      *
-     *  Only per-route guards can run here: global `beforeEach` guards are
-     *  registered on the router this constructor is building, so the list is
-     *  necessarily empty. Re-validating the standing path when one is added
-     *  later is deliberately NOT done — it would make registering a guard
-     *  navigate (a `beforeEach { false }` "block while saving" guard would
-     *  eject the user). A guard that must cover a cold deep link belongs on
-     *  the route's `beforeEnter`. Same contract as the Swift router.
-     *
-     *  Reads the constructor's `routes` parameter, not the [routes] state
-     *  (declared below, not yet initialised). A refused path falls back to
-     *  the root — the web router's degradation for a cancelled navigation. */
-    private val initialPathAllowed: Boolean = initialPath.lastOrNull()?.let { candidate ->
-        resolveChainIn(routes, candidate)?.all { (record, _) -> record.beforeEnter?.invoke(candidate) != false }
-    } ?: true
+     *  Reads the constructor's parameters, not the [routes] state or
+     *  [beforeEachGuards] (declared below, not yet initialised). A refused path
+     *  falls back to the root — the web router's degradation for a cancelled
+     *  navigation. */
+    private val initialPathAllowed: Boolean =
+        initialPath.lastOrNull()?.let { admits(it, routes, beforeEach) } ?: true
 
     /** The tab a tab-bar router opens on: the one whose root prefixes the
      *  inbound path (a deep link), else the first. A REFUSED inbound path
@@ -178,6 +178,66 @@ public class PyreonRouter(
         tabs.firstOrNull()?.let { first ->
             initialPath.lastOrNull()?.takeIf { initialPathAllowed }?.let { tabFor(it, tabs) } ?: first
         }
+
+    /** The stacks whose ROOT page (the app's start page, a tab's first page) the
+     *  guards have admitted, by tab name ("" without tabs). A root is not
+     *  pushed, so no navigation judges it: the router does, at launch, and
+     *  again after every navigation for as long as it is refused.
+     *
+     *  Judged under a link too, where Back leads to it; a link that IS the root
+     *  page has just been judged. */
+    private val admittedRoots: MutableState<Set<String>> = run {
+        val root = initialTab ?: PyreonRouterTab("", "/")
+        val judged = initialPath.lastOrNull()?.let { isTabRoot(root, it) } ?: false
+        val admitted = if (judged) initialPathAllowed else admits(root.root, routes, beforeEach)
+        mutableStateOf(if (admitted) setOf(root.name) else emptySet())
+    }
+
+    private val rootKey: String
+        get() = activeTab.value ?: ""
+
+    /** The URL of the active stack's root page. */
+    private val rootUrl: String
+        get() = (activeTabRoot ?: "/") + entrySuffixes.value.firstOrNull().orEmpty()
+
+    /** Whether the guards refuse the root page of a stack (the active one by
+     *  default). The page is not rendered then; what shows is what every
+     *  refused route shows. */
+    public fun rootRefused(tab: String? = null): Boolean = (tab ?: rootKey) !in admittedRoots.value
+
+    /** Whether [back] has a page to go to. A refused root page is not one, so a
+     *  sign-in page opened over it is where the app starts. */
+    public val canGoBack: Boolean
+        get() = _path.value.size > 1 || (_path.value.size == 1 && !rootRefused())
+
+    private fun admitRoot() {
+        if (rootRefused()) admittedRoots.value = admittedRoots.value + rootKey
+    }
+
+    /** Judge the active stack's root page, unless it is admitted already. Under
+     *  another page it is only a question: a guard that redirects from the root
+     *  must not move the user off the page they are on. */
+    private fun settleRoot() {
+        if (_inGuard || !rootRefused()) return
+        judgingHiddenRoot = _path.value.isNotEmpty()
+        try {
+            if (allowNavigation(rootUrl)) admitRoot()
+        } finally {
+            judgingHiddenRoot = false
+        }
+    }
+
+    private var judgingHiddenRoot: Boolean = false
+
+    /** A navigation the guards allowed to the root page they refused before:
+     *  the page opens in its own place, at the bottom of the stack. */
+    private fun commitRefusedRoot(url: String): Boolean {
+        if (!rootRefused() || canonicalPath(url) != canonicalPath(rootUrl)) return false
+        writeStack(emptyList())
+        topSuffix = splitEntry(url).second
+        updateParamsFromPath(currentPath)
+        return true
+    }
 
     /** Each entry's URL tail after its route — `?q=1#sec`, `#intro` or `""` —
      *  for the ACTIVE stack: index 0 is the root view, index `i` is
@@ -309,27 +369,41 @@ public class PyreonRouter(
      * as [push]. No-op for an unknown name.
      */
     public fun selectTab(name: String) {
-        val tab = tabs.firstOrNull { it.name == name } ?: return
+        if (tabs.none { it.name == name }) return
         if (name == activeTab.value) {
-            if (path.value.isEmpty()) return
-            val rootUrl = tab.root + entrySuffixes.value.firstOrNull().orEmpty()
-            if (!allowNavigation(rootUrl)) return
+            if (path.value.isEmpty()) {
+                // Its root page is on screen, or refused: ask again.
+                settleRoot()
+                return
+            }
+            if (!allowNavigation(rootUrl)) {
+                settleRoot()
+                return
+            }
             writeStack(emptyList())
+            admitRoot()
             _forwardStack.clear()
             updateParamsFromPath(currentPath)
             runAfterEach(currentPath)
             return
         }
         val destination = tabTop(name)
-        if (!allowNavigation(destination)) return
+        if (!allowNavigation(destination)) {
+            // A guard that redirected has replaced the page itself.
+            settleRoot()
+            return
+        }
         activateTab(name)
+        if (_path.value.isEmpty()) admitRoot()
         _forwardStack.clear()
         updateParamsFromPath(currentPath)
+        settleRoot()
         runAfterEach(currentPath)
     }
 
     /** Make [name] the active tab, parking the current tab's entries and
-     *  loading [name]'s. Ungated — callers run the guards first. */
+     *  loading [name]'s. Ungated — callers run the guards first, and ask about
+     *  its root page again ([settleRoot]): it was judged when it was last shown. */
     private fun activateTab(name: String) {
         val current = activeTab.value
         if (name == current) return
@@ -344,6 +418,7 @@ public class PyreonRouter(
         _tabPaths.value = parked
         tabSuffixes.value = parkedSuffixes
         activeTab.value = name
+        admittedRoots.value = admittedRoots.value - name
     }
 
     /** A navigation that changes tabs: a path under ANOTHER tab's root selects
@@ -357,7 +432,12 @@ public class PyreonRouter(
         if (target.name == activeTab.value && !isRoot) return false
         activateTab(target.name)
         val (route, suffix) = splitEntry(candidate)
-        if (isRoot) writeStack(emptyList()) else _path.value = _path.value + route
+        if (isRoot) {
+            writeStack(emptyList())
+            admitRoot()
+        } else {
+            _path.value = _path.value + route
+        }
         topSuffix = suffix
         updateParamsFromPath(currentPath)
         return true
@@ -382,13 +462,25 @@ public class PyreonRouter(
         } else if (current.last() != route) {
             _path.value = current.dropLast(1) + route
         }
+        // The root page under the new page is asked about again ([settleRoot]):
+        // the page a sign-out opens has no signed-in root one step back.
+        if (_path.value.isNotEmpty()) admittedRoots.value = admittedRoots.value - rootKey
         topSuffix = suffix
         updateParamsFromPath(currentPath)
     }
 
+    /** Run the afterEach hooks. A hook receives the path a guard does
+     *  ([canonicalPath]); one that throws is logged and the others still run,
+     *  as on the web. */
     private fun runAfterEach(committed: String) {
-        for (hook in afterEachHooks) hook(committed)
-        for ((_, fn) in _disposableAfterEachHooks) fn(committed)
+        val path = canonicalPath(committed)
+        for (hook in afterEachHooks + _disposableAfterEachHooks.map { it.second }) {
+            try {
+                hook(path)
+            } catch (e: Exception) {
+                System.err.println("[Pyreon] An afterEach hook threw for \"$path\": $e")
+            }
+        }
     }
 
     init {
@@ -634,8 +726,9 @@ public class PyreonRouter(
     /** Global router-level guards (`beforeEach: [fn]` on createRouter).
      *  Each is `(path: String) -> Boolean` — return `false` to BLOCK
      *  the navigation. Chains: if ANY guard returns false, the
-     *  navigation is dropped. Runs BEFORE `push`/`replace` mutates
-     *  the path. PMTC-emitted apps configure these from
+     *  navigation is dropped, and so does a guard that throws. Runs BEFORE
+     *  `push`/`replace` mutates the path, and receives the path the page is
+     *  chosen by ([canonicalPath]). PMTC-emitted apps configure these from
      *  `createRouter({ beforeEach: [authGuard, logGuard] })` config.
      *
      *  **Lifecycle hazard** (Class C from `.agents/rules/anti-patterns.md`):
@@ -644,9 +737,10 @@ public class PyreonRouter(
      *  modal controllers) silently leak guards across the router's
      *  lifetime. Use [addBeforeEach] instead (Phase A7) — it returns
      *  a disposer that cleanly removes the guard at owner-teardown
-     *  time. This direct-add API is kept for back-compat + the
-     *  compiler-emitted createRouter config shape. */
-    public val beforeEachGuards: MutableList<(String) -> Boolean> = mutableListOf()
+     *  time. Guards from the createRouter config come in through the
+     *  constructor's `beforeEach`, so they cover the initial path too; one
+     *  added here covers the navigations after it. */
+    public val beforeEachGuards: MutableList<(String) -> Boolean> = beforeEach.toMutableList()
 
     /** Global router-level afterEach hooks (`afterEach: [fn]` on
      *  createRouter). Each is `(path: String) -> Unit` — runs AFTER
@@ -654,8 +748,9 @@ public class PyreonRouter(
      *  only. Typical use: analytics, page-view logging.
      *
      *  **Same lifecycle hazard as [beforeEachGuards]** — prefer
-     *  [addAfterEach] (Phase A7) for lifecycle-bound hooks. */
-    public val afterEachHooks: MutableList<(String) -> Unit> = mutableListOf()
+     *  [addAfterEach] (Phase A7) for lifecycle-bound hooks. Hooks from the
+     *  createRouter config come in through the constructor's `afterEach`. */
+    public val afterEachHooks: MutableList<(String) -> Unit> = afterEach.toMutableList()
 
     /** Phase A7 — disposable-guard storage. Separate from the legacy
      *  [beforeEachGuards] list so existing `router.beforeEachGuards.add(...)`
@@ -697,31 +792,41 @@ public class PyreonRouter(
     private fun allowNavigation(candidate: String): Boolean {
         _inGuard = true
         try {
-            for (guardFn in beforeEachGuards) {
-                if (!guardFn(candidate)) return false
-            }
-            for ((_, fn) in _disposableBeforeEachGuards) {
-                if (!fn(candidate)) return false
-            }
-            // Phase 2 native-readiness gap fix (2026-06-05): after
-            // global guards pass, ALSO run the matched route's
-            // beforeEnter (if any). Per-route gate runs LAST so global
-            // short-circuits still apply first (parity with web: global
-            // beforeEach precedes per-route beforeEnter). No chain
-            // match → no per-route gate (route table doesn't recognize
-            // the path; existing wildcard-404 fallback handles render).
-            // `routes` is `MutableState<List<...>>` — unwrap with `.value`.
-            val chain = resolveChainIn(routes.value, candidate)
-            if (chain != null) {
-                for ((record, _) in chain) {
-                    val guardFn = record.beforeEnter
-                    if (guardFn != null && !guardFn(candidate)) return false
-                }
-            }
-            return true
+            return admits(candidate, routes.value, beforeEachGuards + _disposableBeforeEachGuards.map { it.second })
         } finally {
             _inGuard = false
         }
+    }
+
+    /** The ONE place guards are called, for a launch link, a link to the running
+     *  app, [push] / [replace], a tab and a root page. Every guard receives
+     *  [canonicalPath], the path the page is chosen by: a guard that compares
+     *  `path != "/admin"` answers for `/admin?x=1` and `/admin/` too.
+     *
+     *  Reads its parameters only: the constructor calls it, before the class is
+     *  initialised. */
+    private fun admits(
+        url: String,
+        records: List<RouteRecord>,
+        beforeEach: List<(String) -> Boolean>,
+    ): Boolean {
+        val path = canonicalPath(url)
+        // A guard that throws refuses, as on the web: it gave no answer, and a
+        // link must not be able to crash the app.
+        val allows = { guardFn: (String) -> Boolean ->
+            try {
+                guardFn(path)
+            } catch (e: Exception) {
+                System.err.println("[Pyreon] A route guard threw for \"$path\", so the navigation is refused: $e")
+                false
+            }
+        }
+        // The global guards, then the matched routes' beforeEnter (if any),
+        // parent first (chain order); the web runs `beforeEnter` first until
+        // #5372. No chain match → no per-route gate (route table doesn't
+        // recognize the path; existing wildcard-404 fallback handles render).
+        return beforeEach.all(allows) &&
+            resolveChainIn(records, path).orEmpty().all { (record, _) -> record.beforeEnter?.let(allows) != false }
     }
 
     /** Phase A7 — register a beforeEach guard with lifecycle-bound
@@ -783,28 +888,31 @@ public class PyreonRouter(
      *  after the commit. Nested push/replace from inside a guard
      *  (the redirect pattern) skips the guard chain via `_inGuard`. */
     public fun push(path: String) {
+        navigate(path, ::commitPush)
+    }
+
+    /** The one pipeline of [push] and [replace]: guards, commit, hooks. */
+    private fun navigate(url: String, commit: (String) -> Unit) {
         if (_inGuard) {
             // Re-entry from a guard's redirect — bypass the guard
             // chain (guard is the active gate) AND the afterEach
             // fan-out (the outer level fires it).
-            commitPush(path)
+            if (!judgingHiddenRoot) commit(url)
             return
         }
-        if (!allowNavigation(path)) return
-        if (commitAcrossTabs(path)) {
-            _forwardStack.clear()
-            runAfterEach(path)
+        if (!allowNavigation(url)) {
+            // A guard that redirected has replaced the page itself.
+            settleRoot()
             return
         }
-        // Phase A4: resolve the matched route + extract params atomically
-        // with the path mutation, so observers see a consistent snapshot
-        // (params + path always describe the same route).
-        commitPush(path)
+        // Phase A4: each commit resolves the matched route + extracts params
+        // atomically with the path mutation, so observers see a consistent
+        // snapshot (params + path always describe the same route).
+        if (!commitAcrossTabs(url) && !commitRefusedRoot(url)) commit(url)
         // Phase B8: NEW navigation invalidates forward history.
         _forwardStack.clear()
-        for (hook in afterEachHooks) hook(path)
-        // Phase A7: fan out disposable hooks too.
-        for ((_, fn) in _disposableAfterEachHooks) fn(path)
+        settleRoot()
+        runAfterEach(url)
     }
 
     /**
@@ -817,24 +925,7 @@ public class PyreonRouter(
      * inside a beforeEach guard).
      */
     public fun replace(path: String) {
-        if (_inGuard) {
-            // Re-entry from a guard's redirect — skip the chain.
-            commitReplace(path)
-            return
-        }
-        if (!allowNavigation(path)) return
-        if (commitAcrossTabs(path)) {
-            _forwardStack.clear()
-            runAfterEach(path)
-            return
-        }
-        // Phase A4: same params-after-path contract as `push`.
-        commitReplace(path)
-        // Phase B8: replace is a NEW navigation; clear forward history.
-        _forwardStack.clear()
-        for (hook in afterEachHooks) hook(path)
-        // Phase A7: fan out disposable hooks too.
-        for ((_, fn) in _disposableAfterEachHooks) fn(path)
+        navigate(path, ::commitReplace)
     }
 
     /** "Throw redirect" — the canonical native equivalent of the web
@@ -864,12 +955,12 @@ public class PyreonRouter(
 
     /**
      * Pop the top-of-stack path. Matches `router.back()` on the web
-     * side. No-op if the stack is empty (the host's root view has
-     * nothing to pop to).
+     * side. No-op when there is no page to go to ([canGoBack]): the stack is
+     * empty, or only a root page the guards refuse is left under it.
      */
     public fun back() {
+        if (!canGoBack) return
         val current = this.path.value
-        if (current.isEmpty()) return
         val popped = currentPath
         writeStack(current.dropLast(1))
         // Phase B8: push the popped path onto forward stack for a
@@ -915,6 +1006,8 @@ public class PyreonRouter(
         // Phase B8: reset is "blow-away"; clear forward history too.
         _forwardStack.clear()
         updateParamsFromPath(currentPath)
+        admittedRoots.value = admittedRoots.value - rootKey
+        settleRoot()
     }
 
     public companion object {
@@ -956,13 +1049,25 @@ public class PyreonRouter(
             return Pair(routes, out)
         }
 
+        /** The path a page is chosen by and a guard judges: the URL without its
+         *  `?query` and `#fragment`, and without empty segments, so `/admin`,
+         *  `/admin/`, `//admin` and `/admin?x=1` are the one path `/admin`.
+         *  Percent escapes stay as they are, as in [matchPath]. */
+        public fun canonicalPath(url: String): String = "/" + segments(url).joinToString("/")
+
+        /** The path segments of a URL, which [matchPath], [canonicalPath] and the
+         *  tab lookup share: query and fragment dropped, empty segments skipped
+         *  (the web router's `.split('/').filter(Boolean)`). */
+        internal fun segments(url: String): List<String> =
+            splitEntry(url).first.split('/').filter { it.isNotEmpty() }
+
         /** The tab whose root is the longest segment-prefix of [candidate]. */
         public fun tabFor(candidate: String, tabs: List<PyreonRouterTab>): PyreonRouterTab? {
-            val segs = splitPathAndQuery(candidate).first.split('/').filter { it.isNotEmpty() }
+            val segs = segments(candidate)
             var best: PyreonRouterTab? = null
             var bestLen = -1
             for (tab in tabs) {
-                val rootSegs = tab.root.split('/').filter { it.isNotEmpty() }
+                val rootSegs = segments(tab.root)
                 if (rootSegs.size > segs.size || rootSegs.size <= bestLen) continue
                 if (segs.subList(0, rootSegs.size) == rootSegs) {
                     best = tab
@@ -974,8 +1079,7 @@ public class PyreonRouter(
 
         /** Whether [candidate] (query ignored) IS [tab]'s root. */
         public fun isTabRoot(tab: PyreonRouterTab, candidate: String): Boolean =
-            splitPathAndQuery(candidate).first.split('/').filter { it.isNotEmpty() } ==
-                tab.root.split('/').filter { it.isNotEmpty() }
+            segments(candidate) == segments(tab.root)
 
         /** Round-1 audit fix: LRU bound for `loaderData`. 50 mirrors the
          *  web router's prefetch-cache cap — empirically large enough
@@ -1072,12 +1176,7 @@ public class PyreonRouter(
         }
 
         public fun matchPath(path: String, pattern: String): Map<String, String>? {
-            // Filter empty segments → leading/trailing slashes ignored, same
-            // as the web router's `.split('/').filter(Boolean)`.
-            // Strip `?query` / `#fragment` before matching — they are not
-            // path segments. Without this `/users/42?tab=a` matched `:id`
-            // against "42?tab=a" and a static route did not match at all.
-            val pathParts = splitPathAndQuery(path).first.split("/").filter { it.isNotEmpty() }
+            val pathParts = segments(path)
             val patternParts = pattern.split("/").filter { it.isNotEmpty() }
             val params = mutableMapOf<String, String>()
             for (i in patternParts.indices) {

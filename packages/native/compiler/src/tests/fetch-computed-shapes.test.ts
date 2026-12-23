@@ -118,11 +118,15 @@ describe('nullish-expression lowering (round-5, device-found)', () => {
   })
 
   it('Swift: the null literal lowers to nil too', () => {
-    const out = transform(
-      ERR_SRC.replace('!== undefined', '!== null'),
-      { target: 'swift' },
-    ).code
+    const out = transform(ERR_SRC.replace('!== undefined', '!= null'), { target: 'swift' }).code
     expect(out).toContain('if quotes.error != nil {')
+  })
+
+  it('a strict comparison with the nil that the value never is stops the build', () => {
+    // The web's `error()` is `undefined` while there is none, so `!== null` is always true there.
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(() => transform(ERR_SRC.replace('!== undefined', '!== null'), { target })).toThrow('`!==` compares `quotes.error(…)` (may be `undefined`) with `null`')
+    }
   })
 })
 

@@ -18,7 +18,7 @@
 // → they lower.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 // Runtime queryKey (a prop) + a templated fetch URL — the dominant real-app
@@ -138,7 +138,9 @@ export function P() {
   return <Text>{q.data}</Text>
 }
 `
-    const r = transform(src, { target: 'swift' })
+    const r = transformOrRefusal(src, { target: 'swift' })
+    // `q` is read by the view: refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `q` is read in P/)
     expect(r.warnings.some((w) => /queryFn must be an inline/.test(w))).toBe(true)
     expect(r.code).not.toContain('PyreonQuery<')
   })
@@ -153,7 +155,9 @@ export function P() {
   return <Text>{q.data}</Text>
 }
 `
-    const r = transform(src, { target: 'kotlin' })
+    const r = transformOrRefusal(src, { target: 'kotlin' })
+    // `q` is read by the view: refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `q` is read in P/)
     expect(r.warnings.some((w) => /queryFn must be an inline/.test(w))).toBe(true)
     expect(r.code).not.toContain('PyreonQuery<')
   })

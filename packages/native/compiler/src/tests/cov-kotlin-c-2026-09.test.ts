@@ -603,7 +603,7 @@ export function App() {
     expect(line('a4')).toBe('val a4 = xs.all({ x -> x > 1L })')
     expect(line('a5')).toBe('val a5 = xs.filter({ x -> x > 1L })')
     // A `fromIndex` lowers faithfully (List has no fromIndex overload).
-    expect(line('a6')).toContain('__pyRecv.subList(__pyFrom, __pyRecv.size).contains(1L)')
+    expect(line('a6')).toBe('val a6 = pyreonNumIncludes(xs, 1L, 2L)')
     expect(line('a7')).toBe('val a7 = s.charAt()')
     expect(line('a8')).toBe('val a8 = s.charCodeAt()')
     // An argument past `join(separator)` is one JS never reads — dropped, named.
@@ -861,7 +861,7 @@ export function App() {
     expect(r.code).toContain('background = PyreonFlowBackgroundStyle(variant = PyreonFlowBackgroundVariant.Lines, gap = 8.0, size = (dyn).toDouble(), color = null)')
     expect(r.code).toContain('position = PyreonFlowControlsPosition.TopRight), controlsContent = {\n    Text(text = "extra")')
     // a CALLBACK nodeColor travels separately; a callback maskColor falls back to the default
-    expect(r.code).toContain('miniMap = PyreonFlowMiniMapStyle(nodeColor = null, maskColor = "#000000", width = 120.5, height = (dyn).toDouble(), pannable = false, zoomable = true), miniMapNodeColor = pick')
+    expect(r.code).toContain('miniMap = PyreonFlowMiniMapStyle(nodeColor = null, maskColor = "#000000", width = 120.5, height = (dyn).toDouble(), pannable = false, zoomable = true), miniMapNodeColor = ::pick')
     expect(r.code).toContain('ariaLabel = "graph", colorMode = "dark"')
     expect(r.code).toContain('variant = PyreonFlowBackgroundVariant.Cross, gap = 20.0, size = 1.0')
     expect(r.code).toContain('position = pyreonFlowControlsPosition(cp)')
@@ -974,8 +974,7 @@ export function App() {
   return <Text>{m + String(z) + String(q)}</Text>
 }`)
     expect(r.code).toContain('val m = "arrow"')
-    expect(r.code).toContain('val z = flow.minZoom')
-    expect(r.code).toContain('val q = flow.config.bogus')
+    expect(r.code).toContain('m + (flow.minZoom).toString() + (flow.config.bogus).toString()')
     expect(r.warnings.join('\n')).toContain('`config.bogus` is not represented by the native Flow configuration')
   })
 
@@ -1023,8 +1022,8 @@ export function App(props: { cfg: Record<string, number> }) {
   const b2 = Boolean(age())
   return <Text>{String(k.length + v.length) + String(b1) + String(b2)}</Text>
 }`)
-    expect(r.code).toContain('val b1 = (name ?: "").isNotEmpty()')
-    expect(r.code).toContain('val b2 = ((age ?: 0L) != 0L)')
+    expect(r.code).toContain('val b1 = (name?.isNotEmpty() == true)')
+    expect(r.code).toContain('val b2 = ((age?.toDouble() ?: 0.0) != 0.0)')
     // A `Record<string, number>` is a map, so these are its own keys / values in the web's own-property order
     // (`native-property-order.test.ts`); they used to degrade to empty lists with a warning.
     expect(r.code).toContain('val k = pyreonRecordKeys(cfg)')

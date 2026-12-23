@@ -593,8 +593,9 @@ function queryFieldType(decl: ExtDecl, property: string): TypeIR | undefined {
   switch (property) {
     case 'data':
       return { kind: 'union', branches: [type, { kind: 'undefined' }] }
+    // `null` while there is none, as on the web.
     case 'error':
-      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'undefined' }] }
+      return { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] }
     case 'isPending':
     case 'isFetching':
       return { kind: 'boolean' }
@@ -610,8 +611,8 @@ interface ByIdFacts {
 
 /**
  * The web keeps `useById(id)` IDLE while the id is `undefined` / `null` (`enabled: id != null`); the native query has no
- * idle gate and its URL needs the id, so an id whose type admits absence (`props.id` with `id?: string`) cannot lower.
- * Only the emit knows the id's type, so the refusal is named here.
+ * idle gate and its URL needs the id, so an id whose type admits absence (`props.id` with `id?: string`) stops the build.
+ * Only the emit knows the id's type, so the refusal is here.
  */
 function checkById(d: ExtDecl, ctx: EmitContext): void {
   const facts = (d.payload as unknown as ByIdFacts).byId
@@ -620,8 +621,8 @@ function checkById(d: ExtDecl, ctx: EmitContext): void {
   const optional =
     t.kind === 'undefined' || t.kind === 'null' || (t.kind === 'union' && t.branches.some((b) => b.kind === 'undefined' || b.kind === 'null'))
   if (!optional) return
-  ctx.warnOnce(
-    `Declaration ${d.name}: ${facts.subject}'s id may be absent, and the web keeps the query idle until it is set — the native query has no idle gate and its URL needs the id, so this does not compile on iOS/Android. Render the component that calls \`useById\` only once the id exists (\`<Show when={() => props.id}>\`) and pass it a non-optional id.`,
+  throw new Error(
+    `[Pyreon] Declaration ${d.name}: ${facts.subject}'s id may be absent. The web keeps the query idle until it is set; the native query has no idle gate and its URL needs the id. Render the component that calls \`useById\` only once the id exists (\`<Show when={() => props.id}>\`) and pass it a non-optional id.`,
   )
 }
 

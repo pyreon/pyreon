@@ -1540,7 +1540,7 @@ Coming from Zustand / Pinia / Jotai / Valtio, several familiar features are abse
 
 ## Multiplatform
 
-On iOS and Android (PMTC), `defineStore` lowers to an `@Observable` singleton (Swift) / a `mutableStateOf`-backed object (Kotlin), so state shared across screens works the same way on all three targets.
+On iOS and Android (PMTC), `defineStore` lowers to an `@Observable` singleton (Swift) / a `mutableStateOf`-backed object (Kotlin), so state shared across screens works the same way on all three targets. Name its parts as on the web: `const { store } = useCart()`, `const { items, add } = cart.store`.
 
 ## API Reference
 

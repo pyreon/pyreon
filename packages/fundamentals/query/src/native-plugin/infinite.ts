@@ -264,7 +264,7 @@ function fieldType(d: ExtDecl, property: string): TypeIR | undefined {
     case 'hasNextPage':
       return BOOLEAN
     case 'error':
-      return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] }
+      return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] }
     default:
       return undefined
   }

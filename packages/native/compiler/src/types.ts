@@ -8,6 +8,7 @@
 // IR shape is intentionally minimal for Phase 0 — only what the seven
 // starter fixtures need. Grows as more constructs land.
 
+import type { GuardReads } from './guard-reach'
 import type { ModuleIndex } from './module-index'
 
 export type TargetLanguage = 'swift' | 'kotlin'
@@ -230,17 +231,12 @@ export type DeclIR =
        * returning false blocks the navigation), then runs afterEach
        * fan-out after the path commits.
        *
-       * Conservative shape: identifier refs only. Inline arrow bodies
-       * (`beforeEach: [(p) => isAuthed()]`) are NOT lowered (they'd need
-       * the arrow-emit + closure-capture machinery that per-route boolean
-       * guards already use — closure form is a documented follow-up) — but
-       * they are no longer dropped SILENTLY: a non-identifier element emits
-       * a named warning pointing at the named-function fix, because an
-       * inline guard that vanishes would leave the navigation ungated with
-       * no signal (a security foot-gun).
+       * An inline guard is lifted to a file-level helper and named here too.
+       * A `beforeEach` entry that cannot be lowered stops the compile, and so
+       * does a named `afterEach` function that cannot be. An inline `afterEach`
+       * hook that cannot be is warned about and left out: it decides nothing.
        *
-       * Undefined when the config has no such field OR all entries
-       * were dropped (back-compat).
+       * Undefined when the config declares none.
        */
       beforeEach?: string[]
       afterEach?: string[]
@@ -381,19 +377,14 @@ export interface RouteIR {
    */
   redirect?: string
   /**
-   * Phase 3 — per-route boolean guard from `beforeEnter: () => <boolExpr>`.
-   * The native emit wraps the matched component in an inline conditional:
-   * `if (<guard>) { Component() } else { <fallback> }` — the dispatch runs
-   * at navigation time, so the guard is checked before the route renders
-   * (faithful to `beforeEnter`'s "before the route activates" semantic).
-   * On failure the branch renders the router's catch-all fallback (the
-   * wildcard component if one exists, else the no-route placeholder).
+   * The route's `beforeEnter` guards, in order. The native emit wraps the matched component in an inline conditional:
+   * `if (<guards>) { Component() } else { <fallback> }` — the dispatch runs at navigation time, so the guards are
+   * checked before the route renders. A child route renders behind its ancestors' guards too, outermost first
+   * (`flattenRouteTree`). On failure the branch renders the router's catch-all, or an "access denied" text.
    *
-   * v1 captures only an arrow with an EXPRESSION body (`() => isAuthed()`);
-   * block-body guards and `throw redirect()` / async guards are a later arc
-   * (they leave `guard` undefined → the route emits unguarded).
+   * A guard the parser cannot lower is not left out of this list: it stops the compile.
    */
-  guard?: ExprIR
+  guards?: RouteGuardIR[]
   /**
    * Phase 3 (nested routes) — child routes of a layout route. When present,
    * this route is a LAYOUT: its `component` renders a `<RouterView />` slot
@@ -436,6 +427,13 @@ export interface RouteIR {
    */
   loaderUsesParams?: boolean
 }
+
+/** One `beforeEnter` guard. */
+export type RouteGuardIR =
+  /** The expression of an inline arrow that reads no parameter, evaluated in the component that renders the route. */
+  | { kind: 'expr'; expr: ExprIR }
+  /** A file-level function, called with the path being entered, or with nothing when it takes no parameter. */
+  | { kind: 'fn'; name: string; zeroArg?: boolean }
 
 /**
  * Statement IR — sequence of operations inside a function body. The
@@ -622,7 +620,12 @@ export type TypeIR =
    * (`string | number`) fall back to `Any` per target since neither
    * Swift nor Kotlin has a structural union primitive.
    */
-  | { kind: 'union'; branches: TypeIR[] }
+  | {
+      kind: 'union'
+      branches: TypeIR[]
+      /** Set on the return type of a helper that returns only nils: its name, so a refused read can say (nil-only.ts). */
+      nilHelper?: string
+    }
   /**
    * Named type reference — `Foo`, `MyInterface`. The Phase 0 parser
    * doesn't follow imports, so it can't resolve the referenced type.
@@ -640,7 +643,8 @@ export type TypeIR =
    * drops the names at emit time.
    */
   | { kind: 'function'; params: { name?: string; type: TypeIR }[]; returnType: TypeIR }
-  | { kind: 'unknown' }
+  /** `isVoid`: the source says `void`, so there is no value, and not one of a type that is not known. */
+  | { kind: 'unknown'; isVoid?: true }
 
 export type ExprIR =
   // `float: true` forces a numeric literal to emit as a Double even when
@@ -801,6 +805,8 @@ export type ExprIR =
       op: '==' | '!=' | '<' | '>' | '<=' | '>='
       left: ExprIR
       right: ExprIR
+      /** Written `===` / `!==`: tells `null` from `undefined` (nil-only.ts). The emit is `==` / `!=` either way. */
+      strict?: true
     }
   /**
    * Unary operators (Parser-B). TodoMVC uses `!t.done` in filter
@@ -812,7 +818,7 @@ export type ExprIR =
    * optional must be unwrapped before a member is read, so the emitters force-unwrap (`x!` / `x!!`) when — and only
    * when — the argument's inferred type is optional; otherwise they emit the argument unchanged.
    */
-  | { kind: 'unary'; op: '!' | '-' | '+' | '~' | 'non-null'; argument: ExprIR }
+  | { kind: 'unary'; op: '!' | '-' | '+' | '~' | 'non-null' | 'typeof'; argument: ExprIR }
   /**
    * Logical operators (Parser-C). TodoMVC uses `e.key === 'Enter' && addTodo()`
    * in the keyboard handler. Swift and Kotlin both have `&&` / `||` with
@@ -1043,11 +1049,40 @@ export interface CrossFileFacts {
   moduleDecls: ModuleDeclIR[]
   /** Helper functions a sibling exports that this file calls. */
   helperFns: Extract<DeclIR, { kind: 'function' }>[]
+  /** The components above, and this file's own, that a route table anywhere in the build uses as a layout. */
+  layouts: string[]
+  /** By imported component: what its own file names inline prop shapes by. */
+  shapeScopes: ReadonlyMap<string, ShapeScope>
+}
+
+/** What decides the names of a file's inline prop shapes: the first of a shape names it, structs before components. */
+export interface ShapeScope {
+  readonly structs: readonly StructIR[]
+  readonly components: readonly ComponentIR[]
+}
+
+/**
+ * A construct that cannot lower, recorded by the parse and raised by `raiseReachedRefusals` (refusals.ts) only when the
+ * emit for the target being compiled reads one of `names`: a declined declaration, an import nothing declares natively,
+ * the placeholder standing where a call could not build its request, or a plain helper that cannot be emitted. A read
+ * inside `<Web>`, inside the other platform's escape hatch, or in a helper nothing emitted calls leaves it a warning.
+ */
+export interface Refusal {
+  /** A read of any of these, as the outer binding, in the emitted code raises the refusal. */
+  readonly names: readonly string[]
+  /** Only reads inside this component count: the declaration is one of its locals. */
+  readonly component?: string | undefined
+  /** The error's first line, without the `[Pyreon] ` prefix. */
+  readonly message: string
+  /** Each cause, one line under the message. */
+  readonly reasons: readonly string[]
 }
 
 export interface ParseResult {
   /** Decoded static import specifiers, collected from the parser's AST. */
   imports: string[]
+  /** What the file's route guards read through its imports (`guard-reach.ts`), for `compiler.ts` to check there. */
+  guardReads?: GuardReads
   components: ComponentIR[]
   /** String-literal-union type aliases lifted to native enums. */
   enums: EnumIR[]
@@ -1095,6 +1130,8 @@ export interface ParseResult {
    * here). A store or other shared module item a sibling declares arrives in `moduleItems`, marked `external`.
    */
   crossFile?: CrossFileFacts | undefined
+  /** Constructs that cannot lower, raised per target only where the emit reaches them (see {@link Refusal}). */
+  refusals?: Refusal[] | undefined
   /** Diagnostic messages produced during IR construction. */
   warnings: string[]
 }

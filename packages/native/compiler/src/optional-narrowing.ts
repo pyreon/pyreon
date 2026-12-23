@@ -24,8 +24,10 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
-import { inferType, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
+import { nilComparison } from './nil-only'
+import { forEachNestedStatement } from './statement-lists'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
@@ -91,6 +93,46 @@ function truthOf(t: TypeIR): TruthExtra {
   if (t.kind === 'boolean') return 'boolean'
 
   return null
+}
+
+/**
+ * What JavaScript counts as false in `e` and its native truth test lets through, as a warning; undefined when the two
+ * agree. A nil test (`nilTest`) lets `''`, `0` and `false` through, and `!= 0` lets NaN through. Whether that matters
+ * depends on the code: a route guard decides by it, so there it is an error (`refuseGuardWarnings`).
+ */
+export function truthGapWarning(e: ExprIR, negated: boolean, nilTest: boolean, ctx: InferenceCtx): string | undefined {
+  const type = inferType(e, ctx)
+  const branches = type.kind === 'union' ? type.branches : [type]
+  const falsy = new Set(branches.flatMap((b) => falsyValues(b, nilTest && typeIsOptional(type), ctx)))
+  if (falsy.size === 0) return undefined
+  const spelled = describeSubject(e)
+  const x = spelled.includes('…') ? 'value' : spelled
+  const isBoolean = falsy.has('false') && falsy.size === 1
+  const tests = [
+    ...branches.flatMap((b) => (b.kind === 'null' || b.kind === 'undefined' ? [b.kind] : [])),
+    ...[...falsy].filter((f) => f !== 'NaN' && f !== UNKNOWN_FALSY),
+  ].map((v) => `${x} ${negated ? '===' : '!=='} ${v}`)
+  if (falsy.has('NaN')) tests.push(`${negated ? '' : '!'}Number.isNaN(${x})`)
+  const instead = isBoolean ? `${x} ${negated ? '!==' : '==='} true` : tests.join(negated ? ' || ' : ' && ')
+  const values = [...falsy].map((f) => (f === UNKNOWN_FALSY ? f : `\`${f}\``)).join(', ')
+
+  return `\`${spelled}\` is tested for truth: on the web ${values} counts as false, on iOS/Android it does not. ${x === spelled ? 'Compare instead' : 'Read it into a `const value` and compare that'}: \`${instead}\`.`
+}
+
+const UNKNOWN_FALSY = 'an empty value'
+
+/** The values of type `t` that are false in JavaScript and true for the native test. */
+function falsyValues(t: TypeIR, nilTest: boolean, ctx: InferenceCtx): string[] {
+  const number = normalizeNumericAlias(t)
+  if (number.kind === 'number') return [...(nilTest ? ['0'] : []), ...(number.float === true ? ['NaN'] : [])]
+  if (!nilTest) return []
+  if (t.kind === 'string') return ["''"]
+  if (t.kind === 'boolean') return ['false']
+  if (t.kind === 'unknown') return [UNKNOWN_FALSY]
+  if (t.kind !== 'typeRef' || ctx.structs.has(t.name)) return []
+  const cases = ctx.enums?.cases.get(t.name)
+
+  return cases === undefined ? [UNKNOWN_FALSY] : cases.has('') ? ["''"] : []
 }
 
 /**
@@ -181,11 +223,9 @@ function analyzeCond(
   }
   if (c.kind === 'unary' && c.op === '!') return make(c.argument, false, true)
   if (c.kind === 'comparison' && (c.op === '==' || c.op === '!=')) {
-    const leftNull = c.left.kind === 'literal' && c.left.value === null
-    const rightNull = c.right.kind === 'literal' && c.right.value === null
-    if (leftNull === rightNull) return null
+    const test = nilComparison(c, (x) => inferType(x, ctx))
 
-    return make(leftNull ? c.right : c.left, c.op === '!=', false)
+    return test === undefined ? null : make(test.subject, test.present, false)
   }
 
   return make(c, true, true)
@@ -229,7 +269,9 @@ export function readsSubject(e: ExprIR, subject: ExprIR): boolean {
 export function binderName(subject: ExprIR, readers: readonly ExprIR[]): string {
   const x = unparen(subject)
   const base = x.kind === 'identifier' ? x.name : x.kind === 'call' ? pathRoot(x) : x.kind === 'member' ? x.property : 'value'
-  if (x.kind === 'identifier' || x.kind === 'call') return base
+  if (x.kind === 'identifier') return base
+  // A signal has the same name as its binding, which would hide it from a read that asks again.
+  if (x.kind === 'call') return readers.some((r) => hasExpr(r, (n) => asksAgain(n, subject))) ? `${base}Value` : base
   // A member binder shadows nothing only if the readers never use the name
   // for something else.
   const taken = readers.some((r) => {
@@ -243,6 +285,26 @@ export function binderName(subject: ExprIR, readers: readonly ExprIR[]): string 
   })
 
   return taken ? `${base}Value` : base
+}
+
+/** `binderName` for a branch or for what follows a guard: an `if` in it can ask again too. */
+export function statementBinder(subject: ExprIR, stmts: readonly StatementIR[]): string {
+  const name = binderName(subject, stmtExprs(stmts))
+  let asked = false
+  forEachNestedStatement(stmts, (s) => {
+    asked ||= s.kind === 'if' && testsAgain(s.cond, subject)
+  })
+
+  return asked && unparen(subject).kind === 'call' && name === pathRoot(subject) ? `${name}Value` : name
+}
+
+function hasExpr(e: ExprIR, is: (n: ExprIR) => boolean): boolean {
+  let hit = false
+  walkExpr(e, (n) => {
+    hit ||= is(n)
+  })
+
+  return hit
 }
 
 /** `sel.set(…)` / `sel.update(…)` where the subject is the signal read `sel()`. */
@@ -271,16 +333,99 @@ function writesSignal(e: ExprIR, subject: ExprIR): boolean {
   return hit
 }
 
+/**
+ * The binder identifiers `narrowExpr` writes, by identity: a read of one is the UNWRAPPED subject, so a member
+ * chain from it has the declared field types, with no optional link left over from the source's `subject?.…`.
+ * Weak, so an IR tree that is dropped takes its entries with it.
+ */
+const narrowedBinders = new WeakSet<ExprIR>()
+
+/**
+ * `subject?.items ?? []` inside a branch that narrowed `subject`: the rewrite leaves `binder?.items ?? []`, and when
+ * `items` is declared non-optional the coalesce is on a non-optional (swiftc: "left side of nil coalescing operator
+ * '??' has non-optional type"). The left side, with its optional links spelled plain, when it is a member chain (no
+ * call, no index) from a narrowed binder in which every receiver and the result have a KNOWN non-optional type: the
+ * fallback can never be taken, so that chain alone is the same value. Null keeps the `??` (any unknown or optional
+ * link, `subject?.maybe?.items ?? []` included).
+ */
+export function coalesceNeverFires(left: ExprIR, ctx: InferenceCtx): ExprIR | null {
+  const known = (e: ExprIR): boolean => {
+    const t = inferType(e, ctx)
+    return t.kind !== 'unknown' && !typeIsOptional(t)
+  }
+  const plain = (e: ExprIR): ExprIR | null => {
+    const u = unparen(e)
+    if (u.kind !== 'member') return narrowedBinders.has(u) ? u : null
+    const object = plain(u.object)
+    if (object === null || !known(object)) return null
+
+    return { kind: 'member', object, property: u.property }
+  }
+  if (unparen(left).kind !== 'member') return null
+  const chain = plain(left)
+
+  return chain !== null && known(chain) ? chain : null
+}
+
+const isNil = (e: ExprIR): boolean => {
+  const x = unparen(e)
+
+  return x.kind === 'literal' && x.value === null
+}
+
+/** `auth.user === null`, in either order. */
+function isNilTest(e: ExprIR, subject: ExprIR): boolean {
+  const x = unparen(e)
+
+  return x.kind === 'comparison' && ((isNil(x.right) && samePath(x.left, subject)) || (isNil(x.left) && samePath(x.right, subject)))
+}
+
+/** Whether a condition asks for the subject again: a null test, `if (auth.user)`, `!auth.user`. */
+function testsAgain(cond: ExprIR, subject: ExprIR): boolean {
+  const x = unparen(cond)
+
+  return isNilTest(x, subject) || samePath(x, subject) || (x.kind === 'unary' && x.op === '!' && samePath(x.argument, subject))
+}
+
+/**
+ * Whether `e` asks for the subject again inside the part that is narrowed already. Whoever asks twice expects that the
+ * value can have changed (`if (auth.user === null) return; await save(); if (auth.user === null) return`), so the
+ * question goes to the source and not to the bound copy, and what depends on it is narrowed from there again. A
+ * plain name is a value of its own, which only an assignment changes (`narrowStmt`).
+ */
+function asksAgain(e: ExprIR, subject: ExprIR): boolean {
+  if (unparen(subject).kind === 'identifier') return false
+  switch (e.kind) {
+    case 'comparison':
+    case 'unary':
+      return testsAgain(e, subject)
+    case 'call':
+      return e.callee.kind === 'identifier' && e.callee.name === 'Boolean' && e.args.length === 1 && samePath(e.args[0]!, subject)
+    case 'ternary':
+      return testsAgain(e.cond, subject)
+    case 'logical':
+      return e.op === '??' ? samePath(e.left, subject) : testsAgain(e.left, subject)
+    case 'member':
+      return e.optional === true && samePath(e.object, subject)
+    default:
+      return false
+  }
+}
+
 /** Rewrite every read of `subject` in `e` to the identifier `binder`. Null = cannot (a shadowing arrow, a statement-bodied closure). */
 export function narrowExpr(e: ExprIR, subject: ExprIR, binder: string): ExprIR | null {
+  const replacement: ExprIR = { kind: 'identifier', name: binder }
+  narrowedBinders.add(replacement)
   return substituteMatching(e, {
     // `x ?? fallback` where `x` is the narrowed subject is just the binding —
     // left as `x ?? fallback` it would be a coalesce on a non-optional, a
-    // warning on both targets.
+    // warning on both targets. `x?.field ?? fallback` is the same case one
+    // member down when `field` is non-optional: `coalesceNeverFires` at emit.
     matches: (n) => samePath(n, subject) || (n.kind === 'logical' && n.op === '??' && samePath(n.left, subject)),
-    replacement: { kind: 'identifier', name: binder },
+    replacement,
     shadow: pathRoot(subject) === binder ? binder : pathRoot(subject),
     narrowing: true,
+    keep: (n) => asksAgain(n, subject),
   })
 }
 
@@ -288,35 +433,74 @@ export function narrowExpr(e: ExprIR, subject: ExprIR, binder: string): ExprIR |
  * The same rewrite over a statement list. Null when a statement would change
  * meaning: an ASSIGNMENT to the subject (the binding is a copy, so writing it
  * would silently stop reaching the original), or a local that re-declares the
- * binder name.
+ * binder name. `inLoop`: in a loop that asks before every round, where the one copy is old, `const user = auth.user`
+ * takes the value of that round, which can be missing.
  */
-export function narrowStmts(stmts: readonly StatementIR[], subject: ExprIR, binder: string): StatementIR[] | null {
-  // A signal subject WRITTEN in the branch (`sel.set(…)`) would leave every
-  // later read of the binding stale — the web re-reads the signal.
-  if (stmtExprs(stmts).some((e) => writesSignal(e, subject))) return null
+export function narrowStmts(stmts: readonly StatementIR[], subject: ExprIR, binder: string, inLoop = false): StatementIR[] | null {
   const ex = (e: ExprIR): ExprIR | null => narrowExpr(e, subject, binder)
   const out: StatementIR[] = []
-  for (const s of stmts) {
-    const next = narrowStmt(s, ex, subject, binder)
+  const parts = unparen(subject).kind === 'identifier' ? stmts : stmts.flatMap((s) => testApart(s, subject))
+  for (const [i, s] of parts.entries()) {
+    if (s.kind === 'if' && unparen(subject).kind !== 'identifier' && testsAgain(s.cond, subject)) {
+      // The second question and its branches read the source. When it leaves, so does everything after it.
+      if (s.elseBody === undefined && exits(s.then)) {
+        out.push(...parts.slice(i))
+        break
+      }
+      out.push(s)
+      continue
+    }
+    const next = narrowStmt(s, ex, subject, binder, inLoop)
     if (next === null) return null
     out.push(next)
   }
 
-  return out
+  // A signal subject WRITTEN in the branch (`sel.set(…)`) would leave every later read of the binding stale — the web
+  // re-reads the signal.
+  return stmtExprs(stmts).some((e) => writesSignal(e, subject)) && readsName(out, binder) ? null : out
 }
+
+/**
+ * An `if` that asks for the subject among other conditions, as one `if` for each, in the order the web asks them:
+ * `if (busy() || auth.user === null) return` is two guards, because the body always leaves, and
+ * `if (busy() && auth.user !== null) { … }` is an `if` in an `if`.
+ */
+function testApart(s: StatementIR, subject: ExprIR): StatementIR[] {
+  if (s.kind !== 'if') return [s]
+  const apart = (op: '||' | '&&'): ExprIR[] => {
+    const parts = operands(s.cond, op)
+    const at = parts.findIndex((part) => testsAgain(part, subject))
+    if (at === -1 || parts.length === 1) return []
+
+    return [parts.slice(0, at), parts.slice(at, at + 1), parts.slice(at + 1)]
+      .filter((group) => group.length > 0)
+      .map((group) => group.reduce((left, right): ExprIR => ({ kind: 'logical', op, left, right })))
+  }
+  const guards = s.elseBody === undefined && exits(s.then) ? apart('||') : []
+  if (guards.length > 0) return guards.map((cond): StatementIR => ({ ...s, cond, then: structuredClone(s.then) }))
+
+  const inner = apart('&&').reduceRight<StatementIR[]>((then, cond) => [{ ...structuredClone(s), cond, then }], s.then)
+
+  return inner === s.then ? [s] : inner
+}
+
+/** Whether the statements read the bound copy at all. */
+export const readsName = (stmts: readonly StatementIR[], name: string): boolean => stmtExprs(stmts).some((e) => exprReferencesIdent(e, name))
 
 function narrowStmt(
   s: StatementIR,
   ex: (e: ExprIR) => ExprIR | null,
   subject: ExprIR,
   binder: string,
+  inLoop: boolean,
 ): StatementIR | null {
-  const list = (xs: readonly StatementIR[]): StatementIR[] | null => narrowStmts(xs, subject, binder)
+  const list = (xs: readonly StatementIR[]): StatementIR[] | null => narrowStmts(xs, subject, binder, inLoop)
   switch (s.kind) {
     case 'declare':
       return s.name === binder ? null : s
     case 'let': {
       if (s.name === binder) return null
+      if (inLoop && samePath(s.expr, subject)) return s
       const expr = ex(s.expr)
       return expr === null ? null : { ...s, expr }
     }
@@ -353,7 +537,10 @@ function narrowStmt(
     case 'while':
     case 'do-while': {
       const cond = ex(s.cond)
-      const body = list(s.body)
+      const asks = unparen(subject).kind !== 'identifier' && hasExpr(s.cond, (n) => testsAgain(n, subject))
+      const body = narrowStmts(s.body, subject, binder, inLoop || asks)
+      // A loop asks before every round, so its body cannot read the one copy.
+      if (asks && body !== null && readsName(body, binder)) return null
       return cond === null || body === null ? null : { ...s, cond, body }
     }
     case 'for-of': {
@@ -431,6 +618,23 @@ export interface GuardPlan {
   exitBody: StatementIR[]
   /** The statements after the guard, rewritten to read the binder. */
   rest: StatementIR[]
+  /**
+   * Whether `rest` reads the binder. It does not when every read stands behind another test: the guard is a plain `if`,
+   * and that test, which stands apart in `rest`, binds.
+   */
+  isRead: boolean
+}
+
+/** `name`, or the next free one (`user2`): a second guard on `auth.user` stands in the block of the first. */
+function freeName(name: string, subject: ExprIR, ctx: InferenceCtx): string {
+  const { kind } = unparen(subject)
+  if (kind === 'identifier') return name
+  // The first guard on a signal read it by its own name, which the second one must not take in the same block.
+  const base = kind === 'call' && ctx.locals.has(`${name}Value`) ? `${name}Value` : name
+  let free = base
+  for (let n = 2; ctx.locals.has(free); n++) free = `${base}${n}`
+
+  return free
 }
 
 export function planGuard(
@@ -446,11 +650,10 @@ export function planGuard(
   if (n === null || n.presentWhenTrue) return null
   const readers = restExprs(rest)
   if (!readers.some((r) => readsSubject(r, n.subject))) return null
-  const binder = binderName(n.subject, readers)
+  const binder = freeName(statementBinder(n.subject, rest), n.subject, ctx)
   const rewritten = narrowStmts(rest, n.subject, binder)
-  if (rewritten === null) return null
 
-  return { narrowing: n, binder, exitBody: s.then, rest: rewritten }
+  return rewritten === null ? null : { narrowing: n, binder, exitBody: s.then, rest: rewritten, isRead: readsName(rewritten, binder) }
 }
 
 /** Every expression a statement list contains, shallowly enough for "does it read X". */
@@ -540,10 +743,10 @@ export function unnarrowableWarning(what: string, target: 'swift' | 'kotlin'): s
   )
 }
 
-/** The disjuncts of a `||` chain, left to right (`a || b || c` → `[a, b, c]`), seeing through parens. */
-function disjuncts(e: ExprIR): ExprIR[] {
+/** The operands of a `||` or `&&` chain, left to right (`a || b || c` → `[a, b, c]`), seeing through parens. */
+function operands(e: ExprIR, op: '||' | '&&'): ExprIR[] {
   const x = unparen(e)
-  return x.kind === 'logical' && x.op === '||' ? [...disjuncts(x.left), ...disjuncts(x.right)] : [e]
+  return x.kind === 'logical' && x.op === op ? [...operands(x.left, op), ...operands(x.right, op)] : [e]
 }
 
 function isNilComparison(e: ExprIR): boolean {
@@ -571,7 +774,7 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
     if (s.kind !== 'if' || s.elseBody !== undefined || s.then.length > 3 || !exits(s.then)) continue
-    const parts = disjuncts(s.cond)
+    const parts = operands(s.cond, '||')
     let lead = 0
     while (lead < parts.length - 1 && isNilComparison(parts[lead]!)) lead++
     if (lead === 0) continue
@@ -666,24 +869,38 @@ export function narrowingLogical(
     : { kind: 'ternary', cond: left, then: { kind: 'literal', value: true }, otherwise: right }
 }
 
+/** `cond` with its first test alone on the left: `(A || B) || C` is `A || (B || C)`. */
+function firstTestFirst(cond: Extract<ExprIR, { kind: 'logical' }>): Extract<ExprIR, { kind: 'logical' }> {
+  const first = unparen(cond.left)
+  if (first.kind !== 'logical' || first.op !== cond.op) return cond
+
+  return firstTestFirst({ ...cond, left: first.left, right: { ...cond, left: first.right, right: cond.right } })
+}
+
 /**
  * `(A && B) ? T : E` where `A` narrows an optional that `B` or `T` reads (`a !== undefined && b !== undefined ? a > b :
  * false`): the nested ternary `A ? (B ? T : E) : E`, the same value in the same order (`E` runs once at most), so each
- * test narrows what follows it. Null when `A` narrows nothing that is read after it.
+ * test narrows what follows it. `(A || B) ? T : E` where `E` reads it is `A ? T : (B ? T : E)`. `A` is the first test of
+ * a longer chain too: `(A || B) || C` is `A || (B || C)`. Null when `A` narrows nothing that is read after it.
  */
 export function narrowingTernary(e: ExprIR, ctx: InferenceCtx, propsParamName: string | undefined): ExprIR | null {
   const x = unparen(e)
   if (x.kind !== 'ternary') return null
-  const cond = unparen(x.cond)
-  if (cond.kind !== 'logical' || cond.op !== '&&') return null
+  const test = unparen(x.cond)
+  if (test.kind !== 'logical' || (test.op !== '&&' && test.op !== '||')) return null
+  const cond = firstTestFirst(test)
+  const isBoth = cond.op === '&&'
   const n = narrowingFor(cond.left, ctx, propsParamName)
-  if (n === null || !n.presentWhenTrue) return null
-  if (!readsSubject(cond.right, n.subject) && !readsSubject(x.then, n.subject)) return null
-  const branch: ExprIR = { kind: 'array', elements: [cond.right, x.then] }
+  if (n === null || n.presentWhenTrue !== isBoth) return null
+  const present = isBoth ? x.then : x.otherwise
+  if (!readsSubject(present, n.subject) && !(isBoth && readsSubject(cond.right, n.subject))) return null
+  const branch: ExprIR = { kind: 'array', elements: [cond.right, present] }
   if (possibleWriter(branch, n.subject, ctx) !== undefined || closureReadsSubject(branch, n.subject)) return null
   const inner: ExprIR = { kind: 'ternary', cond: cond.right, then: x.then, otherwise: x.otherwise }
 
-  return { kind: 'ternary', cond: cond.left, then: narrowingTernary(inner, ctx, propsParamName) ?? inner, otherwise: x.otherwise }
+  const rest = narrowingTernary(inner, ctx, propsParamName) ?? inner
+
+  return { kind: 'ternary', cond: cond.left, then: isBoth ? rest : x.then, otherwise: isBoth ? x.otherwise : rest }
 }
 
 /** `right` with each non-optional spelling of an optional-chain `subject` (`o.items` for `o?.items`) respelled as it. */
@@ -856,7 +1073,7 @@ function closureReadsSubject(e: ExprIR, subject: ExprIR): boolean {
 function describeSubject(e: ExprIR): string {
   const x = unparen(e)
   if (x.kind === 'identifier') return x.name
-  if (x.kind === 'call') return `${describeSubject(x.callee)}()`
+  if (x.kind === 'call') return `${describeSubject(x.callee)}(${x.args.length > 0 ? '…' : ''})`
   if (x.kind === 'member') return `${describeSubject(x.object)}${x.optional === true ? '?.' : '.'}${x.property}`
   if (x.kind === 'index') return `${describeSubject(x.object)}[${x.index.kind === 'literal' ? String(x.index.value) : '…'}]`
   if (x.kind === 'unary' && x.op === 'non-null') return describeSubject(x.argument)
