@@ -49,7 +49,8 @@ if (isServer) return // bail on the server
 window.addEventListener('resize', onResize)`,
     notes: `Canonical runtime environment flag — \`true\` when there is no DOM (\`typeof document === 'undefined'\`), i.e. during SSR / in a Node or edge worker. \`typeof document\` is the reliable "is there a DOM" discriminator; it is more correct than \`typeof window\`, which misreports Deno and polyfilled-Node setups. A plain constant evaluated once at module load — correct in every runtime with zero bundler configuration. Use it for small environment guards (module-level singletons, lazy globals, render output that differs server vs client). \`isClient\` is its inverse. See also: isClient.`,
     mistakes: `- Rolling your own \`const isBrowser = typeof window !== 'undefined'\` instead — \`typeof window\` misreports Deno / polyfilled Node; import \`isServer\` / \`isClient\`
-- Reaching for \`isClient\` to gate DOM access inside a component — prefer \`onMount\` / \`effect\`, which never run during SSR
+- Reaching for \`isClient\` to gate DOM access inside a component — prefer \`onMount\`, which never runs during SSR
+- Opening a connection, starting a timer or adding a listener in an \`effect\` without \`if (isServer) return\` — an effect runs once during SSR and \`onUnmount\` never does
 - Putting heavy server-only code behind \`isServer\` in a client-imported module — it still ships to the client bundle; use a \`/server\` subpath export instead`,
   },
 
@@ -57,9 +58,9 @@ window.addEventListener('resize', onResize)`,
     signature: 'const isClient: boolean',
     example: `import { isClient } from '@pyreon/reactivity'
 const initial = isClient ? navigator.onLine : true`,
-    notes: `Inverse of \`isServer\` — \`true\` on a browser main thread where a DOM is available (\`typeof document !== 'undefined'\`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer \`onMount\` / \`effect\` (which never run during SSR). See also: isServer.`,
+    notes: `Inverse of \`isServer\` — \`true\` on a browser main thread where a DOM is available (\`typeof document !== 'undefined'\`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer \`onMount\` (which never runs during SSR). See also: isServer.`,
     mistakes: `- Rolling your own \`const isBrowser = typeof window !== 'undefined'\` instead — import \`isClient\`
-- Using \`isClient\` to defer DOM work that belongs in \`onMount\` / \`effect\``,
+- Using \`isClient\` to defer DOM work that belongs in \`onMount\``,
   },
 
   'reactivity/computed': {
@@ -1239,9 +1240,9 @@ registerErrorHandler((ctx) => {
 if (isClient) {
   // module-level singleton setup safe here — never runs during SSR
 }`,
-    notes: `Re-exported from \`@pyreon/reactivity\` for convenience — \`isServer = typeof document === 'undefined'\`, \`isClient\` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a \`browser\` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer \`onMount\`/\`effect\` (which never run during SSR at all) over branching on \`isClient\` yourself, and for large server-only code prefer a \`/server\` subpath export over a runtime branch. See also: onMount.`,
+    notes: `Re-exported from \`@pyreon/reactivity\` for convenience — \`isServer = typeof document === 'undefined'\`, \`isClient\` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a \`browser\` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer \`onMount\` (which never runs during SSR) over branching on \`isClient\` yourself. An \`effect\` does run during SSR, once, and \`onUnmount\` does not, so an effect that opens a connection, starts a timer or adds a listener starts with \`if (isServer) return\`. And for large server-only code prefer a \`/server\` subpath export over a runtime branch. See also: onMount.`,
     mistakes: `- Hand-rolling \`const isBrowser = typeof window !== "undefined"\` instead of importing \`isClient\`/\`isServer\` — \`typeof document\` (what this uses) is the more reliable discriminator than \`typeof window\`, and a hand-rolled local const is NOT recognized by the \`no-window-in-ssr\` lint rule's SSR-guard detection the way \`isClient\`/\`isServer\` imported from \`@pyreon/core\`/\`@pyreon/reactivity\` are
-- Using \`isClient\` to gate DOM access inside a component body when \`onMount\`/\`effect\` would do — those never run during SSR at all, which is simpler and doesn't need the guard`,
+- Using \`isClient\` to gate DOM access inside a component body when \`onMount\` would do — it never runs during SSR, which is simpler and doesn't need the guard`,
   },
 
   'core/escapeJsonForScript': {

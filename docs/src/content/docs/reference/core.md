@@ -1129,7 +1129,7 @@ registerErrorHandler((ctx) => {
 isClient: boolean · isServer: boolean
 ```
 
-Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a `browser` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer `onMount`/`effect` (which never run during SSR at all) over branching on `isClient` yourself, and for large server-only code prefer a `/server` subpath export over a runtime branch.
+Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a `browser` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer `onMount` (which never runs during SSR) over branching on `isClient` yourself. An `effect` does run during SSR, once, and `onUnmount` does not, so an effect that opens a connection, starts a timer or adds a listener starts with `if (isServer) return`. And for large server-only code prefer a `/server` subpath export over a runtime branch.
 
 **Example**
 
@@ -1144,7 +1144,7 @@ if (isClient) {
 **Common mistakes**
 
 - Hand-rolling `const isBrowser = typeof window !== "undefined"` instead of importing `isClient`/`isServer` — `typeof document` (what this uses) is the more reliable discriminator than `typeof window`, and a hand-rolled local const is NOT recognized by the `no-window-in-ssr` lint rule's SSR-guard detection the way `isClient`/`isServer` imported from `@pyreon/core`/`@pyreon/reactivity` are
-- Using `isClient` to gate DOM access inside a component body when `onMount`/`effect` would do — those never run during SSR at all, which is simpler and doesn't need the guard
+- Using `isClient` to gate DOM access inside a component body when `onMount` would do — it never runs during SSR, which is simpler and doesn't need the guard
 
 **See also:** `onMount`
 
