@@ -120,6 +120,13 @@ const defaultThemeBridge = (css: any) => css`
 `
 /* v8 ignore stop */
 
+/** A pseudo-state prop. `readonly` is the HTML spelling of `readOnly`. */
+const readPseudoProp = (props: Record<string, unknown>, key: string): unknown => {
+  const value = props[key]
+
+  return value === undefined && key === 'readOnly' ? props.readonly : value
+}
+
 // rocketComponent
 // --------------------------------------------------------
 /**
@@ -422,7 +429,7 @@ const rocketComponent: RocketComponent = (options) => {
         }
       }
       for (const k of ALL_PSEUDO_KEYS) {
-        const propV = propsRec[k]
+        const propV = readPseudoProp(propsRec, k)
         const localV = localPseudo?.[k as keyof typeof localPseudo]
         const v = propV !== undefined ? propV : localV
         key += '|' + (v === undefined ? '' : v ? '1' : '0')
@@ -513,11 +520,12 @@ const rocketComponent: RocketComponent = (options) => {
 
       // $rocketstate carries dimension state + pseudo flags so the styler
       // emits matching pseudo selectors (`:hover`, `:focus`, etc.).
-      const propPseudo = pick(propsRec, ALL_PSEUDO_KEYS)
-      const rocketstate = {
-        ...rocketstateRaw,
-        pseudo: { ...localPseudo, ...propPseudo },
+      const pseudo: Record<string, unknown> = { ...localPseudo }
+      for (const k of ALL_PSEUDO_KEYS) {
+        const value = readPseudoProp(propsRec, k)
+        if (value !== undefined) pseudo[k] = value
       }
+      const rocketstate = { ...rocketstateRaw, pseudo }
 
       // SizedMap.set handles cap-enforced LRU eviction internally.
       const entry: RsMemoEntry = { rocketstyle, rocketstate }

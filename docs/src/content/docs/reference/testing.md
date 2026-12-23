@@ -669,6 +669,8 @@ await findByText('write tests')
 
 > **Auto-cleanup needs the /vitest setup entry:** The main `@pyreon/testing` entry does NOT auto-register `afterEach(cleanup)`. Add `@pyreon/testing/vitest` to your vitest `setupFiles` to wire auto-cleanup AND extend `expect` with jest-dom matchers; otherwise call `cleanup()` manually in `afterEach`.
 
+> **An unhandled error of the page fails the run:** With `@pyreon/testing/vitest` in your `setupFiles`, an error in a binding, a listener or an effect that no error handler takes fails the test run, in happy-dom as in a browser. Vitest names the test that was running but does not mark it as failed, and it counts nothing while the test has its own `error` listener on `window`. A test that expects such an error collects it with `setErrorHandler()`.
+
 > **Queries resolve from baseElement, not container:** `render()` binds the query set to `baseElement` (`document.body`), so Portal/Overlay/Modal content mounted outside the returned `container` is still findable (matches @testing-library/react). For container-scoped assertions, use `within(result.container)`.
 
 > **Reactive matchers are dev/test-only:** `expectSignal` / `expectEffect` read Pyreon's reactive graph, which is tree-shaken out under `NODE_ENV === "production"`. They throw on a non-reactive target rather than silently passing. Materialize a lazy computed (call it, or mount a reader) before asserting its fire count.

@@ -408,7 +408,7 @@ export function metaFailures(metaSource: string, fields: Map<string, StabilityFi
  * other `_` export is internal and lives on an internal subpath.
  */
 export const COMPILER_ABI: Record<string, readonly string[]> = {
-  '@pyreon/core': ['_fuse', '_lc', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
+  '@pyreon/core': ['_fuse', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
   '@pyreon/reactivity': ['_bind'],
   '@pyreon/runtime-dom': [
     '_applyProps',
@@ -421,6 +421,8 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_dispose3',
     '_dispose4',
     '_disposeN',
+    '_lateNode',
+    '_liveSpread',
     '_mountChild',
     '_mountSlot',
     '_ref',
@@ -428,7 +430,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_rsCollapseDyn',
     '_rsCollapseDynH',
     '_rsCollapseH',
-    '_selectWait',
+    '_selectWait', // Modules compiled before 0.60; the compiler now emits `trackSelectOptions`.
     '_setAttr',
     '_setAttrStatic',
     '_setChild',

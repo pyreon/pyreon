@@ -404,7 +404,7 @@ const REFS = {
 }
 
 // How the ref reaches the element: a literal `ref`, or inside a static or a
-// dynamic spread (`_applyProps` / `_bindSpread`).
+// dynamic spread (`_applyProps` / `_liveSpread`).
 const FORMS = {
   literal: (ref: string) => `ref={(el) => { if (el) ${ref} }}`,
   spread: () => '{...sp}',

@@ -98,9 +98,14 @@ describe('SSR — sole-child accessor elides its range markers', () => {
     ).toBe('<div><!--$-->v<!--/$--></div>')
   })
 
-  it('KEEPS markers at the ROOT — nothing encloses it', async () => {
+  it('elides at the ROOT — its container holds nothing else', async () => {
     const s = signal('v')
-    expect(await renderToString((() => s()) as never)).toBe('<!--$-->v<!--/$-->')
+    expect(await renderToString((() => s()) as never)).toBe('v')
+  })
+
+  it('KEEPS markers for an accessor a component returns, at the root too', async () => {
+    const s = signal('v')
+    expect(await renderToString(h((() => () => s()) as never, null))).toBe('<!--$-->v<!--/$-->')
   })
 
   it('elides at every level of a nested sole chain', async () => {

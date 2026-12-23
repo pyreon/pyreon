@@ -1,6 +1,7 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 
 // ─── NotFound symbol + throw ────────────────────────────────────────────────
 
@@ -28,6 +29,7 @@ const NOT_FOUND = Symbol.for('pyreon.notFound')
 export function notFound(message?: string): never {
   const err = new Error(message ?? 'Not Found')
   ;(err as unknown as Record<symbol, unknown>)[NOT_FOUND] = true
+  _markFlowControl(err)
   throw err
 }
 

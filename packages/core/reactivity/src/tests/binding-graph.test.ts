@@ -17,6 +17,7 @@ import {
   stopReactiveCoverage,
   takeReactiveCoverage,
 } from '../coverage'
+import { _directRunner } from '../direct'
 import { _bind, renderEffect } from '../effect'
 import { describeReactiveGraph } from '../reactive-describe'
 import {
@@ -176,7 +177,7 @@ describe('binding primitives in the reactive graph', () => {
     }
   })
 
-    it('_rdLabelBinding labels by disposer or by raw direct updater, and can drop a framework loc', () => {
+    it('_rdLabelBinding labels by disposer or by what direct() stored, and can drop a framework loc', () => {
     activateReactiveDevtools()
     const s = signal(0)
     const before = new Set(getReactiveGraph().nodes.map((n) => n.id))
@@ -186,7 +187,7 @@ describe('binding primitives in the reactive graph', () => {
     const u = () => {}
     s.direct(u)
     _rdLabelBinding(d, 'child', { localName: 'ul' }, undefined, null)
-    _rdLabelBinding(u, 'text', { parentNode: { localName: 'p' } }, undefined, undefined)
+    _rdLabelBinding(_directRunner(u), 'text', { parentNode: { localName: 'p' } }, undefined, undefined)
     const nodes = fresh(before)
     expect(nodes.map((n) => n.name).sort()).toEqual(['child of <ul>', 'text in <p>'])
     expect(nodes.find((n) => n.binding === 'child')!.loc).toBeUndefined()

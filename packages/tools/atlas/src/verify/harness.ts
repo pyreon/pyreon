@@ -242,11 +242,19 @@ export function mountScenario(
   //      normally and the error surfaces as a window `error` event.
   //
   // With only a `try { mount() }`, both classes verify clean.
+  //
+  // An error in an effect or a binding that no handler of the page takes comes on both
+  // paths where the DOM has `reportError`: as the window event first, and right after
+  // it here. The second one knows the phase, so it replaces the first.
+  let onWindow: { error: unknown; at: number } | undefined
   const unregister = runtime.registerErrorHandler((ctx) => {
+    if (onWindow && onWindow.error === (ctx as { error?: unknown }).error) errors.splice(onWindow.at, 1)
+    onWindow = undefined
     errors.push(describe(ctx))
   })
   const view = (doc as { defaultView?: EventTarget | null }).defaultView ?? null
   const onWindowError = (event: Event) => {
+    onWindow = { error: (event as { error?: unknown }).error, at: errors.length }
     errors.push(describe(event as unknown as { error?: unknown; message?: unknown }))
   }
   view?.addEventListener('error', onWindowError)

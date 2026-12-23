@@ -18,7 +18,7 @@ import WrapperStyled from '../helpers/Wrapper/styled'
 import { isWebFixNeeded } from '../helpers/Wrapper/utils'
 import { definePropsFromAccessors, hasGetterProps, IS_DEVELOPMENT } from '../utils'
 import type { PyreonElement } from './types'
-import { getShouldBeEmpty, isInlineElement } from './utils'
+import { getShouldBeEmpty, hasHtmlContent, isInlineElement } from './utils'
 
 const WRAPPER_DEV_PROPS: Record<string, string> = IS_DEVELOPMENT
   ? { 'data-pyr-element': 'Element' }
@@ -222,9 +222,7 @@ const Component: PyreonElement = (props) => {
     // --------------------------------------------------------
     // check if should render only single element
     // --------------------------------------------------------
-    const shouldBeEmpty =
-      !!(props as { dangerouslySetInnerHTML?: unknown }).dangerouslySetInnerHTML ||
-      getShouldBeEmpty(own.tag)
+    const shouldBeEmpty = hasHtmlContent(props) || getShouldBeEmpty(own.tag)
 
     // --------------------------------------------------------
     // if not single element, calculate values
@@ -315,9 +313,7 @@ const Component: PyreonElement = (props) => {
     // hop, one splitProps call, and one mountChild per Element. The Wrapper
     // helper still exists for the rare needsFix case below; tests that asserted
     // Wrapper appears in the VNode tree are updated to the new shape.
-    const dangerouslySetInnerHTML = (props as { dangerouslySetInnerHTML?: unknown })
-      .dangerouslySetInnerHTML
-    const needsFix = !dangerouslySetInnerHTML && isWebFixNeeded(own.tag)
+    const needsFix = isWebFixNeeded(own.tag)
 
     // Children are passed via the mergeProps OVERRIDE (not as h's third
     // arg) for a critical reason: `mount.ts` merges `vnode.children` into

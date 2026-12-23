@@ -62,6 +62,10 @@ Enable only the item under test so a neighbour cannot stand in for it, and asser
 
 Specs can assert broken behaviour (a `??` that swallowed an explicit `null`; an adapter output asserted at the wrong path; `props.children` compared to an eagerly-read value). When an existing test blocks your fix, find the invariant it protects, keep that invariant, rewrite only the assertion, and say so in the PR body.
 
+## `expect(() => s.set(x)).not.toThrow()` proves nothing about the page
+
+An error in a binding, a listener or an effect goes to the error handler, never to the code that writes the signal, so the write returns while the page is broken. Use `expectCleanUpdate(() => s.set(x))` from `@pyreon/test-utils`: it runs the update and throws the first error that anything had in it. A test that expects the error collects it with `setErrorHandler`. 23 cases in runtime-dom had the empty form.
+
 ## Timeouts and CI-only failures
 
 - Tests of timing helpers must exercise policy with an injected monotonic clock and deterministic work, rather than run microbenchmarks inside the required coverage pool. `measureComplexity` accepts `clock`; its controls count real linear/nested-loop work, calibration, fastest samples, resampling and flat-growth stops. The default clock is `cpuClock` (this process's CPU time), so waiting for a core under load is not counted. Ratios reduce sensitivity to machine speed, but cache and allocation contention can still skew them; do not claim load independence or retry the helper's own unit tests into passing.
@@ -93,6 +97,10 @@ Reference: `packages/fundamentals/sync/src/tests/ws-relay.test.ts`.
   - Force a timeout once and read the message; an unseen diagnostic is a guess.
 
   This applies to any assertion that fails only remotely (CI, device, load): print the observed state, not just the expectation.
+
+## `toEqual` does not see that an element was replaced
+
+`toEqual` compares DOM nodes with `isEqualNode`, also inside a list, so an element that was made again with the same content passes as the old one. A test that says "keeps its nodes" compares the nodes themselves: `toBe(el)` for one, `now.every((el, i) => el === nodes[i])` together with the length for a list, or an event on the old node.
 
 ## `mountInBrowser` takes a VNode
 

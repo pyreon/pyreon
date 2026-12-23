@@ -59,7 +59,7 @@ describe('tracking.ts — coverage of uncovered branches', () => {
 
 describe('batch.ts — MAX_PASSES safeguard (lines 103-115)', () => {
   test('warns and drops effects when MAX_PASSES exceeded', () => {
-    // Construct an effect that re-enqueues itself > MAX_PASSES (32) times.
+    // Construct an effect that re-enqueues itself > MAX_PASSES (64) times.
     // The flush loops up to MAX_PASSES; on the 33rd attempt the warn fires
     // and pending effects are dropped (NOT retried).
     const originalWarn = console.warn
@@ -71,7 +71,7 @@ describe('batch.ts — MAX_PASSES safeguard (lines 103-115)', () => {
     try {
       const counter = signal(0)
       // The effect re-writes counter each time it runs — every run enqueues
-      // itself for the next pass. After 32 passes the safeguard fires.
+      // itself for the next pass. After 64 passes the safeguard fires.
       const e = effect(() => {
         const v = counter()
         if (v < 100) counter.set(v + 1)

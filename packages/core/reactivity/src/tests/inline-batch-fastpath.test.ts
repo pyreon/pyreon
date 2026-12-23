@@ -21,7 +21,7 @@
  *   5. explicit `batch()` composition over the fast path is unchanged.
  */
 import { describe, expect, it } from 'vitest'
-import { batch, computed, effect, signal } from '../index'
+import { batch, computed, effect, setErrorHandler, signal } from '../index'
 
 describe('unbatched-write inline batch window — semantic parity', () => {
   it('cascade write from a direct (_d1) subscriber drains through the queues', () => {
@@ -94,7 +94,11 @@ describe('unbatched-write inline batch window — semantic parity', () => {
       calls++
       if (calls === 1) throw new Error('boom on first notify')
     })
-    expect(() => s.set(1)).toThrow('boom on first notify')
+    const told: unknown[] = []
+    setErrorHandler((err) => told.push((err as Error).message))
+    s.set(1)
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    expect(told).toEqual(['boom on first notify'])
     // The window must have closed cleanly: a subsequent write dispatches
     // normally (no stale queue entries, no stuck batchDepth).
     s.set(2)

@@ -35,6 +35,35 @@ Runtime-server wraps an async component's output in `<!--$pas-->…<!--$pae-->`;
 
 ---
 
+### [FIXED, 2026-12] Finding the owner of a server range by the SHAPE of what a component renders (#5483).
+
+Hydration gave the `<!--$pas-->` range to the first component it met there. In `const Outer = () => <Later />`, or behind a component that renders nothing, that is not the async one, and `Later` stayed dead: its text did not follow its signal, no handler ran, one warning in dev and none in production. Rules by shape ("pass it on when the output starts with a component") only moved the failure to the next shape. **Rule: when one place in the HTML can belong to several components, the server writes WHICH one it belongs to, and the browser counts.** The start marker carries how many components were entered at that place before the async one: `<!--$pas2-->`, no number for none (`Place` in `runtime-server/src/place.ts`). The count starts again behind every node that hydration does not skip. The browser counts at the marker (`ownsAsyncRange` in `runtime-dom/src/hydrate.ts`).
+  - The string renderer, the stream and the holes of compiled templates each keep the count. A change to one of them needs all three; the fuzz compares them.
+  - A component of the framework that only one side has (`HeadInjector`, `HeadProvider`, the root around an island) must not change the count: give it `_placeCount` (`core/src/place-count.ts`). A new wrapper in an entry point needs the same.
+  - "Its output is the children it was given" does not tell such a wrapper apart: the async component itself may return its children, and reading `props.children` again builds the JSX twice.
+  - When no component has the number, the first node takes the range, so what is behind it keeps its nodes.
+  - Locks: `runtime-dom/src/tests/hydrate-async-root.test.tsx`, `hydrate-async-place-fuzz.test.tsx`, `runtime-server/src/tests/async-place.test.ts`, `head/src/tests/hydrate-async-root.test.ts`, `server/src/tests/island-root.test.tsx`.
+
+---
+
+### [FIXED, 2026-12] Content that waits for its hydration and has no owner (#5557).
+
+An async component's cleanup called the cleanup of what it had hydrated, and a pending `lazy()` the same. Before the data or the chunk is there, nothing is hydrated, so that cleanup does nothing, and the server's nodes stayed: beside the fallback of an `<ErrorBoundary>`, or after a `<Show>` had closed. **Rule: whoever keeps a server range for later owns it from the start.** Its cleanup removes the range, markers included (`removeRange` in `hydrate.ts`), also when nothing in it was hydrated. Test the removal in all three states: before the answer, after it, and after a failure. An element around the component hides the bug, because the element takes everything with it. Locked by `hydrate-removed-early.test.ts`.
+
+---
+
+### [FIXED, 2026-12] A server marker kept as the end of something that moves.
+
+Hydration recorded the last node of each `<For>` row, and for a row that is a still-loading `lazy()` that was the server's `<!--/$-->`. The late hydration removes that comment. The next reorder looked for an end that was gone, met the nodes it had just moved, and never finished; or, moving a row back, it took the rest of the parent along. **Rule: keep only nodes that nothing inside can remove or replace.** A text node and a server marker are not such nodes: put a comment of your own behind them (`adoptRows` in `hydrate.ts`, `renderInto` in `nodes.ts`). A loop that walks to a node it was given checks that the node is still there and says so when it is not (`moveEntryBefore`). The same holds for a captured `parent`: a late hydration asks its marker for the parent, because a `<Suspense>` may have moved the range. Locked by `hydrate-for-late-rows.test.tsx`, `for-entry-range-move.test.tsx`, `lazy-hydration-deferred.test.tsx`.
+
+---
+
+### [FIXED, 2026-12] `nodeType === 11` read as "already gone".
+
+A `ShadowRoot` has the node type of a `DocumentFragment`, so the removers skipped everything that stands directly in one: a `<Show>` in `mount(app, shadowRoot)` never hid, and an unmount left the page. A shadow root has a `host`, a plain fragment has none (`detachNode` in `nodes.ts`). `instanceof Element` is the same trap: a shadow root is a valid mount target and not an element. Locked by `shadow-root.test.tsx` and its Chromium run.
+
+---
+
 ### [FIXED, 2026-11] An async component's compiled templates built after its `await` (#4353).
 
 `_tpl` defers its build while `_hydrationActive` is set, so each template adopts the server node at its own cursor. An async body's code after an `await` runs in a later microtask, after the synchronous walk has ended, so its `_tpl` calls built clones eagerly; the component's `.then` then hydrated that output against the `<!--$pas-->` range and every compiled element took the swap fallback (replaced by an identical node, no report; on the zero-content blog index, the header and empty state). A body that resolves before its first real `await` was unaffected, which is why the earlier async-hydration tests passed. **Rule: a window in which code builds templates that a LATER hydration step adopts must hold the template deferral until that step has run.** `hydrateComponent` takes `_holdTplDeferral()` (`template.ts`) for a pending async output over a marked range and releases it on every settle path and on unmount. The flag `_tpl` reads stays one boolean, recomputed on those cold enter/leave paths, so a mount outside hydration pays nothing; an unrelated render inside the window gets a deferred item whose first `.el` read builds the usual clone. Locks: `runtime-dom/src/tests/hydrate-async-component-tpl-adoption.test.tsx` (real compiler + SSR, late resolve, `<Suspense>`, an unrelated mount inside the window, the release on unmount) and its `.browser` twin.

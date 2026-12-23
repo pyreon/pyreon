@@ -297,15 +297,15 @@ afterEach(() => clearNormCache())`,
       name: 'buildProps',
       kind: 'function',
       signature:
-        'buildProps(rawProps: Record<string, any>, generatedCls: string, isDOM: boolean, customFilter?: (prop: string) => boolean): Record<string, any>',
+        'buildProps(rawProps: Record<string, any>, generatedCls: string, target: string | boolean, customFilter?: (prop: string) => boolean): Record<string, any>',
       summary:
-        'Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot.',
+        'Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. `target` is the tag of a DOM element, or `false` for a component; `true` is a DOM element whose tag is not known, which drops the attributes that only some elements have (`label`, `color`). **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot.',
       example: `import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)`,
+const forwarded = buildProps(rawProps, "sc-abc123", "button")`,
       mistakes: [
         'Re-implementing prop forwarding with `result[key] = source[key]` — that fires getters and freezes reactive props to a one-time value. styler uses descriptor copy specifically to preserve the `_rp` getter contract; any custom forwarder must do the same',
-        'Passing `isDOM: true` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs',
+        'Passing a tag or `true` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs',
         'Assuming a `customFilter` still strips `$`-props — on a DOM target, a custom filter REPLACES the default allowlist entirely, `$`-transient handling included; return `false` for `$`-prefixed names yourself',
       ],
       seeAlso: ['filterProps', 'styled'],
@@ -314,12 +314,12 @@ const forwarded = buildProps(rawProps, "sc-abc123", true)`,
       name: 'filterProps',
       kind: 'function',
       signature:
-        'filterProps(props: Record<string, unknown>): Record<string, unknown>',
+        'filterProps(props: Record<string, unknown>, tag?: string): Record<string, unknown>',
       summary:
-        'Returns a copy of `props` keeping ONLY known HTML attributes plus `data-*` / `aria-*` (an allowlist, not a denylist); `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`.',
+        'Returns a copy of `props` keeping ONLY what a DOM element takes (an allowlist, not a denylist): the attributes of the HTML standard in both spellings (`tabindex`, `tabIndex`), event handlers (`on` and a capital letter), and every name with a dash (`data-*`, `aria-*`). With a `tag`, also the attributes that only some elements have: `label` on `<option>`, `color` on `<link>`. An SVG name without a dash (`viewBox`) needs `shouldForwardProp`. `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`.',
       example: `import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)`,
+const domSafe = filterProps(props, "input")`,
       seeAlso: ['buildProps'],
     },
     {

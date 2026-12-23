@@ -1,9 +1,21 @@
-import { closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
+import {
+  _b,
+  attempt,
+  attemptNext,
+  closeInlineBatch,
+  enqueuePendingNotification,
+  isBatching,
+  openInlineBatch,
+  ownsNothing,
+  runAgain,
+} from './batch'
 import { _notifyTraceListeners, isTracing } from './debug'
-import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
+import { _directFn } from './direct'
+import { _of } from './effect'
+import { _captureCallerLocation, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
 import { _boundListener } from './scope'
-import { addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
+import { _t, addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -51,12 +63,15 @@ export interface Signal<T> {
    * Subscribe a static listener directly — no effect overhead (no tracking frame,
    * no cleanupEffect, no effectDeps WeakMap). Use when the dependency is fixed
    * and dynamic re-tracking is not needed.
+   * A listener that throws does not stop the write or the other listeners: its error
+   * goes to the error handler (`setErrorHandler`).
    * Returns a disposer that removes the subscription.
    */
   subscribe(listener: () => void): () => void
   /**
    * Register a direct updater — even lighter than subscribe().
    * Intended for compiler-emitted DOM bindings (_bindText, _bindDirect).
+   * An updater that throws is handled like a `subscribe()` listener that throws.
    * Returns a disposer that removes the updater (O(1)); the live set
    * stays bounded under register/dispose churn.
    */
@@ -174,53 +189,48 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
   const _s1 = this._s1
   const _s = this._s
   if (_d1 === null && _d === null && _s1 === null && _s === null) return
-  // Short-circuit when already inside a batch so we don't wrap redundantly.
-  if (isBatching()) {
-    if (_d1) enqueuePendingNotification(_d1)
-    else if (_d) notifyDirect(_d)
-    if (_s1) {
-      enqueuePendingNotification(_s1)
-      if (_s) enqueuePendingNotification(_s as () => void)
-    } else if (_s) notifySubscribers(_s as Set<() => void>)
-  } else {
-    // INLINE batch window — no `batch(closure)` allocation, and the
-    // notifications THIS write owns dispatch DIRECTLY instead of round-tripping
-    // the pending queues. Measured: that round-trip dominated the unbatched
-    // write path at ~119ns per single-subscriber notify vs ~12ns for the write.
-    //
-    // Correctness holds BY CONSTRUCTION: dedup only matters for diamonds, which
-    // need >=2 subscribers at the fan-out point, and the direct dispatches below
-    // each deliver a SINGLE callback once. Multi-subscriber channels still route
-    // through notifySubscribers/notifyDirect and enqueue under the open window.
-    // Cascade writes from a dispatched callback see `isBatching() === true` and
-    // are drained by `closeInlineBatch` with the same two-tier flush.
+  // INLINE batch window: no `batch(closure)` allocation, and a SOLE reader is
+  // called DIRECTLY instead of round-tripping the pending queues. Measured: that
+  // round-trip dominated the unbatched write path at ~119ns per single-subscriber
+  // notify vs ~12ns for the write. (`_s1` is a field read, where a Set would need
+  // an iterator per write to reach its only member.)
+  //
+  // An updater and one binding or listener (a text and an attribute of one signal)
+  // are called directly too, in the order the queues have: the updater first, then
+  // the other one, then what the first one wrote. See `attemptNext`.
+  //
+  // All others go through the queues, two updaters or two bindings included: the
+  // flush runs a condition before its content (a `<Show>` that reads this signal,
+  // around a `{price().toFixed(2)}`), orders a `{ equals }` computed's refresh before
+  // an effect that reads it, and does not fire a listener that the first one added.
+  // Cascade writes from a dispatched callback see `isBatching() === true` and are
+  // drained by `closeInlineBatch` with the same two-tier flush. So does a write in a
+  // run (`_t.e`) or in a setup (`_of.d`): the flush is what closes their frames.
+  if (isBatching()) enqueueReaders(this)
+  else {
     openInlineBatch()
     try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
-      // `_s1` replaces the former `_s.size === 1` special case, which had to
-      // materialise a Set iterator (`_s.values().next().value`) on every write
-      // to reach the sole subscriber — two throwaway objects on the hottest
-      // path. The inline slot is a plain field read.
-      if (_s1) {
-        // ONE inline subscriber dispatches directly (the historical fast path).
-        // TWO route through the pending queues exactly as a promoted Set does:
-        // the two-tier drain orders a `{ equals }` computed's refresh BEFORE an
-        // effect that reads it, which a direct pair of calls cannot promise,
-        // and it applies the Set path's cap-iteration rule (a listener added
-        // or removed by the first callback is not fired or is skipped now).
-        if (_s === null) {
-          _s1()
-        } else {
-          enqueuePendingNotification(_s1)
-          enqueuePendingNotification(_s as () => void)
-        }
-      } else if (_s) notifySubscribers(_s as Set<() => void>)
+      if (_t.e !== null || _of.d !== 0 || _s !== null || _d !== null) enqueueReaders(this)
+      else if (_s1 === null || _d1 === null) attempt((_s1 ?? _d1)!)
+      else if (ownsNothing(_s1)) {
+        attempt(_d1)
+        attemptNext(_s1)
+      } else enqueueReaders(this)
     } finally {
       closeInlineBatch()
     }
   }
+}
+
+/** Queue every reader of `sig`. The caller has a batch window open. */
+function enqueueReaders(sig: SignalFn<unknown>): void {
+  const { _d1, _d, _s1, _s } = sig
+  if (_d1) enqueuePendingNotification(_d1)
+  else if (_d) for (const fn of _d) enqueuePendingNotification(fn)
+  if (_s1) {
+    enqueuePendingNotification(_s1)
+    if (_s) enqueuePendingNotification(_s as () => void)
+  } else if (_s) notifySubscribers(_s as Set<() => void>)
 }
 
 function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
@@ -231,45 +241,13 @@ function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
 function _trigger(this: SignalFn<unknown>) {
   if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
   if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
-  // The SAME batch-aware notify as `_set`, minus the value write and the
-  // `Object.is` gate. Deliberately DUPLICATED rather than extracted: `_set`'s
-  // inline dispatch is perf-tuned and must stay byte-identical — wrapping it in
-  // a call would tax the hottest write path for a rare escape hatch's benefit.
-  const _d1 = this._d1
-  const _d = this._d
-  const _s1 = this._s1
-  const _s = this._s
-  if (_d1 === null && _d === null && _s1 === null && _s === null) return
-  if (isBatching()) {
-    if (_d1) enqueuePendingNotification(_d1)
-    else if (_d) notifyDirect(_d)
-    if (_s1) {
-      enqueuePendingNotification(_s1)
-      if (_s) enqueuePendingNotification(_s as () => void)
-    } else if (_s) notifySubscribers(_s as Set<() => void>)
-  } else {
-    openInlineBatch()
-    try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
-      if (_s1) {
-        // ONE inline subscriber dispatches directly (the historical fast path).
-        // TWO route through the pending queues exactly as a promoted Set does:
-        // the two-tier drain orders a `{ equals }` computed's refresh BEFORE an
-        // effect that reads it, which a direct pair of calls cannot promise,
-        // and it applies the Set path's cap-iteration rule (a listener added
-        // or removed by the first callback is not fired or is skipped now).
-        if (_s === null) {
-          _s1()
-        } else {
-          enqueuePendingNotification(_s1)
-          enqueuePendingNotification(_s as () => void)
-        }
-      } else if (_s) notifySubscribers(_s as Set<() => void>)
-    } finally {
-      closeInlineBatch()
-    }
+  // The notify of `_set`, minus the value write and the `Object.is` gate. A forced
+  // notify is rare, so its sole reader goes through the queue too.
+  openInlineBatch()
+  try {
+    enqueueReaders(this)
+  } finally {
+    closeInlineBatch()
   }
 }
 
@@ -407,72 +385,6 @@ export function _resumeSoleSubscriber<T>(
   }
 }
 
-/**
- * Register a direct updater — lighter than subscribe(). Used by compiler-emitted
- * `_bindText`/`_bindDirect` for zero-overhead DOM bindings.
- *
- * Two-tier storage: the FIRST subscriber lives in the inline slot `_d1` (no Set
- * allocation, no iteration) — the steady-state shape for ~all per-row bindings
- * inside `<For>` rows, where 10k rows means 10k signals with exactly one
- * subscriber each. A SECOND subscriber promotes `_d1` into a `_d: Set`.
- *
- * Disposal is O(1) in both shapes. A flat array was rejected: it disposed by
- * nulling the slot and never compacted, so a long-lived signal (theme/locale/
- * auth) bound by churning components accumulated one permanent dead slot per
- * ever-mounted binding — an app-lifetime leak.
- */
-function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
-  updater = _boundListener(updater)
-  // Dev: store an instrumented wrapper so the updater is a reactive-graph node
-  // whose notifications count as fires (see `_rdDirect`). Folds away in prod.
-  if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
-  // Tier 1: empty signal → inline-slot the single subscriber.
-  if (this._d1 === null && this._d === null) {
-    this._d1 = updater
-    const self = this
-    return () => {
-      // Disposer must defend against PROMOTION: if a 2nd subscriber
-      // arrived BEFORE this dispose runs, `_d1` was migrated into
-      // `_d` Set and `_d1` is null. Check both tiers so the original
-      // first-subscriber is removed regardless of which tier it now
-      // lives in.
-      if (self._d1 === updater) self._d1 = null
-      else if (self._d) self._d.delete(updater)
-    }
-  }
-  // Tier 2: ≥1 subscriber already present. If only `_d1` is set,
-  // promote it into a fresh Set before adding the new entry.
-  if (this._d === null) {
-    const first = this._d1!
-    this._d = new Set()
-    this._d.add(first)
-    this._d1 = null
-  }
-  const set = this._d
-  set.add(updater)
-
-  return () => {
-    set.delete(updater)
-  }
-}
-
-/**
- * Notify direct updaters — set iteration, batch-aware. Disposed updaters
- * are already absent from the set (O(1) delete on disposal).
- */
-function notifyDirect(updaters: Set<() => void>): void {
-  // The `else` (non-batch) arm is structurally unreachable: every write opens
-  // an inline batch window before dispatch (see `openInlineBatch`), so by the
-  // time a multi-subscriber `_d` Set is notified, `isBatching()` is always
-  // true. Kept as a correctness guard for any future direct caller.
-  /* v8 ignore next 3 */
-  if (isBatching()) {
-    for (const fn of updaters) enqueuePendingNotification(fn)
-  } else {
-    for (const fn of updaters) fn()
-  }
-}
-
 function _debug(this: SignalFn<unknown>): SignalDebugInfo<unknown> {
   return {
     name: this.label,
@@ -565,6 +477,7 @@ export function signal<T>(initialValue: T, options?: SignalOptions): Signal<T> {
   read._d1 = null
   read._d = null
   read.label = options?.name
+  _b.a = runAgain
 
   if (process.env.NODE_ENV !== 'production') {
     // Prefer build-time-injected location (zero runtime cost) over the

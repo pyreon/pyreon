@@ -28,17 +28,21 @@ function makeDemo(h: CoreH, onClick: () => void): ComponentFn {
   return () => h('form', { class: 'demo' }, h('button', { type: 'button', onClick }, 'go'))
 }
 
-function page(h: CoreH, Demo: ComponentFn): VNodeChild {
+function page(h: CoreH, Demo: ComponentFn, asRoot: boolean): VNodeChild {
+  const island = h(Demo, { label: 'x' })
+  // The root of another component, which must leave the range to it (#5483).
+  const Section: ComponentFn = () => island
+
   return h(
     'article',
     null,
     h('h1', null, 'Docs'),
-    h(Demo, { label: 'x' }),
+    asRoot ? h(Section, null) : island,
     h('p', { class: 'after' }, 'after'),
   )
 }
 
-async function serverHtml(): Promise<string> {
+async function serverHtml(asRoot: boolean): Promise<string> {
   vi.resetModules()
   vi.doMock('@pyreon/reactivity', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@pyreon/reactivity')>()),
@@ -52,7 +56,8 @@ async function serverHtml(): Promise<string> {
       name: 'Demo',
       hydrate: 'interaction',
     })
-    return await renderToString(page(h, Demo as unknown as ComponentFn) as never)
+
+    return await renderToString(page(h, Demo as unknown as ComponentFn, asRoot) as never)
   } finally {
     vi.doUnmock('@pyreon/reactivity')
     vi.resetModules()
@@ -64,11 +69,14 @@ describe('island() inside a fully hydrated page', { timeout: 30_000 }, () => {
     document.body.innerHTML = ''
   })
 
-  it('the page hydration adopts the server <pyreon-island>; its interior waits for the island trigger', async () => {
-    const html = await serverHtml()
+  it.each([
+    ['in an element', false],
+    ['as the root of a component', true],
+  ])('%s: the page hydration adopts the server <pyreon-island>; its interior waits for the island trigger', async (_name, asRoot) => {
+    const html = await serverHtml(asRoot)
     // The precondition the bug needs: the island is wrapped in async sentinels.
     expect(html).toMatch(
-      /<!--\$pas--><pyreon-island data-component="Demo"[^>]*><form class="demo">/,
+      /<!--\$pas\d?--><pyreon-island data-component="Demo"[^>]*><form class="demo">/,
     )
     expect(html).toContain('</pyreon-island><!--$pae-->')
 
@@ -100,7 +108,7 @@ describe('island() inside a fully hydrated page', { timeout: 30_000 }, () => {
     })
     mo.observe(host, { childList: true, subtree: true })
 
-    const dispose = hydrateRoot(host, page(h, Demo as unknown as ComponentFn) as never)
+    const dispose = hydrateRoot(host, page(h, Demo as unknown as ComponentFn, asRoot) as never)
     expect(mismatches).toEqual([])
     expect(host.querySelector('pyreon-island')).toBe(islandEl)
     // The island's onMount loads `./client` and arms the interaction trigger.

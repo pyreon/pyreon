@@ -13,16 +13,23 @@
  * `@pyreon/reactivity` entry.
  */
 export type { KeepingEffect } from './effect'
+export { _isFlowControl, _markFlowControl } from './flow-control'
 export {
   _abortOwnerFrame,
   _captureRun,
+  _dropRun,
+  _isAsked,
   _closeOwnerFrame,
   _effectOwned,
   _enterCleanupFrame,
   _exitCleanupFrame,
   _noopDispose,
+  _leaveOwnerFrame,
+  _of,
   _openOwnerFrame,
   _errorHandler,
+  _ownEnd,
+  _recordOwned,
   _releaseRun,
   _renderBind,
   type CleanupFrameToken,
@@ -44,6 +51,7 @@ export {
 } from './reactive-devtools'
 export { _rdTargetBindings, type TargetBinding } from './binding-targets'
 export {
+  _captureOwners,
   _bound,
   _boundListener,
   _claimContextOwner,
@@ -62,8 +70,9 @@ export {
 // Server only: one value per request (see ./request-computeds).
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
 export { _isPlainRecord } from './mergeable'
+export { _directRunner } from './direct'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
-export { _closeBatch, _openBatch } from './batch'
+export { _closeBatch, _contentOwner, _failBatch, _openBatch, _ownContent, _waits, type QueuedEffect } from './batch'
 export {
   _hasSubscribers,
   _resumeSoleSubscriber,
@@ -73,7 +82,7 @@ export {
   type SoleSubscriberToken,
 } from './signal'
 export { _resetSentinel } from './singleton-sentinel'
-export { _frameReads, _replayReads, _sampleReads, _t } from './tracking'
+export { _frameReads, _replayReads, _sampleReads, _t, runVerify as _runVerify } from './tracking'
 // The browser side of the server-to-browser state channel (store; query
 // next). See ./transfer.
 export { _consumeTransfer, TRANSFER_GLOBAL, type TransferEntry } from './transfer'

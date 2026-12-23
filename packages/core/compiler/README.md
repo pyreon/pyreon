@@ -27,6 +27,8 @@ The compiler transforms JSX expression containers and props so the runtime recei
 | `<div>{() => expr}</div>` | unchanged                    | Already wrapped   |
 | `<div>{"literal"}</div>`  | unchanged                    | Static value      |
 | `<Comp {...src}>`         | `<Comp {..._wrapSpread(src)}>` | Reactive-safe spread |
+| `<input {...src} />`      | `<input {..._wrapSpread(src, 1)} />` | Reactive-safe spread on an element (`_applyProps` on a template root) |
+| `<input {...get()} />`    | `_liveSpread(<input … />)`   | A call is read again when its signals change |
 
 \* When `count` is declared as `const count = signal(...)` in the same module, or passed via the `knownSignals` option (the `@pyreon/vite-plugin` does this for cross-module signal exports automatically).
 
@@ -177,7 +179,9 @@ The transform emits calls to symbols exported by `@pyreon/runtime-dom` and `@pyr
 | `_setChildAt(parent, placeholder, value)` | `@pyreon/runtime-dom` | Static mixed `{x}` child — mounts a VNode/VNode[] value at a `<!>` placeholder, else inserts a text node |
 | `_applyProps(…)` | `@pyreon/runtime-dom`   | Spread props on a template element |
 | `_rp(thunk)`     | `@pyreon/core`          | Brand a reactive prop wrapper |
-| `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` |
+| `_liveSpread(vnode)` | `@pyreon/runtime-dom` | An element with a call in a spread, `<input {...getProps()} />` |
+| `_lateNode(() => vnode)` | `@pyreon/runtime-dom` | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted |
+| `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` and `<input {...source} />` |
 
 ## Architecture — dual backend
 

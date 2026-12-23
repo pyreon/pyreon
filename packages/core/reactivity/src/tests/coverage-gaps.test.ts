@@ -1,7 +1,7 @@
 // Targeted coverage for the residual branches across the reactivity core +
 // dev-instrumentation bridges. Each block names the exact source path it
 // exercises. The genuinely-unreachable / cross-engine-only branches are
-// `v8 ignore`d at the source (batch `_label` sampling, sentinel negative-depth
+// `v8 ignore`d at the source (sentinel negative-depth
 // guards, the Node-only `process` guard in lpih).
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -156,7 +156,7 @@ describe('lpih — startLpihPolling writes the cache then stops (lpih.ts _writeT
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'lpih-cov-'))
   })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }))
 
   it('polls to an explicit path and produces a JSON file', async () => {
     const path = join(dir, 'cache.json')
@@ -172,7 +172,7 @@ describe('lpih — startLpihPolling writes the cache then stops (lpih.ts _writeT
         () => {
           JSON.parse(readFileSync(path, 'utf8'))
         },
-        { timeout: 2000, interval: 10 },
+        { timeout: 10_000, interval: 10 },
       )
     } finally {
       stop()

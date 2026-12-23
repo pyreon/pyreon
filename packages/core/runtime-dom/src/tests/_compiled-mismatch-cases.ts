@@ -94,7 +94,7 @@ export const COMPILED_MISMATCH_CASES: CompiledMismatchCase[] = [
   {
     name: "second `<For>` row (plan replay)",
     source: "const rows = signal([{ id: 1, n: 'a' }, { id: 2, n: 'b' }])\nexport const App = () => h('ul', null, h(For, { each: rows, by: (r) => r.id }, (r) => <li>Row {r.n}</li>))",
-    compiled: "const rows = signal([{ id: 1, n: \"a\" }, { id: 2, n: \"b\" }]);\nconst App = () => h(\"ul\", null, h(For, { each: rows, by: (r) => r.id }, (r) => _tpl(\"<li></li>\", (__root) => {\n  const __d0 = _setChild(__root, _fuse(\"Row \", r.n));\n  return __d0;\n})));\n",
+    compiled: "const rows = signal([{ id: 1, n: \"a\" }, { id: 2, n: \"b\" }]);\nconst App = () => h(\"ul\", null, h(For, { each: rows, by: (r) => r.id }, (r) => ((__v0) => _tpl(\"<li></li>\", (__root) => {\n  const __d0 = _setChild(__root, _fuse(\"Row \", __v0));\n  return __d0;\n}))(r.n)));\n",
     match: "<ul><!--pyreon-for--><li>Row a</li><li>Row b</li><!--/pyreon-for:1 2--></ul>",
     server: "<ul><!--pyreon-for--><li>Row a</li><li>Row x</li><!--/pyreon-for:1 2--></ul>",
     reports: [{ type: "text", expected: "Row b", actual: "Row x", path: "root > ul > li > text" }],
@@ -138,7 +138,7 @@ export const COMPILED_MISMATCH_CASES: CompiledMismatchCase[] = [
     // own key), so this slot's content stays `h()` and the h() walk reports it.
     name: "slot content (`_mountSlot` over h(), reported by the h() walk)",
     source: "const on = signal(true)\nexport const App = () => <div>{on() ? <b key=\"k\" {...{}}>x</b> : 'text'}</div>",
-    compiled: "const on = signal(true);\nconst App = () => _tpl(\"<div><!></div>\", (__root) => {\n  const __p0 = __root.firstChild;\n  const __d0 = _mountSlot(() => on() ? /* @__PURE__ */ h(\"b\", { key: \"k\", ...{} }, \"x\") : \"text\", __root, __p0, true);\n  return __d0;\n});\n",
+    compiled: "const on = signal(true);\nconst App = () => _tpl(\"<div><!></div>\", (__root) => {\n  const __p0 = __root.firstChild;\n  const __d0 = _mountSlot(() => on() ? /* @__PURE__ */ h(\"b\", { key: \"k\", ..._wrapSpread({}, 1) }, \"x\") : \"text\", __root, __p0, true);\n  return __d0;\n});\n",
     match: "<div><b>x</b></div>",
     server: "<div><i>x</i></div>",
     reports: [{ type: "tag", expected: "b", actual: "i", path: "root > div > reactive > b" }],
@@ -162,7 +162,7 @@ export const COMPILED_MISMATCH_CASES: CompiledMismatchCase[] = [
   {
     name: "server rendered nothing, client renders an array (empty range, #4582)",
     source: "const on = signal(true)\nexport const App = () => <div><i>a</i>{on() ? [<b>x</b>, 'y'] : null}</div>",
-    compiled: "const on = signal(true);\nconst App = () => _tpl(\"<div><i>a</i><!></div>\", (__root) => {\n  const __p0 = __root.firstChild.nextSibling;\n  const __d0 = _mountSlot(() => on() ? [_tpl(\"<b>x</b>\", () => null), \"y\"] : null, __root, __p0);\n  return __d0;\n});\n",
+    compiled: "const on = signal(true);\nconst App = () => _tpl(\"<div><i>a</i><!></div>\", (__root) => {\n  const __p0 = __root.firstChild.nextSibling;\n  const __d0 = _mountSlot(() => on() ? [_tpl(\"<b>x</b>\", () => null, 1), \"y\"] : null, __root, __p0);\n  return __d0;\n});\n",
     match: "<div><i>a</i><!--$--><b>x</b>y<!--/$--></div>",
     server: "<div><i>a</i><!--$--><!--/$--></div>",
     reports: [{ type: "tag", expected: "b", actual: "", path: "root > div > reactive" }],

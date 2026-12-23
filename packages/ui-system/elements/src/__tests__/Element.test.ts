@@ -441,7 +441,6 @@ describe('Element', () => {
     })
 
     it('passes through tabindex', () => {
-      // @ts-expect-error — testing element-specific attr forwarding
       const result = asVNode(Element({ tabindex: 0, children: 'test' }))
       expect(result.props.tabindex).toBe(0)
     })

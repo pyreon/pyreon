@@ -1,6 +1,7 @@
 import { transformJSX } from '@pyreon/compiler'
 import { transformSync } from 'esbuild'
 import type { Plugin } from 'vite'
+import { attributeTableSource } from './_attribute-table'
 
 /**
  * Compile `*.fixture.tsx` modules with the REAL Pyreon JSX transform
@@ -18,7 +19,9 @@ export function compiledFixtures(): Plugin {
     enforce: 'pre',
     transform(code, id) {
       if (!id.endsWith('.fixture.tsx')) return null
-      const compiled = transformJSX(code, id).code
+      const source = id.endsWith('/attribute-table.fixture.tsx') ? attributeTableSource() : code
+      const compiled = transformJSX(source, id).code
+
       return transformSync(compiled, {
         loader: 'tsx',
         jsx: 'automatic',

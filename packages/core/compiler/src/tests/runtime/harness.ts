@@ -84,7 +84,7 @@ export function compileAndMount(
   // it ever needs to (rare).
   const runtimeKeys = Object.keys(runtimeDom)
   const reactivityKeys = Object.keys(reactivity).filter((k) => !runtimeKeys.includes(k))
-  // Core helpers the compiler injects from `@pyreon/core` (`_fuse`, `_lc`,
+  // Core helpers the compiler injects from `@pyreon/core` (`_fuse`,
   // `_rp`, …) — stripped with the other imports above, so bind them too.
   const coreKeys = Object.keys(core).filter(
     (k) => !runtimeKeys.includes(k) && !reactivityKeys.includes(k),

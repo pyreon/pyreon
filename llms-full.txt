@@ -1078,9 +1078,9 @@ const TabExample = () => (
 
 > **SVG/MathML uses setAttribute only**: SVG and MathML elements ALWAYS use `setAttribute()` for prop forwarding, never property assignment. Many SVG properties (`markerWidth`, `refX`, etc.) are read-only `SVGAnimatedLength` getters — `el[key] = value` crashes. Detected by `el.namespaceURI !== "http://www.w3.org/1999/xhtml"`.
 >
-> **Custom elements: property or attribute**: On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
+> **Custom elements: property or attribute**: On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. A text, a boolean or `undefined` for an attribute every element has (`title`, `hidden`, `translate`) is written as on every other element, unless the class defines that property itself. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
 >
-> **Transition 5s safety timeout**: If `transitionend` or `animationend` never fires (missing CSS, display:none, zero-duration), the transition completes automatically after 5 seconds to prevent stuck UI.
+> **When a transition ends**: `<Transition>` and `<TransitionGroup>` read the running animations from the browser (`getAnimations`), so no duration is passed. All that the phase started, children included, are waited for; endless ones are not. With none, the phase ends in the next frame. Only a browser without `getAnimations` waits for the first end event, 5 seconds at most.
 >
 > **Dev warnings use bare process.env.NODE_ENV**: All dev-mode diagnostics — the `mount()` null-container error, invalid component-output warning, duplicate `<For>` keys, the text-binding coercion warnings (a VNode or raw function String()-coerced by `_bindText` → the "[object Object]" / function-source silent-render shapes), and the setup-throw diagnosis for a compiler-wrapped reactive prop called as a function — are gated on the bundler-agnostic bare `process.env.NODE_ENV !== "production"` (NOT `typeof process`, NOT `import.meta.env.DEV`). Every modern bundler literal-replaces it at consumer build time; production bundles contain zero warning bytes.
 >
@@ -3636,11 +3636,11 @@ afterEach(() => clearNormCache())
 
 import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)
+const forwarded = buildProps(rawProps, "sc-abc123", "button")
 
 import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)
+const domSafe = filterProps(props, "input")
 
 import { isDynamic } from "@pyreon/styler"
 
@@ -4684,6 +4684,8 @@ test('effect re-runs only when its dep changes', () => {
 > **Peer deps**: @pyreon/runtime-dom, @pyreon/reactivity
 >
 > **Auto-cleanup needs the /vitest setup entry**: The main `@pyreon/testing` entry does NOT auto-register `afterEach(cleanup)`. Add `@pyreon/testing/vitest` to your vitest `setupFiles` to wire auto-cleanup AND extend `expect` with jest-dom matchers; otherwise call `cleanup()` manually in `afterEach`.
+>
+> **An unhandled error of the page fails the run**: With `@pyreon/testing/vitest` in your `setupFiles`, an error in a binding, a listener or an effect that no error handler takes fails the test run, in happy-dom as in a browser. Vitest names the test that was running but does not mark it as failed, and it counts nothing while the test has its own `error` listener on `window`. A test that expects such an error collects it with `setErrorHandler()`.
 >
 > **Queries resolve from baseElement, not container**: `render()` binds the query set to `baseElement` (`document.body`), so Portal/Overlay/Modal content mounted outside the returned `container` is still findable (matches @testing-library/react). For container-scoped assertions, use `within(result.container)`.
 >

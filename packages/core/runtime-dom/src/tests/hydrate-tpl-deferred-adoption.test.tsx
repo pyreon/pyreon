@@ -34,7 +34,7 @@
  */
 import { query } from '@pyreon/test-utils'
 import { transformJSX } from '@pyreon/compiler'
-import { For, Fragment, _fuse, _lc, h } from '@pyreon/core'
+import { For, Fragment, _fuse, h } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -96,7 +96,6 @@ const RUNTIME_DEPS = {
   _mountSlot,
   _textSlot,
   _mountChild,
-  _lc,
   _fuse,
   bindPolymorphicText,
   h,

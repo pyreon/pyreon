@@ -6,8 +6,8 @@
  * compiler used to decide "component" from `jsxTagName(…)`, which reports ''
  * for a member tag, so its props compiled as if it were a DOM element: an
  * unbranded `() => props.b` the component received as a FUNCTION, a bare
- * `{...rest}` spread that read every getter once, and no `_lc` deferral for a
- * sole template child. Both backends agreed, so the equivalence oracles were
+ * `{...rest}` spread that read every getter once, and a sole template child
+ * built before the component ran. Both backends agreed, so the equivalence oracles were
  * blind to it.
  *
  * The oracle here is METAMORPHIC and independent of backend agreement: a
@@ -163,12 +163,12 @@ describe('the emitted props are branded, not bare arrows', () => {
       expect(out).toContain('<UI.Button {..._wrapSpread(rest)} />')
     })
 
-    it(`${b.name}: a template as the sole child of <Ctx.Provider> is deferred with _lc`, () => {
+    it(`${b.name}: a template may be the child of <Ctx.Provider>`, () => {
       const out = b.run(
         wrap('<Ctx.Provider value={1}><div class={props.c}>{count()}</div></Ctx.Provider>'),
         MODES[0]!,
       )
-      expect(out).toMatch(/<Ctx\.Provider value=\{1\}>\{_lc\(\(\) => _tpl\(/)
+      expect(out).toContain('<Ctx.Provider value={1}>{_tpl(')
     })
 
     it(`${b.name}: a namespaced tag (<svg:a>) is not a component`, () => {

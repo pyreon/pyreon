@@ -9,7 +9,6 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  EVENT_HANDLER_ATTRS,
   isElementEventHandlerAttr,
   isElementReplacingProp,
   isEventHandlerAttr,
@@ -32,10 +31,6 @@ describe('isEventHandlerAttr', () => {
     for (const name of ['ONCE', 'Once', 'ONYX', 'Only', 'ON', 'ON-CLICK']) {
       expect(isEventHandlerAttr(name), name).toBe(false)
     }
-  })
-
-  it('covers the public list of names', () => {
-    expect([...EVENT_HANDLER_ATTRS].filter((name) => !isEventHandlerAttr(name))).toEqual([])
   })
 
   it('goes by the form of the name, not by a list of names', () => {

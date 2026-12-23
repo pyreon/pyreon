@@ -1,5 +1,15 @@
 import type { Computed, EffectScope } from '../index'
-import { computed, effect, effectScope, linked, setErrorHandler, signal } from '../index'
+import {
+  computed,
+  effect,
+  effectScope,
+  getContextOwner,
+  linked,
+  runWithContextOwner,
+  setErrorHandler,
+  setSnapshotCapture,
+  signal,
+} from '../index'
 import {
   _computedsPerRequest,
   _noteRequestRead,
@@ -69,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _setRequestOwnerReader(null)
+  setSnapshotCapture(null)
   setErrorHandler((err) => console.error(err))
 })
 
@@ -277,6 +288,33 @@ describe('dispose()', () => {
     n.set(1)
     stale.dispose()
     expect([clean(), stale()]).toEqual([0, 0])
+  })
+
+  test('lets go of the place where it was created', async () => {
+    // As `@pyreon/core` installs it: a computed is created at the active owner.
+    setSnapshotCapture({
+      capture: getContextOwner,
+      restore: (place, fn) => runWithContextOwner(place as EffectScope, fn),
+    })
+    const kept: Computed<string>[] = []
+    const places: WeakRef<EffectScope>[] = []
+    for (let i = 0; i < 20; i++) {
+      const place = effectScope()
+      const { name } = runWithContextOwner(place, () => counted())
+      expect(name()).toBe('nobody')
+      name.dispose()
+      kept.push(name)
+      places.push(new WeakRef(place))
+    }
+    const { gc } = globalThis as { gc?: () => void }
+    if (gc === undefined) throw new Error('this test needs --expose-gc (see vitest.config.ts execArgv)')
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setTimeout(r, 0))
+      gc()
+    }
+    expect(kept).toHaveLength(20)
+    // The last one may still sit in a register.
+    expect(places.filter((p) => p.deref() !== undefined).length).toBeLessThanOrEqual(1)
   })
 
   test('by its own first evaluation keeps that value', () => {

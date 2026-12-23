@@ -14,9 +14,18 @@ import {
 } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { createErrorBoundary, _readServerFallback } from '@pyreon/core/internal'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 import { _openHandlerScope, _requestShowedFallback } from '../internal'
+
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
+
+  return err
+}
 
 async function collect(stream: ReadableStream<string>): Promise<string> {
   const reader = stream.getReader()
@@ -149,10 +158,8 @@ describe('<ErrorBoundary> in renderToString', () => {
 
   it('passes redirect() and notFound() through: they are not errors', async () => {
     quiet()
-    const redirectErr = Object.assign(new Error('Redirect to /login'), {
-      [Symbol.for('pyreon.redirect')]: { url: '/login', status: 307 },
-    })
-    const notFoundErr = Object.assign(new Error('Not Found'), { [Symbol.for('pyreon.notFound')]: true })
+    const redirectErr = flowControl('Redirect to /login')
+    const notFoundErr = flowControl('Not Found')
     const Redirects: ComponentFn = () => {
       throw redirectErr
     }
@@ -312,7 +319,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
 
   it('a released boundary passes on what it does not take: redirect() is left out as before', async () => {
     quiet()
-    const redirecting = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 302 } })
+    const redirecting = flowControl('redirect')
     async function LateRedirect(): Promise<VNodeChild> {
       await tick(2)
       throw redirecting
@@ -404,7 +411,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
   it('passes redirect() through: the boundary does not render its fallback for it', async () => {
     quiet()
     const Redirects: ComponentFn = () => {
-      throw Object.assign(new Error('Redirect to /login'), { [Symbol.for('pyreon.redirect')]: { url: '/login', status: 307 } })
+      throw flowControl('Redirect to /login')
     }
     const html = await collect(renderToStream(page(h(Redirects, null)) as never))
     expect(html).not.toContain('fallback:')

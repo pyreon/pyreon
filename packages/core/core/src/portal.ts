@@ -8,8 +8,8 @@ import type { Props, VNode, VNodeChild } from './types'
 export const PortalSymbol: unique symbol = Symbol('pyreon.Portal')
 
 export interface PortalProps {
-  /** DOM element to render children into (e.g. document.body). */
-  target: Element
+  /** Where the children go: an element such as `document.body`, or a shadow root. */
+  target: Element | ShadowRoot
   children: VNodeChild
 }
 

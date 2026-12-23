@@ -41,7 +41,8 @@ function runSwap(d: Document, target: string, template: string): void {
 
 const normalize = (d: Document): string => {
   for (const s of d.querySelectorAll('script, style')) s.remove()
-  return d.body.innerHTML.replace(/<!--[^>]*-->/g, '')
+  // With its comments: hydration reads the range markers.
+  return d.body.innerHTML
 }
 
 /** Apply a streamed document the way a browser does, reporting any swap that ran before its target existed. */
@@ -78,6 +79,8 @@ const SHAPES: Record<string, () => VNodeChild> = {
     const Row = () => h('li', null, boundary(fast), h(slow as never, null))
     return h('ul', null, h(For, { each: [1], by: (n: number) => n }, () => h(Row, null)))
   },
+  'a boundary with a function as its content': () =>
+    h('div', null, h(Suspense, { fallback: h('i', null, 'wait') }, () => h('section', null, h(slow as never, null)))),
   'a boundary nested inside another boundary': () =>
     h('div', null, h(Suspense, { fallback: h('i', null, 'outer') }, h('section', null, h(slow as never, null), boundary(fast, 'inner')))),
   'a nested boundary that resolves before the boundary around it': () =>

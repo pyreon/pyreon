@@ -70,6 +70,7 @@ test.describe('react-compat — real-app smoke', () => {
     // hook state. Verifying independence + no console errors covers the
     // "mount/unmount lifecycle works for many components" surface.
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text()

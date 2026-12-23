@@ -397,7 +397,8 @@ describe('compiler integration — _setAttr null/boolean-aria normalization', ()
 
   it('emitted code routes the generic attr through _setAttr, not raw setAttribute', () => {
     const { code } = compileExpression('<button aria-disabled={cond ? "true" : undefined}>x</button>')
-    expect(code).toContain('_setAttr(__root, "aria-disabled", cond ? "true" : undefined)')
+    expect(code).toContain('_setAttr(__root, "aria-disabled", __v0)')
+    expect(code).toContain('cond ? "true" : undefined)')
     expect(code).not.toContain('__root.setAttribute("aria-disabled"')
   })
 })

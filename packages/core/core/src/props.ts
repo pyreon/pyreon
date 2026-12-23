@@ -1,5 +1,5 @@
 // Prop utilities for component authoring.
-import { untrack } from '@pyreon/reactivity'
+import { CAMEL_HANDLER_RE } from './url-guard'
 
 /**
  * @internal Copy one own property descriptor onto `target`, forcing
@@ -362,7 +362,7 @@ export function _pk(props: object, key: string): boolean {
  *   branded thunk stored as data is excluded, since passing it on would turn
  *   it into a getter on the child).
  * - A getter that is itself a compiler thunk (`REACTIVE_PROP`-branded: `_rp`,
- *   `_rpd`, `_lc`, `_wrapSpread`'s) is FORWARDED: the child installs the same
+ *   `_rpd`, `_wrapSpread`'s) is FORWARDED: the child installs the same
  *   `this`-free thunk, so a prop threaded through N levels is one call deep
  *   instead of N, and an `_rpd` getter keeps its direct tier at every level.
  * - Anything else (a missing key, a hand-written or `mergeProps` getter) gets
@@ -417,60 +417,6 @@ export function _rpd<T>(
 }
 
 /**
- * Wrap a COMPONENT's sole JSX child so it is built when the component READS
- * `props.children` — not when the JSX call expression is evaluated.
- *
- * Why this exists: `<Provider>{_tpl(html, bind)}</Provider>` lowers to
- * `jsx(Provider, { children: _tpl(html, bind) })`. The `_tpl(…)` call is an
- * ARGUMENT, so it runs BEFORE `Provider`'s body — before its `provide()`, and
- * before its `EffectScope` exists. Every binding the template creates therefore
- * captures the WRONG context owner (`renderEffect` snapshots the active owner at
- * construction), so a context read inside a provider's own element child resolved
- * to the DEFAULT value. The SSR string template (`_ssr(…)`) has the identical
- * shape and the identical bug.
- *
- * The fix is Solid's: a component's children are a lazy getter, not an eager
- * value. `_lc` brands its thunk with {@link REACTIVE_PROP}, so the existing
- * {@link makeReactiveProps} step in mount / hydrate / SSR converts it into a
- * property getter with no changes of its own — and because the getter returns
- * the VALUE, every structural children consumer (`Switch`'s branch scan, kinetic's
- * `resolveChildren`, `Iterator`, the `*-compat` `Children.*` helpers, render-prop
- * primitives) sees exactly what it saw before. That transparency is the whole
- * reason the laziness rides a getter rather than a bare accessor: a bare accessor
- * would hand every one of those consumers a function.
- *
- * Two contract points the emit depends on:
- *
- * - **Memoized.** A component may read `props.children` any number of times
- *   (`Show` reads it inside an accessor; `Element` reads it through a slot
- *   resolver). Reading twice must not build the subtree twice, and reading zero
- *   times must not leave a half-built subtree behind — an unread thunk builds
- *   nothing at all, which also retires the orphaned-binding leak the eager form
- *   had whenever a component dropped its children.
- * - **Untracked.** The eager call site ran outside any tracking frame. A getter
- *   can be read from inside one (`@pyreon/elements`' Wrapper reads `own.children`
- *   in a reactive accessor), so the thunk runs under `untrack` to keep the
- *   pre-existing subscription shape exactly.
- *
- * Emitted by the compiler — not meant for hand-written code.
- */
-export function _lc<T>(fn: () => T): () => T {
-  let cached: T
-  let built = false
-  const thunk = (): T => {
-    if (!built) {
-      built = true
-      cached = untrack(fn)
-    }
-
-    return cached
-  }
-  ;(thunk as unknown as Record<symbol, boolean>)[REACTIVE_PROP] = true
-
-  return thunk
-}
-
-/**
  * TEXT FUSION runtime half (the compiler's `fuseTextChildren` is the other).
  *
  * `<p>Hello {name}!</p>` lowers to ONE accessor child,
@@ -518,6 +464,31 @@ export function _slot(v: unknown): () => unknown {
   return typeof v === 'function' ? (v as () => unknown) : () => v
 }
 
+function hasOwnGetter(source: object): boolean {
+  const names = Object.getOwnPropertyNames(source)
+  for (let i = 0; i < names.length; i++) {
+    if (Object.getOwnPropertyDescriptor(source, names[i]!)!.get !== undefined) return true
+  }
+  // String keys only — exactly the set the previous `for…in` over the
+  // descriptor map visited. A symbol-keyed getter was never a trigger.
+  return false
+}
+
+/**
+ * What an element's attribute gets from a GETTER in its props: the accessor
+ * itself, so the attribute follows it. A handler is attached once and calls the
+ * getter's current one when it fires, so a source that changes its handler
+ * needs no re-attach.
+ */
+export function _liveAttr(key: string, get: () => unknown): unknown {
+  return CAMEL_HANDLER_RE.test(key)
+    ? (event: unknown) => {
+        const handler = get()
+        if (typeof handler === 'function') handler(event)
+      }
+    : get
+}
+
 /**
  * Wrap a JSX spread source so its getter-shaped reactive props survive
  * the JS-level object spread that esbuild's automatic JSX runtime emits
@@ -543,20 +514,14 @@ export function _slot(v: unknown): () => unknown {
  * because there's nothing reactive to preserve. Saves N thunk
  * allocations per component render in the 99% case.
  *
+ * An ELEMENT's spread passes `element`: `applyProp` takes a plain accessor, not
+ * a branded one (`_liveAttr`). `ref` and `key` are values, read once.
+ *
  * Emitted by the compiler — not generally meant for hand-written code.
  */
-function hasOwnGetter(source: object): boolean {
-  const names = Object.getOwnPropertyNames(source)
-  for (let i = 0; i < names.length; i++) {
-    if (Object.getOwnPropertyDescriptor(source, names[i]!)!.get !== undefined) return true
-  }
-  // String keys only — exactly the set the previous `for…in` over the
-  // descriptor map visited. A symbol-keyed getter was never a trigger.
-  return false
-}
-
 export function _wrapSpread(
   source: Record<string, unknown> | null | undefined,
+  element?: 1,
 ): Record<string, unknown> | null | undefined {
   if (!source || typeof source !== 'object') return source
   // Getter scan one descriptor at a time: the dominant input is a getter-free
@@ -578,8 +543,13 @@ export function _wrapSpread(
     if (!desc) continue
     if (desc.get) {
       const fn: () => unknown = () => source[key as string]
-      ;(fn as unknown as Record<symbol, boolean>)[REACTIVE_PROP] = true
-      result[key as string] = fn
+      if (!element) (fn as unknown as Record<symbol, boolean>)[REACTIVE_PROP] = true
+      result[key as string] =
+        !element || typeof key === 'symbol'
+          ? fn
+          : key === 'ref' || key === 'key'
+            ? fn()
+            : _liveAttr(key, fn)
     } else {
       // Static data property — copy through as-is.
       result[key as string] = desc.value

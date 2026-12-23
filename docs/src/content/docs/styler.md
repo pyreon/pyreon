@@ -415,12 +415,25 @@ Without `as`, the component uses its own tag. The tag is read once, when the com
 
 By default, standard HTML attributes, event handlers (`on*`), `data-*`, and `aria-*` props are forwarded to the DOM element. Custom styling props (like `primary`, `variant`, `spacing`) are filtered out automatically to prevent invalid DOM attributes.
 
-The default forwarding set includes (~180 keys total, see `HTML_PROPS_LIST` in `forward.ts` for the exhaustive list):
+A DOM element gets:
 
-- Standard attributes: `id`, `class`/`className`, `style`, `title`, `role`, `tabIndex`, `href`, `src`, `alt`, `type`, `name`, `value`, `checked`, `disabled`, `readOnly`, `placeholder`, `for`/`htmlFor`, `action`, `method`, `target`, `rel`, `width`, `height`, `min`, `max`, `step`, `pattern`, `required`, `autoFocus`, `hidden`, `draggable`, `contentEditable`, `loading`, `dangerouslySetInnerHTML`, `ref`, `key`, and more
-- Event handlers: any prop starting with `on` **that appears in the allowlist** (e.g., `onClick`, `onMouseEnter`, `onInput`) — an unrecognized `on*` prop is still filtered out unless it's in `HTML_PROPS_LIST`
-- Data attributes: any prop starting with `data-`
-- ARIA attributes: any prop starting with `aria-`
+- **Every attribute of the HTML standard**, in the standard's spelling and in camelCase: `tabindex` and `tabIndex`, `popovertarget` and `popoverTarget`.
+- **Event handlers**: every prop that starts with `on` and a capital letter, such as `onClick`, `onToggle` or a custom event.
+- **Every name with a dash**: `data-*`, `aria-*`, `stroke-width`.
+
+A few HTML attributes are also common names for styling props. They pass only on the elements that have them: `color` on `<link>`, `label` on `<option>`, `<optgroup>` and `<track>`, `content` and `property` on `<meta>`, `data` on `<object>`, `kind` on `<track>`, `command` on `<button>`, and `alpha`, `colorspace` and `switch` on `<input>`. A custom element gets all of these.
+
+To keep any other styling prop out of the DOM, start its name with `$`.
+
+On `styled('svg')` these rules let `width`, `height` and names with a dash through, but not `viewBox`, `fill` or `d`. Name the ones you use with `shouldForwardProp`:
+
+```tsx
+const Icon = styled('svg', {
+  shouldForwardProp: (prop) => ['viewBox', 'width', 'height', 'fill', 'aria-hidden'].includes(prop),
+})`
+  display: block;
+`
+```
 
 `children` is **not** part of this list — component children are extracted from `props.children` and passed through separately (as the element's rendered children), never as a spread-in prop, so they always reach the element regardless of `shouldForwardProp`.
 
@@ -1433,13 +1446,13 @@ Written inside `class={…}`, as here, it runs again when `props.selected` or th
 
 ### `buildProps` and `filterProps`
 
-`filterProps(props)` returns a new object containing only the props styler would forward to a DOM element (HTML attributes, `data-*`, `aria-*` — the same allowlist `styled()` uses internally), stripping `$`-prefixed transient props and anything unrecognized. `buildProps(rawProps, generatedClassName, isDOM, customFilter?)` does the same filtering **plus** merges in a generated class name and wires up `ref` — it's the single-pass helper `styled()`'s render functions call internally. Both preserve getter-shaped reactive props (they copy property *descriptors*, not resolved values) so wrapping them around a signal-driven prop doesn't freeze it.
+`filterProps(props, tag?)` returns a new object with only the props that `styled()` would forward to a DOM element (see [`shouldForwardProp`](#shouldforwardprop)), without `$`-prefixed props and unknown names. Pass the `tag` to keep the attributes that only some elements have, such as `label` on `<option>`. `buildProps(rawProps, generatedClassName, target, customFilter?)`, where `target` is the tag, or `false` for a component, does the same filtering **plus** merges in a generated class name and wires up `ref` — it's the single-pass helper `styled()`'s render functions call internally. Both preserve getter-shaped reactive props (they copy property *descriptors*, not resolved values) so wrapping them around a signal-driven prop doesn't freeze it.
 
 ```ts
 import { filterProps } from '@pyreon/styler'
 
 function PassthroughDiv(props) {
-  return <div {...filterProps(props)}>{props.children}</div>
+  return <div {...filterProps(props, 'div')}>{props.children}</div>
   // $variant, $size, etc. are stripped; id/class/onClick/data-*/aria-* pass through
 }
 ```
@@ -1450,7 +1463,6 @@ function PassthroughDiv(props) {
 - **Expecting a signal or a new theme to change the CSS of a component on the page.** A `styled()` component works out its CSS once. See [What follows a signal](#what-follows-a-signal) for the ways that do follow, and the [Dark Mode Example](#dark-mode-example) for themes.
 - **Calling `sheet.reset()` on the client expecting it to remove already-injected CSS.** It only clears the internal dedup caches — any rule already in the live `<style>` element's `sheet.cssRules` stays there. `reset()` is for test isolation; use `sheet.clearAll()` on the client (e.g. for a full HMR-style wipe).
 - **Getting silently-wrong CSS from a theme-token expression and not noticing.** In development, every resolved CSS string is scanned for common footguns before insertion — a `NaN` (JS arithmetic on a CSS-variable token, e.g. `${(props) => props.theme.spacing.sm * 2}` where `spacing.sm` is a `var(--...)` string), the text `undefined` or `null` as a value, a malformed `var(--x)concat` (string concatenation instead of `calc()`/`color-mix()`), or `content-visibility: auto` without `contain-intrinsic-size` (a Cumulative Layout Shift footgun) all print a `[Pyreon] styler: ...` console warning naming the exact declaration. Watch for these when styles silently don't apply. A function that returns `undefined` writes nothing and prints no warning. [Describe your theme](#typescript-theme-augmentation), and TypeScript finds a token name that does not exist.
-- **Assuming `styled()`'s `on*` forwarding is a wildcard.** It's a fixed allowlist of ~40 specific handler names (`onClick`, `onInput`, `onMouseEnter`, ...), not "any prop starting with `on`" — an unrecognized custom `onXyz` prop is filtered out just like any other unknown prop. Use `shouldForwardProp` to allow it through.
 - **Extending `DefaultTheme` in two places.** Two versions that do not agree give type errors far from the cause, or the types of the wrong theme. Extend it once, next to your theme.
 
 ## API Reference

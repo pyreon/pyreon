@@ -5,218 +5,81 @@
  */
 import { _copyProp } from '@pyreon/core/internal'
 
-// Common HTML attributes, event handlers, and ARIA/data attributes.
-//
-// Using a plain object with `key in HTML_PROPS` instead of `Set.has(key)`:
-// V8 inlines `in` checks via hidden-class lookups (the object has a fixed
-// shape at module load and never changes), which is meaningfully faster
-// than going through the Set protocol on hot prop-filter paths. Measured
-// upstream (vitus-labs `be471b19`): +19% on the 5-lookup mix benchmark
-// (4 hits + 1 miss).
-const HTML_PROPS_LIST = [
-  // Core props
-  'className',
-  'class',
-  'dangerouslySetInnerHTML',
-  'htmlFor',
-  // The STANDARD HTML attribute — must pass through alongside the React-compat
-  // `htmlFor`, or a `<Label for="x">` on a styled/rocketstyle component silently
-  // DROPS the `for` attribute, severing the label↔input a11y association (the
-  // runtime + SSR both handle bare `for` on a native <label>; only this
-  // allowlist forgot it).
-  'for',
-  'id',
-  'key',
-  'ref',
-  'style',
-  'tabIndex',
-  'role',
-  // Event handlers
-  'onAbort',
-  'onAnimationEnd',
-  'onAnimationIteration',
-  'onAnimationStart',
-  'onBlur',
-  'onChange',
-  'onClick',
-  'onCompositionEnd',
-  'onCompositionStart',
-  'onCompositionUpdate',
-  'onContextMenu',
-  'onCopy',
-  'onCut',
-  'onDoubleClick',
-  'onDrag',
-  'onDragEnd',
-  'onDragEnter',
-  'onDragLeave',
-  'onDragOver',
-  'onDragStart',
-  'onDrop',
-  'onError',
-  'onFocus',
-  'onInput',
-  'onKeyDown',
-  'onKeyPress',
-  'onKeyUp',
-  'onLoad',
-  'onMouseDown',
-  'onMouseEnter',
-  'onMouseLeave',
-  'onMouseMove',
-  'onMouseOut',
-  'onMouseOver',
-  'onMouseUp',
-  'onPaste',
-  'onPointerCancel',
-  'onPointerDown',
-  'onPointerEnter',
-  'onPointerLeave',
-  'onPointerMove',
-  'onPointerOut',
-  'onPointerOver',
-  'onPointerUp',
-  'onScroll',
-  'onSelect',
-  'onSubmit',
-  'onTouchCancel',
-  'onTouchEnd',
-  'onTouchMove',
-  'onTouchStart',
-  'onTransitionEnd',
-  'onWheel',
-  // HTML attributes
-  'accept',
-  'acceptCharset',
-  'accessKey',
-  'action',
-  'allow',
-  'allowFullScreen',
-  'alt',
-  'as',
-  'async',
-  'autoCapitalize',
-  'autoComplete',
-  'autoCorrect',
-  'autoFocus',
-  'autoPlay',
-  'capture',
-  'cellPadding',
-  'cellSpacing',
-  'charSet',
-  'checked',
-  'cite',
-  'cols',
-  'colSpan',
-  'content',
-  'contentEditable',
-  'controls',
-  'controlsList',
-  'coords',
-  'crossOrigin',
-  'dateTime',
-  'decoding',
-  'default',
-  'defaultChecked',
-  'defaultValue',
-  'defer',
-  'dir',
-  'disabled',
-  'disablePictureInPicture',
-  'disableRemotePlayback',
-  'download',
-  'draggable',
-  'encType',
-  'enterKeyHint',
-  'fetchPriority',
-  'form',
-  'formAction',
-  'formEncType',
-  'formMethod',
-  'formNoValidate',
-  'formTarget',
-  'frameBorder',
-  'headers',
-  'height',
-  'hidden',
-  'high',
-  'href',
-  'hrefLang',
-  'httpEquiv',
-  'inputMode',
-  'integrity',
-  'is',
-  'label',
-  'lang',
-  'list',
-  'loading',
-  'loop',
-  'low',
-  'max',
-  'maxLength',
-  'media',
-  'method',
-  'min',
-  'minLength',
-  'multiple',
-  'muted',
-  'name',
-  'noModule',
-  'noValidate',
-  'nonce',
-  'open',
-  'optimum',
-  'pattern',
-  'placeholder',
-  'playsInline',
-  'poster',
-  'preload',
-  'readOnly',
-  'referrerPolicy',
-  'rel',
-  'required',
-  'reversed',
-  'rows',
-  'rowSpan',
-  'sandbox',
-  'scope',
-  'scoped',
-  'scrolling',
-  'selected',
-  'shape',
-  'size',
-  'sizes',
-  'slot',
-  'span',
-  'spellCheck',
-  'src',
-  'srcDoc',
-  'srcLang',
-  'srcSet',
-  'start',
-  'step',
-  'summary',
-  'target',
-  'title',
-  'translate',
-  'type',
-  'useMap',
-  'value',
-  'width',
-  'wrap',
-] as const
-
-// Build the lookup object once at module load. `null`-prototype keeps the
-// object's hidden class lean and means `in` checks don't accidentally pick
-// up `Object.prototype` keys.
-const HTML_PROPS: Record<string, true> = Object.create(null)
-for (const k of HTML_PROPS_LIST) HTML_PROPS[k] = true
+/** HTML attributes that every element passes on, in the spelling of the JSX types. */
+const HTML_NAMES =
+  'abbr accept acceptCharset accessKey action allow allowFullScreen alt async autoCapitalize ' +
+  'autoComplete autoCorrect autoFocus autoPlay blocking capture cellPadding cellSpacing charSet ' +
+  'checked cite class className closedBy cols colSpan commandFor contentEditable controls ' +
+  'controlsList coords crossOrigin customelementregistry dangerouslySetInnerHTML dateTime decoding ' +
+  'default defaultChecked defaultValue defer dir dirName disabled disablePictureInPicture ' +
+  'disableRemotePlayback download draggable encType enterKeyHint exportparts fetchPriority for form ' +
+  'formAction formEncType formMethod formNoValidate formTarget frameBorder headers headingoffset ' +
+  'headingreset height hidden high href hrefLang htmlFor httpEquiv id imageSizes imageSrcSet ' +
+  'indeterminate inert innerHTML inputMode integrity is isMap itemId itemProp itemRef itemScope ' +
+  'itemType key lang list loading loop low max maxLength media method min minLength multiple muted ' +
+  'name noModule nonce noValidate open optimum part pattern ping placeholder playsInline popover ' +
+  'popoverTarget popoverTargetAction poster preload readOnly ref referrerPolicy rel required ' +
+  'reversed role rows rowSpan sandbox scope scoped scrolling selected shadowRootClonable ' +
+  'shadowrootcustomelementregistry shadowRootDelegatesFocus shadowRootMode shadowRootSerializable ' +
+  'shadowrootslotassignment shape size sizes slot span spellCheck src srcDoc srcLang srcSet start ' +
+  'step style summary tabIndex target title translate type useMap value width wrap ' +
+  'writingsuggestions'
 
 /**
- * Filters props for HTML elements. Keeps valid HTML attrs, data-*, aria-*.
- * Rejects unknown props and $-prefixed transient props.
+ * HTML attributes that are also common names for styling props (`color`,
+ * `label`), with the elements that have them. On any other element the prop is
+ * for styling and is not forwarded. A custom element (a tag with a dash)
+ * decides about its attributes itself, so it gets them too.
  */
-export const filterProps = (props: Record<string, unknown>): Record<string, unknown> => {
+const OWN_NAMES: Record<string, RegExp> = {
+  alpha: /^input$|-/,
+  colorspace: /^input$|-/,
+  switch: /^input$|-/,
+  color: /^link$|-/,
+  command: /^button$|-/,
+  content: /^meta$|-/,
+  property: /^meta$|-/,
+  data: /^object$|-/,
+  kind: /^track$|-/,
+  label: /^(option|optgroup|track)$|-/,
+}
+
+/**
+ * `true`: forwarded on every element. A pattern: only on the tags it matches.
+ *
+ * A null-prototype object, so one property read answers on the hot path and
+ * `Object.prototype` keys are not found. `standard-attributes.test.ts` walks
+ * the attribute list of the HTML standard against `filterProps`.
+ */
+const FORWARDED: Record<string, true | RegExp> = Object.create(null)
+
+for (const name of HTML_NAMES.split(' ')) {
+  FORWARDED[name] = true
+  // The spelling of the HTML standard: `tabindex` for `tabIndex`.
+  FORWARDED[name.toLowerCase()] = true
+}
+
+Object.assign(FORWARDED, OWN_NAMES)
+
+/** Whether a DOM element gets the prop `key` as an attribute, property or event listener. */
+const forwards = (key: string, tag: string): boolean => {
+  const on = FORWARDED[key]
+  if (on === true) return true
+  // `on` and a capital letter is an event handler. Not a list of names, so
+  // `onToggle` on `<details>` and a custom event pass like on the plain element.
+  if (key.startsWith('on') && key.charCodeAt(2) < 91 /* after 'Z' */) return true
+
+  // A name with a dash is always an attribute: `data-*`, `aria-*`, `stroke-width`.
+  return key.includes('-') || on?.test(tag) === true
+}
+
+/**
+ * Keeps the props that a DOM element takes: the attributes of the HTML
+ * standard, event handlers, `data-*` and `aria-*`. Drops unknown and
+ * `$`-prefixed props. Pass the `tag` to also keep the attributes that belong to
+ * some elements only, such as `label` on `<option>`.
+ */
+export const filterProps = (props: Record<string, unknown>, tag = ''): Record<string, unknown> => {
   const filtered: Record<string, unknown> = {}
 
   // Descriptor-copy, NOT value-copy (`filtered[key] = props[key]`): a
@@ -257,17 +120,7 @@ export const filterProps = (props: Record<string, unknown>): Record<string, unkn
     // Skip `as` prop — handled separately by styled
     if (key === 'as') continue
 
-    // Keep data-* and aria-* attributes
-    if (key.startsWith('data-') || key.startsWith('aria-')) {
-      keep(key)
-      continue
-    }
-
-    // Keep known HTML props — `in` against the null-prototype lookup
-    // object beats `Set.has` on the hot DOM-filter path.
-    if (key in HTML_PROPS) {
-      keep(key)
-    }
+    if (forwards(key, tag)) keep(key)
   }
 
   return filtered
@@ -285,11 +138,15 @@ export const filterProps = (props: Record<string, unknown>): Record<string, unkn
  * rawProps[key]` fires the getter at setup time and stores a static
  * value, breaking signal-driven reactivity for any consumer that reads
  * `props.x` in a reactive scope downstream.
+ *
+ * `target` is the tag of a DOM element, or `false` for a component, which gets
+ * every prop. `true` is a DOM element whose tag is not known: the attributes
+ * that belong to some elements only (`label`, `color`) are then dropped.
  */
 export const buildProps = (
   rawProps: Record<string, any>,
   generatedCls: string,
-  isDOM: boolean,
+  target: string | boolean,
   customFilter?: (prop: string) => boolean,
 ): Record<string, any> => {
   const result: Record<string, any> = {}
@@ -347,7 +204,7 @@ export const buildProps = (
   // Component target — forward all props except as/className/class and $-prefixed.
   // Own keys only — same reason as `filterProps` above: `copyDescriptor` reads an
   // OWN descriptor, so `for...in` would enumerate inherited props and drop them.
-  if (!isDOM) {
+  if (!target) {
     for (const key of Object.keys(rawProps)) {
       if (key === 'as' || key === 'className' || key === 'class') continue
       if (key.charCodeAt(0) === 36) continue // $-prefixed transient
@@ -369,11 +226,7 @@ export const buildProps = (
   for (const key of Object.keys(rawProps)) {
     if (key === 'as' || key === 'className' || key === 'class') continue
     if (key.charCodeAt(0) === 36) continue // $-prefixed transient
-    if (key.startsWith('data-') || key.startsWith('aria-')) {
-      copyDescriptor(key)
-      continue
-    }
-    if (key in HTML_PROPS) copyDescriptor(key)
+    if (forwards(key, typeof target === 'string' ? target : '')) copyDescriptor(key)
   }
   return result
 }

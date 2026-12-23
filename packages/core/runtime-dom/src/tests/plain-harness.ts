@@ -128,7 +128,7 @@ export function compilePlainModule<T extends Record<string, unknown>>(
   source: string,
   exportNames: string[],
   globals: Record<string, unknown> = {},
-  transformOptions: { ssr?: boolean } = {},
+  transformOptions: { ssr?: boolean; ssrTemplate?: boolean } = {},
 ): { exports: T; code: string } {
   const result = transformJSX(source, 'plain-test.tsx', transformOptions)
   const imported = resolveFrameworkImports(result.code)

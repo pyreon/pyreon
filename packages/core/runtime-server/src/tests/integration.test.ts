@@ -303,7 +303,7 @@ describe('SSR integration — context isolation', () => {
 
     results.forEach((html, i) => {
       // Async component output is bracketed with async-hydrate sentinel markers.
-      expect(html).toBe(`<!--$pas--><span>req-${i}</span><!--$pae-->`)
+      expect(html).toBe(`<!--$pas1--><span>req-${i}</span><!--$pae-->`)
     })
   })
 

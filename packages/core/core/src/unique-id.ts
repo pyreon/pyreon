@@ -42,6 +42,9 @@ const currentScope = (): IdScope => useContext(IdScopeContext) ?? _defaultScope
  * components that call it render in the same order on both sides — the synchronous page render and each island
  * are; a streamed Suspense boundary that resolves out of order is the exception.
  *
+ * Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked
+ * for in the JSX can differ between server and browser.
+ *
  * @example
  * const id = createUniqueId()
  * return <>
