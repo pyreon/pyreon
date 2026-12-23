@@ -55,6 +55,29 @@ const SHADOW_SITES = [
   'function sh(@N@ = 1) { return @N@ + take(1) }',
 ]
 
+/**
+ * Props defaults that hold a closure reading `@L@` — a later key (`lk`), a
+ * later parameter (`lp`) or a plain read — in the positions the TDZ rule tells
+ * apart: stored (the default, a literal, a component attribute, a branch of
+ * \`?:\`), run now (a call, an IIFE, a getter read, a DOM attribute, a JSX
+ * child), and another default's closure, stored or called.
+ */
+const PROPS_DEFAULTS = [
+  '() => @L@',
+  '{ f: () => @L@ }',
+  '[() => @L@]',
+  'call(() => @L@)',
+  '(() => @L@)()',
+  '{ get v() { return @L@ } }.v',
+  '<X r={() => @L@} />',
+  '<NS.X r={() => @L@} />',
+  '<u title={() => @L@} />',
+  '<X>{() => @L@}</X>',
+  '@R@ ? () => @L@ : null',
+  'f0',
+  'f0()',
+]
+
 export function generate(seed: number): string {
   const r = rng(seed)
   // Marker imports are sometimes ALIASED — the pre-pass resolves markers by
@@ -188,6 +211,16 @@ export function generate(seed: number): string {
   lines.push(
     `export function View${propsShape} {\n${early}  return <div title={${title}}>${children.join('|')}</div>\n}`,
   )
+  // A component whose props defaults hold closures (the TDZ allow-list), drawn
+  // from its own stream so the statements above are unchanged for every seed.
+  const rp = rng((seed ^ 0x27d4eb2f) >>> 0)
+  if (rp() < 0.5) {
+    const def = (): string =>
+      pick(rp, PROPS_DEFAULTS)
+        .replace(/@L@/g, () => pick(rp, ['lk', 'lp', pick(rp, readables)]))
+        .replace(/@R@/g, () => pick(rp, readables))
+    lines.push(`export function PD({ f0 = ${def()}, a0 = ${def()}, a1 = ${def()}, lk }, lp) { return <p>{a0}{a1}{lk}</p> }`)
+  }
   // A container site (or a shadowing one), drawn from its own stream so every
   // earlier seed is unchanged. It is always the LAST statement (`/*site*/`).
   const rc = rng((seed ^ 0x85ebca6b) >>> 0)

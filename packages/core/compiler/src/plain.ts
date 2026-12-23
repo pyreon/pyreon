@@ -103,6 +103,26 @@ const REACTIVITY_SOURCE = '@pyreon/reactivity'
 const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
 
 /**
+ * Expressions that hand a stored value through without running, reading,
+ * coercing or iterating it (\`?:\` and \`&&\` / \`||\` only test truthiness, which
+ * runs no code), and the stored values themselves (see \`asValue\`). A
+ * component element's attribute values are stored too (see \`walkExpr\`); a
+ * class expression is not, since its static parts may run its methods now.
+ */
+const VALUE_PATH = new Set([
+  ...TARGET_WRAPPERS,
+  'TSInstantiationExpression',
+  'ConditionalExpression',
+  'LogicalExpression',
+  'SequenceExpression',
+  'ObjectExpression',
+  'ArrayExpression',
+  'ArrowFunctionExpression',
+  'FunctionExpression',
+  'Identifier',
+])
+
+/**
  * Cheap pre-parse gate — callers use it to skip the parse entirely.
  *
  * Pure substring checks, deliberately NOT a regex: the gate runs on every
@@ -118,13 +138,21 @@ export function detectPlain(code: string): boolean {
 }
 
 function getLang(filename: string): 'ts' | 'tsx' | 'js' | 'jsx' {
-  if (filename.endsWith('.tsx')) return 'tsx'
-  if (filename.endsWith('.ts') || filename.endsWith('.mts') || filename.endsWith('.cts')) return 'ts'
-  if (filename.endsWith('.jsx') || filename.endsWith('.pyreon')) return 'jsx'
-  if (filename.endsWith('.js') || filename.endsWith('.mjs') || filename.endsWith('.cjs')) return 'js'
+  const ext = /\.(?:([mc]?ts)|(jsx|pyreon)|([mc]?js))$/.exec(filename)
 
-  return 'tsx'
+  return ext?.[1] ? 'ts' : ext?.[2] ? 'jsx' : ext?.[3] ? 'js' : 'tsx'
 }
+
+/** A binding that is not plain state (shared: a binding record is never mutated unless it is a prop). */
+const SHADOW: BindingKind = { kind: 'shadow' }
+
+/** The runtime helpers the output calls (in import order): role, export name, and the alias taken when a module binding uses that name. */
+const HELPERS = [
+  ['state', 'signal', '__plainSignal'],
+  ['derived', 'computed', '__plainComputed'],
+  ['effect', 'effect', '__plainEffect'],
+  ['store', 'createStore', '__plainStore'],
+] as const
 
 /** A free name of a props default as pasted, and the scope index it resolved to. */
 type DefaultRead = { name: string; index: number }
@@ -150,6 +178,12 @@ type BindingKind =
        * and its own default's names (transitively), not its local name.
        */
       defaultReads: DefaultRead[]
+      /**
+       * Names of its pattern (or later parameters) that its default reads
+       * where they may still be uninitialized when its value is used: inside
+       * a function that runs later, or through another such prop.
+       */
+      late: string[]
     }
 
 interface TrackFrame {
@@ -282,19 +316,12 @@ function plainPass(
     collectDeclaredNames(stmt, moduleScopeNames)
   }
   const emitNames = { state: 'signal', derived: 'computed', effect: 'effect', store: 'createStore' }
-  if (moduleScopeNames.has('signal') && !reactivityImported.has('signal')) {
-    emitNames.state = '__plainSignal'
-  }
-  if (moduleScopeNames.has('computed') && !reactivityImported.has('computed')) {
-    emitNames.derived = '__plainComputed'
-  }
-  if (moduleScopeNames.has('createStore') && !reactivityImported.has('createStore')) {
-    emitNames.store = '__plainStore'
-  }
-  // `effect` imported from the plain source is stripped, freeing the name —
-  // only a NON-marker `effect` binding collides.
-  if (moduleScopeNames.has('effect') && !markers.has('effect') && !reactivityImported.has('effect')) {
-    emitNames.effect = '__plainEffect'
+  for (const [role, name, alias] of HELPERS) {
+    // `effect` imported from the plain source is stripped, freeing the name —
+    // only a NON-marker `effect` binding collides.
+    if (moduleScopeNames.has(name) && !reactivityImported.has(name) && !(role === 'effect' && markers.has('effect'))) {
+      emitNames[role] = alias
+    }
   }
   const used = { state: false, derived: false, effect: false, store: false }
 
@@ -364,21 +391,13 @@ function plainPass(
   const hoistable = (frame: TrackFrame, name: string): boolean =>
     funcDepth === frame.funcDepth && scopeIndexOf(name) < frame.scopeDepth
 
-  const recordRead = (name: string): void => {
+  /** Record a read of \`name\`, or with \`path\` a deep-state member path (rewritten text, e.g. \`user()?.name\`) rooted at it. */
+  const recordRead = (name: string, path?: string): void => {
     const frame = trackStack[trackStack.length - 1]
     if (!frame || !hoistable(frame, name)) return
     const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditional.add(name)
-    else frame.conditional.add(name)
-  }
-
-  /** Record a deep-state member path (rewritten text, e.g. `user()?.name`) rooted at `root`. */
-  const recordPath = (root: string, expr: string): void => {
-    const frame = trackStack[trackStack.length - 1]
-    if (!frame || !hoistable(frame, root)) return
-    const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditionalPaths.add(expr)
-    else frame.conditionalPaths.add(expr)
+    if (unconditional) (path === undefined ? frame.unconditional : frame.unconditionalPaths).add(path ?? name)
+    else (path === undefined ? frame.conditional : frame.conditionalPaths).add(path ?? name)
   }
 
   /**
@@ -421,7 +440,7 @@ function plainPass(
     const b = lookup(cur.name)
     if (!b || b.kind !== 'store') return
     segments.reverse()
-    recordPath(cur.name, `${cur.name}()${segments.join('')}`)
+    recordRead(cur.name, `${cur.name}()${segments.join('')}`)
   }
 
   /** Rewrite a READ of a tracked binding at an Identifier node. */
@@ -443,28 +462,52 @@ function plainPass(
    * While a props default is rendered: the names it reads from outside itself,
    * and the names not yet initialized where JS evaluates it (`tdz`).
    */
-  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number; late: string[] } | null = null
   /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
-  let calls = 0
-  const noteDefaultRead = (name: string): void => {
-    if (defaultSink === null) return
-    // A read of a later parameter, or of the pattern's own or a later key or
-    // rest, that may run while the default is evaluated (not inside a
-    // function that runs later): a TDZ error in JS when the prop is missing.
-    // Pasted at a read site it would read the initialized binding, so the
-    // pattern is kept and still throws.
-    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
-      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+  /**
+   * The expression being walked is only stored, never run, read from,
+   * coerced or iterated while a props default is evaluated: the default
+   * itself, or (through parentheses, TS wrappers, \`?:\`, \`&&\` / \`||\` /
+   * \`??\` and sequences) an element or property value of an object or array
+   * literal that is. A function there runs later; anywhere else it may run now.
+   */
+  let asValue = false
+  /** The first name of \`late\` (followed through the pattern's props) still uninitialized for the default being rendered. */
+  const lateTdz = (late: string[], sink: NonNullable<typeof defaultSink>): string | undefined => {
+    for (const n of (late = [...late])) {
+      if (sink.tdz.has(n)) return n
+      for (const m of (scopes[sink.depth - 1]!.get(n) as { late?: string[] } | undefined)?.late ?? []) if (!late.includes(m)) late.push(m)
     }
+
+    return undefined
+  }
+  const noteDefaultRead = (name: string): void => {
+    const sink = defaultSink
+    if (sink === null) return
     const index = scopeIndexOf(name)
-    if (index >= defaultSink.depth) return
-    const reads = defaultSink.reads
+    const b = lookup(name)
+    // A name of the pattern or a later parameter (not one re-bound inside the default).
+    if (index === sink.depth - 1) {
+      const now = sink.lazy === lazy
+      const late = b?.kind === 'prop' ? b.late : []
+      // A read of a later parameter, or of the pattern's own or a later key
+      // or rest, that may run while the default is evaluated: a TDZ error in
+      // JS when the prop is missing. So is running a prop whose default reads
+      // one later. Pasted at a read site it would read the initialized
+      // binding, so the pattern is kept and still throws.
+      const tdz = sink.tdz.has(name) ? name : now && !asValue ? lateTdz(late, sink) : undefined
+      if (now && tdz !== undefined) {
+        keepPropsLocal(sink.owner, `\`${tdz}\` is read before it is initialized`, 'Declare it before that default')
+      } else if ((tdz !== undefined || late.length > 0) && !sink.late.includes(name)) {
+        sink.late.push(name)
+      }
+    }
+    if (index >= sink.depth) return
+    const reads = sink.reads
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
-    const b = lookup(name)
     if (b?.kind === 'prop') {
       // Pasted as \`(propsVar.key ?? (its default))\`: those are the names.
       // Its own reads are already flattened, so a chain is linear and a
@@ -595,6 +638,23 @@ function plainPass(
   /** Does any declaration ANYWHERE inside `node` (nested functions included)
    *  bind `name`? Used to pick a collision-free props variable. */
   function declaresNameDeep(node: N, name: string): boolean {
+    const binds = (pats: N[]): boolean => patternNames(...pats).has(name)
+
+    return someNode(node, (n) => {
+      if (n.type === 'VariableDeclaration' && binds((n.declarations ?? []).map((d: N) => d.id))) return true
+      if ((n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') && n.id?.name === name) return true
+      // A parameter or a catch binding binds it too.
+      if (n.type === 'CatchClause') return binds([n.param])
+
+      return (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression') && binds(n.params)
+    })
+  }
+
+  /**
+   * Does \`test\` hold for any node under \`root\` (type annotations skipped)?
+   * \`test\` returns 'skip' to leave a node's children unvisited.
+   */
+  function someNode(root: N, test: (n: N) => boolean | 'skip'): boolean {
     let found = false
     const visit = (n: N): void => {
       if (found || !n || typeof n !== 'object') return
@@ -603,35 +663,10 @@ function plainPass(
         return
       }
       if (typeof n.type !== 'string') return
-      if (n.type === 'VariableDeclaration') {
-        const names = new Set<string>()
-        for (const d of n.declarations ?? []) collectPatternNames(d.id, names)
-        if (names.has(name)) {
-          found = true
-          return
-        }
-      }
-      if (
-        (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') &&
-        n.id?.name === name
-      ) {
-        found = true
+      const t = test(n)
+      if (t !== false) {
+        found = t === true
         return
-      }
-      // A parameter or a catch binding binds it too.
-      const params: N[] | null =
-        n.type === 'CatchClause'
-          ? [n.param]
-          : n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression'
-            ? n.params
-            : null
-      if (params) {
-        const names = new Set<string>()
-        for (const p of params) collectPatternNames(p, names)
-        if (names.has(name)) {
-          found = true
-          return
-        }
       }
       for (const key of Object.keys(n)) {
         if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
@@ -639,16 +674,22 @@ function plainPass(
         if (v && typeof v === 'object') visit(v)
       }
     }
-    visit(node)
+    visit(root)
 
     return found
   }
 
   /** Register every name a pattern binds as `shadow` in the CURRENT scope. */
   function declarePatternAsShadow(pat: N): void {
+    for (const n of patternNames(pat)) declareBinding(n, SHADOW)
+  }
+
+  /** Every name the patterns bind. */
+  function patternNames(...pats: N[]): Set<string> {
     const names = new Set<string>()
-    collectPatternNames(pat, names)
-    for (const n of names) declareBinding(n, { kind: 'shadow' })
+    for (const p of pats) collectPatternNames(p, names)
+
+    return names
   }
 
   function unwrapTs(node: N): N {
@@ -684,33 +725,10 @@ function plainPass(
 
   // ── Component detection ───────────────────────────────────────────────────
 
-  function isPascalCase(name: string | undefined): boolean {
-    return !!name && /^[A-Z]/.test(name)
-  }
-
   function containsJsxReturn(fnBody: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'JSXElement' || n.type === 'JSXFragment') {
-        found = true
-        return
-      }
-      if (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression') return
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(fnBody)
-
-    return found
+    return someNode(fnBody, (n) =>
+      n.type === 'JSXElement' || n.type === 'JSXFragment' || ((n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression') && 'skip'),
+    )
   }
 
   /**
@@ -779,13 +797,14 @@ function plainPass(
         owner,
         propsIndex: scopeIndexOf(propsVar),
         defaultReads: [] as DefaultRead[],
+        late: [] as string[],
       }
       declareBinding(entry.local, binding)
       if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode, tdz: new Set(pending) })
       pending.delete(entry.local)
     }
     if (pattern.rest !== null) {
-      declareBinding(pattern.rest, { kind: 'shadow' })
+      declareBinding(pattern.rest, SHADOW)
       restOwners.set(`${scopes.length - 1}:${pattern.rest}`, owner)
     }
     // A default is an expression like any other, so its reads are rewritten
@@ -794,14 +813,14 @@ function plainPass(
     // rewritten on a scratch copy rather than in place.
     for (const { binding, node, tdz } of defaulted) {
       const saved = defaultSink
-      const savedCalls = calls
+      const savedValue = asValue
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
-      calls = 0
+      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner, late: binding.late }
+      asValue = true
       binding.defaultText = `(${rewrittenText(node)})`
       binding.defaultReads = reads
       defaultSink = saved
-      calls = savedCalls
+      asValue = savedValue
     }
   }
   /**
@@ -829,9 +848,6 @@ function plainPass(
     const owner = b?.kind === 'prop' ? b.owner : b?.kind === 'shadow' ? restOwners.get(`${scopeIndexOf(name)}:${name}`) : undefined
     if (owner !== undefined) keepPropsLocal(owner, `\`${name}\` is written`, 'Write a local copy instead')
   }
-  const warnPropsKept = (at: number, message: string): void => {
-    warn(at, message)
-  }
   /** The text of `node` with its reads rewritten, leaving the output untouched. */
   const rewrittenText = (node: N): string => {
     const saved = ms
@@ -858,14 +874,14 @@ function plainPass(
   function walkFunction(fn: N, componentName: string | null): void {
     const body = fn.body
     const isComponent =
-      (isPascalCase(componentName ?? undefined) || containsJsxReturn(body)) && !fn.generator
+      (/^[A-Z]/.test(componentName ?? '') || containsJsxReturn(body)) && !fn.generator
 
+    // Only a function stored as a value runs later (see \`asValue\`).
+    const deferred = +asValue
+    const savedValue = asValue
+    asValue = false
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    // A function at any depth in the callee or an argument of a call, \`new\`
-    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
-    // any other one runs later (a closure that is the default value).
-    const deferred = calls > 0 ? 0 : 1
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -875,7 +891,7 @@ function plainPass(
     condDepth = 0
 
     // A named function expression binds its own name inside itself.
-    if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, { kind: 'shadow' })
+    if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, SHADOW)
     // The parameters' scope: a default sees the parameters and the outer
     // scopes, never the body's own `var` / function names (they bind in the
     // body's scope, pushed after the parameters below).
@@ -901,13 +917,11 @@ function plainPass(
           declarePatternAsShadow(p0)
         } else if (keptReason !== null) {
           // Kept as written: an ordinary parameter, its defaults evaluated where JS evaluates them.
-          warnPropsKept(p0.start, keptReason)
+          warn(p0.start, keptReason)
           walkParamDefaults(p0)
           declarePatternAsShadow(p0)
         } else {
-          const names = new Set<string>()
-          collectPatternNames(p0, names)
-          for (const other of params.slice(1)) collectPatternNames(other, names)
+          const names = patternNames(...params)
           // The props variable is the first of props, __props, __props2, …
           // bound nowhere in the function (a nested `const props`, a
           // closure's `props` parameter would re-bind the emitted
@@ -921,7 +935,7 @@ function plainPass(
           const annStart: number | undefined = p0.typeAnnotation?.start
           ms.overwrite(p0.start, annStart ?? p0.end, pv)
           // Declared, so a pasted read that it would re-bind is seen (`propText`).
-          declareBinding(pv, { kind: 'shadow' })
+          declareBinding(pv, SHADOW)
           declarePropsPattern(simple, pv, p0.start, names)
           if (simple.rest !== null) {
             const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
@@ -935,7 +949,7 @@ function plainPass(
         }
       } else if (p0?.type === 'Identifier') {
         propsVar = p0.name
-        declareBinding(p0.name, { kind: 'shadow' })
+        declareBinding(p0.name, SHADOW)
       } else {
         // A defaulted, array or other first param: an ordinary param.
         walkParamDefaults(p0)
@@ -978,6 +992,7 @@ function plainPass(
     scopes.pop()
     funcDepth--
     lazy -= deferred
+    asValue = savedValue
     condDepth = savedCond
     awaitSeen = savedAwait
     exitSeen = savedExit
@@ -1009,7 +1024,7 @@ function plainPass(
    * module); \`plain-walk-structure.test.ts\` checks there is no other path.
    */
   function enterBody(stmts: N[]): void {
-    for (const n of bodyNames(stmts)) declareBinding(n, { kind: 'shadow' })
+    for (const n of bodyNames(stmts)) declareBinding(n, SHADOW)
   }
 
   /** The names `enterBody` binds: the body's level functions and its `var`s. */
@@ -1100,71 +1115,27 @@ function plainPass(
   }
 
   function statementContainsReturn(s: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'ReturnStatement') {
-        found = true
-        return
-      }
-      if (
-        n.type === 'FunctionDeclaration' ||
-        n.type === 'FunctionExpression' ||
-        n.type === 'ArrowFunctionExpression'
-      )
-        return
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(s)
-
-    return found
+    return someNode(
+      s,
+      (n) =>
+        n.type === 'ReturnStatement' ||
+        ((n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression') && 'skip'),
+    )
   }
 
   /** Does an expression mention a binding this pass treats as reactive? */
   function mentionsReactive(expr: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
+    return someNode(expr, (n) => {
       if (n.type === 'Identifier') {
         const b = lookup(n.name)
-        if (b && b.kind !== 'shadow') found = true
-        return
-      }
-      if (n.type === 'MemberExpression') {
-        // `props.loading` — a props-member read is reactive for components.
-        const fnInfo = fnStack[fnStack.length - 1]
-        if (
-          fnInfo?.propsVar &&
-          n.object?.type === 'Identifier' &&
-          n.object.name === fnInfo.propsVar
-        ) {
-          found = true
-          return
-        }
-      }
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(expr)
 
-    return found
+        return b && b.kind !== 'shadow' ? true : 'skip'
+      }
+      // `props.loading` — a props-member read is reactive for components.
+      const propsVar = fnStack[fnStack.length - 1]?.propsVar
+
+      return n.type === 'MemberExpression' && !!propsVar && n.object?.type === 'Identifier' && n.object.name === propsVar
+    })
   }
 
   function walkStmt(stmt: N): void {
@@ -1178,16 +1149,15 @@ function plainPass(
       case 'VariableDeclaration':
         walkVariableDeclaration(stmt)
         return
-      case 'FunctionDeclaration': {
-        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
-        walkFunction(stmt, stmt.id?.name ?? null)
+      case 'FunctionDeclaration':
+      case 'ClassDeclaration':
+      case 'TSDeclareFunction':
+        // A body-less declaration (\`declare function\`, an overload
+        // signature) binds its name and has nothing to rewrite.
+        if (stmt.id?.name) declareBinding(stmt.id.name, SHADOW)
+        if (stmt.type === 'FunctionDeclaration') walkFunction(stmt, stmt.id?.name ?? null)
+        else if (stmt.type === 'ClassDeclaration') walkClass(stmt)
         return
-      }
-      case 'ClassDeclaration': {
-        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
-        walkClass(stmt)
-        return
-      }
       case 'ReturnStatement':
         if (stmt.argument) walkExpr(stmt.argument, true)
         return
@@ -1240,9 +1210,7 @@ function plainPass(
             )
           }
         } else if (stmt.left) {
-          const names = new Set<string>()
-          collectPatternNames(stmt.left, names)
-          for (const n of names) notePropWrite(n)
+          for (const n of patternNames(stmt.left)) notePropWrite(n)
           walkParamDefaults(stmt.left)
         }
         walkExpr(stmt.right, true)
@@ -1319,11 +1287,6 @@ function plainPass(
       case 'BreakStatement':
       case 'ContinueStatement':
         return
-      case 'TSDeclareFunction':
-        // A body-less declaration (\`declare function\`, an overload
-        // signature) binds its name and has nothing to rewrite.
-        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
-        return
       case 'TSExportAssignment':
         walkExpr(stmt.expression, true)
         return
@@ -1348,26 +1311,22 @@ function plainPass(
           : null
       // `state.raw(v)` — explicit opt-out to a SHALLOW signal (replace-the-
       // value semantics) even for a literal object/array initializer.
-      const isStateRaw =
+      // `<marker>.<method>(…)`: the marker's role and the method name.
+      const method =
         init?.type === 'CallExpression' &&
         init.callee?.type === 'MemberExpression' &&
         !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        isMarker(init.callee.object.name) === 'state' &&
-        init.callee.property?.name === 'raw'
+        init.callee.object?.type === 'Identifier'
+          ? init.callee.property?.name
+          : undefined
+      const methodRole = method === undefined ? null : isMarker(init.callee.object.name)
+      const isStateRaw = methodRole === 'state' && method === 'raw'
 
       // `state.from(sig)` / `derived.from(sig)` — ADOPT an existing signal (a
       // hook result, a store field, a library value) as a plain binding. The
       // declaration becomes the bare expression; reads/writes rewrite exactly
       // like a declared binding. The inverse of `signalOf`.
-      const adoptRole =
-        init?.type === 'CallExpression' &&
-        init.callee?.type === 'MemberExpression' &&
-        !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        init.callee.property?.name === 'from'
-          ? isMarker(init.callee.object.name)
-          : null
+      const adoptRole = method === 'from' ? methodRole : null
       if ((adoptRole === 'state' || adoptRole === 'derived') && d.id?.type === 'Identifier') {
         const args: N[] = init.arguments ?? []
         if (args.length === 1 && args[0].type !== 'SpreadElement') {
@@ -1385,21 +1344,17 @@ function plainPass(
           !isStateRaw &&
           (firstArg?.type === 'ObjectExpression' || firstArg?.type === 'ArrayExpression')
         used.state = true
+        // DEEP state: `signal(createStore(<literal>))`. The outer signal
+        // makes the root read a tracked CALL (so the existing downstream
+        // JSX machinery keeps every position live); the store proxy gives
+        // per-key granularity for member reads and mutations.
+        ms.overwrite(init.callee.start, init.callee.end, deep ? `${emitNames.state}(${emitNames.store}` : emitNames.state)
         if (deep) {
-          // DEEP state: `signal(createStore(<literal>))`. The outer signal
-          // makes the root read a tracked CALL (so the existing downstream
-          // JSX machinery keeps every position live); the store proxy gives
-          // per-key granularity for member reads and mutations.
           used.store = true
-          ms.overwrite(init.callee.start, init.callee.end, `${emitNames.state}(${emitNames.store}`)
           ms.appendLeft(init.end, ')')
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'store' })
-        } else {
-          ms.overwrite(init.callee.start, init.callee.end, emitNames.state)
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'state' })
         }
+        for (const arg of init.arguments ?? []) walkExpr(arg, true)
+        declareBinding(d.id.name, { kind: deep ? 'store' : 'state' })
         continue
       }
       if (markerRole === 'derived' && d.id?.type === 'Identifier') {
@@ -1413,9 +1368,9 @@ function plainPass(
             walkTrackedCallback(inner)
           } else {
             ms.appendLeft(arg.start, '() => (')
-            openTrackedExprFrame(arg)
+            pushFrame(funcDepth, null, arg)
             walkExpr(arg, true)
-            closeTrackedExprFrame(arg)
+            emitPrologue(trackStack.pop()!)
             ms.appendLeft(arg.end, ')')
           }
         }
@@ -1439,16 +1394,14 @@ function plainPass(
         const simple = analyzePropsPattern(d.id)
         const keptReason = kept.get(d.id.start)
         if (simple !== 'complex' && keptReason !== undefined) {
-          warnPropsKept(d.id.start, keptReason)
+          warn(d.id.start, keptReason)
         } else if (simple !== 'complex') {
           if (simple.rest !== null) {
             ms.overwrite(stmt.start, stmt.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
           } else {
             ms.remove(stmt.start, stmt.end)
           }
-          const names = new Set<string>()
-          collectPatternNames(d.id, names)
-          declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names)
+          declarePropsPattern(simple, fnInfo.propsVar, d.id.start, patternNames(d.id))
           continue
         } else {
           warn(
@@ -1486,7 +1439,7 @@ function plainPass(
     const own = cls.type === 'ClassExpression' && cls.id
     if (own) {
       scopes.push(new Map())
-      declareBinding(cls.id.name, { kind: 'shadow' })
+      declareBinding(cls.id.name, SHADOW)
     }
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
@@ -1509,17 +1462,7 @@ function plainPass(
 
   function walkTrackedCallback(fn: N): void {
     const body = fn.body
-    const frame: TrackFrame = {
-      unconditional: new Set(),
-      conditional: new Set(),
-      unconditionalPaths: new Set(),
-      conditionalPaths: new Set(),
-      funcDepth: funcDepth + 1,
-      scopeDepth: scopes.length,
-      prologueAt: body?.type === 'BlockStatement' ? body.start + 1 : null,
-      exprBody: body && body.type !== 'BlockStatement' ? { start: body.start, end: body.end } : null,
-    }
-    trackStack.push(frame)
+    const frame = pushFrame(funcDepth + 1, body?.type === 'BlockStatement' ? body.start + 1 : null, body && body.type !== 'BlockStatement' ? body : null)
     const savedAwait = awaitSeen
     const savedExit = exitSeen
     awaitSeen = 0
@@ -1531,22 +1474,21 @@ function plainPass(
     emitPrologue(frame)
   }
 
-  /** Expression-position derived: `derived(a + b)` — frame without a callback body. */
-  function openTrackedExprFrame(arg: N): void {
-    trackStack.push({
+  /** Open a tracking frame (an expression-position \`derived(a + b)\` has no callback body: \`exprBody\` is the expression). */
+  function pushFrame(depth: number, prologueAt: number | null, exprBody: { start: number; end: number } | null): TrackFrame {
+    const frame: TrackFrame = {
       unconditional: new Set(),
       conditional: new Set(),
       unconditionalPaths: new Set(),
       conditionalPaths: new Set(),
-      funcDepth,
+      funcDepth: depth,
       scopeDepth: scopes.length,
-      prologueAt: null,
-      exprBody: { start: arg.start, end: arg.end },
-    })
-  }
-  function closeTrackedExprFrame(_arg: N): void {
-    const frame = trackStack.pop()!
-    emitPrologue(frame)
+      prologueAt,
+      exprBody,
+    }
+    trackStack.push(frame)
+
+    return frame
   }
 
   function emitPrologue(frame: TrackFrame): void {
@@ -1564,12 +1506,13 @@ function plainPass(
 
   // ── Expressions ───────────────────────────────────────────────────────────
 
-  function walkExpr(node: N, valueUsed: boolean): void {
-    const type = node?.type
-    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
-    calls += call
+  function walkExpr(node: N, valueUsed: boolean, now?: boolean): void {
+    const saved = asValue
+    // A component element stores its attribute values in props: the component runs at mount, not here.
+    const tag = node?.type === 'JSXElement' && node.openingElement.name
+    if (now || !(VALUE_PATH.has(node?.type) || (tag && (tag.type === 'JSXMemberExpression' || /^[A-Z]/.test(tag.name))))) asValue = false
     walkNode(node, valueUsed)
-    calls -= call
+    asValue = saved
   }
   function walkNode(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
@@ -1606,10 +1549,10 @@ function plainPass(
       case 'ObjectExpression':
         for (const p of node.properties ?? []) {
           if (p.type === 'SpreadElement') {
-            walkExpr(p.argument, true)
+            walkExpr(p.argument, true, true)
             continue
           }
-          if (p.computed && p.key) walkExpr(p.key, true)
+          if (p.computed && p.key) walkExpr(p.key, true, true)
           // `{ x: signalOf(x) }` → `{ x }` — the shorthand the classic source
           // had (the codemod expands `{ x }` this way). Restoring it keeps the
           // round trip byte-exact, which shape-matching consumers (PMTC's store
@@ -1795,18 +1738,18 @@ function plainPass(
     if (!opening) return
     for (const attr of opening.attributes ?? []) {
       if (attr.type === 'JSXSpreadAttribute') {
-        walkExpr(attr.argument, true)
+        walkExpr(attr.argument, true, true)
       } else if (attr.type === 'JSXAttribute' && attr.value) {
         if (attr.value.type === 'JSXExpressionContainer') walkExpr(attr.value.expression, true)
         else if (attr.value.type === 'JSXElement' || attr.value.type === 'JSXFragment')
-          walkExpr(attr.value, true)
+          walkExpr(attr.value, true, true)
       }
     }
   }
 
   function walkJsxChild(child: N): void {
     if (!child || typeof child.type !== 'string') return
-    if (child.type === 'JSXExpressionContainer') walkExpr(child.expression, true)
+    if (child.type === 'JSXExpressionContainer') walkExpr(child.expression, true, true)
     else if (child.type === 'JSXElement' || child.type === 'JSXFragment') walkExpr(child, true)
     else if (child.type === 'JSXSpreadChild') walkExpr(child.expression, true)
   }
@@ -1837,8 +1780,7 @@ function plainPass(
    */
   function rewriteDestructuringAssignment(node: N): boolean {
     const left = node.left
-    const names = new Set<string>()
-    collectPatternNames(left, names)
+    const names = patternNames(left)
     const writes: Array<{ name: string; kind: 'state' | 'store' }> = []
     for (const n of names) {
       const b = lookup(n)
@@ -2032,43 +1974,8 @@ function plainPass(
       if (node.operator === '=' && rewriteDestructuringAssignment(node)) return
     }
 
-    // Member writes whose ROOT is plain state: silent-mutation trap → warn.
-    // DEEP-state roots are the exception — the store proxy's set trap
-    // notifies the key's subscribers, so `user.name = v` just works.
     if (left?.type === 'MemberExpression') {
-      let root: N = left
-      while (root?.type === 'MemberExpression') root = root.object
-      if (root?.type === 'Identifier') {
-        const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Walk the CHILDREN (rewrites the root read → `user().name = v`)
-          // rather than the whole member expression, so the WRITE target's
-          // own path is not recorded as a read — a conditional writer would
-          // otherwise hoist its target into the prologue and re-trigger
-          // itself on every write.
-          walkExpr(left.object, true)
-          if (left.computed && left.property) walkExpr(left.property, true)
-          walkExpr(node.right, true)
-
-          return
-        }
-        if (rb && (rb.kind === 'state' || rb.kind === 'derived')) {
-          warn(
-            left.start,
-            `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead: \`${root.name} = { …${root.name}, key: v }\`, or declare it with a literal object/array initializer to get DEEP state.`,
-          )
-        } else if (rb?.kind === 'imported-state') {
-          // The cross-module registry carries only NAMES — whether the
-          // owning module declared deep (store) or shallow state is not
-          // visible here, so the guidance is conditional, never a false
-          // certainty in either direction.
-          warn(
-            left.start,
-            `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer). For shallow state, export a setter from the owning module.`,
-          )
-        }
-      }
-      walkExpr(left, true) // rewrites the root read: `obj().k = v`
+      walkMemberWrite(left, true)
       walkExpr(node.right, true)
 
       return
@@ -2076,6 +1983,47 @@ function plainPass(
 
     walkAssignTarget(left)
     walkExpr(node.right, true)
+  }
+
+  /**
+   * The target of a member write (\`=\` and compound when \`assign\`, else
+   * \`++\` / \`--\`). A plain-state root is a silent-mutation trap: warn. A
+   * DEEP-state root is the exception — the store proxy's set trap notifies the
+   * key's subscribers, so \`user.name = v\` just works; its CHILDREN are walked
+   * (the root read becomes \`user().name\`) rather than the whole member, so
+   * the WRITE target's own path is not recorded as a read — a conditional
+   * writer would otherwise hoist its target into the prologue and re-trigger
+   * itself on every write.
+   */
+  function walkMemberWrite(target: N, assign: boolean): void {
+    let root: N = target
+    while (root?.type === 'MemberExpression') root = root.object
+    const rb = root?.type === 'Identifier' ? lookup(root.name) : null
+    if (rb?.kind === 'store') {
+      walkExpr(target.object, true)
+      if (target.computed && target.property) walkExpr(target.property, true)
+
+      return
+    }
+    if (rb?.kind === 'state' || (assign && rb?.kind === 'derived')) {
+      warn(
+        target.start,
+        assign
+          ? `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead: \`${root.name} = { …${root.name}, key: v }\`, or declare it with a literal object/array initializer to get DEEP state.`
+          : `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead.`,
+      )
+    } else if (rb?.kind === 'imported-state') {
+      // The cross-module registry carries only NAMES — whether the owning
+      // module declared deep (store) or shallow state is not visible here,
+      // so the guidance is conditional, never a false certainty.
+      warn(
+        target.start,
+        assign
+          ? `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer). For shallow state, export a setter from the owning module.`
+          : `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer).`,
+      )
+    }
+    walkExpr(target, true) // rewrites the root read: `obj().k = v`
   }
 
   /** A pattern writing no plain state walks its own reads; anything else is walked as written. */
@@ -2122,30 +2070,7 @@ function plainPass(
       return
     }
     if (arg?.type === 'MemberExpression') {
-      let root: N = arg
-      while (root?.type === 'MemberExpression') root = root.object
-      if (root?.type === 'Identifier') {
-        const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Deep state: the proxy's set trap notifies — no warning; walk
-          // children so the WRITE target path is not recorded as a read.
-          walkExpr(arg.object, true)
-          if (arg.computed && arg.property) walkExpr(arg.property, true)
-          return
-        }
-        if (rb?.kind === 'state') {
-          warn(
-            arg.start,
-            `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead.`,
-          )
-        } else if (rb?.kind === 'imported-state') {
-          warn(
-            arg.start,
-            `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer).`,
-          )
-        }
-      }
-      walkExpr(arg, true)
+      walkMemberWrite(arg, false)
 
       return
     }
@@ -2165,17 +2090,9 @@ function plainPass(
 
   // Inject the reactivity imports the rewrites need.
   const needed: string[] = []
-  if (used.state && !(emitNames.state === 'signal' && reactivityImported.has('signal'))) {
-    needed.push(emitNames.state === 'signal' ? 'signal' : `signal as ${emitNames.state}`)
-  }
-  if (used.derived && !(emitNames.derived === 'computed' && reactivityImported.has('computed'))) {
-    needed.push(emitNames.derived === 'computed' ? 'computed' : `computed as ${emitNames.derived}`)
-  }
-  if (used.effect && !(emitNames.effect === 'effect' && reactivityImported.has('effect'))) {
-    needed.push(emitNames.effect === 'effect' ? 'effect' : `effect as ${emitNames.effect}`)
-  }
-  if (used.store && !(emitNames.store === 'createStore' && reactivityImported.has('createStore'))) {
-    needed.push(emitNames.store === 'createStore' ? 'createStore' : `createStore as ${emitNames.store}`)
+  for (const [role, name] of HELPERS) {
+    const emitted = emitNames[role]
+    if (used[role] && !(emitted === name && reactivityImported.has(name))) needed.push(emitted === name ? name : `${name} as ${emitted}`)
   }
   if (splitPropsUsed) {
     // `splitProps` lives in `@pyreon/core` (a plain module already depends on

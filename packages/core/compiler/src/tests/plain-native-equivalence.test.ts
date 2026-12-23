@@ -172,6 +172,7 @@ describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
       'destructuring default': /\[\w+, \w+ = \w+\] = x/,
       'props rest': /\.\.\.rest \}\)/,
       'nested props': /user: \{/,
+      'props defaults holding closures': /export function PD\(\{ f0 = /,
       'total-tracking effect': /effect\(/,
       'reactive early return': /return <p>max<\/p>/,
       'container site': /\/\*site\*\//,
