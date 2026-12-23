@@ -51,6 +51,7 @@ export interface TransportContext {
   onProgress(loaded: number): void
   /** The state a previous attempt saved with `saveResumeState`, when there is one. */
   resumeState?: unknown
+  /** Keep `state` for the next attempt. `undefined` drops what was saved: the next attempt starts from nothing. */
   saveResumeState(state: unknown): void
 }
 

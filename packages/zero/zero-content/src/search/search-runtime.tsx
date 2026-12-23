@@ -59,71 +59,80 @@ export function resultDeepLink(
   return best ? `${url}#${best.s}` : url
 }
 
-/**
- * Lazy-loaded MiniSearch instance.
- *
- * Pre-fix (PR-D audit H9) the cache was module-scope `let _instance`
- * that pinned ~200 KB worth of MiniSearch state for the app lifetime
- * even if `<Search>` was unmounted. Now the cache lives keyed on the
- * catalog URL — and reference-counted via `_subscribers`. When the
- * last subscriber unmounts, the instance is released so a long-lived
- * SPA without a header `<Search>` reclaims the memory.
- */
-let _instance: MiniSearch | null = null
-let _loading: Promise<MiniSearch> | null = null
-let _instanceUrl: string | null = null
-let _subscribers = 0
-// Bumped whenever the cache is dropped (last subscriber released, reset) or
-// a load for a different URL starts. A load writes its result into the cache
-// only if the generation it started under is still current (leak class F):
-// otherwise a load finishing after the last `<Search>` unmounted re-pinned the
-// whole MiniSearch with no subscriber, and a slow load for an older URL
-// overwrote the current index.
-let _generation = 0
+/** One search index: where it comes from, how many mounted search UIs use it, and its load. */
+interface CachedIndex {
+  catalogUrl: string
+  /** The caller's own fetch, `undefined` for the global one. Two fetches can answer one URL differently. */
+  fetchFn: typeof fetch | undefined
+  users: number
+  /** Running or done. `null` before the first load and after a failed one, so the next call loads again. */
+  load: Promise<MiniSearch> | null
+}
 
 /**
- * Reset the cached MiniSearch instance. Test-only.
+ * The only cache of search indexes: `useSearch` keeps no copy of its own. An
+ * index (about 200 KB on a docs site) stays while a mounted search UI uses it.
+ * One that no mounted UI uses (a direct `loadSearchIndex()` call) stays until
+ * another index is asked for or a search UI unmounts, so the list cannot grow.
+ *
+ * A load belongs to its entry, never to "the current index": one that settles
+ * after its entry left the list changes nothing here.
+ */
+let _indexes: CachedIndex[] = []
+
+const inUse = (index: CachedIndex): boolean => index.users > 0
+
+function cachedIndex(
+  catalogUrl: string | undefined,
+  fetchFn: typeof fetch | undefined,
+): CachedIndex {
+  const url = catalogUrl ?? defaultCatalogUrl()
+  const known = _indexes.find((i) => i.catalogUrl === url && i.fetchFn === fetchFn)
+  if (known) return known
+
+  const added: CachedIndex = { catalogUrl: url, fetchFn, users: 0, load: null }
+  _indexes = [..._indexes.filter(inUse), added]
+
+  return added
+}
+
+/**
+ * Drop every cached search index. Test-only.
  *
  * @internal exported for testing
  */
 export function _resetSearchForTesting(): void {
-  _generation++
-  _instance = null
-  _loading = null
-  _instanceUrl = null
-  _subscribers = 0
+  _indexes = []
 }
 
 /**
- * What the module cache currently holds. Test-only.
+ * How many indexes are cached or loading. Test-only.
  *
  * @internal exported for testing
  */
-export function _searchCacheStateForTesting(): { instance: boolean; loading: boolean } {
-  return { instance: _instance !== null, loading: _loading !== null }
+export function _cachedIndexCountForTesting(): number {
+  return _indexes.filter((i) => i.load !== null).length
 }
 
 /**
- * Acquire a refcount on the cached search instance. Returns a release
- * callback the caller MUST invoke on unmount; when refcount hits zero
- * the instance is released.
+ * Keep the index of `catalogUrl` cached for a mounted search UI. Returns a
+ * release callback the caller MUST invoke on unmount.
  *
  * @internal exported for testing
  */
-export function acquireSearchInstance(): () => void {
-  _subscribers++
+export function acquireSearchInstance(
+  catalogUrl?: string,
+  fetchFn?: typeof fetch,
+): () => void {
+  const index = cachedIndex(catalogUrl, fetchFn)
+  index.users++
   let released = false
+
   return () => {
     if (released) return
     released = true
-    _subscribers--
-    if (_subscribers <= 0) {
-      _generation++
-      _instance = null
-      _loading = null
-      _instanceUrl = null
-      _subscribers = 0
-    }
+    index.users--
+    _indexes = _indexes.filter(inUse)
   }
 }
 
@@ -148,12 +157,6 @@ function defaultCatalogUrl(): string {
   return `${trimmed}/search-index.json`
 }
 
-/**
- * Load the search index lazily. Fetches the catalog, then each
- * per-collection chunk, and merges them into one MiniSearch. The
- * default `catalogUrl` is `/search-index.json`, prefixed with the
- * configured `__ZERO_BASE__` for subpath deploys.
- */
 /**
  * Parse a response as JSON, or explain what actually arrived.
  *
@@ -194,93 +197,92 @@ async function readJsonOrExplain(
   }
 }
 
-export async function loadSearchIndex(
-  catalogUrl?: string,
-  fetchFn: typeof fetch = globalThis.fetch,
+async function fetchSearchIndex(
+  catalogUrl: string,
+  fetchFn: typeof fetch,
 ): Promise<MiniSearch> {
-  if (catalogUrl === undefined) catalogUrl = defaultCatalogUrl()
-  if (_instance && _instanceUrl === catalogUrl) return _instance
-  if (_loading && _instanceUrl === catalogUrl) return _loading
-  _instanceUrl = catalogUrl
-  const generation = ++_generation
-  const loading = (async (): Promise<MiniSearch> => {
-    const catalogRes = await fetchFn(catalogUrl)
-    if (!catalogRes.ok) {
+  const catalogRes = await fetchFn(catalogUrl)
+  if (!catalogRes.ok) {
+    throw new Error(
+      `[@pyreon/zero-content] Failed to load search catalog from ${catalogUrl}: ${catalogRes.status}`,
+    )
+  }
+  // A static host answers a MISSING file with its SPA fallback — 200,
+  // and `index.html` as the body — so `res.ok` is true and `.json()`
+  // then throws `Unexpected token '<', "<!DOCTYPE "...`. That message
+  // names a DOCTYPE rather than the search index, which sends whoever
+  // reads it to the wrong place entirely.
+  //
+  // It is reachable in production: `buildSearchIndex` writes the
+  // catalog only when at least one collection produced entries, so a
+  // site whose content has not landed yet, a partial deploy, or a
+  // `base` that does not match the deploy path all arrive here.
+  const catalog = (await readJsonOrExplain(
+    catalogRes,
+    catalogUrl,
+    'search catalog',
+  )) as SearchCatalog
+  const ms = new MiniSearch(MS_OPTIONS)
+  for (const entry of catalog.collections) {
+    const indexRes = await fetchFn(entry.url)
+    if (!indexRes.ok) {
       throw new Error(
-        `[@pyreon/zero-content] Failed to load search catalog from ${catalogUrl}: ${catalogRes.status}`,
+        `[@pyreon/zero-content] Failed to load search index ${entry.url}: ${indexRes.status}`,
       )
     }
-    // A static host answers a MISSING file with its SPA fallback — 200,
-    // and `index.html` as the body — so `res.ok` is true and `.json()`
-    // then throws `Unexpected token '<', "<!DOCTYPE "...`. That message
-    // names a DOCTYPE rather than the search index, which sends whoever
-    // reads it to the wrong place entirely.
-    //
-    // It is reachable in production: `buildSearchIndex` writes the
-    // catalog only when at least one collection produced entries, so a
-    // site whose content has not landed yet, a partial deploy, or a
-    // `base` that does not match the deploy path all arrive here.
-    const catalog = (await readJsonOrExplain(
-      catalogRes,
-      catalogUrl,
-      'search catalog',
-    )) as SearchCatalog
-    const ms = new MiniSearch(MS_OPTIONS)
-    for (const entry of catalog.collections) {
-      const indexRes = await fetchFn(entry.url)
-      if (!indexRes.ok) {
-        throw new Error(
-          `[@pyreon/zero-content] Failed to load search index ${entry.url}: ${indexRes.status}`,
-        )
-      }
-      const json = (await readJsonOrExplain(
-        indexRes,
-        entry.url,
-        'search index chunk',
-      )) as { docs?: unknown[] }
-      // Each chunk is `{ docs: SearchDoc[] }` — simpler to round-trip
-      // than minisearch's internal format AND easier to merge.
-      if (Array.isArray(json.docs)) ms.addAll(json.docs)
-    }
-    return ms
-  })()
-  _loading = loading
-  // Settle the cache on BOTH paths, and only for the load that is still
-  // current. A failure clears the cached promise so the next call retries
-  // (it used to stay cached as a rejection, failing every later load of
-  // that URL until the last subscriber unmounted).
-  loading.then(
-    (ms) => {
-      if (generation !== _generation) return
-      _instance = ms
-      _loading = null
-    },
-    () => {
-      if (generation !== _generation) return
-      _loading = null
-      _instanceUrl = null
-    },
-  )
-  return loading
+    const json = (await readJsonOrExplain(
+      indexRes,
+      entry.url,
+      'search index chunk',
+    )) as { docs?: unknown[] }
+    // Each chunk is `{ docs: SearchDoc[] }` — simpler to round-trip
+    // than minisearch's internal format AND easier to merge.
+    if (Array.isArray(json.docs)) ms.addAll(json.docs)
+  }
+
+  return ms
 }
 
 /**
- * useSearch hook — the headless search state. Use this directly when
- * building a custom search UI; `<Search />` wraps this with default
- * styling + keyboard shortcuts.
+ * Load the search index lazily. Fetches the catalog, then each
+ * per-collection chunk, and merges them into one MiniSearch. The
+ * default `catalogUrl` is `/search-index.json`, prefixed with the
+ * configured `base` for subpath deploys.
+ *
+ * Calls for the same `catalogUrl` and `fetchFn` share one load and its
+ * result. A failed load rejects for the calls that share it and is not
+ * kept: the next call loads again.
  */
+export async function loadSearchIndex(
+  catalogUrl?: string,
+  fetchFn?: typeof fetch,
+): Promise<MiniSearch> {
+  const index = cachedIndex(catalogUrl, fetchFn)
+  if (index.load) return index.load
+
+  const load = fetchSearchIndex(index.catalogUrl, fetchFn ?? globalThis.fetch)
+  index.load = load
+  load.catch(() => {
+    index.load = null
+  })
+
+  return load
+}
+
 /**
  * Search lifecycle state, used to drive the empty state without a flicker:
  * - `idle` — query is empty or below `minQueryLength` (show nothing / a hint)
  * - `searching` — a query fired and results are being computed (in-flight)
  * - `ready` — a search COMPLETED for the current query; if `results` is then
  *   empty, that's a genuine "no matches" (safe to show the empty state)
+ * - `error` — the index could not be loaded for the current query. The next
+ *   search, or the next opening, loads it again
  *
  * The distinction matters: during the debounce + index-load window, results
  * are momentarily empty for a query that WILL match — gating the empty state
  * on `ready` (not just `results.length === 0`) prevents a "No results" flash.
  */
-export type SearchStatus = 'idle' | 'searching' | 'ready'
+export type SearchStatus = 'idle' | 'searching' | 'ready' | 'error'
 
 export interface UseSearchResult {
   /** Open state of the search overlay. */
@@ -317,76 +319,89 @@ export interface UseSearchOptions {
   fetchFn?: typeof fetch
 }
 
+/**
+ * useSearch hook — the headless search state. Use this directly when
+ * building a custom search UI; `<Search />` wraps this with default
+ * styling + keyboard shortcuts.
+ */
 export function useSearch(
   options: UseSearchOptions = {},
 ): UseSearchResult {
   const open = signal(false)
   const query = signal('')
-  const debounced = signal('')
-
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null
-  const debounceMs = options.debounceMs ?? 150
-  const minQueryLength = Math.max(1, options.minQueryLength ?? 2)
-
-  // Eagerly load on first open (don't wait for the first query).
-  // The release callback is recorded via `acquireSearchInstance` on
-  // mount so the module-level cache is reference-counted (PR-D audit
-  // H9 — pre-fix the cached MiniSearch pinned ~200 KB module-scope).
-  let indexPromise: Promise<MiniSearch> | null = null
-  const ensureIndex = (): Promise<MiniSearch> => {
-    if (!indexPromise) {
-      indexPromise = loadSearchIndex(options.catalogUrl, options.fetchFn)
-    }
-    return indexPromise
-  }
-
   const _results = signal<SearchResult[]>([])
   const status = signal<SearchStatus>('idle')
-  let queryRunCount = 0
 
-  // PR-D audit C8 — pre-fix `debounced.subscribe(() => ...)` never
-  // disposed. Every `useSearch()` call accumulated a subscriber that
-  // outlived the component. Now we capture the unsub + run it from
-  // `onMount`'s cleanup.
-  onMount(() => {
-    const releaseIndex = acquireSearchInstance()
+  const { catalogUrl, fetchFn } = options
+  const debounceMs = options.debounceMs ?? 150
+  const maxResults = options.maxResults ?? 8
+  const minQueryLength = Math.max(1, options.minQueryLength ?? 2)
 
-    const unsubQuery = query.subscribe(() => {
-      if (debounceTimer !== null) clearTimeout(debounceTimer)
-      debounceTimer = setTimeout(() => {
-        debounced.set(query())
-      }, debounceMs)
-    })
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  // The query of the latest run, and its number. A load that settles writes
+  // only while its run is the latest one.
+  let searched = ''
+  let latestRun = 0
 
-    const unsubOpen = open.subscribe(() => {
-      if (open()) void ensureIndex()
-    })
+  const isTooShort = (q: string): boolean => q.length < minQueryLength
 
-    const unsubDebounced = debounced.subscribe(() => {
-      const q = debounced().trim()
-      if (q.length < minQueryLength) {
-        _results.set([])
-        status.set('idle')
-        return
-      }
-      status.set('searching')
-      const runId = ++queryRunCount
-      void ensureIndex().then((ms) => {
-        // Discard stale results from earlier slow searches.
-        if (runId !== queryRunCount) return
-        _results.set(ms.search(q).slice(0, options.maxResults ?? 8))
+  const search = (): void => {
+    const q = query.peek().trim()
+    if (q === searched && status.peek() !== 'error') return
+    searched = q
+    const run = ++latestRun
+
+    if (isTooShort(q)) {
+      _results.set([])
+      status.set('idle')
+      return
+    }
+
+    status.set('searching')
+    loadSearchIndex(catalogUrl, fetchFn).then(
+      (ms) => {
+        if (run !== latestRun) return
+        _results.set(ms.search(q).slice(0, maxResults))
         // Mark the search complete LAST — an empty `results` now means a
         // genuine no-match, so the empty state can show without flickering
         // during the in-flight window.
         status.set('ready')
-      })
+      },
+      (error: unknown) => {
+        if (run !== latestRun) return
+        console.error('[@pyreon/zero-content] Search index load failed:', error)
+        status.set('error')
+      },
+    )
+  }
+
+  onMount(() => {
+    const releaseIndex = acquireSearchInstance(catalogUrl, fetchFn)
+
+    const unsubQuery = query.subscribe(() => {
+      if (debounceTimer !== null) clearTimeout(debounceTimer)
+      // A cleared field drops the results and the running search at once.
+      if (isTooShort(query.peek().trim())) search()
+      else debounceTimer = setTimeout(search, debounceMs)
+    })
+
+    const unsubOpen = open.subscribe(() => {
+      if (!open.peek()) return
+      if (status.peek() === 'error') {
+        // The query that failed is still in the field.
+        search()
+        return
+      }
+      // Load before the first query. Nobody searched yet, so a failure is not
+      // shown: the first search loads again and reports its own outcome.
+      loadSearchIndex(catalogUrl, fetchFn).catch(() => undefined)
     })
 
     return () => {
       unsubQuery()
       unsubOpen()
-      unsubDebounced()
       if (debounceTimer !== null) clearTimeout(debounceTimer)
+      latestRun++
       releaseIndex()
     }
   })
@@ -427,6 +442,26 @@ export interface SearchProps {
    * `No results for "<query>"`.
    */
   noResultsText?: (query: string) => string
+  /**
+   * Message shown when the search index could not be loaded. Receives the
+   * trimmed query. Default: `Search could not load. Please try again.`
+   */
+  errorText?: (query: string) => string
+}
+
+/** The message under the results: no matches, or no index. `null` when there is nothing to say. */
+function searchMessage(props: SearchProps, state: UseSearchResult): string | null {
+  const status = state.status()
+  if (status === 'error') {
+    return props.errorText
+      ? props.errorText(state.query().trim())
+      : 'Search could not load. Please try again.'
+  }
+
+  if (status !== 'ready' || state.results().length > 0) return null
+  const q = state.query().trim()
+
+  return props.noResultsText ? props.noResultsText(q) : `No results for "${q}"`
 }
 
 export function Search(props: SearchProps): VNodeChild {
@@ -586,19 +621,18 @@ export function Search(props: SearchProps): VNodeChild {
                 ))
               }
             </ul>
-            {/* Empty state — a semantic <output> (implicit role="status", so
-                screen readers announce "no results"). Shown ONLY after a
-                search actually completes (`status === 'ready'`) with no
-                matches, so it never flashes during the debounce / index-load
-                window for a query that WILL match. `idle` (empty / too-short
-                query) and `searching` (in-flight) render nothing. */}
+            {/* Empty and error state — a semantic <output> (implicit
+                role="status", so screen readers announce it). Shown ONLY
+                after a search actually completes with no matches
+                (`status === 'ready'`) or without an index
+                (`status === 'error'`), so it never flashes during the
+                debounce / index-load window for a query that WILL match.
+                `idle` (empty / too-short query) and `searching` (in-flight)
+                render nothing. */}
             {() => {
-              if (state.results().length > 0 || state.status() !== 'ready')
-                return null
-              const q = state.query().trim()
-              const text = props.noResultsText
-                ? props.noResultsText(q)
-                : `No results for "${q}"`
+              const text = searchMessage(props, state)
+              if (text === null) return null
+
               return <output class="pyreon-search__empty">{text}</output>
             }}
           </dialog>

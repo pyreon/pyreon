@@ -4,6 +4,7 @@
 // protocol rules as `servers.ts`, which serves the Chromium tests (`resumable.browser.test.ts`, the real path).
 import { createHash } from 'node:crypto'
 import { vi } from 'vitest'
+import { errorFromStatus } from '../errors'
 import { FakeXhr } from './fake-xhr'
 
 export type Handler = (request: Request) => Response | Promise<Response>
@@ -181,7 +182,7 @@ export function s3Server(quirks: { exposeEtag?: boolean } = {}) {
       const stored = uploads.get(p.uploadId)
 
       calls.push(`complete ${p.uploadId} ${p.parts.map((x) => x.partNumber).join(',')}`)
-      if (stored === undefined) throw new Error('NoSuchUpload')
+      if (stored === undefined) throw errorFromStatus(404, { body: { error: 'NoSuchUpload' } })
       for (const [i, part] of p.parts.entries()) {
         if (i > 0 && part.partNumber <= p.parts[i - 1]!.partNumber) throw new Error('InvalidPartOrder')
         if (stored.get(part.partNumber)?.etag !== part.etag) throw new Error(`InvalidPart ${part.partNumber}`)
@@ -194,7 +195,13 @@ export function s3Server(quirks: { exposeEtag?: boolean } = {}) {
       calls.push(`abort ${p.uploadId}`)
       uploads.delete(p.uploadId)
     }),
-    list: vi.fn(async (_file: unknown, p: { uploadId: string }) => [...(uploads.get(p.uploadId) ?? new Map<number, S3Part>())].map(([partNumber, x]) => ({ partNumber, etag: x.etag }))),
+    list: vi.fn(async (_file: unknown, p: { uploadId: string }) => {
+      const stored = uploads.get(p.uploadId)
+
+      if (stored === undefined) throw errorFromStatus(404, { body: { error: 'NoSuchUpload' } })
+
+      return [...stored].map(([partNumber, x]) => ({ partNumber, etag: x.etag }))
+    }),
   }
 
   return { handler, uploads, objects, calls, multipart }

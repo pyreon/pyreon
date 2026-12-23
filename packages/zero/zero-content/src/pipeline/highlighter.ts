@@ -115,6 +115,16 @@ export function computeHighlighterCacheKey(opts: HighlighterOptions): string {
 }
 
 /**
+ * Dispose a highlighter that was replaced, but only after the pages that
+ * already wait for it: they use it as soon as they get it, and a disposed one
+ * throws. So use a highlighter right after `await getHighlighter()`, with no
+ * other `await` in between: the disposal runs right behind the waiting pages.
+ */
+function disposeReplaced(highlighter: Highlighter): void {
+  setTimeout(() => highlighter.dispose(), 0)
+}
+
+/**
  * Get the shared highlighter, initializing it on first call. Returns a
  * Promise — Shiki's init is async because it loads grammars from the
  * filesystem (or via wasm).
@@ -134,24 +144,38 @@ export function getHighlighter(opts: HighlighterOptions = {}): Promise<Highlight
   // resolves to the old instance for its existing callers; the next
   // call lands on the NEW _initPromise.
   if (_highlighter) {
-    _highlighter.dispose()
+    disposeReplaced(_highlighter)
     _highlighter = null
   }
   _cacheKey = key
   const themes = opts.themes ?? DEFAULT_THEMES
   const langs = [...new Set([...DEFAULT_HIGHLIGHT_LANGS, ...(opts.langs ?? [])])]
-  _initPromise = createHighlighter({
+  const init = createHighlighter({
     // Cast through `never[]` because Shiki's overloaded signature wants
     // a tuple of bundled-theme names OR `ThemeInput` objects; our union
     // type isn't precise enough for the overload resolver.
     themes: [themes.light, themes.dark] as never[],
     langs,
-  }).then((h) => {
-    _highlighter = h
-    _initPromise = null
-    return h
   })
-  return _initPromise
+  _initPromise = init
+  // Only the latest init settles the cache: one for older options that
+  // finishes last must not replace it. A failed one is not kept, so the next
+  // call initializes again.
+  init.then(
+    (h) => {
+      if (_initPromise !== init) {
+        disposeReplaced(h)
+        return
+      }
+      _highlighter = h
+      _initPromise = null
+    },
+    () => {
+      if (_initPromise === init) _initPromise = null
+    },
+  )
+
+  return init
 }
 
 /**

@@ -11,8 +11,8 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  _cachedIndexCountForTesting,
   _resetSearchForTesting,
-  _searchCacheStateForTesting,
   acquireSearchInstance,
   loadSearchIndex,
 } from '../search/search-runtime'
@@ -44,7 +44,7 @@ describe('search index cache — stale loads', () => {
     release()
     gate.resolve(catalog('/a.json'))
     await load
-    expect(_searchCacheStateForTesting()).toEqual({ instance: false, loading: false })
+    expect(_cachedIndexCountForTesting()).toBe(0)
   })
 
   it('a failed load is not cached: the next load of the same URL retries', async () => {
@@ -63,7 +63,7 @@ describe('search index cache — stale loads', () => {
     await expect(loadSearchIndex('/cat.json', fetchFn)).rejects.toThrow(/503/)
     const ms = await loadSearchIndex('/cat.json', fetchFn)
     expect(ms.search('a').length).toBe(1)
-    expect(_searchCacheStateForTesting()).toEqual({ instance: true, loading: false })
+    expect(_cachedIndexCountForTesting()).toBe(1)
     release()
   })
 

@@ -270,7 +270,7 @@ function run(q: Q, it: Item): void {
     saveResumeState: (state: unknown) => {
       if (token !== it.token) return
       it.resumeState = state
-      call(() => q.o.resume?.save(it.view, state))
+      call(() => (state === undefined ? q.o.resume?.clear(it.view) : q.o.resume?.save(it.view, state)))
       call(() => q.o.onResumeState?.(it.view, state))
     },
   }

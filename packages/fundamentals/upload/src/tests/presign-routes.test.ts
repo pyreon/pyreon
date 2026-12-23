@@ -69,7 +69,7 @@ describe('the docs S3 client and routes together', () => {
     const [[key, stored]] = [...bucket.objects] as [[string, { type: string; bytes: Uint8Array }]]
 
     expect(file.status()).toBe('done')
-    expect(file.result()).toEqual({ url: `http://bucket.test/${key}`, size: 5 })
+    expect(file.result()).toEqual({ key, size: 5 })
     expect(key).toMatch(/^uploads\/u1\/[0-9a-f-]{36}\.png$/)
     expect(stored).toEqual({ type: 'image/png', bytes: new TextEncoder().encode('hello') })
   })
@@ -80,7 +80,7 @@ describe('the docs S3 client and routes together', () => {
     const [[key, stored]] = [...bucket.objects] as [[string, { type: string; bytes: Uint8Array }]]
 
     expect(file.error()).toBeNull()
-    expect(file.result()).toEqual({ url: `http://bucket.test/${key}`, size: bytes.length })
+    expect(file.result()).toEqual({ key, size: bytes.length })
     expect(stored.type).toBe('video/mp4')
     expect(Buffer.compare(stored.bytes, bytes)).toBe(0)
     expect(served.log.filter((l) => l.startsWith('PUT'))).toHaveLength(3)
@@ -103,7 +103,7 @@ describe('the docs S3 client and routes together', () => {
 
     await vi.waitFor(() => expect(['done', 'failed']).toContain(file!.status()))
     expect(file!.error()).toBeNull()
-    expect(file!.result()).toEqual({ url: `http://bucket.test/${[...bucket.objects.keys()][0]}`, size: PART + 1 })
+    expect(file!.result()).toEqual({ key: [...bucket.objects.keys()][0], size: PART + 1 })
     expect(lost).toBe(2)
     expect(bucket.objects.size).toBe(1)
     expect(served.log.filter((l) => l.startsWith('PUT'))).toHaveLength(2)

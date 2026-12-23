@@ -1,5 +1,6 @@
 // Auto-computed size-adjusted fallback fonts (CLS elimination during the
-// font swap) — the Next.js `next/font` technique, built on @capsizecss.
+// font swap) — the Next.js `next/font` technique. The metrics
+// come from @capsizecss/metrics and @capsizecss/unpack.
 //
 // Why: a Google Font (Ubuntu) has different x-height / cap-height /
 // ascent / descent / line-gap than the system fallback the browser shows
@@ -7,8 +8,7 @@
 // paired `@font-face` for "<Family> Fallback" that renders the system
 // font (Arial) with `size-adjust` + `ascent/descent/line-gap-override`
 // computed so its metrics MATCH the web font — the swap then moves
-// nothing. capsize's `createFontStack` produces the exact override math
-// next/font uses.
+// nothing. `./font-stack` computes the overrides.
 //
 // Ground-truth metrics: we unpack the ACTUAL woff2 `@pyreon/zero/font`
 // already downloads (self-host), so the overrides reflect the bytes the
@@ -19,6 +19,8 @@
 // reached solely from the fontPlugin's `buildStart`), so they never enter
 // a client bundle.
 
+import { createFallbackFont } from './font-stack'
+
 /** The capsize metrics shape we consume (structural — avoids a type-dep). */
 export interface FontMetrics {
   familyName: string
@@ -28,6 +30,10 @@ export interface FontMetrics {
   lineGap: number
   unitsPerEm: number
   xWidthAvg: number
+  fullName?: string
+  postscriptName?: string
+  /** Average character width per script; `latin` is the one read. */
+  subsets?: { latin?: { xWidthAvg: number } }
 }
 
 /** One family's computed fallback: the @font-face CSS + the full stack. */
@@ -36,7 +42,7 @@ export interface AutoFallback {
   family: string
   /** URL/var-safe slug, e.g. "ubuntu" / "jetbrains-mono". */
   slug: string
-  /** `@font-face { font-family: "Ubuntu Fallback"; … }` (capsize output). */
+  /** `@font-face { font-family: "Ubuntu Fallback"; … }` (`createFallbackFont` output). */
   fontFaces: string
   /** Full stack, e.g. `Ubuntu, "Ubuntu Fallback", Arial`. */
   fontFamily: string
@@ -104,7 +110,7 @@ export async function unpackMetrics(buffer: Uint8Array): Promise<FontMetrics | n
 
 /**
  * A metrics object is usable only if it carries EVERY field
- * `createFontStack` reads to compute the overrides — `familyName` +
+ * `createFallbackFont` reads to compute the overrides — `familyName` +
  * `unitsPerEm` + `ascent` + `descent` + `lineGap` + `xWidthAvg`. A corrupt
  * or partial font (unpack returning gaps) is rejected here so we never
  * feed an incomplete object into the override math (which would yield
@@ -148,9 +154,8 @@ export async function precomputedMetrics(family: string): Promise<FontMetrics | 
 
 /**
  * Build the fallback @font-face + family stack for one web font, given
- * its metrics + a chosen system fallback. Wraps capsize `createFontStack`
- * (the exact next/font override math). Returns null if the system
- * fallback metrics can't be resolved. Async only because capsize is
+ * its metrics + a chosen system fallback. Returns null if the system
+ * fallback metrics can't be resolved. Async only because the metrics are
  * dynamically imported; otherwise pure + deterministic.
  */
 export async function buildFallbackCss(
@@ -159,8 +164,7 @@ export async function buildFallbackCss(
 ): Promise<AutoFallback | null> {
   const fallback = await systemFallbackMetrics(systemFallbackName)
   if (!fallback) return null
-  const { createFontStack } = await import('@capsizecss/core')
-  const { fontFamily, fontFaces } = createFontStack([webMetrics, fallback])
+  const { fontFamily, fontFaces } = createFallbackFont(webMetrics, fallback)
   return {
     family: webMetrics.familyName,
     slug: slugifyFamily(webMetrics.familyName),

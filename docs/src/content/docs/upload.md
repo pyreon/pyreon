@@ -246,7 +246,7 @@ A big file over a flaky connection should not start over. The three resumable tr
 | `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize`; 413 if the file is too large |
 | `GET BASE/:uploadId` | | `{ received: number[] }`: the parts it has (used to resume; the server's list wins over the saved state) |
 | `PUT BASE/:uploadId/parts/:n` | the raw bytes of part `n` (from 0); with `checksum: 'sha-256'` the header `x-part-sha256` is the part's hex digest | 2xx; putting a part twice is harmless |
-| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing; the same result again if the browser repeats the request |
+| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing, and the browser sends those parts and asks once more; the same result again if the browser repeats the request |
 | `DELETE BASE/:uploadId` | | 204; sent when the file is cancelled or removed |
 
 Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route.
@@ -479,7 +479,7 @@ export function BucketUpload() {
 }
 ```
 
-When a file is done, `file.result()` is `{ url, size }`, for a small file and for a big one. `url` is the address in your bucket without a signature, so it opens nothing by itself. Its path ends with the key, `uploads/<user id>/<file>`, and the key is what you save. When the browser sends it to your server, accept only a key that starts with the folder of the signed-in user.
+When a file is done, `file.result()` is `{ key, size }` (the type `S3Result`), for a small file and for a big one. So `presign` answers the `key` next to the `url`, and `complete` answers `{ key, size }`; without a key from `presign` the file fails before anything is sent. The key, `uploads/<user id>/<file>`, is what you save. When the browser sends it to your server, accept only a key that starts with the folder of the signed-in user.
 
 **2. Your server decides**: who may upload (401), which types (415), how much (413 for one file, 429 for more than ten unfinished uploads of one user) and under which key. The file name from the client is never part of the key, and the extension comes from the type. An upload belongs to the user who started it; everybody else gets the 404 of an upload that does not exist.
 
@@ -573,8 +573,7 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
       upload.done = parts
     }
 
-    // The same result as for a small file: the address in the bucket, which is a signed URL without its signature.
-    return json({ url: (await ops.signUploadPart(key, uploadId, 1, size)).split('?')[0], size })
+    return json({ key, size })
   }
 
   return async (request, action) => {
@@ -598,7 +597,9 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
       if (size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
       if (route === 'POST create') return create(user, type, extension, size, number('partSize'))
 
-      return json({ url: await ops.signPutObject(objectKey(user, extension), type, size), headers: { 'content-type': type } })
+      const key = objectKey(user, extension)
+
+      return json({ url: await ops.signPutObject(key, type, size), key, headers: { 'content-type': type } })
     }
     const id = text('uploadId')
     const upload = uploads.get(id)
@@ -697,7 +698,7 @@ export const DELETE = handle
 Set up the bucket once:
 
 - **Keep it private.** See [Security notes](#security-notes) for how people get to the files.
-- **CORS**: allow `PUT` from your site with the `content-type` header, and list `ETag` in `ExposeHeaders`. The transport reads the ETag of every part and says so when it is missing.
+- **CORS**: allow `PUT` from your site with the `content-type` header, and list `ETag` in `ExposeHeaders`. The transport reads the ETag of every part and says so when it is missing. When the URL of a part has expired (403), it asks `signPart` once more, so sign a new URL on every call.
 - **A lifecycle rule** that deletes incomplete multipart uploads after a day or two. It clears up what a closed tab or a restart of your server leaves behind.
 
 A signed URL limits what can be sent, not what is inside. Treat `uploads/` as an inbox: copy the file to its final place first, then check the copy and use only that one. The signed URL works until it expires, so the file in the inbox can still change after you looked at it. And limit how often one user can call `sign`, as you would for any route that costs you storage.
@@ -717,7 +718,7 @@ typeof transport.upload // => 'function'
 
 ### Continuing after a page reload
 
-Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default (`maxAge`). Set it to the time your server keeps an unfinished upload: one hour in the chunked example above, a day in the S3 one. When the server has already forgotten an upload, `chunkedTransport` and `tusTransport` start again from the beginning; with `s3Transport` the file fails, and removing it and adding it again starts a new upload. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
+Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default (`maxAge`). Set it to the time your server keeps an unfinished upload: one hour in the chunked example above, a day in the S3 one. When the server has already forgotten an upload (404 or 410), all three transports start again from the beginning. For `s3Transport`, let your functions report it with `errorFromStatus(response.status)`, as `api` does above. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
 
 ```ts
 // @check
@@ -1012,7 +1013,7 @@ new Intl.NumberFormat('en', { style: 'percent' }).format(0.42) // => '42%'
 | --- | --- |
 | Uppy `new Uppy({ restrictions: { maxFileSize, allowedFileTypes, maxNumberOfFiles } })` | `rules: { maxSize, accept, maxFiles }` on `createUploader` |
 | Uppy XHRUpload plugin | `xhrTransport({ url })` |
-| Uppy AwsS3 plugin (`getUploadParameters`, `createMultipartUpload`, `signPart`, `completeMultipartUpload`) | `s3Transport({ presign, multipart: { create, signPart, complete, abort, list } })`: the same questions, as plain functions |
+| Uppy AwsS3 plugin (`getUploadParameters`, `createMultipartUpload`, `signPart`, `completeMultipartUpload`) | `s3Transport({ presign, multipart: { create, signPart, complete, abort, list } })`: the same questions, as plain functions. `presign` answers `{ url, key }` and `complete` answers `{ key, size }` |
 | Uppy Tus plugin | `tusTransport({ endpoint, chunkSize, metadata })` |
 | Uppy `uppy.on('upload-progress')`, `uppy.on('upload-error')` | `file.progress()` and `file.error()` in an effect or JSX; no event to subscribe to or unsubscribe from |
 | Uppy Dashboard or DragDrop | `<FileDrop>` and your markup |

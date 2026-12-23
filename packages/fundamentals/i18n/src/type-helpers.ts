@@ -20,6 +20,7 @@
  * ```
  */
 
+import type { PLURAL_CATEGORIES } from './pluralization'
 import type { InterpolationValue, InterpolationValues } from './types'
 
 // ─── Depth budget ─────────────────────────────────────────────────────────────
@@ -30,7 +31,7 @@ import type { InterpolationValue, InterpolationValues } from './types'
 type Prev = [never, 0, 1, 2, 3, 4]
 
 /** CLDR plural-category suffixes recognized by `t(key, { count })`. */
-type PluralSuffixWord = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other'
+type PluralSuffixWord = (typeof PLURAL_CATEGORIES)[number]
 
 /**
  * Collapse a plural-suffixed leaf key to its BASE key: `items_one` /
