@@ -130,6 +130,41 @@ describe('defineAction(schema, handler)', () => {
     expect({ ...(seen[0] as object) }).toEqual({ tag: ['a', 'b'], one: 'x' })
   })
 
+  it('reads the form in one pass: names in order, every value of a repeated name, any name', async () => {
+    const seen: unknown[] = []
+    const any: StandardSchemaV1 = {
+      '~standard': { version: 1, vendor: 't', validate: (v) => (seen.push(v), { value: v }) },
+    }
+    _defineActionWithId('action_one_pass', any, async () => 'ok')
+    const fd = new FormData()
+    for (const [name, value] of [
+      ['b', '1'],
+      ['a', '2'],
+      ['b', ''],
+      ['__proto__', 'x'],
+      ['b', '3'],
+      ['', 'no name'],
+    ] as const) {
+      fd.append(name, value)
+    }
+    const url = 'http://h/_zero/actions/action_one_pass'
+    const req = new Request(url, { method: 'POST', body: fd })
+    const getAll = vi.spyOn(FormData.prototype, 'getAll')
+
+    try {
+      await createActionMiddleware()({ req, url: new URL(url), path: '/', locals: {}, headers: new Headers() })
+      expect(getAll).not.toHaveBeenCalled()
+    } finally {
+      getAll.mockRestore()
+    }
+    expect(Object.entries(seen[0] as object)).toEqual([
+      ['b', ['1', '', '3']],
+      ['a', '2'],
+      ['__proto__', 'x'],
+      ['', 'no name'],
+    ])
+  })
+
   it('a server-side direct call validates too and returns the failure instead of running the handler', async () => {
     const handler = vi.fn(async () => 'ran')
     const action = defineAction(postSchema, handler)
