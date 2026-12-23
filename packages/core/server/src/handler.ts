@@ -168,6 +168,10 @@ export interface HandlerOptions {
    * body. A throwing or rejecting hook is caught and logged; it never changes
    * the response.
    *
+   * When several parts of a page fail, the hook can hear more than one error,
+   * each of them once. It can also hear an error that a component caught
+   * itself, if the promise was passed to that component as a child.
+   *
    * @example
    * createHandler({
    *   App, routes,

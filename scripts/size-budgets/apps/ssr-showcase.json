@@ -1,8 +1,8 @@
 {
   "app": "ssr-showcase",
   "routes": {
-    "/": 67500,
-    "/about": 67479,
+    "/": 74188,
+    "/about": 74173,
     "/island-demo": 77036
   }
 }

@@ -27,7 +27,7 @@
 import { _errorHandler } from './effect'
 import type { Computed, ComputedFn, StatefulFn } from './computed'
 import { cleanupLocalDeps, createComputed, propagateEagerChange, readDisposed } from './computed'
-import { _currentScope, type EffectScope, setCurrentScope } from './scope'
+import { _bound, _currentScope, type EffectScope, setCurrentScope } from './scope'
 import { runVerify, type SubscriberHost, trackSubscriber } from './tracking'
 
 /** @internal What a computed asks of a server. Null in a browser. */
@@ -43,6 +43,8 @@ export interface RequestComputeds {
     equals: (prev: T, next: T) => boolean,
     eager: boolean,
   ): T
+  /** `read` was created: if a request is active, its errors are for that request. */
+  created(read: ComputedFn<unknown>): void
   /** `read` was disposed: decide what its next read does. */
   disposed(read: ComputedFn<unknown>, initialized: boolean): void
   /** The application answers from a request it tracks itself. */
@@ -249,6 +251,9 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       if (hadValue) propagateEagerChange(read)
 
       return answer(read, fn, equals, eager, trial)
+    },
+    created(read) {
+      if (host.current() !== null) read._report = _bound(_errorHandler)
     },
     disposed(read, initialized) {
       if (read._dirty === 4) {

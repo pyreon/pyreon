@@ -61,6 +61,8 @@ import {
   type Signal,
 } from '@pyreon/reactivity'
 import {
+  _bound,
+  _boundListener,
   _closeBatch,
   _isPlainRecord,
   _openBatch,
@@ -68,6 +70,7 @@ import {
   _resumeSubscriber,
   _suspendSoleSubscriber,
   _suspendSubscriber,
+  _unbound,
 } from '@pyreon/reactivity/internal'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/store
@@ -1111,12 +1114,13 @@ class SetupStore<T extends Record<string, unknown>> {
       const sig = f[3 * i + 1] as SignalLike
       const idx = i
       prevs[idx] = sig.peek()
-      const detector = () => {
+      // Where the write is: each subscriber is bound by itself (`_subscribe`).
+      const detector = _unbound(() => {
         const next = sig.peek()
         const old = prevs[idx]
         prevs[idx] = next
         this._notifyDirect(key, old, next)
-      }
+      })
       dets[idx] = detector
       uns[idx] = sig.subscribe(detector)
     }
@@ -1145,8 +1149,8 @@ class SetupStore<T extends Record<string, unknown>> {
         name: key,
         storeId: this.id,
         args,
-        after: (cb) => afterCbs.push(cb),
-        onError: (cb) => errorCbs.push(cb),
+        after: (cb) => afterCbs.push(_bound(cb)),
+        onError: (cb) => errorCbs.push(_bound(cb)),
       }
 
       for (const listener of actionListeners) {
@@ -1357,14 +1361,16 @@ class SetupStore<T extends Record<string, unknown>> {
     // Bring change-detection live before the first subscriber so it sees every
     // subsequent mutation (idempotent for additional subscribers).
     this._activateSignalSubs()
-    ;(this._subscribers ??= new Set()).add(callback)
+    // On a server a subscriber runs in its own request, whoever writes.
+    const subscriber = _boundListener(callback)
+    ;(this._subscribers ??= new Set()).add(subscriber)
     this._syncSole()
     if (options?.immediate) {
       callback(new Mutation(this, 'direct', []))
     }
     return () => {
       const subscribers = this._subscribers
-      subscribers?.delete(callback)
+      subscribers?.delete(subscriber)
       this._syncSole()
       // Tear the per-signal subscriptions back down once the last store
       // subscriber leaves, restoring the fast unsubscribed-write path.
@@ -1373,9 +1379,10 @@ class SetupStore<T extends Record<string, unknown>> {
   }
 
   _onAction(callback: OnActionCallback): () => void {
-    ;(this._actionListeners ??= new Set()).add(callback)
+    const listener = _boundListener(callback)
+    ;(this._actionListeners ??= new Set()).add(listener)
     return () => {
-      this._actionListeners?.delete(callback)
+      this._actionListeners?.delete(listener)
     }
   }
 

@@ -22,6 +22,7 @@ export {
   _exitCleanupFrame,
   _noopDispose,
   _openOwnerFrame,
+  _errorHandler,
   _releaseRun,
   _renderBind,
   type CleanupFrameToken,
@@ -43,6 +44,8 @@ export {
 } from './reactive-devtools'
 export { _rdTargetBindings, type TargetBinding } from './binding-targets'
 export {
+  _bound,
+  _boundListener,
   _claimContextOwner,
   _currentScope,
   _devOwner,
@@ -53,6 +56,8 @@ export {
   _setRequestOwnerReader,
   _setStoppedScopeAddHook,
   _swapPendingOwner,
+  _unbound,
+  type CallbackBinder,
 } from './scope'
 // Server only: one value per request (see ./request-computeds).
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'

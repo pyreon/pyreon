@@ -425,6 +425,58 @@ export function useParams<T extends Record<string, string> = Record<string, stri
   return router.currentRoute().params as T
 }
 
+/** Adds `entry` to `list`. The returned function removes this registration, however often it is called. */
+function register<T>(list: T[], entry: T): () => void {
+  list.push(entry)
+  let registered = true
+
+  return () => {
+    const at = registered ? list.indexOf(entry) : -1
+    registered = false
+    if (at >= 0) list.splice(at, 1)
+  }
+}
+
+/** The entries `list` has now, except those removed before their turn. One that is added meanwhile is not in it. */
+function* stillIn<T>(list: readonly T[]): Generator<T, void> {
+  for (const entry of [...list]) if (list.includes(entry)) yield entry
+}
+
+/**
+ * The walk over guards and blockers, which can wait between two of them, in
+ * rounds. No entry is asked twice.
+ *
+ * - Round 1 asks everyone registered at the start, except an entry that is
+ *   removed before its turn.
+ * - A further round asks everyone registered when it begins, also one that is
+ *   removed meanwhile: a component that registers its guards again whenever one
+ *   of them runs would otherwise replace the later ones before every turn.
+ * - The walk ends when nobody is left to ask, or, from round 2 on, when no more
+ *   are left than were asked in this round and are gone: those stand in for
+ *   entries that have answered (a guard that installs its own successor).
+ *
+ * Entries that keep adding more are an error after ten rounds, which refuses
+ * the navigation.
+ */
+function* eachOnce<T>(entries: Iterable<T>): Generator<T, void> {
+  const asked = new Set<T>()
+  const toAsk = (): T[] => [...new Set(entries)].filter((entry) => !asked.has(entry))
+  const isGone = (entry: T): boolean => ![...entries].includes(entry)
+  for (let round = 1; round <= 10; round++) {
+    const turn = toAsk()
+    for (const entry of turn) {
+      if (round === 1 && isGone(entry)) continue
+      asked.add(entry)
+      yield entry
+    }
+    const open = toAsk().length
+    if (open === 0 || (round > 1 && open <= turn.filter(isGone).length)) return
+  }
+  throw new Error(
+    '[Pyreon] The navigation was cancelled: its guards or blockers keep adding more of them. Register each one once, not inside another one.',
+  )
+}
+
 /**
  * In-component guard: called before the component's route is left.
  * Return `false` to cancel, a string to redirect, or `undefined`/`true` to proceed.
@@ -546,8 +598,8 @@ function blocksUnload(entry: UnloadBlocker): boolean {
 }
 
 const _beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-  for (const entry of _unloadBlockers) {
-    if (blocksUnload(entry)) {
+  for (const entry of [..._unloadBlockers]) {
+    if (_unloadBlockers.has(entry) && blocksUnload(entry)) {
       e.preventDefault()
       // Legacy browsers show the prompt only when returnValue is set.
       e.returnValue = ''
@@ -1566,7 +1618,7 @@ export function createRouter<TNames extends string = string>(
     for (const record of records) {
       const raw = record[guardKey]
       if (!raw) continue
-      const routeGuards = Array.isArray(raw) ? raw : [raw]
+      const routeGuards = Array.isArray(raw) ? [...raw] : [raw]
       for (const guard of routeGuards) {
         const outcome = await evaluateGuard(guard, to, from, gen, guardKey === 'beforeLeave')
         if (outcome.action !== 'continue') return outcome
@@ -1582,7 +1634,7 @@ export function createRouter<TNames extends string = string>(
     from: ResolvedRoute,
     gen: number,
   ): Promise<GuardOutcome> {
-    for (const guard of globalGuards) {
+    for (const guard of eachOnce(globalGuards)) {
       const outcome = await evaluateGuard(guard, to, from, gen)
       if (outcome.action !== 'continue') return outcome
     }
@@ -2227,7 +2279,7 @@ export function createRouter<TNames extends string = string>(
       doCommit()
     }
 
-    for (const hook of afterHooks) {
+    for (const hook of stillIn(afterHooks)) {
       try {
         callStep(() => hook(to, from), process.env.NODE_ENV !== 'production' && stepName(hook, 'afterEach', to.path))
       } catch (err) {
@@ -2257,7 +2309,7 @@ export function createRouter<TNames extends string = string>(
     from: ResolvedRoute,
     gen: number,
   ): Promise<'continue' | 'cancel'> {
-    for (const blocker of router._blockers) {
+    for (const blocker of eachOnce(router._blockers)) {
       const blocked = await blocker(to, from)
       if (gen !== _navGen || blocked) return 'cancel'
     }
@@ -2275,7 +2327,7 @@ export function createRouter<TNames extends string = string>(
 
     for (const record of to.matched) {
       if (!record.middleware) continue
-      const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
+      const mws = Array.isArray(record.middleware) ? [...record.middleware] : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
         const result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && stepName(mw, 'middleware', to.path))
@@ -2712,23 +2764,21 @@ export function createRouter<TNames extends string = string>(
       return initialThrow('Route middleware', err)
     }
 
-    const all: NavigationGuard[] = []
-    for (const record of to.matched) {
-      const raw = record.beforeEnter
-      if (raw) for (const g of Array.isArray(raw) ? raw : [raw]) all.push(g)
+    const enter = to.matched.flatMap((record) => record.beforeEnter || [])
+    function* all(): Generator<NavigationGuard, void> {
+      yield* enter
+      yield* eachOnce(guards)
     }
-    for (const g of guards) all.push(g)
-    for (const guard of all) {
-      let result: NavigationGuardResult
-      try {
-        result = await guard(to, from)
-      } catch (err) {
-        return initialThrow('Navigation guard', err)
+    try {
+      for (const guard of all()) {
+        const result: NavigationGuardResult = await guard(to, from)
+        if (gen !== _navGen) return { kind: 'superseded' }
+        const answer = judge(result, guard, to)
+        if (answer.action === 'cancel') return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
+        if (answer.action === 'redirect') return { kind: 'redirect', target: answer.target }
       }
-      if (gen !== _navGen) return { kind: 'superseded' }
-      const answer = judge(result, guard, to)
-      if (answer.action === 'cancel') return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
-      if (answer.action === 'redirect') return { kind: 'redirect', target: answer.target }
+    } catch (err) {
+      return initialThrow('Navigation guard', err)
     }
     router._committedMiddlewareData = to._middlewareData ?? {}
 
@@ -2912,19 +2962,11 @@ export function createRouter<TNames extends string = string>(
     },
 
     beforeEach(guard: NavigationGuard) {
-      guards.push(guard)
-      return () => {
-        const idx = guards.indexOf(guard)
-        if (idx >= 0) guards.splice(idx, 1)
-      }
+      return register(guards, guard)
     },
 
     afterEach(hook: AfterEachHook) {
-      afterHooks.push(hook)
-      return () => {
-        const idx = afterHooks.indexOf(hook)
-        if (idx >= 0) afterHooks.splice(idx, 1)
-      }
+      return register(afterHooks, hook)
     },
 
     loading: () => loadingSignal() > 0,
@@ -3072,6 +3114,8 @@ export function createRouter<TNames extends string = string>(
         window.history.scrollRestoration = _prevScrollRestoration
       }
       if (_devAnchorWarn) document.removeEventListener('click', _devAnchorWarn)
+      // A navigation still in its guards ends here: with the list empty the rest would count as passed.
+      _navGen++
       memEntries.length = 0
       guards.length = 0
       afterHooks.length = 0

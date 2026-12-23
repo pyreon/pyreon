@@ -7,14 +7,13 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
-import { _currentScope, _disposeAll, _ownerScope } from './scope'
+import { _bound, _currentScope, _disposeAll, _ownerScope, _tearDown } from './scope'
 import {
   exactDeps,
   getInnerEffectCollector,
   removeSubscriber,
   runCollect,
   runVerify,
-  runUntracked,
   setInnerEffectCollector,
   type SubscriberHost,
   _t,
@@ -345,7 +344,7 @@ export function effect(
   }
 
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
-  const run = () => {
+  const body = () => {
     if (disposed) return
     if (process.env.NODE_ENV !== 'production') {
       _countSink.__pyreon_count__?.('reactivity.effectRun')
@@ -412,6 +411,8 @@ export function effect(
     if (mode & 1) mode--
     else scope?.notifyEffectRan()
   }
+  // What the sources call, and the identity they know this effect by.
+  const run = _bound(body)
 
   let _effectId: number | undefined
   if (process.env.NODE_ENV !== 'production')
@@ -437,13 +438,13 @@ export function effect(
   ;(run as { _eq?: number; _vg?: number })._eq = 0
   ;(run as { _eq?: number; _vg?: number })._vg = 0
 
-  run()
+  body()
 
   const e: Effect = {
     dispose(contentOnly?: unknown): unknown {
-      // The teardown is not the disposer's code: its reads link to nobody.
-      // (`runCleanup` reports what throws; it does not throw.) Same guard as
-      // `run`: most effects hold nothing to tear down.
+      // The teardown is not the disposer's code: it runs where the effect runs,
+      // and its reads link to nobody. (`runCleanup` reports what throws; it does
+      // not throw.) Same guard as `run`: most effects hold nothing to tear down.
       const holds = innerEffects || cleanups || cleanup
       // Only a keeping effect has this form. To any other, `true` is a value a
       // caller passed along (`saved.then(e.dispose)`), and the effect ends.
@@ -451,7 +452,7 @@ export function effect(
       // Before the cleanups: one that writes what this effect reads must not run
       // it again.
       if (!stays) disposed = true
-      if (holds) runUntracked(runCleanup)
+      if (holds) _tearDown(run, runCleanup)
       if (stays) return !!holds
       cleanupLocalDeps(deps, run)
     },
@@ -644,7 +645,7 @@ export function _bind(fn: () => void): () => void {
   // dispatch only, with no per-fire branch. The `if (disposed) return` guard
   // covers the narrow window where a sibling disposes this effect during the
   // same flush (dispose normally removes the notify before its run).
-  const run: () => void =
+  const run = _bound(
     snapshot !== null && cap
       ? () => {
           /* v8 ignore next */
@@ -657,7 +658,8 @@ export function _bind(fn: () => void): () => void {
           if (disposed) return
           if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
           fn()
-        }
+        },
+  )
 
   // First run: track deps so we know what to unsubscribe on dispose. We
   // intentionally call `fn` directly (not `run`) here — the synchronous
@@ -764,7 +766,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
       ? () => (_c.s as ReactiveSnapshotCapture).restore(snapshot, fn)
       : fn
 
-  const run = () => {
+  const body = () => {
     if (disposed) return
     if (isFirstRun) {
       isFirstRun = false
@@ -790,6 +792,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
       }
     }
   }
+  const run = _bound(body)
 
   // Dev: bracket the first run with the binding-label frame (the DOM setter it
   // calls names the binding), and register only a LIVE binding — after the
@@ -805,11 +808,11 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     if (process.env.NODE_ENV !== 'production') {
       _rdOpenBindingFrame(run)
       try {
-        run()
+        body()
       } finally {
         _rdCloseBindingFrame()
       }
-    } else run()
+    } else body()
   } catch (err) {
     // As `_bind`: a first run that threw leaves no subscribed orphan behind.
     disposed = true

@@ -1,0 +1,593 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { createContext, h, provide, registerErrorHandler, Suspense, useContext } from '@pyreon/core'
+import {
+  _bind,
+  computed,
+  createSelector,
+  effect,
+  type EffectScope,
+  effectScope,
+  onCleanup,
+  renderEffect,
+  setCurrentScope,
+  signal,
+  watch,
+} from '@pyreon/reactivity'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { renderToStream, renderToString, runWithRequestContext } from '../index'
+import { _currentRequest, _requestPerVisitor } from '../internal'
+
+/**
+ * A callback never runs in another request: it runs in the one that created it;
+ * if there is none, or it has ended, it runs in no request.
+ */
+const User = createContext('nobody')
+const cookie = (): string => _currentRequest()?.headers.get('cookie') ?? 'nobody'
+/** Who is asking, by a context and by the request. */
+const here = (): string => `${useContext(User)} ${cookie()}`
+const all = (user: string): string => `${user} ${user}`
+const nobody = all('nobody')
+
+const tick = (ms = 1): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const requestOf = (user: string): Request => new Request('http://localhost/', { headers: { cookie: user } })
+
+/** A request of `user` that stays open until `end()`. `run` works inside it. */
+const visit = async (user: string) => {
+  let end!: () => void
+  const wait = new Promise<void>((resolve) => (end = resolve))
+  const jobs: (() => void)[] = []
+  let wake!: () => void
+  let work = new Promise<void>((resolve) => (wake = resolve))
+  const done = runWithRequestContext(
+    async () => {
+      provide(User, user)
+      const ended = wait.then(() => 'end' as const)
+      while ((await Promise.race([work, ended])) !== 'end') {
+        work = new Promise<void>((resolve) => (wake = resolve))
+        for (const job of jobs.splice(0)) job()
+      }
+    },
+    { request: requestOf(user) },
+  )
+
+  return {
+    async run<T>(fn: () => T): Promise<T> {
+      let result: { value: T } | { thrown: unknown } | undefined
+      jobs.push(() => {
+        try {
+          result = { value: fn() }
+        } catch (thrown) {
+          result = { thrown }
+        }
+      })
+      wake()
+      while (result === undefined) await tick(0)
+      if ('thrown' in result) throw result.thrown
+
+      return result.value
+    },
+    async end() {
+      end()
+      await done
+    },
+  }
+}
+
+const sources = () => {
+  const count = signal(0)
+
+  return { count, double: computed(() => count() * 2), is: createSelector(() => count()) }
+}
+
+type Sources = ReturnType<typeof sources>
+
+/** Every way to have a source call `run`. */
+const kinds: [string, (from: Sources, run: () => void) => unknown][] = [
+  ['effect', ({ count }, run) => effect(() => (count(), run()))],
+  ['renderEffect', ({ count }, run) => renderEffect(() => (count(), run()))],
+  ['_bind', ({ count }, run) => _bind(() => (count(), run()))],
+  ['watch', ({ count }, run) => watch(() => count(), run, { immediate: true })],
+  ['effect over a computed', ({ double }, run) => effect(() => (double(), run()))],
+  ['signal.subscribe', ({ count }, run) => (run(), count.subscribe(run))],
+  ['signal.direct', ({ count }, run) => (run(), count.direct(run))],
+  ['computed.direct', ({ double }, run) => (double(), run(), double.direct(run))],
+  ['selector.subscribe', ({ is }, run) => is.subscribe(1, run)],
+]
+
+const users = ['anna', 'ben', 'cleo']
+
+describe.each(kinds)('%s', (_kind, create) => {
+  test.each(['string', 'stream'])('three pages at once: each run is in its own request (%s)', async (mode) => {
+    const from = sources()
+    const seen: Record<string, string[]> = {}
+    const As = (p: { user: string; children?: VNodeChild }): VNodeChild => {
+      provide(User, p.user)
+      return p.children
+    }
+    const Counter = (p: { user: string }): VNodeChild => {
+      const mine: string[] = (seen[p.user] = [])
+      create(from, () => mine.push(here()))
+      return h('p', null, p.user)
+    }
+    const Wait = (async (p: { user: string }) => {
+      await tick(5)
+      if (p.user === 'ben') from.count.set(1)
+      await tick(5)
+
+      return null
+    }) as unknown as ComponentFn<{ user: string }>
+    const page = (user: string) => h(As, { user }, h(Counter, { user }), h(Wait, { user }))
+
+    await Promise.all(
+      users.map((user) =>
+        runWithRequestContext(
+          async () => {
+            if (mode === 'string') return renderToString(page(user))
+            const reader = renderToStream(page(user)).getReader()
+            while (!(await reader.read()).done);
+
+            return ''
+          },
+          { request: requestOf(user) },
+        ),
+      ),
+    )
+    expect(seen).toEqual(Object.fromEntries(users.map((user) => [user, [all(user), all(user)]])))
+  })
+
+  test('after its request has ended it runs in no request', async () => {
+    const from = sources()
+    const seen: string[] = []
+    const longer = effectScope()
+    const anna = await visit('anna')
+    await anna.run(() => longer.runInScope(() => create(from, () => seen.push(here()))))
+    const ben = await visit('ben')
+    await ben.run(() => from.count.set(1))
+    await anna.end()
+    await ben.run(() => from.count.set(from.count() === 1 ? 0 : 1))
+    await ben.end()
+    longer.stop()
+    expect(seen).toEqual([all('anna'), all('anna'), nobody])
+  })
+
+  test('created outside a request, it runs in no request', async () => {
+    const from = sources()
+    const seen: string[] = []
+    const scope = effectScope()
+    scope.runInScope(() => create(from, () => seen.push(here())))
+    const ben = await visit('ben')
+    await ben.run(() => from.count.set(1))
+    await ben.end()
+    scope.stop()
+    expect(seen).toEqual([nobody, nobody])
+  })
+
+  test('reading the request marks the page of its own visitor', async () => {
+    const from = sources()
+    const anna = await visit('anna')
+    const ben = await visit('ben')
+    let on = false
+    await anna.run(() => create(from, () => void (on && cookie())))
+    on = true
+    await ben.run(() => from.count.set(1))
+    expect([await anna.run(_requestPerVisitor), await ben.run(_requestPerVisitor)]).toEqual([true, false])
+    await Promise.all([anna.end(), ben.end()])
+  })
+})
+
+describe('an error', () => {
+  const heard: string[] = []
+  let log: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    heard.length = 0
+    log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => log.mockRestore())
+
+  const listen = (user: string) => () => void registerErrorHandler(() => heard.push(`${user}, asked by ${here()}`))
+  const failing = (create: (from: Sources, run: () => void) => unknown, from: Sources) =>
+    create(from, () => {
+      if (from.count.peek() === 1) throw new Error('the callback failed')
+    })
+  const throwing = kinds.filter(([kind]) => ['renderEffect', '_bind', 'signal.subscribe', 'signal.direct'].includes(kind))
+
+  test.each(kinds)('of %s goes to the handlers of its own request', async (_kind, create) => {
+    const from = sources()
+    const anna = await visit('anna')
+    const ben = await visit('ben')
+    await anna.run(listen('anna'))
+    await ben.run(listen('ben'))
+    await anna.run(() => failing(create, from))
+    await ben.run(() => from.count.set(1))
+    expect(heard).toEqual([`anna, asked by ${all('anna')}`])
+    await Promise.all([anna.end(), ben.end()])
+  })
+
+  test.each(throwing)('of %s in the same request is thrown where it is written', async (_kind, create) => {
+    const from = sources()
+    const anna = await visit('anna')
+    await anna.run(() => failing(create, from))
+    await expect(anna.run(() => from.count.set(1))).rejects.toThrow('the callback failed')
+    expect(log).not.toHaveBeenCalled()
+    await anna.end()
+  })
+
+  test('in a page that the same visitor gets it is thrown there too, from the request of the callback', async () => {
+    const from = sources()
+    const seen: string[] = []
+    const anna = await visit('anna')
+    await anna.run(() =>
+      from.count.subscribe(() => {
+        seen.push(here())
+        throw new Error('the callback failed')
+      }),
+    )
+    const page = (): Promise<unknown> =>
+      runWithRequestContext(async () => from.count.set(1), { request: requestOf('the page') }).catch((err) => err)
+    expect(await anna.run(page)).toEqual(new Error('the callback failed'))
+    expect(seen).toEqual([all('anna')])
+    expect(log).not.toHaveBeenCalled()
+    await anna.end()
+  })
+
+  test.each(throwing)('of %s created outside every request is thrown where it is written', async (_kind, create) => {
+    const from = sources()
+    const seen: string[] = []
+    create(from, () => {
+      seen.push(here())
+      if (from.count.peek() === 1) throw new Error('the callback failed')
+    })
+    seen.length = 0
+    const anna = await visit('anna')
+    await anna.run(listen('anna'))
+    await expect(anna.run(() => from.count.set(1))).rejects.toThrow('the callback failed')
+    expect(seen).toEqual([nobody])
+    expect(heard).toEqual([])
+    expect(log).not.toHaveBeenCalled()
+    await anna.end()
+  })
+
+  test('of an effect created outside every request is reported there', async () => {
+    const from = sources()
+    const stop = registerErrorHandler(() => heard.push(`the server, asked by ${here()}`))
+    const startup = failing((source, run) => effect(() => (source.count(), run())), from) as { dispose(): void }
+    const anna = await visit('anna')
+    await anna.run(listen('anna'))
+    await anna.run(() => from.count.set(1))
+    expect(heard).toEqual([`the server, asked by ${nobody}`])
+    startup.dispose()
+    stop()
+    await anna.end()
+  })
+
+  test.each(throwing)('of %s is logged when the request has ended', async (_kind, create) => {
+    const from = sources()
+    const longer = effectScope()
+    const anna = await visit('anna')
+    await anna.run(listen('anna'))
+    await anna.run(() => longer.runInScope(() => failing(create, from)))
+    await anna.end()
+    from.count.set(1)
+    longer.stop()
+    expect(heard).toEqual([])
+    expect(log.mock.calls).toEqual([[expect.stringMatching(/^\[pyreon\]/i), new Error('the callback failed')]])
+  })
+
+  test('of a computed goes to the request that created it', async () => {
+    for (const options of [undefined, { equals: Object.is }]) {
+      heard.length = 0
+      const from = sources()
+      const anna = await visit('anna')
+      const ben = await visit('ben')
+      await anna.run(listen('anna'))
+      await ben.run(listen('ben'))
+      const value = await anna.run(() => {
+        const c = computed(() => {
+          if (from.count() === 1) throw new Error('the computed failed')
+          return from.count()
+        }, options)
+        c()
+        return c
+      })
+      await ben.run(() => (from.count.set(1), value()))
+      expect(heard).toEqual([`anna, asked by ${all('anna')}`])
+      await Promise.all([anna.end(), ben.end()])
+    }
+  })
+
+  test('of a computed created outside a request goes to the request that reads it', async () => {
+    const value = computed(() => {
+      throw new Error('the computed failed')
+    })
+    const ben = await visit('ben')
+    await ben.run(listen('ben'))
+    await ben.run(value)
+    expect(heard).toEqual([`ben, asked by ${all('ben')}`])
+    await ben.end()
+  })
+
+  test('of a handler never reaches another request', async () => {
+    const from = sources()
+    const anna = await visit('anna')
+    const ben = await visit('ben')
+    await anna.run(() => from.count.subscribe(() => {
+      throw new Error('the callback failed')
+    }))
+    log.mockImplementationOnce(() => {
+      throw new Error('the log failed')
+    })
+    await ben.run(() => from.count.set(1))
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('[Pyreon'), new Error('the log failed'))
+    await Promise.all([anna.end(), ben.end()])
+  })
+})
+
+describe('the clean-ups of an effect', () => {
+  const watched = (from: Sources, seen: string[]) =>
+    effect(() => {
+      from.count()
+      onCleanup(() => seen.push(`onCleanup ${here()}`))
+      effect(() => () => seen.push(`inner ${here()}`))
+
+      return () => seen.push(`returned ${here()}`)
+    })
+  const annas = ['inner', 'onCleanup', 'returned'].map((name) => `${name} ${all('anna')}`)
+
+  test('run in its request: before a new run, at dispose() and at the end', async () => {
+    const from = sources()
+    const seen: string[] = []
+    const anna = await visit('anna')
+    const ben = await visit('ben')
+    const first = await anna.run(() => watched(from, seen))
+    await ben.run(() => from.count.set(1))
+    expect(seen.splice(0)).toEqual(annas)
+    await ben.run(() => first.dispose())
+    expect(seen.splice(0)).toEqual(annas)
+    await anna.run(() => watched(from, seen))
+    await anna.end()
+    expect(seen).toEqual(annas)
+    await ben.end()
+  })
+
+  test('run in its request when another one cancels the stream', async () => {
+    const from = sources()
+    const seen: string[] = []
+    const Page = (): VNodeChild => {
+      provide(User, 'anna')
+      watched(from, seen)
+      return h(Suspense, { fallback: 'wait' }, h((() => new Promise(() => {})) as unknown as ComponentFn, null))
+    }
+    const reader = runWithRequestContext(async () => renderToStream(h(Page, null)).getReader(), {
+      request: requestOf('anna'),
+    })
+    const page = await reader
+    await page.read()
+    const ben = await visit('ben')
+    await ben.run(() => void page.cancel())
+    expect(seen.map((line) => line.split(' ')[2])).toEqual(['anna', 'anna', 'anna'])
+    await ben.end()
+  })
+})
+
+test('onUpdate hooks run in the request of the effect', async () => {
+  const from = sources()
+  const seen: string[] = []
+  const anna = await visit('anna')
+  const ben = await visit('ben')
+  const scope: EffectScope = effectScope()
+  await anna.run(() => {
+    scope.addUpdateHook(() => seen.push(here()))
+    setCurrentScope(scope)
+    effect(() => void from.count())
+    setCurrentScope(null)
+  })
+  await ben.run(() => from.count.set(1))
+  await tick()
+  scope.stop()
+  expect(seen).toEqual([all('anna')])
+  await Promise.all([anna.end(), ben.end()])
+})
+
+test('a late boundary: in its request until the page has ended', async () => {
+  const from = sources()
+  const seen: string[] = []
+  const longer = effectScope()
+  const Late = (async () => {
+    await tick(2)
+    longer.runInScope(() => effect(() => void (from.count(), seen.push(cookie()))))
+    return null
+  }) as unknown as ComponentFn
+  const Slow = (async () => (await tick(10), null)) as unknown as ComponentFn
+  const anna = await visit('anna')
+  const ben = await visit('ben')
+  const page = await anna.run(() =>
+    renderToStream(
+      h('div', null, h(Suspense, { fallback: 'a' }, h(Late, null)), h(Suspense, { fallback: 'b' }, h(Slow, null))),
+    ).getReader(),
+  )
+  await tick(5)
+  await ben.run(() => from.count.set(1))
+  while (!(await page.read()).done);
+  await anna.end()
+  await ben.run(() => from.count.set(2))
+  longer.stop()
+  expect(seen).toEqual(['anna', 'anna', 'nobody'])
+  await ben.end()
+})
+
+test('a page rendered inside a page keeps its own', async () => {
+  const from = sources()
+  const seen: Record<string, string[]> = { outer: [], inner: [] }
+  const mark = (name: string) => {
+    provide(User, name)
+    effect(() => void (from.count(), seen[name]!.push(useContext(User))))
+  }
+  const Wait = (async () => (await tick(2), from.count.set(from.count.peek() + 1), null)) as unknown as ComponentFn
+  const Inner = (): VNodeChild => (mark('inner'), h(Wait, null))
+  const Outer = (async () => {
+    mark('outer')
+    await runWithRequestContext(() => renderToString(h(Inner, null)), { request: requestOf('inner') })
+    return h(Wait, null)
+  }) as unknown as ComponentFn
+  await renderToString(h(Outer, null))
+  expect(seen.inner).toEqual(['inner', 'inner'])
+  expect(new Set(seen.outer)).toEqual(new Set(['outer']))
+})
+
+test('one listener given twice is called once per write', async () => {
+  const from = sources()
+  let calls = 0
+  const listener = () => void calls++
+  const anna = await visit('anna')
+  const [stop] = await anna.run(() => [from.count.subscribe(listener), from.count.subscribe(listener)] as const)
+  from.count.set(1)
+  expect(calls).toBe(1)
+  stop()
+  from.count.set(2)
+  expect(calls).toBe(1)
+  await anna.end()
+})
+
+describe('a listener of the application given in several requests', () => {
+  /** Every channel that takes a function of the application. */
+  const channels: [string, (from: Sources, run: () => void) => () => void][] = [
+    ['signal.subscribe', ({ count }, run) => count.subscribe(run)],
+    ['signal.direct', ({ count }, run) => count.direct(run)],
+    ['computed.direct', ({ double }, run) => (double(), double.direct(run))],
+    ['selector.subscribe', ({ is }, run) => is.subscribe(1, run)],
+  ]
+  // A development build wraps what the others get, so there one function is two listeners, as before.
+  test.each(channels.slice(0, 1))('%s: is called once per write, however many requests have ended', async (_channel, give) => {
+    const from = sources()
+    let calls = 0
+    const shared = () => void calls++
+    for (let i = 0; i < 50; i++) {
+      const anna = await visit('anna')
+      await anna.run(() => give(from, shared))
+      await anna.end()
+    }
+    from.count.set(1)
+    expect(calls).toBe(1)
+  })
+
+  test.each(channels)('%s: of two open requests, it runs in the one that writes, and for a third one in none', async (channel, give) => {
+    // The selector was created outside a request, so it reads its source there: none of the two calls the listener.
+    const direct = channel !== 'selector.subscribe'
+    const from = sources()
+    const seen: string[] = []
+    const shared = () => void seen.push(here())
+    const [anna, ben, cleo] = await Promise.all(users.map(visit))
+    const written = async (visitor: typeof anna) => {
+      seen.length = 0
+      await visitor!.run(() => from.count.set(from.count.peek() === 1 ? 0 : 1))
+
+      return [...new Set(seen)]
+    }
+    await anna!.run(() => give(from, shared))
+    expect(await written(cleo)).toEqual([all('anna')])
+    await ben!.run(() => give(from, shared))
+    expect(await written(anna)).toEqual([direct ? all('anna') : nobody])
+    expect(await written(ben)).toEqual([direct ? all('ben') : nobody])
+    expect(await written(cleo)).toEqual([nobody])
+    await anna!.end()
+    expect(await written(cleo)).toEqual([all('ben')])
+    await ben!.end()
+    expect(await written(cleo)).toEqual([nobody])
+    await cleo!.end()
+  })
+
+  test.each(channels)('%s: given at startup too, it runs in no request, and its error is thrown', async (channel, give) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const from = sources()
+    const seen: string[] = []
+    const shared = () => {
+      seen.push(here())
+      if (from.count.peek() === 1) throw new Error('the listener failed')
+    }
+    give(from, shared)
+    const [anna, ben] = await Promise.all([visit('anna'), visit('ben')])
+    await anna.run(() => give(from, shared))
+    seen.length = 0
+    const thrown = await ben.run(() => from.count.set(1)).catch((err) => err)
+    expect([...new Set(seen)]).toEqual([nobody])
+    // A selector calls its listeners from an effect, which reports the error.
+    expect(thrown ?? log.mock.calls[0]?.[1]).toEqual(new Error('the listener failed'))
+    expect(log).toHaveBeenCalledTimes(channel === 'selector.subscribe' ? 1 : 0)
+    log.mockRestore()
+    await Promise.all([anna.end(), ben.end()])
+  })
+
+  test('its error is thrown in the request that writes only when that one gave it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const from = sources()
+    const shared = (): void => {
+      throw new Error('the listener failed')
+    }
+    const [anna, ben, cleo] = await Promise.all(users.map(visit))
+    await anna!.run(() => from.count.subscribe(shared))
+    await ben!.run(() => from.count.subscribe(shared))
+    await expect(anna!.run(() => from.count.set(1))).rejects.toThrow('the listener failed')
+    expect(log).not.toHaveBeenCalled()
+    await cleo!.run(() => from.count.set(2))
+    from.count.set(3)
+    expect(log.mock.calls).toEqual(Array.from({ length: 2 }, () => [expect.stringMatching(/^\[pyreon\]/i), new Error('the listener failed')]))
+    log.mockRestore()
+    await Promise.all([anna!.end(), ben!.end(), cleo!.end()])
+  })
+})
+
+test('a request that has ended writes: its own callback runs in no request', async () => {
+  const from = sources()
+  const seen: string[] = []
+  const longer = effectScope()
+  const anna = await visit('anna')
+  let late!: Promise<void>
+  await anna.run(() => {
+    longer.runInScope(() => effect(() => void (from.count(), seen.push(cookie()))))
+    late = tick(20).then(() => from.count.set(1))
+  })
+  await anna.end()
+  await late
+  longer.stop()
+  expect(seen).toEqual(['anna', 'nobody'])
+})
+
+test('an AsyncLocalStorage of the application is the one of whoever writes', async () => {
+  const from = sources()
+  const own = new AsyncLocalStorage<string>()
+  const seen: string[] = []
+  const anna = await visit('anna')
+  await anna.run(() => own.run('anna', () => effect(() => void (from.count(), seen.push(`${cookie()} ${own.getStore()}`)))))
+  own.run('ben', () => from.count.set(1))
+  expect(seen).toEqual(['anna anna', 'anna ben'])
+  await anna.end()
+})
+
+test('nothing keeps a request that has ended', async () => {
+  const from = sources()
+  const longer = effectScope()
+  const requests: WeakRef<Request>[] = []
+  const visitOnce = async (): Promise<void> => {
+    const anna = await visit('anna')
+    await anna.run(() => {
+      requests.push(new WeakRef(_currentRequest()!))
+      longer.runInScope(() => {
+        for (const [, create] of kinds) create(from, () => {})
+      })
+    })
+    await anna.end()
+  }
+  for (let i = 0; i < 20; i++) await visitOnce()
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc') as () => void
+  for (let i = 0; i < 5; i++) {
+    await tick(0)
+    gc()
+  }
+  expect(requests).toHaveLength(20)
+  expect(requests.filter((ref) => ref.deref() !== undefined)).toHaveLength(0)
+  longer.stop()
+})
