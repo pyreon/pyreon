@@ -81,6 +81,10 @@ jobs:
           echo "$HOME/gradle-dist/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
       # Read-only: native-device.yml (main) is the one writer. The scaffold pins the
       # examples' AGP and Kotlin, so a hit holds every plugin this configuration resolves.
+      # Since 2026-12-22 the device lane saves one store per Android shard
+      # (`gradle-deps-<os>-g<version>-<shard>-<hash>`), so the exact key below no
+      # longer exists and the restore-keys prefix restores the newest shard store;
+      # every shard builds apps on the same AGP and Kotlin plugins.
       - name: Restore Gradle dependency cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

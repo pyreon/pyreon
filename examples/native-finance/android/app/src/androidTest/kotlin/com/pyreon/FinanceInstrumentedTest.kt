@@ -80,6 +80,12 @@ class FinanceInstrumentedTest {
     // The useAuth READ. The emit renders `Text(text = "${auth.status.value}")`
     // over the PyreonAuth container's Compose MutableState, so the rendered
     // string is live container state — not a literal in the shared source.
+    // TEMPORARY: proves the Android result job goes red when one shard fails. Reverted by the next commit.
+    @Test
+    fun temporaryFailClosedProof() {
+        throw AssertionError("[Pyreon] temporary fail-closed proof")
+    }
+
     @Test
     fun launchesOnLoginWithSignedOutAuthState() {
         composeRule.onNodeWithTag("login-page").assertIsDisplayed()

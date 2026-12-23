@@ -194,7 +194,9 @@ describe('native-inputs-fingerprint — what MUST move it', () => {
 })
 
 describe('native-inputs-fingerprint — the workflow is hashed per platform lane', () => {
-  const workflow = (opts: { ios?: string; iosShard?: string; android?: string; changes?: string; env?: string } = {}) =>
+  const workflow = (
+    opts: { ios?: string; iosShard?: string; android?: string; androidShard?: string; changes?: string; env?: string } = {},
+  ) =>
     [
       `env:\n  TOOL: ${opts.env ?? '1'}`,
       'jobs:',
@@ -204,6 +206,8 @@ describe('native-inputs-fingerprint — the workflow is hashed per platform lane
       `    steps: [${opts.iosShard ?? 'a'}]`,
       '  ios-build:',
       `    steps: [${opts.ios ?? 'a'}]`,
+      '  android-shard:',
+      `    steps: [${opts.androidShard ?? 'a'}]`,
       '  android-build:',
       `    steps: [${opts.android ?? 'a'}]`,
       '',
@@ -212,11 +216,12 @@ describe('native-inputs-fingerprint — the workflow is hashed per platform lane
     write('.github/workflows/native-device.yml', text)
     return fp()
   }
-  it('an edit to the Android job moves the Android apps only', () => {
+  it('an edit to the Android aggregator or to the Android shards moves the Android apps only', () => {
     const before = withWorkflow(workflow())
-    const after = withWorkflow(workflow({ android: 'b' }))
-    expect(after.apps['android:demo']).not.toBe(before.apps['android:demo'])
-    expect(after.apps['ios:demo']).toBe(before.apps['ios:demo'])
+    for (const after of [withWorkflow(workflow({ android: 'b' })), withWorkflow(workflow({ androidShard: 'b' }))]) {
+      expect(after.apps['android:demo']).not.toBe(before.apps['android:demo'])
+      expect(after.apps['ios:demo']).toBe(before.apps['ios:demo'])
+    }
   })
   it('an edit to the iOS aggregator or to the iOS shards moves the iOS apps only', () => {
     const before = withWorkflow(workflow())

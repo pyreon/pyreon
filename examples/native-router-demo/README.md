@@ -132,7 +132,7 @@ bun install
 
 #1453 (the synthetic `data class UserPageParam` emit bug, synthesized from
 `params: { id: string }` prop annotation) has merged, and CI wiring has since
-landed too: `.github/workflows/native-device.yml`'s `android-build` job runs
+landed too: `.github/workflows/native-device.yml`'s `android-shard` job runs
 this directory's `scripts/build-ios.sh` → `gradle assembleDebug` →
 `gradle connectedCheck` (Espresso on an emulator) whenever `ANDROID_APPS`
 includes `router-demo`, mirroring the `native-counter/android` pattern (same

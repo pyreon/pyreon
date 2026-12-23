@@ -57,7 +57,11 @@ name: Native Device Build
 # job NAMED "iOS — xcodebuild (Simulator SDK)" (`ios-build`) is a Linux
 # aggregator over them that fails closed: success, or a skip of a lane the
 # selection did not pick, passes; failure, cancellation, a missing result or
-# a skip of a selected lane fails. See the comment above `ios-build`.
+# a skip of a selected lane fails. See the comment above `ios-build`. The
+# Android work is split the same way: two emulator shards (`android-shard`)
+# behind the aggregator NAMED "Android — gradlew assembleDebug"
+# (`android-build`). Both lanes share one app → shard planner,
+# scripts/native-shards.sh.
 
 on:
   workflow_dispatch:
@@ -153,8 +157,8 @@ jobs:
     # finalisation, which runs after a failed or timed-out step too
     # (actions/runner JobRunner.cs → JobExtension.FinalizeJob). So a lane
     # may see a `none` from the path decision while `changes` is not
-    # success; both shards then run and select nothing (scripts/ios-shards.sh
-    # reads `none` as an empty selection).
+    # success; every shard of that platform then runs and selects nothing
+    # (scripts/native-shards.sh reads `none` as an empty selection).
     timeout-minutes: 48
     permissions:
       contents: read
@@ -168,11 +172,13 @@ jobs:
       # lanes.
       ios-apps: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}
       android-apps: ${{ steps.compare.outputs.android-apps || steps.detect.outputs.android-apps }}
-      # The iOS shards that have work, as a JSON array (`["a"]`), for the
-      # `ios-shard` matrix. EMPTY when nothing was planned (no iOS app
-      # selected, or this job failed before planning); the matrix then falls
-      # back to every shard, and each shard selects its own apps.
+      # The iOS / Android shards that have work, as a JSON array (`["a"]`),
+      # for the `ios-shard` / `android-shard` matrix. EMPTY when nothing was
+      # planned (no app of that platform selected, or this job failed before
+      # planning); the matrix then falls back to every shard, and each shard
+      # selects its own apps.
       ios-shards: ${{ steps.plan.outputs.ios-shards }}
+      android-shards: ${{ steps.plan.outputs.android-shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
@@ -202,16 +208,17 @@ jobs:
           # Fail-closed: any diff failure → run=true.
           # An edit to THIS file selects a platform only when that platform's own
           # job blocks (or the top-level env/permissions/defaults) changed, so a
-          # Linux-only or Android-only edit leaves the iOS lane alone. The iOS
-          # lane is two blocks: the `ios-shard` matrix and the `ios-build`
-          # aggregator that carries the required check name.
+          # Linux-only or Android-only edit leaves the iOS lane alone. Each
+          # lane is two blocks: the shard matrix (`ios-shard`, `android-shard`)
+          # and the aggregator that carries the required check name
+          # (`ios-build`, `android-build`).
           # The changed set and its base come from scripts/diff-base.ts (the
           # merge commit's first parent), the same as every other workflow. A
           # base this checkout cannot supply fails the step with a [Pyreon]
           # message; a failed `changes` job runs every lane downstream.
           FILES=$(bun scripts/diff-base.ts --files)
           BASE=$(bun scripts/diff-base.ts)
-          printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --base="$BASE" --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-shard,ios-build --android-jobs=android-build
+          printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --base="$BASE" --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-shard,ios-build --android-jobs=android-shard,android-build
           # The `native-device` label is the manual "run everything" switch.
           # Appended LAST: a later GITHUB_OUTPUT line for the same key wins.
           if [ "${{ contains(github.event.pull_request.labels.*.name, 'native-device') }}" = "true" ]; then
@@ -289,20 +296,24 @@ jobs:
           bun scripts/native-inputs-fingerprint.ts --compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" \
             --ios="${IOS:-all}" --android="${ANDROID:-all}" >> "$GITHUB_OUTPUT"
 
-      # Which iOS shards have work, from the final selection, so a shard whose
-      # apps are all unselected takes no macOS runner. NOT continue-on-error:
-      # a map error (an app in no shard, or in two) fails this job, which runs
-      # every lane, and each shard then fails on the same error.
-      - name: Plan the iOS shards
+      # Which iOS and Android shards have work, from the final selection, so a
+      # shard whose apps are all unselected takes no runner. NOT
+      # continue-on-error: a map error (an app in no shard, or in two) fails
+      # this job, which runs every lane, and each shard then fails on the same
+      # error.
+      - name: Plan the device-lane shards
         id: plan
         timeout-minutes: 2
         env:
           IOS_SELECTED: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}
+          ANDROID_SELECTED: ${{ steps.compare.outputs.android-apps || steps.detect.outputs.android-apps }}
         run: |
           set -euo pipefail
-          plan=$(bash scripts/ios-shards.sh plan)
-          echo "iOS selection '${IOS_SELECTED:-<empty: all>}' → shards ${plan:-<none>}"
-          echo "ios-shards=$plan" >> "$GITHUB_OUTPUT"
+          ios=$(bash scripts/native-shards.sh ios plan)
+          android=$(bash scripts/native-shards.sh android plan)
+          echo "iOS selection '${IOS_SELECTED:-<empty: all>}' → shards ${ios:-<none>}"
+          echo "Android selection '${ANDROID_SELECTED:-<empty: all>}' → shards ${android:-<none>}"
+          { echo "ios-shards=$ios"; echo "android-shards=$android"; } >> "$GITHUB_OUTPUT"
 
   # ── iOS: two macOS shards + the required-check aggregator ──────────────
   # The iOS work runs as up to TWO macOS shards (`ios-shard`, a matrix); the
@@ -359,7 +370,7 @@ jobs:
     #        + the counter iPad test + Swift unit  => ~44-46 min
     #
     # The app → shard map is IOS_SHARDS below. Every app key a step selects by
-    # must be in EXACTLY ONE shard: scripts/ios-shards.sh fails the `changes`
+    # must be in EXACTLY ONE shard: scripts/native-shards.sh fails the `changes`
     # job and the shard otherwise (an app in no shard would silently never
     # run), and `native-macos-lane.test.ts` checks the map against the steps
     # and against every examples/native-*/ios app on disk. To add an app: give
@@ -370,7 +381,7 @@ jobs:
     # it (`ios-shards`), so a PR that selects only shard a's apps takes ONE
     # macOS runner. When `changes` planned nothing (it failed), the matrix
     # falls back to every shard and each selects its own apps. The plan is
-    # never an empty list (scripts/ios-shards.sh prints nothing instead, and
+    # never an empty list (scripts/native-shards.sh prints nothing instead, and
     # fails when an app is selected but no shard has work), and GitHub fails
     # a job whose matrix is empty, so an empty matrix cannot pass the
     # aggregator.
@@ -438,7 +449,7 @@ jobs:
       # The first step narrows it to this shard's apps as IOS_APPS.
       IOS_SELECTED: ${{ needs.changes.outputs.ios-apps || 'all' }}
       # app → shard. Each key in exactly one shard (checked by
-      # scripts/ios-shards.sh, which reads this line from the file).
+      # scripts/native-shards.sh, which reads this line from the file).
       IOS_SHARDS: 'a=router-demo tasks finance;b=todomvc showcase counter'
     steps:
       - name: Checkout
@@ -454,9 +465,16 @@ jobs:
       - name: Select this shard's apps
         env:
           SHARD: ${{ matrix.shard }}
+          PLANNED: ${{ needs.changes.outputs.ios-shards }}
         run: |
           set -euo pipefail
-          sel=$(bash scripts/ios-shards.sh select "$SHARD")
+          sel=$(bash scripts/native-shards.sh ios select "$SHARD")
+          # A PLANNED shard has work by definition. `none` is only right when
+          # nothing was planned (the matrix fell back to every shard).
+          if [ -n "$PLANNED" ] && printf '%s\n' "$sel" | grep -qx 'IOS_APPS=none'; then
+            echo "::error::[Pyreon] shard $SHARD was planned (${PLANNED}) but selected no iOS app from '$IOS_SELECTED'; it would pass without building anything. Check scripts/native-shards.sh."
+            exit 1
+          fi
           echo "shard $SHARD: selected='$IOS_SELECTED' → $(printf '%s' "$sel" | tr '\n' ' ')"
           echo "$sel" >> "$GITHUB_ENV"
 
@@ -1152,9 +1170,11 @@ jobs:
   #
   #   - the shards concluded `success`, or
   #   - they were `skipped` AND the selection expression (SELECTED, the
-  #     shards' own `if:` without `!cancelled()`) is false — the lane was
-  #     legitimately not selected (non-native PR, `none` after the
-  #     fingerprint, merge queue).
+  #     shards' own `if:` without `!cancelled()`) is false AND the `changes`
+  #     job planned no shard — the lane was legitimately not selected
+  #     (non-native PR, `none` after the fingerprint, merge queue). A plan
+  #     next to SELECTED=false means the two disagree (for example a lost
+  #     `native` output reads as "not native"), so it fails.
   #
   # Anything else fails it: `failure`, `cancelled`, an empty or unknown
   # result, and a skip while the lane WAS selected (a shard skipped for any
@@ -1163,7 +1183,7 @@ jobs:
   #
   # A `success` is only as good as the matrix: a shard left out of it never
   # ran. This job runs a CONSISTENCY check, not an independent one: it
-  # reruns scripts/ios-shards.sh `plan` on the same selection and compares
+  # reruns scripts/native-shards.sh `ios plan` on the same selection and compares
   # the result with the `ios-shards` output the matrix was built from. Same
   # script, same input, so it does not catch a wrong plan in the script
   # itself (the unit tests cover that); it catches the plumbing between them
@@ -1185,7 +1205,7 @@ jobs:
         timeout-minutes: 3
         with:
           sparse-checkout: |
-            scripts/ios-shards.sh
+            scripts/native-shards.sh
             .github/workflows/native-device.yml
           sparse-checkout-cone-mode: false
       - name: Every selected iOS shard passed (fail-closed)
@@ -1209,16 +1229,19 @@ jobs:
           case "${SHARDS}" in
             success)
               if [ -n "${PLANNED}" ]; then
-                want=$(bash scripts/ios-shards.sh plan)
+                want=$(bash scripts/native-shards.sh ios plan)
                 if [ "${want}" != "${PLANNED}" ]; then
-                  echo "::error::[Pyreon] the iOS matrix ran shards ${PLANNED}, but the selection '${IOS_SELECTED:-all}' needs ${want:-<none>}. The planned matrix must equal the plan, or a shard with work may not have run; check the 'Plan the iOS shards' step of the changes job."
+                  echo "::error::[Pyreon] the iOS matrix ran shards ${PLANNED}, but the selection '${IOS_SELECTED:-all}' needs ${want:-<none>}. The planned matrix must equal the plan, or a shard with work may not have run; check the 'Plan the device-lane shards' step of the changes job."
                   exit 1
                 fi
               fi
               echo "Every planned iOS shard succeeded (${PLANNED:-every shard})."
               ;;
             skipped)
-              if [ "${SELECTED}" = "false" ]; then
+              if [ -n "${PLANNED}" ]; then
+                echo "::error::[Pyreon] the iOS shards were skipped although ${PLANNED} were planned (selected='${SELECTED}'). A skip is accepted only when no shard was planned; check the outputs of the changes job."
+                exit 1
+              elif [ "${SELECTED}" = "false" ]; then
                 echo "The iOS lane was not selected for this run; the shards were skipped by the path decision."
               else
                 echo "::error::[Pyreon] the iOS shards were skipped although the lane was selected (selected='${SELECTED}'). A skip is accepted only when the selection is false; re-run the workflow, and check the changes job."
@@ -1231,8 +1254,18 @@ jobs:
               ;;
           esac
 
-  android-build:
-    # Same gate as ios-shard — see the comment there.
+  # ── Android: two emulator shards + the required-check aggregator ───────
+  # Same shape as iOS: the Android work runs as up to TWO Linux shards
+  # (`android-shard`, a matrix), each with its own emulator, and the job that
+  # carries the required check name `Android — gradlew assembleDebug` is
+  # `android-build` below, a Linux aggregator that passes only when the
+  # shards passed or were legitimately skipped.
+  #
+  # THE SELECTION EXPRESSION IS WRITTEN TWICE, as for iOS: here, and as
+  # `SELECTED` in `android-build`. They must stay identical apart from
+  # `!cancelled()`; `native-macos-lane.test.ts` compares them. The gate is the
+  # iOS lane's (see the comment above `ios-shard`) with `android-apps`.
+  android-shard:
     needs: [changes]
     if: >-
       github.event_name != 'merge_group' && !cancelled() && (
@@ -1242,27 +1275,77 @@ jobs:
         (needs.changes.outputs.native == 'true' &&
          needs.changes.outputs.android-apps != 'none')
       )
-    name: Android — gradlew assembleDebug
-    runs-on: ubuntu-latest
-    # 60, not 40: the fetch-arc run data showed 40 is AT the wire —
-    # attempt 1 timed out BOTH jobs at ~40:01/40:30; attempt 2's iOS
-    # finished at 38.8 and Android timed out INSIDE the final (tasks)
-    # Espresso step with every prior step green.
+    name: Android shard ${{ matrix.shard }}
+    # TWO shards, each building and emulator-testing ITS OWN apps: an app's
+    # APK build and its emulator test never leave the shard that owns them.
+    # What each shard repeats is the prelude (checkout .. Build lib/, median
+    # 1.5 min), the first Gradle build's warm-up (the first assembleDebug of
+    # a job took 2.0 min median against 0.4 for every later one) and the
+    # first emulator boot's AVD creation (114 s median against 46-57 s for
+    # every later boot).
     #
-    # DERIVED 2026-11-12 from seven runs (2026-11-11/12). Slowest green value
-    # of each part: prelude 3m, todomvc build 3.0 + emulator lanes 11.1,
-    # finance 0.6 + 2.8, counter 0.5 + 4.8, router-demo 0.4 + 5.8, tasks
-    # 0.6 + 6.2 => 39m if every step is at its worst at once (observed totals
-    # 25-37m). 60 is that sum +54%: the emulator steps are the noisy part
-    # (each cold-boots its own emulator, 60-65 s of every step), and the
-    # per-step timeouts below are what catch a hang, in 15-20 minutes.
-    timeout-minutes: 60
+    # Why two: the one-job lane took 34-56 min (median 44.1 over 25 green
+    # runs, 2026-12) and hit its 60-minute ceiling on a slow runner (run
+    # 50941144623, cancelled in the tasks Espresso step). About 5.3 min of
+    # every run was emulator cold boots, one per emulator step; the rest is
+    # Gradle and the tests, which only a split can shorten.
+    #
+    # The split is by the medians of those 25 runs (APK build + emulator
+    # step, minutes; todomvc's emulator step less the ~1 min first-boot extra
+    # it carried as the job's first emulator step, and its APK build less the
+    # ~1.6 min first-Gradle warm-up, since every shard pays both once):
+    #
+    #   a: todomvc 0.45 + 9.35 + router-demo 0.43 + 9.38 + showcase 0.40
+    #        => ~20.0 + per-shard fixed ~4.1 => ~24 min
+    #   b: counter 0.38 + 7.97 + tasks 0.48 + 7.62 + finance 0.42 + 3.15
+    #        => ~20.0 + per-shard fixed ~4.1 => ~24 min
+    #
+    # The app → shard map is ANDROID_SHARDS below. Every app key a step
+    # selects by must be in EXACTLY ONE shard: scripts/native-shards.sh fails
+    # the `changes` job and the shard otherwise, and
+    # `native-macos-lane.test.ts` checks the map against the steps and against
+    # every examples/native-*/android app on disk. To add an app: give its
+    # steps the usual `contains(format(' {0} ', env.ANDROID_APPS), ' <key> ')`
+    # condition and add the key to the shard whose total stays the smaller.
+    #
+    # The matrix holds only the shards that have work: the `changes` job
+    # plans it (`android-shards`); when `changes` planned nothing (it failed),
+    # the matrix falls back to every shard and each selects its own apps. The
+    # plan is never an empty list (see the iOS comment for why that matters).
+    runs-on: ubuntu-latest
+    strategy:
+      # A failing shard must not cancel the other: both verdicts are needed
+      # (and a cancelled cell is a failure for the aggregator anyway).
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.android-shards || '["a","b"]') }}
+    # DERIVED from the slowest green value of each step over the same 25
+    # runs (2026-12), summed per shard:
+    #
+    #   prelude (Set up job .. Build lib/, Enable KVM)       2.5 (both)
+    #   a: todomvc APK 3.0 (the first Gradle build) + emulator 12.9
+    #      + router-demo APK 0.7 + emulator 11.2 + showcase 0.6
+    #      + emits/asserts 0.1                                => ~31m
+    #   b: finance APK 3.0 (now the first Gradle build: todomvc's slowest)
+    #      + emulator 3.8 + first-boot extra 1.1 + counter 0.5 + 10.2
+    #      + tasks 0.7 + 10.7 + emits 0.1                     => ~32.6m
+    #
+    # 50 is the larger sum +53%, the margin the one-job timeout had (60 for
+    # 39m, +54%): the emulator steps are the noisy part, and a slow runner
+    # stretched a whole run past 60 min once (run 50941144623). Each emulator
+    # step keeps its own `timeout-minutes` (15-20), so a hang fails in that
+    # step, by name, instead of at the job ceiling.
+    timeout-minutes: 50
     permissions:
       contents: read
-    # Which apps this run tests (see the `changes` job). EMPTY → `all`,
-    # so a decide that never produced a value cannot shrink the lanes.
     env:
-      ANDROID_APPS: ${{ needs.changes.outputs.android-apps || 'all' }}
+      # Which apps the run selected (see the `changes` job). EMPTY → `all`,
+      # so a decide that never produced a value cannot shrink the lanes.
+      # The first step narrows it to this shard's apps as ANDROID_APPS.
+      ANDROID_SELECTED: ${{ needs.changes.outputs.android-apps || 'all' }}
+      # app → shard. Each key in exactly one shard (checked by
+      # scripts/native-shards.sh, which reads this line from the file).
+      ANDROID_SHARDS: 'a=todomvc router-demo showcase;b=counter tasks finance'
       # The pinned Gradle distribution (see "Install Gradle"). Job-level so the
       # distribution cache can key on it.
       GRADLE_VERSION: '9.9.1'
@@ -1270,18 +1353,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Narrows the run's selection to this shard: ANDROID_APPS becomes the
+      # selected apps this shard owns (space-separated), or `none`. Every
+      # later step is gated on it, so a shard with nothing to do (only when
+      # `changes` planned nothing) ends here, in seconds. FAIL-CLOSED: the
+      # job fails when an app the workflow selects by (or one the run
+      # selected) is in no shard, or in two.
+      - name: Select this shard's apps
+        env:
+          SHARD: ${{ matrix.shard }}
+          PLANNED: ${{ needs.changes.outputs.android-shards }}
+        run: |
+          set -euo pipefail
+          sel=$(bash scripts/native-shards.sh android select "$SHARD")
+          # A PLANNED shard has work by definition. `none` is only right when
+          # nothing was planned (the matrix fell back to every shard).
+          if [ -n "$PLANNED" ] && printf '%s\n' "$sel" | grep -qx 'ANDROID_APPS=none'; then
+            echo "::error::[Pyreon] shard $SHARD was planned (${PLANNED}) but selected no Android app from '$ANDROID_SELECTED'; it would pass without building anything. Check scripts/native-shards.sh."
+            exit 1
+          fi
+          echo "shard $SHARD: selected='$ANDROID_SELECTED' → $sel"
+          echo "$sel" >> "$GITHUB_ENV"
+
       - name: Setup Bun
+        if: env.ANDROID_APPS != 'none'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
 
       - name: Setup JDK
+        if: env.ANDROID_APPS != 'none'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: '25'
 
       - name: Setup Android SDK
+        if: env.ANDROID_APPS != 'none'
         # First-party action for the SDK command-line tools. Keep `packages`
         # explicit: the action's default includes the obsolete `tools` package,
         # which currently resolves to an emulator download. A transient/corrupt
@@ -1295,6 +1403,7 @@ jobs:
           packages: platform-tools
 
       - name: Cache the pinned Gradle distribution
+        if: env.ANDROID_APPS != 'none'
         # Immutable and sha256-pinned, so a cache hit removes the live dependency on
         # services.gradle.org, whose 504s outlasted the 3x5s retry on 2026-11-09 (#4143).
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1308,6 +1417,7 @@ jobs:
           key: dl-gradle-${{ env.GRADLE_VERSION }}
 
       - name: Install Gradle (pinned distribution + sha256)
+        if: env.ANDROID_APPS != 'none'
         # The android examples pin AGP 9.4.1 (needs Gradle 9.6+) but ship no
         # `gradlew` wrapper, so install Gradle directly. KEEP THIS IN LOCKSTEP
         # WITH AGP: raising AGP without raising GRADLE_VERSION fails at
@@ -1338,6 +1448,7 @@ jobs:
           echo "$HOME/gradle-dist/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
 
       - name: Verify gradle availability
+        if: env.ANDROID_APPS != 'none'
         run: gradle --version
 
       # Gradle's dependency store, restored from main. Measured 2026-09-22 (run
@@ -1348,22 +1459,33 @@ jobs:
       # store, so a version bump downloads only what changed. SAVED ON MAIN ONLY
       # (end of job) — one writer per artifact, and the repo's 10 GB cache
       # budget cannot carry a per-PR copy of a multi-hundred-MB store.
+      # ONE STORE PER SHARD (the `matrix.shard` in the key): a shard resolves
+      # only its own apps' dependencies, and an exact hit is never saved
+      # again, so a store shared by both shards would hold whichever shard
+      # saved first, and the other would download its difference on every run
+      # (#5124's class). The restore falls back to this shard's newest store,
+      # then to any store of the Gradle version (the other shard's, or the
+      # pre-shard one).
       - name: Restore Gradle dependency cache
         id: gradle-cache
+        if: env.ANDROID_APPS != 'none'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/jars-9
             ~/.gradle/caches/transforms-4
-          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
-          restore-keys: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-
+          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ matrix.shard }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ matrix.shard }}-
+            gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-
 
       # #5124: nights that restored the store as an exact hit still fetched a
       # plugin marker from the network and failed on it. This prints what the
       # restore delivered, so a log shows whether the store held the marker.
       # Diagnostic only.
       - name: Report the restored Gradle store
+        if: env.ANDROID_APPS != 'none'
         run: |
           store="$HOME/.gradle/caches/modules-2"
           echo "exact hit: ${{ steps.gradle-cache.outputs.cache-hit || 'false' }}; restored from: ${{ steps.gradle-cache.outputs.cache-matched-key || 'nothing' }}"
@@ -1388,6 +1510,7 @@ jobs:
       # packages whose source changed. Measured before this: every native job
       # rebuilt all 76 packages from nothing — ~150 s of a ~210 s install.
       - name: Restore source-hashed lib/ (read-only)
+        if: env.ANDROID_APPS != 'none'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1397,6 +1520,7 @@ jobs:
           restore-keys: |
             bootstrap-ubuntu-
       - name: Install workspace deps (bootstraps @pyreon/native-cli)
+        if: env.ANDROID_APPS != 'none'
         run: |
           # Retry the install — a transient registry tarball-extract flake
           # (`Fail extracting tarball for "@biomejs/cli-…"`) on the Android
@@ -1417,10 +1541,11 @@ jobs:
           echo "::error::bun install failed after 3 attempts"
           exit 1
       - name: Build lib/ (incremental over the restored cache; the preBuildScript needs @pyreon/native-cli built)
+        if: env.ANDROID_APPS != 'none'
         run: bun scripts/bootstrap.ts
 
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt)
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
         working-directory: examples/native-todomvc/android
         run: bash ../scripts/build-android.sh
 
@@ -1428,7 +1553,7 @@ jobs:
       # retries a failed dependency DOWNLOAD (and only that), with a warning
       # naming the attempt. See the script for the measured reason.
       - name: Build debug APK
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
         working-directory: examples/native-todomvc/android
         run: bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
@@ -1438,13 +1563,14 @@ jobs:
       # Placed BEFORE the emulator/simulator test steps on purpose: a build-only
       # check must not be skipped because an earlier app's device test failed.
       - name: Emit Kotlin + build debug APK — native-showcase/android (build only)
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' showcase ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' showcase ')
         working-directory: examples/native-showcase/android
         run: |
           bash ../scripts/build-android.sh
           bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
       - name: Enable KVM for emulator
+        if: env.ANDROID_APPS != 'none'
         # `reactivecircus/android-emulator-runner` requires KVM
         # acceleration. ubuntu-latest GitHub-hosted runners support
         # nested virtualization but `/dev/kvm` needs explicit user
@@ -1455,7 +1581,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run Compose instrumented test on Android Emulator (Phase 2.2 launch-and-render smoke)
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
         # The Phase-2.2 counterpart to the iOS XCUITest step: BOOT an
         # Android Emulator, install the app, run the Compose test
         # asserting the root composable (testTag=todo-app, emitted from
@@ -1478,7 +1604,7 @@ jobs:
         # SHA-pinned per PinnedDependenciesID supply-chain hardening.
         # reactivecircus/android-emulator-runner@v2
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the shard's 50-minute job budget.
         timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1523,7 +1649,7 @@ jobs:
           script: |
             # No error dialogs; WebView without the Play services font provider (see the script).
             bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
-            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
+            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports-<shard>.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/todomvc.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/todomvc-media || true; exit 1; }
@@ -1543,7 +1669,7 @@ jobs:
             bash ../scripts/aab-smoke.sh
             adb -s emulator-5554 emu kill || true; sleep 5; pkill -9 -f '[q]emu-system' || true
       - name: Assert the release lane tested a minified RELEASE build
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
         # Two silent-vacuity holes this closes: minify dropped → the lane
         # passes against an unminified APK (mapping.txt is the R8 proof);
         # testBuildType toggle removed → `-PpyreonReleaseTests` is an
@@ -1559,24 +1685,24 @@ jobs:
       # text colour as a `Text(color = …)` CONSTRUCTOR ARG (SwiftUI uses a
       # modifier), so only a real `assembleDebug` proves that arg is type-correct.
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt) — native-finance/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
         working-directory: examples/native-finance/android
         run: bash ../scripts/build-android.sh
 
       - name: Build debug APK — native-finance/android (real-app gate)
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
         working-directory: examples/native-finance/android
         run: bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
       - name: Run Compose instrumented test on Android Emulator — native-finance/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' finance ')
         # SHA-pinned like the steps above. Asserts the COMPOSED flow (useForm
         # validation → the useAuth transition → a store-backed route guard → a
         # computed balance) on a real emulator — the Android counterpart of the
         # iOS XCUITest, so the "one source → both platforms" claim covers a real
         # app rather than a demo.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the shard's 50-minute job budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1596,7 +1722,7 @@ jobs:
           script: |
             # No error dialogs; WebView without the Play services font provider (see the script).
             bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
-            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
+            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports-<shard>.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/finance.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/finance-media || true; exit 1; }
@@ -1608,24 +1734,24 @@ jobs:
       # assembleDebug → connectedCheck.
 
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt) — native-counter/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
         working-directory: examples/native-counter/android
         run: bash ../scripts/build-android.sh
 
       - name: Build debug APK — native-counter/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
         working-directory: examples/native-counter/android
         run: bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
       - name: Run Espresso test on Android Emulator — native-counter/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' counter ')
         # SHA-pinned same as the TodoMVC step above so supply-chain
         # hardening is consistent. Fresh emulator boot per step
         # (reactivecircus/android-emulator-runner re-boots when invoked
         # multiple times in the same job) — an acceptable cost for this
         # job's runtime budget.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the shard's 50-minute job budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1652,7 +1778,7 @@ jobs:
           script: |
             # No error dialogs; WebView without the Play services font provider (see the script).
             bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
-            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
+            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports-<shard>.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/counter.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/counter-media || true; exit 1; }
@@ -1665,19 +1791,19 @@ jobs:
       # Phase C "router-demo-android no test coverage" gap.
 
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt) — native-router-demo/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
         working-directory: examples/native-router-demo/android
         run: bash ../scripts/build-android.sh
 
       - name: Build debug APK — native-router-demo/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
         working-directory: examples/native-router-demo/android
         run: bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
       - name: Run Espresso test on Android Emulator — native-router-demo/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the shard's 50-minute job budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1711,7 +1837,7 @@ jobs:
             bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             nohup bun ../scripts/ws-echo-server.ts > /tmp/ws-echo.log 2>&1 &
             adb reverse tcp:8790 tcp:8790
-            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
+            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports-<shard>.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/router-demo.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/router-demo-media || true; exit 1; }
@@ -1728,19 +1854,19 @@ jobs:
       # store-read guard + store mutation + typed-params detail.
 
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt) — native-tasks/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
         working-directory: examples/native-tasks/android
         run: bash ../scripts/build-android.sh
 
       - name: Build debug APK — native-tasks/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
         working-directory: examples/native-tasks/android
         run: bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh" assembleDebug --stacktrace
 
       - name: Run Espresso test on Android Emulator — native-tasks/android
-        if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the shard's 50-minute job budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1803,7 +1929,7 @@ jobs:
             adb reverse tcp:8792 tcp:8792
             # /webhost geolocation proof: give the emulator a fix (the test also accepts an answered-but-unavailable position).
             adb emu geo fix -122.0090 37.3349 || true
-            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
+            # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports-<shard>.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/tasks.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/tasks-media || true; exit 1; }
@@ -1832,7 +1958,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/jars-9
             ~/.gradle/caches/transforms-4
-          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ matrix.shard }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
 
       # `gradle connectedCheck` says only "There were failing tests. See the
       # report at: file:///…": no test name, no exception. On 2026-11-12 two
@@ -1858,7 +1984,9 @@ jobs:
       # Play services restarts of each step. Diagnostic only (always exits 0).
       - name: Count process-death signals in the Android logcat
         id: logcat-signals
-        if: always()
+        # Not in a shard with nothing to do: it set up no Bun and ran no
+        # emulator.
+        if: always() && env.ANDROID_APPS != 'none'
         run: bun scripts/native-android-logcat-signals.ts /tmp/android-logcat "$GITHUB_WORKSPACE/android-logcat-findings"
 
       # Only the implicated processes' lines (2 MB per app at most), and only
@@ -1868,7 +1996,7 @@ jobs:
         if: success() && steps.logcat-signals.outputs.found == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-logcat-findings
+          name: android-logcat-findings-${{ matrix.shard }}
           path: android-logcat-findings/
           retention-days: 7
           if-no-files-found: ignore
@@ -1884,7 +2012,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-connected-reports
+          name: android-connected-reports-${{ matrix.shard }}
           path: |
             examples/native-*-android/app/build/reports/androidTests/
             examples/native-*/android/app/build/reports/androidTests/
@@ -1894,6 +2022,79 @@ jobs:
             /tmp/stream-server.log
           retention-days: 14
           if-no-files-found: ignore
+
+  # ── The required check: `Android — gradlew assembleDebug` ──────────────
+  # Branch protection pins this exact name; NEVER rename it. Since 2026-12-22
+  # the job is a Linux aggregator over the two emulator shards above, with
+  # the iOS aggregator's rules (see the comment above `ios-build`): it passes
+  # only when the shards concluded `success` (and the matrix that ran equals
+  # the plan scripts/native-shards.sh recomputes from the same selection), or
+  # when they were `skipped` AND SELECTED (the shards' own `if:` without
+  # `!cancelled()`) is false AND no shard was planned. Anything else fails it,
+  # including a cancelled run (`always()`, so it still reports a red verdict).
+  android-build:
+    name: Android — gradlew assembleDebug
+    needs: [changes, android-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the shard plan
+        if: needs.android-shard.result == 'success' && needs.changes.outputs.android-shards != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          sparse-checkout: |
+            scripts/native-shards.sh
+            .github/workflows/native-device.yml
+          sparse-checkout-cone-mode: false
+      - name: Every selected Android shard passed (fail-closed)
+        env:
+          SHARDS: ${{ needs.android-shard.result }}
+          PLANNED: ${{ needs.changes.outputs.android-shards }}
+          ANDROID_SELECTED: ${{ needs.changes.outputs.android-apps }}
+          SELECTED: >-
+            ${{
+              github.event_name != 'merge_group' && (
+                github.event_name != 'pull_request' ||
+                needs.changes.result != 'success' ||
+                contains(github.event.pull_request.labels.*.name, 'native-device') ||
+                (needs.changes.outputs.native == 'true' &&
+                 needs.changes.outputs.android-apps != 'none')
+              )
+            }}
+        run: |
+          set -euo pipefail
+          echo "Android shards: result='${SHARDS}', lane selected='${SELECTED}'"
+          case "${SHARDS}" in
+            success)
+              if [ -n "${PLANNED}" ]; then
+                want=$(bash scripts/native-shards.sh android plan)
+                if [ "${want}" != "${PLANNED}" ]; then
+                  echo "::error::[Pyreon] the Android matrix ran shards ${PLANNED}, but the selection '${ANDROID_SELECTED:-all}' needs ${want:-<none>}. The planned matrix must equal the plan, or a shard with work may not have run; check the 'Plan the device-lane shards' step of the changes job."
+                  exit 1
+                fi
+              fi
+              echo "Every planned Android shard succeeded (${PLANNED:-every shard})."
+              ;;
+            skipped)
+              if [ -n "${PLANNED}" ]; then
+                echo "::error::[Pyreon] the Android shards were skipped although ${PLANNED} were planned (selected='${SELECTED}'). A skip is accepted only when no shard was planned; check the outputs of the changes job."
+                exit 1
+              elif [ "${SELECTED}" = "false" ]; then
+                echo "The Android lane was not selected for this run; the shards were skipped by the path decision."
+              else
+                echo "::error::[Pyreon] the Android shards were skipped although the lane was selected (selected='${SELECTED}'). A skip is accepted only when the selection is false; re-run the workflow, and check the changes job."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::[Pyreon] the Android shards concluded '${SHARDS:-<none>}'. Only success, or a skip of an unselected lane, passes; open the failed 'Android shard' job for the cause."
+              exit 1
+              ;;
+          esac
 
   # The nightly sticky-issue notifier lives in native-device-nightly-status.yml
   # (workflow_run): as a job here it put a "Nightly status → sticky issue" row,
