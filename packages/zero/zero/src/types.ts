@@ -117,7 +117,9 @@ export interface ISRConfig {
    *
    * Also bounds how long concurrent cold misses for one key wait for the
    * render they coalesced behind: past it, the waiting requests render for
-   * themselves and later requests stop joining that render. And it bounds how
+   * themselves and later requests stop joining that render. A visitor who
+   * leaves does not end the render they started, which is for the others too;
+   * past this time it ends once its visitor is gone. And it bounds how
    * long a purge (`revalidateNow` / `revalidateTag` / `revalidateAll`) waits
    * for a store write that was in progress when it was called.
    */

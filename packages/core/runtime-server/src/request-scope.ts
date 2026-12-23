@@ -56,17 +56,33 @@ export interface HandlerScope {
   release(): void
 }
 
+/** What a cache learns of one render from the handlers that got its request (see {@link _awaitRender}). */
+export interface AwaitedRender {
+  /** The request to hand on. */
+  readonly request: Request
+  /** What each handler that got it says, up to now. Empty: none got it. */
+  readonly marks: ReadonlySet<{ readonly perVisitor: boolean; readonly showedFallback: boolean }>
+  /** Whether its code gave a handler another request, one that no cache waits for: the page may be that one's. */
+  readonly calledOther: boolean
+  /** The answer ended, or nobody waits for it any more. Idempotent. */
+  end(): void
+}
+
 /** What the renderer installs. */
 export interface RequestScopeImpl {
   /** Open a handler scope for `request`, or join the active one opened for the same `Request`. */
   openHandler(request: Request): HandlerScope
+  /** See {@link _awaitRender}. */
+  awaitRender(request: Request, mayBeCopied: boolean, onHandler: () => void, signal: AbortSignal | undefined): AwaitedRender
+  /** See {@link _renderSignal}. */
+  renderSignal(request: Request): AbortSignal | undefined
   /** One more hold on the ACTIVE handler scope, or `undefined` outside one. */
   holdActive(): HandlerScope | undefined
   /** Mark the active request (handler or render frame) per-visitor. */
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
-  /** Whether a render of the active request showed an `<ErrorBoundary>` fallback. */
+  /** See {@link _requestShowedFallback}. */
   showedFallback(): boolean
   /** The status the shown fallbacks of the active request ask for (see `_requestFallbackStatus`). */
   fallbackStatus(): number | undefined
@@ -115,6 +131,32 @@ export function _openHandlerScope(request: Request): HandlerScope {
 }
 
 /**
+ * For a cache that hands `request` to a function it did not write: hear from
+ * every handler the request reaches whether its page is the same for everyone.
+ *
+ * Neither the async context nor the `Request` object can say it alone: a
+ * function that queues runs the handler in the context of another request, and
+ * a copy is another object. So a handler is found by the object, and with
+ * `mayBeCopied` also by a random token in a header of the request, which a copy
+ * keeps. `onHandler` runs when a handler is called at all: from then on a
+ * cache stores a page only when a handler answered for it. `signal` ends the
+ * render in place of the request's own (`_renderSignal`).
+ */
+export function _awaitRender(request: Request, mayBeCopied: boolean, onHandler: () => void, signal?: AbortSignal): AwaitedRender {
+  /* v8 ignore next -- the renderer installs `impl` when it loads; every caller loads it */
+  return getImpl()?.awaitRender(request, mayBeCopied, onHandler, signal) ?? { request, marks: new Set(), calledOther: false, end: () => {} }
+}
+
+/**
+ * What ends the render of `request` early: its own signal (the visitor left),
+ * or the one of the cache that waits for the render, which is for others too.
+ */
+export function _renderSignal(request: Request): AbortSignal | undefined {
+  /* v8 ignore next -- the renderer installs `impl` when it loads; every caller loads it */
+  return getImpl()?.renderSignal(request) ?? request.signal
+}
+
+/**
  * Wrap a server entry's request handler in the request's handler scope: the
  * scope opens before `handler` runs (or joins the one an outer entry opened
  * for the same `Request`), and every response leaves through
@@ -152,9 +194,11 @@ export function _requestPerVisitor(): boolean {
 }
 
 /**
- * Whether an `<ErrorBoundary>` rendered its fallback in place of a child that
- * threw during a render of the active request (#5185). The page answers 200,
- * but it is a degraded page: ISR never stores it (a revalidation keeps the
+ * Whether a render of the active request gave a page that is not whole: an
+ * `<ErrorBoundary>` rendered its fallback in place of a child that threw
+ * (#5185), a streamed `<Suspense>` kept its fallback (its content failed or
+ * did not come in time), or the render ended early (its signal was aborted).
+ * The page answers 200, but it is a degraded page: ISR never stores it (a revalidation keeps the
  * good page it has) and a prerender fails that path, as the 500 did before
  * boundaries worked on the server. No-op outside a request (false).
  */

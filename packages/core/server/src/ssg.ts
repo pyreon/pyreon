@@ -131,7 +131,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
       errors.push({
         path,
         error: new Error(
-          `[Pyreon] ${path} was not prerendered: a component threw while the page rendered, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
+          `[Pyreon] ${path} was not prerendered: a part of the page is missing. A component threw, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above), or a <Suspense> boundary was not ready within suspenseTimeoutMs. Fix the error or raise the timeout, or load the data in the route's loader.`,
         ),
       })
 

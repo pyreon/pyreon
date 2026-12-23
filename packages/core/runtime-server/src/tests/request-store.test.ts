@@ -18,6 +18,7 @@ const RENDERER = [
   // Steps of the render: held shells, buffers, error reports.
   'BoundaryAttempt',
   'createStreamOutput',
+  'markIncomplete', // only sets the mark
   'renderToStream',
   'reportStreamContained',
   'streamErrorBoundary',

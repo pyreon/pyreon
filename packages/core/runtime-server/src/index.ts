@@ -40,7 +40,7 @@ import {
 import { serverFallback } from './server-fallback'
 import { _setRenderPositionReader } from './render-position'
 import { RequestStore } from './request-store'
-import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
+import { type AwaitedRender, type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
@@ -488,7 +488,11 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
-  /** An `<ErrorBoundary>` rendered its fallback, or the stream left a failing component out, in a render of this request (see `_requestShowedFallback`): the page is not the page. */
+  /**
+   * The page is not the page (see `_requestShowedFallback`): in a render of this
+   * request an `<ErrorBoundary>` rendered its fallback, the stream left a failing
+   * component out or a late part unfinished, or the render ended early.
+   */
   showedFallback: boolean
   /**
    * The status each boundary that showed its fallback asks for (a route's
@@ -983,6 +987,8 @@ function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // module slot's: #5068).
   const active = _requests.renderer()
   const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? newMark())
+  // Code that renders for a request itself: a cache that waits for it hears what a handler would tell it.
+  if (request !== undefined) noteHandler(request, req.mark, undefined)
 
   return _requests.run(req, fn, req)
 }
@@ -1026,16 +1032,102 @@ function handlerScope(req: RequestCtx): HandlerScope {
   }
 }
 
+/** A render that a cache waits for (`_awaitRender`), inside the one an outer cache waits for. */
+interface RenderWait {
+  readonly marks: Set<VisitorMark>
+  calledOther: boolean
+  readonly onHandler: () => void
+  /** Ends the render, in place of the request's own signal. */
+  readonly signal: AbortSignal | undefined
+  readonly outer: RenderWait | undefined
+}
+
+const RENDER_HEADER = 'x-pyreon-render'
+// Both hold a render until its answer ends (`AwaitedRender.end`): by its request, and by the token in `RENDER_HEADER`.
+const _awaitedByRequest = new WeakMap<Request, RenderWait>()
+const _awaitedByToken = new Map<string, RenderWait>()
+
+function awaitedRender(request: Request): RenderWait | undefined {
+  const own = _awaitedByRequest.get(request)
+  if (own !== undefined || _awaitedByToken.size === 0) return own
+  // A value from outside is no token of a render: they are random, and never sent.
+  const token = request.headers.get(RENDER_HEADER)
+
+  return token === null ? undefined : _awaitedByToken.get(token)
+}
+
+/** A handler got `request` and answers with `mark`, called by the code of `caller`. */
+function noteHandler(request: Request, mark: VisitorMark, caller: Request | undefined): void {
+  const own = awaitedRender(request)
+  let awaited = own ?? (caller === undefined ? undefined : awaitedRender(caller))
+  for (; awaited !== undefined; awaited = awaited.outer) {
+    if (own === undefined) awaited.calledOther = true
+    else awaited.marks.add(mark)
+    awaited.onHandler()
+  }
+}
+
 _setRequestScopeImpl({
   openHandler(request) {
     const active = _requests.renderer()
+    const caller = active !== undefined && active.kind === 'handler' ? active : undefined
     // The same `Request` while its handler frame is open: zero's inner
     // `createHandler` behind its ISR gate. Anything else gets its own frame.
-    if (active !== undefined && active.kind === 'handler' && active.request === request && active.holds > 0) {
-      return handlerScope(holdRequest(active))
+    const req =
+      caller !== undefined && caller.request === request && caller.holds > 0
+        ? holdRequest(caller)
+        : newRequestCtx('handler', request, newMark())
+    noteHandler(request, req.mark, caller?.request)
+
+    return handlerScope(req)
+  },
+  awaitRender(request, mayBeCopied, onHandler, signal) {
+    const outer = awaitedRender(request)
+    const token = mayBeCopied ? crypto.randomUUID() : ''
+    // The token of an outer cache, or a value from outside.
+    const before = request.headers.get(RENDER_HEADER)
+    let sent = request
+    const awaited: RenderWait & AwaitedRender = {
+      marks: new Set<VisitorMark>(),
+      calledOther: false,
+      onHandler,
+      signal,
+      outer,
+      get request() {
+        return sent
+      },
+      end() {
+        if (_awaitedByToken.delete(token)) {
+          if (before === null) sent.headers.delete(RENDER_HEADER)
+          else sent.headers.set(RENDER_HEADER, before)
+        }
+        // The request may be served again, and an outer cache may still wait for it.
+        if (_awaitedByRequest.get(request) !== awaited) return
+        if (outer === undefined) _awaitedByRequest.delete(request)
+        else _awaitedByRequest.set(request, outer)
+      },
+    }
+    _awaitedByRequest.set(request, awaited)
+    if (!mayBeCopied) return awaited
+
+    _awaitedByToken.set(token, awaited)
+    try {
+      request.headers.set(RENDER_HEADER, token)
+    } catch {
+      // Deno and Workers: the headers of an incoming request cannot be set.
+      const headers = new Headers(request.headers)
+      headers.set(RENDER_HEADER, token)
+      sent = new Request(request, { headers })
+      _awaitedByRequest.set(sent, awaited)
     }
 
-    return handlerScope(newRequestCtx('handler', request, newMark()))
+    return awaited
+  },
+  renderSignal(request) {
+    let awaited = awaitedRender(request)
+    while (awaited !== undefined && awaited.signal === undefined) awaited = awaited.outer
+
+    return awaited?.signal
   },
   holdActive() {
     const active = _requests.renderer()
@@ -1447,12 +1539,23 @@ function chainCallerSignal(caller: AbortSignal | undefined, ac: AbortController)
 
 const _noop = (): void => {}
 
+/**
+ * The page of the active request is not whole: a part of it is missing, or its
+ * render ended early. ISR, SSG and `prerender()` never keep it, as they never
+ * keep a page that showed a fallback.
+ */
+function markIncomplete(): void {
+  const mark = _requests.renderer()?.mark
+  if (mark !== undefined) mark.showedFallback = true
+}
+
 /** Call a `renderToStream` hook; a throw is logged and yields `''` (the stream goes on). */
 function callStreamHook(hook: () => string, name: string): string {
   try {
     return hook()
   } catch (err) {
     console.error(`[Pyreon] renderToStream: options.${name} threw; the stream goes on without its output. Fix the hook so it returns a string.`, err)
+    markIncomplete()
 
     return ''
   }
@@ -1594,6 +1697,7 @@ export function renderToStream(
             // The request ends BEFORE the reader can observe the end.
             interleave()
             flush()
+            if (signal.aborted) markIncomplete()
             detachCaller()
             hold.release()
             try {
@@ -1603,6 +1707,7 @@ export function renderToStream(
             }
           })
           .catch((err) => {
+            markIncomplete()
             detachCaller()
             // Aborts are expected, not errors — close silently to mirror
             // a normal end-of-stream when the consumer hung up.
@@ -2226,9 +2331,8 @@ function logStreamComponentError(vnode: VNode, err: unknown): void {
  */
 function reportStreamContained(err: unknown, component: string): void {
   const mark = _requests.renderer()?.mark
-  // The page has a hole where the component failed: like a page that showed a
-  // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
-  if (mark !== undefined) mark.showedFallback = true
+  // The page has a hole where the component failed.
+  markIncomplete()
   // A `redirect()` / `notFound()` the stream could no longer answer is flow
   // control, not a failure (the dev log above still names it): the host
   // hears of it (`onFlowControl`), monitoring does not.
@@ -2769,6 +2873,8 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
           // never reaches the document, so what the content registered is
           // retracted (nothing is written after an abort).
           contentScope.dead = true
+          // The page shows the fallback for good, unless an enclosing boundary took it out.
+          if (scopeLive(placedScope)) markIncomplete()
           ctx.interleave()
           ctx.flush()
         }

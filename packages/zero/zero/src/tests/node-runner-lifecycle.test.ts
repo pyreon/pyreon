@@ -17,7 +17,8 @@
  *    carries no internal error text.
  * 3. A request lives until its answer is out, and no longer.
  *
- * 3. A redirect whose target needs encoding is a redirect, not a failed write.
+ * 4. A redirect whose target needs encoding is a redirect, not a failed write.
+ * 5. A visitor who leaves while an ISR page renders takes it from nobody.
  *
  * The entry module wraps `http.createServer` (before the runner calls it) to
  * see when the runner's per-request callback settles and which listeners it
@@ -52,6 +53,7 @@ interface RunnerState {
 
 const ENTRY = (lib: string): string => `import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
+import { h, Suspense } from '@pyreon/core'
 import { redirect } from '@pyreon/router'
 import { createServer } from '${lib}/server.js'
 import { compressionMiddleware } from '${lib}/compression.js'
@@ -107,6 +109,14 @@ const redirecting = createServer({ routes: [301, 302, 303, 307, 308].map((status
   component: Blank,
   serverLoader: ({ request }) => redirect(new URL(request.url).searchParams.get('to'), status),
 })) })
+const Page = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(async () => {
+  await sleep(300)
+  return h('p', null, '[whole]')
+}, null))
+const isr = Object.fromEntries(['string', 'stream'].map((mode) => [mode, createServer({
+  routes: [{ path: '/isr/' + mode, component: Page }],
+  config: { mode: 'isr', ssr: { mode }, isr: { revalidate: 60 } },
+})]))
 const compressed = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
   api('/c/render-slow', async ({ request }) => {
     request.signal.addEventListener('abort', () => { state.sources['c-render-slow'].abortSeen = true })
@@ -130,6 +140,7 @@ export default async (request) => {
   requests.push({ pathname, request: new WeakRef(request) })
   if (kind === 'c') return compressed(request)
   if (kind === 'r') return redirecting(request)
+  if (kind === 'isr') return isr[key](request)
   if (kind === 'state') {
     return Response.json({ ...state, timers: process.getActiveResourcesInfo().filter((t) => t === 'Timeout').length })
   }
@@ -495,5 +506,19 @@ describe.skipIf(node === null)('node runner: a redirect whose target needs encod
       expect([to, r.status, r.headers.location]).toEqual([to, status, location])
     }
     expect((await raw(port, '/anything')).body.toString()).toBe('ok')
+  })
+})
+
+describe.skipIf(node === null)('node runner: a visitor leaves while an ISR page renders', () => {
+  it.each(['string', 'stream'])('the one who waits for it, and the next one, get the whole page (%s)', async (mode) => {
+    const path = `/isr/${mode}`
+    const leaving = disconnectAt(path, 'ms', 100)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const waiting = await raw(port, path)
+    await leaving
+
+    expect([waiting.headers['x-isr-cache'], waiting.body.toString()]).toEqual(['MISS', expect.stringContaining('[whole]')])
+    const next = await raw(port, path)
+    expect([next.headers['x-isr-cache'], next.body.toString()]).toEqual(['HIT', expect.stringContaining('[whole]')])
   })
 })

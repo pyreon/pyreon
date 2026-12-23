@@ -680,7 +680,9 @@ zero({
 zero({ mode: 'ssr', ssr: { mode: 'stream' } })
 ```
 
-With `mode: 'stream'`, the first chunk goes out at the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) with the page's `useHead()` title and meta registered by then in `<head>`, and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). A `useHead()` registered later is applied on the client by an inline script carrying only what changed, so register a page's title and SEO meta before its first await and outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes.
+With `mode: 'stream'`, the first chunk goes out at the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) with the page's `useHead()` title and meta registered by then in `<head>`, and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). A `useHead()` registered later is applied on the client by an inline script carrying only what changed, so register a page's title and SEO meta before its first await and outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes. An ISR page is stored only when it was rendered to its end: not when a boundary showed its fallback, or a `<Suspense>` part was not ready within its timeout. The render is for everyone who asks for the page, so it goes on when the visitor who asked first leaves.
+
+With streaming and a `public` `Cache-Control`, a CDN has the headers before the last part is ready, so it can keep a page whose part timed out.
 
 A narrow exception exists at the framework level, worth knowing if you hand-build your own `entry-server.ts` calling `createServer({ config })` OUTSIDE the `zero()` Vite plugin entirely (so `__ZERO_SERVER_CONFIG__` is never injected): in that specific case, an omitted `ssr.mode` falls back to `'stream'` when the app `mode` is `'ssr'`. This fallback never fires for a normal `zero()`-plugin app — `resolveConfig` always fills in `ssr.mode: 'string'` before the runtime ever sees the config, so the default you get in practice is buffered.
 
@@ -2035,7 +2037,7 @@ const handler = createISRHandler(
 )
 ```
 
-Wrapped around `createHandler` or `createServer`, it runs their middleware in front of the cache (see [Request Locals](#request-locals)); around any other function, the function's own logic decides what is cacheable. In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
+Wrapped around `createHandler` or `createServer`, it runs their middleware in front of the cache (see [Request Locals](#request-locals)); around any other function, the function's own logic decides what is cacheable. A function that calls such a handler may queue its requests; let it hand on the `Request` it gets, or a copy with all its headers. A page is stored only when the handler answered for that request, and a compressed page is handed on and not stored: compress in the handler's middleware or in front of the cache. In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
 
 **Fail-safe default (no `cacheKey`).** A request that arrives with a `Cookie` or `Authorization` header is not cached (a `public` set by middleware does not count; only a handler wrapped without a cache front can mark its own responses public) — so a loader that reads those headers and renders per-user HTML never has its output stored under the URL alone and replayed to another visitor. This also closes the background-revalidation amplifier: a stale public entry re-validated by a credentialed request is not overwritten with that user's personalized render. A `cacheKey` function skips the credential refusal (you take ownership of keying), so a credentialed request to a page that reads nothing of the visitor is cached; a page whose render read the visitor (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session, `ctx.locals`) is never stored under any key, so per-user ISR entries are not supported. Mark truly-shared pages `Cache-Control: public` behind a handler you wrap yourself. A public request (no credentials) caches normally. A one-per-handler warning fires — in dev **and production** — the first time a credentialed request is refused.
 
@@ -2254,6 +2256,8 @@ const logged = keepCacheFront((req: Request) => {
 }, server)
 export default createISRHandler(logged, { revalidate: 60 })
 ```
+
+What such a function writes into the finished HTML itself is stored for everyone. An answer that comes from another process must carry its own `Cache-Control: private` when it is for one visitor.
 
 ## Testing Utilities
 

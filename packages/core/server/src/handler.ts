@@ -43,6 +43,7 @@ import {
   _holdResponseBody,
   _onRequestCaughtError,
   _renderPosition,
+  _renderSignal,
   _requestReportedError,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
@@ -432,7 +433,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           }
 
           const app = h(RouterProvider, { router }, h(App, null))
-          // Pass through `req.signal` so an upstream abort (client disconnect,
+          // Pass through the render's signal so an upstream abort (client disconnect,
           // request timeout, parent AbortController) propagates into the
           // streaming render: pending Suspense boundaries are cancelled and
           // their post-resolve enqueues are skipped instead of buffering work
@@ -452,7 +453,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             compiled,
             clientEntryTag,
             ctx.headers,
-            req.signal,
+            _renderSignal(req),
             suspenseTimeoutMs,
             streamStatus,
             method === 'HEAD',

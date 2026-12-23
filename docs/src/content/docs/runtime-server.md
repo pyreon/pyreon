@@ -1119,6 +1119,8 @@ The renderer already uses `Promise.all` for array children, meaning sibling asyn
 
 Each Suspense boundary in `renderToStream` waits `suspenseTimeoutMs` (default `30_000`). If async children do not resolve within that window, the fallback HTML remains in the output and the stream continues without the resolved content. This prevents a single slow data source from blocking the entire page indefinitely. Pass `Infinity` to disable the timeout; values `<= 0` or `NaN` fall back to the default.
 
+A page with a part that timed out is not whole: ISR does not store it, and `prerender()` reports its path as an error instead of writing it.
+
 The timeout is per-boundary -- other Suspense boundaries that resolve faster are unaffected.
 
 `renderToStream(root, options?)` accepts:

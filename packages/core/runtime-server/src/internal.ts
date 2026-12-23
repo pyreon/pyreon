@@ -10,6 +10,7 @@
 export { _setStreamFlushBytes } from './stream-flush'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
+  _awaitRender,
   _carryHeldBody,
   _currentRequest,
   _detachedRunner,
@@ -23,11 +24,13 @@ export {
   _privateHeaders,
   _privateResponse,
   _releaseResponseBody,
+  _renderSignal,
   _requestPerVisitor,
   _requestFallbackStatus,
   _requestReportedError,
   _requestShowedFallback,
   _onRequestCaughtError,
+  type AwaitedRender,
   type HandlerScope,
   PER_VISITOR_HEADER,
   _withHandlerScope,
