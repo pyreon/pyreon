@@ -1,10 +1,12 @@
-import { createUniqueId, h, provide, useContext } from '@pyreon/core'
-import type { Context } from '@pyreon/core'
+import { createUniqueId, h, provide, Suspense, useContext } from '@pyreon/core'
+import type { Context, VNodeChild } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
-import { describe, expect, test, vi } from 'vitest'
-import { renderToStream, renderToString, runWithRequestContext } from '../index'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { renderToStream, type RenderToStreamOptions, renderToString, runWithRequestContext } from '../index'
 import {
+  _awaitRender,
+  _currentRequest,
   _holdEventStream,
   _holdResponseBody,
   _markPerVisitor,
@@ -12,8 +14,10 @@ import {
   _privateCacheControl,
   _privateResponse,
   _releaseResponseBody,
+  _renderSignal,
   _requestPerVisitor,
   PER_VISITOR_HEADER,
+  type AwaitedRender,
 } from '../internal'
 
 /**
@@ -90,6 +94,103 @@ describe('handler scope: per request', () => {
       expect(registry('store')!.get('k')).toBe('outer')
     })
     outer.release()
+  })
+})
+
+describe('_awaitRender: what a cache hears of a render', () => {
+  const heard = vi.fn()
+  beforeEach(() => void heard.mockClear())
+  const marked = ({ marks }: AwaitedRender) => [...marks].map((mark) => mark.perVisitor)
+  /** A handler that renders a page which reads the visitor when `reads`. */
+  const answer = async (req: Request, reads: boolean) => {
+    const scope = _openHandlerScope(req)
+    await scope.run(async () => runWithRequestContext(async () => void (reads && _currentRequest())))
+    scope.release()
+  }
+
+  test('hears the handler of the same request and, when it may be copied, of a copy, in any context', async () => {
+    for (const mayBeCopied of [false, true]) {
+      const awaited = _awaitRender(new Request('http://x/'), mayBeCopied, heard)
+      const other = _openHandlerScope(new Request('http://x/other'))
+      await other.run(() => answer(awaited.request, false))
+      expect(marked(awaited)).toEqual([false])
+      await answer(new Request(new Request(awaited.request)), true)
+      expect(marked(awaited)).toEqual(mayBeCopied ? [false, true] : [false])
+      awaited.end()
+      other.release()
+    }
+  })
+
+  test('hears nothing of a request that is not its own, nor of a copy after the end', async () => {
+    const awaited = _awaitRender(new Request('http://x/'), true, heard)
+    const copied = new Request(awaited.request)
+    await answer(new Request('http://x/'), true)
+    await answer(new Request('http://x/', { headers: { 'x-pyreon-render': 'guess' } }), true)
+    awaited.end()
+    awaited.end()
+    await answer(copied, true)
+    await answer(awaited.request, true)
+    expect(marked(awaited)).toEqual([])
+    expect(awaited.request.headers.has('x-pyreon-render')).toBe(false)
+  })
+
+  test('hears that its code called a handler with a request nobody waits for', async () => {
+    const req = new Request('http://x/')
+    const scope = _openHandlerScope(req)
+    const awaited = _awaitRender(req, true, heard)
+    await scope.run(() => answer(req, false))
+    expect([awaited.calledOther, marked(awaited), heard.mock.calls.length]).toEqual([false, [false], 1])
+    await scope.run(() => answer(new Request('http://x/own'), false))
+    expect([awaited.calledOther, marked(awaited), heard.mock.calls.length]).toEqual([true, [false], 2])
+    awaited.end()
+    scope.release()
+  })
+
+  test('hears code that renders for the request itself, and nothing of a render without one', async () => {
+    const awaited = _awaitRender(new Request('http://x/'), true, heard)
+    await runWithRequestContext(async () => {})
+    await runWithRequestContext(async () => {}, { request: new Request('http://x/') })
+    expect([marked(awaited), heard.mock.calls.length]).toEqual([[], 0])
+    await runWithRequestContext(async () => void _currentRequest(), { request: new Request(awaited.request) })
+    expect([marked(awaited), awaited.calledOther, heard.mock.calls.length]).toEqual([[true], false, 1])
+    awaited.end()
+  })
+
+  test('gives the render the signal of the cache, of the inner one first', () => {
+    const [visitor, outer, inner] = [new AbortController(), new AbortController(), new AbortController()]
+    const req = new Request('http://x/', { signal: visitor.signal })
+    expect(_renderSignal(req)).toBe(req.signal)
+    const first = _awaitRender(req, true, heard, outer.signal)
+    expect(_renderSignal(new Request(first.request))).toBe(outer.signal)
+    const second = _awaitRender(first.request, true, heard)
+    expect(_renderSignal(second.request)).toBe(outer.signal)
+    second.end()
+    const third = _awaitRender(first.request, true, heard, inner.signal)
+    expect(_renderSignal(new Request(third.request))).toBe(inner.signal)
+    third.end()
+    first.end()
+    expect(_renderSignal(req)).toBe(req.signal)
+  })
+
+  test('a cache inside another one: both hear the handler', async () => {
+    const outer = _awaitRender(new Request('http://x/'), true, heard)
+    const inner = _awaitRender(new Request(outer.request), true, heard)
+    await answer(new Request(inner.request), true)
+    expect([marked(outer), marked(inner)]).toEqual([[true], [true]])
+    inner.end()
+    // A copy made now is the outer one's again.
+    await answer(new Request(inner.request), false)
+    expect([marked(outer), marked(inner)]).toEqual([[true, false], [true]])
+
+    outer.end()
+
+    // Known by the request alone: the outer one still waits when the inner one, for the very same request, ends.
+    const req = new Request('http://x/')
+    const [first, second] = [_awaitRender(req, false, heard), _awaitRender(req, false, heard)]
+    second.end()
+    await answer(req, true)
+    expect([marked(first), marked(second)]).toEqual([[true], []])
+    first.end()
   })
 })
 
@@ -200,6 +301,60 @@ describe('render APIs never inherit a handler frame', () => {
     scope.release()
     expect(lateSaw).toBe('alice')
     expect(renderSaw).toBeUndefined()
+  })
+})
+
+describe('a stream says whether the page is whole (`_requestShowedFallback`)', () => {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const after = (ms: number, text: string) => h((async () => (await wait(ms), h('p', null, text))) as never, null)
+  const part = (ms: number, fallback: VNodeChild = 'wait') => h(Suspense, { fallback }, after(ms, 'part'))
+  const whole = async (page: VNodeChild, options: RenderToStreamOptions = {}) => {
+    const scope = _openHandlerScope(new Request('http://x/'))
+    let html = ''
+    try {
+      html = await scope.run(() => readStream(renderToStream(h('main', null, page), options)))
+    } catch {
+      html = 'failed'
+    }
+    scope.release()
+
+    return { html, whole: !scope.showedFallback }
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  test('a page that was rendered to its end is', async () => {
+    expect(await whole(part(5))).toMatchObject({ html: expect.stringContaining('part'), whole: true })
+    // The part that never came stood in a fallback, and the page no longer shows it.
+    expect(await whole(h(Suspense, { fallback: part(60) }, after(5, 'content')), { suspenseTimeoutMs: 30 })).toMatchObject({
+      html: expect.stringContaining('content'),
+      whole: true,
+    })
+  })
+
+  test('one with a part that was not ready in time is not', async () => {
+    expect(await whole(part(60), { suspenseTimeoutMs: 10 })).toMatchObject({ html: expect.not.stringContaining('part'), whole: false })
+  })
+
+  test.each([
+    ['in the shell', () => [after(30, 'shell'), part(1)]],
+    ['while a part is not ready', () => part(60)],
+  ])('one whose render was aborted %s is not', async (_when, page) => {
+    const leaving = new AbortController()
+    setTimeout(() => leaving.abort(), 10)
+    expect((await whole(page() as VNodeChild, { signal: leaving.signal, suspenseTimeoutMs: Infinity })).whole).toBe(false)
+  })
+
+  test('one whose stream failed, or lacks what a hook writes, is not', async () => {
+    const fail = () => {
+      throw new Error('failed')
+    }
+    expect(await whole(fail)).toEqual({ html: 'failed', whole: false })
+    expect((await whole(part(1), { interleave: fail })).whole).toBe(false)
   })
 })
 

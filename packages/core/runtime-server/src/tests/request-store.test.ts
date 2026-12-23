@@ -22,6 +22,7 @@ const RENDERER = [
   'asyncParts',
   'BoundaryAttempt',
   'createStreamOutput',
+  'markIncomplete', // only sets the mark
   'renderToStream',
   'reportStreamContained',
   'streamErrorBoundary',

@@ -8,7 +8,7 @@ import { _grantSharedCache, sharedWindow } from './page-cache-control'
 import { DEFAULT_REVALIDATE, NEVER_STALE_SHARED_WINDOW, validateIsrConfig } from './isr-config'
 import { _appMiddlewareOf, _routeRevalidateOf, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
 import { claimResponseHooks } from './response-hooks'
-import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
+import { _awaitRender, _detachedRunner, _openHandlerScope, _privateResponse, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
 import { _cacheFront, _noteFrontlessRender, _setCacheFront, withResponseHooks } from '@pyreon/server/internal'
 import { storedHeaders } from './isr-gate'
@@ -23,6 +23,22 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * it, only `revalidateNow(key)` and `revalidateAll()` reach the forgotten page.
  */
 const UNDELETED_MAX = 10_000
+
+/** The statuses of an answer that may have no body, not even an empty one. */
+const BODILESS = [204, 205, 304]
+
+const isEncoded = ({ headers }: Response): boolean => (headers.get('content-encoding') ?? 'identity') !== 'identity'
+
+/** For a visitor who left while they waited for the page: nothing is rendered for them. */
+const answerNobody = (): Response => new Response(null, { status: 499, headers: { 'cache-control': 'no-store' } })
+
+const COMPRESSED =
+  'The function in createISRHandler() returns compressed pages: they are handed on and not stored. '
+  + 'Give it the handler itself, whose middleware runs in front of the cache, or compress in front of createISRHandler().'
+
+const UNKNOWN =
+  'The function in createISRHandler() answered without giving its Request to the handler, so the cache cannot tell whether the page '
+  + 'is the same for everyone: it is handed on and not stored. Pass on the Request the function gets.'
 
 /** How many pages a purge deletes at the same time. */
 const PURGE_PARALLEL = 16
@@ -426,6 +442,8 @@ export function _createISRHandler(
     current: boolean
     /** The store write of this render's page, once it started. */
     write: Promise<void> | undefined
+    /** The cache heard all it needs about the render (`AwaitedRender.end`). */
+    end: (() => void) | undefined
     /** What a purge waits for: `write`, for at most `revalidateTimeoutMs` in all, however many purges wait. */
     landed: Promise<void> | undefined
   }
@@ -441,10 +459,20 @@ export function _createISRHandler(
   const revalidating = new Map<string, RenderTicket>()
 
   const beginRender = (key: string, request: Request): RenderTicket => {
-    const ticket: RenderTicket = { key, request, current: true, write: undefined, landed: undefined }
+    const ticket: RenderTicket = { key, request, current: true, write: undefined, end: undefined, landed: undefined }
     renders.add(ticket)
 
     return ticket
+  }
+  const endRender = (ticket: RenderTicket): void => {
+    renders.delete(ticket)
+    ticket.end?.()
+  }
+  /** Nobody waits for this render, and it may never settle: its page is not stored. One that is being stored is kept for a purge. */
+  const abandonRender = (ticket: RenderTicket): void => {
+    if (ticket.write) return
+    ticket.current = false
+    endRender(ticket)
   }
 
   /**
@@ -942,7 +970,7 @@ export function _createISRHandler(
       // handler via the AbortController so its loaders / DB queries actually
       // stop. A render that finishes after the timeout is not stored.
       const page = await Promise.race([
-        rerender(req, originalReq),
+        rerender(req, originalReq, ticket),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -950,10 +978,9 @@ export function _createISRHandler(
           }, REVALIDATE_TIMEOUT_MS)
         }),
       ])
-      // The page became per-visitor after it was stored (a guard was added): no
-      // render can replace the entry, so it goes, instead of being served stale
-      // forever.
-      if (page === 'per-visitor') {
+      // The page cannot be stored any more (a guard was added): no render can
+      // replace the entry, so it goes, instead of being served stale forever.
+      if (page === 'never') {
         if (ticket.current) await deletePage(key)
       } else if (page !== null) await savePage(ticket, { ...page, timestamp: Date.now() })
     } catch (err) {
@@ -987,7 +1014,7 @@ export function _createISRHandler(
         // clearTimeout failed to fire — the orphan-timer leak is back.
         if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('isr.revalidate.timerClear')
       }
-      renders.delete(ticket)
+      endRender(ticket)
       // By identity: after a purge a newer revalidation may hold the key.
       if (revalidating.get(key) === ticket) revalidating.delete(key)
     }
@@ -995,17 +1022,24 @@ export function _createISRHandler(
 
   /**
    * The page a background render of `req` gives the cache. `null` keeps the
-   * current entry; `'per-visitor'` removes it: no render can replace it.
+   * current entry; `'never'` removes it: no render can replace it.
    */
   async function rerender(
     req: Request,
     originalReq: Request,
-  ): Promise<Omit<CacheEntry, 'timestamp'> | 'per-visitor' | null> {
+    ticket: RenderTicket,
+  ): Promise<Omit<CacheEntry, 'timestamp'> | 'never' | null> {
     // Its own handler scope (the inner handler joins it), so the render's
     // per-visitor mark is read here: a marked render is never stored,
     // whatever its headers or `responseFilter` say (#5012).
-    const { response, unstorable, unstorableNow, perVisitorNow } = await renderInScope(req)
-    if (perVisitorNow()) return 'per-visitor'
+    const { response, unstorable, unstorableNow, neverNow, perVisitorNow } = await renderInScope(req, ticket, req.signal)
+    if (neverNow()) {
+      // Nobody reads it: its render ends here.
+      response.body?.cancel().catch(() => {})
+
+      // A busy answer (429, 503, a redirect) that no handler gave says nothing about the page.
+      return perVisitorNow() || response.ok ? 'never' : null
+    }
     // Never overwrite a good stale entry with a bad re-render
     // (5xx/3xx) or poison it with a Set-Cookie response.
     // PR-S4: also disqualify per RFC 7234 cache directives + apply
@@ -1016,7 +1050,7 @@ export function _createISRHandler(
     const html = await res.text()
 
     // Marked while its body streamed: never stored either.
-    if (perVisitorNow()) return 'per-visitor'
+    if (neverNow()) return 'never'
 
     return unstorableNow() ? null : { html, headers: storedHeaders(res, req, front) }
   }
@@ -1110,13 +1144,11 @@ export function _createISRHandler(
     // cacheable — a shared result is by construction the same for everyone —
     // and only when the request carries no credentials under the default
     // key, the same rule that decides whether a render may be shared at all.
-    const coalescable =
-      hasCacheKey || !(req.headers.has('cookie') || req.headers.has('authorization'))
-    if (coalescable) {
+    if (coalescable(req)) {
       const pending = inflight.get(key)
       if (pending) {
         const shared = await pending
-        if (shared) {
+        if (shared !== null && shared !== 'left') {
           // Shared only when the leader's render was actually stored (an
           // invalidation landing mid-render skips the store).
           if (shared.stored) grant(req, ttl, shared.storedAt, shared.headers)
@@ -1125,95 +1157,157 @@ export function _createISRHandler(
             headers: { ...shared.headers, 'x-isr-cache': 'MISS' },
           })
         }
-        // Leader's render was not shareable — render our own.
-        return renderMiss(req, url, key)
-      }
-      let settle!: (v: MissSnapshot | null) => void
-      const promise = new Promise<MissSnapshot | null>((r) => {
-        settle = r
-      })
-      inflight.set(key, promise)
-      let shared: MissSnapshot | null = null
-      // Followers wait at most `revalidateTimeoutMs`, like a background
-      // revalidation. Past it the key is released: waiting followers get
-      // `null` and render for themselves, and new requests stop joining a
-      // render that may never settle (they used to wait on it forever). The
-      // leader's own request keeps awaiting its render, as uncached SSR
-      // would; it is not aborted, because the gate carries the request's
-      // middleware state by Request IDENTITY, so it cannot be re-created
-      // with an AbortSignal.
-      const release = (): void => {
-        if (inflight.get(key) === promise) inflight.delete(key)
-      }
-      const timer = setTimeout(() => {
-        release()
-        settle(null)
-      }, REVALIDATE_TIMEOUT_MS)
-      try {
-        const res = await renderMiss(req, url, key, (snap) => {
-          shared = snap
-        })
+        if (req.signal?.aborted) return answerNobody()
 
-        return res
-      } finally {
-        // Cleared on BOTH settle paths (leak classes F and I): a thrown
-        // render must not strand followers or pin the key, and the timer
-        // never outlives the render. `release` checks identity, so a render
-        // settling after its timeout never evicts a NEWER leader.
-        clearTimeout(timer)
-        release()
-        settle(shared)
+        // The leader's render ended with its visitor: one of those who waited renders the page for the others.
+        // Any other that was not shareable: render our own.
+        return shared === 'left' ? fetch(req) : renderMiss(req, url, key)
       }
+
+      return leadRender(req, url, key)
     }
 
     return renderMiss(req, url, key)
   }
 
+  /** Render the page of `key` for this visitor and for all who ask for it until it is there. */
+  async function leadRender(req: Request, url: URL, key: string): Promise<Response> {
+    let settle!: (v: MissSnapshot | 'left' | null) => void
+    const promise = new Promise<MissSnapshot | 'left' | null>((r) => {
+      settle = r
+    })
+    inflight.set(key, promise)
+    // Followers wait at most `revalidateTimeoutMs`, like a background
+    // revalidation. Past it the key is released: waiting followers get
+    // `null` and render for themselves, and new requests stop joining a
+    // render that may never settle (they used to wait on it forever). The
+    // leader's own request keeps awaiting its render, as uncached SSR would.
+    const release = (): void => {
+      if (inflight.get(key) === promise) inflight.delete(key)
+    }
+    // The render is for all who ask for the page, so it goes on when its
+    // visitor leaves. Past the limit nobody else waits for it: then it ends
+    // when its visitor is gone, or a page that hangs would be held for good.
+    const ending = new AbortController()
+    const lead: LeadRender = { ticket: beginRender(key, req), signal: ending.signal, shared: null, isCut: true }
+    let isOverdue = false
+    const endUnwanted = (): void => {
+      if (!isOverdue || !req.signal?.aborted) return
+      ending.abort()
+      abandonRender(lead.ticket)
+    }
+    const timer = setTimeout(() => {
+      isOverdue = true
+      release()
+      settle(null)
+      endUnwanted()
+    }, REVALIDATE_TIMEOUT_MS)
+    req.signal?.addEventListener('abort', endUnwanted, { once: true })
+    try {
+      return await renderMiss(req, url, key, lead)
+    } finally {
+      // Cleared on BOTH settle paths (leak classes F and I): a thrown
+      // render must not strand followers or pin the key, and the timer
+      // never outlives the render. `release` checks identity, so a render
+      // settling after its timeout never evicts a NEWER leader.
+      clearTimeout(timer)
+      req.signal?.removeEventListener('abort', endUnwanted)
+      release()
+      settle(lead.shared ?? (lead.isCut && req.signal?.aborted ? 'left' : null))
+    }
+  }
+
+  /** Whether `req` may share a render with others. */
+  const coalescable = ({ headers }: Request): boolean => hasCacheKey || !(headers.has('cookie') || headers.has('authorization'))
+
   type MissSnapshot = { html: string; headers: Record<string, string>; storedAt: number; stored: boolean }
-  const inflight = new Map<string, Promise<MissSnapshot | null>>()
+  const inflight = new Map<string, Promise<MissSnapshot | 'left' | null>>()
+
+  /** A render for all who ask for the page, not only for the visitor whose request it has. */
+  interface LeadRender {
+    readonly ticket: RenderTicket
+    /** Ends the render, in place of the signal of that request. */
+    readonly signal: AbortSignal
+    /** The page, for those who wait. */
+    shared: MissSnapshot | null
+    /** It failed, or its page is not whole. */
+    isCut: boolean
+  }
 
   async function renderMiss(
     req: Request,
     url: URL,
     key: string,
-    onCached?: (snap: MissSnapshot) => void,
+    lead?: LeadRender,
   ): Promise<Response> {
     // Ticket BEFORE rendering, as the revalidation path does. Released on
     // both settle paths.
-    const ticket = beginRender(key, req)
+    const ticket = lead?.ticket ?? beginRender(key, req)
     try {
-      return await renderMissWith(req, url, ticket, onCached)
+      return await renderMissWith(req, url, ticket, lead)
     } finally {
-      renders.delete(ticket)
+      endRender(ticket)
     }
   }
+
+  interface Rendered {
+    response: Response
+    unstorable: boolean
+    unstorableNow: () => boolean
+    /** No render of this page can be stored: it is per visitor, or compressed, or nobody can say. */
+    neverNow: () => boolean
+    perVisitorNow: () => boolean
+    /** The page is not whole: a part of it failed or was late, or its render was aborted. */
+    partialNow: () => boolean
+  }
+
+  // Is there a page handler in here? Known for the handler itself, else once
+  // the function around it called it. Then a page is stored only when a handler
+  // answered for it. Any other function (a feed, a widget) decides itself what
+  // may be stored.
+  let hasHandler = front !== undefined
+  let hasReported = false
 
   /**
    * Render `req` in its request's handler scope (joined when zero's
    * `createServer` opened it; else opened here), so the render's per-visitor
    * mark is read from the mark itself, never from a header (#5012).
    */
-  async function renderInScope(
-    req: Request,
-  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean; perVisitorNow: () => boolean }> {
+  async function renderInScope(req: Request, ticket: RenderTicket, signal: AbortSignal | undefined): Promise<Rendered> {
     // Dev: a handler that turns out to run middleware here had its front
     // hidden by a wrapper; its front warns (`keepCacheFront`).
     if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
     const scope = _openHandlerScope(req)
+    // A function around a page handler can queue its requests or copy them, so
+    // the scope alone cannot say what the render read (`_awaitRender`).
+    const awaited = _awaitRender(req, front === undefined, () => {
+      hasHandler = true
+    }, signal)
+    ticket.end = awaited.end
+    if (awaited.request !== req) _carryPlatformProperties(awaited.request, req)
     try {
-      const response = await scope.run(() => handler(req))
+      const response = await scope.run(() => handler(awaited.request))
 
-      // Never stored: a per-visitor render (#5012), or a page an
-      // `<ErrorBoundary>` rendered its fallback in, which answers 200 but is
-      // not the page (#5185; before, its 500 kept it out of the store).
+      // Never stored: a per-visitor render (#5012), or a page that was not
+      // rendered to its end, which answers 200 but is not the page (#5185).
       // `unstorableNow` reads the mark again later: a STREAMED page renders
       // while its body is read, so a component that reads the visitor's
       // request (`useCookie`, `currentRequest()`) or a boundary that fails
       // late marks it only then (#5068).
-      const perVisitorNow = (): boolean => scope.perVisitor
-      const unstorableNow = (): boolean => perVisitorNow() || scope.showedFallback
+      const perVisitorNow = (): boolean => scope.perVisitor || [...awaited.marks].some((mark) => mark.perVisitor)
+      // Nobody can say when no handler got the request, or one got a request
+      // that is not from here: the page may be that one's.
+      const unknownNow = (): boolean => awaited.calledOther || (hasHandler && awaited.marks.size === 0)
+      const neverNow = (): boolean => perVisitorNow() || unknownNow() || isEncoded(response)
+      const partialNow = (): boolean => scope.showedFallback || [...awaited.marks].some((mark) => mark.showedFallback)
+      const unstorableNow = (): boolean => neverNow() || partialNow()
+      if (process.env.NODE_ENV !== 'production' && !hasReported && !perVisitorNow() && neverNow()) {
+        hasReported = true
+        // oxlint-disable-next-line no-console
+        console.warn(`[Pyreon ISR] ${isEncoded(response) ? COMPRESSED : UNKNOWN}`)
+      }
 
-      return { response, unstorable: unstorableNow(), unstorableNow, perVisitorNow }
+      return { response, unstorable: unstorableNow(), unstorableNow, neverNow, perVisitorNow, partialNow }
     } finally {
       scope.release()
     }
@@ -1228,9 +1322,20 @@ export function _createISRHandler(
     req: Request,
     url: URL,
     ticket: RenderTicket,
-    onCached?: (snap: MissSnapshot) => void,
+    lead: LeadRender | undefined,
   ): Promise<Response> {
-    const { response: rawRes, unstorable, unstorableNow } = await renderInScope(req)
+    const { response: rawRes, unstorable, unstorableNow, perVisitorNow, partialNow } = await renderInScope(req, ticket, lead?.signal)
+    const bypass = (res: Response, body: BodyInit): Response => {
+      const { status, statusText } = res
+      const answer = new Response(BODILESS.includes(status) ? null : body, { status, statusText, headers: withCacheStatus(res.headers, 'BYPASS') })
+
+      // Known only now for a page that streamed: no cache behind this one keeps it either.
+      const perVisitor = perVisitorNow()
+      const partial = partialNow()
+      if (lead) lead.isCut = partial
+
+      return perVisitor || partial ? _privateResponse(answer, perVisitor ? 'locals' : null, partial) : answer
+    }
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
@@ -1240,27 +1345,14 @@ export function _createISRHandler(
     // Marked during the render (the page received visitor data): never
     // stored or shared, whatever `responseFilter` or the headers say (#5012).
     const res = unstorable ? null : filtered(rawRes)
-    if (res === null) {
-      const html = await rawRes.text()
-
-      return new Response(html, {
-        status: rawRes.status,
-        statusText: rawRes.statusText,
-        headers: withCacheStatus(rawRes.headers, 'BYPASS'),
-      })
-    }
+    // Its bytes, not its text: it may be compressed.
+    if (res === null) return bypass(rawRes, await rawRes.arrayBuffer())
 
     const html = await res.text()
 
     // `unstorableNow()`: a streamed page marks its request while its body
     // renders, after `unstorable` above was read.
-    if (unstorableNow() || !isCacheable(res, req)) {
-      return new Response(html, {
-        status: res.status,
-        statusText: res.statusText,
-        headers: withCacheStatus(res.headers, 'BYPASS'),
-      })
-    }
+    if (unstorableNow() || !isCacheable(res, req)) return bypass(res, html)
 
     // Stored (and shared with coalesced requests) WITHOUT the headers this
     // request's middleware set: those belong to this visitor, and the gate
@@ -1269,7 +1361,7 @@ export function _createISRHandler(
     const storedAt = Date.now()
     const saved = await savePage(ticket, { html, headers: stored, timestamp: storedAt })
     if (saved) grant(req, ttlOf(url), storedAt, stored)
-    onCached?.({ html, headers: stored, storedAt, stored: saved })
+    if (lead) lead.shared = { html, headers: stored, storedAt, stored: saved }
 
     return new Response(html, {
       status: 200,

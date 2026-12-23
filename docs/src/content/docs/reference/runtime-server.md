@@ -89,7 +89,7 @@ return new Response(renderToStream(<App />, {
 
 - Assuming Suspense children arrive in source order — they are swapped in as each boundary resolves; the fallback ships first, resolved content can arrive in any order
 - Expecting `@pyreon/head` tags registered inside a Suspense child that resolves after the shell to be in the document `<head>` bytes — the head leaves with the shell. `@pyreon/server` delivers them with an inline script after the boundary (crawlers that do not run scripts see only the shell's head); put a page's title and SEO meta outside Suspense
-- Treating a timed-out boundary as an error — by design the fallback simply stays; only a dev-mode `console.warn` signals it. Tune `options.suspenseTimeoutMs` to match your SLA (5_000–10_000 typical for user-facing apps; `Infinity` to disable entirely for export jobs / reports)
+- Treating a timed-out boundary as an error of the request — by design the fallback simply stays, with a dev-mode `console.warn`. The page is not whole, though: ISR does not store it, and `prerender()` reports its path as an error. Tune `options.suspenseTimeoutMs` to match your SLA (5_000–10_000 typical for user-facing apps; `Infinity` to disable entirely for export jobs / reports)
 - Buffering the whole stream before responding — that throws away the progressive-flush benefit; pass the stream straight into the `Response`
 - Forgetting `signal: req.signal` — without it, in-flight Suspense work keeps running (and tries to write to a closed stream) after the consumer disconnects
 

@@ -56,10 +56,12 @@ describe('renderToStream — output batching', () => {
 
   for (const n of [0, 3, 50, 400]) {
     it(`concatenated output is byte-identical to unbatched (${n} rows)`, async () => {
+      // Far from the 1 ms of the inline part: the order of the parts is the same in both renders, on a busy machine too.
+      const ms = 40
       _setStreamFlushBytes(0)
-      const plain = await chunks(page(n, 5))
+      const plain = await chunks(page(n, ms))
       _setStreamFlushBytes(4096)
-      const batched = await chunks(page(n, 5))
+      const batched = await chunks(page(n, ms))
       expect(batched.out.join('')).toBe(plain.out.join(''))
       expect(batched.out.length).toBeLessThan(plain.out.length)
     })
