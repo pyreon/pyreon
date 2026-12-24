@@ -53,11 +53,12 @@ describe('a bar chart of the asset set', () => {
   })
 
   it('is text on a phone, in the order of the drawing', async () => {
-    const text = textOf(await render(<BarList chart={barChartOf(read('compare/solid.svg'))!} />))
-    const parts = ['Pyreon', '95 µs', 'Solid', '440 µs', 'SOLID AHEAD']
-    const places = parts.map((part) => text.indexOf(part))
-    expect(places).not.toContain(-1)
-    expect(places).toEqual([...places].sort((a, b) => a - b))
+    const chart = barChartOf(read('compare/solid.svg'))!
+    const packed = (text: string) => text.replace(/\s+/g, '')
+    const told = chart.groups.flatMap((group) => [group.title, group.verdict?.label, ...group.rows.flatMap((row) => [row.name, row.value])])
+    const text = packed(textOf(await render(<BarList chart={chart} />)))
+    expect(text).toBe(packed([chart.scale, chart.title, ...told, ...chart.notes].join('')))
+    expect(text).toContain('SOLIDAHEAD')
   })
 
   it('stands beside the drawing in a figure, and any other drawing stands alone', async () => {

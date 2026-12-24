@@ -1,4 +1,5 @@
-import { normalizeVerdict, type Verdict } from './verdict'
+import type { Verdict } from '../content/model'
+import { normalizeVerdict } from './verdict'
 
 /** One bar: what was measured, the printed value, and the bar's length as a share of the longest one. */
 export interface BarChartRow {
