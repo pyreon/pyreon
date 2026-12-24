@@ -92,6 +92,8 @@ beforeAll(async () => {
 				// /api/health is ALSO an fs api route (src/routes/api/health.ts)
 				// — locks the precedence: fs api routes WIN over server.proxy.
 				"/api/health": { target },
+				// The same for a path with an extension (src/routes/api/files/[name].ts).
+				"/api/files/shared": { target },
 				// Non-/api prefix — pre-fix swallowed by the 404 handler in ALL
 				// modes (the W24 skip only covers /api/*).
 				"/backend": { target },
@@ -226,6 +228,12 @@ describe("PZ-11 — zero dev honors vite server.proxy", { timeout: DEV_SERVER_TE
 		expect(res.headers.get("x-proxied-backend")).toBeNull();
 		const body = (await res.json()) as { status: string };
 		expect(body.status).toBe("ok");
+	});
+
+	it("and so they do when the path looks like a file", async () => {
+		const res = await devFetch(`${baseUrl}/api/files/shared.csv`, "a dotted fs api path under a proxy context", { observe: state });
+		expect(res.headers.get("x-proxied-backend")).toBeNull();
+		expect(await res.json()).toEqual({ name: "shared.csv" });
 	});
 
 	it("page routes still SSR (guards don't over-next)", async () => {
