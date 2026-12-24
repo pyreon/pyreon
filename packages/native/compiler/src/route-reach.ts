@@ -625,7 +625,11 @@ class Search implements Reaching {
         return list(node.properties).forEach((p) => this.openHeld((p.type === 'SpreadElement' ? p.argument : p.value) as AnyNode, file))
       case 'ClassDeclaration':
       case 'ClassExpression':
-        list((node.body as AnyNode).body).forEach((m) => this.openHeld((m.value ?? m.body) as AnyNode | null, file))
+        for (const m of list((node.body as AnyNode).body)) {
+          // What a `static` block holds is code that runs, not a value.
+          if (m.type === 'StaticBlock') this.run(m, file)
+          else this.openHeld(m.value as AnyNode | null, file)
+        }
 
         return this.open(node.superClass as AnyNode | null, file)
       case 'Program':
@@ -646,7 +650,7 @@ class Search implements Reaching {
   private openHeld(value: AnyNode | null, file: RouteSource): void {
     if (value == null) return
     this.run(value, file)
-    if (value.type !== 'BlockStatement') this.open(value, file)
+    this.open(value, file)
   }
 
   private openKnown(it: Known): void {

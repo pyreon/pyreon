@@ -19,6 +19,13 @@ describe('a package that is given a caught error reports it', () => {
     'in a `catch`': 'async () => { try { return await items() } catch (e) { captureException(e); return [] } }',
     'made into another value': 'async () => { try { return await items() } catch (e) { captureException(new Error(String(e))); return [] } }',
     'through a function of the app': 'async () => { try { return await items() } catch (e) { report(e); return [] } }',
+    'as a member of it': 'async () => { try { return await items() } catch (e: any) { captureException(e.cause); return [] } }',
+    'in a text': 'async () => { try { return await items() } catch (e) { captureException(`failed: ${e}`); return [] } }',
+    'in a text that is added up': "async () => { try { return await items() } catch (e) { captureException('failed: ' + e); return [] } }",
+    'in an object': 'async () => { try { return await items() } catch (e: any) { captureException({ ...e, at: [e] }); return [] } }',
+    'kept in a variable': 'async () => { let last: unknown; try { return await items() } catch (e) { last = e; captureException(last); return [] } }',
+    'by a function that `.catch` gets, and a `catch` calls': 'async () => { try { return await items().catch(report) } catch (e) { report(e); return [] } }',
+    'as the second function of `.then`': 'async () => { return await items().then((all) => all, (e) => { report(e); return [] }) }',
     'in `.catch`': 'async () => { return await items().catch((e) => { report(e); return [] }) }',
   }
   for (const [label, loader] of Object.entries(LOADERS)) {
@@ -28,13 +35,23 @@ describe('a package that is given a caught error reports it', () => {
   }
 
   it.each(TARGETS)('of an `ErrorBoundary` (%s)', (target) => {
-    const shown = '<ErrorBoundary fallback={(e) => { captureException(e); return <Text>x</Text> }}><Text>i</Text></ErrorBoundary>'
+    const shown = '<ErrorBoundary name="page" {...{}} fallback={(e) => { captureException(e); return <Text>x</Text> }}><Text>i</Text></ErrorBoundary>'
     expect(() => compileApp(withPage('', TOP, shown), target, MORE)).not.toThrow()
   })
 
   it.each(TARGETS)('without the error it can be anything (%s)', (target) => {
     const loader = 'async () => { try { return await calm() } catch { auth.signIn(); return [] } }'
     expect(() => compileApp(withLoader(loader, TOP), target, MORE)).toThrow(CANNOT_READ)
+    const NO_ERROR: Record<string, string> = {
+      'a name that nothing declares': 'async () => { try { return await calm() } catch { captureException(nobody); return [] } }',
+      'a value of the page': "async () => { const at = 'items'; try { return await calm() } catch { captureException(at); return [] } }",
+      'a variable that holds itself': 'async () => { let at: any; at = at; try { return await calm() } catch { captureException(at); return [] } }',
+      'an error, and a text later': "async () => { let last: unknown; try { return await calm() } catch (e) { last = e; last = 'x'; captureException(last); return [] } }",
+    }
+    for (const [label, loader] of Object.entries(NO_ERROR)) expect(() => compileApp(withLoader(loader, TOP), target, MORE), label).toThrow(CANNOT_READ)
+    // A function that is also given to something else can be called with anything.
+    const given = 'async () => { [1].forEach(report); try { return await items() } catch (e) { report(e); return [] } }'
+    expect(() => compileApp(withLoader(given, TOP), target, MORE)).toThrow(CANNOT_READ)
     // A function that is also called with something else.
     const both = "async () => { report('start'); try { return await items() } catch (e) { report(e); return [] } }"
     expect(() => compileApp(withLoader(both, TOP), target, MORE)).toThrow(CANNOT_READ)

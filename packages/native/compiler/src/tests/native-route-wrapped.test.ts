@@ -133,3 +133,56 @@ it.each(TARGETS)('a `.ts` file is read as TypeScript without elements (%s)', (ta
   const more: Files = { '/app/wrapped.ts': `${NEED}const as = <T>(x: T) => x\nconst id = <string>as('x')\nexport const run = () => { need(); return id }` }
   expect(() => compileApp(withLoader('() => run()', IMPORT), target, more)).toThrow(LEAVES)
 })
+
+/** What a package is given it can run: every function in it counts, whatever the source writes it as. */
+describe('what a package is given whole is searched', () => {
+  const RUN = "import { run } from 'runner'\nimport { need, user } from './api'\n"
+  /** `OWN` is a function that leaves the page, or one that does not. */
+  const GIVEN: Record<string, readonly [loader: string, top: string]> = {
+    'the code of a `static` block': ['() => run(class { static { OWN() } })', ''],
+    'the value of a member of a class, beside one without': ['() => run(class { x?: string; kept = OWN })', ''],
+    'the class that a class extends': ['() => run(class extends Base { x = 1 })', 'class Base { go() { return OWN() } }'],
+    'the arguments of a function': ['() => start(OWN)', 'function start(f: unknown) { return run(arguments) }'],
+    'the default of a parameter': ['() => start()', 'const start = (f: unknown = OWN) => run(f)'],
+    'one of two values': ["() => run(user() === '' ? OWN : null)", ''],
+    'what is in a list, or spread in one': ['() => run([1, ...[OWN]])', ''],
+    'what an object has spread in it': ['() => run({ size: 1, ...{ go: OWN } })', ''],
+    'a variable that is set later': ['() => run(act)', 'let act: any = null\nact = OWN'],
+    'a part of a template tag': ['() => run`a ${OWN}`', ''],
+  }
+  for (const [label, [loader, top]] of Object.entries(GIVEN)) {
+    const source = (own: string): string => withLoader(loader.replace('OWN', own), RUN + top.replace('OWN', own))
+    it.each(TARGETS)(`${label} (%s)`, (target) => {
+      expect(() => compileApp(source('need'), target)).toThrow(LEAVES)
+      if (!label.startsWith('the arguments')) expect(() => compileApp(source('(() => 1)'), target)).not.toThrow()
+    })
+  }
+
+  it.each(TARGETS)('every export of a file (%s)', (target) => {
+    const rules = (last: string): Files => ({
+      '/app/rules.ts': "export default () => 1\nexport const { size, ...more } = { size: 1 }\nexport class Keep { kept = 1 }\nconst own = () => 1\nexport { own as other }\nexport function check() { return 1 }\nexport * from './more'",
+      '/app/more.ts': `import { need } from './api'\nconst calm = () => 1\nexport { ${last} as last, need as 'the user' }`.replace(last === 'calm' ? ", need as 'the user'" : '\0', ''),
+    })
+    const loads = withLoader('() => run(rules)', "import { run } from 'runner'\nimport * as rules from './rules'")
+    expect(() => compileApp(loads, target, rules('need'))).toThrow(LEAVES)
+    expect(() => compileApp(loads, target, rules('calm'))).not.toThrow()
+  })
+})
+
+describe('a variable of a file has every value the file gives it', () => {
+  /** `OWN` is a function that leaves the page, or one that does not. */
+  const SET: Record<string, readonly [loader: string, top: string]> = {
+    'by a pattern': ['() => save()', 'let save: any;\n({ save } = { save: OWN })'],
+    'by the rest of a pattern': ['() => more.save()', 'let size: any, more: any;\n({ size, ...more } = { size: 1, save: OWN })'],
+    'one of two': ['() => act()', "let act: any = () => 1\nact = user() === '' ? OWN : () => 1"],
+    'the second when the first is not there': ['() => act()', 'let act: any = () => 1\nact = (globalThis as any).other || OWN'],
+    'an instance': ['() => client.go()', 'class Client { go() { return OWN() } }\nlet client: any = null\nclient = new Client()'],
+    'what a class it extends has': ['() => new B().go()', 'class A { go() { return OWN() } }\nclass B extends A { go() { return super.go() } }'],
+    'one of a list that a loop takes apart': ['async () => { for (const { size, ...more } of steps as any) more.save(); return 1 }', 'const steps = [{ size: 1, save: OWN }]'],
+    'what a generator gives': ['async () => { for (const f of all()) (f as any)(); return 1 }', 'function* all() { yield OWN }'],
+  }
+  for (const [label, [loader, top]] of Object.entries(SET)) {
+    const source = (own: string): string => withLoader(loader, `import { need, user } from './api'\n${top.replace('OWN', own)}`)
+    it.each(TARGETS)(`${label} (%s)`, (target) => expect(() => compileApp(source('need'), target)).toThrow(LEAVES))
+  }
+})
