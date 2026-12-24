@@ -238,6 +238,10 @@ Both hydration paths for a reactive accessor — the marker-delimited range path
 
 During hydration, the walker skips comment nodes and whitespace-only text nodes to find "real" DOM nodes. This ensures that formatting whitespace in server-rendered HTML does not cause mismatches.
 
+#### Styles
+
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref` or `onMount` sets afterwards stays. An element without a `style` in the browser's JSX keeps what it has.
+
 #### Hydration with JSX
 
 ```tsx

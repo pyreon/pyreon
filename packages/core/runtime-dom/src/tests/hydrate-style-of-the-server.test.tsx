@@ -45,6 +45,14 @@ const WAYS: Record<string, (style: string) => string> = {
   'a new element without the compiler': (style) => `const App = () => h('main', null, () => h('p', { style: ${style} }, 'a'))`,
 }
 
+/** The style after a fresh mount in this state. */
+function freshStyle(source: string, on: boolean): string {
+  const host = document.createElement('div')
+  mount(h(compile(source, signal(on), false) as never, null), host)
+
+  return styleIn(host)
+}
+
 const cases = Object.keys(STYLES).flatMap((style) => Object.keys(WAYS).map((way) => [style, way] as const))
 const styleIn = (host: HTMLElement): string => query<HTMLElement>(host, 'p').style.cssText
 
@@ -63,14 +71,13 @@ async function hydrate(source: string, inBrowser = true): Promise<{ host: HTMLEl
 describe('a style of the server that the browser gives differently', () => {
   it.each(cases)('%s, in %s', async (style, way) => {
     const [browser, server] = STYLES[style]!
-    const { host, sent, isOn, fresh } = await hydrate(WAYS[way]!(`isOn() ? ${browser} : ${server}`))
-    expect(styleIn(host)).toBe(styleIn(fresh))
+    const source = WAYS[way]!(`isOn() ? ${browser} : ${server}`)
+    const { host, sent, isOn, fresh } = await hydrate(source)
     expect(query(host, 'p')).toBe(sent)
-
-    isOn.set(false)
-    expect(styleIn(host)).toBe(styleIn(fresh))
-    isOn.set(true)
-    expect(styleIn(host)).toBe(styleIn(fresh))
+    for (const on of [true, false, true]) {
+      isOn.set(on)
+      for (const page of [host, fresh]) expect(styleIn(page)).toBe(freshStyle(source, on))
+    }
   })
 
   it('what someone else sets on the element afterwards stays', async () => {

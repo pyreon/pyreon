@@ -63,6 +63,8 @@ The `_tpl` hydration path uses a framework-wide correctness-first SWAP: when the
 
 An element the template leaves empty for a structural `{value}` (a VNode, an array, a fragment, a component, an accessor returning one, `a{vNode}b`) is adopted with its server content: the element is claimed by identity, never by position. A `ref` runs after the value is adopted and sees what a fresh render's ref sees. A spread on that element or one of its ancestors runs before the value is set and sees it empty, as on a fresh render; if it puts nodes there, the value mounts fresh after them. (A ref elsewhere that reaches it through the DOM sees the server content, as for any adopted node.) Hydration removes only server content it recorded.
 
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref` or `onMount` sets afterwards stays. An element without a `style` in the browser's JSX keeps what it has.
+
 ## applyProp / applyProps
 
 ```ts

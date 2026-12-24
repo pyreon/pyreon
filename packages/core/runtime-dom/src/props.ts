@@ -643,13 +643,15 @@ export function applyProp(el: Element, key: string, value: unknown): Cleanup | n
   return null
 }
 
-// Track the CSS property names an element's last-applied style object set, so a
-// reactive style going from `{ color, fontSize }` to `{ color }` removes the
-// stale `fontSize`. React/Vue/Solid all do this diff.
-const _prevStyleKeys: WeakMap<HTMLElement, Set<string>> = new WeakMap()
+type Declarations = ReadonlyMap<string, string>
+
+// The declarations an element's last-applied style object set, so a reactive
+// style going from `{ color, fontSize }` to `{ color }` removes the stale
+// `fontSize`. React/Vue/Solid all do this diff.
+const _prevStyleKeys: WeakMap<HTMLElement, Declarations> = new WeakMap()
 
 /** The record of a write that set nothing. Shared, so nothing may be added to it. */
-const NO_KEYS: Set<string> = new Set()
+const NO_KEYS: Declarations = new Map()
 
 // Skip-if-equal cache for the STRING style path (the sibling of
 // `applyClassProp`'s getAttribute compare). A class guard can compare the
@@ -746,6 +748,23 @@ function noteStyleWrite(el: HTMLElement): void {
   if (!_prevStyleText.has(el) && !_prevStyleKeys.has(el)) _prevStyleKeys.set(el, NO_KEYS)
 }
 
+/**
+ * The declarations of a style object, by their CSS names. A `null` or
+ * `undefined` value (`{ background: active ? 'x' : null }`) unsets its property
+ * at once, also one that somebody else has set.
+ */
+function readDeclarations(styles: Record<string, unknown>, style: CSSStyleDeclaration): Declarations {
+  const all = new Map<string, string>()
+  for (const key in styles) {
+    const name = key.startsWith('--') ? key : toKebabCase(key)
+    const value = styles[key]
+    if (value == null) style.removeProperty(name)
+    else all.set(name, normalizeStyleValue(key, value))
+  }
+
+  return all
+}
+
 /** `setProperty` takes `!important` as an argument of its own, and ignores a value that has it. */
 function setDeclaration(style: CSSStyleDeclaration, name: string, css: string): void {
   const important = css.includes('!') ? css.search(/!\s*important\s*$/i) : -1
@@ -787,32 +806,13 @@ function writeStyle(el: HTMLElement, value: unknown): void {
 
   if (replacesDeclaration(el)) el.removeAttribute('style')
 
-  // `undefined`, `null` and the `false` of `on() && {…}` are an object of nothing.
-  const obj = (typeof value === 'object' ? value : null) as Record<string, unknown> | null
+  const { style } = el
   const prev = _prevStyleKeys.get(el)
-  const next = obj ? new Set<string>() : NO_KEYS
-  if (obj) {
-    for (const k in obj) {
-      const propName = k.startsWith('--') ? k : toKebabCase(k)
-      const v = obj[k]
-      // A `null`/`undefined` value means "unset this property" — the common
-      // `{ background: active ? 'x' : null }` toggle. `String(null)` is `"null"`,
-      // an INVALID CSS value the browser silently ignores (leaving the previous
-      // value), so removeProperty AND leave the key out of `next` — otherwise the
-      // stale-key sweep skips it and the old value persists.
-      if (v == null) {
-        el.style.removeProperty(propName)
-        continue
-      }
-      next.add(propName)
-      setDeclaration(el.style, propName, normalizeStyleValue(k, v))
-    }
-  }
-  if (prev) {
-    for (const propName of prev) {
-      if (!next.has(propName)) el.style.removeProperty(propName)
-    }
-  }
+  // `undefined`, `null` and the `false` of `on() && {…}` are an object of nothing.
+  const next = typeof value === 'object' && value !== null ? readDeclarations(value as Record<string, unknown>, style) : NO_KEYS
+  // What goes, goes first: removing `margin` takes a `margin-top` along.
+  if (prev) for (const name of prev.keys()) if (!next.has(name)) style.removeProperty(name)
+  for (const [name, css] of next) setDeclaration(style, name, css)
   // Recorded even when it is empty: see `replacesDeclaration`.
   if (prev !== next) _prevStyleKeys.set(el, next)
 }
