@@ -5029,14 +5029,18 @@ errorFromStatus(422).retryable   // => false`,
   'upload/chunkedTransport': {
     signature: '(options: { url, chunkSize?, parallel?, checksum?, headers?, withCredentials?, timeout? }) => Transport',
     example: `typeof chunkedTransport({ url: '/api/uploads' }).upload   // => 'function'`,
-    notes: '[EXPERIMENTAL] A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state). A reference handler for the contract is on the docs page. See also: createResumeStore, s3Transport, tusTransport. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`; with an index that is no part of this file the list is not used and every part is sent), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result, also when it is asked twice; 404 or another 4xx for an upload the server does not know; or 409 with `{ missing: number[] }`: the transport sends exactly those parts and asks once more; a second 409 in the same attempt, or one without a valid list, fails the file), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state); a 404 or 410 for a saved upload starts a new one. A reference handler for the contract is on the docs page. See also: createResumeStore, s3Transport, tusTransport. Added in v0.53.0.',
   },
 
   'upload/s3Transport': {
     signature: '(options: { presign, multipart?, partSize?, parallel?, withCredentials? }) => Transport',
-    example: `typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key' }) }).upload   // => 'function'`,
-    notes: '[EXPERIMENTAL] Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. A file up to `partSize` is one presigned `PUT`; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header. Added in v0.53.0.',
-    mistakes: '- Presigned URLs that are not scoped: one key, one method, a short expiry, a content-length range for single uploads',
+    example: `typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key', key: 'key' }) }).upload   // => 'function'`,
+    notes: '[EXPERIMENTAL] Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. `file.result()` is `{ key, size }` (`S3Result`), for a small file and for a big one. A file up to `partSize` is one presigned `PUT`: `presign` answers the `url` and the `key` it is signed for, and without a key the file fails before anything is sent; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it and answers `{ key, size }`, with more fields if you like. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist (with a part number that is no part of this file it is not used, and every part is sent). When a saved upload is gone, a new one starts: your functions tell the transport by rejecting with an error whose `status` is 404 or 410 (`errorFromStatus(response.status)`). A part the store answers 403 (the URL expired) is signed and sent once more. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header. Added in v0.53.0.',
+    mistakes: `- Saving the key from \`file.result()\` as it is: it returned through the browser, so your server must check that it belongs to the signed-in user
+- Presigned URLs that are not scoped: one key, one method, a short expiry, a content-length range for single uploads
+- Functions that return the JSON of an error answer: check \`response.ok\` and throw \`errorFromStatus(response.status)\`, or a failed \`complete\` is taken as the result
+- A \`complete\` that answers an error when it is asked twice: it is asked again when its first answer was lost, so answer the finished result, or the whole file is sent a second time
+- A \`complete\` that answers 500 for an upload your server does not know: the transport takes that for a busy server and never starts a new upload. Answer 404 or another 4xx`,
   },
 
   'upload/tusTransport': {
@@ -5105,7 +5109,7 @@ fileValidator({ rules: { maxFiles: 1 } })([new File([], 'a'), new File([], 'b')]
   'upload/Transport': {
     signature: 'interface Transport { upload(file, ctx: { signal, onProgress, resumeState?, saveResumeState }): Promise<unknown> }',
     example: `const t: Transport = { upload: async () => 'ok' }`,
-    notes: '[EXPERIMENTAL] Sends one file. Resolve with what the server returned; reject with an `UploadError`. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] Sends one file. Resolve with what the server returned; reject with an `UploadError`. `ctx.saveResumeState(state)` keeps what the next attempt needs (it gets it as `ctx.resumeState`); `ctx.saveResumeState(undefined)` drops it, for an upload the server no longer has. Added in v0.53.0.',
   },
 
   'upload/FileRule': {
@@ -15010,17 +15014,22 @@ E = mc^2
   },
 
   'zero-content/Search / useSearch': {
-    signature: `useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready', toggle, close }`,
+    signature: `useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2 noResultsText? errorText?> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready'|'error', toggle, close }`,
     example: `const search = useSearch({ maxResults: 5 })
 search.query.set('signal')
 <Show when={() => search.status() === 'ready' && search.results().length === 0}>
   <p>No results.</p>
 </Show>
+<Show when={() => search.status() === 'error'}>
+  <p>Search could not load. Please try again.</p>
+</Show>
 
 // Or the ready-made overlay:
 <Search />`,
-    notes: `\`useSearch\` is the headless search state — build a custom search UI on top of it. \`<Search />\` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via \`loadSearchIndex\` (a module-level cache, reference-counted across mounts so it is not re-fetched per component instance) and debounce the query (\`debounceMs\`, default 150ms) before searching. \`status\` exists specifically to avoid a "No results" flash: \`'idle'\` (query empty or below \`minQueryLength\`), \`'searching'\` (in flight), \`'ready'\` (a search COMPLETED for the current query — only then is an empty \`results\` a genuine "no matches"). \`minQueryLength\` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).`,
+    notes: `\`useSearch\` is the headless search state — build a custom search UI on top of it. \`<Search />\` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via \`loadSearchIndex\` (a module-level cache per \`catalogUrl\` and \`fetchFn\`, reference-counted across mounts so it is not re-fetched per component instance; a failed load is not kept) and debounce the query (\`debounceMs\`, default 150ms) before searching. \`status\` exists specifically to avoid a "No results" flash: \`'idle'\` (query empty or below \`minQueryLength\`), \`'searching'\` (in flight), \`'ready'\` (a search COMPLETED for the current query — only then is an empty \`results\` a genuine "no matches"), \`'error'\` (the index could not be loaded; the next search or the next opening loads it again, and the cause is logged to the console). \`<Search />\` shows \`noResultsText(query)\` when nothing matches and \`errorText(query)\` on \`'error'\`. \`minQueryLength\` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).`,
     mistakes: `- Gating the empty state on \`results().length === 0\` alone — during the debounce/index-load window results are momentarily empty for a query that WILL match; gate on \`status() === 'ready'\` too, as shown above
+- Showing "Searching…" for every status but \`'ready'\` — after a failed load the status is \`'error'\`, and a UI that does not handle it looks as if it still searched
+- Keeping the promise of \`loadSearchIndex()\` in a variable of your own — a failed load stays failed there; call \`loadSearchIndex()\` again, it returns the cached index or loads a new one
 - Building a search index yourself instead of calling \`loadSearchIndex\` — the module-level cache is what keeps the ~200 KB index from being fetched/parsed once per mounted search UI`,
   },
 

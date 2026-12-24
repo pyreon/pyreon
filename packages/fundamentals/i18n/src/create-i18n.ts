@@ -8,7 +8,7 @@ import {
   type Placeholder,
   renderTemplate,
 } from './interpolation'
-import { resolvePluralCategory } from './pluralization'
+import { PLURAL_CATEGORIES, resolvePluralCategory } from './pluralization'
 import type { TypedTranslationKey } from './type-helpers'
 import type { I18nInstance, I18nOptions, InterpolationValues, TranslationDictionary } from './types'
 
@@ -33,6 +33,11 @@ function resolveKey(dict: TranslationDictionary, keyPath: string): string | unde
   return typeof current === 'string' ? current : undefined
 }
 
+/** The `context` option of a `t()` call, when it names one. */
+function contextOf(values: InterpolationValues | undefined): string | undefined {
+  return values && typeof values.context === 'string' && values.context ? values.context : undefined
+}
+
 /** Segments that would walk into / write onto a shared prototype. */
 function isUnsafeI18nKey(key: string): boolean {
   return key === '__proto__' || key === 'constructor' || key === 'prototype'
@@ -44,6 +49,8 @@ function isUnsafeI18nKey(key: string): boolean {
  *
  * - count === 0 tries an explicit `_zero` form before the CLDR category, so
  *   English can say "No items" even though CLDR has no `zero` category for `en`.
+ * - where a language has the category `zero`, `_zero` is its form like any
+ *   other category's, whatever the count (Latvian: 0, 10 to 20, 30, …).
  * - the BARE key is the singular form (i18next convention), so
  *   `{ item, item_other }` is a complete English pair.
  * - category `one`: every singular form (`key_one`, bare `key`) is tried
@@ -53,7 +60,7 @@ function isUnsafeI18nKey(key: string): boolean {
  *   BEFORE the bare singular (an untranslated Czech `few` shows the plural).
  * - context is the major axis: `key_ctx_*` forms, then plain `key_*` forms.
  *
- * Concretely (`?` = only when count === 0):
+ * Concretely (C = the category, `zero` included; `?` = only when count === 0):
  *   one:   [ctx_zero?, ctx_one, ctx, zero?, one, key, ctx_other, other]
  *   other: [ctx_zero?, ctx_C, ctx_other, ctx, zero?, C, other, key]
  *
@@ -77,7 +84,7 @@ function buildKeyCandidates(
   const lastResort: string[] = []
   if (hasCount) {
     if (count === 0) tails.push('_zero')
-    if (category !== 'zero') tails.push(`_${category}`)
+    tails.push(`_${category}`)
     if (category === 'one') {
       // Singular: the bare key IS the `one` form; `_other` only as a last resort.
       tails.push('')
@@ -580,7 +587,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
 
   /**
    * Resolve a key against the active locale's chain for one candidate list —
-   * the uncached path, run once per (active locale, key, variant).
+   * the uncached path: `t()` runs it once per (active locale, key, variant).
    */
   function resolveCandidates(
     currentLocale: string,
@@ -624,27 +631,9 @@ export function createI18n(options: I18nOptions): I18nInstance {
     return renderTemplate(compiled.parts as CompiledTemplate, values, formatCompiled)
   }
 
-  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
-    // Subscribe to reactive dependencies
-    const currentLocale = locale()
-    storeVersion()
-
-    const cache = currentLocale === lastLocale ? (lastCompiled as GenerationCache) : compiledFor(currentLocale)
-    let entry = cache.young[key]
-    // Hot path — a compiled message with neither a `count` nor a `context`
-    // (the same conditions the general path below checks).
-    if (entry !== undefined) {
-      const base = entry.base
-      if (base != null && base.kind !== NESTED) {
-        if (values === undefined) return base.template
-        if (!('count' in values) && !(typeof values.context === 'string' && values.context)) {
-          if (base.kind === STATIC) return base.template
-          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
-          return renderTemplate(base.parts as CompiledTemplate, values, formatCompiled)
-        }
-      }
-    }
-    if (entry === undefined) entry = cache.get(key)
+  /** The compiled cache's entry of a key, created on its first use. */
+  function entryFor(cache: GenerationCache, key: string): KeyEntry {
+    let entry = cache.get(key)
     if (entry === undefined) {
       // Parse key: "namespace:key.path" or just "key.path"
       const colonIndex = key.indexOf(':')
@@ -658,10 +647,18 @@ export function createI18n(options: I18nOptions): I18nInstance {
       cache.set(key, entry)
     }
 
+    return entry
+  }
+
+  /** The message `t(key, values)` shows, or `null` when it has none. The one lookup of `t()` and `exists()`. */
+  function findMessage(
+    currentLocale: string,
+    entry: KeyEntry,
+    values: InterpolationValues | undefined,
+  ): Compiled | null {
     // Reserved option keys (i18next-style): context (gender/variant) + count.
     let compiled: Compiled | null | undefined
-    const context =
-      values && typeof values.context === 'string' && values.context ? values.context : undefined
+    const context = contextOf(values)
     const hasCount = !!values && 'count' in values
     if (!context && !hasCount) {
       compiled = entry.base
@@ -699,6 +696,32 @@ export function createI18n(options: I18nOptions): I18nInstance {
         variants.set(variant, compiled)
       }
     }
+
+    return compiled
+  }
+
+  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
+    // Subscribe to reactive dependencies
+    const currentLocale = locale()
+    storeVersion()
+
+    const cache = currentLocale === lastLocale ? (lastCompiled as GenerationCache) : compiledFor(currentLocale)
+    let entry = cache.young[key]
+    // Hot path — a compiled message with neither a `count` nor a `context`
+    // (the same conditions the general path below checks).
+    if (entry !== undefined) {
+      const base = entry.base
+      if (base != null && base.kind !== NESTED) {
+        if (values === undefined) return base.template
+        if (!('count' in values) && !(typeof values.context === 'string' && values.context)) {
+          if (base.kind === STATIC) return base.template
+          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
+          return renderTemplate(base.parts as CompiledTemplate, values, formatCompiled)
+        }
+      }
+    }
+    if (entry === undefined) entry = entryFor(cache, key)
+    const compiled = findMessage(currentLocale, entry, values)
     if (compiled !== null) return render(compiled, values, depth)
 
     // Explicit default value (interpolated) before the key-as-fallback.
@@ -825,20 +848,23 @@ export function createI18n(options: I18nOptions): I18nInstance {
     return promise
   }
 
-  const exists = (key: string): boolean => {
-    const currentLocale = locale.peek()
+  const exists = (key: string, values?: InterpolationValues): boolean => {
+    // The same two dependencies as `t()`: the locale, and the messages.
+    const currentLocale = locale()
+    storeVersion()
 
-    let namespace = defaultNamespace
-    let keyPath = key
-    const colonIndex = key.indexOf(':')
-    if (colonIndex > 0) {
-      namespace = key.slice(0, colonIndex)
-      keyPath = key.slice(colonIndex + 1)
-    }
+    const entry = entryFor(compiledFor(currentLocale), key)
+    if (findMessage(currentLocale, entry, values) !== null) return true
+    if (values && 'count' in values) return false
 
-    return localeChain(currentLocale).some(
-      (loc) => lookupKey(loc, namespace, keyPath) !== undefined,
+    // No count given: any plural form will do, since the categories are a
+    // closed set. A context is not (`friend_male` could be any other key), so
+    // one is looked for only when it is given.
+    const forms = PLURAL_CATEGORIES.flatMap((category) =>
+      buildKeyCandidates(entry.keyPath, contextOf(values), true, undefined, category),
     )
+
+    return resolveCandidates(currentLocale, entry.namespace, [...new Set(forms)]) !== null
   }
 
   const addMessages = (loc: string, messages: TranslationDictionary, namespace?: string): void => {

@@ -82,7 +82,7 @@ Returns `I18nInstance`:
 | `loadNamespace(ns, locale?)`          | `(string, string?) => Promise<void>`              | Load a namespace; deduped per-request |
 | `isLoading`                           | `Computed<boolean>`                               | True while any namespace is loading  |
 | `loadedNamespaces`                    | `Computed<Set<string>>`                           | Namespaces loaded for current locale |
-| `exists(key)`                         | `(string) => boolean`                             | Check key existence                  |
+| `exists(key, values?)`                | `(string, InterpolationValues?) => boolean`       | Whether `t()` finds a text; reactive |
 | `addMessages(locale, messages, ns?)`  | `Function`                                        | Add messages at runtime (deep-merge) |
 | `availableLocales`                    | `Computed<string[]>`                              | Locales with any registered messages |
 

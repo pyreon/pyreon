@@ -37,7 +37,9 @@ export type InterpolationValue =
 /**
  * Interpolation values for translation strings. May also carry the reserved
  * option keys read by `t()`:
- * - `count` — drives pluralization (`key_one` / `key_other` / `key_zero`).
+ * - `count` — drives pluralization: the form of its plural category in the
+ *   current locale (`key_one`, `key_few`, …), then `key_other`. For 0,
+ *   `key_zero` is tried first in every language.
  * - `context` — gender/variant selector (`key_male`, combined with plural).
  * - `defaultValue` — returned (interpolated) when the key is missing.
  */
@@ -129,7 +131,7 @@ export interface I18nInstance<TKey extends string = string> {
    *
    * Interpolation: "Hello {{name}}" + { name: "Alice" } → "Hello Alice"
    * Inline formats: "Total {{amount, currency}}" / "{{when, date}}" / "{{n, relativetime, day}}"
-   * Pluralization: key with "_one", "_other", "_zero" suffixes + { count: N }
+   * Pluralization: { count: N } → tries "key_<category>" ("_zero", "_one", "_two", "_few", "_many"), then "key_other"
    * Context/gender: { context: 'male' } → tries "key_male" (combined with plural)
    * Default value: { defaultValue: 'Fallback' } returned (interpolated) if missing
    * Nesting: "Hello $t(common:appName)" resolves the referenced key inline
@@ -213,9 +215,16 @@ export interface I18nInstance<TKey extends string = string> {
   loadedNamespaces: Computed<Set<string>>
 
   /**
-   * Check if a translation key exists in the current locale.
+   * Whether `t(key, values)` finds a text, in the current locale or a fallback.
+   * Takes the values of `t` because `context` and `count` choose the text.
+   * Without a `count`, a text that has only plural forms (`items_one`,
+   * `items_other`) exists too.
+   *
+   * Reactive like `t`: a read in JSX or an effect follows the locale and
+   * messages that load later. For one answer that does not follow, use
+   * `untrack(() => i18n.exists(key))`.
    */
-  exists: (key: string) => boolean
+  exists: (key: string, values?: InterpolationValues) => boolean
 
   /**
    * Add translations for a locale (merged with existing).

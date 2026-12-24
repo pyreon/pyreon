@@ -87,8 +87,7 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
       upload.done = parts
     }
 
-    // The same result as for a small file: the address in the bucket, which is a signed URL without its signature.
-    return json({ url: (await ops.signUploadPart(key, uploadId, 1, size)).split('?')[0], size })
+    return json({ key, size })
   }
 
   return async (request, action) => {
@@ -112,7 +111,9 @@ export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: R
       if (size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
       if (route === 'POST create') return create(user, type, extension, size, number('partSize'))
 
-      return json({ url: await ops.signPutObject(objectKey(user, extension), type, size), headers: { 'content-type': type } })
+      const key = objectKey(user, extension)
+
+      return json({ url: await ops.signPutObject(key, type, size), key, headers: { 'content-type': type } })
     }
     const id = text('uploadId')
     const upload = uploads.get(id)

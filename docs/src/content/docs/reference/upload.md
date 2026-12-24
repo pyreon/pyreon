@@ -641,7 +641,7 @@ collectPasted(null)   // => []
 (options: { url, chunkSize?, parallel?, checksum?, headers?, withCredentials?, timeout? }) => Transport
 ```
 
-A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state). A reference handler for the contract is on the docs page.
+A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`; with an index that is no part of this file the list is not used and every part is sent), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result, also when it is asked twice; 404 or another 4xx for an upload the server does not know; or 409 with `{ missing: number[] }`: the transport sends exactly those parts and asks once more; a second 409 in the same attempt, or one without a valid list, fails the file), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state); a 404 or 410 for a saved upload starts a new one. A reference handler for the contract is on the docs page.
 
 **Example**
 
@@ -659,17 +659,21 @@ typeof chunkedTransport({ url: '/api/uploads' }).upload   // => 'function'
 (options: { presign, multipart?, partSize?, parallel?, withCredentials? }) => Transport
 ```
 
-Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. A file up to `partSize` is one presigned `PUT`; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header.
+Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. `file.result()` is `{ key, size }` (`S3Result`), for a small file and for a big one. A file up to `partSize` is one presigned `PUT`: `presign` answers the `url` and the `key` it is signed for, and without a key the file fails before anything is sent; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it and answers `{ key, size }`, with more fields if you like. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist (with a part number that is no part of this file it is not used, and every part is sent). When a saved upload is gone, a new one starts: your functions tell the transport by rejecting with an error whose `status` is 404 or 410 (`errorFromStatus(response.status)`). A part the store answers 403 (the URL expired) is signed and sent once more. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header.
 
 **Example**
 
 ```tsx
-typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key' }) }).upload   // => 'function'
+typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key', key: 'key' }) }).upload   // => 'function'
 ```
 
 **Common mistakes**
 
+- Saving the key from `file.result()` as it is: it returned through the browser, so your server must check that it belongs to the signed-in user
 - Presigned URLs that are not scoped: one key, one method, a short expiry, a content-length range for single uploads
+- Functions that return the JSON of an error answer: check `response.ok` and throw `errorFromStatus(response.status)`, or a failed `complete` is taken as the result
+- A `complete` that answers an error when it is asked twice: it is asked again when its first answer was lost, so answer the finished result, or the whole file is sent a second time
+- A `complete` that answers 500 for an upload your server does not know: the transport takes that for a busy server and never starts a new upload. Answer 404 or another 4xx
 
 ---
 
@@ -849,7 +853,7 @@ const u = null as unknown as Uploader
 interface Transport { upload(file, ctx: { signal, onProgress, resumeState?, saveResumeState }): Promise<unknown> }
 ```
 
-Sends one file. Resolve with what the server returned; reject with an `UploadError`.
+Sends one file. Resolve with what the server returned; reject with an `UploadError`. `ctx.saveResumeState(state)` keeps what the next attempt needs (it gets it as `ctx.resumeState`); `ctx.saveResumeState(undefined)` drops it, for an upload the server no longer has.
 
 **Example**
 

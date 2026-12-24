@@ -1,6 +1,7 @@
 import { metadataHeader } from './tus-metadata'
-import { uploadError } from './errors'
-import { sendPart, stopReason } from './xhr-part'
+import { errorFromStatus, uploadError } from './errors'
+import { resumable } from './resumable'
+import { isOk, sendPart } from './xhr-part'
 import type { Transport, TransportFile } from './types'
 
 type HeaderMap = Record<string, string>
@@ -45,7 +46,7 @@ interface Wire {
 
 /** Ask the server how far a saved upload got; `null` when it is gone or is not this file. */
 async function resumeOffset(url: string, size: number, wire: Wire): Promise<number | null> {
-  const head = await sendPart({ url, method: 'HEAD', headers: wire.headers, ...wire.common }, (s) => (s >= 200 && s < 300) || s === 404 || s === 410 || s === 403)
+  const head = await sendPart({ url, method: 'HEAD', headers: wire.headers, ...wire.common }, (s) => isOk(s) || s === 404 || s === 410 || s === 403)
 
   if (head.status >= 300) return null
   const length = number(head.headers, 'upload-length')
@@ -124,26 +125,22 @@ export function tusTransport(options: TusTransportOptions): Transport {
       const endpoint = typeof options.endpoint === 'function' ? options.endpoint(file) : options.endpoint
       const extra = typeof options.headers === 'function' ? await options.headers(file) : (options.headers ?? {})
       const wire: Wire = { headers: { ...extra, 'tus-resumable': TUS }, common: { withCredentials: options.withCredentials === true, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), signal: ctx.signal } }
-      let url = asState(ctx.resumeState)?.url ?? null
 
-      try {
-        let offset = url === null ? null : await resumeOffset(url, file.size, wire)
+      return resumable<State>(ctx, asState(ctx.resumeState), {
+        create: async () => ({ url: await create(endpoint, file, options, wire) }),
+        async send({ url }, saved) {
+          const offset = saved ? await resumeOffset(url, file.size, wire) : 0
 
-        if (offset === null) {
-          url = await create(endpoint, file, options, wire)
-          offset = 0
-        }
-        ctx.saveResumeState({ url })
-        ctx.onProgress(offset)
-        await patchAll(url!, file, { offset, chunk }, wire, ctx.onProgress)
+          // The server has nothing to continue for this file: the same as an upload that is gone.
+          if (offset === null) throw errorFromStatus(410)
+          ctx.saveResumeState({ url })
+          ctx.onProgress(offset)
+          await patchAll(url, file, { offset, chunk }, wire, ctx.onProgress)
 
-        return { url, size: file.size }
-      } catch (error) {
-        const reason = stopReason(ctx)
-
-        if ((reason === 'cancel' || reason === 'remove') && url !== null) void fetch(url, { method: 'DELETE', headers: wire.headers, keepalive: true, signal: AbortSignal.timeout(30_000) }).catch(() => {})
-        throw error
-      }
+          return { url, size: file.size }
+        },
+        forget: ({ url }) => fetch(url, { method: 'DELETE', headers: wire.headers, keepalive: true, signal: AbortSignal.timeout(30_000) }),
+      })
     },
   }
 }

@@ -223,7 +223,7 @@ describe('chunkedTransport: resuming', () => {
     expect(s.log.filter((l) => l.startsWith('PUT'))).toHaveLength(2)
   })
 
-  it('a 410 also starts over; a received list with junk keeps only whole, non-negative, distinct indexes', async () => {
+  it('a 410 also starts over; a received list with junk is not used: every part is sent again', async () => {
     const gone = serve((req) => (req.method === 'GET' ? new Response(null, { status: 410 }) : handle(req)))
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(150), ctxOf({ uploadId: 'x', chunkSize: 100, done: [] }))
@@ -232,7 +232,7 @@ describe('chunkedTransport: resuming', () => {
     const s = serve((req) => (req.method === 'GET' ? Response.json({ received: [0, 0, -1, 1.5, 'x'] }) : handle(req)))
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(300), ctxOf(state))
-    expect(s.log.filter((l) => l.startsWith('PUT')).map((l) => l.split('/').at(-1)).sort()).toEqual(['1', '2'])
+    expect(s.log.filter((l) => l.startsWith('PUT')).map((l) => l.split('/').at(-1)).sort()).toEqual(['0', '1', '2'])
   })
 
   it('a GET answered without a received list resends every part', async () => {
