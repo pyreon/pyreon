@@ -316,6 +316,23 @@ describe('the lockfile has another version than the installed one', () => {
     expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
   })
 
+  it.each([
+    ['npm:^0.60.0', '"@pyreon/core@npm:^0.60.0":\n  version: 0.60.2\n'],
+    ['npm:@pyreon/core@^0.60.0', '"@pyreon/core@npm:@pyreon/core@^0.60.0":\n  version "0.60.2"\n'],
+  ])('%s is a range too', (range, content) => {
+    write('yarn.lock', content)
+    write('package.json', { dependencies: { '@pyreon/core': range } })
+    install('@pyreon/core', '0.60.1')
+    expect(refused(['query'])).toContain('the lockfile has @pyreon/core 0.60.2, and 0.60.1 is installed')
+  })
+
+  it.each(['npm:@acme/fork@^1', 'npm:fork@1.0.0', 'npm:@pyreon/core-fork@^1'])('%s is another package under its name: goes on', (range) => {
+    write('yarn.lock', `"@pyreon/core@${range}":\n  version "1.0.0"\n\n"@pyreon/core@^0.60.0":\n  version "0.60.2"\n`)
+    write('package.json', { dependencies: { '@pyreon/core': range } })
+    install('@pyreon/core', '1.0.1')
+    expect(printed(['query'])).toContain('$ yarn add ')
+  })
+
   it('a version from the catalog counts too', () => {
     write('pnpm-lock.yaml', "  '@pyreon/zero@0.60.2':\n")
     write('package.json', { dependencies: { '@pyreon/zero': 'catalog:' } })

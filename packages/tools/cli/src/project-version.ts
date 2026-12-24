@@ -148,12 +148,18 @@ function otherThanInstalled(asked: readonly Unsettled[]): Unsettled | undefined 
 }
 
 /** Not `link:`, `file:` or `workspace:`: the folder is what is installed, and a version in the lockfile is the one another package brings. */
-const isFromRegistry = (range: string): boolean => rangeStart(range) !== null || range.startsWith('catalog:')
+function isFromRegistry(name: string, range: string): boolean {
+  if (range.startsWith('catalog:')) return true
+  // `npm:^0.60.0` and `npm:@pyreon/core@^0.60.0` are ranges of this package, `npm:@acme/fork@^1` is another one under its name.
+  const asked = range.replace(/^npm:/, '')
+
+  return (asked.startsWith(`${name}@`) ? rangeStart(asked.slice(name.length + 1)) : rangeStart(asked)) !== null
+}
 
 /** A pulled lockfile and the `node_modules` from before. The new package would come in the old version, and the install raises the others. */
 function otherThanLocked(cwd: string): Unsettled | undefined {
   const lockedFor = lockedVersions(cwd)
-  for (const [name, range] of declaredIn(cwd).filter(([, asked]) => isFromRegistry(asked))) {
+  for (const [name, range] of declaredIn(cwd).filter((entry) => isFromRegistry(...entry))) {
     const installed = installedVersion(cwd, name)
     const locked = lockedFor(name)
     if (installed !== null && locked.length > 0 && !locked.includes(installed)) {
