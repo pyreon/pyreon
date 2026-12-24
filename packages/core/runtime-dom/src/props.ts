@@ -254,6 +254,7 @@ export function bindSpread(el: Element, getProps: () => Props, deferRef?: 1): De
     }
     written = now
     inner = applyProps(el, attrs)
+    noteStyleWrite(el as HTMLElement)
     const next = (props as { ref?: unknown } | null)?.ref
     if (next !== ref) {
       ref = next
@@ -740,6 +741,18 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 const replacesDeclaration = (el: HTMLElement): boolean =>
   _prevStyleText.delete(el) || (_isHydrationActive() && !_prevStyleKeys.has(el))
 
+/** A spread was written: a `style` that a later object of it has is not the element's first write. */
+function noteStyleWrite(el: HTMLElement): void {
+  if (!_prevStyleText.has(el) && !_prevStyleKeys.has(el)) _prevStyleKeys.set(el, NO_KEYS)
+}
+
+/** `setProperty` takes `!important` as an argument of its own, and ignores a value that has it. */
+function setDeclaration(style: CSSStyleDeclaration, name: string, css: string): void {
+  const important = css.includes('!') ? css.search(/!\s*important\s*$/i) : -1
+  if (important < 0) style.setProperty(name, css)
+  else style.setProperty(name, css.slice(0, important), 'important')
+}
+
 function writeStyle(el: HTMLElement, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
   if (typeof value === 'string') {
@@ -792,7 +805,7 @@ function writeStyle(el: HTMLElement, value: unknown): void {
         continue
       }
       next.add(propName)
-      el.style.setProperty(propName, normalizeStyleValue(k, v))
+      setDeclaration(el.style, propName, normalizeStyleValue(k, v))
     }
   }
   if (prev) {

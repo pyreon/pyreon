@@ -100,6 +100,23 @@ describe('a style of the server that the browser gives differently', () => {
     expect(styleIn(fresh)).toBe('width: 40px; color: red;')
   })
 
+  it('what onMount sets stays when a spread gets its style with it', async () => {
+    const { host, fresh } = await hydrate(`const App = () => {
+      let el
+      onMount(() => { el.style.width = '40px'; isOn.set(true) })
+      return <main><p ref={(node) => { el = node }} {...(isOn() ? { style: { color: 'red' } } : {})}>a</p></main>
+    }`, false)
+    expect(styleIn(host)).toBe('width: 40px; color: red;')
+    expect(styleIn(fresh)).toBe('width: 40px; color: red;')
+  })
+
+  it.each(['red !important', 'red ! IMPORTANT ', 'red!important'])('"%s" is important, as in the markup of the server', async (color) => {
+    const { host, isOn, fresh } = await hydrate(WAYS['an attribute']!(`isOn() ? { color: '${color}' } : { color: 'blue' }`))
+    for (const page of [host, fresh]) expect(styleIn(page)).toBe('color: red !important;')
+    isOn.set(false)
+    for (const page of [host, fresh]) expect(styleIn(page)).toBe('color: blue;')
+  })
+
   it('what was set on a page that runs already stays when another part hydrates', async () => {
     const isOn = signal(false)
     const running = document.createElement('div')
