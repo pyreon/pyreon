@@ -9,9 +9,10 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cdp } from 'vitest/browser'
+import { cdp, server } from 'vitest/browser'
 import { mount } from '../index'
 import { Transition as _Transition, TransitionGroup as _TransitionGroup } from '../transition'
+import { type AnimationsOf, watchAnimations } from './watch-animations'
 
 const Transition = _Transition as unknown as ComponentFn<Record<string, unknown>>
 const TransitionGroup = _TransitionGroup as unknown as ComponentFn<Record<string, unknown>>
@@ -39,6 +40,9 @@ afterEach(() => {
 })
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/** Only Chromium has a DevTools session. */
+const hasDevTools = server.browser === 'chromium'
 
 const send = (method: string, params?: unknown): Promise<unknown> =>
   (cdp() as unknown as { send: (method: string, params?: unknown) => Promise<unknown> }).send(method, params)
@@ -133,15 +137,14 @@ describe('phases that start in one frame start together', () => {
     shadow.append(style, inShadow)
 
     const open = signal(true)
-    const from = { t: 0 }
-    const took: number[] = []
-    const onAfterLeave = () => took.push(performance.now() - from.t)
+    const animations = watchAnimations([document, inner, shadow])
+    const ends: AnimationsOf[] = []
+    const onAfterLeave = (el: HTMLElement) => ends.push(animations.of(el))
     const hosts = [document.body, inner.body, inShadow].map((body) => show(box('many', () => open(), { onAfterLeave }), body))
     await wait(50)
-    from.t = performance.now()
     open.set(false)
-    await vi.waitFor(() => expect(took).toHaveLength(3), { timeout: 3000 })
-    for (const ms of took) expect(ms).toBeGreaterThan(90)
+    await vi.waitFor(() => expect(ends).toHaveLength(3), { timeout: 3000 })
+    for (const { finished, open: running } of ends) expect([finished.length, running.length]).toEqual([1, 0])
     for (const host of hosts) expect(host.querySelector('.box')).toBeNull()
   })
 
@@ -180,7 +183,7 @@ describe('phases that start in one frame start together', () => {
     expect(query(stays, '.box').className).toBe('box')
   })
 
-  it('keeps no element that has left, while another one of the same frame still leaves', async () => {
+  it.runIf(hasDevTools)('keeps no element that has left, while another one of the same frame still leaves', async () => {
     const open = signal(true)
     const slow = show(box('slow', () => open()))
     const quick = show(box('many', () => open()))
@@ -195,17 +198,18 @@ describe('phases that start in one frame start together', () => {
     expect(slow.querySelector('.box')).not.toBeNull()
   })
 
-  it('waits for an animation that DevTools slows down', async () => {
+  it.runIf(hasDevTools)('waits for an animation that DevTools slows down', async () => {
     await send('Animation.enable')
     await send('Animation.setPlaybackRate', { playbackRate: 0.2 })
     try {
       const open = signal(true)
-      const host = show(box('many', () => open()))
+      const animations = watchAnimations()
+      const ends: AnimationsOf[] = []
+      const host = show(box('many', () => open(), { onAfterLeave: (el: HTMLElement) => ends.push(animations.of(el)) }))
       await wait(50)
-      const from = performance.now()
       open.set(false)
       await vi.waitFor(() => expect(host.querySelector('.box')).toBeNull(), { timeout: 5000, interval: 10 })
-      expect(performance.now() - from).toBeGreaterThan(400)
+      expect(ends.map(({ finished, open: running }) => [finished.length, running.length])).toEqual([[1, 0]])
     } finally {
       await send('Animation.setPlaybackRate', { playbackRate: 1 })
       await send('Animation.disable')

@@ -7,9 +7,10 @@ import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _tpl, hydrateRoot, mount } from '../index'
 import { Transition as _Transition, TransitionGroup as _TransitionGroup } from '../transition'
+import { type AnimationsOf, watchAnimations } from './watch-animations'
 
 const Transition = _Transition as unknown as ComponentFn<Record<string, unknown>>
 const TransitionGroup = _TransitionGroup as unknown as ComponentFn<Record<string, unknown>>
@@ -24,6 +25,11 @@ css.textContent = `
 document.head.appendChild(css)
 
 const cleanups: (() => void)[] = []
+let animations: ReturnType<typeof watchAnimations>
+
+beforeEach(() => {
+  animations = watchAnimations()
+})
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
@@ -44,17 +50,18 @@ const show = (vnode: VNodeChild) => {
   return host
 }
 
-/** From now on: starts at 0, is seen on its way, and ends after the transition's time. */
+/** From now on: starts at 0, fades to 1, and `onAfterEnter` comes when that has ended. */
 const expectFadeIn = async (el: HTMLElement, onAfterEnter: ReturnType<typeof vi.fn>) => {
-  const from = performance.now()
+  let atEnd: AnimationsOf | undefined
+  onAfterEnter.mockImplementation(() => {
+    atEnd = animations.of(el)
+  })
   expect(opacity(el)).toBe(0)
-  const seen: number[] = []
-  while (onAfterEnter.mock.calls.length === 0 && performance.now() - from < 2000) {
-    seen.push(opacity(el))
-    await wait(10)
-  }
-  expect(seen.some((value) => value > 0.05 && value < 0.95)).toBe(true)
-  expect(performance.now() - from).toBeGreaterThan(180)
+  await vi.waitFor(() => expect(onAfterEnter).toHaveBeenCalled(), { timeout: 2000, interval: 10 })
+  expect(atEnd).toMatchObject({ finished: [expect.any(Animation)], cancelled: [], open: [] })
+  const fade = atEnd?.finished[0]?.effect as KeyframeEffect
+  expect(fade.getKeyframes().map((frame) => frame.opacity)).toEqual(['0', '1'])
+  await wait(50)
   expect(onAfterEnter).toHaveBeenCalledTimes(1)
   expect(opacity(el)).toBe(1)
 }

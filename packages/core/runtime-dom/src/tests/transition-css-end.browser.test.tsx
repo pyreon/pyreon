@@ -8,10 +8,11 @@ import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cdp } from 'vitest/browser'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { commands } from 'vitest/browser'
 import { mount } from '../index'
 import { Transition as _Transition, TransitionGroup as _TransitionGroup } from '../transition'
+import { targetOf, watchAnimations } from './watch-animations'
 
 const Transition = _Transition as unknown as ComponentFn<Record<string, unknown>>
 const TransitionGroup = _TransitionGroup as unknown as ComponentFn<Record<string, unknown>>
@@ -46,18 +47,17 @@ css.textContent = `
 document.head.appendChild(css)
 
 const cleanups: (() => void)[] = []
+let animations: ReturnType<typeof watchAnimations>
+
+beforeEach(() => {
+  animations = watchAnimations()
+})
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-
-const media = (features: { name: string; value: string }[]) => {
-  const session = cdp() as unknown as { send: (method: string, params: unknown) => Promise<unknown> }
-
-  return session.send('Emulation.setEmulatedMedia', { features })
-}
 
 const show = (vnode: VNodeChild) => {
   const host = document.createElement('div')
@@ -71,21 +71,41 @@ const show = (vnode: VNodeChild) => {
   return host
 }
 
-/** Notes what happened, and how many ms after `start()`. */
+/** The moment of a callback: the frames since `start()`, and the elements whose animations had ended or had not. */
+interface Moment {
+  frames: number
+  finished: string[]
+  cancelled: string[]
+  open: string[]
+}
+
+/** Notes what happened, and what the animations of the element were at that moment. */
 const recorder = () => {
   const log: string[] = []
-  const at: Record<string, number> = {}
-  let from = 0
-  const note = (name: string) => () => {
+  const at: Record<string, Moment> = {}
+  let frames = 0
+  let frame = 0
+  const count = () => {
+    frame = requestAnimationFrame(() => {
+      frames++
+      count()
+    })
+  }
+  cleanups.push(() => cancelAnimationFrame(frame))
+  const names = (list: Animation[]) => list.map((a) => targetOf(a)?.localName ?? '').toSorted()
+  const note = (name: string) => (el: HTMLElement) => {
     log.push(name)
-    at[name] = performance.now() - from
+    const { finished, cancelled, open } = animations.of(el)
+    at[name] = { frames, finished: names(finished), cancelled: names(cancelled), open: names(open) }
   }
 
   return {
     log,
     at,
     start: () => {
-      from = performance.now()
+      cancelAnimationFrame(frame)
+      frames = 0
+      count()
     },
     callbacks: {
       onBeforeEnter: note('beforeEnter'),
@@ -130,7 +150,7 @@ const seen = async (log: string[], name: string) => {
   await vi.waitFor(() => expect(log).toContain(name), { timeout: 3000, interval: 5 })
 }
 
-/** One leave and one enter of both components, and how long each took. */
+/** One leave and one enter of both components, and the moment each ended. */
 const leaveAndEnter = async (name: string) => {
   const one = mountOne(name)
   const group = mountGroup(name)
@@ -160,63 +180,58 @@ const leaveAndEnter = async (name: string) => {
   expect(one.log).toEqual(once)
   expect(group.log).toEqual(once)
 
-  return [...leaves, ...enters].map(Number)
+  return [...leaves, ...enters]
+}
+
+/** The browser started nothing, and the phase ended with the frame after its first one. */
+const expectAtOnce = (moment: Moment | undefined) => {
+  expect(moment).toMatchObject({ finished: [], cancelled: [], open: [] })
+  expect(moment?.frames).toBeLessThanOrEqual(3)
+}
+
+/** The phase started animations on these elements, and ended when all of them had. */
+const expectAfter = (moment: Moment | undefined, finished: string[], open: string[] = []) => {
+  expect(moment).toMatchObject({ finished, cancelled: [], open })
 }
 
 describe('an enter or leave ends with its CSS animation', () => {
   it('ends at once without any CSS', async () => {
-    for (const ms of await leaveAndEnter('no-css')) expect(ms).toBeLessThan(150)
+    for (const moment of await leaveAndEnter('no-css')) expectAtOnce(moment)
   })
 
   it('ends at once when the CSS turns the animation off for reduced motion', async () => {
-    await media([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+    await commands.setReducedMotion(true)
     try {
       expect(matchMedia('(prefers-reduced-motion: reduce)').matches).toBe(true)
-      for (const ms of await leaveAndEnter('full')) expect(ms).toBeLessThan(150)
+      for (const moment of await leaveAndEnter('full')) expectAtOnce(moment)
     } finally {
-      await media([])
+      await commands.setReducedMotion(false)
     }
   })
 
   it('runs the whole transition when motion is allowed', async () => {
-    for (const ms of await leaveAndEnter('full')) {
-      expect(ms).toBeGreaterThan(180)
-      expect(ms).toBeLessThan(1000)
-    }
+    for (const moment of await leaveAndEnter('full')) expectAfter(moment, ['p', 'p'])
   })
 
   it('waits for the one property of two that has a transition', async () => {
-    for (const ms of await leaveAndEnter('one')) {
-      expect(ms).toBeGreaterThan(180)
-      expect(ms).toBeLessThan(1000)
-    }
+    for (const moment of await leaveAndEnter('one')) expectAfter(moment, ['p'])
   })
 
   it('ends at once when no property with a transition changes', async () => {
-    for (const ms of await leaveAndEnter('still')) expect(ms).toBeLessThan(150)
+    for (const moment of await leaveAndEnter('still')) expectAtOnce(moment)
   })
 
   it('waits for every round of a keyframe animation', async () => {
-    for (const ms of await leaveAndEnter('keys')) {
-      expect(ms).toBeGreaterThan(180)
-      expect(ms).toBeLessThan(1000)
-    }
+    for (const moment of await leaveAndEnter('keys')) expectAfter(moment, ['p'])
   })
 
   it('waits for an animation inside the element, when the element has none or a shorter one', async () => {
-    for (const name of ['inner', 'both']) {
-      for (const ms of await leaveAndEnter(name)) {
-        expect(ms).toBeGreaterThan(180)
-        expect(ms).toBeLessThan(1000)
-      }
-    }
+    for (const moment of await leaveAndEnter('inner')) expectAfter(moment, ['span'])
+    for (const moment of await leaveAndEnter('both')) expectAfter(moment, ['p', 'span'])
   })
 
   it('waits for its transition only, when it starts an endless animation too', async () => {
-    for (const ms of await leaveAndEnter('spin')) {
-      expect(ms).toBeGreaterThan(180)
-      expect(ms).toBeLessThan(1000)
-    }
+    for (const moment of await leaveAndEnter('spin')) expectAfter(moment, ['p'], ['span'])
   })
 
   it('does not wait for a spinner or for what ran before', async () => {
@@ -232,14 +247,16 @@ describe('an enter or leave ends with its CSS animation', () => {
     one.start()
     one.open.set(false)
     await seen(one.log, 'afterLeave')
-    expect(one.at.afterLeave).toBeLessThan(150)
+    expectAfter(one.at.afterLeave, [], ['span', 'span', 'span'])
+    expect(one.at.afterLeave?.frames).toBeLessThanOrEqual(3)
   })
 
   it('a stopped leave ignores the end of its animation', async () => {
     const one = mountOne('full')
     await wait(50)
+    const box = query(document.body, '.box')
     one.open.set(false)
-    await wait(100)
+    await vi.waitFor(() => expect(animations.of(box).open).toHaveLength(2), { interval: 5 })
     one.open.set(true)
     await seen(one.log, 'afterEnter')
     await wait(300)
@@ -250,11 +267,13 @@ describe('an enter or leave ends with its CSS animation', () => {
   it('ends when its animation is cancelled', async () => {
     const one = mountOne('long')
     await wait(50)
-    one.start()
     one.open.set(false)
     await wait(60)
+    expect(one.log).toEqual(['beforeLeave'])
+    one.start()
     for (const a of one.box()?.getAnimations() ?? []) a.cancel()
     await seen(one.log, 'afterLeave')
-    expect(one.at.afterLeave).toBeLessThan(400)
+    expect(one.at.afterLeave).toMatchObject({ finished: [], cancelled: ['p'], open: [] })
+    expect(one.at.afterLeave?.frames).toBeLessThanOrEqual(3)
   })
 })

@@ -26,7 +26,11 @@ function onWrite(el: Element, key: string, value: unknown): boolean {
     writeAttr(el, key, value)
     const wanted = text ?? field.getAttribute('value')
     if (wanted === null || wanted === field.value) return true
-    if (text === undefined) field.setAttribute('value', wanted)
+    if (text === undefined) {
+      // Firefox ignores the text the attribute already has. A field the user changed keeps its value.
+      field.removeAttribute('value')
+      field.setAttribute('value', wanted)
+    }
     // A file field takes no value from a script.
     if (text === undefined || !isKept || field.type === 'file') return true
     field.value = value = text

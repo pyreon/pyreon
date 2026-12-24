@@ -48,7 +48,7 @@ export function _liveSpread(of: VNode): VNode {
   const own = of.props as Attrs
   let sources: SubscriberHost[] | null = []
   const first = _sampleReads(() => readAttrs(own), sources)
-  let attrs = first
+  let attrs: Attrs
   if (sources.length > 0) {
     const seen = runUntracked(() => sources!.map(valueOf))
     const state = signal(first)
