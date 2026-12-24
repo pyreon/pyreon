@@ -97,7 +97,7 @@ export async function titles(): Promise<string[]> {
     })
 
     expect(errorsWith('.pyreon/**/*')).toEqual([])
-    // The one file is enough too: `.pyreon/tsconfig.json` includes only that.
+    // The one file is enough too: it refers to the other.
     expect(errorsWith('.pyreon/content-types.d.ts')).toEqual([])
     // And they are read: without them the title has no type.
     expect(errorsWith('nothing-there.d.ts').join('\n')).toMatch(/TS2882[\s\S]*TS\d+/)

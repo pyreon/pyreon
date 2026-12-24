@@ -33,11 +33,6 @@ import path from 'node:path'
 // type position — TypeScript's type-position `import()` allows the
 // extensionless path under both `bundler` and `nodenext` modes since
 // it's resolved at type-check, not bundle, time.
-//
-// PR-E audit L2: also emits `.pyreon/tsconfig.json` which the user's
-// tsconfig can extend (`{ "extends": "./.pyreon/tsconfig.json" }`) to
-// pull in the generated types automatically — no manual `include`
-// fiddling.
 
 export interface EmitTypesArgs {
   /** Absolute path to the user's `content.config.{ts,...}` file. */
@@ -108,30 +103,9 @@ declare module 'virtual:zero-content/components'
 `
 
 /**
- * Render the optional `.pyreon/tsconfig.json` the user's tsconfig can
- * extend to pick up generated content types automatically. PR-E audit
- * L2 — without this the user had to remember to add `.pyreon/**\/*` to
- * their `include` array.
- *
- * @internal exported for testing
- */
-export function renderPyreonTsconfig(): string {
-  return JSON.stringify(
-    {
-      $schema: 'https://json.schemastore.org/tsconfig',
-      // We only emit a compilerOptions-free wrapper plus an `include`
-      // that pulls the generated `.d.ts` into the user's tsc run. The
-      // user's tsconfig stays in charge of every other setting.
-      include: ['./content-types.d.ts'],
-    },
-    null,
-    2,
-  ) + '\n'
-}
-
-/**
- * Write `content-types.d.ts`, `content-modules.d.ts` and `tsconfig.json` into
- * `<root>/.pyreon/`.
+ * Write `content-types.d.ts` and `content-modules.d.ts` into `<root>/.pyreon/`,
+ * for an app whose tsconfig has `.pyreon/**\/*` in its `include`. No tsconfig
+ * to extend: TypeScript replaces an inherited `include`, it never adds to it.
  * Creates the `.pyreon/` directory when missing. Idempotent — re-runs
  * are safe.
  */
@@ -141,13 +115,5 @@ export async function writeContentTypes(args: EmitTypesArgs): Promise<string> {
   const outFile = path.join(outDir, 'content-types.d.ts')
   await fs.writeFile(path.join(outDir, 'content-modules.d.ts'), CONTENT_MODULES, 'utf8')
   await fs.writeFile(outFile, renderContentTypes(args), 'utf8')
-  // PR-E audit L2 — the user's tsconfig can `"extends":
-  // "./.pyreon/tsconfig.json"` to pick up generated types
-  // automatically without modifying their `include` array.
-  await fs.writeFile(
-    path.join(outDir, 'tsconfig.json'),
-    renderPyreonTsconfig(),
-    'utf8',
-  )
   return outFile
 }

@@ -7,8 +7,6 @@
  *   C6 — Generated `.pyreon/content-types.d.ts` uses type-position
  *        `typeof import('...')` so it resolves under both
  *        `moduleResolution: bundler` AND `nodenext`.
- *   L2 — Emitter writes `.pyreon/tsconfig.json` the user can extend
- *        instead of fiddling with `include`.
  *   L16 — Honor the non-clobber design: emit
  *         `.pyreon/vscode-settings.json` (not `.vscode/settings.json`)
  *         so user editor preferences aren't overwritten.
@@ -29,7 +27,6 @@ import {
 } from '../type-emit/frontmatter-schema'
 import {
   renderContentTypes,
-  renderPyreonTsconfig,
   writeContentTypes,
 } from '../type-emit/content-types'
 
@@ -183,17 +180,8 @@ describe('PR-E C6 — content-types.d.ts uses typeof import() (type-position)', 
   })
 })
 
-describe('PR-E L2 — emit .pyreon/tsconfig.json the user can extend', () => {
-  it('renderPyreonTsconfig produces a minimal extend-shaped config', () => {
-    const ts = JSON.parse(renderPyreonTsconfig()) as Record<string, unknown>
-    expect(ts.include).toEqual(['./content-types.d.ts'])
-    expect(ts.$schema).toBe('https://json.schemastore.org/tsconfig')
-    // No compilerOptions — we don't want to steamroll the user's
-    // settings; the extend point is purely about `include`.
-    expect(ts.compilerOptions).toBeUndefined()
-  })
-
-  it('writeContentTypes emits BOTH content-types.d.ts AND tsconfig.json', async () => {
+describe('the files written for TypeScript', () => {
+  it('are the two declaration files, and no tsconfig to extend', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pyreon-emit-types-'))
     try {
       await writeContentTypes({
@@ -201,15 +189,10 @@ describe('PR-E L2 — emit .pyreon/tsconfig.json the user can extend', () => {
         collectionNames: ['docs'],
         root,
       })
-      const dts = await fs.readFile(
-        path.join(root, '.pyreon', 'content-types.d.ts'),
-        'utf8',
-      )
-      expect(dts).toContain('typeof import(')
-      const tsconfig = JSON.parse(
-        await fs.readFile(path.join(root, '.pyreon', 'tsconfig.json'), 'utf8'),
-      ) as Record<string, unknown>
-      expect(tsconfig.include).toEqual(['./content-types.d.ts'])
+      expect((await fs.readdir(path.join(root, '.pyreon'))).sort()).toEqual([
+        'content-modules.d.ts',
+        'content-types.d.ts',
+      ])
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }
