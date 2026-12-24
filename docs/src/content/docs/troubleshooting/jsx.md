@@ -171,7 +171,7 @@ A template's skeleton is adoptable only while it fully describes the DOM it clai
 
 ### [FIXED, 2026-12] A setter that removes only what it wrote itself, run first over markup of the server.
 
-`writeStyle` keeps a record of its own keys so that it never wipes a style set by someone else. On an element of the server that record is empty, so `display: none` from the server stayed under a browser that gives no style. While hydrating, the first write replaces the server's declaration. Not covered: a key the browser does not render at all (`{...props}` without `style`). Lock: `runtime-dom/src/tests/hydrate-style-of-the-server.test.tsx`.
+`writeStyle` keeps a record of its own keys so that it never wipes a style set by someone else. On an element of the server that record is empty, so `display: none` from the server stayed under a browser that gives no style. While hydrating, the first write replaces the server's declaration. "First" needs a record of EVERY write, also of one that set nothing: `onMount` runs while hydrating, and a width it sets was lost when the style went from `undefined` to an object with it. Not covered: a key the browser does not render at all (`{...props}` without `style`). Lock: `runtime-dom/src/tests/hydrate-style-of-the-server.test.tsx`.
 
 ---
 

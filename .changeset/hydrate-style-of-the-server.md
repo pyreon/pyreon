@@ -2,4 +2,6 @@
 "@pyreon/runtime-dom": patch
 ---
 
-When the server and the browser give an element a different `style`, the element ends with the browser's. Hydration only added to what the server had sent: with `style={isOpen() ? undefined : 'display: none'}` and an `isOpen` that is already true in the browser, the element stayed hidden, and a property that only the server's object had stayed too. An element for which the browser renders no `style` at all keeps the one of the server, as before.
+When the server and the browser give an element a different `style`, the element ends with the browser's. Hydration only added to what the server had sent: with `style={isOpen() ? undefined : 'display: none'}` and an `isOpen` that is already true in the browser, the element stayed hidden, and a property that only the server's object had stayed too. What the browser renders replaces the whole declaration, also a part that a script of the page set before hydration. What `onMount` or a `ref` sets stays, and an element for which the browser renders no `style` at all keeps the one of the server, as before.
+
+`style={on() && { color: 'red' }}` takes the color away again when `on` becomes false. Before, only `null` and `undefined` did.

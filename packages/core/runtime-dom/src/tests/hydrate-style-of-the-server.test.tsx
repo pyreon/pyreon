@@ -5,7 +5,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, onMount } from '@pyreon/core'
 import { _bind, renderEffect, type Signal, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
@@ -20,7 +20,7 @@ const internals = (from: object): Record<string, unknown> =>
 function compile(source: string, isOn: Signal<boolean>, ssr: boolean): () => unknown {
   const { code } = transformJSX(source, 'case.tsx', { ...(ssr ? { ssr: true } : {}), knownSignals: ['isOn'] })
   const plain = transformSync(code.replace(/^import[^\n]*\n/gm, ''), { loader: 'jsx', jsx: 'transform', jsxFactory: 'h' }).code
-  const all = { ...internals(dom), ...internals(core), _bind, renderEffect, h, isOn }
+  const all = { ...internals(dom), ...internals(core), _bind, renderEffect, h, onMount, isOn }
 
   return new Function(...Object.keys(all), `${plain}\nreturn App`)(...Object.values(all)) as () => unknown
 }
@@ -48,15 +48,14 @@ const WAYS: Record<string, (style: string) => string> = {
 const cases = Object.keys(STYLES).flatMap((style) => Object.keys(WAYS).map((way) => [style, way] as const))
 const styleIn = (host: HTMLElement): string => query<HTMLElement>(host, 'p').style.cssText
 
-async function hydrate(source: string): Promise<{ host: HTMLElement; sent: Element; isOn: Signal<boolean>; fresh: HTMLElement }> {
+async function hydrate(source: string, inBrowser = true): Promise<{ host: HTMLElement; sent: Element; isOn: Signal<boolean>; fresh: HTMLElement }> {
   const host = document.createElement('div')
   host.innerHTML = await renderToString(h(compile(source, signal(false), true) as never, null) as never)
   const sent = query(host, 'p')
-  const isOn = signal(true)
-  const page = compile(source, isOn, false) as never
-  hydrateRoot(host, h(page, null))
+  const isOn = signal(inBrowser)
+  hydrateRoot(host, h(compile(source, isOn, false) as never, null))
   const fresh = document.createElement('div')
-  mount(h(page, null), fresh)
+  mount(h(compile(source, inBrowser ? isOn : signal(false), false) as never, null), fresh)
 
   return { host, sent, isOn, fresh }
 }
@@ -81,6 +80,38 @@ describe('a style of the server that the browser gives differently', () => {
     expect(styleIn(host)).toBe('width: 40px;')
   })
 
+  // `onMount` runs while hydrating, so the second write to the element does too.
+  const measured = (first: string): string => `const App = () => {
+    let el
+    onMount(() => { el.style.width = '40px'; isOn.set(true) })
+    return <main><p ref={(node) => { el = node }} style={${first}}>a</p></main>
+  }`
+
+  it.each([
+    'isOn() ? { color: "red" } : undefined',
+    'isOn() ? { color: "red" } : null',
+    'isOn() ? { color: "red" } : {}',
+    'isOn() ? { color: "red" } : { opacity: undefined }',
+    'isOn() && { color: "red" }',
+    'isOn() ? { color: "red" } : { opacity: 0 }',
+  ])('what onMount sets stays when the style changes with it: %s', async (first) => {
+    const { host, fresh } = await hydrate(measured(first), false)
+    expect(styleIn(host)).toBe('width: 40px; color: red;')
+    expect(styleIn(fresh)).toBe('width: 40px; color: red;')
+  })
+
+  it('what was set on a page that runs already stays when another part hydrates', async () => {
+    const isOn = signal(false)
+    const running = document.createElement('div')
+    mount(h(compile(WAYS['an attribute']!('isOn() ? { color: "red" } : undefined'), isOn, false) as never, null), running)
+    query<HTMLElement>(running, 'p').style.width = '40px'
+
+    const island = document.createElement('div')
+    island.innerHTML = '<b>a</b>'
+    hydrateRoot(island, h(compile('const App = () => { onMount(() => isOn.set(true)); return <b>a</b> }', isOn, false) as never, null))
+    expect(styleIn(running)).toBe('width: 40px; color: red;')
+  })
+
   const OTHERS: Record<string, string> = {
     'a ref before it': "const App = () => <main><p ref={(el) => { el.style.width = '40px' }} style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }}>a</p></main>",
     'a ref after it': "const App = () => <main><p style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }} ref={(el) => { el.style.width = '40px' }}>a</p></main>",
@@ -99,5 +130,19 @@ describe('a style of the server that the browser gives differently', () => {
     expect(styleIn(host)).toBe(styleIn(fresh))
     isOn.set(true)
     expect(styleIn(host)).toBe(styleIn(fresh))
+  })
+})
+
+describe('a style that is an object or nothing', () => {
+  it.each(['false', 'null', 'undefined', '0', '{}'])('%s takes the object away again', (nothing) => {
+    const isOn = signal(true)
+    const host = document.createElement('div')
+    mount(h(compile(WAYS['an attribute']!(`isOn() ? { color: 'red' } : ${nothing}`), isOn, false) as never, null), host)
+    query<HTMLElement>(host, 'p').style.width = '40px'
+    expect(styleIn(host)).toBe('color: red; width: 40px;')
+    isOn.set(false)
+    expect(styleIn(host)).toBe('width: 40px;')
+    isOn.set(true)
+    expect(styleIn(host)).toBe('width: 40px; color: red;')
   })
 })

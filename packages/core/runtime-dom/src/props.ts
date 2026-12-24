@@ -647,6 +647,9 @@ export function applyProp(el: Element, key: string, value: unknown): Cleanup | n
 // stale `fontSize`. React/Vue/Solid all do this diff.
 const _prevStyleKeys: WeakMap<HTMLElement, Set<string>> = new WeakMap()
 
+/** The record of a write that set nothing. Shared, so nothing may be added to it. */
+const NO_KEYS: Set<string> = new Set()
+
 // Skip-if-equal cache for the STRING style path (the sibling of
 // `applyClassProp`'s getAttribute compare). A class guard can compare the
 // live attribute against the resolved value directly because setAttribute
@@ -730,7 +733,9 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
  *   server's own. `style={isOpen() ? undefined : 'display: none'}` stayed
  *   hidden, and a key the browser does not have stayed too.
  *
- * Never otherwise: a style set by someone else is not ours to wipe.
+ * Never otherwise: a style set by someone else is not ours to wipe. That is why
+ * a write that sets nothing leaves a record too: `onMount` runs while hydrating,
+ * and the width it sets has to survive the element's SECOND write.
  */
 const replacesDeclaration = (el: HTMLElement): boolean =>
   _prevStyleText.delete(el) || (_isHydrationActive() && !_prevStyleKeys.has(el))
@@ -769,20 +774,11 @@ function writeStyle(el: HTMLElement, value: unknown): void {
 
   if (replacesDeclaration(el)) el.removeAttribute('style')
 
+  // `undefined`, `null` and the `false` of `on() && {…}` are an object of nothing.
+  const obj = (typeof value === 'object' ? value : null) as Record<string, unknown> | null
   const prev = _prevStyleKeys.get(el)
-
-  if (value == null) {
-    // Explicit null/undefined: clear whatever object-mode keys we set.
-    if (prev) {
-      for (const propName of prev) el.style.removeProperty(propName)
-      _prevStyleKeys.delete(el)
-    }
-    return
-  }
-
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    const next = new Set<string>()
+  const next = obj ? new Set<string>() : NO_KEYS
+  if (obj) {
     for (const k in obj) {
       const propName = k.startsWith('--') ? k : toKebabCase(k)
       const v = obj[k]
@@ -796,17 +792,16 @@ function writeStyle(el: HTMLElement, value: unknown): void {
         continue
       }
       next.add(propName)
-      const css = normalizeStyleValue(k, v)
-      el.style.setProperty(propName, css)
+      el.style.setProperty(propName, normalizeStyleValue(k, v))
     }
-    if (prev) {
-      for (const propName of prev) {
-        if (!next.has(propName)) el.style.removeProperty(propName)
-      }
-    }
-    if (next.size === 0) _prevStyleKeys.delete(el)
-    else _prevStyleKeys.set(el, next)
   }
+  if (prev) {
+    for (const propName of prev) {
+      if (!next.has(propName)) el.style.removeProperty(propName)
+    }
+  }
+  // Recorded even when it is empty: see `replacesDeclaration`.
+  if (prev !== next) _prevStyleKeys.set(el, next)
 }
 
 // Exported as `_setClass` for the compiler's template class binding — the SAME
