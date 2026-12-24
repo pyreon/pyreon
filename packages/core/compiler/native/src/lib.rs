@@ -5291,9 +5291,14 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
 /// Expression walker. A function expression is a scope boundary for the
 /// `props_names` / alias registries (its component-props registration must not
 /// outlive it — see `ScopeLog`).
+///
+/// JSX in an expression is no direct child of the element around it, whatever holds
+/// the expression (`{…}`, `{...…}`, an attribute): what replaces it gets no braces.
 fn walk_expression(expr: &Expression, ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
+    let parent_is_jsx = std::mem::replace(&mut ctx.parent_is_jsx, false);
     walk_expression_inner(expr, ctx);
+    ctx.parent_is_jsx = parent_is_jsx;
     pop_prop_derived_scope(ctx, mark);
 }
 
@@ -5355,8 +5360,6 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     if !is_jsx_child_cb && !is_callback_arg {
         maybe_register_component_props_arrow(arrow, ctx);
     }
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names_arrow(arrow, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5366,7 +5369,6 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     walk_arrow_body(arrow, ctx);
     ctx.callback_depth = outer_depth;
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
     pop_prop_derived_scope(ctx, mark);
 }
 
@@ -5421,8 +5423,6 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     if !is_jsx_child_cb && !is_callback_arg {
         maybe_register_component_props_fn(func, ctx);
     }
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names(func, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5432,7 +5432,6 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
 }
 
 /// A component that is written inside a call: `defineComponent((props) => …)`,
@@ -5826,12 +5825,7 @@ fn handle_jsx_attribute(
         // For component props: single JSX children are just recursed into
         let is_single_jsx = matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
         if is_single_jsx {
-            // Reset parent_is_jsx — we're inside an attribute value `prop={<Elem/>}`,
-            // not a JSX child, so templates shouldn't get brace-wrapped.
-            let old = ctx.parent_is_jsx;
-            ctx.parent_is_jsx = false;
             walk_expression(expr, ctx);
-            ctx.parent_is_jsx = old;
             return;
         }
 
@@ -6323,10 +6317,6 @@ fn handle_jsx_expression_child_inner(
 /// Walk an expression child the emit does NOT slice, with the flags its
 /// container position implies. Mirrors jsx.ts `walkUnslicedExpr`.
 fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
-    // Reset parent_is_jsx since we're already inside a JSX expression
-    // container `{...}`.
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
     // Flag a DIRECT arrow/function child as a render callback so its first
     // parameter is not registered as reactive component props — see the
     // `in_jsx_child_callback` field doc. Parentheses and type layers around it
@@ -6340,7 +6330,6 @@ fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
 }
 
 // ── SSR range markers for client placeholders (#4385 case D) ────────────────
@@ -6833,14 +6822,11 @@ fn walk_h_path_value(expr: &Expression, ctx: &mut Ctx) {
 
 fn walk_h_path_as(expr: &Expression, ctx: &mut Ctx, render_cb: bool) {
     ctx.wrapped_jsx_depth += 1;
-    let old = ctx.parent_is_jsx;
     let old_cb = ctx.in_jsx_child_callback;
-    ctx.parent_is_jsx = false;
     ctx.in_jsx_child_callback = render_cb;
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
     ctx.wrapped_jsx_depth -= 1;
 }
 
