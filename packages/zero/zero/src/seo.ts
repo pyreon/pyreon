@@ -10,6 +10,7 @@ import { appAddress, isFullUrl, joinBase, pathInApp, withoutBase } from './join-
 import { getPrerenderedList } from './prerendered-list'
 import { generateRssFeed } from './seo-rss'
 import { writtenOutput } from './written-output'
+import { escapeXml } from './xml'
 import type { RssConfig } from './seo-rss'
 import { buildLocalePath, type I18nRoutingConfig } from './i18n-routing'
 import { fixedPagesOn } from './request-pages'
@@ -343,15 +344,6 @@ function renderClusterEntry(
   lines.push('  </url>')
 
   return lines.join('\n')
-}
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
 }
 
 // ─── Robots.txt ─────────────────────────────────────────────────────────────

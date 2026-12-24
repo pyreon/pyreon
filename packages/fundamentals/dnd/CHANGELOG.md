@@ -1,5 +1,12 @@
 # @pyreon/dnd
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/a11y@0.60.1
+
 ## 0.60.0
 
 ### Patch Changes
