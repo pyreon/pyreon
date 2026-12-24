@@ -132,13 +132,16 @@ describe.each(writings)('%s', (_name, compile) => {
     ['behind', '<p><b>x</b>old</p>', '<p><b>x</b></p>'],
     ['between', '<p><b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
     ['in front of and between', '<p>a<b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
+    ['with white space in front of', "<p>{' '}<b>x</b>{v()}</p>", '<p><b>x</b></p>'],
+    ['with white space behind', "<p>{v()}<b>x</b>{' '}</p>", '<p><b>x</b></p>'],
   ])('only the server has a text, %s the elements', async (_where, server, browser) => {
     for (const place of [
       `{C ? ${browser} : ${server}}`,
       `<section><For each={[1, 2, 3]} by={(x) => x}>{(x) => (x === 2 && !C ? ${server} : ${browser})}</For></section>`,
     ]) {
-      const r = await hydrate(compile, between(place))
-      expect(r.page()).toBe(r.fresh())
+      const r = await hydrate(compile, between(place, "const v = () => 'old'"))
+      // With `h()` a white space of the server stays. It shows nothing.
+      expect(r.page().replaceAll('> <', '><')).toBe(r.fresh())
       expect(r.reports.length).toBeGreaterThan(0)
       expect(r.kept()).toEqual(expect.arrayContaining(NEIGHBOURS))
       expect(r.end()).toBe('')

@@ -1171,8 +1171,9 @@ function matchDomAgainstTemplate(
       // ~free). Multiple bare texts are removed pre-bind (parser-merge shapes
       // the sole-text path can't reuse). Beside the template's elements a text
       // is the server's alone: white space shows nothing and is removed. Any
-      // other mismatch is a structural divergence: bail.
-      if (wantTexts === 0 && bare) {
+      // other mismatch, a text in markers included, is a structural
+      // divergence: bail.
+      if (wantTexts === 0 && bare?.length === texts) {
         const isManaged = expected.empty[at] === true
         if (!isManaged && bare.some((t) => /[^ \t\n\r\f]/.test(t.data))) return false
         if (!isManaged || bare.length > 1) (removals ??= []).push(...bare)
