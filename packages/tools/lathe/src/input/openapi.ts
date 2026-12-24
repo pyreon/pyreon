@@ -36,6 +36,7 @@ import { assignNames, ident, modelIdent, operationIdent, operationIdFrom, tagFil
 import { applyPatches, type LatheSpecPatch } from '../core/patch'
 import { bundle, collectDocuments, isRemote, referencedDocuments, type ReadOutcome } from './bundle'
 import { splitByDirection } from './direction'
+import { nameCopiedShapes, type CopiedShapes } from './copied-shapes'
 import { isSwagger2, upgradeSwagger2 } from './swagger2'
 import { parseSpecText } from './yaml'
 import { duplicateJsonKeys } from './json-keys'
@@ -282,6 +283,10 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
     modelKeys: new Map(),
     modelTypes: new Map(),
     converting: new Set(),
+    copied: new Map(),
+    pointers: new Map(),
+    waiting: new Map(),
+    sameMerge: new Map(),
     refStack: [],
     hoisted: new Map(),
     stems: new Map(),
@@ -336,6 +341,9 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
     })
   }
 
+  // Every model has its fields now, which is what the merges below their roots were waiting for.
+  for (const placeholder of ctx.waiting.keys()) settle(placeholder, ctx)
+
   const securitySchemes = collectSecuritySchemes(spec, ctx)
   ctx.appliedSecurity = new Set(securitySchemes.map((sc) => sc.name))
   noteSecurity(spec, securitySchemes, ctx)
@@ -346,6 +354,8 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
   // RECURSIVE were hoisted into named models while converting; they join the
   // document here, after every conversion that could add one.
   models.push(...ctx.extraModels)
+  models.push(...nameCopiedShapes({ models, operations, webhooks }, ctx.copied, (base) => claimName(base, ctx), ctx.stems))
+  dropAliasCycles(models, ctx)
 
   // readOnly / writeOnly: request and response shapes of one model. Before the
   // union pass, so a discriminator is validated against the final shapes.
@@ -534,7 +544,8 @@ function normalizeUnions(models: IrModel[], operations: IrOperation[], ctx: Ctx,
       case 'array':
         return { ...type, items: walk(type.items, at) as IrType }
       case 'nullable':
-        return { kind: 'nullable', inner: walk(type.inner, at) as IrType }
+        // `nullable()`: a merge done after its `nullable` was written may admit null itself.
+        return nullable(walk(type.inner, at) as IrType)
       case 'object':
         return {
           ...type,
@@ -623,6 +634,14 @@ interface Ctx {
   modelTypes: Map<string, IrType>
   /** Component models being converted right now -- an `allOf` cycle guard. */
   converting: Set<string>
+  /** Shapes with no name of their own that several places may hold: merges below a model's root, and pointer targets. */
+  copied: CopiedShapes
+  /** What a `$ref` to something other than a component schema (`#/…/$defs/X`) was read as: once, however often it is used. */
+  pointers: Map<string, IrType>
+  /** Placeholders of merges not done yet, in the order they were met (see `mergeParts`). */
+  waiting: Map<IrType, () => IrType>
+  /** The placeholder of a merge by what it merges: the same merge in two places is one shape. */
+  sameMerge: Map<string, IrType>
   /**
    * `$ref` pointers being resolved right now, innermost last. `pure` marks a
    * frame whose target is itself only a `$ref`: a cycle made ENTIRELY of those
@@ -675,6 +694,53 @@ function modelType(key: string, ctx: Ctx): IrType | undefined {
   ctx.modelTypes.set(key, t)
 
   return t
+}
+
+function markCopied(type: IrType, at: string, ctx: Ctx): void {
+  ctx.copied.set(type, { at, id: ctx.copied.get(type)?.id ?? ctx.copied.size })
+}
+
+/** Do a merge that was put off, if `t` stands for one: its placeholder becomes the result. */
+function settle(t: IrType, ctx: Ctx): IrType {
+  const merge = ctx.waiting.get(t)
+  if (merge) {
+    // Removed first: a merge that needs its own result reads the placeholder's `unknown`, and ends.
+    ctx.waiting.delete(t)
+    const { kind: _kind, ...rest } = t
+    for (const key of Object.keys(rest)) Reflect.deleteProperty(t, key)
+    Object.assign(t, merge())
+  }
+
+  return t
+}
+
+/**
+ * A model that is only another name for itself (`A: $ref A`, or `A -> B -> A`, written as a `$ref` or as an `allOf` of
+ * one) describes no value.
+ */
+function dropAliasCycles(models: IrModel[], ctx: Ctx): void {
+  const byName = new Map(models.map((m) => [m.name, m]))
+  const next = (m: IrModel | undefined): IrModel | undefined => {
+    const t = m?.type.kind === 'nullable' ? m.type.inner : m?.type
+    return t?.kind === 'ref' ? byName.get(t.name) : undefined
+  }
+  const cyclic = models.filter((m) => {
+    const seen = new Set<IrModel>()
+    let cur = next(m)
+    while (cur && cur !== m && !seen.has(cur)) {
+      seen.add(cur)
+      cur = next(cur)
+    }
+    return cur === m
+  })
+  for (const m of cyclic) {
+    ctx.notes.push({
+      code: 'cyclic-ref',
+      at: m.source?.at ?? ptr('components', 'schemas', m.name),
+      message: `\`${m.name}\` is only a reference back to itself, so it describes no value — typed as unknown.`,
+    })
+    m.type = { kind: 'unknown', reason: `cyclic $ref ${m.name}` }
+  }
 }
 
 /** A model name derived from `base` that is not yet in use. */
@@ -1547,7 +1613,9 @@ function deref(node: unknown, at: string, ctx: Ctx): unknown {
  */
 function toType(schema: Json, at: string, ctx: Ctx): IrType {
   const inner = toTypeNonNull(schema, at, ctx)
-  return declaresNull(schema) ? nullable(inner) : inner
+  if (!declaresNull(schema)) return inner
+
+  return ctx.waiting.has(inner) ? { kind: 'nullable', inner } : nullable(inner)
 }
 
 /** 3.0 `nullable: true`, or `null` among 3.1's `type` list. */
@@ -1763,6 +1831,8 @@ function refType(ref: string, schema: Json, at: string, ctx: Ctx): IrType {
   if (name) return { kind: 'ref', name }
   const hoisted = ctx.hoisted.get(ref)
   if (hoisted) return { kind: 'ref', name: hoisted }
+  const known = ctx.pointers.get(ref)
+  if (known) return known
 
   const open = ctx.refStack.findIndex((f) => f.ref === ref)
   if (open !== -1) {
@@ -1798,6 +1868,8 @@ function refType(ref: string, schema: Json, at: string, ctx: Ctx): IrType {
     ctx.reentered.delete(ref)
     return { kind: 'ref', name: synthetic }
   }
+  ctx.pointers.set(ref, t)
+  markCopied(t.kind === 'nullable' ? t.inner : t, ref, ctx)
 
   return t
 }
@@ -1990,9 +2062,35 @@ function siblingObject(schema: Json): Json | undefined {
   }
 }
 
+/** `{ type: object }`, with nothing next to it but annotations and `required`. */
+function isBareObject(schema: Json): boolean {
+  const { required: _required, ...rest } = schema
+
+  return schema.type === 'object' && schema.nullable !== true && schema.$ref === undefined && constrainingSiblings(rest) === undefined
+}
+
+/** Keywords that narrow a scalar or a list. */
+const BOUNDS = [
+  'enum', 'const', 'format', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+  'multipleOf', 'items', 'minItems', 'maxItems', 'uniqueItems',
+]
+
+/** What stands next to an `allOf` and narrows a scalar or a list, as a schema: one more part of it. */
+function ownBounds(schema: Json): Json | undefined {
+  const own = Object.fromEntries(BOUNDS.filter((k) => schema[k] !== undefined).map((k) => [k, schema[k]]))
+  if (Object.keys(own).length === 0) return undefined
+
+  return schema.type === undefined ? own : { type: schema.type, ...own }
+}
+
 function mergeAllOf(parts: unknown[], self: Json, at: string, ctx: Ctx): IrType {
+  const named = parts.some((p) => str(obj(p)?.$ref) !== undefined)
   const merged: MergePart[] = parts.map((p, i) => {
     const raw = obj(p) ?? {}
+    // Next to a reference, `{ type: object }` only repeats what the reference is. It does not open the object to other
+    // keys; an `additionalProperties` does, and is read.
+    if (named && isBareObject(raw)) return { type: { kind: 'unknown', reason: 'constraint only' }, required: stringList(raw.required) }
+
     return { type: toType(raw, sub(at, 'allOf', i), ctx), required: stringList(raw.required) }
   })
   // Properties / required / additionalProperties declared ALONGSIDE the allOf
@@ -2004,12 +2102,15 @@ function mergeAllOf(parts: unknown[], self: Json, at: string, ctx: Ctx): IrType 
     const { allOf: _allOf, properties: _p, required: _r, additionalProperties: _a, ...union } = self
     merged.push({ type: toTypeNonNull(union, at, ctx), required: [] })
   }
+  const bounds = ownBounds(self)
+  if (bounds) merged.push({ type: toTypeNonNull(bounds, at, ctx), required: [] })
 
   return mergeParts(merged, at, ctx)
 }
 
 /** Resolve a part through refs; a cyclic one contributes nothing. */
 function resolvePart(t: IrType, at: string, ctx: Ctx): { type: IrType; nullable: boolean } | undefined {
+  settle(t, ctx)
   if (t.kind === 'nullable') {
     const inner = resolvePart(t.inner, at, ctx)
     return inner ? { type: inner.type, nullable: true } : undefined
@@ -2053,8 +2154,43 @@ const MAX_DISTRIBUTION = 64
  *    it now DISTRIBUTES: `A ∧ (B ∨ C)` is `(A ∧ B) ∨ (A ∧ C)`, keeping the
  *    discriminator;
  *  - sibling `additionalProperties` / nullability were dropped.
+ *
+ * A merge COPIES: the result holds the fields of every model it read, not their names. Three rules keep that from
+ * nesting (#5596), where each copied field was itself a copy and the output doubled with every model:
+ *
+ *  - parts that say nothing (`{ description }`, a bare `{ type: object }` next to a reference, the same reference twice) are left out, and a merge of ONE part is that
+ *    part, unread: `allOf: [{ $ref: X }]` is `X` by name;
+ *  - a merge below a model's root waits until no model is half converted. It needs the fields of models that may lead
+ *    back to it; read in the middle, those looked like an `allOf` cycle and their fields became `unknown`;
+ *  - a merged shape that contains itself, or is large and repeated, becomes a model (`nameCopiedShapes`).
  */
 function mergeParts(parts: readonly MergePart[], at: string, ctx: Ctx): IrType {
+  const speaking: MergePart[] = []
+  for (const p of parts) {
+    const silent = (p.type.kind === 'unknown' && !ctx.waiting.has(p.type)) || speaking.some((q) => sameRef(p.type, q.type))
+    if (!silent || p.required.length > 0) speaking.push(p)
+  }
+  const [only] = speaking
+  if (speaking.length === 1 && only && only.required.length === 0) return only.type
+  const root = [...ctx.converting].at(-1)
+  if (root === undefined || at === ptr('components', 'schemas', root)) return mergeNow(speaking, at, ctx)
+  // A shape held by several places counts by identity, so this reads as much as the spec wrote here and no more.
+  const parted = JSON.stringify(speaking, (_key, value) => ctx.copied.get(value)?.id ?? value)
+  const same = ctx.sameMerge.get(parted)
+  if (same) return same
+  const placeholder: IrType = { kind: 'unknown', reason: 'merged later' }
+  ctx.sameMerge.set(parted, placeholder)
+  markCopied(placeholder, at, ctx)
+  ctx.waiting.set(placeholder, () => mergeNow(speaking, at, ctx))
+
+  return placeholder
+}
+
+function sameRef(a: IrType, b: IrType): boolean {
+  return a.kind === 'ref' && b.kind === 'ref' && a.name === b.name
+}
+
+function mergeNow(parts: readonly MergePart[], at: string, ctx: Ctx): IrType {
   const resolved: { type: IrType; nullable: boolean; required: readonly string[] }[] = []
   for (const p of parts) {
     const r = resolvePart(p.type, at, ctx)
@@ -2080,13 +2216,18 @@ function mergeParts(parts: readonly MergePart[], at: string, ctx: Ctx): IrType {
     } else {
       // The union's members come AFTER the shared parts, so a member's own
       // refinement of a shared field (its discriminator tag) is what survives.
-      const options = union.options.map((member) =>
-        mergeParts(
-          [...rest.map((r) => ({ type: r.nullable ? nullable(r.type) : r.type, required: r.required })), { type: member, required: [] }],
-          at,
-          ctx,
-        ),
-      )
+      const options = union.options.map((member, i) => {
+        const option = {
+          ...mergeNow(
+            [...rest.map((r) => ({ type: r.nullable ? nullable(r.type) : r.type, required: r.required })), { type: member, required: [] }],
+            at,
+            ctx,
+          ),
+        }
+        markCopied(option, sub(at, member.kind === 'ref' ? member.name : `option${i + 1}`), ctx)
+
+        return option
+      })
       result = { kind: 'union', options, discriminator: union.discriminator, declared: union.declared }
     }
   } else {
@@ -2138,7 +2279,7 @@ function mergeObjects(
           ? {
               ...prev,
               ...f,
-              type: refineType(prev.type, f.type),
+              type: refineType(settle(prev.type, ctx), settle(f.type, ctx)),
               required: prev.required || f.required,
               doc: f.doc ?? prev.doc,
               example: f.example ?? prev.example,

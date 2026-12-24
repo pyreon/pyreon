@@ -158,6 +158,7 @@ The input layer resolves a spec's semantics once, so no emitter rediscovers them
 - **Composition** — `allOf` merges `required` across parts, lets a later part narrow a field, and DISTRIBUTES over a member that is a `oneOf` (`A ∧ (B ∨ C)` becomes `(A ∧ B) ∨ (A ∧ C)`, keeping the discriminator); properties next to a `oneOf` apply to every member; `oneOf` and `anyOf` together are both enforced. A discriminator the schema library cannot build (an implicit one, or over a non-object member) becomes a plain union with a note, never a module that throws at import.
 - **`readOnly` / `writeOnly`** — the model keeps its RESPONSE shape and gains a `<Name>Input` REQUEST shape, used for bodies and parameters.
 - **`$ref` siblings** — a constraint next to a `$ref` (`{ $ref: Code, maxLength: 3 }`, `{ $ref: Base, required: [id] }`) merges with the target; annotation-only siblings keep the named reference.
+- **Names** — an `allOf` that adds nothing to one `$ref` (a description, `nullable`, a bare `type: object`) is that model, by name. A merge is written out where it is used, unless it leads back to itself or is large and used more than once: then it is a model too, named after its place (`Not.arg` → `NotArg`). The same holds for a `$ref` to something other than a component schema.
 - **Cycles** — a recursive schema anywhere (`#/$defs/Node`) is hoisted into a named model; a cycle made only of `$ref`s is `unknown` with a `cyclic-ref` note.
 - **Request media types** — `json`, `form` (with the spec's per-field `encoding`), `multipart` (binary fields typed `Blob`), `text` and raw binary bodies each travel as what the server accepts. `application/json; charset=…`, `*+json` and `*/*` count as JSON.
 - **Parameters** — header and cookie parameters are typed call arguments; an operation-level parameter overrides a path-level one; an undeclared path placeholder is synthesized.
@@ -423,7 +424,7 @@ data class Note(
 | `format: date`, other formats | `String` | `String` |
 | array / `additionalProperties` map | `[T]` / `[String: T]` | `List<T>` / `Map<String, T>` |
 | untyped (`{}`, free-form object) | `JSONValue` (emitted) | `JsonElement` |
-| `allOf` | the merged object | the merged object |
+| `allOf` | the merged object, or the model when it only names one | the same |
 | `oneOf` / `anyOf` | `indirect enum` with one case per member | `sealed interface` + a `KSerializer` |
 | `readOnly` / `writeOnly` | separate `<Name>` and `<Name>Input` types | the same |
 
