@@ -78,7 +78,7 @@ description: How to install and run.
 Your markdown body here.
 ```
 
-That's it. Add `<root>/.pyreon/**` to your `tsconfig.json` `include` so the auto-emitted content types are picked up.
+That's it. Add `.pyreon/**/*` to the `include` of your `tsconfig.json`, so TypeScript reads the content types that the first `dev` or `build` writes there. `.pyreon` alone does not work: TypeScript skips a folder whose name begins with a dot.
 
 :::warning{title="The package does NOT re-export zod"}
 `@pyreon/zero-content` ships no validator runtime. `import { z } from '@pyreon/zero-content'` does not work — bring your own validator. Any [Standard Schema](https://standardschema.dev)-compatible library duck-types in: zod, valibot, arktype, and typia all work without an adapter. See `@pyreon/validation` for the curated adapters if you want a uniform surface.
