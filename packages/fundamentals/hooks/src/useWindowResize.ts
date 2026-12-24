@@ -33,11 +33,19 @@ function makeWindowResize(debounceMs: () => number): () => WindowSize {
   // and keeps `onResize` in closure for `removeEventListener`.
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    const update = () => {
+      const { width, height } = size.peek()
+      if (width !== window.innerWidth || height !== window.innerHeight) {
+        size.set({ width: window.innerWidth, height: window.innerHeight })
+      }
+    }
+    // Sync once in case the window was resized between setup and mount.
+    update()
     const onResize = () => {
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = undefined
-        size.set({ width: window.innerWidth, height: window.innerHeight })
+        update()
       }, debounceMs())
     }
     window.addEventListener('resize', onResize)

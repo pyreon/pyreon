@@ -52,12 +52,12 @@ function makeBreakpoint(breakpoints: BreakpointMap): () => string {
   // browser-only registration. Cleanup returns from `onMount`.
   onMount(() => {
     let rafId: number | undefined
+    const update = () => active.set(getActive(sorted))
+    // Sync once in case the window was resized between setup and mount.
+    update()
     const onResize = () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(() => {
-        const next = getActive(sorted)
-        if (next !== active.peek()) active.set(next)
-      })
+      rafId = requestAnimationFrame(update)
     }
     window.addEventListener('resize', onResize)
     return () => {
