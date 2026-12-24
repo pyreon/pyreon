@@ -395,7 +395,11 @@ describe.each(['a state', 'a signal'])('when %s asks for the next run', (asks) =
   })
 
   it('the run on the page goes on while the next one waits', async () => {
-    const answers = [Promise.resolve('data 0'), wait(30).then(() => 'data 1')]
+    let answer = (_: string): void => {}
+    const late = new Promise<string>((resolve) => {
+      answer = resolve
+    })
+    const answers = [Promise.resolve('data 0'), late]
     const Waits = (): VNodeChild => {
       const number = useNumber()
       useAll(`run ${number}`)
@@ -408,7 +412,8 @@ describe.each(['a state', 'a signal'])('when %s asks for the next run', (asks) =
     ask(1)
     await wait()
     expect([open, alive()]).toEqual([['run 0'], ['run 0']])
-    await wait(40)
+    answer('data 1')
+    await wait()
     expect([root.textContent, open, alive()]).toEqual(['data 1', ['run 1'], ['run 1']])
     stop()
     expect([open, alive()]).toEqual([[], []])

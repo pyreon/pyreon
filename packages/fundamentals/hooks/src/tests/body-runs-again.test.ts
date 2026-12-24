@@ -44,6 +44,7 @@ afterEach(() => {
   stop()
   stop = () => {}
   root.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -327,6 +328,7 @@ describe('a callback', () => {
   })
 
   it('useDebouncedCallback saves once what was typed, with the callback of the last run', async () => {
+    vi.useFakeTimers()
     const saved: string[] = []
     let type = (_: string): void => {}
     start((n) => {
@@ -340,14 +342,15 @@ describe('a callback', () => {
     })
     for (const text of ['a', 'ab', 'abc']) {
       type(text)
-      await wait(5)
+      await vi.advanceTimersByTimeAsync(5)
     }
     expect(saved).toEqual([])
-    await wait(60)
+    await vi.advanceTimersByTimeAsync(60)
     expect(saved).toEqual(['abc in run 3'])
   })
 
   it('useThrottledCallback makes its last call', async () => {
+    vi.useFakeTimers()
     const moved: number[] = []
     let move = (_: number): void => {}
     start(() => {
@@ -361,9 +364,9 @@ describe('a callback', () => {
     })
     for (const x of [1, 2, 3]) {
       move(x)
-      await wait(5)
+      await vi.advanceTimersByTimeAsync(5)
     }
-    await wait(60)
+    await vi.advanceTimersByTimeAsync(60)
     expect(moved).toEqual([1, 3])
   })
 

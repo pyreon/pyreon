@@ -157,7 +157,11 @@ describe('the part of a hook that lasts', () => {
   })
 
   it('stays as it is while a run waits', async () => {
-    const answers = [Promise.resolve('data 0'), wait(30).then(() => 'data 1')]
+    let answer = (_: string): void => {}
+    const late = new Promise<string>((resolve) => {
+      answer = resolve
+    })
+    const answers = [Promise.resolve('data 0'), late]
     let part!: Part
     const Waits = (): VNodeChild => {
       const n = useCount()
@@ -171,7 +175,8 @@ describe('the part of a hook that lasts', () => {
     change()
     await wait()
     expect([part.seen, open.length]).toEqual([[0], 1])
-    await wait(40)
+    answer('data 1')
+    await wait()
     expect([root.textContent, part.seen, open.length]).toEqual(['data 1', [0, 1], 1])
     stop()
     expect(open).toEqual([])
