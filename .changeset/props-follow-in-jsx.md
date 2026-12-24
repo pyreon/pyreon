@@ -10,3 +10,4 @@ Every way to read a prop in JSX follows the prop, with both compiler backends. A
 - **A `const` from the props** also follows inside a function (`{items.filter((item) => item.tag === tag).length}`), a class, a default value, `throw`, `import(path)` and the value of a `switch`. A name that the expression declares itself, a label or a member is never taken for it.
 - **A `const` that holds a function** stays one function: with `const save = () => props.onSave(props.id)`, `onClick={save}` and `<Row onPick={save} />` pass that same function.
 - **A function with a parameter**, or an `async` one, in an element is called as it is written: `<p>{(item = first) => label(item)}</p>` reads its own `item`. A function in parentheses or with a type compiles like one without them.
+- **An element held in a `var`** (`var icon = <Icon />`, then `<p>{icon}</p>`) is mounted by both backends, like one held in a `const` or `let`.

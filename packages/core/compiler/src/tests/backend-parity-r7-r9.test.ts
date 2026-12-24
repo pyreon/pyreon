@@ -36,6 +36,7 @@ const R7_SHADOW = `function C(props){ const a = props.x; return <ul>{props.items
 const R7_DIRECT = `function C(props){ const a = props.x; return <div>{a}</div> }`
 const R9_CONST = `function C(){ const header = <h1>T</h1>; return <div>{header}<p>x</p></div> }`
 const R9_LET = `function C(){ let el = <a/>; return <div>{el}</div> }`
+const R9_VAR = `function C(){ try { var el = <a/>, all = list.map(() => <li/>) } finally {} return <div>{el}<ul>{all}</ul></div> }`
 const R9_STR_CTRL = `function C(){ const t = 'T'; return <div>{t}<p/></div> }`
 
 describe('Round 7 — callback-nested prop-derived inlining is 1:1 JS≡Rust', () => {
@@ -77,6 +78,11 @@ describe('Round 9 — element-valued binding child mounts (1:1 JS≡Rust)', () =
   it('let element child mounts on both backends', () => {
     expect(rust(R9_LET)).toBe(js(R9_LET))
     expect(js(R9_LET)).toMatch(/_mountSlot\(\s*el\b/)
+  })
+  it('var element child, declared in an inner block, mounts on both backends', () => {
+    expect(rust(R9_VAR)).toBe(js(R9_VAR))
+    expect(js(R9_VAR)).toMatch(/_mountSlot\(\s*el\b/)
+    expect(js(R9_VAR)).toMatch(/_mountSlot\(\s*all\b/)
   })
   it('CONTROL: string-valued const still text-coerced (fast path intact) + identical', () => {
     expect(rust(R9_STR_CTRL)).toBe(js(R9_STR_CTRL))

@@ -5368,16 +5368,12 @@ export function transformJSX_JS(
         registerPropsName(decl.id.name)
         continue
       }
-      // Round 9: track element-valued bindings (`const`/`let`, any depth) so
-      // a bare `{x}` child routes to _mountSlot instead of createTextNode.
+      // Track element-valued bindings (every kind of declaration, any depth)
+      // so a bare `{x}` child routes to _mountSlot instead of createTextNode.
       // Tight: only a DIRECT JSX element/fragment initializer (optionally
       // parenthesized) — conditionals/calls go the existing reactive/text
       // paths and must not be reclassified here.
-      if (
-        (node.kind === 'const' || node.kind === 'let') &&
-        decl.id?.type === 'Identifier' &&
-        decl.init
-      ) {
+      if (decl.id?.type === 'Identifier' && decl.init) {
         let initNode = decl.init
         while (initNode?.type === 'ParenthesizedExpression') initNode = initNode.expression
         if (initNode?.type === 'JSXElement' || initNode?.type === 'JSXFragment') {

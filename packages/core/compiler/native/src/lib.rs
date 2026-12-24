@@ -13058,7 +13058,7 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
         }
     }
 
-    // Element-valued bindings (const OR let, any scope): initializer is
+    // Element-valued bindings (every kind, any scope): initializer is
     // DIRECTLY a JSX element/fragment, optionally parenthesized. Captured
     // before the const-only / callback-depth gates below — a stored element
     // used as a bare child must mount in every scope. Mirrors the JS
