@@ -2399,6 +2399,7 @@ After that, run the type checker. It finds most of the places that you change by
 | [A directory has each special file once](#a-directory-has-each-special-file-once) | zero | apps with two `_layout`, `_error`, `_loading` or `_404` files in one directory, such as `_layout.ts` beside `_layout.tsx` |
 | [Images for a CDN have the address of your deployed app](#images-for-a-cdn-have-the-address-of-your-deployed-app) | zero | apps with `imagePlugin({ cdn })` |
 | [Paths of images, icons and fonts have the base path](#paths-of-images-icons-and-fonts-have-the-base-path) | zero | apps with a `base` other than `/` that add it to `ogImagePath()`, `faviconLinks()` or `ogImageDir` |
+| [The function for Vercel holds the packages your server imports](#the-function-for-vercel-holds-the-packages-your-server-imports) | zero | apps with `adapter: 'vercel'` that import packages of their own monorepo, or a package with a native addon |
 | [A server has one page cache](#a-server-has-one-page-cache) | zero, server | apps that call `createISRHandler` around `createServer`, or `keepCacheFront`: codemod `zero-one-page-cache`, or by hand where the build stops |
 | [A cache around a function needs `wrapServer`](#a-cache-around-a-function-needs-wrapserver) | zero, server | apps that call `createISRHandler` around a function of their own that calls a handler with middleware |
 | [The webhook route is `revalidateHandler`](#the-webhook-route-is-revalidatehandler) | zero | apps with `vercelRevalidateHandler` or `VERCEL_REVALIDATE_TOKEN`: codemod `zero-revalidate-handler`, and by hand the variable where you deploy |
@@ -3608,6 +3609,12 @@ useHead(() => ({ link: faviconLinks(locale, icons) }))
 ```
 
 An `origin` that ends with the base stays as it is.
+
+#### The function for Vercel holds the packages your server imports
+
+**Why.** Vercel gets no `node_modules`, so the build puts the npm packages that your server imports into the function. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there.
+
+**By hand**, only with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new.
 
 ### Caching in 0.60
 

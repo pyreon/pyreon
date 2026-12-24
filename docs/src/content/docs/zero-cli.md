@@ -39,7 +39,7 @@ Vite alone doesn't know about Zero's conventions — file-system routing, per-ro
 
 - **`zero dev`** boots `vite.createServer()` and then prints the discovered route tree, so you see your page and API routes the moment the server is up.
 - **`zero build`** runs **one** `vite build` and lets the `zero()` plugin chain own the entire production pipeline — client bundle, SSR/ISR server bundle + production template, SSG prerendering, deploy-adapter staging. It exists for the scaffolded `bun run build` script and symmetric UX, not to add build steps.
-- **`zero preview`** serves the built client bundle (`dist/client/` when a node/bun-adapter build staged one, otherwise your `build.outDir`).
+- **`zero preview`** runs what you built: the real server after a build for the `node` or `bun` adapter, static files otherwise.
 - **`zero doctor`** / **`zero context`** delegate to [`@pyreon/cli`](/docs/cli)'s health gates and AI-context generator, scoped to a Zero project.
 
 Everything heavier — plugins, aliases, build tuning — lives in `vite.config.ts`. The CLI deliberately exposes only the few flags that make sense to flip per-invocation.
@@ -64,7 +64,7 @@ So the everyday loop is:
 ```bash
 bun run dev       # → zero dev      (dev server + route table)
 bun run build     # → zero build    (production build)
-bun run preview   # → zero preview  (serve the build locally)
+bun run preview   # → zero preview  (run the build locally)
 bun run doctor    # → zero doctor   (Pyreon health gates)
 ```
 
@@ -73,7 +73,7 @@ You can also invoke the binary directly:
 ```bash
 zero dev                  # dev server on :3000 with HMR + route table
 zero build                # production build (mode + adapter from vite.config.ts)
-zero preview              # serve the production build for smoke-testing
+zero preview              # run the production build on your machine
 zero doctor               # run Pyreon health gates
 zero context              # write an AI-readable project summary
 zero create my-app        # scaffold a new project
@@ -158,23 +158,32 @@ Older versions ran extra CLI-owned passes on top of the plugin: a duplicate serv
 
 ### `zero preview [root]`
 
-Serve the production build locally for smoke-testing, via `vite preview`. A static build (`mode: 'ssg'`) is answered as by a static host, with `404.html` and status 404 for an unknown path; a `spa` build falls back to `index.html`.
+Run the production build on your machine. What answers depends on what you built:
+
+| Build | `zero preview` |
+| --- | --- |
+| `ssr` or `isr` with the `node` or `bun` adapter | starts the server that you deploy (`dist/index.js` or `dist/index.ts`), so pages and API routes work |
+| `ssg` | answers like a static host, with `404.html` and status 404 for an unknown path |
+| `spa` | sends `index.html` for every path without a file |
+| `ssr` or `isr` with the `vercel`, `netlify`, `cloudflare` or `deno` adapter | serves the client files only and prints a warning: pages from the server and API routes do not work here |
+
+For the last row, use the tool of the platform (`vercel dev`, `netlify dev`, `wrangler pages dev`; for Deno, [run the built server](/docs/zero#running-the-node-bun-and-deno-builds)), or build with the `node` adapter to try the server.
 
 | Flag | Description |
 | --- | --- |
 | `--port <port>` | Server port. Same resolution order as `dev` (`--port` → `zero({ port })` → `3000`). |
-| `--host [host]` | Bind host. `--host` alone binds `0.0.0.0`. |
+| `--host [host]` | Address for the static files. `--host` alone is `0.0.0.0`. The server of the `node` and `bun` adapters does not read it: it listens on every address. |
 
 ```bash
-zero build && zero preview          # build, then serve it
+zero build && zero preview          # build, then run it
 zero preview --port 4173            # explicit preview port
-zero preview --host                 # expose the preview on your LAN
+zero preview --host                 # open static files to your network
 ```
 
-`zero build` puts the client bundle at your project's `build.outDir` (`dist/` by default), which `vite preview` serves natively. When a `dist/client/` directory exists — the node/bun adapters stage a clean copy of the client assets there, next to the emitted `dist/index.js` runner — `zero preview` prefers it, so the preview doesn't also expose the server bundle / adapter scaffolding at the `dist/` top level.
+Static files come from your `build.outDir` (`dist/` by default), or from `dist/client/` when that folder exists.
 
 :::warning{title="Build first"}
-`zero preview` serves whatever is already on disk. It does **not** trigger a build. Run `zero build` first, or your preview will serve a stale (or missing) bundle. `preview` is a static smoke-test of the client bundle — it does not run your SSR server entry. To exercise SSR/SSG/adapter output, run the emitted server bundle (e.g. `node dist/index.js` for the node adapter) or deploy per your adapter's instructions.
+`zero preview` runs what is on disk and does not build. Run `zero build` first, or you see the previous build.
 :::
 
 ### `zero doctor [root]`
@@ -237,7 +246,7 @@ Earlier versions of `zero create` copied a bundled `templates/default` directory
 
 - `zero dev` calls Vite's `createServer()`.
 - `zero build` calls Vite's `build()` once per pass.
-- `zero preview` calls Vite's `preview()`.
+- `zero preview` starts the built server of the `node` or `bun` adapter, or calls Vite's `preview()` for static files.
 
 Your `vite.config.ts` is the single source of truth for everything else — plugins, aliases, build options, and crucially the `zero({ ... })` plugin, which declares your **render mode**, **port**, **deploy adapter**, and **SSG paths**. The CLI reads that config back at runtime (via an internal accessor on the resolved `pyreon-zero` plugin instance) to decide how to build and which port to serve on:
 
@@ -268,7 +277,7 @@ The flags `zero` exposes are deliberately minimal — the per-invocation knobs t
 - **The CLI is a thin Vite wrapper.** For custom plugins, alias maps, or build tuning, edit `vite.config.ts` — don't look for CLI flags that don't exist. The complete flag set is in the [reference table](#command-flag-reference) below.
 - **`--port` does not always win at the CLI.** It does — but only when you actually pass it. If you omit it, `zero({ port })` from config wins over the `3000` default. Trust the resolution order.
 - **There is no `--mode` flag.** The render mode is `zero({ mode })` in `vite.config.ts` — the plugin instances are constructed from that file, so a CLI flag can't reach them. Change the config to switch modes.
-- **`zero preview` does not build for you** — run `zero build` first. It serves `dist/client/` when a node/bun-adapter build staged it, otherwise your `build.outDir`.
+- **`zero preview` does not build for you.** Run `zero build` first.
 - **`zero` is not `pyreon`.** `zero` (this package) is the Zero-aware CLI for `@pyreon/zero` apps; `pyreon` ([`@pyreon/cli`](/docs/cli)) is the framework-wide CLI for non-Zero / library packages. Same `doctor` philosophy, different default scope. Zero apps should use `zero`.
 - **`zero --version` prints the installed `@pyreon/zero-cli` version.** It's read from the package's own `package.json` at build time, so `npm ls @pyreon/zero-cli` and `zero --version` always agree.
 - **`zero create` forwards to `@pyreon/create-zero`.** It is the SAME interactive scaffolder `bun create @pyreon/zero` runs — full template/preset/adapter surface, not a stripped-down default-only copy. See [`@pyreon/create-zero`](/docs/create-zero) for the complete flag list. Its next-steps output assumes `bun`; substitute your package manager (`npm install` / `pnpm install`) as needed.
@@ -280,7 +289,7 @@ The flags `zero` exposes are deliberately minimal — the per-invocation knobs t
 | --- | --- | --- | --- |
 | `zero dev [root]` (alias: `zero [root]`) | `[root]` (dir, default `.`) | `--port <port>`, `--host [host]`, `--open`, `--routes` | Vite dev server + route table |
 | `zero build [root]` | `[root]` | — | Production build (one `vite build`; the zero plugin owns client + SSR + prerender + adapter) |
-| `zero preview [root]` | `[root]` | `--port <port>`, `--host [host]` | Serve the built client bundle locally |
+| `zero preview [root]` | `[root]` | `--port <port>`, `--host [host]` | Run the production build locally |
 | `zero doctor [root]` | `[root]` | `--fix`, `--json`, `--ci`, `--full` | Pyreon health gates |
 | `zero context [root]` | `[root]` | `--out <path>` (default `.pyreon/context.json`) | AI-readable project summary |
 | `zero create [name]` | `[name]` | every `@pyreon/create-zero` flag, forwarded verbatim (`--template`, `--adapter`, `--mode`, `--preset`, `--yes`, …) | Scaffold a project via the real interactive scaffolder |

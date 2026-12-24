@@ -446,7 +446,7 @@ export const hydrate = 'islands' // "islands" | "app"
 // SSG-only: enumerate concrete params for a dynamic route
 export const getStaticPaths = () => [{ params: { id: 'a' } }, { params: { id: 'b' } }]
 
-// SSG/ISR: build-time revalidate interval (seconds, or `false` for never)
+// ISR: for how many seconds the cached page is fresh (0: never cached, false: until you revalidate it)
 export const revalidate = 60
 
 // Loader cache controls

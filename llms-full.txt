@@ -4163,10 +4163,10 @@ export default defineConfig({
         strategy: 'prefix-except-default',  // default-locale unprefixed for SEO
       },
       ssg: {
-        concurrency: 8,                     // PR D — parallel render workers
+        concurrency: 8,                     // pages rendered at the same time
         onProgress: ({ completed, total }) => console.log(`${completed}/${total}`),
       },
-      adapter: vercelAdapter(),             // PR J — emits .vercel/output/config.json
+      adapter: vercelAdapter(),             // writes .vercel/output/config.json
     }),
     seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true, hreflang: true } }),
     aiPlugin({ name: 'My App', description: 'My Pyreon app', origin: 'https://example.com' }),
@@ -4179,8 +4179,6 @@ import type { GetStaticPaths } from '@pyreon/zero/server'
 
 export const getStaticPaths: GetStaticPaths<{ id: string }> = () =>
   POSTS.map((p) => ({ params: { id: String(p.id) } }))
-
-export const revalidate = 60  // PR I — wires platform ISR per-route (Vercel/Cloudflare/Netlify)
 
 export default function PostPage() { /* component body */ }
 ```

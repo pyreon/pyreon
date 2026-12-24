@@ -220,7 +220,7 @@ This is the intended **first call** for any agent connecting to the server: it e
 | `get_anti_patterns` | Browse the anti-patterns catalog from `.agents/rules/anti-patterns.md`, token-frugal by default. | `get_anti_patterns()` |
 | `get_changelog` | Recent release notes for any `@pyreon/*` package without scraping `git log`. | `get_changelog({ package: 'flow', limit: 5 })` |
 | `audit_test_environment` | Scan every `*.test.{ts,tsx}` under `packages/` for the mock-vnode anti-pattern that caused PR #197's silent metadata drop. | `audit_test_environment({ minRisk: 'medium', limit: 10 })` |
-| `audit_islands` | Project-wide cross-file islands audit (PR C of the islands DX roadmap). | `audit_islands({})` |
+| `audit_islands` | Project-wide cross-file islands audit. | `audit_islands({})` |
 ```
 
 The order above is the manifest's own order (not alphabetical, not the docs-page order) — the `mcp_overview` tool doesn't re-sort. Rows shown above with `...` have their real multi-line `example` collapsed to its first line for this page; that part is unchanged from the tool's real output. The "When to use" column is genuinely the manifest's **first sentence** (split on `.`/`!`/`?` + whitespace) — which is why `get_api`'s row above cuts off at `"(e.g."`: the period in "e.g." reads as a sentence boundary. It's a real, verbatim quirk of the current implementation, not a doc simplification — call `get_api({ package, symbol })` itself, or read the full `summary` via [`get_api({ package: 'mcp', symbol: 'get_api' })`](#get_api), when the truncated hint isn't enough.
