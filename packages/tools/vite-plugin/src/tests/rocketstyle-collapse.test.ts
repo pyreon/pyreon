@@ -269,7 +269,7 @@ export const Save = () => <Button state="primary" size="medium">Save</Button>`
             },
           ],
         ]),
-        mode: { name: 'useMode', source: '@pyreon/ui-core' },
+        modeContext: { name: 'context', source: '@pyreon/ui-core' },
       },
     })
 
@@ -279,7 +279,7 @@ export const Save = () => <Button state="primary" size="medium">Save</Button>`
     expect(code).toContain(`${JSON.stringify(resolved.lightClass)}`)
     expect(code).toContain(`${JSON.stringify(resolved.darkClass)}`)
     expect(code).toContain('__rsCollapse(')
-    expect(code).toContain('() => __pyrMode() === "dark"')
+    expect(code).toContain('() => __pyrCtx(__pyrUi)().mode === "dark"')
     // once-per-module idempotent rule injection with the resolver's rules
     expect(code).toContain('__rsSheet.injectRules(')
     expect(code).toContain(JSON.stringify(resolved.rules))

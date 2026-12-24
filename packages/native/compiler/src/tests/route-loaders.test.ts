@@ -3,8 +3,8 @@
 //   { path: '/', component: Home, loader: () => buildStats() }
 //   ↓ (wraps the route's render in a runtime PyreonRouteLoader host whose
 //      .task / LaunchedEffect fires the loader once → router.setLoaderData)
-//   Swift:  PyreonRouteLoader(path: path, load: { … }) { Home() }
-//   Kotlin: PyreonRouteLoader(path = currentPath, load = { … }) { Home() }
+//   Swift:  PyreonRouteLoader(path: __pyreonPath, load: { … }) { Home() }
+//   Kotlin: PyreonRouteLoader(path = __pyreonPath, load = { … }) { Home() }
 //
 // The loader-data KEY is the runtime active path (`path` in the Swift
 // navigationDestination closure / `currentPath` in the Kotlin dispatch)
@@ -43,16 +43,16 @@ describe('Phase 3 — per-route loader auto-emit', () => {
 
   it('Swift: pushed routes key the loader by the runtime `path` var (literal + param)', () => {
     const out = transform(SRC, { target: 'swift' }).code
-    // Inside `.navigationDestination(for:) { path in … }` both the literal
+    // Inside `.navigationDestination(for:) { __pyreonPath in … }` both the literal
     // `/` and the `:param` route key on the runtime `path` (== currentPath).
-    expect(out).toContain('PyreonRouteLoader(path: path, load: { 1 }) { Home() }')
-    expect(out).toContain('PyreonRouteLoader(path: path, load: { 2 }) { Member() }')
+    expect(out).toContain('PyreonRouteLoader(path: __pyreonPath, load: { 1 }) { Home() }')
+    expect(out).toContain('PyreonRouteLoader(path: __pyreonPath, load: { 2 }) { Member() }')
   })
 
   it('Kotlin: routes wrap in PyreonRouteLoader keyed by currentPath', () => {
     const out = transform(SRC, { target: 'kotlin' }).code
-    expect(out).toContain('PyreonRouteLoader(path = currentPath, load = { 1L }) { Home() }')
-    expect(out).toContain('PyreonRouteLoader(path = currentPath, load = { 2L }) { Member() }')
+    expect(out).toContain('PyreonRouteLoader(path = __pyreonPath, load = { 1L }) { Home() }')
+    expect(out).toContain('PyreonRouteLoader(path = __pyreonPath, load = { 2L }) { Member() }')
   })
 
   it('a route WITHOUT a loader is NOT wrapped (zero-cost — no behavior change)', () => {
@@ -77,7 +77,7 @@ describe('Phase 3 — per-route loader auto-emit', () => {
   })
 
   // `ctx.params` threading (the detail-screen-by-id pattern). `(ctx) =>
-  // …ctx.params.id…` lowers to `params["id"] ?? ""`, read from the dispatch
+  // …ctx.params.id…` lowers to `__pyreonParams["id"] ?? ""`, read from the dispatch
   // branch's matchPath binding. The `/users/:id` route's `Member` component has
   // NO params prop, so the emit must bind `params` because the LOADER uses it.
   const PARAM_SRC = SRC.replace('loader: () => 2', 'loader: (ctx) => ctx.params.id')
@@ -86,16 +86,16 @@ describe('Phase 3 — per-route loader auto-emit', () => {
     const r = transform(PARAM_SRC, { target: 'swift' })
     expect(r.warnings.some((w) => w.includes('/users/:id'))).toBe(false)
     // params bound (loader uses it, even though Member has no params prop):
-    expect(r.code).toContain('let params = PyreonRouter.matchPath(path, "/users/:id")')
-    // ctx.params.id lowered to (params["id"] ?? "") inside the loader closure:
-    expect(r.code).toContain('PyreonRouteLoader(path: path, load: { (params["id"] ?? "") }) { Member() }')
+    expect(r.code).toContain('let __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id")')
+    // ctx.params.id lowered to (__pyreonParams["id"] ?? "") inside the loader closure:
+    expect(r.code).toContain('PyreonRouteLoader(path: __pyreonPath, load: { (__pyreonParams["id"] ?? "") }) { Member() }')
   })
 
   it('Kotlin: `(ctx) => ctx.params.id` loader binds params + lowers to params["id"]', () => {
     const r = transform(PARAM_SRC, { target: 'kotlin' })
     expect(r.warnings.some((w) => w.includes('/users/:id'))).toBe(false)
-    expect(r.code).toContain('val params = PyreonRouter.matchPath(currentPath, "/users/:id")')
-    expect(r.code).toContain('PyreonRouteLoader(path = currentPath, load = { (params["id"] ?: "") }) { Member() }')
+    expect(r.code).toContain('val __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id")')
+    expect(r.code).toContain('PyreonRouteLoader(path = __pyreonPath, load = { (__pyreonParams["id"] ?: "") }) { Member() }')
   })
 
   it.skipIf(!isSwiftcAvailable())('emitted Swift for a param loader parses on real swiftc', () => {
@@ -117,7 +117,7 @@ describe('Phase 3 — per-route loader auto-emit', () => {
     const r = transform(src, { target: 'kotlin' })
     expect(r.warnings.some((w) => w.includes('block-body arrow') && w.includes('"/"'))).toBe(true)
     // Home renders bare (no PyreonRouteLoader for "/").
-    expect(r.code).not.toContain('PyreonRouteLoader(path = currentPath, load = { 1 })')
+    expect(r.code).not.toContain('PyreonRouteLoader(path = __pyreonPath, load = { 1 })')
   })
 
   it.skipIf(!isSwiftcAvailable())('emitted Swift parses on real swiftc', () => {

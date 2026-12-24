@@ -273,7 +273,7 @@ function assertFileDoesNotContain(path: string, needle: string): void {
  * The chunk MUST be checked by minification-stable, collapse-EXCLUSIVE
  * fingerprints — NOT the pre-minification identifier names. Vite's prod
  * build renames imported bindings: the emitted
- * `__rsCollapse(html, light, dark, () => __pyrMode() === "dark")` +
+ * `__rsCollapse(html, light, dark, () => __pyrCtx(__pyrUi)().mode === "dark")` +
  * `__rsSheet.injectRules(rules, ruleKey)` minify to e.g.
  * `t(\`<button>…\`,\`pyr-…\`,\`pyr-…\`,()=>n()===\`dark\`)` +
  * `e.injectRules([…],\`<key>\`)` — so asserting `"__rsCollapse("` would
@@ -285,7 +285,7 @@ function assertFileDoesNotContain(path: string, needle: string): void {
  *       children via `mountChild`; it never serializes them to a string
  *       literal in the route chunk), and
  *   (B) the dual-emit live-mode accessor — `=== "dark"` / ``=== `dark` ``
- *       (the 4th `_rsCollapse` arg threading the configured `useMode`;
+ *       (the 4th `_rsCollapse` arg reading the mode of ui-core's context;
  *       unique to the collapse path).
  * Bisect: with collapse OFF the probe builds the real 5-layer Button →
  * neither fingerprint is present → this throws.

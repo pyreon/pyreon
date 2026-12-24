@@ -9,6 +9,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h, lazy } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
+import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { Suspense } from '../index'
 import { jsx } from '../jsx-runtime'
 
@@ -40,7 +41,7 @@ describe('svelte-compat jsx(): a lazy() that fails to load', () => {
   it.each([2, 3])('%i <Suspense> on one page load it once', async (places) => {
     let calls = 0
     const Broken = lazy<{ who: string }>(() => (++calls > 50 ? new Promise(() => {}) : Promise.reject(new Error('offline'))))
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const err = spyOnErrors()
     const c = document.createElement('div')
     document.body.appendChild(c)
     const dispose = mount(jsx('div', { children: Array.from({ length: places }, () => suspended(Broken, 'k')) }), c)

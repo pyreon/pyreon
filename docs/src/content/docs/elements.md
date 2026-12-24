@@ -1009,7 +1009,7 @@ return (
       >{props.triggerLabel}</button>
     }
     content={({ close }) =>
-      <Portal target={document.body}>
+      <Portal>
         <div
           class="dialog-backdrop"
           style="position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000;"
@@ -1131,7 +1131,7 @@ import { h } from '@pyreon/core'
 
 // Render into a specific container
 const container = document.getElementById('portal-root')!
-<Portal target={container}>
+<Portal DOMLocation={container}>
   <div class="toast">Notification</div>
 </Portal>
 ```
@@ -1140,13 +1140,13 @@ const container = document.getElementById('portal-root')!
 
 | Prop       | Type          | Default         | Description                                                                        |
 | ---------- | ------------- | --------------- | ---------------------------------------------------------------------------------- |
-| `target`   | `HTMLElement` | `document.body` | The DOM element to append the portal container into.                               |
-| `tag`      | `string`      | `'div'`         | Tag for the portal container element that gets created and appended to the target. |
+| `DOMLocation` | `HTMLElement` | `document.body` | The DOM element to append the portal container into.                               |
+| `tag`      | `string`      | `'div'`         | Tag for the portal container element that gets created and appended to `DOMLocation`. |
 | `children` | `VNodeChild`  | --              | Content to render inside the portal container.                                     |
 
 ### How It Works
 
-Portal creates a container element (using the `tag` prop) and appends it to the `target` DOM node. The children are then mounted into this container. When the Portal component unmounts, the container is removed from the DOM.
+Portal creates a container element (using the `tag` prop) and appends it to the `DOMLocation` DOM node. The children are then mounted into this container. When the Portal component unmounts, the container is removed from the DOM.
 
 This is useful because the portal content is rendered outside the component's normal DOM hierarchy, which means:
 
@@ -1162,7 +1162,7 @@ This is useful because the portal content is rendered outside the component's no
 ```ts
 function Modal(props: { isOpen: () => boolean; onClose: () => void; title: string; children: VNodeChild }) {
   return () => props.isOpen()
-    ? <Portal target={document.body}>
+    ? <Portal>
         <div
           class="modal-backdrop"
           style="position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000;"
@@ -1205,7 +1205,7 @@ interface Toast {
 
 function ToastContainer(props: { toasts: Toast[]; onDismiss: (id: string) => void }) {
   return (
-    <Portal target={document.body}>
+    <Portal>
       <div
         class="toast-container"
         style="position: fixed; top: 16px; right: 16px; z-index: 2000; display: flex; flex-direction: column; gap: 8px;"
@@ -1244,7 +1244,7 @@ function ContextMenu(props: {
   onClose: () => void
 }) {
   return (
-    <Portal target={document.body}>
+    <Portal>
       <div
         class="context-backdrop"
         style="position: fixed; inset: 0; z-index: 999;"
@@ -1389,4 +1389,4 @@ function SettingsPanel(props: { groups: SettingGroup[] }) {
 | `ItemMeta`       | Positional metadata: `index`, `first`, `last`, `odd`, `even`.                                                                                                                                       |
 | `OverlayProps`   | Props for `Overlay`. Includes `trigger` and `content` render functions.                                                                                                                             |
 | `OverlayContext` | Context object with `isOpen`, `open`, `close`, `toggle`. Shared between trigger and content.                                                                                                        |
-| `PortalProps`    | Props for `Portal`. Includes `target`, `tag`, `children`.                                                                                                                                           |
+| `PortalProps`    | Props for `Portal`. Includes `DOMLocation`, `tag`, `children`.                                                                                                                                           |

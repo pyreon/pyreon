@@ -131,7 +131,7 @@ export function App() {
 }
 ```
 
-- The names in `.states()` and `.sizes()` become the values of the `state` and `size` props. `state="primry"` is a type error.
+- The names in `.states()` and `.sizes()` become the values of the `state` and `size` props. `state="primry"` is a type error. A wrong name that arrives in data applies no style, and development warns about it once, with the names that exist.
 - A signal in `state` or `size` changes the class on the same element.
 - `{ xs: 16, md: 24 }` is 16 on small screens and 24 from the `md` size up. A number for a font size, a padding or a radius is in pixels and comes out as `rem`.
 
@@ -407,7 +407,7 @@ const example = (
 | `name` | `string` | The `displayName`. In development it is also in the `data-rocketstyle` attribute. |
 | `component` | `ElementType` | Render another component. It must pass `class` to its element. The props are typed from the new component. |
 | `provider` | `boolean` | Share the hover, focus and pressed state with the components inside (see [React to a parent](#react-to-a-parent)). |
-| `consumer` | `function` | Read that state from a parent. |
+| `consumer` | `function` | Take that state, or the choices of the parent, and set this component's own `state`, `size` or `variant` from them. |
 | `inversed` | `boolean` | Swap light and dark for this component's own values (see [Dark/Light Mode](#darklight-mode)). |
 | `DEBUG` | `boolean` | Log each new instance with `console.debug`, in development only. |
 | `passProps` | array of names | Only with `useBooleans: true`: boolean choices that the base component should also receive as props. |
@@ -501,6 +501,8 @@ const example = (
 )
 ```
 
+A `consumer` can also choose the `state`, `size` or `variant` of its component, for example `consumer: (ctx) => ctx(({ pseudo }) => ({ state: pseudo.hover ? 'active' : 'idle' }))`. The choice follows the parent, and the component's own prop wins over it.
+
 The provider shares the state with its children. For the look of the row itself, use the `hover` group.
 
 ## Dark/Light Mode
@@ -528,7 +530,9 @@ const example = (
 
 The mode comes from [`PyreonUI`](/docs/ui-core#mode): `"light"`, `"dark"`, `"system"` or a signal.
 
-For a section in the opposite mode, wrap it in `<PyreonUI inversed>`. `.config({ inversed: true })` is for a single component and does not change its children. It has no effect with [CSS variables](/docs/ui-core#css-variables-theming-mode), so prefer `<PyreonUI inversed>` there.
+`mode()` takes the whole value. It works inside the `css` template that the callbacks get as their third argument: ``extendCss: css`color: ${mode('black', 'white')};` ``. It does not work inside a plain template string, because the mode is not known while the string is built. Write `border: mode('1px solid black', '1px solid white')`, not `` `1px solid ${mode('black', 'white')}` ``. Development warns about it.
+
+For a section in the opposite mode, wrap it in `<PyreonUI inversed>`. `.config({ inversed: true })` is for a single component, also with [CSS variables](/docs/ui-core#css-variables-theming-mode), and does not change its children.
 
 ## Booleans vs Strings
 
@@ -606,7 +610,7 @@ const example = (
 `multi: true` accepts a list. `transform: true` makes it work as `.modifiers()` does.
 
 :::warning{title="Reserved names"}
-A dimension cannot be called `light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `styled`, `theme`, `styles`, `compose`, `attrs` or `params`. In development, the factory throws an error that names the wrong one.
+A dimension cannot be called `light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `theme`, `styles`, `compose`, `attrs` or `params`. In development, the factory throws an error that names the wrong one.
 :::
 
 ## One-off looks: add a modifier, do not pass styles
@@ -673,7 +677,7 @@ const live = <Tiles columns={count()} tone="danger">…</Tiles>
 
 Use [`PyreonUI`](/docs/ui-core) to set the theme and the mode, at the root and for a section. It sets up everything that rocketstyle, unistyle and styler read.
 
-Rocketstyle also exports the lower-level `Provider`. It changes the theme or the mode that rocketstyle callbacks receive, and nothing else. Use it inside a `PyreonUI`. `Panel` is the component from [Dark/Light Mode](#darklight-mode):
+Rocketstyle also exports the lower-level `Provider`. It changes the theme or the mode for a few components, without the wrapper of a `PyreonUI`. Use it inside a `PyreonUI`. `Panel` is the component from [Dark/Light Mode](#darklight-mode):
 
 ```tsx
 import { Provider } from '@pyreon/rocketstyle'
@@ -689,12 +693,16 @@ const example = (
 
 | Prop | Type | Description |
 | --- | --- | --- |
-| `theme` | object | The theme for the callbacks. Without it, the parent's theme. |
+| `theme` | object | The theme for the rocketstyle components inside. Without it, the parent's theme. |
 | `mode` | `'light' \| 'dark'` | The mode for the callbacks. Without it, the parent's mode. |
 | `inversed` | `boolean` | Swap the mode. |
 | `provider` | component | Replace the inner context component. Apps do not need this. |
 
-`Provider` has no `value` prop. It has no effect on `mode(light, dark)` when CSS variables are on; `PyreonUI` works in both cases.
+`Provider` has no `value` prop.
+
+The callbacks of the rocketstyle components inside receive its `theme` alone. For the styles themselves, and for plain `styled()` components, it adds to the theme around it: screen sizes, the root size and other keys that it does not have stay as they are.
+
+With CSS variables, use `<PyreonUI>` instead. `mode(light, dark)` follows the nearest `PyreonUI`, and development warns about a `mode` or `inversed` on this `Provider`. `styled()` keeps the outer variable for a key that both themes have.
 
 The `provider` prop here and `.config({ provider: true })` are two different things. The second one shares hover and focus with children, see [React to a parent](#react-to-a-parent).
 
@@ -742,6 +750,13 @@ create({ name: 'Button', component: Element }).attrs({ tag: 'button' }) // right
 ```ts
 base.theme((t, mode) => ({ padding: mode(8, 12) })) // wrong with CSS variables
 base.theme((t, mode) => ({ padding: mode('8px', '12px') })) // right in both cases
+```
+
+**Screen sizes, a list or a `css` template in `mode()` with CSS variables on.** A variable holds one value. Put `mode()` around each value inside, which works without CSS variables too:
+
+```ts
+base.theme((t, mode) => ({ color: mode({ xs: 'red', md: 'red' }, { xs: 'black', md: 'blue' }) })) // wrong with CSS variables
+base.theme((t, mode) => ({ color: { xs: mode('red', 'black'), md: mode('red', 'blue') } })) // right in both cases
 ```
 
 ## API Reference

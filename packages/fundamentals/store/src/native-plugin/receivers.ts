@@ -1,7 +1,8 @@
-import { substituteIdentifier, type ExprIR, type ModuleReceiverLowering, type ModuleReceiverSite, type EmitContext } from '@pyreon/native-compiler/plugin-api'
+import { updatedValue, updateWarning, type ExprIR, type ModuleReceiverLowering, type ModuleReceiverSite, type EmitContext } from '@pyreon/native-compiler/plugin-api'
 import { storeOf } from './types'
 
-function fieldOf(expr: ExprIR, hook: string): Extract<ExprIR, { kind: 'member' }> | undefined {
+/** `useHook().store.<member>`: a member read on the store's api. */
+export function fieldOf(expr: ExprIR, hook: string): Extract<ExprIR, { kind: 'member' }> | undefined {
   if (expr.kind !== 'member' || expr.object.kind !== 'member' || expr.object.property !== 'store' ||
     expr.object.object.kind !== 'call' || expr.object.object.callee.kind !== 'identifier' ||
     expr.object.object.callee.name !== hook) return undefined
@@ -28,13 +29,10 @@ function emitReceiver(site: ModuleReceiverSite, ctx: EmitContext): string | unde
   if (target === undefined) return undefined
   if (expr.callee.property === 'set') return `${member(target.property)} = ${expr.args[0] === undefined ? '0' : ctx.expr(expr.args[0])}`
   if (expr.callee.property !== 'update' || expr.args.length !== 1) return undefined
-  const callback = expr.args[0]!
-  if (callback.kind === 'arrow' && callback.params.length === 1) {
-    const read: ExprIR = { kind: 'call', callee: target, args: [] }
-    const substituted = substituteIdentifier(callback.body, callback.params[0]!, read)
-    if (substituted !== null) return `${member(target.property)} = ${ctx.expr(substituted)}`
-  }
-  ctx.warn('`.update(fn)` lowering supports a single-param expression-body arrow whose param is not shadowed by a nested arrow — this call keeps the raw `.update(` emit (a ' + (ctx.target === 'swift' ? 'swiftc' : 'kotlinc') + ' error at the site). Use `.set(read().…)` or rename the colliding inner param.')
+  const type = store.fields.find((f) => f.name === target.property)?.type ?? { kind: 'unknown' }
+  const value = updatedValue(expr.args[0]!, { kind: 'call', callee: target, args: [] }, type)
+  if (value !== undefined) return `${member(target.property)} = ${ctx.expr(value)}`
+  ctx.warn(updateWarning(ctx.target))
   return undefined
 }
 export const storeReceivers: ModuleReceiverLowering = { swift: emitReceiver, kotlin: emitReceiver }

@@ -82,7 +82,7 @@ Returns `I18nInstance`:
 | `loadNamespace(ns, locale?)`          | `(string, string?) => Promise<void>`              | Load a namespace; deduped per-request |
 | `isLoading`                           | `Computed<boolean>`                               | True while any namespace is loading  |
 | `loadedNamespaces`                    | `Computed<Set<string>>`                           | Namespaces loaded for current locale |
-| `exists(key)`                         | `(string) => boolean`                             | Check key existence                  |
+| `exists(key, values?)`                | `(string, InterpolationValues?) => boolean`       | Whether `t()` finds a text; reactive |
 | `addMessages(locale, messages, ns?)`  | `Function`                                        | Add messages at runtime (deep-merge) |
 | `availableLocales`                    | `Computed<string[]>`                              | Locales with any registered messages |
 
@@ -324,7 +324,7 @@ Over a messages object typed as `TranslationDictionary` (index signature) the he
 
 ## Native (iOS / Android)
 
-`createI18n({ locale, messages })` (from `@pyreon/i18n/core`) lowers to the `PyreonI18n` container on SwiftUI and Compose, and `i18n.t(key, { count })` to the runtime's dictionary overload. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createI18n({ locale, messages })` (from `@pyreon/i18n/core`) lowers to the `PyreonI18n` container on SwiftUI and Compose, and `i18n.t(key, { count })` to the runtime's dictionary overload. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 - **Plurals** resolve the full CLDR cardinal category set (`zero` / `one` / `two` / `few` / `many` / `other`) for the ACTIVE locale, in the web's order: `key_zero` (count 0 only), `key_<category>`, then the bare `key` and `key_other` — the bare key is the singular form, so it comes first for `one` and last for every other category. Fractional counts follow CLDR (`cs` `1.5` → `many`). Neither platform offers a public "category for a number" API usable from an app message table, so both runtimes carry the CLDR 48 rules as one shared data table, checked against `Intl.PluralRules` in this package's tests. Covered: en, de, nl, sv, fi, et, it, ca, es, fr, pt, pt-PT, tr, hu, el, nb, no, bg, da, hi, cs, sk, pl, ru, uk, hr, sr, bs, sl, lt, lv, ro, he, ar, ja, zh, ko, th, vi, id, ms. A regional tag steps down (`cs-CZ` → `cs`); any other language uses the English-shaped one/other rule.
 - **Locale switching**: `i18n.locale.set('pl')` lowers to a write of the runtime's observable `locale`, so every `t()` read re-renders; `i18n.locale()` reads it.

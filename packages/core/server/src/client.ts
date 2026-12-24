@@ -25,9 +25,9 @@
  * ```
  */
 
-import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
-import { _IslandIds } from '@pyreon/core/internal'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { h, nativeCompat } from '@pyreon/core'
+import { _appComponent, _IslandIds, _placeCount } from '@pyreon/core/internal'
 import {
   createRouter,
   hydrateLoaderData,
@@ -231,7 +231,7 @@ export function startClient(options: StartClientOptions): () => void {
   }
 
   // Build app tree
-  const app = h(RouterProvider, { router }, h(App, null))
+  const app = h(RouterProvider, { router }, h(_appComponent(App), null))
 
   // Mount fresh when the container has no server markup.
   if (el.childNodes.length === 0) return mount(app, el as HTMLElement)
@@ -293,10 +293,21 @@ function withRoot(loader: IslandLoader, loadRoot: () => Promise<ComponentFn>): I
       const Comp = typeof mod === 'function' ? mod : mod.default
       // The island passed as a plain child argument: the root returns it as
       // it is, so the hydrated tree has exactly the server's shape.
-      const Rooted: ComponentFn = (props) => h(Root, null, h(Comp, props))
-      return Rooted
+      // `nativeCompat`: this one is ours. A layer wraps the two it is made of, as on the server.
+      const Rooted: ComponentFn = nativeCompat((props) =>
+        h(_appComponent(Root), null, h(Content, null, h(_appComponent(Comp), props))),
+      )
+
+      return _placeCount(Rooted, () => -Infinity)
     })
 }
+
+/**
+ * The server has no root component around an island, so what the root enters is
+ * not counted: the count goes on behind it, with the one component that is
+ * around the island on both sides (`_IslandIds`).
+ */
+const Content = /* @__PURE__ */ _placeCount((props: { children?: VNodeChild }) => props.children, () => 1)
 
 /**
  * Hydrate all `<pyreon-island>` elements on the page.
@@ -927,7 +938,8 @@ async function hydrateIsland(
     // `createUniqueId()` inside the island return the id the server rendered (an island is not part of the page's
     // hydration walk, so the page counter cannot reach it). Absent on a marker the client created itself.
     const idPrefix = el.getAttribute('data-id-prefix')
-    const tree = idPrefix === null ? h(Comp, props) : h(_IslandIds, { prefix: idPrefix }, h(Comp, props))
+    const island = h(_appComponent(Comp), props)
+    const tree = idPrefix === null ? island : h(_IslandIds, { prefix: idPrefix }, island)
     // An empty marker (one the client rendered itself, or one a previous
     // instance's unmount emptied) has nothing to adopt: mount into it.
     const unmount = runWithContextOwner(owner ?? null, () =>

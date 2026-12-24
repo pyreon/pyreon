@@ -423,7 +423,7 @@ a native target needs to be a real peer in the sync graph.
 
 ## Native (iOS / Android)
 
-`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `destroy`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `destroy`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

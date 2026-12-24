@@ -94,8 +94,8 @@ Pre-scans `island(() => import('PATH'), { name, hydrate })` calls at `buildStart
 
 ```ts
 // src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islands)
@@ -127,7 +127,7 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 | `include`     | `FilterPattern`                                     | Restrict the JSX transform to these modules (`createFilter` globs/regexes). A user `include` is the whole allowlist. |
 | `exclude`     | `FilterPattern`                                     | Modules the transform never touches. Default: `node_modules` except `@pyreon/*` — a third-party untranspiled `.jsx` is not reinterpreted as Pyreon JSX. |
 
-`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`), `mode?: { name, source }` (default `useMode@@pyreon/ui-core`).
+`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`).
 
 ## What it does
 

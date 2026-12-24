@@ -46,17 +46,17 @@ The obvious reading — "import from the subpath to get the small bundle" — is
 
 | What you import | Size |
 | --- | --- |
-| `mount` | 7,710 B gz |
-| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 9,421 B gz |
-| `mount` + `hydrateRoot` | 14,200 B gz |
-| The whole namespace (`import * as`) | 17,992 B gz |
+| `mount` | 10,653 B gz |
+| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 13,406 B gz |
+| `mount` + `hydrateRoot` | 20,846 B gz |
+| The whole namespace (`import * as`) | 28,938 B gz |
 
-And the two spellings are **byte-identical**:
+And the two spellings are the same, give or take a few bytes:
 
 | | Size |
 | --- | --- |
-| `import { mount, Transition } from '@pyreon/runtime-dom'` | 8,344 B gz |
-| `mount` from the main entry + `Transition` from `/transition` | 8,344 B gz |
+| `import { mount, Transition } from '@pyreon/runtime-dom'` | 12,151 B gz |
+| `mount` from the main entry + `Transition` from `/transition` | 12,151 B gz |
 
 So the subpaths are not a size lever. Import from the main entry and let your bundler do its job; reach for a subpath when you want the boundary stated in the import rather than inferred from a bundler's behaviour.
 
@@ -78,7 +78,7 @@ Pyreon's runtime-dom takes a fundamentally different approach from virtual-DOM f
 
 ### mount
 
-Mount a VNode tree into a container element. Clears the container first, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects.
+Mount a VNode tree into a container: an element or a shadow root. Clears the container first, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects.
 
 ```tsx
 import { mount } from '@pyreon/runtime-dom'
@@ -142,7 +142,7 @@ The `mountChild` function is the core dispatcher. It handles all VNode types:
 | VNode with function type     | Component: function called once, output mounted   |
 | VNode with Fragment symbol   | Transparent wrapper: children mounted directly    |
 | VNode with ForSymbol         | Efficient keyed list reconciliation               |
-| VNode with PortalSymbol      | Children mounted into the portal target           |
+| VNode from `<Portal>`        | Children mounted into the portal target           |
 | NativeItem                   | Pre-built template clone inserted directly        |
 
 #### Reactive Text Fast Path
@@ -708,7 +708,7 @@ Data attributes work like any other attribute:
 
 #### ARIA Attributes
 
-ARIA attributes are set as standard attributes. A boolean value is automatically rendered as the literal string `"true"`/`"false"` (see [Boolean Attributes](#boolean-attributes) above), so you can pass a boolean directly rather than manually `String()`-converting it:
+ARIA attributes are set as standard attributes. A boolean is written as the word `"true"` or `"false"` (see [`true` and `false` as Words](#true-and-false-as-words)), so you can pass one directly:
 
 ```tsx
 <button
@@ -721,7 +721,7 @@ ARIA attributes are set as standard attributes. A boolean value is automatically
 
 #### Boolean Attributes
 
-For ordinary HTML boolean attributes, a boolean value toggles attribute **presence**: `true` adds the attribute (empty string), `false` removes it:
+On an HTML boolean attribute, a boolean toggles its **presence**: `true` adds the attribute (empty string), `false` removes it:
 
 ```tsx
 <input
@@ -731,9 +731,19 @@ For ordinary HTML boolean attributes, a boolean value toggles attribute **presen
 />
 ```
 
-:::warning{title="ARIA boolean state is the ONE exception — it's a string enum, not presence"}
-`aria-*` attributes are string enums (`"true"` / `"false"` / `"mixed"`), not presence-based like HTML's own boolean attributes — so a boolean value passed to an `aria-*` prop is rendered as its literal string, `aria-checked={true}` → `aria-checked="true"`, **not** the presence-only `aria-checked=""` a plain boolean would otherwise produce. That distinction matters because `aria-checked=""` is an invalid ARIA value — assistive tech reads it as unchecked regardless of intent. This check runs before the generic boolean-presence branch, and the same normalization happens on the compiled-template path and in SSR, so hydration never disagrees on the value. `checked` itself (no `aria-` prefix) is a real HTML boolean/DOM property, not this exception — see [DOM Properties](#dom-properties) below.
-:::
+#### `true` and `false` as Words
+
+Some attributes take the words `true` and `false`, and there a boolean is written as its word. A missing or an empty value means something else on them: `draggable=""` leaves the choice to the browser, `spellcheck=""` turns the check on, and a screen reader takes `aria-checked=""` for "not set".
+
+| Attribute | `true` | `false` |
+| --- | --- | --- |
+| `aria-*` | `aria-expanded="true"` | `aria-expanded="false"` |
+| `draggable`, `spellcheck`, `contenteditable`, `writingsuggestions` | `draggable="true"` | `draggable="false"` |
+| `preserveAlpha` (SVG) | `preserveAlpha="true"` | `preserveAlpha="false"` |
+| `value` | `value="true"` | `value="false"` |
+| every other attribute | present, `hidden=""` | missing |
+
+`null` and `undefined` remove any attribute. A text is written as you give it: `translate="no"`, `<img width="100%">`. The rule is the same for `h()`, in compiled templates and on the server, so hydration finds what it expects.
 
 #### DOM Properties
 
@@ -755,7 +765,11 @@ Some important qualifications to "sets the property directly":
 
 - **`data-*` and `aria-*` are ALWAYS attribute semantics**, even when the tag happens to have a same-named JS property (custom elements in particular). Setting them as attributes keeps `getAttribute`/`dataset`/CSS attribute selectors/SSR-rendered HTML all in agreement.
 - **`value` on `<input>`/`<textarea>` also reflects `defaultValue` on the first write.** A property assignment alone (`el.value = x`) never updates the element's content attribute, but `form.reset()` restores from that attribute — so without this, a client-mounted page's `form.reset()` would clear a field that a *hydrated* page's `form.reset()` correctly restored, purely because SSR could only ever have emitted an attribute. Pyreon establishes `defaultValue` once (not on every keystroke of a controlled input, which would drag the reset target along with typing) so `form.reset()` behaves identically whether the page was hydrated or client-mounted.
-- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `_selectWait()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler calls `_selectWait()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
+- **`checked` and `selected` work the same way.** The property is the live state, so a signal moves it also after the user has clicked. Its first value becomes the attribute, which is what `form.reset()` returns to.
+- **The order of `value`, `type`, `min`, `max` and `step` does not matter.** A range ends at 100 until it has another `max`, so the browser cuts `value={150}` when it comes first. Pyreon remembers the value and writes it again after each of these attributes: `<input type="range" value={150} max={200} />` shows 150, also when a `max` that comes from a signal rises later. Once the user changes the field, their choice stays until you write another value. A `defaultValue` comes back in the same way. Like the late options of a `<select>` below, this ships only with apps that need it: the compiler emits a `trackInputLimits()` call in each module with a range whose limits can change or stand after its value, or with a `type` that can change. It cannot look into a spread, so write `type="range"` on the element itself: `<input type="range" {...props} />`. An app that gets the type from a spread, builds the field with `h()`, or uses a compat package calls `trackInputLimits()` once itself. A warning in development says so when a range was cut for that reason.
+- **Name radio groups by id, not by position.** With `` name={`answer-${index()}`} `` a new first row shares its name with an old one until all rows are renamed, and the browser keeps only one checked button for each name, so some rows lose their answer. `` name={`answer-${row.id}`} `` avoids it.
+- **A property that would change a text is not used.** `el.translate = "no"` turns translation on, and `img.width = "100%"` sets 0. Where the property is a boolean or a number, a text is written as the attribute.
+- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives, unless the user has picked an option before that. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `trackSelectOptions()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler, or uses a compat package, calls `trackSelectOptions()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
 - **A property that turns out to be read-only never crashes the mount.** A handful of DOM properties that look assignable are actually getter-only IDL accessors (`input.list`, `input.form`, `select.options`, `table.rows`, `video.buffered`, …). Pyreon tries the property assignment and falls back to `setAttribute` if it throws — so `<input list="my-datalist">` (an ordinary, documented prop) works correctly instead of crashing strict-mode code with "Cannot set property list which has only a getter".
 - **The parts of a link's URL are attributes.** `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash` are properties of `<a>` and `<area>` that rewrite `href`. As props they are written as plain attributes, as on the server; build the whole URL in `href`.
 - **SVG and MathML elements always use `setAttribute`**, never property assignment — many of their properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, …) are read-only `SVGAnimated*` accessors, so property assignment would throw for those elements categorically. This matches React, Vue, and Solid.
@@ -938,13 +952,13 @@ The class lifecycle follows a standard enter/leave pattern:
 
 1. `&#123;name&#125;-enter-from` and `&#123;name&#125;-enter-active` are added.
 2. Next animation frame: `&#123;name&#125;-enter-from` is removed, `&#123;name&#125;-enter-to` is added.
-3. On `transitionend` or `animationend`: `&#123;name&#125;-enter-active` and `&#123;name&#125;-enter-to` are removed.
+3. When everything the enter started [has finished](#when-a-transition-ends): `&#123;name&#125;-enter-active` and `&#123;name&#125;-enter-to` are removed.
 
 **Leave:**
 
 1. `&#123;name&#125;-leave-from` and `&#123;name&#125;-leave-active` are added.
 2. Next animation frame: `&#123;name&#125;-leave-from` is removed, `&#123;name&#125;-leave-to` is added.
-3. On `transitionend` or `animationend`: element is unmounted.
+3. When everything the leave started [has finished](#when-a-transition-ends): element is unmounted.
 
 ### CSS Transition Example
 
@@ -1020,7 +1034,7 @@ The class lifecycle follows a standard enter/leave pattern:
 
 ### Appear on Mount
 
-Set `appear` to animate the element when it first renders:
+Set `appear` to animate the element when it first renders. An element that came from the server is on the page already, so it does not enter:
 
 ```tsx
 <Transition name="fade" show={() => true} appear>
@@ -1088,7 +1102,7 @@ If `show` flips back to `true` during a leave animation, Transition cancels the 
 | --------------- | --------------------------- | ------------------------------- | --------------------------------------- |
 | `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix                   |
 | `show`          | `() => boolean`             | required                        | Reactive boolean controlling visibility |
-| `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount    |
+| `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount (not for a server-rendered element) |
 | `enterFrom`     | `string`                    | `&#123;name&#125;-enter-from`   | Override enter-from class               |
 | `enterActive`   | `string`                    | `&#123;name&#125;-enter-active` | Override enter-active class             |
 | `enterTo`       | `string`                    | `&#123;name&#125;-enter-to`     | Override enter-to class                 |
@@ -1103,7 +1117,7 @@ If `show` flips back to `true` during a leave animation, Transition cancels the 
 ### Important Notes
 
 - **Child must be a DOM element**, not a component. If you pass a component as a child, a console warning is emitted. Wrap it in a `<div>` for animations to work.
-- Transition uses a `ref` injection to access the underlying DOM element. This is transparent -- you do not need to forward refs.
+- Transition uses a `ref` injection to access the underlying DOM element. This is transparent -- you do not need to forward refs, and the child's own `ref` still runs.
 - When `show` is `false`, the child is unmounted from the DOM (not just hidden). Use `KeepAlive` if you need to preserve state while hidden.
 
 ## TransitionGroup
@@ -1148,6 +1162,10 @@ function AnimatedList() {
   transition: transform 300ms ease;
 }
 ```
+
+### When an item comes back while it leaves
+
+An item stays in the DOM until its leave animation ends. If the list gets it back before that, the leave stops and the same element enters again: it keeps its state and focus, and takes its place in the new order. `onBeforeEnter` and `onAfterEnter` run for it, `onAfterLeave` does not. `<Transition>` does the same when `show` flips back.
 
 ### How FLIP Move Animation Works
 
@@ -1547,6 +1565,7 @@ When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Py
 - **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name: on its prototype (a declared setter receives numbers, strings and `null` too), or an own property its class made (a class field, an accessor defined in the constructor). A real property is only ever assigned, never deleted.
 - **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object made Pyreon create an own property of that name, Pyreon deletes that property first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`). It never deletes a property it did not create.
 - **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
+- **As on every other element** for the attributes that all elements have (`title`, `id`, `hidden`, `translate`, `draggable`), when the element only inherits them: `translate="no"` is written as given, `title={undefined}` leaves no attribute, and `draggable={false}` writes the word `false`. A class that defines such a property itself (its own `title` or `hidden`) gets every value as it is, also an object or `false`.
 
 ```tsx
 // <my-chart> declares `points` and observes the `theme` attribute:
@@ -1559,9 +1578,26 @@ The rule is decided at every write. An element that is defined (upgraded) after 
 
 The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML. Pass an expression when the element needs the value as a property.
 
-## Transition Timeout
+## When a Transition Ends
 
-CSS transitions have a 5-second safety timeout. If `transitionend` or `animationend` events never fire (due to missing CSS, display:none, or other edge cases), the transition completes automatically after 5 seconds. This prevents elements from being stuck in a transitioning state indefinitely.
+`<Transition>` and `<TransitionGroup>` ask the browser which CSS transitions and animations the phase started, on the element and inside it, and end the phase when all of them have finished. You do not pass a duration: delays, repeated keyframes and a child that moves longer than its parent are all waited for. An endless animation, such as a spinner, is not. So a long animation inside an entering element, such as a toast with a progress bar of 1.5 seconds, holds back `onAfterEnter` until it is over.
+
+If the phase started nothing, it ends in the next frame. That is the case without any CSS, with `display: none`, and for visitors with reduced motion when your CSS turns the animation off:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  .fade-enter-active,
+  .fade-leave-active {
+    transition: none;
+  }
+}
+```
+
+An enter or leave can be stopped before it ends, when the element goes or comes back in the meantime. Then its `onAfterEnter` or `onAfterLeave` does not run, and the callbacks of the other direction follow: `onBeforeLeave` and `onAfterLeave` after a stopped enter, `onBeforeEnter` and `onAfterEnter` after a stopped leave. Undo what `onBeforeEnter` set up in both `onAfterEnter` and `onBeforeLeave`. The one exception: when the whole component is unmounted in the middle, neither comes, so clean up in `onUnmount` as well.
+
+A callback that throws is logged and reported to your error handlers, and the element still appears or leaves.
+
+A browser without `getAnimations()` ends the phase at the first `transitionend` or `animationend`, after 5 seconds at most.
 
 ## Duplicate Key Production Guard
 
@@ -1619,7 +1655,10 @@ In production builds, duplicate `key` values in keyed lists emit a one-time cons
 | `_setChild` / `_setChildAt`             | One-time (non-reactive) child content set, used for statically-captured values in a template bind function                                          |
 | `_textSlot`                             | Resolve (or, when hydrating, adopt) a text node over a template's `<!>` placeholder                                                                  |
 | `_mountSlot` / `_mountChild`            | Mount a reactive/absorbed child into a template's placeholder or hole                                                                               |
-| `_applyProps` / `_bindSpread`           | Apply a (static or reactive) prop spread on a template's root element, wiring `ref` in addition to what `applyProps` does                            |
+| `_applyProps`                           | Apply an object spread on a template's root element, wiring `ref` in addition to what `applyProps` does                                              |
+| `_liveSpread`                           | An element with a call in a spread (`{...getInputProps()}`): the call is read again when a signal it read changes, and names come and go with it     |
+| `_lateNode`                             | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted, as `_tpl` with flag `1` does                     |
+| `_bindSpread`                           | The same for a template's root element, in code compiled before 0.60                                                                                 |
 | `_rsCollapse` family                    | The `@pyreon/rocketstyle` build-time collapse variants                                                                                               |
 | `mountChild`                            | The general mount dispatcher these compiled helpers build on                                                                                        |
 

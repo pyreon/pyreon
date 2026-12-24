@@ -137,6 +137,8 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     'cpa-smoke-app-vue-compat': 8,
     'cpa-smoke-app-solid-compat': 8,
     'cpa-smoke-app-preact-compat': 8,
+    // Estimated: npm installs a whole app; not yet measured in CI.
+    'cpa-smoke-app-npm-ts7': 30,
   },
 }
 

@@ -78,7 +78,7 @@
 
 import type { ComponentFn, Props, VNode } from '@pyreon/core'
 import { h, onMount } from '@pyreon/core'
-import { _inStillIsland, _IslandIds, _nextIslandIdPrefix } from '@pyreon/core/internal'
+import { _appComponent, _inStillIsland, _IslandIds, _nextIslandIdPrefix } from '@pyreon/core/internal'
 import { getContextOwner, isClient } from '@pyreon/reactivity'
 import { encodeIslandProps } from './island-codec'
 
@@ -241,7 +241,7 @@ export function island<P extends Props = Props>(
 
     return loader().then((mod) => {
       const Comp = typeof mod === 'function' ? mod : mod.default
-      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix, still }, h(Comp, props)))
+      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix, still }, h(_appComponent(Comp), props)))
     })
   }
 

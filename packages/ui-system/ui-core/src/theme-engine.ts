@@ -38,7 +38,9 @@ export interface ThemeEngine {
   themeToCssVars: (
     theme: PyreonTheme,
     opts?: { prefix?: string | undefined },
-  ) => { vars: Record<string, unknown>; css: string }
+    // `className`: the class of a nested provider with this theme, kept here
+    // because the result is memoized for the theme.
+  ) => { vars: Record<string, unknown>; css: string; className?: string }
   // Same shape `@pyreon/styler`'s `setStyleExtraction` expects for its rewrite
   // fn — `<PyreonUI>` passes it straight through, so reuse styler's type and
   // ui-core never needs unistyle's `cpse` types.
@@ -87,6 +89,9 @@ export function setThemeEngine(engine: ThemeEngine): void {
   _engine = engine
 }
 
+/** Whether `@pyreon/unistyle` is loaded. */
+export const hasThemeEngine = (): boolean => _engine !== null
+
 /**
  * Reads the theme engine for `<PyreonUI>`. Returns the engine
  * `@pyreon/unistyle` registered at module load; if unistyle isn't in the graph,
@@ -109,7 +114,9 @@ export function getThemeEngine(): ThemeEngine {
           '"@pyreon/unistyle" for full theming.',
       )
     }
+
     return FALLBACK_ENGINE
   }
+
   return _engine
 }

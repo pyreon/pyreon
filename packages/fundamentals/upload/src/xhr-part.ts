@@ -50,12 +50,15 @@ function parse(text: string, type: string | null): unknown {
   return text
 }
 
+/** Whether a status is a success: 2xx. */
+export const isOk = (status: number): boolean => status >= 200 && status < 300
+
 /**
  * One request with XMLHttpRequest, resolved with the status, headers and parsed body for any HTTP answer in `accept` (default
  * 2xx) and rejected with a typed `UploadError` otherwise. Shared by the resumable transports so each part reports upload
  * progress and aborts with the signal.
  */
-export function sendPart(req: PartRequest, accept: (status: number) => boolean = (s) => s >= 200 && s < 300): Promise<PartResponse> {
+export function sendPart(req: PartRequest, accept: (status: number) => boolean = isOk): Promise<PartResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     const stop = (): void => req.signal.removeEventListener('abort', onAbort)

@@ -2,7 +2,7 @@ import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { loadOutsideRequest } from "./load-outside-request";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { generateActionManifest, isActionSourceFile, mayDefineActions } from './action-manifest'
 import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
@@ -31,20 +31,38 @@ import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 
 /**
- * Scan node_modules/@pyreon/ to discover all installed Pyreon packages.
- * Returns package names to exclude from Vite's dep optimizer.
+ * Every `node_modules` folder in which Node looks for a package, the nearest one
+ * first: Vite's `root` can be a subfolder of the project.
+ */
+function moduleFolders(root: string): string[] {
+  const dir = resolve(root)
+  const parent = dirname(dir)
+
+  return [join(dir, 'node_modules'), ...(parent === dir ? [] : moduleFolders(parent))]
+}
+
+/** The first of `paths` that is installed, seen from `root`. */
+function findInstalled(root: string, ...paths: string[]): string | undefined {
+  return moduleFolders(root)
+    .flatMap((folder) => paths.map((path) => join(folder, path)))
+    .find((path) => existsSync(path))
+}
+
+/**
+ * The names of all installed `@pyreon/*` packages, to exclude them from Vite's
+ * dep optimizer. An app in a monorepo can have some of its own and find the
+ * others further up.
  */
 function scanPyreonPackages(root: string): string[] {
-  const pyreonDir = join(root, 'node_modules', '@pyreon')
-  if (!existsSync(pyreonDir)) return []
+  const names = moduleFolders(root).flatMap((folder) => {
+    try {
+      return readdirSync(join(folder, '@pyreon'))
+    } catch {
+      return []
+    }
+  })
 
-  try {
-    return readdirSync(pyreonDir)
-      .filter((name) => !name.startsWith('.'))
-      .map((name) => `@pyreon/${name}`)
-  } catch {
-    return []
-  }
+  return [...new Set(names)].filter((name) => !name.startsWith('.')).map((name) => `@pyreon/${name}`)
 }
 
 /**
@@ -55,12 +73,7 @@ function scanPyreonPackages(root: string): string[] {
  * direct dep.
  */
 function resolveNestedPackage(root: string, name: string): string | undefined {
-  const direct = join(root, 'node_modules', name)
-  if (existsSync(direct)) return direct
-  const nested = join(root, 'node_modules', '@pyreon', 'zero', 'node_modules', name)
-  if (existsSync(nested)) return nested
-
-  return undefined
+  return findInstalled(root, name, join('@pyreon', 'zero', 'node_modules', name))
 }
 import {
 	DEV_OVERLAY_RESOLVED_ID,

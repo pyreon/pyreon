@@ -103,7 +103,7 @@ const rsCustom = rocketstyle({
         "Calling the factory with a tag string — `rs('button')` is not a valid form. The factory takes `{ name, component }` and BOTH are required (dev mode throws on a missing one)",
         'Passing boolean shorthand props under the default `useBooleans: false` — `<Button primary />` is an UNKNOWN prop that silently does nothing; write `<Button state="primary" />` or opt into `rocketstyle({ useBooleans: true })`',
         'Passing a function accessor to a dimension prop — `state={() => expr}` is the wrong shape; dimension props take plain string values (`state={expr}`) and the compiler handles reactivity via `_rp()` wrapping',
-        'Using a reserved key as a custom dimension name — `light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `styled`, `theme`, `styles`, `compose`, `attrs` all throw when the factory is called (`rs({ name, component })`) in dev mode',
+        'Using a reserved key as a custom dimension name — `light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `theme`, `styles`, `compose`, `attrs` all throw when the factory is called (`rs({ name, component })`) in dev mode',
         'Calling a dimension method with the singular prop name — `.state({...})` is not a method; DEFINITION methods are plural (`.states()`), the consumer PROP is singular (`state="primary"`)',
         'Mounting each rocketstyle-heavy view under its own theme provider — the `_rsMemo` dimension-prop memo is keyed by theme identity, so real apps need ONE shared `<PyreonUI>` provider for the memo to span component instances',
         'Expecting the chain to mutate — every chain method returns a NEW component; `Button.states({...})` without assigning the return value does nothing to `Button`',
@@ -139,9 +139,9 @@ const Card = rs({ name: 'Card', component: Element })
       name: '.config()',
       kind: 'function',
       signature:
-        '(opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean; styled?: boolean }) => RocketStyleComponent',
+        '(opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean }) => RocketStyleComponent',
       summary:
-        "Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants; `consumer` reads a parent provider's state into this component's props), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), toggle dev-only `console.debug` render logging (`DEBUG`), and control the styled wrapper (`styled` — the factory sets it to `true`, which wraps a non-rocketstyle base in `styled()` so `.theme()` / `.styles()` CSS is emitted; `styled: false` renders the base unwrapped, with no generated CSS). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.",
+        "Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants; `consumer` takes the parent provider's pseudo-state and dimension values and returns this component's `state` / `size` / … or `pseudo`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), and toggle dev-only `console.debug` render logging (`DEBUG`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.",
       example: `// Parent provides its pseudo-state; child derives its own state from it
 const ButtonGroup = Button.config({ provider: true })
 const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
@@ -159,7 +159,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
         'Expecting `.config({ inversed: true })` to set a mode — it INVERTS whatever mode the surrounding provider resolves (light↔dark); it does not force dark',
         "Expecting `.config({ inversed: true })` to flip the component's CHILDREN — it only changes how THIS component resolves `mode()`; nested rocketstyle components still read the surrounding mode. For a dark island in a light page, wrap the subtree in `<PyreonUI inversed>`",
         '`DEBUG: true` logging is dev-only (`process.env.NODE_ENV !== "production"`) — it is tree-shaken from production builds, so don\'t rely on it for runtime diagnostics',
-        'Using `provider`/`consumer` for theme data — they propagate live PSEUDO-STATE (hover/focus/pressed) between parent and child rocketstyle components; theme/mode flow through the theme provider (`PyreonUI` or rocketstyle `Provider`), not this channel',
+        'Using `provider`/`consumer` for theme data — they propagate live PSEUDO-STATE (hover/focus/pressed) and dimension values between parent and child rocketstyle components; theme/mode flow through the theme provider (`PyreonUI` or rocketstyle `Provider`), not this channel',
       ],
       seeAlso: ['rocketstyle', 'Provider'],
     },
@@ -216,6 +216,8 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
         'Expecting `:hover` styles to apply only to interactive components — `hover` theme compiles to an UNCONDITIONAL `:hover` rule on every component that defines it; only `cursor: pointer` is gated on `onClick` / `href`',
         'Annotating the callback parameter with a shape the theme does not have — every `.theme()` callback used to silently match the OBJECT arm (`Partial<Record<string, unknown>>` accepts any function), so `(t: Anything) =>` compiled unchecked; callbacks are now checked against the bound theme — bind it with `.withTheme<Tokens>()`',
         'Passing unitless numbers to `mode()` under `init({ cssVariables: true })` — `mode(8, 12)` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (`mode("8px", "12px")`)',
+        'Putting `mode()` into a plain template string (`1px solid ${mode("black", "white")}` in backticks) — the mode is not known while the string is built (dev warns); put the whole value into it, `mode("1px solid black", "1px solid white")`, or use the `css` template from the third callback argument, where a pair does resolve',
+        'Giving `mode()` a breakpoint map, a list or a `css` template under `init({ cssVariables: true })` — a CSS variable holds one value (dev warns); call it for each value inside, `color: { xs: mode("red", "black"), md: mode("red", "blue") }`',
       ],
       seeAlso: ['.states() / .sizes() / .variants()', '.styles()', 'resolveModeVar'],
     },
@@ -395,9 +397,8 @@ import { PyreonUI } from '@pyreon/ui-core'
 </PyreonUI>`,
       mistakes: [
         'Passing a `value` prop (React-context muscle memory) — there is no `value`; `Provider` takes `theme` / `mode` / `inversed` directly',
-        "Expecting a nested `<Provider inversed>` to follow the parent when the parent's mode changes — the parent context is read ONCE at setup, so the inverted mode is frozen at mount; `<PyreonUI inversed>` stays reactive",
         'Setting only `mode` with no theme in scope — the default delegate provides nothing when the resolved theme is empty, so `<Provider mode="dark">` outside any themed ancestor leaves descendants on `"light"`; pass a `theme` or use `<PyreonUI>`',
-        'Expecting `styled()` / `useTheme()` from `@pyreon/styler` to see the theme passed here — this Provider writes only the ui-core context that rocketstyle reads; `<PyreonUI>` writes both',
+        'Expecting `init({ cssVariables: true })` to turn the theme passed here into CSS variables — only `<PyreonUI>` does; rocketstyle components below this Provider write its values into the CSS as they are, plain `styled()` keeps the outer variable for a key both themes have, and its `mode` / `inversed` do not switch `mode()` pairs, which follow the nearest `<PyreonUI>` (dev warns)',
         'Mounting a fresh `Provider`/`PyreonUI` per view — the `_rsMemo` cache keys on theme identity, so per-view providers defeat cross-instance memoization; share ONE app-level provider',
         'Expecting `inversed` to FORCE dark — it inverts whatever mode the parent resolves (light↔dark), and tracks that parent as it changes',
         'Confusing this theme/mode provider with `.config({ provider: true })` — the latter is the component-to-component PSEUDO-STATE channel, unrelated to theming',

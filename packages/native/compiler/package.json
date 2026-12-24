@@ -30,6 +30,11 @@
       "bun": "./src/testing.ts",
       "import": "./lib/testing.js",
       "types": "./lib/types/testing.d.ts"
+    },
+    "./validators": {
+      "bun": "./src/validators.ts",
+      "import": "./lib/validators.js",
+      "types": "./lib/types/validators.d.ts"
     }
   },
   "scripts": {

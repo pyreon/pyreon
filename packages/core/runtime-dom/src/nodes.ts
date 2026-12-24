@@ -1,5 +1,6 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { _isNativeItem } from '@pyreon/core/internal'
+import { keepsItself } from './live-fragment'
 import {
   _abortOwnerFrame,
   _closeOwnerFrame,
@@ -12,6 +13,8 @@ import {
   _currentScope,
   _effectOwned,
 } from '@pyreon/reactivity/internal'
+import { _at, _call, _inParent, warnPlaced } from './child-ns'
+import { _take } from './late'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
 
@@ -32,7 +35,7 @@ export interface FirstRun<T> {
 }
 
 import type { EffectScope, RunCapture, SubscriberHost } from '@pyreon/reactivity'
-import { effectScope, getContextOwner, runUntracked, runWithContextOwner, setCurrentScope } from '@pyreon/reactivity'
+import { batch, effectScope, getContextOwner, runUntracked, runWithContextOwner, setCurrentScope } from '@pyreon/reactivity'
 
 
 /**
@@ -80,10 +83,26 @@ export function _detachAsUnit(parent: Node, fn: () => void): void {
   }
 }
 
-/** Remove `node` from its parent, unless a bulk detach makes it redundant. */
+/** A part of `parent` failed while it hydrated: end what it finished and keep the server's nodes, which nobody replaces. */
+export function _abandon(parent: Node, frame: number): void {
+  try {
+    // What an `onUnmount` in the part writes can close another part under `parent`. That one goes for good, nodes
+    // and all, so its update runs after the window in which nothing under `parent` is removed.
+    batch(() => _detachAsUnit(parent, () => _abortOwnerFrame(frame)))
+  } catch (err) {
+    // An error of such an update. Not thrown: the caller has the error of the part, and would end the part again.
+    console.error('[Pyreon]', err)
+  }
+}
+
+/**
+ * Remove `node` from its parent, unless a bulk detach makes it redundant. A
+ * fragment is off the page already (FW-3). A shadow root has its node type too,
+ * but it has a `host` and is on the page.
+ */
 export function detachNode(node: Node): void {
   const p = node.parentNode
-  if (!p || p.nodeType === 11 /* DocumentFragment — FW-3 */) return
+  if (!p || (p.nodeType === 11 && !(p as ShadowRoot).host)) return
   if (!leavesWithBulk(p)) p.removeChild(node)
 }
 
@@ -187,7 +206,8 @@ const NEVER_RAN: unique symbol = Symbol()
  * On each change: old nodes are removed, new ones inserted before the anchor.
  */
 export function mountReactive(
-  accessor: () => VNodeChild,
+  /** `null` once the slot is unmounted. */
+  accessor: (() => VNodeChild) | null,
   parent: Node,
   anchor: Node | null,
   mount: (child: VNodeChild, p: Node, a: Node | null) => Cleanup,
@@ -202,12 +222,12 @@ export function mountReactive(
   // mounted later (e.g. Show toggling on). Restoring this one reference lets them
   // resolve ancestor providers, with no stack snapshot to dedup or leak.
   const ownerAtSetup = getContextOwner()
+  const into = _at(parent)
 
   // The mounted content's cleanup; `null` while nothing is mounted (no
   // placeholder no-op to allocate). Also gates `runtime.cleanup`, so a run with
   // nothing mounted does not count a "cleanup invocation".
   let currentCleanup: Cleanup | null = null
-  let generation = 0
 
   // The value mounted by the previous run, for the identity check below.
   // A dedicated sentinel rather than `undefined`, which is a legitimate
@@ -221,7 +241,6 @@ export function mountReactive(
 
   // Owned by the cleanup returned below, not the ambient scope (`_effectOwned`).
   const e = _effectOwned(() => {
-    const myGen = ++generation
     // Read the accessor FIRST: the identity check needs the value, and the
     // read is what establishes this effect's dependencies either way. A
     // caller-supplied first run stands in for the first call (see `FirstRun`).
@@ -231,18 +250,15 @@ export function mountReactive(
       _replayReads(first.reads)
       _releaseRun(first.run)
       first = undefined
-    } else value = accessor()
+    } else value = _call(into, accessor!)
     if (process.env.NODE_ENV !== 'production' && !_structuralDead.has(marker))
       _structuralDead.set(marker, _frameReads()?.length === 0)
 
     // An accessor can re-run and produce the SAME value — `<Show when={() =>
     // sel() !== undefined}>` re-runs on every `sel` change while the verdict
-    // stays `true`. Tearing down and re-mounting there is not merely wasteful,
-    // it is DESTRUCTIVE for the shape the compiler now emits: a component's
-    // sole child is `_lc`-memoized, so the accessor hands back the SAME `_tpl`
-    // NativeItem whose DOM and bindings were built once. The teardown disposes
-    // those bindings and the remount re-inserts the same element without
-    // rebuilding them — one live node, permanently stale, no warning.
+    // stays `true`, and hands back the same compiled element. Tearing it down
+    // and mounting it again would lose its focus, scroll and local state for
+    // nothing: what is on the page is already right and alive.
     //
     // Identity is the right test precisely because it is conservative: every
     // shape that builds a fresh value per run (a bare `h()` in an accessor, a
@@ -260,20 +276,15 @@ export function mountReactive(
     //   const rows = signal([<li>a</li>, <li>b</li>])   // unkeyed -> mountReactive
     //   rows.peek().push(<li>c</li>); rows.trigger()    // third row never mounted
     //
-    // So gate the skip on what actually makes a re-mount destructive: a value
-    // carrying construction-time DOM and bindings, i.e. a `_tpl` NativeItem. That
-    // is exactly the `_lc`-memoized shape #3082 was written for — tearing one down
-    // disposes bindings the re-mount does not rebuild, leaving one live, forever
-    // stale node. Every other value (a VNode, an array, a primitive) is rebuilt
-    // correctly by a re-mount, which is the pre-#3082 behaviour and is what
-    // `trigger()` and store mutation depend on.
-    // A component with SEVERAL children hands back an ARRAY of such items (a
-    // multi-child `<Show>`), and the same destruction applies to every one. The
-    // array is skipped only when it is the same array AND every element is the
-    // same object as when it was mounted — a mutated array re-mounts as always.
+    // So the skip is for compiled elements (a NativeItem) only: nothing can
+    // mutate one in place. Every other value (a VNode, an array, a primitive) is
+    // mounted again, which is what `trigger()` and store mutation depend on.
+    // A component with SEVERAL children hands back an ARRAY of them (a
+    // multi-child `<Show>`). The array is skipped only when it is the same array
+    // AND every element is the same object as when it was mounted.
     if (
       value === lastValue &&
-      (_isNativeItem(value) ||
+      (keepsItself(value) ||
         (lastItems !== null && sameItems(value as unknown[], lastItems)))
     ) {
       if (process.env.NODE_ENV !== 'production') {
@@ -295,7 +306,7 @@ export function mountReactive(
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
     lastItems =
-      Array.isArray(value) && value.some(_isNativeItem) ? value.slice() : null
+      Array.isArray(value) && value.some(keepsItself) ? value.slice() : null
     // NOTE: `typeof value === 'function'` is a VALID accessor return — a nested
     // `() => VNodeChild` (the `{() => show() ? <A /> : null}` pattern), which
     // mountChild handles reactively. Do NOT warn on function returns.
@@ -311,22 +322,14 @@ export function mountReactive(
       // live tree, the captured `parent` is a stale reference to the now-empty
       // fragment, while the marker moved with the content.
       const liveParent = marker.parentNode ?? parent
-      const cleanup = runUntracked(() =>
+      // Content that writes what the accessor reads (an ErrorBoundary that
+      // catches its child's throw) asks for the NEXT run: a run is never
+      // entered inside itself, so nothing can have mounted meanwhile.
+      currentCleanup = _inParent(into, runUntracked, () =>
         runWithContextOwner(ownerAtSetup, () => mount(value, liveParent, marker)),
       )
-      // Guard: a re-entrant signal update (e.g. ErrorBoundary catching a child
-      // throw) may have already re-run this effect and set currentCleanup —
-      // discard our stale cleanup rather than overwriting the newer one.
-      if (myGen === generation) {
-        currentCleanup = cleanup
-      } else {
-        _emitCleanup()
-        cleanup()
-        // A newer run superseded this one and owns `lastValue`. Leaving our
-        // stale value recorded would let a later run matching IT skip a mount
-        // that never happened.
-        lastValue = NEVER_RAN
-      }
+      // Unmounted while it was built: nobody else will end it (`_cond` does the same).
+      if (!accessor) currentCleanup()
     }
   })
   // Dev: name this boundary's graph node; its creation site is this file.
@@ -337,6 +340,7 @@ export function mountReactive(
   }
 
   return () => {
+    accessor = null
     e.dispose()
     if (currentCleanup !== null) {
       _emitCleanup()
@@ -442,10 +446,12 @@ export function mountKeyedList(
   mountVNode: MountFn,
   first?: FirstRun<VNode[]>,
 ): Cleanup {
+  const into = _at(parent)
+
   return mountFor<VNode>(
     () => {
       let value: unknown
-      if (first === undefined) value = accessor()
+      if (first === undefined) value = _call(into, accessor)
       else {
         // First run: the caller already called the accessor. Mount that value
         // and replay its reads into this effect's frame instead of calling
@@ -662,6 +668,7 @@ function applyForMoves(
   liveParent: Node,
   tailMarker: Comment,
 ): void {
+  for (let i = 0; i < n; i++) if (!stay[i]) checkEnd(entries[i], liveParent)
   let cursor: Node = tailMarker
   for (let i = n - 1; i >= 0; i--) {
     const entry = entries[i]
@@ -735,7 +742,11 @@ export interface ForAdoptOps {
   items: unknown[]
   n: number
   getKey: (item: unknown) => string | number
-  renderItem: (item: unknown) => unknown
+  /**
+   * Renders the row of `item` and hands it to `adopt`, which hydrates it. Both are one build, as in a client-mounted
+   * row: when either throws, everything the row has finished ends.
+   */
+  adoptRow: (item: unknown, adopt: (row: unknown) => Cleanup | null) => Cleanup | null
   tailMarker: Comment
   /** Record one adopted row as a normal ForEntry (pos === index invariant). */
   setEntry: (
@@ -776,7 +787,7 @@ export function _takePendingForAdoption(): ForAdoption | null {
 }
 
 export function mountFor<T>(
-  source: () => readonly T[],
+  source: (() => readonly T[]) | null,
   getKey: (item: T) => ListKey,
   renderItem: (item: T) => import('@pyreon/core').VNode | import('@pyreon/core').NativeItem,
   parent: Node,
@@ -802,6 +813,9 @@ export function mountFor<T>(
 
   let cache = new Map<ListKey, ForEntry>()
   let currentKeys: ListKey[] = []
+  // An update is changing the rows, or threw while it did: they and the keys need not match, so the next one
+  // makes all rows again.
+  let startOver = false
   // Allocated on the first update that removes keys — most lists never do.
   let _reusableKeySet: Set<ListKey> | null = null
   let cleanupCount = 0
@@ -876,7 +890,7 @@ export function mountFor<T>(
     let priorLast = null as Node | null
     let mounted = null as Cleanup | null
     const { scope: rowScope } = runRowCallback(() => {
-      const r = renderItem(item)
+      const made = renderItem(item)
       // `_isNativeItem` takes null: `renderItem` may legitimately return null/undefined —
       // `{(r) => r.visible ? <Row/> : null}` is how a row is conditionally
       // hidden, and the empty-entry branch below exists precisely to give such
@@ -886,11 +900,10 @@ export function mountFor<T>(
       // rendered as its two markers and nothing else, and the throw surfaced
       // only as an unhandled effect error in the console. SSR renders the same
       // source correctly, so it was also a guaranteed hydration divergence.
+      const r = _isNativeItem(made) ? _take(made, parent) : made
       if (_isNativeItem(r)) {
-        // A keyed row's item may be one an earlier run of this list (or an
-        // earlier mount of the same memoised rows) disposed; its `el` read
-        // rebuilds it, so no dead check here (see `RemountableItem`).
         native = r
+        if (process.env.NODE_ENV !== 'production') warnPlaced(native, parent)
         container.insertBefore(native.el, before)
       } else {
         priorLast = before ? before.previousSibling : container.lastChild
@@ -1380,11 +1393,12 @@ export function mountFor<T>(
     currentKeys = newKeys
   }
 
+  const into = _at(parent)
   // Owned by the cleanup returned below, not the ambient scope (`_effectOwned`).
   const e = _effectOwned(() => {
     const liveParent = startMarker.parentNode
     if (!liveParent) return
-    const items = source()
+    const items = source!()
     if (process.env.NODE_ENV !== 'production' && !_structuralDead.has(startMarker))
       _structuralDead.set(startMarker, _frameReads()?.length === 0)
     const n = items.length
@@ -1394,69 +1408,74 @@ export function mountFor<T>(
     // signal re-runs For, runCleanup() disposes ALL inner effects, and the
     // incremental update skips re-mount on key match — leaving the subtree's
     // inner effects gone forever. Locked by fanout-repro.test.tsx.
-    runUntracked(() => {
-      // Hydration adoption — first run only (one-shot). On a 1:1 key match the
-      // SSR rows are adopted in place; any mismatch clears the SSR block and
-      // falls through to the normal dispatch (fresh render / fast clear) — the
-      // previous correctness-first swap semantics, now internal to mountFor.
-      if (pendingAdoption) {
-        const a = pendingAdoption
-        pendingAdoption = null
-        if (n > 0) {
-          // An adopted row's callback is owned exactly like a client-mounted
-          // row's (`renderInto`): it runs under the row collector, and the
-          // scope it fills stops with the row. adoptRows calls renderItem then
-          // setEntry once per row, in that order, so the scope is handed from
-          // one to the other through `adoptScope`. (adoptRows verifies every
-          // key BEFORE calling renderItem, so a null result never leaves a
-          // row callback run and unowned.)
-          let adoptScope: EffectScope | null = null
-          const keys = a.adoptRows({
-            items: items as unknown[],
-            n,
-            getKey: getKey as (item: unknown) => string | number,
-            renderItem: (item: unknown) => {
-              const { result, scope } = runRowCallback(() => renderItem(item as T))
-              adoptScope = scope
-              return result
-            },
-            tailMarker,
-            setEntry: (key, entryAnchor, cleanup, pos, end) => {
-              const rowCleanup = withRowScope(adoptScope, cleanup)
-              adoptScope = null
-              cache.set(key, { anchor: entryAnchor, cleanup: rowCleanup, pos, end, seen: 0 })
-              cleanupCount++
-            },
-          })
-          if (keys) {
-            currentKeys = keys
-            if (process.env.NODE_ENV !== 'production')
-              _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
-            return
+    // What a row callback builds goes into the list's parent: said once for all rows.
+    try {
+      _inParent(into && liveParent, runUntracked, () => {
+        // Hydration adoption — first run only (one-shot). On a 1:1 key match the
+        // SSR rows are adopted in place; any mismatch clears the SSR block and
+        // falls through to the normal dispatch (fresh render / fast clear) — the
+        // previous correctness-first swap semantics, now internal to mountFor.
+        if (pendingAdoption) {
+          const a = pendingAdoption
+          pendingAdoption = null
+          if (n > 0) {
+            // An adopted row's callback is owned exactly like a client-mounted
+            // row's (`renderInto`): it runs under the row collector, and the
+            // scope it fills stops with the row. adoptRows calls adoptRow then
+            // setEntry once per row, in that order, so the scope is handed from
+            // one to the other through `adoptScope`. (adoptRows verifies every
+            // key BEFORE calling adoptRow, so a null result never leaves a
+            // row callback run and unowned.)
+            let adoptScope: EffectScope | null = null
+            startOver = true
+            const keys = a.adoptRows({
+              items: items as unknown[],
+              n,
+              getKey: getKey as (item: unknown) => string | number,
+              adoptRow: (item, adopt) => {
+                const { result, scope } = runRowCallback(() => adopt(renderItem(item as T)), liveParent)
+                adoptScope = scope
+                return result
+              },
+              tailMarker,
+              setEntry: (key, entryAnchor, cleanup, pos, end) => {
+                const rowCleanup = withRowScope(adoptScope, cleanup)
+                adoptScope = null
+                cache.set(key, { anchor: entryAnchor, cleanup: rowCleanup, pos, end, seen: 0 })
+                cleanupCount++
+              },
+            })
+            startOver = false
+            if (keys) {
+              currentKeys = keys
+              if (process.env.NODE_ENV !== 'production')
+                _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
+              return
+            }
           }
+          clearBetween(startMarker, tailMarker)
         }
-        clearBetween(startMarker, tailMarker)
-      }
 
-      if (n === 0) {
-        handleFastClear(liveParent)
-        return
-      }
-
-      if (currentKeys.length === 0) {
-        handleFreshRender(items, n, liveParent)
-        return
-      }
-
-      const newKeys = collectNewKeys(items, n)
-
-      if (!hasAnyKeptKey(n, newKeys)) {
-        handleReplaceAll(items, n, newKeys, liveParent)
-        return
-      }
-
-      handleIncrementalUpdate(items, n, newKeys, liveParent)
-    })
+        const again = startOver
+        if (!again && n === 0) {
+          startOver = true
+          handleFastClear(liveParent)
+        } else if (!again && currentKeys.length === 0) {
+          startOver = true
+          handleFreshRender(items, n, liveParent)
+        } else {
+          // `by` runs before anything has changed: one that throws leaves the rows as they are.
+          const newKeys = collectNewKeys(items, n)
+          startOver = true
+          if (again || !hasAnyKeptKey(n, newKeys)) handleReplaceAll(items, n, newKeys, liveParent)
+          else handleIncrementalUpdate(items, n, newKeys, liveParent)
+        }
+        startOver = false
+      })
+    } finally {
+      // Unmounted while a row was built: nobody else will end the rows since.
+      if (!source) end()
+    }
   })
   // Dev: name this boundary's graph node; its creation site is this file.
   if (process.env.NODE_ENV !== 'production') {
@@ -1465,9 +1484,12 @@ export function mountFor<T>(
     _structuralDead.set(startMarker, false)
   }
 
-  return () => {
+  // Called again by a run that was building rows when the list was unmounted.
+  const end = (): void => {
+    source = null
     e.dispose()
-    const unitParent = parentRemovesUnit ? startMarker.parentNode : null
+    const p = startMarker.parentNode
+    const unitParent = parentRemovesUnit || (p !== null && leavesWithBulk(p)) ? p : null
     if (unitParent !== null) {
       // The parent element leaves the document as a unit right after this, so
       // the rows' own removals are redundant (see `detachNode`).
@@ -1489,6 +1511,8 @@ export function mountFor<T>(
     startMarker.parentNode?.removeChild(startMarker)
     tailMarker.parentNode?.removeChild(tailMarker)
   }
+
+  return end
 }
 
 /**
@@ -1503,7 +1527,7 @@ export function mountFor<T>(
  */
 let rowCollector: EffectScope | null = null
 
-function runRowCallback<R>(fn: () => R): { result: R; scope: EffectScope | null } {
+function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: EffectScope | null } {
   const prev = _currentScope()
   // CLAIM the pooled collector for this row before its callback runs. A row
   // can build another `<For>` whose rows run their callbacks inside this one;
@@ -1524,7 +1548,8 @@ function runRowCallback<R>(fn: () => R): { result: R; scope: EffectScope | null 
   try {
     result = fn()
   } catch (err) {
-    _abortOwnerFrame(ownerFrame)
+    if (adopting) _abandon(adopting, ownerFrame)
+    else _abortOwnerFrame(ownerFrame)
     // A half-filled collector must never be handed to the next row: it is
     // stopped and not returned to the pool.
     collector.stop()
@@ -1560,6 +1585,7 @@ function smallKPlace(
   cache: Map<ListKey, { anchor: Node; cleanup: Cleanup | null; end: Node | null }>,
   tailMarker: Comment,
 ): void {
+  for (const i of diffs) checkEnd(cache.get(newKeys[i] as ListKey), parent)
   const diffSet = new Set(diffs)
   let cursor: Node = tailMarker
   let prevDiffIdx = newKeys.length
@@ -1619,11 +1645,12 @@ function moveNode(parent: Node, node: Node, before: Node | null): void {
 /**
  * The end of a row whose last node is `last`: a node that nothing inside the
  * row can replace or take away. An element stays, and so does the boundary that
- * `mountReactive` puts behind its content, the comment named `pyreon`. Anything
- * else gets a comment behind it: a text is swapped for an element, and a comment
- * without a name holds a place only until there is a value.
+ * `mountReactive` puts behind its content. Anything else gets a comment behind
+ * it: a text is swapped for an element, a comment without a name holds a place
+ * only until there is a value, and a server's `<!--/$-->` leaves when a `lazy()`
+ * hydrates.
  */
-function rowEnd(last: ChildNode): Node {
+export function rowEnd(last: ChildNode): Node {
   if (last.nodeType === 1 || (last.nodeType === 8 && (last as Comment).data === 'pyreon')) return last
   const end = document.createComment('')
   last.after(end)
@@ -1632,11 +1659,28 @@ function rowEnd(last: ChildNode): Node {
 }
 
 /**
+ * Without its last node nobody knows where a row ends, so the list cannot move
+ * it. Asked for every row that will move before the first one does: the list
+ * keeps its order when this throws.
+ */
+function checkEnd(row: { end: Node | null } | undefined, parent: Node): void {
+  if (row && row.end !== null && row.end.parentNode !== parent) cannotMove()
+}
+
+function cannotMove(): never {
+  if (process.env.NODE_ENV !== 'production') {
+    throw new Error(
+      '[Pyreon] A list cannot move one of its rows: the node at the end of the row is gone. Other code removed or moved it.',
+    )
+  }
+  throw new Error('[Pyreon] A list row lost its end')
+}
+
+/**
  * Move an entry, all nodes from `startNode` to `endNode`, to just before `before`.
  *
- * Without its last node nobody knows where the entry ends: the walk would take
- * the rest of the parent along, or meet the nodes it has moved and go on
- * forever. So that is an error.
+ * A walk that comes to the last child or to its own start has missed the end:
+ * other code moved it to another place in the list.
  */
 function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, before: Node): void {
   // Single-node fast path (covers all createTemplate rows). `end === null` is the
@@ -1650,19 +1694,12 @@ function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, be
   // Multi-node slow path (fragments, components with multiple root nodes):
   // move exactly [startNode..endNode]. Capturing nextSibling before each
   // insertBefore keeps the walk valid while nodes detach — no toMove array.
-  if (endNode.parentNode === parent) {
-    let cur: Node | null = startNode
-    do {
-      const next: Node | null = cur.nextSibling
-      moveNode(parent, cur, before)
-      if (cur === endNode) return
-      cur = next
-    } while (cur !== null && cur !== startNode)
-  }
-  if (process.env.NODE_ENV !== 'production') {
-    throw new Error(
-      '[Pyreon] A list cannot move one of its rows: the node at the end of the row is gone. Other code removed or moved it, or the row ends in a lazy() component whose chunk came after hydration.',
-    )
-  }
-  throw new Error('[Pyreon] A list row lost its end')
+  let cur: Node | null = startNode
+  do {
+    const next: Node | null = cur.nextSibling
+    moveNode(parent, cur, before)
+    if (cur === endNode) return
+    cur = next
+  } while (cur !== null && cur !== startNode)
+  cannotMove()
 }

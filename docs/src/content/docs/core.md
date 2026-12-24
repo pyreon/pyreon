@@ -331,7 +331,27 @@ function NameField() {
 - A plain property of a store or of another object needs a function: `{() => state.count}`. Props are the exception.
 - `class` takes a string, an array or an object: `class={['field', tooLong() && 'invalid']}` or `class={{ field: true, invalid: tooLong() }}`.
 - `style` takes a string or an object. A number gets `px` where CSS needs a unit.
-- TypeScript knows the HTML and SVG elements, their attributes, the ARIA attributes and the type of `e.currentTarget`.
+- JSX knows every element and attribute of the HTML and SVG standards, in the spelling of the standard: `tabindex`, `readonly`, `colspan`, `viewBox`, `stroke-width`. Attributes copied from an HTML page or an SVG file need no renaming. TypeScript reports a misspelt name and a wrong value, such as `<div popover="hints">`.
+- Most HTML attributes also have a camelCase spelling, for example `tabIndex` and `readOnly`. Both mean the same, and so do `className` and `htmlFor`. A few have only the spelling of the standard: write `datetime` and `srcdoc`. SVG attributes have only the spelling of the standard.
+- An event handler gets the browser's own event, and `e.currentTarget` has the type of the element.
+- `data-*` and `aria-*` are accepted on every element.
+- A custom element (any tag with a dash) takes every attribute and property, because the element defines its own. Declare the element to have them checked:
+
+```tsx
+import type { PyreonHTMLAttributes } from '@pyreon/core'
+
+interface MyChartAttributes extends PyreonHTMLAttributes<HTMLElement> {
+  kind: 'bar' | 'line'
+}
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      'my-chart': MyChartAttributes
+    }
+  }
+}
+```
 
 ### Children in JSX
 
@@ -564,7 +584,7 @@ function Modal(props: { title: string; onClose: () => void; children: VNodeChild
   useKeyboard('Escape', () => props.onClose())
 
   return (
-    <Portal target={document.body}>
+    <Portal>
       <div class="modal-backdrop" onClick={() => props.onClose()}>
         <div
           ref={panel}
@@ -603,7 +623,28 @@ function SettingsButton() {
 
 `useFocusTrap` moves the focus into the dialog and keeps it there, and `useFocusReturn` gives it back to the button. For most dialogs [`useDialog`](/docs/hooks#usedialog) is shorter: it uses the `<dialog>` element, and the browser does this work.
 
-There is no `document` on the server. Put the `<Portal>` in a component of its own, as here, and show that component after a click. A `<Portal target={document.body}>` that stands directly inside a closed `<Show>` fails on the server, because its `target` is read anyway.
+Without a `target` the children go into `document.body`. For an element or a shadow root of your own, pass it, or a function that returns it:
+
+```tsx
+function Saved() {
+  return (
+    <Portal target={() => document.getElementById('messages')}>
+      <p>Saved</p>
+    </Portal>
+  )
+}
+```
+
+The element must be on the page when the Portal is shown. Otherwise the Portal renders nothing, and development warns about it. On a first render in the browser that rules out an element of the same app that is created together with the Portal: put it in `index.html`, or open the Portal later. A `ref` that is still empty counts as no element too, but a plain `target={undefined}` means `document.body`.
+
+#### Portal on the server
+
+The server renders nothing for a Portal, and hydration shows it in the browser. So a page whose dialog is open from the start works, but the dialog is not in the HTML of the server:
+
+- The target can be an element of the same page. It keeps its own content from the server, and the content of the Portal comes after it.
+- The content does not run on the server. Its `useHead()` tags and its queries start in the browser, so put what the response needs outside the Portal.
+- Write `<Portal>` or `target={() => element}`, not `target={document.body}`: the prop is read before the Portal is created, and there is no `document` on the server.
+- Ids from `createUniqueId()` in the content have a namespace of their own (`pyreon-p1-…`), so the ids after the Portal still match those of the server.
 
 For a menu or a tooltip that belongs to a button, [`Overlay`](/docs/elements#overlay) from `@pyreon/elements` keeps the open state for you.
 
@@ -994,6 +1035,8 @@ The mode comes from the first of these that is there:
 2. The page: the CSS `color-scheme` of `<html>`, if it names exactly one. A site with its own theme switch sets it there.
 3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light.
 
+Call `useColorMode()` once in the component, and the function it returns where you need the mode. In an event handler, in a timer or after an `await` no component is active. `useColorMode()` finds no provider there and gives the mode of the page and the system. Development warns about that, once.
+
 `mode` takes `'light'`, `'dark'` or `'system'`, or a function that returns one of them. `systemColorMode()` returns a function with the mode of points 2 and 3.
 
 On iOS and Android `useColorMode()` reads the scheme of the platform. A literal `<ColorModeProvider mode="dark">` sets it for everything below: SwiftUI's `.environment(\.colorScheme, .dark)`, and on Compose a configuration whose night bit is set. A `mode` that changes cannot be read at compile time, so there the scheme of the platform applies.
@@ -1191,6 +1234,7 @@ function EditPage() {
 - If one lazy component renders another, the second download starts after the first one. Call `preload()` on the inner one to load both at once.
 - A failed download is tried again the next time the component is used, for example after `reset`. Until then, every place on the page that waited for it shows the same failure, each in its own `<ErrorBoundary>` if it has one. If a new version of your site replaced the file, only a reload of the page helps.
 - The server waits for the component, so its HTML is complete. In the browser that HTML stays on the page until the component has loaded and takes it over.
+- The server loads the file once, for all requests. Code at the top level of the file, and the function you give to `lazy`, cannot read the request.
 
 For a page of your app, use `lazy(loader, { loading, error })` from [`@pyreon/router`](/docs/router). It is a different function.
 
@@ -1300,7 +1344,7 @@ function Button(props: ButtonProps) {
 }
 ```
 
-On an HTML element, write the spread last and the children in braces, as here. Then a later change of a prop reaches the element. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
+The spread is last, so a prop of the caller wins over the same attribute here. A later change of a prop reaches the element wherever the spread stands. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
 
 ### mergeProps
 
@@ -1338,6 +1382,8 @@ function LabeledInput(props: { label: string }) {
   )
 }
 ```
+
+Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser.
 
 ### mapArray
 
@@ -1590,7 +1636,7 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="Switch/Match" type="component" signature={"Switch(props: { fallback?: VNodeChild; children?: VNodeChild }): VNode | null / Match(props: { when: unknown | (() => unknown); children?: VNodeChild }): VNode | null"} description="Renders the first Match whose `when` is truthy, or `fallback`." />
 
-<APICard name="Portal" type="component" signature="Portal(props: { target: Element; children: VNodeChild }): VNode" description="Renders its children into another element." />
+<APICard name="Portal" type="component" signature="Portal(props: { target: Element | ShadowRoot; children: VNodeChild }): VNode" description="Renders its children into another element." />
 
 <APICard name="Suspense" type="component" signature="Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode" description="Renders `fallback` while a lazy component below is loading." />
 

@@ -1,5 +1,6 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
@@ -190,7 +191,7 @@ export function startClient(options: StartClientOptions) {
   // PR-S1: App is router-AGNOSTIC; supply the RouterProvider at this call
   // site (mirrors server createHandler / dev renderSsr / SSG renderPath).
   // See app.ts:createApp for the full rationale.
-  const vnode = h(RouterProvider, { router }, h(App, null))
+  const vnode = h(RouterProvider, { router }, h(_appComponent(App), null))
 
   // ── Mount vs hydrate ───────────────────────────────────────────────────────
   // Ignore comment nodes (Vite injects <!--app-html-->) — only real DOM

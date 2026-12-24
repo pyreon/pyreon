@@ -109,11 +109,12 @@ function updateWithFiles(h: ReturnType<typeof createHash>, files: Array<[string,
  * Global salt: invalidates ALL package hashes on a shared dep / tooling /
  * TS-config change. `bun.lock` carries third-party versions (some are BUNDLED
  * into lib) and the build-tool version; the root tsconfig shapes every
- * package's compiler options.
+ * package's compiler options; `default-export-build.mjs` is a build step that
+ * several packages share.
  */
 export function computeGlobalSalt(root: string): string {
   const h = createHash('sha1').update(HASH_SCHEME_VERSION)
-  for (const shared of ['bun.lock', 'tsconfig.json']) {
+  for (const shared of ['bun.lock', 'tsconfig.json', 'scripts/default-export-build.mjs']) {
     try {
       h.update(readFileSync(join(root, shared)))
     } catch {

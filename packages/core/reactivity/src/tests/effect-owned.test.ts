@@ -257,5 +257,22 @@ describe('a cleanup that disposes its own effect', () => {
       expect(errors).toEqual([])
       expect(subs(s)).toBe(0)
     })
+
+    test(`${kind}: on a re-run it is the end, the body does not run again`, () => {
+      const s = signal(0)
+      let runs = 0
+      const e = effect(() => {
+        s()
+        runs++
+        const close = () => e.dispose()
+        if (kind === 'a returned cleanup') return close
+        if (kind === 'onCleanup') onCleanup(close)
+        else effect(() => onCleanup(close))
+      })
+      s.set(1)
+      s.set(2)
+      expect(runs).toBe(1)
+      expect(subs(s)).toBe(0)
+    })
   }
 })

@@ -18,6 +18,7 @@ import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
 import { bindPolymorphicText } from '../mount'
+import { loadStreamed } from './_load-streamed'
 
 type Backend = (source: string, ssr: boolean) => string
 
@@ -309,27 +310,15 @@ for (const [name, compile] of backends) {
     const n = signal(1)
     const S = { on, n }
     const src = `const App = () => <main><Suspense fallback={<p>loading</p>}><div>{S.on() ? <b>{S.n()}</b> : <i>off</i>}</div></Suspense></main>`
-    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never) as ReadableStream<string>
+    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never)
     let html = ''
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
       html += value
     }
-    const host = document.createElement('div')
-    host.innerHTML = html
-    document.body.appendChild(host)
-    // The stream sends the fallback first and the resolved boundary as a
-    // <template> plus an inline swap script; happy-dom runs no inline script,
-    // so the swap it performs (`__NS`) is done here, exactly as written there.
-    expect(html).toContain('__NS(')
-    for (const t of Array.from(host.querySelectorAll('template[id^="pyreon-t-"]')) as HTMLTemplateElement[]) {
-      const slot = host.querySelector(`#pyreon-s-${t.id.slice('pyreon-t-'.length)}`)!
-      slot.replaceWith(t.content.cloneNode(true))
-      t.remove()
-    }
-    for (const sc of Array.from(host.querySelectorAll('script'))) sc.remove()
+    const host = loadStreamed(html)
     const serverB = host.querySelector('b')
     expect(serverB?.textContent, html).toBe('1')
     const client = compileApp(compile, src, S, false)
@@ -433,22 +422,15 @@ for (const [name, compile] of backends) {
     }
     const S = { on, fireRef }
     const src = `const App = () => <main><Suspense fallback={<p>loading</p>}><div><u>x</u>{S.on() ? <b ref={() => S.fireRef()}>A</b> : <i>B</i>}<u>y</u></div></Suspense></main>`
-    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never) as ReadableStream<string>
+    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never)
     let html = ''
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
       html += value
     }
-    const host = document.createElement('div')
-    host.innerHTML = html
-    document.body.appendChild(host)
-    for (const t of Array.from(host.querySelectorAll('template[id^="pyreon-t-"]')) as HTMLTemplateElement[]) {
-      host.querySelector(`#pyreon-s-${t.id.slice('pyreon-t-'.length)}`)!.replaceWith(t.content.cloneNode(true))
-      t.remove()
-    }
-    for (const sc of Array.from(host.querySelectorAll('script'))) sc.remove()
+    const host = loadStreamed(html)
     armed = true
     const client = compileApp(compile, src, S, false)
     expect(client.out).toContain('_cond(')

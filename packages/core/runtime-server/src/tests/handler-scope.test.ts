@@ -35,9 +35,9 @@ const registry = (name: string): Map<string, unknown> | undefined =>
 
 const Who: Context<string> = { id: Symbol('who'), defaultValue: 'nobody' }
 
-async function readStream(stream: ReadableStream<string>): Promise<string> {
+async function readStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
   let out = ''
-  const reader = stream.getReader()
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return out

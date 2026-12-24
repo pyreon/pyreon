@@ -217,7 +217,8 @@ export const authDecl: DeclEmitter = {
   kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonAuth<${ctx.typeText((d.payload as unknown as { userType: TypeIR }).userType)}>() }`,
   // `error: Error?` on Swift and `Throwable?` on Kotlin: `{auth.error}` compiled and rendered `Optional("boom")` at runtime, and the
   // `{auth.error ?? ''}` an author would reach for does NOT compile.
-  typing: { member: (_d, property) => (property === 'error' ? nullable(ERROR_OBJECT) : undefined) },
+  // `user` is optional on both runtimes too: untyped, `if (auth.user !== null) … auth.user.name` had no `if let` on iOS and did not build.
+  typing: { member: (d, property) => (property === 'error' ? nullable(ERROR_OBJECT) : property === 'user' ? nullable((d.payload as unknown as { userType: TypeIR }).userType) : undefined) },
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

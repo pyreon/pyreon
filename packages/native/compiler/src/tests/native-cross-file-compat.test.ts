@@ -252,13 +252,13 @@ const SCOPE: Record<string, ScopeRow> = {
   // Regression 2: `props.fmt` binds nothing; natively the prop is a bare name, so the module function is aliased.
   'a prop read as `props.fmt` next to a call of the module function `fmt()` [main: Kotlin correct, Swift fails to build]': {
     files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row(props: { fmt: string }) {\n  return <Text>{props.fmt + fmt()}</Text>\n}\n` },
-    swift: ['Text(verbatim: "\\(fmt + __pyreonFn_fmt())")', 'private let __pyreonFn_fmt = fmt'],
+    swift: ['Text(verbatim: "\\(fmt + __pyreonFn_fmt())")', 'private func __pyreonFn_fmt() -> String { fmt() }'],
     kotlin: ['Text(text = "${fmt + fmt()}")'],
     notKotlin: ['__pyreonFn_'],
   },
   'a FUNCTION prop called as `props.fmt()` next to the module function `fmt()` [main: Kotlin calls the prop twice, Swift fails to build]': {
     files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row(props: { fmt: () => string }) {\n  return <Text>{props.fmt() + fmt()}</Text>\n}\n` },
-    swift: ['fmt() + __pyreonFn_fmt()', 'private let __pyreonFn_fmt = fmt'],
+    swift: ['fmt() + __pyreonFn_fmt()', 'private func __pyreonFn_fmt() -> String { fmt() }'],
     kotlin: ['fmt() + __pyreonFn_fmt()', 'private val __pyreonFn_fmt = ::fmt'],
   },
   'a destructured prop `{ fmt }` is the prop; another component calls the module function [main: the prop is called — swiftc error, Kotlin a wrong value]': {

@@ -97,7 +97,7 @@ The built-in sanitizer keeps an allowlist of tags. Attributes go through a denyl
 
 - **SVG / MathML** tags (67 detected) are auto-created via `createElementNS` with the correct namespace URI.
 - **SVG attribute application** ALWAYS uses `setAttribute()` (never property assignment) — many SVG properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, etc.) are read-only `SVGAnimatedLength` getters and would crash on property write.
-- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself), and as an attribute otherwise (so `observedAttributes` sees it). Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
+- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself), and as an attribute otherwise (so `observedAttributes` sees it). A text, a boolean or `undefined` for an attribute every element has (`title`, `hidden`, `translate`) is written as on every other element, unless the class defines that property itself. Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
 
 ## Templates
 
@@ -150,14 +150,18 @@ import { Transition } from '@pyreon/runtime-dom'
 </Transition>
 ```
 
-CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A 5-second timeout fires `transitionend` automatically if no real `transitionend` / `animationend` event arrives — animations never get stuck.
+CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A phase ends when every CSS transition and animation it started, on the element or inside it, has finished. If it started none, it ends in the next frame.
 
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 
-<TransitionGroup name="list" tag="ul">
-  <For each={items} by={i => i.id}>{(item) => <li>{item.name}</li>}</For>
-</TransitionGroup>
+<TransitionGroup
+  name="list"
+  tag="ul"
+  items={items}
+  keyFn={(item) => item.id}
+  render={(item) => <li>{item.name}</li>}
+/>
 ```
 
 `TransitionGroup` adds FLIP-style move animations for keyed lists.

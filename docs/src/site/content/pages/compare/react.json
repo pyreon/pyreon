@@ -233,8 +233,8 @@
       "path": "packages/tools/react-compat/README.md (Key differences)"
     },
     {
-      "claim": "Libraries using React internals (zustand/react useStore, @xyflow/react, heavier react-aria hooks) do not run on react-compat",
-      "path": "packages/tools/react-compat/README.md (Third-party React hook library compatibility)"
+      "claim": "Libraries that read React internals or bring their own renderer do not run on react-compat",
+      "path": "docs/src/content/docs/react-compat.md (Third-Party React Libraries)"
     },
     {
       "claim": "Pyreon Search sample typechecks, compiles and filters in happy-dom",

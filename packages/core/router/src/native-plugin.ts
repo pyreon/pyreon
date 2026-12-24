@@ -144,6 +144,14 @@ export const routerPlugin: CompilerPlugin = {
   name: '@pyreon/router',
   apiVersion: 2,
   modules: ['@pyreon/router'],
+  exportRoles: {
+    createRouter: 'router',
+    useRouter: 'router-handle',
+    useNavigate: 'navigate',
+    redirect: 'redirect',
+    notFound: 'not-found',
+    routerTabs: 'definition',
+  },
   calls: {
     useNavigate: () => ({ type: 'navigate', payload: { hook: 'navigate' } }),
     // `const router = useRouter()` → a handle with push / replace / back / forward. Other members of the web Router
@@ -175,6 +183,7 @@ export const routerPlugin: CompilerPlugin = {
     params: {
       legacyKind: 'router-hook',
       usesRouter: true,
+      snapshot: true,
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: [String: String] { useParams(router: pyreonRouter) }`,
       kotlin: (decl, ctx) => `val ${ctx.ident(decl.name)} = useParams()`,
@@ -182,6 +191,7 @@ export const routerPlugin: CompilerPlugin = {
     loader: {
       legacyKind: 'useLoaderData',
       usesRouter: true,
+      snapshot: true,
       // Non-optional: the root gate (Swift) / early return (Kotlin) guarantees the data exists before any read.
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: ${loaderTypeText(decl.payload.type as unknown as TypeIR, ctx)} { useLoaderData(router: pyreonRouter)! }`,
@@ -201,6 +211,7 @@ export const routerPlugin: CompilerPlugin = {
       legacyKind: 'params-destructure',
       legacyName: false,
       usesRouter: true,
+      snapshot: true,
       swift: (decl, ctx) =>
         (decl.payload.params as unknown as { key: string; local: string }[])
           .map(

@@ -1,6 +1,6 @@
 import type { Ref, VNodeChild } from '@pyreon/core'
-import { createRef, onMount, onUnmount } from '@pyreon/core'
-import { safeDomValue } from '@pyreon/core/internal'
+import { createRef, nativeCompat, onMount, onUnmount } from '@pyreon/core'
+import { _appComponent, safeDomValue } from '@pyreon/core/internal'
 import { isServer, signal } from '@pyreon/reactivity'
 import { useIntersectionObserver } from './utils/use-intersection-observer'
 
@@ -239,9 +239,10 @@ export function createScript(
   Component: (p: ScriptRenderProps) => any,
 ): (props: ScriptProps) => any {
   return function WrappedScript(props: ScriptProps) {
+    const Own = _appComponent(Component)
     const s = useScript(props)
     return (
-      <Component
+      <Own
         sentinelRef={s.sentinelRef}
         needsSentinel={s.needsSentinel}
         loaded={s.loaded}
@@ -269,7 +270,7 @@ export function createScript(
  *   {`console.log("App hydrated!")`}
  * </Script>
  */
-export const Script: (props: ScriptProps) => VNodeChild = createScript((props) => {
+export const Script: (props: ScriptProps) => VNodeChild = createScript(nativeCompat((props: ScriptRenderProps) => {
   if (!props.needsSentinel) return null
   return <div ref={props.sentinelRef} style="width:0;height:0;overflow:hidden" />
-})
+}))

@@ -1,4 +1,4 @@
-import type { ClassValue, ComponentFn, Props, VNodeChild } from '@pyreon/core'
+import type { ClassValue, ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
 import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import {
   createRef,
@@ -12,7 +12,7 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
-import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
+import { _appComponent, _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
@@ -740,7 +740,7 @@ function renderLazyRoute(
   raw: LazyComponent,
 ): VNodeChild {
   if (router._erroredChunks.has(record)) {
-    return raw.errorComponent ? h(raw.errorComponent, {}) : null
+    return raw.errorComponent ? given(raw.errorComponent, {}) : null
   }
 
   // The router's ONE retry policy (`loadWithRetry`) for the component; the
@@ -762,7 +762,7 @@ function renderLazyRoute(
       router._viewTick.update((n) => n + 1)
     })
 
-  return raw.loadingComponent ? h(raw.loadingComponent, {}) : null
+  return raw.loadingComponent ? given(raw.loadingComponent, {}) : null
 }
 
 /**
@@ -777,7 +777,7 @@ function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild 
       // The same props as every other error path: the route props plus
       // `error` and `reset` (here a reload: the route's code did not load).
       const routeProps: RouteProps = { params: route.params, query: route.query, meta: route.meta }
-      return h(
+      return given(
         ErrorComponent as ComponentFn,
         withError(routeProps, error as Error, () => {
           if (isClient) window.location.reload()
@@ -790,6 +790,11 @@ function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild 
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** A component of the app: a page, a layout, a route's error or pending component. */
+function given<P extends Props>(component: ComponentFn<P>, props: P): VNode {
+  return h(_appComponent(component), props)
+}
 
 /**
  * Wraps the route component with a LoaderDataProvider so `useLoaderData()` works
@@ -873,16 +878,16 @@ function renderWithLoader(
           reset()
         }
 
-        return h(record.errorComponent!, withError(routeProps, error as Error, recover))
+        return given(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
       children: carriesLoaderData
         ? renderLoaderContent(router, record, Comp, routeProps, state)
-        : h(Comp, routeProps),
+        : given(Comp, routeProps),
     })
   }
 
   if (!carriesLoaderData) {
-    return h(Comp, routeProps)
+    return given(Comp, routeProps)
   }
 
   return renderLoaderContent(router, record, Comp, routeProps, state)
@@ -917,7 +922,7 @@ function renderLoaderContent(
   const data = router._loaderData.get(record)
 
   if (data !== undefined) {
-    return h(LoaderDataProvider, { cell: state.cell, children: h(Comp, routeProps) })
+    return h(LoaderDataProvider, { cell: state.cell, children: given(Comp, routeProps) })
   }
 
   // Data not yet available — show pending component if configured
@@ -935,10 +940,10 @@ function renderLoaderContent(
   // turn into the page in place when the data arrives.
   if (record.errorComponent) {
     state.needsRemountForData = true
-    return h(record.errorComponent, routeProps)
+    return given(record.errorComponent, routeProps)
   }
 
-  return h(LoaderDataProvider, { cell: state.cell, children: h(Comp, routeProps) })
+  return h(LoaderDataProvider, { cell: state.cell, children: given(Comp, routeProps) })
 }
 
 /**
@@ -1026,9 +1031,9 @@ function PendingLoader(props: {
 
     const p = phase()
     if (p === 'hidden') return null
-    if (p === 'pending') return h(record.pendingComponent!, routeProps)
+    if (p === 'pending') return given(record.pendingComponent!, routeProps)
     // ready
-    return h(LoaderDataProvider, { cell, children: h(Comp, routeProps) })
+    return h(LoaderDataProvider, { cell, children: given(Comp, routeProps) })
   })
 }
 

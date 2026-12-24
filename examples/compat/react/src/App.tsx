@@ -1,7 +1,9 @@
 import BatchDemo from './examples/BatchDemo'
 import ContextDemo from './examples/ContextDemo'
+import DefaultImportDemo from './examples/DefaultImportDemo'
 import ErrorDemo from './examples/ErrorDemo'
 import LazyDemo from './examples/LazyDemo'
+import LibrariesDemo from './examples/LibrariesDemo'
 import MemoDemo from './examples/MemoDemo'
 import PortalDemo from './examples/PortalDemo'
 import TransitionDemo from './examples/TransitionDemo'
@@ -23,7 +25,7 @@ export default function App() {
           hooks rules, deps arrays and closures behave as they do in React.
         </p>
         <p class="api-count">
-          <strong>19 APIs</strong> demonstrated across <strong>14 interactive examples</strong>
+          <strong>19 APIs</strong> demonstrated across <strong>16 interactive examples</strong>
         </p>
       </header>
 
@@ -67,6 +69,8 @@ export default function App() {
         <ErrorDemo />
         <LazyDemo />
         <PortalDemo />
+        <DefaultImportDemo />
+        <LibrariesDemo />
       </main>
 
       <footer>

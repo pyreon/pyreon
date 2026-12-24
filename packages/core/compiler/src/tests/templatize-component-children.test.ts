@@ -29,9 +29,6 @@ const ON = { templatizeComponentChildren: true } as const
 const emit = (src: string, opts: Record<string, unknown> = ON) =>
   transformJSX(src, 'test.tsx', opts).code
 
-/** Does this source templatize the element carrying `cls`? */
-const templatizes = (src: string, cls: string) => emit(src).includes(`_tpl("<div class=\\"${cls}\\"`)
-
 const CTX = `const Leaf = () => <span class="leaf">x</span>\n`
 
 describe('absorbing component children', () => {
@@ -113,7 +110,7 @@ describe('absorbing component children', () => {
   })
 
   it('absorbs a component nested inside fragments at any depth', () => {
-    expect(templatizes(`const App = () => <div class="a"><><><Comp /></></></div>`, 'a')).toBe(true)
+    expect(emit(`const App = () => <div class="a"><><><Comp /></></></div>`)).toContain('_tpl("<div class=\\"a\\"')
   })
 })
 
@@ -136,9 +133,9 @@ describe('preserved holes — what survives into the emitted child', () => {
     expect(code).toContain('v={_rpd(s)}')
   })
 
-  it('keeps a nested _tpl + _lc INSIDE the absorbed child', () => {
+  it('keeps a nested _tpl INSIDE the absorbed child', () => {
     const code = emit(`const N = () => <div class="a"><Card><b>x</b></Card></div>`)
-    expect(code).toContain('_mountChild(<Card>{_lc(() => _tpl("<b>x</b>", () => null, 1))}</Card>')
+    expect(code).toContain('_mountChild(<Card>{_tpl("<b>x</b>", () => null, 1)}</Card>')
   })
 
   it('walks EVERY hole when several are absorbed, in source order', () => {
@@ -159,67 +156,39 @@ describe('preserved holes — what survives into the emitted child', () => {
   })
 })
 
-describe('ordering gate — eager-argument positions BAIL to h()', () => {
-  // A `_tpl` bind runs when the CALL EXPRESSION evaluates, so a bind that
-  // MOUNTS components is ordered against the enclosing component's setup.
-  it('sole child of a component is _lc-deferred, so it may templatize', () => {
-    const code = emit(`${CTX}const App = () => <Provider><div class="k"><Leaf /></div></Provider>`)
-    expect(code).toContain('_lc(() => _tpl("<div class=\\"k\\" data-pyreon-hole></div>"')
+describe('position', () => {
+  // The element is a recipe that is built where it is mounted, so the components
+  // in it mount after the setup of the component around it, wherever the JSX
+  // stands. That it reads the right context is locked in runtime-dom's
+  // `templatize-component-children.test.tsx`.
+  const K = '<div class="k"><Leaf /></div>'
+  it.each([
+    ['the only child of a component', `<P>${K}</P>`],
+    ['the only child of a member tag (#4368)', `<Ns.P>${K}</Ns.P>`],
+    ['a child of a namespaced tag', `<svg:g>${K}</svg:g>`],
+    ['a prop', `<P slot={${K}} />`],
+  ])('%s is a late template', (_, jsx) => {
+    const code = emit(`${CTX}const App = () => ${jsx}`)
+    expect(code).toContain('_tpl("<div class=\\"k\\" data-pyreon-hole></div>"')
+    expect(code).toMatch(/\}, 1\)/)
   })
 
-  it('BAILS on a multi-child component parent', () => {
-    expect(
-      templatizes(`${CTX}const App = () => <P><div class="k"><Leaf /></div><i /></P>`, 'k'),
-    ).toBe(false)
+  // As in 0.59: a component that reads its children finds the component in the element.
+  it.each([
+    ['one of several children', `<P>${K}<i /></P>`],
+    ['one of several children of a member tag', `<Ns.P>${K}<i /></Ns.P>`],
+    ['a fragment child', `<P><>${K}</></P>`],
+    ['a component inside nested fragments', '<P><div class="k"><><><Leaf /></></></div><i /></P>'],
+  ])('%s stays JSX, so the component around it sees what is in it', (_, jsx) => {
+    const src = `${CTX}const App = () => ${jsx}`
+    expect(emit(src)).toBe(emit(src, {}))
+    expect(emit(src)).not.toContain('_tpl("<div')
   })
 
-  it('a member-tag PARENT is a component (#4368): its sole child is _lc-deferred too', () => {
-    const code = emit(`${CTX}const App = () => <Ns.P><div class="k"><Leaf /></div></Ns.P>`)
-    expect(code).toContain('_lc(() => _tpl("<div class=\\"k\\" data-pyreon-hole></div>"')
-  })
-
-  it('BAILS on a multi-child member-tag PARENT and on a namespaced-tag PARENT', () => {
-    expect(
-      templatizes(`${CTX}const App = () => <Ns.P><div class="k"><Leaf /></div><i /></Ns.P>`, 'k'),
-    ).toBe(false)
-    expect(
-      templatizes(`${CTX}const App = () => <svg:g><div class="k"><Leaf /></div></svg:g>`, 'k'),
-    ).toBe(false)
-  })
-
-  it('BAILS inside an expression container', () => {
-    expect(
-      templatizes(`${CTX}const App = () => <P>{<div class="k"><Leaf /></div>}</P>`, 'k'),
-    ).toBe(false)
-  })
-
-  it('BAILS in a fragment child position', () => {
-    expect(
-      templatizes(`${CTX}const App = () => <P><><div class="k"><Leaf /></div></></P>`, 'k'),
-    ).toBe(false)
-  })
-
-  it('BAILS when the component sits inside NESTED fragments in an eager position', () => {
-    // The absorb-detection must mirror `flattenChildren`'s fragment recursion at
-    // any depth; a one-level scan reported "absorbs nothing" and skipped the gate.
-    expect(
-      templatizes(
-        `${CTX}const App = () => <P><div class="k"><><><Leaf /></></></div><i /></P>`,
-        'k',
-      ),
-    ).toBe(false)
-  })
-
-  it('does NOT gate a template that absorbs nothing, even in an eager position', () => {
-    // Only a bind that MOUNTS is ordered against a component's setup.
-    const code = emit(
-      `const App = () => <P><div class="k"><b>x</b></div><div class="j"><b>y</b></div></P>`,
-    )
-    expect(code).toContain('_tpl("<div class=\\"k\\"><b>x</b></div>"')
-  })
-
-  it('a template in RETURN position absorbs freely', () => {
-    expect(templatizes(`const App = () => <div class="k"><Leaf /></div>`, 'k')).toBe(true)
+  it('what a component returns is built at once', () => {
+    const code = emit(`const App = () => ${K}`)
+    expect(code).toContain('_tpl("<div class=\\"k\\" data-pyreon-hole></div>"')
+    expect(code).not.toMatch(/\}, 1\)/)
   })
 })
 

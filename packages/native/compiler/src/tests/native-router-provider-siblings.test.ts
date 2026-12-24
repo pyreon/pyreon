@@ -72,7 +72,7 @@ describe('Kotlin <RouterProvider>: siblings of <RouterView /> persist', () => {
     expect(r.warnings).toEqual([])
     const app = body(r.code)
     const header = app.indexOf('text = "Header"')
-    const dispatch = app.indexOf('val currentPath = router.currentPath')
+    const dispatch = app.indexOf('val __pyreonPath = router.currentPath')
     const toaster = app.indexOf('PyreonToaster()')
     expect(header, 'header sibling emitted').toBeGreaterThan(-1)
     expect(dispatch, 'route dispatch emitted').toBeGreaterThan(-1)
@@ -86,13 +86,13 @@ describe('Kotlin <RouterProvider>: siblings of <RouterView /> persist', () => {
   it('a RouterView nested in a layout container becomes the dispatch in place', () => {
     const app = body(transform(NESTED, { target: 'kotlin' }).code)
     expect(app).toContain('text = "Header"')
-    expect(app).toContain('val currentPath = router.currentPath')
+    expect(app).toContain('val __pyreonPath = router.currentPath')
     expect(app).not.toContain('RouterView()')
   })
 
   it('without a RouterView the dispatch is still the whole content (unchanged shape)', () => {
     const app = body(transform(BARE, { target: 'kotlin' }).code)
-    expect(app).toContain('val currentPath = router.currentPath')
+    expect(app).toContain('val __pyreonPath = router.currentPath')
     expect(app).not.toContain('"unused"')
   })
 

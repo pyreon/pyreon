@@ -32,12 +32,12 @@
  */
 
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { adapterFor } from './adapters'
 import { applyAiTools, effectivePackageManager } from './ai-tools'
 import { generateOxlintConfig } from './generators/oxlint-config'
-import { generatePackageJson } from './generators/package-json'
+import { COMPAT_PKG, generatePackageJson } from './generators/package-json'
 import { generateViteConfig } from './generators/vite-config'
 import { applyIntegrations } from './integrations'
 import { OWN_VERSION } from './own-version'
@@ -128,6 +128,9 @@ async function scaffoldFlat(config: ProjectConfig): Promise<void> {
   if (config.compat !== 'none') {
     const compatOverlay = join(SHARED_ROOT, '_compat', config.template)
     if (existsSync(compatOverlay)) await copyOverlay(compatOverlay, config.targetDir)
+    // Vite sends `import … from 'react'` to the compat layer, but TypeScript does not read the Vite config.
+    await copyOverlay(join(SHARED_ROOT, '_compat-types', config.compat), config.targetDir)
+    await typeJsxAs(COMPAT_PKG[config.compat], config.targetDir)
   }
 
   // 4. Adapter overlay.
@@ -148,6 +151,17 @@ async function scaffoldFlat(config: ProjectConfig): Promise<void> {
   // 8. Generated files (deps + plugins are computed).
   await writeFile(join(config.targetDir, 'package.json'), generatePackageJson(config))
   await writeFile(join(config.targetDir, 'vite.config.ts'), generateViteConfig(config))
+}
+
+/** JSX in a compat project has the types of the layer: with core's, React's own props do not fit on a `<button>`. */
+async function typeJsxAs(layer: string, targetDir: string): Promise<void> {
+  const file = join(targetDir, 'tsconfig.json')
+  const source = await readFile(file, 'utf8')
+  const changed = source.replace('"jsxImportSource": "@pyreon/core"', `"jsxImportSource": "${layer}"`)
+
+  if (changed === source) throw new Error(`[Pyreon] ${file} has no "jsxImportSource": "@pyreon/core" to change to ${layer}.`)
+
+  await writeFile(file, changed)
 }
 
 async function scaffoldMonorepo(config: ProjectConfig): Promise<void> {

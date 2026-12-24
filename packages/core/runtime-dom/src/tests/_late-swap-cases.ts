@@ -168,6 +168,39 @@ export const LATE_SWAP_CASES: LateSwapCase[] = [
       ),
   },
   {
+    name: 'rows in a <table> and a fallback with its own <tbody>',
+    // Hydrating rows straight in a `<table>` mismatches in string mode too.
+    hydrationGap: 5284,
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          boundary(
+            (err) => h('tbody', null, h('tr', null, h('td', null, `fallback: ${(err as Error).message}`))),
+            h(waits(() => h('tr', null, h('td', null, 'w'))), null),
+            h('tr', null, h('td', null, () => boom())),
+          ),
+          h('tr', null, h('td', null, 'behind')),
+        ),
+      ),
+  },
+  {
+    name: 'rows in a <table> and a fallback with its own <tbody>, nothing behind',
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          boundary(
+            (err) => h('tbody', null, h('tr', null, h('td', null, `fallback: ${(err as Error).message}`))),
+            h(waits(() => h('tr', null, h('td', null, 'w'))), null),
+            h('tr', null, h('td', null, () => boom())),
+          ),
+        ),
+      ),
+  },
+  {
     name: 'inside a <select>',
     page: () =>
       page(

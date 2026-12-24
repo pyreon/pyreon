@@ -334,7 +334,23 @@ zero({
 })
 ```
 
-Best for **many routes that share rules** (a large design-system-heavy site): a single browser-cache entry serves every page, the HTML shrinks by the full sheet per page, at the cost of **one extra request on first visit** (subsequent navigations hit the cache). The sheet is identical across pages (one module-eval sheet), so it's emitted exactly once regardless of route count.
+Best for **many routes that share rules** (a large design-system-heavy site): a single browser-cache entry serves every page, the HTML shrinks by the full sheet per page, at the cost of **one extra request on first visit** (subsequent navigations hit the cache). Each distinct rule set is written once, so pages that use the same styles link the same file.
+
+With `init({ cssVariables: true })` the variables of the theme are in a file of their own, linked in front of the rules: one file for each theme. When the theme changes, the browser replaces them, and a global style that sets one of them still wins.
+
+#### Under `style-src 'self'`
+
+In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS. Add the hash of an empty text, and the browser can add rules too:
+
+```http
+Content-Security-Policy: style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
+```
+
+The styler creates an empty `<style>` and fills it by script. The hash allows exactly that: only a `<style>` without content has it, so no other inline style gets in.
+
+With this policy everything works as without one: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
+
+Without the hash, the prerendered page has all of its styles, but **a component that appears later has none**. A change of the theme works only if the files come from the origin of the page.
 
 > Rule of thumb: stay on `'inline'` until you have enough routes that the duplicated-per-page bytes outweigh one cacheable request — then `'asset'` wins. There's no above-the-fold "critical subset" knob because styler's per-page sheet is already that subset.
 
@@ -654,7 +670,7 @@ Four opt-in options tune how the prerendered pages *ship*:
 
 - **`speculationRules: 'prefetch' | 'prerender'`** — emits a `<script type="speculationrules">` block into every prerendered page (Chrome's Speculation Rules API: near-instant navigations at `moderate` eagerness). It lists the page's links to other PRERENDERED pages only, so a speculative fetch is always a static file and never makes a server run a route's middleware, guards or loaders. `'prerender'` also runs the listed page's client code in a hidden tab, router guards included: choose it only for pages whose client code is safe to run unseen. Progressive enhancement; unsupported browsers ignore the block.
 - **`viewTransitions: true`** — opts prerendered pages into cross-document View Transitions (`@view-transition { navigation: auto }`): MPA navigations between prerendered pages animate with zero JS in supporting browsers.
-- **`cssMode: 'asset'`** — ships the styler's collected CSS as ONE content-hashed shared file (`assets/pyreon-ssg.<hash>.css`) linked from every page, instead of the default `'inline'` per-page `<style>` tag. Pages share the browser-cached file; HTML shrinks by the full sheet per page (one extra request on first visit). No-op without `@pyreon/styler`.
+- **`cssMode: 'asset'`** — ships the styler's collected CSS as content-hashed shared files (`assets/pyreon-ssg.<hash>.css`: one for each distinct rule set, one for each theme with `cssVariables`) that the pages link, instead of the default `'inline'` per-page `<style>` tag. Pages share the browser-cached file; HTML shrinks by the full sheet per page (an extra request on first visit). No-op without `@pyreon/styler`.
 - **`earlyHints: true`** — writes per-path `Link: <chunk>; rel=modulepreload` entries into `_headers` for each page's route-chunk closure (the same delta the [modulepreload head tags](#per-route-link-relmodulepreload-islands-safe) carry). Cloudflare Pages and Netlify turn `Link` headers into HTTP 103 Early Hints, so the browser starts fetching route chunks before the HTML arrives. Appends to an existing `_headers` rather than clobbering it.
 
 See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the full `ssg` surface.

@@ -11,7 +11,7 @@ import { css } from '../css'
 import { keyframes } from '../keyframes'
 import { type CSSResult, clearNormCache } from '../resolve'
 import { createSheet, sheet, splitTopLevelRules } from '../sheet'
-import { closeCSS, splitAtRules } from '../split-at-rules'
+import { closeCSS, scan, splitAtRules } from '../split-at-rules'
 import { styled } from '../styled'
 import { useCSS } from '../useCSS'
 
@@ -245,6 +245,19 @@ describe('at-rules are found where a browser finds them', () => {
 })
 
 describe('long and deep texts', () => {
+  // Safari and Bun return no match for a part with several 100,000 repeats. Node reads it.
+  it('a part that the engine gives up on is an error that shows it', () => {
+    const text = `${'margin: 0; '.repeat(9)}content: "x x`
+    const exec = RegExp.prototype.exec
+    vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (this: RegExp, css) {
+      return css[this.lastIndex] === '"' ? null : exec.call(this, css)
+    })
+    // With the declaration it is in, and not from the start of the text.
+    expect(() => scan(text)).toThrow(/^\[Pyreon\] styler: a part of this CSS is too long .* missing\?.*\n {2}at: .{0,60}content: "x x/)
+    vi.restoreAllMocks()
+    expect(scan('color: red')).toBe('color: red')
+  })
+
   const nested = (levels: number): string => `${'@layer a{'.repeat(levels)}top: 0;${'}'.repeat(levels)}`
 
   it('nested layers become sublayers for nine levels, deeper ones stay nested', () => {

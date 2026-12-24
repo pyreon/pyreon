@@ -1,5 +1,6 @@
 import type { ComponentFn } from "@pyreon/core";
 import { h } from "@pyreon/core";
+import { _appComponent } from "@pyreon/core/internal"
 import { renderToString } from "@pyreon/runtime-server";
 
 // ─── 404 Not Found rendering ────────────────────────────────────────────────
@@ -107,7 +108,7 @@ export async function render404Page(
 ): Promise<string> {
 	let body: string;
 	if (component) {
-		body = await renderToString(h(component, null));
+		body = await renderToString(h(_appComponent(component), null));
 	} else {
 		body = DEFAULT_404_BODY;
 	}

@@ -1,10 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CODEMODS, type Codemod, selectCodemods } from '../codemods'
+import { CODEMODS, type Codemod, runCodemods, selectCodemods } from '../codemods'
+import { uiCoreUseColorMode } from '../codemods/ui-core-use-color-mode'
 import { zeroPlaceholderColor } from '../codemods/zero-placeholder-color'
 import { zeroRemoveViteOption } from '../codemods/zero-remove-vite-option'
+import { projectFiles } from '../project-files'
 import { upgrade } from '../upgrade'
 
 const dirs: string[] = []
@@ -35,6 +37,39 @@ function project(zeroRange: string): string {
   return d
 }
 
+describe('which files the codemods read', () => {
+  const files = (names: string[]): string => {
+    const root = mkdtempSync(join(tmpdir(), 'pyreon-upgrade-files-'))
+    dirs.push(root)
+    for (const name of names) {
+      mkdirSync(dirname(join(root, name)), { recursive: true })
+      writeFileSync(join(root, name), "import { useMode } from '@pyreon/ui-core'\nexport function Card() {\n  const mode = useMode()\n  return mode\n}\n")
+    }
+
+    return root
+  }
+
+  it('src/lib/ is read like src/ui/, and a lib/ or dist/ beside a package.json is not', () => {
+    const own = ['src/dist/d.ts', 'src/lib/a.tsx', 'src/ui/a.tsx']
+    const nested = ['packages/kit/src/dist/d.ts', 'packages/kit/src/index.ts']
+    const built = ['dist/a.js', 'lib/a.js', 'packages/kit/dist/index.js', 'packages/kit/lib/index.js']
+    const root = files([...own, ...nested, ...built, 'node_modules/x/a.js'])
+    writeFileSync(join(root, 'package.json'), '{}')
+    writeFileSync(join(root, 'packages/kit/package.json'), '{ "name": "kit", "exports": "./lib/index.js" }')
+    expect(projectFiles(root, { only: (path) => !path.endsWith('.json') })).toEqual([...nested, ...own])
+    // Each file has the hook, so each one is changed or listed for the author. The package below has versions of its own.
+    const [result] = runCodemods(root, [uiCoreUseColorMode])
+    expect([...new Set([...(result?.files ?? []), ...(result?.byHand ?? [])].map((f) => f.path))].sort()).toEqual(own)
+  })
+
+  it('a package of this repository: its source, not its built lib/', () => {
+    const root = join(import.meta.dirname, '../../../../core/core')
+    const read = projectFiles(root)
+    expect(read).toContain('src/index.ts')
+    expect(read.filter((path) => path.startsWith('lib/'))).toEqual([])
+  })
+})
+
 describe('codemod registry', () => {
   it('ids are unique kebab-case and versions are x.y.z', () => {
     const ids = CODEMODS.map((c) => c.id)
@@ -60,7 +95,7 @@ describe('zero-remove-vite-option', () => {
     expect(out).not.toBeNull()
     expect(out).not.toMatch(/^\s*vite:/m)
     expect(out).toContain("zero({ mode: 'ssg', // Removed by `pyreon upgrade`")
-    expect(out).toContain("base: '/' })")
+    expect(out).toMatch(/^ *base: '\/' }\)/m)
     expect(out).toContain('// vite: { server: { port: 3000 } }')
   })
 
@@ -77,6 +112,14 @@ describe('zero-remove-vite-option', () => {
     // The result must still parse as an object with the other keys intact.
     const obj = new Function('zero', `return ${out.replace(/;?\s*$/, '')}`)((o: unknown) => o) as Record<string, unknown>
     expect(obj).toEqual({ mode: 'ssr', base: '/x/' })
+  })
+
+  it('keeps what stands behind the option on the same line', () => {
+    const read = (src: string): unknown =>
+      new Function('zero', `return ${zeroRemoveViteOption.transform(src, 'vite.config.ts')}`)((o: unknown) => o)
+    expect(read(`zero({ mode: 'ssr', vite: { a: 1 }, base: '/x/' })`)).toEqual({ mode: 'ssr', base: '/x/' })
+    expect(read(`zero({ mode: 'ssr', vite: { a: 1 } })`)).toEqual({ mode: 'ssr' })
+    expect(read(`zero({\n  vite: { a: 1 }, /* two\n  lines */ base: '/x/',\n})`)).toEqual({ base: '/x/' })
   })
 })
 
@@ -105,8 +148,9 @@ describe('pyreon upgrade runs the codemods it crosses', () => {
     const d = project('^0.51.0')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     expect(upgrade({ cwd: d, to: '0.52.0', json: true })).toBe(0)
-    const out = JSON.parse(String(log.mock.calls[0]?.[0])) as { codemods: { id: string; files: string[] }[] }
-    expect(out.codemods).toEqual([{ id: 'zero-remove-vite-option', files: ['vite.config.ts'] }])
+    const out = JSON.parse(String(log.mock.calls[0]?.[0])) as { codemods: { id: string; files: string[] }[]; skipped: string[] }
+    expect(out.codemods).toEqual([{ id: 'zero-remove-vite-option', files: ['vite.config.ts'], byHand: [] }])
+    expect(out.skipped).toEqual([])
     expect(readFileSync(join(d, 'vite.config.ts'), 'utf-8')).toBe(CONFIG)
   })
 

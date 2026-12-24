@@ -1,6 +1,7 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { For, createUniqueId, isClient, nativeCompat, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { batch, computed, effect, isServer, signal } from '@pyreon/reactivity'
 import {
   getEdgePath,
@@ -296,7 +297,7 @@ type NodeTypeMap = Record<string, (props: NodeComponentProps<any>) => VNodeChild
  * state changes — including drags, selection clicks, and data
  * updates — without re-mounting the component.
  */
-function DefaultNode(props: NodeComponentProps) {
+const DefaultNode = /* @__PURE__ */ nativeCompat(function DefaultNode(props: NodeComponentProps) {
   return (
     <div
       style={() => {
@@ -318,7 +319,7 @@ function DefaultNode(props: NodeComponentProps) {
       }
     </div>
   )
-}
+})
 
 // ─── Connection line state ───────────────────────────────────────────────────
 
@@ -588,7 +589,7 @@ function EdgeLayer(props: {
           // coordinate accessor falls back to 0 in that case so
           // the CustomEdge keeps rendering with stale numbers
           // instead of throwing.
-          const CustomEdge = initialEdge.type && edgeTypes?.[initialEdge.type]
+          const CustomEdge = initialEdge.type && _appComponent(edgeTypes?.[initialEdge.type])
           if (CustomEdge) {
             return (
               <g onClick={() => edgeId && instance.selectEdge(edgeId)}>
@@ -695,7 +696,7 @@ function EdgeLayer(props: {
           ).path
         }
         if (connectionLine) {
-          const Line = connectionLine
+          const Line = _appComponent(connectionLine)
           return (
             <Line
               sourceX={() => connectionState().sourceX}
@@ -891,8 +892,9 @@ function NodeLayer(props: {
         const isSelected = (): boolean => instance.isNodeSelected(id)
         const isDragging = (): boolean => draggingNodeId() === id
 
-        const NodeComponent =
-          (initialNode.type && nodeTypes[initialNode.type]) || nodeTypes.default!
+        const NodeComponent = _appComponent(
+          (initialNode.type && nodeTypes[initialNode.type]) || nodeTypes.default!,
+        )
         // A typo'd `type` renders the default node and nothing says so — the
         // same silent-fallback shape as an unknown handle id. Once per type.
         if (

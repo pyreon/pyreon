@@ -10,10 +10,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createISRHandler } from '../isr'
 import { createFsStore } from '../isr-fs-store'
 import {
-  extractStylerStyleTag,
   hashCss,
   injectSpeculationRules,
   injectViewTransitions,
+  linkStylerCss,
 } from '../ssg-enhance'
 
 const PAGE = '<!doctype html><html><head><title>x</title></head><body>hi</body></html>'
@@ -110,20 +110,44 @@ describe('injectViewTransitions', () => {
   })
 })
 
-describe('extractStylerStyleTag', () => {
-  it('pulls the styler tag out and returns the bare CSS', () => {
-    const head = '<style data-pyreon-styler="x">.a{color:red}</style>\n<title>t</title>'
-    const out = extractStylerStyleTag(head)
-    expect(out).toEqual({ css: '.a{color:red}', head: '<title>t</title>' })
+describe('linkStylerCss', () => {
+  const vars = '<style data-pyreon-vars="">:root{--a: 1px}</style>'
+  const rules = '<style data-pyreon-styler="x">.a{color:red}</style>'
+  const rest = '\n<title>t</title>'
+
+  const link = async (head: string) => {
+    const files: string[] = []
+
+    return { head: await linkStylerCss(head, async (css) => `/${files.push(css)}.css`), files }
+  }
+
+  it('writes the bare CSS, and puts a link in the place of the tag', async () => {
+    expect(await link(rules + rest)).toEqual({
+      head: `<link rel="stylesheet" href="/1.css">${rest}`,
+      files: ['.a{color:red}'],
+    })
   })
 
-  it('returns null when no styler tag exists', () => {
-    expect(extractStylerStyleTag('<title>t</title>')).toBeNull()
+  it('the variables of the theme have a file of their own, in front of the rules', async () => {
+    expect(await link(`<meta>${vars}${rules}${rest}`)).toEqual({
+      head: `<meta><link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" href="/2.css">${rest}`,
+      files: [':root{--a: 1px}', '.a{color:red}'],
+    })
   })
 
-  it('does not confuse OTHER style tags with the styler tag', () => {
-    const head = '<style>.user{}</style><title>t</title>'
-    expect(extractStylerStyleTag(head)).toBeNull()
+  it('a page can have variables and no rule', async () => {
+    expect(await link(vars + rest)).toEqual({
+      head: `<link rel="stylesheet" data-pyreon-vars href="/1.css">${rest}`,
+      files: [':root{--a: 1px}'],
+    })
+  })
+
+  it.each([
+    ['no styler tag', '<title>t</title>'],
+    ['another style tag', '<style>.user{}</style><title>t</title>'],
+    ['a tag that is not closed', '<style data-pyreon-styler="">.a{color:red}'],
+  ])('leaves a head as it is with %s', async (_, head) => {
+    expect(await link(head)).toEqual({ head, files: [] })
   })
 
   it('hashCss is stable + content-sensitive', () => {

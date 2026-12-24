@@ -1,6 +1,8 @@
 import type { VNodeChild } from '@pyreon/core'
 import { h as pyreonH } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { flushCompat, LAYOUT, PASSIVE } from '@pyreon/runtime-dom/compat'
+import { createHookRunner, withHookCtx } from '@pyreon/test-utils/compat'
 import {
   memo,
   useCallback,
@@ -28,49 +30,13 @@ import {
   toChildArray,
   useContext,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, jsx } from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
 import { batch, computed, signal, effect as signalEffect } from '../signals'
 
 function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Helper: creates a RenderContext for testing hooks outside of full render cycle */
-function withHookCtx<T>(fn: () => T): T {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  beginRender(ctx)
-  const result = fn()
-  endRender()
-  return result
-}
-
-/** Re-render helper: calls fn with the same ctx to simulate re-render */
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
 }
 
 describe('@pyreon/preact-compat', () => {
@@ -483,7 +449,7 @@ describe('useEffect', () => {
     runner.run(() => {
       useEffect(() => {})
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 
   test('effect with same deps does not re-queue', () => {
@@ -491,12 +457,12 @@ describe('useEffect', () => {
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(0)
+    expect(runner.effects(PASSIVE)).toBe(0)
   })
 })
 
@@ -523,7 +489,7 @@ describe('useLayoutEffect', () => {
     runner.run(() => {
       useLayoutEffect(() => {})
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(1)
+    expect(runner.effects(LAYOUT)).toBe(1)
   })
 
   test('layout effect with same deps does not re-queue', () => {
@@ -531,12 +497,12 @@ describe('useLayoutEffect', () => {
     runner.run(() => {
       useLayoutEffect(() => {}, [1])
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(1)
+    expect(runner.effects(LAYOUT)).toBe(1)
 
     runner.run(() => {
       useLayoutEffect(() => {}, [1])
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(0)
+    expect(runner.effects(LAYOUT)).toBe(0)
   })
 })
 
@@ -712,8 +678,58 @@ describe('useId', () => {
 // ─── useErrorBoundary ────────────────────────────────────────────────────────
 
 describe('useErrorBoundary', () => {
-  test('is exported as a function', () => {
-    expect(typeof useErrorBoundary).toBe('function')
+  let el: HTMLElement
+  let log: string[]
+  let fail!: () => void
+  let retry!: () => void
+  const text = () => el.innerHTML.replace(/<!--.*?-->/gs, '')
+
+  const Fails = ({ now }: { now?: boolean }) => {
+    const [bad, setBad] = useState(now ?? false)
+    fail = () => setBad(true)
+    if (bad) throw new Error('no')
+
+    return h('i', null, 'fine')
+  }
+  const Guard = ({ name, children }: { name: string; children?: VNodeChild }) => {
+    const [error, reset] = useErrorBoundary((err) => log.push(`${name} got ${(err as Error).message}`))
+    retry = reset
+    log.push(`${name} renders`)
+
+    return error ? h('b', null, `${name}: ${(error as Error).message}`) : children
+  }
+
+  beforeEach(() => {
+    el = document.createElement('div')
+    log = []
+  })
+
+  test('takes an error of a later render, and tries again', () => {
+    render(h(Guard, { name: 'one' }, h(Fails, null)), el)
+    expect(text()).toBe('<i>fine</i>')
+    fail()
+    flushCompat()
+    expect(text()).toBe('<b>one: no</b>')
+    retry()
+    flushCompat()
+    expect(text()).toBe('<i>fine</i>')
+    expect(log).toEqual(['one renders', 'one got no', 'one renders', 'one renders'])
+  })
+
+  test('takes an error of the first render', () => {
+    render(h(Guard, { name: 'two' }, h(Fails, { now: true })), el)
+    expect(text()).toBe('<b>two: no</b>')
+    expect(log).toEqual(['two renders', 'two got no', 'two renders'])
+  })
+
+  test('leaves its own error to the boundary above', () => {
+    const Bad = () => {
+      useErrorBoundary(() => log.push('own'))
+      throw new Error('mine')
+    }
+    render(h(Guard, { name: 'up' }, h(Bad, null)), el)
+    expect(text()).toBe('<b>up: mine</b>')
+    expect(log).toEqual(['up renders', 'up got mine', 'up renders'])
   })
 })
 
@@ -827,7 +843,8 @@ describe('jsx-runtime', () => {
 
   test('jsx with key prop', () => {
     const vnode = jsx('div', { children: 'x' }, 'my-key')
-    expect(vnode.props.key).toBe('my-key')
+    expect(vnode.key).toBe('my-key')
+    expect('key' in vnode.props).toBe(false)
   })
 
   test('jsx with component wraps for re-render', () => {
@@ -907,12 +924,12 @@ describe('edge cases', () => {
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     runner.run(() => {
       useEffect(() => {}, [1, 2, 3])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 
   test('depsChanged with undefined deps always re-runs', () => {
@@ -920,11 +937,11 @@ describe('edge cases', () => {
     runner.run(() => {
       useEffect(() => {})
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     runner.run(() => {
       useEffect(() => {})
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 })

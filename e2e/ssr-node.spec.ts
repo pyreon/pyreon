@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { portalPageSpecs } from "./portal-page.shared";
 import { productionTruthSpecs } from "./production-truth.shared";
 
 /**
@@ -733,4 +734,5 @@ test.describe("layouts and index pages at one path, each with a loader", () => {
 
 test.describe("production truth (A1)", () => {
   productionTruthSpecs();
+  portalPageSpecs("/portal-probe");
 });

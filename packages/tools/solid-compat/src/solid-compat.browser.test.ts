@@ -33,13 +33,14 @@ describe('@pyreon/solid-compat — browser smoke', () => {
   // Real shadow-DOM rendering can only be verified in a real browser
   // (happy-dom does not reflect Pyreon's mountChild through a ShadowRoot).
   it('Portal useShadow renders children inside a real shadow root + cleans up', () => {
+    const clicks: string[] = []
     const mountTarget = document.createElement('div')
     document.body.appendChild(mountTarget)
     const { unmount } = mountInBrowser(
       h(Portal, {
         mount: mountTarget,
         useShadow: true,
-        children: h('span', { id: 'sb-shadow' }, 'shadowed'),
+        children: h('span', { id: 'sb-shadow', onClick: () => clicks.push('click') }, 'shadowed'),
       }),
     )
     const host = mountTarget.firstElementChild as HTMLElement
@@ -48,6 +49,8 @@ describe('@pyreon/solid-compat — browser smoke', () => {
     expect(host.shadowRoot!.querySelector('#sb-shadow')?.textContent).toBe(
       'shadowed',
     )
+    host.shadowRoot!.querySelector<HTMLElement>('#sb-shadow')!.click()
+    expect(clicks).toEqual(['click'])
     unmount()
     // host removed on cleanup — no detached-host leak across mount cycles
     expect(mountTarget.firstElementChild).toBeNull()

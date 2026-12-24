@@ -51,7 +51,8 @@ function pyreonVersion(_pkg: string): string {
   return PYREON_VERSION
 }
 
-const COMPAT_PKG: Record<string, string> = {
+/** The compat layer behind each `--compat` value. */
+export const COMPAT_PKG: Record<Exclude<ProjectConfig['compat'], 'none'>, string> = {
   react: '@pyreon/react-compat',
   vue: '@pyreon/vue-compat',
   solid: '@pyreon/solid-compat',

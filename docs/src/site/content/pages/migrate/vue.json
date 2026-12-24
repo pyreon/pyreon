@@ -9,10 +9,10 @@
   },
   "covers": [
     "Refs: `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
-    "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isProxy`.",
+    "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isShallow`, `isProxy`.",
     "`watch` (single source, getter or array) and `watchEffect`.",
-    "Lifecycle: `onMounted`, `onUnmounted`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onRenderTracked`, `onRenderTriggered`; `nextTick`.",
-    "`provide` / `inject`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
+    "Lifecycle: `onMounted`, `onUnmounted`, `onBeforeUpdate`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onServerPrefetch`; `nextTick`.",
+    "`provide` / `inject`, `hasInjectionContext`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
     "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `createApp(component, props)`.",
     "Built-ins: `Teleport`, `KeepAlive`, `Transition`."
   ],
@@ -20,7 +20,8 @@
     "The `.vue` single-file component compiler, and with it `<script setup>`.",
     "Template directives (`v-if`, `v-for`, `v-model`): use the JSX equivalents.",
     "The Options API (`data`, `methods`, a `computed` block, `created`, `beforeDestroy`…).",
-    "Lifecycle hooks fire once per instance; `onUpdated`'s render-driven re-fires become per-subscription effects."
+    "`onRenderTracked` and `onRenderTriggered` can be imported but never run; `onBeforeMount` runs together with `onMounted`, and `onBeforeUnmount` with `onUnmounted`.",
+    "Nested state across a parent re-render: a parent that renders again starts its child components over, with new state and new elements. Keep state that has to last in the parent, or outside of the components."
   ],
   "install": "npm install @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
   "config": [

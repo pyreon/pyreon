@@ -9,7 +9,7 @@
 
 import type { VNodeChild } from '@pyreon/core'
 import { Fragment } from '@pyreon/core'
-import { _isVNode } from '@pyreon/core/internal'
+import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, render } from '@pyreon/ui-core'
 import { hasGetterProps } from '../../utils'
 import type {
@@ -108,10 +108,11 @@ const Component = (props: LooseProps) => {
       children: rawChildren,
       component,
       data,
-      wrapComponent: Wrapper,
+      wrapComponent,
       wrapProps,
       itemProps,
     } = props
+    const Wrapper = _appComponent(wrapComponent)
 
     // Unwrap the Pyreon compiler's `() => x` accessor wrap. When the parent
     // emits `<Iterator>{items}</Iterator>` and the compiler-emitted form is

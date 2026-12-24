@@ -19,6 +19,8 @@ export { cpuClock, expectSubQuadratic, measureComplexity } from './complexity'
 export type { StringOpsTrace } from './string-ops'
 export { COUNTED_STRING_METHODS, countStringOps } from './string-ops'
 
+export { expectCleanUpdate } from './clean-update'
+
 export { installHappyDomHashchangeEchoGuard } from './happy-dom-hashchange-guard'
 // Framework-internal accessors (typed escape hatch for white-box tests)
 export { accessInternal, callInternal } from './internals'
@@ -32,3 +34,5 @@ export type { MountAndExpectOnceResult, MountReactiveResult } from './mount-reac
 export { mountAndExpectOnce, mountReactive } from './mount-reactive'
 // Render helpers
 export { getComputedTheme, renderProps, resolveRocketstyle } from './render'
+// The attribute names of the HTML and SVG standards
+export { CAMEL_CASE_SPELLING, HTML_ATTRIBUTE_VALUES, HTML_ATTRIBUTES, SVG_ATTRIBUTES } from './standard-attributes'

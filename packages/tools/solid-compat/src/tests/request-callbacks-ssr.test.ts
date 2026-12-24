@@ -1,9 +1,15 @@
-/** On a server a callback runs in the request that created it, whoever writes. */
+/**
+ * On a server nothing of this layer runs a second time: a memo, a render effect
+ * and a computed run once, while their page renders, and an effect not at all,
+ * also when another page writes the signal. That a callback which does run
+ * again stays in its own request is shown by `request-callbacks.test.ts` of
+ * `@pyreon/runtime-server`.
+ */
 import { type ComponentFn, h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _currentRequest } from '@pyreon/runtime-server/internal'
 import { expect, test } from 'vitest'
-import { createEffect, createSignal } from '../index'
+import { createComputed, createEffect, createMemo, createRenderEffect, createSignal } from '../index'
 import { jsx } from '../jsx-runtime'
 
 const tick = (ms = 2) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -33,7 +39,22 @@ async function twoPages(watch: (report: () => void) => void, write: () => void) 
   return seen
 }
 
-test('createEffect', async () => {
+for (const [name, run] of Object.entries({ createComputed, createMemo, createRenderEffect })) {
+  test(`${name} runs once on a server, in its own page`, async () => {
+    const [count, setCount] = createSignal(0)
+    const seen = await twoPages(
+      (report) =>
+        void run(() => {
+          count()
+          report()
+        }),
+      () => setCount(1),
+    )
+    expect(seen).toEqual({ '/anna': ['/anna'], '/ben': ['/ben'] })
+  })
+}
+
+test('createEffect does not run on a server', async () => {
   const [count, setCount] = createSignal(0)
   const seen = await twoPages(
     (report) =>
@@ -43,5 +64,5 @@ test('createEffect', async () => {
       }),
     () => setCount(1),
   )
-  expect(seen).toEqual({ '/anna': ['/anna', '/anna'], '/ben': ['/ben', '/ben'] })
+  expect(seen).toEqual({ '/anna': [], '/ben': [] })
 })

@@ -1,5 +1,6 @@
 import type { PyreonHTMLAttributes, SvgAttributes, VNodeChild } from '@pyreon/core'
 import { splitProps } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 
 // ─── Icon ───────────────────────────────────────────────────────────────────
 //
@@ -93,7 +94,7 @@ export function Icon(props: IconProps): VNodeChild {
   // Defaults first so consumer `rest` (spread) overrides them; JSX spread
   // is reactivity-safe (compiler wraps it with `_wrapSpread`).
   if (own.as) {
-    const As = own.as
+    const As = _appComponent(own.as)
     return <As fill="currentColor" style={FILL_STYLE} {...rest} />
   }
 

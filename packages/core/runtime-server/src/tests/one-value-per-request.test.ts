@@ -358,7 +358,7 @@ describe('after the request, or outside its scope', () => {
     const reader = renderToStream(
       h(As, { user: 'anna' }, h('main', null, h('b', null, 'shell'), h(Suspense, { fallback: h('i', null, 'wait') }, h(Slow, null)))),
       { signal: caller.signal },
-    ).getReader()
+    ).pipeThrough(new TextDecoderStream()).getReader()
     await reader.read()
     if (how === 'cancel') await reader.cancel('gone')
     else caller.abort('gone')

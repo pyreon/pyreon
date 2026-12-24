@@ -76,6 +76,7 @@ doubled()  // 10`,
 - Expecting \`computed()\` to re-run when a \`.peek()\`-read signal changes — \`.peek()\` bypasses tracking
 - Expecting eager evaluation — the default computed is LAZY: a dependency change only marks it dirty; the derivation runs on the next read. Passing \`options.equals\` gives the eager variant, which re-evaluates on every notification (the default also gates on value, with \`Object.is\`, once something subscribes)
 - Expecting \`Object.is\` to gate a fresh object — the default gate stops \`computed(() => items().length)\` from re-running its effects when the length is unchanged, but \`computed(() => items().slice().sort())\` returns a NEW array every time, so it always propagates. Pass \`{ equals }\` with a content comparison for those
+- Creating a computed that reads context ABOVE the provider it needs — \`useContext()\` in a computed (and \`formatNumber()\` or \`locale()\`, which read context when called) resolves where the computed was CREATED, in the browser and on the server, not where it is read. Create it below the provider, or use a plain function. Only a computed created outside any component or after an \`await\` in an async component, or one whose creating page is gone, resolves where it is read
 - Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so \`dispose()\` fully unsubscribes even after conditional-branch flips`,
   },
 
@@ -96,6 +97,7 @@ const kept = linked(options, (opts, prev): string =>
     mistakes: `- Writing \`signal\` + \`watch(source, v => sel.set(...))\` by hand — it is eager, runs the reset as a separate effect (one stale read in between), and must be disposed; \`linked\` is one lazy node
 - Reading other signals inside the two-argument \`compute\` and expecting them to reset the value — \`compute\` runs untracked; only \`source\` is tracked. Put every reset trigger in \`source\`
 - Expecting a source that recomputes to an EQUAL value to reset the override — the source is compared with \`Object.is\`; return a new identity (or a different value) to force a reset
+- A source that builds a new array or object each time (\`linked(() => items().filter(…), …)\`) — it never compares equal, so \`.set()\` has no effect. Put it in a \`computed()\` and link to that
 - Leaving the two-argument \`compute\` unannotated while its body reads \`prev.value\` — TypeScript cannot infer \`T\` from a body that depends on it and falls back to \`unknown\`; annotate the return type (\`(opts, prev): string => …\`)
 - Destructuring \`const { set } = sel\` — the methods are shared and use \`this\`, as with \`signal\`; call \`sel.set(v)\`
 - Calling \`.set()\` during a server request on a \`linked\` created at module level — the override is one value for the whole process, as with a module-level \`signal\`. Create it in a component or a store for state of one visitor`,
@@ -114,7 +116,7 @@ effect(() => {
   window.addEventListener("resize", handler)
   return () => window.removeEventListener("resize", handler)
 })`,
-    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
+    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. An effect inside content that an update removes (a `<Show>` that turns false) does not run for that update; its cleanup does, so work that must happen at the end belongs in `onCleanup()`. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
     mistakes: `- Passing a dependency array — Pyreon auto-tracks; no array needed
 - \`effect(() => { count })\` — must call the signal: \`effect(() => { count() })\`
 - Nesting \`effect()\` inside \`effect()\` — use \`computed()\` for derived values instead
@@ -495,10 +497,10 @@ effect(() => {
   if (count() > 100) throw new Error('count too high')
 })
 count.set(101)  // logs/reports via handler instead of crashing`,
-    notes: 'Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. Without a handler, errors are logged to `console.error` and the effect re-throws (potentially crashing the surrounding frame). With one, the framework calls your handler with the thrown value and continues. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.** See also: effect, renderEffect.',
+    notes: 'Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.** See also: effect, renderEffect.',
     mistakes: `- Calling \`setErrorHandler\` multiple times and expecting all to fire — the second call REPLACES the first. Compose multiple handlers manually if you need a chain
-- Throwing inside the handler — the framework will swallow this too, but you lose visibility. Make handlers no-throw (try/catch internally if needed)
-- Expecting the handler to receive errors from \`signal.set()\` writes — only effect-runtime errors are routed. Synchronous errors at write time bubble up normally`,
+- Throwing inside the handler — the error goes to the code that wrote the signal. Make handlers no-throw (try/catch internally if needed)
+- Wrapping a write in \`try\`/\`catch\` to catch the error of a binding or a listener — the write returns normally, the error goes to the handler. For the same reason \`expect(() => count.set(1)).not.toThrow()\` says nothing about the readers`,
   },
 
   'reactivity/activateReactiveDevtools': {
@@ -778,16 +780,24 @@ runWithContextOwner(myOwner, () => doWork())`,
   },
 
   'core/Fragment': {
-    signature: 'Fragment: symbol',
+    signature: 'Fragment: symbol, also a JSX tag that takes `key` and `children`',
     example: `// JSX:
 <>
   <h1>Title</h1>
   <p>Content</p>
 </>
 
+// With a key, inside a list:
+{terms.map((term) => (
+  <Fragment key={term.id}>
+    <dt>{term.name}</dt>
+    <dd>{term.meaning}</dd>
+  </Fragment>
+))}
+
 // h() API:
 h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
-    notes: 'Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements. See also: h.',
+    notes: 'Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements. Write `<Fragment key={id}>` when the group needs a key, because `<>` cannot take one. See also: h.',
   },
 
   'core/onMount': {
@@ -900,7 +910,7 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T`,
     example: `<Show when={isLoggedIn()} fallback={<LoginForm />}>
   <Dashboard />
 </Show>`,
-    notes: `Reactive conditional rendering. Mounts children when \`when\` is truthy, unmounts and shows \`fallback\` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an \`h()\` child (a self-closing \`<input />\`) and several children that include one are rebuilt, and \`<Switch>\` rebuilds its picked branch. A compiled \`{cond() ? <A /> : <B />}\` / \`{() => (cond() ? <A /> : <B />)}\` child whose branches the compiler can prove pure to evaluate (lowered to \`_cond\`) keeps ANY branch, a component included, until the truthiness flips. \`when\` accepts BOTH a value (\`when={true}\`, \`when={signal()}\`) and an accessor (\`when={() => signal()}\`) — the framework normalizes via \`typeof === "function"\`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare \`when={signal}\` reference works because the compiler's signal auto-call rewrites it to \`when={signal()}\`. See also: Switch, Match, For.`,
+    notes: `Reactive conditional rendering. Mounts children when \`when\` is truthy, unmounts and shows \`fallback\` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an \`h()\` child (a self-closing \`<input />\`) and several children that include one are rebuilt. \`<Switch>\` does the same with its picked branch. A compiled \`{cond() ? <A /> : <B />}\` / \`{() => (cond() ? <A /> : <B />)}\` child whose branches the compiler can prove pure to evaluate (lowered to \`_cond\`) keeps ANY branch, a component included, until the truthiness flips. \`when\` accepts BOTH a value (\`when={true}\`, \`when={signal()}\`) and an accessor (\`when={() => signal()}\`) — the framework normalizes via \`typeof === "function"\`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare \`when={signal}\` reference works because the compiler's signal auto-call rewrites it to \`when={signal()}\`. See also: Switch, Match, For.`,
     mistakes: `- \`{cond() ? <A /> : <B />}\` with a branch whose \`on*\` / \`ref\` / \`key\` value reads a signal at render (\`onClick={make(x())}\`) — it compiles to a rebuilding \`_mountSlot\`; move the read into the handler (\`onClick={() => handle(x())}\`)
 - \`<Show when={items().length}>\` — works (truthy check), but be explicit: \`<Show when={items().length > 0}>\`
 - \`<Show when={signal}>\` (bare reference) — relies on the compiler's signal auto-call to rewrite to \`when={signal()}\`. Works defensively but use \`when={() => signal()}\` for explicit accessor semantics across the entire reactive lifecycle.`,
@@ -1019,7 +1029,7 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
 <Suspense fallback={<Spinner />}>
   <Settings />
 </Suspense>`,
-    notes: `Wrap a dynamic import for code splitting. Returns a component that integrates with \`Suspense\` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by \`lazy()\` itself: the chunk is requested on first use (the first render, a \`Suspense\` / SSR / hydration loading check, or \`preload()\`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an \`ErrorBoundary\` shows its fallback), and the next use — the boundary's \`reset()\`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). In the browser every place that waited for a load shares its failure: each shows it, and none of those renders calls the loader again. A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — \`preload()\` it to fetch both at once. Takes no options; \`@pyreon/router\`'s \`lazy(loader, { loading, error })\` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: \`renderToStream\` resolves it inside the Suspense boundary after flushing the fallback, and \`renderToString\` renders the loaded content. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a \`Suspense\`. See also: Suspense, Dynamic.`,
+    notes: `Wrap a dynamic import for code splitting. Returns a component that integrates with \`Suspense\` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by \`lazy()\` itself: the chunk is requested on first use (the first render, a \`Suspense\` / SSR / hydration loading check, or \`preload()\`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an \`ErrorBoundary\` shows its fallback), and the next use — the boundary's \`reset()\`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). In the browser every place that waited for a load shares its failure: each shows it, and none of those renders calls the loader again. A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — \`preload()\` it to fetch both at once. Takes no options; \`@pyreon/router\`'s \`lazy(loader, { loading, error })\` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: \`renderToStream\` resolves it inside the Suspense boundary after flushing the fallback, and \`renderToString\` renders the loaded content. The loader runs outside of the request, because the chunk is loaded once for all requests. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a \`Suspense\`. See also: Suspense, Dynamic.`,
     mistakes: `- Expecting a module-level \`lazy()\` to prefetch its chunk — nothing loads until the component renders. Call \`Settings.preload()\` (on hover, on idle) to start it early
 - Passing an options object (\`lazy(load, { loading })\`) — that is \`@pyreon/router\`'s route \`lazy\`; use \`<Suspense fallback>\` and \`<ErrorBoundary>\` around a core \`lazy\``,
   },
@@ -1093,7 +1103,7 @@ const Badge = () => {
     mistakes: `- Calling \`useColorMode()()\` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders
 - Adding a separate mode prop to each library component — \`<PyreonUI mode>\` or \`<ColorModeProvider mode>\` sets it for everything below; a component that takes its own mode prop should treat it as an override of \`useColorMode()\`, not the source
 - Reading \`matchMedia('(prefers-color-scheme: dark)')\` directly — it ignores both an app's pinned mode and the page's declared \`color-scheme\`
-- Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's`,
+- Calling it in an event handler, a timer or after an \`await\` — no component is active there, so it returns the mode of the page and the system, not a provider's (dev warns once); call it in setup and call the accessor in the handler`,
   },
 
   'core/splitProps': {
@@ -1103,8 +1113,7 @@ const Badge = () => {
   return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }`,
     notes: 'Split a props object into two parts: the picked keys and the rest. Both halves preserve signal reactivity — reads through either half still track the original reactive prop getters. This is the Pyreon replacement for `const { x, ...rest } = props` destructuring, which captures values once and loses reactivity. See also: mergeProps, cx.',
-    mistakes: `- Spreading \`rest\` on an HTML element in a form that reads it once: an attribute after the spread (\`<button {...rest} class="btn">\`), a component written inside (\`<button {...rest}><Icon /></button>\`) or a self-closing tag (\`<input {...rest} />\`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, \`<input {...rest} value={props.value} />\`
-- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
+    mistakes: `- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
 - Passing a non-props object — \`splitProps\` relies on reactive getter descriptors that the compiler creates on props objects
 - Forgetting that symbol-keyed props are preserved — \`splitProps\` uses \`Reflect.ownKeys\` so symbols (like \`REACTIVE_PROP\`) survive
 - Calling \`props.hasOwnProperty(k)\` or \`props.toString()\` — a component that receives ANY reactive (compiler-wrapped) prop gets a NULL-prototype props object, while a component with only static props gets the plain object it was passed; the prototype depends on the call site. Use \`Object.hasOwn(props, k)\` or \`k in props\`, and \`String(props.x)\`. The \`*-compat\` layers restore \`Object.prototype\` before third-party code sees props`,
@@ -1142,17 +1151,23 @@ const merged = mergeProps(defaults, filtered)`,
     </>
   )
 }`,
-    notes: 'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Use for `id`/`for`/`aria-*` attribute pairing in components. See also: splitProps.',
+    notes: 'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. The content of a `<Portal>`, which the server does not render, has its own too (`pyreon-p1-…`). It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser. Use for `id`/`for`/`aria-*` attribute pairing in components. See also: splitProps.',
   },
 
   'core/Portal': {
-    signature: '<Portal target={element}>{children}</Portal>',
-    example: `<Portal target={document.body}>
+    signature: '<Portal target?={element | () => element}>{children}</Portal>',
+    example: `<Portal>
   <div class="modal-overlay">
     <div class="modal">Content</div>
   </div>
-</Portal>`,
-    notes: 'Render children into a DOM element outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. See also: Dynamic.',
+</Portal>
+
+// An element of your own, looked up when the Portal mounts:
+<Portal target={() => document.getElementById('modals')}><Toolbar /></Portal>`,
+    notes: 'Render children into a DOM element outside the component tree: `document.body`, or the `target` you pass (an element or a shadow root, or a function that returns it when the Portal mounts). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. The server renders nothing for a Portal and does not run its content; hydration mounts it in the browser. See also: Dynamic.',
+    mistakes: `- \`target={document.body}\` in a component that also renders on the server — the prop is evaluated before the Portal exists and throws "document is not defined". Leave \`target\` out, or pass a function
+- A \`target\` function whose element is not in the document yet, e.g. one created by the same first render as the Portal — the Portal renders nothing. Put the element in \`index.html\`, or open the Portal later
+- Relying on \`useHead()\` or a query inside a Portal for the server response — the content first runs in the browser. Put it outside the Portal`,
   },
 
   'core/mapArray': {
@@ -1196,9 +1211,9 @@ export const RouterView = nativeCompat(function RouterView(props) {
   provide(RouterContext, ...)
   return <div>{children}</div>
 })`,
-    notes: `Mark a Pyreon framework component as "self-managing" so compat layers (\`@pyreon/{react,preact,vue,solid}-compat\`) skip their wrapping and route the component through Pyreon's mount path. Use on every \`@pyreon/*\` JSX component whose setup body uses \`provide()\` / lifecycle hooks / signal subscriptions — wrapping breaks those by running the body inside the compat layer's render context instead of Pyreon's. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (\`Symbol.for("pyreon:native-compat")\`), so framework and compat sides share it without an import dependency between them. The compat layers read it through \`isNativeCompat()\` from \`@pyreon/core/compat\`, an internal subpath with no semver promise. See also: createContext, provide.`,
-    mistakes: `- Forgetting to mark a new framework JSX export — under compat mode, the component's \`provide()\` / \`onMount()\` calls fail with "called outside component setup" warnings and the rendered DOM silently breaks.
-- Marking user-app components — only \`@pyreon/*\` framework components that already manage their own reactivity should be marked. User components in compat mode are SUPPOSED to be wrapped (that's how they get re-render-on-state-change semantics).`,
+    notes: `Mark a Pyreon component as "self-managing" so compat layers (\`@pyreon/{react,preact,vue,solid,svelte}-compat\`) skip their wrapping and route the component through Pyreon's mount path. Use on every \`@pyreon/*\` JSX component whose setup body uses \`provide()\` / lifecycle hooks / signal subscriptions, and on your own Pyreon components. In a React or Preact app an unmarked body runs again with each render: its hooks and effects start again, and a signal made in it goes back to its first value. A marked one runs once. In a Vue, Solid or Svelte app every child, marked or not, is mounted again when its parent renders again, so keep state that has to last outside of it. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (\`Symbol.for("pyreon:native-compat")\`), so framework and compat sides share it without an import dependency between them. The compat layers read it through \`isNativeCompat()\` from \`@pyreon/core/compat\`, an internal subpath with no semver promise. See also: createContext, provide.`,
+    mistakes: `- Forgetting to mark a new framework JSX export — in a React or Preact app its body runs again with each render, so \`onMount()\` runs again and a signal made in the body loses its value.
+- Marking a component written for the framework of the layer, with \`useState\`, \`ref()\` or \`createSignal\` — it is SUPPOSED to be wrapped (that's how it gets re-render-on-state-change semantics), and the hooks of the layer fail in a marked component.`,
   },
 
   'core/Defer': {
@@ -3589,8 +3604,8 @@ hydrateIslands({
   'server/hydrateIslandsAuto': {
     signature: 'hydrateIslandsAuto(registry: AutoIslandRegistry, options?: HydrateIslandsOptions): () => void',
     example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)`,
@@ -3603,8 +3618,8 @@ hydrateIslandsAuto(registry)`,
   'server/islandsOnlyPages': {
     signature: 'islandsOnlyPages(start: () => () => void): IslandsOnlyPages',
     example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })`,
@@ -3634,14 +3649,14 @@ startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAut
   // <gen-docs:api-reference:start @pyreon/runtime-dom>
 
   'runtime-dom/mount': {
-    signature: 'mount(root: VNodeChild, container: Element): () => void',
+    signature: 'mount(root: VNodeChild, container: Element | ShadowRoot): () => void',
     example: `import { mount } from "@pyreon/runtime-dom"
 
 const dispose = mount(<App />, document.getElementById("app")!)
 
 // To unmount:
 dispose()`,
-    notes: 'Mount a VNode tree into a container element. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message. See also: hydrateRoot.',
+    notes: 'Mount a VNode tree into a container, an element or a shadow root. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message. See also: hydrateRoot.',
     mistakes: `- \`createRoot(container).render(<App />)\` — Pyreon uses a single function call: \`mount(<App />, container)\`
 - \`mount(<App />, document.getElementById("app"))\` without \`!\` — getElementById returns \`Element | null\`. The runtime throws in dev if null, but TypeScript needs the assertion
 - \`mount(<App />, document.body)\` — mounting directly to body is discouraged; use a dedicated container element
@@ -3649,7 +3664,7 @@ dispose()`,
   },
 
   'runtime-dom/hydrateRoot': {
-    signature: 'hydrateRoot(container: Element, root: VNodeChild): () => void',
+    signature: 'hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void',
     example: `import { hydrateRoot } from "@pyreon/runtime-dom"
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
@@ -3670,7 +3685,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 .fade-enter-from, .fade-leave-to { opacity: 0 }
 */`,
-    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
+    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount; an element that hydration takes over does not enter, because the visitor already sees it. A phase ends when every CSS transition and animation it started, on the element or inside it, has finished; if it started none (no CSS, or CSS that turns motion off for `prefers-reduced-motion`), it ends in the next frame. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
     mistakes: `- Omitting \`show\` — it is REQUIRED; Transition drives visibility itself, so a plain child with no \`show\` will not animate
 - Wrapping the child in a \`<Show>\` — \`show\` already toggles visibility; a nested \`<Show>\` double-gates it
 - Missing CSS classes — \`<Transition name="fade">\` does nothing without \`.fade-enter-active\` / \`.fade-leave-active\` CSS
@@ -3719,7 +3734,7 @@ _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __d0 = _bindText(text, __t0)
   return () => { __d0() }
 })`,
-    notes: 'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and its next use rebuilds it, whichever boundary mounts it again: `mountChild`, the keyed reconciler, hydration), `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace), and `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper); the compiler decides both from the root tag, so the runtime carries no tag list. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically. See also: _bindText, _bindDirect.',
+    notes: `Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a \`<template>\` ONCE per distinct string (module-level cache); every call \`cloneNode(true)\`s the content and invokes \`bind(root)\` — which wires reactive bindings and returns the cleanup. Returns a \`NativeItem\` (the element and its cleanup) that \`mountChild\`/\`hydrateRoot\` consume directly. Sole-dynamic-text children arrive with a BAKED \`" "\` placeholder text node in the html (grabbed via \`.firstChild\` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: \`1\` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a \`key\`, a direct child of an element, a fragment or a component, and any other element that is a value (a \`const\`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); \`2\` when the template is rooted at a bare SVG element such as \`<g>\` or \`<path>\` (the string is parsed inside an \`<svg>\` wrapper so it lands in the SVG namespace); \`4\` when it is rooted at a bare MathML element such as \`<mi>\` or \`<mrow>\` (parsed inside a \`<math>\` wrapper). The compiler decides both from the root tag, so the runtime carries no tag list. \`8\` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. \`64\` marks a root at a tag HTML shares with SVG (\`<a>\`, \`<title>\`, \`<script>\`, \`<style>\`, \`<font>\`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a \`<div>\` and SVG under an \`<svg>\`, as the browser reads the server's markup. The optional fourth argument is the JSX \`key\` of a keyed root (\`<tr key={row.id}>\`, flag \`1\` always set): the item carries it as \`key\`, the same field a VNode carries its key in, so the keyed \`.map()\` reconciler and components reading the keys of their children see it unchanged. \`bind\` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: \`((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)\`. Not intended for direct use — the JSX compiler emits \`_tpl()\` calls automatically. See also: _bindText, _bindDirect.`,
     mistakes: `- COMPILER-EMITTED — never hand-write \`_tpl()\`; the html string + the bind walks (\`.firstChild\`/\`.nextSibling\` captures) are generated to match the JSX exactly, and a hand-written mismatch corrupts the ref walks
 - The html is parsed + cached per DISTINCT string (module-level) then \`cloneNode(true)\`d — a dynamically-built html string defeats the cache (a \`<template>\` parse per unique string)
 - Bindings run against the CLONE after ALL node references are captured (the two-phase ref-hoist) — this is what keeps a dynamic slot before static siblings from corrupting their walks; the capture-before-mutate ordering is load-bearing, not cosmetic`,
@@ -3775,6 +3790,37 @@ declare function reportToTelemetry(name: string, data: unknown): void`,
 - Treating a report as a failure — hydration has already corrected the DOM; the report says the server and client rendered different output (time, locale, random ids, client-only state), which is the bug to fix`,
   },
 
+  'runtime-dom/trackInputLimits': {
+    signature: 'trackInputLimits(): void',
+    example: `import { h } from "@pyreon/core"
+import { mount, trackInputLimits } from "@pyreon/runtime-dom"
+
+trackInputLimits()
+mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // shows 150, not 100`,
+    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, so call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, in \`h()\`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in the next release (not published yet).`,
+    mistakes: `- Calling it in an app that writes \`<input type="range">\` in JSX: the compiler does that already, also with a spread beside the literal \`type\`
+- Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app's value returns when the limits allow it`,
+  },
+
+  'runtime-dom/trackSelectOptions': {
+    signature: 'trackSelectOptions(): void',
+    example: `import { h, For } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { mount, trackSelectOptions } from "@pyreon/runtime-dom"
+
+const names = signal<string[]>([])
+
+trackSelectOptions()
+mount(
+  h("select", { value: "b" }, h(For, { each: names, by: (n: string) => n, children: (n: string) => h("option", { value: n }, n) })),
+  document.body,
+)
+names.set(["a", "b"]) // selects "b"`,
+    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in the next release (not published yet).',
+    mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
+- Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
+  },
+
   'runtime-dom/__PYREON_DEVTOOLS__': {
     signature: 'window.__PYREON_DEVTOOLS__: { version; getComponentTree(); getAllComponents(); highlight(id); onComponentMount(cb); onComponentUnmount(cb); enableOverlay(); disableOverlay(); reactive: PyreonReactiveDevtools }',
     example: `// In the browser console (after the app has mounted):
@@ -3806,7 +3852,7 @@ const html = await renderToString(<App />)`,
   },
 
   'runtime-server/renderToStream': {
-    signature: 'renderToStream(root: VNode | null, options?: { signal?: AbortSignal; suspenseTimeoutMs?: number; nonce?: string; shellPrefix?: () => string; interleave?: () => string; onFlowControl?: (thrown: unknown) => void }): ReadableStream<string>',
+    signature: 'renderToStream(root: VNode | null, options?: { signal?: AbortSignal; suspenseTimeoutMs?: number; nonce?: string; shellPrefix?: () => string; interleave?: () => string; onFlowControl?: (thrown: unknown) => void }): ReadableStream<Uint8Array>',
     example: `import { renderToStream } from "@pyreon/runtime-server"
 
 return new Response(renderToStream(<App />, {
@@ -3815,10 +3861,12 @@ return new Response(renderToStream(<App />, {
 }), {
   headers: { "content-type": "text/html" },
 })`,
-    notes: `Render to a Web-standard \`ReadableStream<string>\` with true progressive flushing — synchronous subtrees enqueue immediately, async component boundaries are awaited in order. Suspense boundaries stream OUT OF ORDER: the fallback is emitted inline at once, and the resolved children arrive later as a \`<template>\` + a tiny inline swap \`<script>\` that replaces the placeholder client-side — without blocking the rest of the page. Each call gets its own isolated ALS context stack. A Suspense boundary that does not resolve within the per-boundary timeout (default 30_000 ms, configurable via \`options.suspenseTimeoutMs\`; pass \`Infinity\` to disable) leaves its fallback in place and a dev-mode warning fires; a boundary that throws also leaves the fallback (no swap script emitted). Pass \`options.signal\` (e.g. \`Request.signal\`) to abort pending Suspense work when the consumer disconnects. Pass \`options.nonce\` (the per-request CSP nonce) and every inline \`<script>\`/\`<style>\` the stream emits carries it, so a strict \`script-src 'nonce-…'\` policy admits the Suspense swaps; \`@pyreon/server\` forwards \`ctx.locals.cspNonce\` automatically. Pass \`options.shellPrefix\` and it is called once, at the stream's FIRST flush point (the shell's first real wait outside a pending Suspense boundary: an awaited async component, a \`lazy()\` whose chunk is still loading, a Promise child or an async template hole; its first 4 KB batch; or the end of the shell, whichever comes first), and its return goes out ahead of everything rendered so far in the first chunk; nothing is delayed beyond the synchronous render up to that point, and what that render collected (the document \`<head>\`) can be written in front of it. Pass \`options.interleave\` and its non-empty return is written at the top level of the output after the shell, after each resolved boundary's swap and before the stream ends. \`onFlowControl(thrown)\` is called with each \`redirect()\` / \`notFound()\` a component threw that the stream contained (the component left out, or a late boundary keeping its fallback): the stream cannot answer it with a status once the response started, so the host decides (\`@pyreon/server\` answers a \`redirect()\` with a 3xx before the headers, a client-side redirect after). A throwing hook is logged and skipped. Both options were added in 0.56. \`@pyreon/server\`'s stream mode uses both for \`useHead()\`. A late Suspense boundary resolves with the context stack of the moment it was created, so it reads its ancestors' providers (router, head, theme, locale) as it does in string mode. See also: renderToString.`,
+    notes: `Render to a Web-standard \`ReadableStream<Uint8Array>\` (UTF-8 since 0.60, strings before) that a \`Response\` takes as its body in Node, Bun, Deno and edge runtimes, with true progressive flushing — synchronous subtrees enqueue immediately, async component boundaries are awaited in order. Suspense boundaries stream OUT OF ORDER: the fallback is emitted inline at once, and the resolved children arrive later as a \`<template>\` + a tiny inline swap \`<script>\` that puts them in place of the fallback — without blocking the rest of the page. Each call gets its own isolated ALS context stack. A Suspense boundary that does not resolve within the per-boundary timeout (default 30_000 ms, configurable via \`options.suspenseTimeoutMs\`; pass \`Infinity\` to disable) leaves its fallback in place and a dev-mode warning fires; a boundary that throws also leaves the fallback (no swap script emitted). Pass \`options.signal\` (e.g. \`Request.signal\`) to abort pending Suspense work when the consumer disconnects. Pass \`options.nonce\` (the per-request CSP nonce) and every inline \`<script>\`/\`<style>\` the stream emits carries it, so a strict \`script-src 'nonce-…'\` policy admits the Suspense swaps; \`@pyreon/server\` forwards \`ctx.locals.cspNonce\` automatically. Pass \`options.shellPrefix\` and it is called once, at the stream's FIRST flush point (the shell's first real wait outside a pending Suspense boundary: an awaited async component, a \`lazy()\` whose chunk is still loading, a Promise child or an async template hole; its first 4 KB batch; or the end of the shell, whichever comes first), and its return goes out ahead of everything rendered so far in the first chunk; nothing is delayed beyond the synchronous render up to that point, and what that render collected (the document \`<head>\`) can be written in front of it. Pass \`options.interleave\` and its non-empty return is written at the top level of the output after the shell, after each resolved boundary's swap and before the stream ends. \`onFlowControl(thrown)\` is called with each \`redirect()\` / \`notFound()\` a component threw that the stream contained (the component left out, or a late boundary keeping its fallback): the stream cannot answer it with a status once the response started, so the host decides (\`@pyreon/server\` answers a \`redirect()\` with a 3xx before the headers, a client-side redirect after). A throwing hook is logged and skipped. Both options were added in 0.56. \`@pyreon/server\`'s stream mode uses both for \`useHead()\`. A late Suspense boundary resolves with the context stack of the moment it was created, so it reads its ancestors' providers (router, head, theme, locale) as it does in string mode. See also: renderToString.`,
     mistakes: `- Assuming Suspense children arrive in source order — they are swapped in as each boundary resolves; the fallback ships first, resolved content can arrive in any order
 - Expecting \`@pyreon/head\` tags registered inside a Suspense child that resolves after the shell to be in the document \`<head>\` bytes — the head leaves with the shell. \`@pyreon/server\` delivers them with an inline script after the boundary (crawlers that do not run scripts see only the shell's head); put a page's title and SEO meta outside Suspense
+- Giving a boundary a fallback that is not allowed where it stands, like a \`<div>\` between the rows of a \`<tbody>\`: the browser moves it out of the table while it reads the page, and it stays there when the content arrives. The fallback goes out without an element around it, so in a \`<tbody>\` it is a \`<tr>\`, in a \`<select>\` an \`<option>\`, in an \`<svg>\` a shape
 - Treating a timed-out boundary as an error of the request — by design the fallback simply stays, with a dev-mode \`console.warn\`. The page is not whole, though: ISR does not store it, and \`prerender()\` reports its path as an error. Tune \`options.suspenseTimeoutMs\` to match your SLA (5_000–10_000 typical for user-facing apps; \`Infinity\` to disable entirely for export jobs / reports)
+- Reading the chunks as strings — they are bytes. Pipe the stream through \`new TextDecoderStream()\`, or use \`await new Response(stream).text()\` in a test
 - Buffering the whole stream before responding — that throws away the progressive-flush benefit; pass the stream straight into the \`Response\`
 - Forgetting \`signal: req.signal\` — without it, in-flight Suspense work keeps running (and tries to write to a closed stream) after the consumer disconnects`,
   },
@@ -4997,14 +5045,18 @@ errorFromStatus(422).retryable   // => false`,
   'upload/chunkedTransport': {
     signature: '(options: { url, chunkSize?, parallel?, checksum?, headers?, withCredentials?, timeout? }) => Transport',
     example: `typeof chunkedTransport({ url: '/api/uploads' }).upload   // => 'function'`,
-    notes: '[EXPERIMENTAL] A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state). A reference handler for the contract is on the docs page. See also: createResumeStore, s3Transport, tusTransport. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] A generic resumable upload in parts with a small server contract: `POST BASE` (JSON `{ name, size, type, chunkSize, meta }`, answers `{ uploadId }`), `GET BASE/:id` (`{ received: number[] }`; with an index that is no part of this file the list is not used and every part is sent), `PUT BASE/:id/parts/:n` (raw bytes, optional `x-part-sha256`), `POST BASE/:id/complete` (answers the result, also when it is asked twice; 404 or another 4xx for an upload the server does not know; or 409 with `{ missing: number[] }`: the transport sends exactly those parts and asks once more; a second 409 in the same attempt, or one without a valid list, fails the file), `DELETE BASE/:id`. The file is sliced with `Blob.slice`, `parallel` parts at a time (default 3), each with real progress; after every part the state is saved so a retry, a pause or a reload continues from the parts the server has (its list of parts wins over the saved state); a 404 or 410 for a saved upload starts a new one. A reference handler for the contract is on the docs page. See also: createResumeStore, s3Transport, tusTransport. Added in v0.53.0.',
   },
 
   'upload/s3Transport': {
     signature: '(options: { presign, multipart?, partSize?, parallel?, withCredentials? }) => Transport',
-    example: `typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key' }) }).upload   // => 'function'`,
-    notes: '[EXPERIMENTAL] Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. A file up to `partSize` is one presigned `PUT`; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header. Added in v0.53.0.',
-    mistakes: '- Presigned URLs that are not scoped: one key, one method, a short expiry, a content-length range for single uploads',
+    example: `typeof s3Transport({ presign: async () => ({ url: 'https://bucket.invalid/key', key: 'key' }) }).upload   // => 'function'`,
+    notes: '[EXPERIMENTAL] Upload straight to S3 (or R2, MinIO, anything with presigned URLs) with no SDK. `file.result()` is `{ key, size }` (`S3Result`), for a small file and for a big one. A file up to `partSize` is one presigned `PUT`: `presign` answers the `url` and the `key` it is signed for, and without a key the file fails before anything is sent; a bigger one is multipart if you give `multipart: { create, signPart, complete, abort?, list? }`: your server creates the upload and signs each part, the browser sends the parts with progress and collects the ETags, your server completes it and answers `{ key, size }`, with more fields if you like. The part size is at least 5 MiB and never needs more than 10,000 parts. Resumable: the upload id and the parts with their ETags are saved after each part, and `list` (your `ListParts`) confirms which exist (with a part number that is no part of this file it is not used, and every part is sent). When a saved upload is gone, a new one starts: your functions tell the transport by rejecting with an error whose `status` is 404 or 410 (`errorFromStatus(response.status)`). A part the store answers 403 (the URL expired) is signed and sent once more. Cancelling calls `abort`. The bucket CORS rule must expose the `ETag` header. Added in v0.53.0.',
+    mistakes: `- Saving the key from \`file.result()\` as it is: it returned through the browser, so your server must check that it belongs to the signed-in user
+- Presigned URLs that are not scoped: one key, one method, a short expiry, a content-length range for single uploads
+- Functions that return the JSON of an error answer: check \`response.ok\` and throw \`errorFromStatus(response.status)\`, or a failed \`complete\` is taken as the result
+- A \`complete\` that answers an error when it is asked twice: it is asked again when its first answer was lost, so answer the finished result, or the whole file is sent a second time
+- A \`complete\` that answers 500 for an upload your server does not know: the transport takes that for a busy server and never starts a new upload. Answer 404 or another 4xx`,
   },
 
   'upload/tusTransport': {
@@ -5073,7 +5125,7 @@ fileValidator({ rules: { maxFiles: 1 } })([new File([], 'a'), new File([], 'b')]
   'upload/Transport': {
     signature: 'interface Transport { upload(file, ctx: { signal, onProgress, resumeState?, saveResumeState }): Promise<unknown> }',
     example: `const t: Transport = { upload: async () => 'ok' }`,
-    notes: '[EXPERIMENTAL] Sends one file. Resolve with what the server returned; reject with an `UploadError`. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] Sends one file. Resolve with what the server returned; reject with an `UploadError`. `ctx.saveResumeState(state)` keeps what the next attempt needs (it gets it as `ctx.resumeState`); `ctx.saveResumeState(undefined)` drops it, for an upload the server no longer has. Added in v0.53.0.',
   },
 
   'upload/FileRule': {
@@ -7187,7 +7239,10 @@ onMount(() => push.start((handlers) => {
   'hooks/usePayments': {
     signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsStarted(): PyreonProductsLoad; productsLoaded(load, products): void; productsFailed(load, failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
     example: `// Your own provider. Each action reports its result WITH the operation it was handed.
-// (Native: lowering this object literal to PyreonPaymentActions is tracked in #5105.)
+// Web only as written: on iOS and Android the { purchase, restore } literal is built as the
+// runtime's PyreonPaymentActions, but a handler that chains a Promise (.then / await) does not
+// build there yet (#5487). Natively, use pay.connectStore([...]) or handlers that report
+// through their token without waiting on a Promise.
 declare const store: {
   buy(productId: string): Promise<void>
   restorePurchases(): Promise<string[]>
@@ -10661,15 +10716,15 @@ export { readable as default } from '@pyreon/lint/oxfmt'
 
   'lint/no-process-dev-gate': {
     signature: 'rule: pyreon/no-process-dev-gate (architecture, error, auto-fixable)',
-    example: `// ❌ Wrong — dead code in real Vite browser bundles
-const __DEV__ = typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
-if (__DEV__) console.warn('hello')
+    example: `// ❌ Wrong — dead code in the browser build
+if (typeof process !== 'undefined' && process.env.NODE_ENV !== 'production') console.warn('hello')
 
-// ✅ Correct — Vite literal-replaces import.meta.env.DEV at build time
-// @ts-ignore — provided by Vite/Rolldown at build time
-const __DEV__ = import.meta.env?.DEV === true
-if (__DEV__) console.warn('hello')`,
-    notes: `The \`typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'\` pattern works in vitest (Node, \`process\` is defined) but is silently dead code in real Vite browser bundles because Vite does NOT polyfill \`process\` for the client. Every \`console.warn\` gated on the broken constant never fires for real users in dev mode — unit tests pass while users get nothing. Use \`import.meta.env.DEV\` instead — Vite/Rolldown literal-replace it at build time, prod tree-shakes the warning to zero bytes, and vitest sets it to \`true\` automatically. Server-only packages (\`zero\`, \`core/server\`, \`core/runtime-server\`, \`vite-plugin\`, \`cli\`, \`lint\`, \`mcp\`, \`storybook\`, \`typescript\`) and test files are exempt. Reference implementation: \`packages/fundamentals/flow/src/layout.ts:warnIgnoredOptions\`. The rule has an auto-fix that replaces the broken expression with \`import.meta.env?.DEV === true\`. See also: require-browser-smoke-test.`,
+// ❌ Wrong in a library — only Vite and Rolldown replace it
+if (import.meta.env.DEV) console.warn('hello')
+
+// ✅ Correct — every bundler replaces it
+if (process.env.NODE_ENV !== 'production') console.warn('hello')`,
+    notes: `Reports two dev gates that some bundlers leave dead. \`typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'\` works in vitest, but Vite does not polyfill \`process\` for the browser, so there the warning behind it never fires. \`import.meta.env.DEV\` is replaced by Vite and Rolldown only, so in a library it is \`undefined\` for everyone who builds with another bundler; in an application (a package without \`main\`, \`module\`, \`browser\` and \`exports\`) it is fine and not reported. A \`private\` workspace package that has one of them is a library, because other packages import it. Use the bare \`process.env.NODE_ENV !== 'production'\`, which every bundler replaces; the auto-fix writes it. Test files are exempt, and server-only folders can be with \`exemptPaths\`. See also: require-browser-smoke-test.`,
     mistakes: `- Copying the \`typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'\` pattern from existing codebases — it works in Node but is dead in browser bundles
 - Trying to test with \`delete globalThis.process\` — vitest's own \`import.meta.env\` depends on \`process\`, so deleting it breaks the FIXED gate too (not because the gate is wrong, but because vitest can't resolve it)
 - Adding \`process: { env: { ... } }\` polyfills to vite.config.ts as a workaround — fix the source instead
@@ -11028,23 +11083,13 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
 
 // mode="system" auto-detects OS dark mode via prefers-color-scheme
 // inversed flips the resolved mode (light↔dark)`,
-    notes: `Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched \`theme\` object (merge with defaults via \`enrichTheme()\`), a \`mode\` of \`'light' | 'dark' | 'system'\`, and an optional \`inversed\` flip. When \`mode='system'\`, the provider subscribes to \`matchMedia('(prefers-color-scheme: dark)')\` and re-resolves the mode reactively. Calls \`init()\` internally so consumers don\\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under \`init({ cssVariables: true })\` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s \`themeToCssVars\`), writes the \`:root\` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree, and renders a layout-neutral \`display: contents\` wrapper carrying the mode attribute — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn), nested \`inversed\` providers scope via the CSS cascade, and SSR ships the right mode server-rendered. See also: useMode, enrichTheme, init.`,
+    notes: `Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched \`theme\` object (merge with defaults via \`enrichTheme()\`), a \`mode\` of \`'light' | 'dark' | 'system'\`, and an optional \`inversed\` flip. When \`mode='system'\`, the provider subscribes to \`matchMedia('(prefers-color-scheme: dark)')\` and re-resolves the mode reactively. Calls \`init()\` internally so consumers don\\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under \`init({ cssVariables: true })\` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s \`themeToCssVars\`), writes the \`:root\` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree and writes the mode attribute to \`<html>\` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral \`display: contents\` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper. See also: enrichTheme, init.`,
     mistakes: `- Hand-wiring the theme, mode and config contexts separately — \`PyreonUI\` is the single provider covering all three
 - Flipping \`init({ cssVariables })\` after the first render — the switch is a boot-time contract; theme-resolution caches across the ui-system assume it does not change mid-session
 - Expecting \`mode(a, b)\` pairs with NUMBER values to unit-convert under \`cssVariables\` — pairs are emitted verbatim into CSS custom properties; pass unit-complete strings
 - Forgetting \`enrichTheme()\` — raw theme objects miss default breakpoints / spacing / unit utilities
 - Destructuring \`props\` inside the provider — components run once; destructuring captures values at setup. Read \`props.mode\` lazily inside reactive scopes
 - Re-augmenting the \`ThemeDefault\` / \`StylesDefault\` interfaces in your app — \`@pyreon/ui-theme\` already augments them; double-augmentation throws TS2320`,
-  },
-
-  'ui-core/useMode': {
-    signature: `useMode(): 'light' | 'dark'`,
-    example: `import { useMode } from "@pyreon/ui-core"
-
-const Badge = () => <span>Mode: {useMode()}</span> // follows every change`,
-    notes: `Returns the mode of the nearest \`PyreonUI\` as a string, \`'light'\` or \`'dark'\`, with \`mode='system'\` and \`inversed\` worked out. A call directly in JSX or in an effect follows every change. A value kept in a \`const\` does not. Everywhere else use \`useColorMode()\` from \`@pyreon/core\`: call it once in the component, and it returns a function. See also: PyreonUI.`,
-    mistakes: `- Keeping the value: \`const mode = useMode()\` in a component body is the mode of that moment and never changes. Use \`const mode = useColorMode()\` and read \`mode()\`
-- Using \`useMode()\` without a \`PyreonUI\` around it: it always returns \`light\``,
   },
 
   'ui-core/useThemeValue': {
@@ -11076,7 +11121,7 @@ const Badge = () => <span>Mode: {useMode()}</span> // follows every change`,
 
 // In your document <head>, before the app bundle:
 // <script>{cssVariablesPrePaintScript()}</script>`,
-    notes: 'Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `themeScript` export, which writes the same attribute.) See also: PyreonUI.',
+    notes: 'Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else (only in a browser without `matchMedia`) `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `themeScript` export, which writes the same attribute.) See also: PyreonUI.',
     mistakes: `- Placing it at end-of-body instead of <head> — it must run before first paint; an in-body script can flash on a streamed/large document
 - Using it without the ROOT PyreonUI under cssVariables — the script fixes the PRE-hydration paint; the root provider keeps documentElement in sync AFTER hydration. Both are needed
 - Expecting it to cover a hardcoded \`mode="dark"\` SSR app with no stored preference — the mode lives only in the app JSX; stamp \`<html data-theme="dark">\` server-side for that case`,
@@ -11093,22 +11138,21 @@ init({ cssVariables: true, styleExtraction: true })`,
 - Calling it redundantly alongside \`<PyreonUI>\` — the provider already calls \`init()\` with its own props on every mount; a second manual call can race the provider's own config depending on mount order`,
   },
 
-  'ui-core/get / set / merge / pick / omit / isEmpty / isEqual': {
-    signature: 'get(obj, path, default?) · set(obj, path, value) · merge(target, ...sources) · pick(obj, keys?) · omit(obj, keys?) · isEmpty(value) · isEqual(a, b)',
-    example: `import { get, set, merge, pick, omit, isEqual } from '@pyreon/ui-core'
+  'ui-core/get / set / merge / pick / omit / isEmpty': {
+    signature: 'get(obj, path, default?) · set(obj, path, value) · merge(target, ...sources) · pick(obj, keys?) · omit(obj, keys?) · isEmpty(value)',
+    example: `import { get, set, merge, pick, omit } from '@pyreon/ui-core'
 
 get({ a: { b: [1, 2] } }, 'a.b[1]')        // 2
 get({}, 'missing.path', 'fallback')        // 'fallback'
 set({}, 'a.b', 1)                          // { a: { b: 1 } }
 merge({ a: 1 }, { b: 2 }, { a: 3 })        // { a: 3, b: 2 }
 pick({ a: 1, b: 2, c: 3 }, ['a', 'c'])     // { a: 1, c: 3 }
-omit({ a: 1, b: 2 }, ['a'])                // { b: 2 }
-isEqual({ x: [1] }, { x: [1] })            // true`,
-    notes: `Zero-dependency object utilities the ui-system builds its HOC/prop pipelines on — \`@pyreon/lodash\` without the dependency. \`get\`/\`set\` take a dot-or-bracket PATH string or a pre-split array (\`"a.b[0].c"\` or \`["a","b",0,"c"]\`) and both refuse \`__proto__\`/\`prototype\`/\`constructor\` segments (prototype-pollution guard). \`pick\`/\`omit\` copy own-property DESCRIPTORS, not values, so getter-shaped reactive props (\`makeReactiveProps\`' \`_rp()\` wrappers) survive the copy with their subscription intact — critical for any HOC that filters props before forwarding them. \`merge\` deep-merges plain objects (arrays and non-plain objects are replaced, not merged) and mutates+returns \`target\`. \`isEqual\` is a structural deep-equal (arrays + plain objects); \`isEmpty\` is true for \`null\`/\`undefined\`/non-objects/empty arrays/objects with no own keys. See also: useStableValue.`,
+omit({ a: 1, b: 2 }, ['a'])                // { b: 2 }`,
+    notes: `Zero-dependency object utilities the ui-system builds its HOC/prop pipelines on — \`@pyreon/lodash\` without the dependency. \`get\`/\`set\` take a dot-or-bracket PATH string or a pre-split array (\`"a.b[0].c"\` or \`["a","b",0,"c"]\`) and both refuse \`__proto__\`/\`prototype\`/\`constructor\` segments (prototype-pollution guard). \`pick\`/\`omit\` copy own-property DESCRIPTORS, not values, so getter-shaped reactive props (\`makeReactiveProps\`' \`_rp()\` wrappers) survive the copy with their subscription intact — critical for any HOC that filters props before forwarding them. \`merge\` deep-merges plain objects (arrays and non-plain objects are replaced, not merged) and mutates+returns \`target\`. \`isEmpty\` is true for \`null\`/\`undefined\`/non-objects/empty arrays/objects with no own keys.`,
     mistakes: `- Reaching for a value-copying \`{ ...obj }\` / manual filter loop instead of \`pick\`/\`omit\` when the object may carry compiler-emitted reactive getter props — a plain spread reads the getter once and freezes the value; \`pick\`/\`omit\` preserve the getter
 - \`merge\` mutates its FIRST argument — pass \`merge({}, base, overrides)\` when you need an immutable result
 - \`set\` with a numeric-looking next key (\`"a.0.b"\`) creates an ARRAY at that segment, not an object — matches lodash \`set\` but can surprise a hand-rolled path builder
-- isEqual/isEmpty are NOT reactive — they compare snapshots at call time; wrap the comparison in a \`computed()\`/\`effect()\` if you need it to re-run on signal change`,
+- isEmpty is NOT reactive — it checks a snapshot at call time; wrap the check in a \`computed()\`/\`effect()\` if you need it to re-run on signal change`,
   },
 
   'ui-core/throttle': {
@@ -11160,22 +11204,14 @@ isPyreonComponent(rocketstyle(Element))  // true — IS_ROCKETSTYLE marker`,
 
   'ui-core/render': {
     signature: 'render(content?: ComponentFn | string | VNodeChild | VNodeChild[] | ((props) => VNodeChild), attachProps?): VNodeChild',
-    example: `import render from '@pyreon/ui-core'
-// (default export — most consumers reach it through resolveSlot instead)`,
+    example: `import { render } from '@pyreon/ui-core'
+
+const SaveIcon = (props: { size: number }) => <svg width={props.size} />
+
+render('Save') // text and arrays pass through
+render(SaveIcon, { size: 16 }) // a component gets the props`,
     notes: `A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean) and arrays pass through unchanged, a component function is mounted via \`h(content, attachProps)\`, a render-prop function is called with \`attachProps\`, and an already-built VNode passes through. \`key\` is stripped out of \`attachProps\` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning). See also: resolveSlot.`,
     mistakes: '- Calling it directly for a content prop that should be LIVE (reactive) — `render()` is a one-shot resolve; wrap the call in `() => render(...)` inside a reactive accessor, or prefer `resolveSlot()` which is built for exactly this',
-  },
-
-  'ui-core/useStableValue': {
-    signature: 'useStableValue<T>(value: T): T',
-    example: `import { useStableValue } from '@pyreon/ui-core'
-
-// options is a fresh object literal every call — useStableValue keeps
-// its IDENTITY stable across calls that produce a deep-equal result
-const options = useStableValue({ page: page(), size: 20 })`,
-    notes: 'Returns a referentially-stable version of `value` — the returned reference only changes when the new value is no longer deeply equal (`isEqual`) to the last one it returned. Backed by a signal held internally; useful for passing a freshly-constructed object/array literal (which would otherwise be a NEW reference every call) into something that memoizes on identity, without needing the caller to hoist the literal to module scope. See also: get / set / merge / pick / omit / isEmpty / isEqual.',
-    mistakes: `- Expecting it to be reactive — it returns a plain (non-accessor) value snapshotted at call time via \`.peek()\`; call \`useStableValue\` again on the next reactive re-run to get the latest stabilized value, don't cache the return across renders
-- Using it on huge or deeply-nested objects in a hot path — \`isEqual\` walks the whole structure on every call to decide whether to update`,
   },
 
   'ui-core/HTML_TAGS / HTML_TEXT_TAGS': {
@@ -11460,11 +11496,12 @@ const Button = styled("button")\`
   padding: \${(p) => (p.$compact ? "4px" : "12px")};
 \`
 // <Button $compact onClick={...}>Go</Button>  — $compact not forwarded to <button>`,
-    notes: `Component factory. \`styled('div')\`, \`styled(MyComp)\`, and \`styled.div\` (Proxy sugar) are all tagged templates returning a \`ComponentFn\` that injects a generated class. Tagged-template interpolations are called with the live \`props\` object (theme included), so a function interpolation reading \`p.theme.color\` / signal-driven values works and puts the component on the dynamic resolve path. Supports the polymorphic \`as\` prop and \`$\`-prefixed TRANSIENT props (consumed by styles, NOT forwarded to the DOM); \`innerRef\` is accepted as an alias for \`ref\`. \`options\` takes \`shouldForwardProp(prop)\` (per-component DOM prop filter — replaces the default allowlist) and \`layer\` (wrap the generated rules in \`@layer <name>\`; a NAMED \`@layer x { … }\` block written inside the template goes to the top-level layer \`x\` under the same class, not a sublayer — the framework order is \`@layer elements, rocketstyle, instance;\`, declared once per sheet). A template with NO function interpolation is resolved and injected ONCE, when the component is defined; per-definition caching keys generated classes so repeat mounts skip re-resolution. See also: css, useCSS, useTheme.`,
+    notes: `Component factory. \`styled('div')\`, \`styled(MyComp)\`, and \`styled.div\` (Proxy sugar) are all tagged templates returning a \`ComponentFn\` that injects a generated class. Over a component that \`styled()\` made, it adds a level: \`styled(Base)\` renders the element of \`Base\` with the class of \`Base\` and one of its own, whose rule always comes later, so the outer CSS wins and selectors that name the class of \`Base\` still match; the props reach the CSS of every level, \`as\` keeps the CSS of all, each level keeps its own \`layer\`, and a prop reaches the element only if the \`shouldForwardProp\` of every level allows it, a \`$\` prop never. Any other component gets the class in its \`class\` prop. Tagged-template interpolations are called with the live \`props\` object (theme included), so a function interpolation reading \`p.theme.color\` / signal-driven values works and puts the component on the dynamic resolve path. Supports the polymorphic \`as\` prop and \`$\`-prefixed TRANSIENT props (consumed by styles, NOT forwarded to the DOM); \`innerRef\` is accepted as an alias for \`ref\`. \`options\` takes \`shouldForwardProp(prop)\` (per-component DOM prop filter — replaces the default allowlist) and \`layer\` (wrap the generated rules in \`@layer <name>\`; a NAMED \`@layer x { … }\` block written inside the template goes to the top-level layer \`x\` under the same class, not a sublayer — the framework order is \`@layer elements, rocketstyle, instance;\`, declared once per sheet). A template with NO function interpolation is resolved and injected ONCE, when the component is defined; per-definition caching keys generated classes so repeat mounts skip re-resolution. See also: css, useCSS, useTheme.`,
     mistakes: `- Expecting \`$\`-prefixed props to reach the DOM — they are transient by design (consumed by the template, stripped before forwarding). Use a non-\`$\` name if the attribute must land on the element
-- Destructuring \`props\` in the interpolation (\`\${({ theme }) => …}\`) and being surprised it does not update on a whole-theme swap — read \`props.theme\` lazily; the theme context is reactive and the styled resolver re-runs on swap
+- Expecting a mounted \`styled()\` component to follow a whole-theme swap — it reads the theme once, when it mounts. rocketstyle components follow it; a plain one takes a CSS variable for a colour that changes, or is remounted
 - Passing a resolved value where a function interpolation is needed for reactivity — \`\${signal()}\` snapshots once at definition; use \`\${() => signal()}\` (or \`\${(p) => p.x}\`) to stay on the dynamic path
 - Interpolating a value the app does not control (user input, a profile colour) — an interpolation is CSS source. The sheet keeps it inside the rule of its component (a declaration that would end the rule is not used, development builds warn), but a balanced value can still add declarations, and in \`createGlobalStyle\` it is CSS for the whole page. Pass it through the \`style\` prop or a CSS variable: \`<Badge style={{ "--badge-color": user.color }} />\` with \`color: var(--badge-color)\`
+- Restyling through another component (\`styled(Plain)\` where \`Plain\` renders a \`styled()\` one, or an \`attrs()\` / \`rocketstyle()\` one) and expecting the outer CSS to win always — the rule written later wins then, which is the inner one when only it depends on props. Use \`styled(Base)\` directly, or give the inner one a \`layer\`: CSS without one wins over it
 - Using \`styled.div\` and expecting a different identity per call — the Proxy returns the same tag template fn shape; per-definition caches key on the template, not the call site
 - Enumerating the props inside an interpolation or a helper it calls (\`({ theme, ...rest }) => …\`, \`Object.keys(props)\`, \`{ ...props }\`) — the class cache records which props the styles read, and styles that enumerate them may depend on any prop, so that component's class is never cached and every mount re-resolves. Read the props you need by name
 - Calling a FUNCTION prop inside an interpolation to compute CSS — the class cache keys a function prop by presence (handlers change identity per instance), so every instance gets the first one's result. Pass the computed value as a primitive prop instead
@@ -11506,7 +11543,7 @@ const GlobalReset = createGlobalStyle\`
   body { margin: 0; font-family: \${(p) => p.theme.fonts.body}; }
 \`
 // render <GlobalReset /> once at the app root`,
-    notes: `Returns a \`ComponentFn\` that injects GLOBAL CSS (resets, \`:root\` tokens, body styles) when MOUNTED — it is not a side-effecting call. Render the returned component once near the app root. The injected rule PERSISTS for the document's lifetime, deduped by content hash — like emotion's \`injectGlobal\`, and UNLIKE styled-components' \`createGlobalStyle\`, it is NOT removed on unmount (a global reset shouldn't vanish when the mounting component re-renders away). A template with NO function interpolation is injected immediately, when \`createGlobalStyle\` is called — rendering the component is then a no-op. A template WITH function interpolations resolves when the component mounts, ONCE per mount, against its props plus a snapshot of the theme; it does not re-resolve when a signal or the theme changes later, and each distinct resolution adds another persistent rule. See also: styled, css.`,
+    notes: `Returns a \`ComponentFn\` that injects GLOBAL CSS (resets, \`:root\` tokens, body styles) when MOUNTED — it is not a side-effecting call. Render the returned component once near the app root. The injected rule PERSISTS for the document's lifetime, deduped by content hash — like emotion's \`injectGlobal\`, and UNLIKE styled-components' \`createGlobalStyle\`, it is NOT removed on unmount (a global reset shouldn't vanish when the mounting component re-renders away). A template with NO function interpolation is injected immediately, when \`createGlobalStyle\` is called — rendering the component is then a no-op. A template WITH function interpolations resolves when the component mounts, ONCE per mount, against its props plus a snapshot of the theme; it does not re-resolve when a signal or the theme changes later, and each distinct resolution adds another persistent rule. At equal specificity the later rule wins, on the server as on the client: a static global has its place where it is defined, a dynamic one comes after the static components. See also: styled, css.`,
     mistakes: `- Assuming nothing injects until render — a fully static template injects at call time (module evaluation); only a template with function interpolations waits for \`<GlobalReset />\` to mount. Mount it once near the root either way so the intent is visible
 - Expecting a dynamic global block to follow a theme or signal change — it resolves once per mount (theme snapshot); for live global values, set CSS custom properties on \`:root\` and reference them from a static global
 - Expecting the global CSS to be removed when the component unmounts — it persists (deduped by hash), matching emotion \`injectGlobal\` not styled-components. Toggle globals with a class/attribute on \`:root\`, not by mounting/unmounting the component`,
@@ -11580,15 +11617,16 @@ const shadowSheet = createSheet({ /* StyleSheetOptions */ })`,
     example: `import { StyleSheet } from "@pyreon/styler"
 
 const s = new StyleSheet({ /* options */ })`,
-    notes: 'The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS → one rule), and SSR support (collect rules to a string on the server, hydrate on the client). `sheet` is the process singleton; `createSheet()` wraps `new StyleSheet()`. Direct instantiation is for custom integrations (server frameworks collecting critical CSS, test harnesses). See also: createSheet, sheet.',
-    mistakes: '- Instantiating `new StyleSheet()` in app code — use the exported `sheet` singleton (or `createSheet()` for explicit isolation); a stray instance will not be where `styled()` injects',
+    notes: 'The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS in the same layer → one class and one rule), and SSR support (collect rules to a string on the server, hydrate on the client). `sheet` is the process singleton; `createSheet()` wraps `new StyleSheet()`. Direct instantiation is for custom integrations (server frameworks collecting critical CSS, test harnesses). `insert(cssText, layer?)` returns a class and keeps its rule for the next use. `hold(cssText)` is for CSS whose variants depend on the visitors, such as the variables of a chosen theme: it returns `{ className, release }`, and the rule ends with its last user in the browser and with the request on the server. See also: createSheet, sheet.',
+    mistakes: `- Instantiating \`new StyleSheet()\` in app code — use the exported \`sheet\` singleton (or \`createSheet()\` for explicit isolation); a stray instance will not be where \`styled()\` injects
+- Keeping the class of \`hold()\` in a cache, or never calling its \`release\` in the browser — the rule goes when the last holder releases it, or stays for good. Use \`insert()\` for a class that is used again`,
   },
 
   'styler/sheet': {
     signature: 'sheet: StyleSheet',
     example: `import { sheet } from "@pyreon/styler"
 // SSR: render the app, then read the collected rules off \`sheet\` for the <head>`,
-    notes: 'The process-wide singleton `StyleSheet` that `styled()` / `css` / `keyframes` / `createGlobalStyle` inject into by default. For SSR, render the app and then emit `sheet.getStyleTag(nonce?)` (a complete `<style>` tag) or `sheet.getStyles()` (the CSS text) into the document head; do not mutate it directly. `sheet.setRootVariables(css)` owns ONE replaceable root-variables block (what `<PyreonUI>` writes its `cssVariables` `:root` block into): each call replaces the previous block, server side it is per request and emitted first. See also: StyleSheet, createSheet.',
+    notes: 'The process-wide singleton `StyleSheet` that `styled()` / `css` / `keyframes` / `createGlobalStyle` inject into by default. For a page that the browser hydrates, render the app and then put `sheet.getStyleTag(nonce?)` into the document head: only its tags can be taken over by the client. `sheet.getStyles()` is the bare CSS text, for an e-mail or a file; in a hand-written `<style data-pyreon-styler>` a change of the theme with `cssVariables` has no effect. Do not mutate the sheet directly. `sheet.setRootVariables(css)` owns ONE replaceable root-variables block (what `<PyreonUI>` writes its `cssVariables` `:root` block into): each call replaces the previous block, server side it is per request. The block has an element of its own in front of the rules, on the server and on the client, so a global style can change a variable of the theme. See also: StyleSheet, createSheet.',
   },
 
   'styler/resolve': {
@@ -11624,22 +11662,22 @@ afterEach(() => clearNormCache())`,
   },
 
   'styler/buildProps': {
-    signature: 'buildProps(rawProps: Record<string, any>, generatedCls: string, isDOM: boolean, customFilter?: (prop: string) => boolean): Record<string, any>',
+    signature: 'buildProps(rawProps: Record<string, any>, generatedCls: string | (() => string), target: string | boolean, customFilter?: (prop: string) => boolean, textClass?: boolean): Record<string, any>',
     example: `import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)`,
-    notes: 'Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot. See also: filterProps, styled.',
+const forwarded = buildProps(rawProps, "sc-abc123", "button")`,
+    notes: 'Builds the final prop object forwarded to the rendered element: puts the generated class in front of the `class` prop (any value a plain element takes: text, a list, an object, an accessor), makes the class a getter when that prop is live or `generatedCls` is a function (called with every read; `textClass` calls a function once unless the prop is live), drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. `target` is the tag of a DOM element, or `false` for a component; `true` is a DOM element whose tag is not known, which drops the attributes that only some elements have (`label`, `color`). **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot. See also: filterProps, styled.',
     mistakes: `- Re-implementing prop forwarding with \`result[key] = source[key]\` — that fires getters and freezes reactive props to a one-time value. styler uses descriptor copy specifically to preserve the \`_rp\` getter contract; any custom forwarder must do the same
-- Passing \`isDOM: true\` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
+- Passing a tag or \`true\` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
 - Assuming a \`customFilter\` still strips \`$\`-props — on a DOM target, a custom filter REPLACES the default allowlist entirely, \`$\`-transient handling included; return \`false\` for \`$\`-prefixed names yourself`,
   },
 
   'styler/filterProps': {
-    signature: 'filterProps(props: Record<string, unknown>): Record<string, unknown>',
+    signature: 'filterProps(props: Record<string, unknown>, tag?: string): Record<string, unknown>',
     example: `import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)`,
-    notes: 'Returns a copy of `props` keeping ONLY known HTML attributes plus `data-*` / `aria-*` (an allowlist, not a denylist); `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`. See also: buildProps.',
+const domSafe = filterProps(props, "input")`,
+    notes: 'Returns a copy of `props` keeping ONLY what a DOM element takes (an allowlist, not a denylist): the attributes of the HTML standard in both spellings (`tabindex`, `tabIndex`), event handlers (`on` and a capital letter), and every name with a dash (`data-*`, `aria-*`). With a `tag`, also the attributes that only some elements have: `label` on `<option>`, `color` on `<link>`. An SVG name without a dash (`viewBox`) needs `shouldForwardProp`. `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`. See also: buildProps.',
   },
 
   'styler/isDynamic': {
@@ -11803,7 +11841,7 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
   },
 
   'elements/Util': {
-    signature: 'Util(props: { children: VNodeChild; className?: string | string[]; style?: object }): VNodeChild',
+    signature: 'Util(props: { children: VNodeChild; className?: ClassValue | (() => ClassValue); style?: object }): VNodeChild',
     example: `import { Util } from "@pyreon/elements"
 
 // No wrapper div — the child gets the class/style merged in:
@@ -13432,8 +13470,8 @@ const Calculator = island(() => import('../../islands/Calculator'), { name: 'Cal
 export default function Pricing() { /* static markup + <Calculator /> */ }
 
 // src/entry-client.ts — the app is loaded only on pages that start it
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })`,
     notes: `Per-route (cascading from \`_layout\`, leaf wins, like \`renderMode\`) choice of how the browser takes over the page. \`'app'\` (the default) hydrates the whole tree under the router. \`'islands'\` keeps the page as static HTML plus its \`island()\`s: the server (SSG, SSR string and streaming, ISR, dev) marks the page with \`<meta name="pyreon-hydrate" content="islands">\`, leaves out the loader-data script (the loader still runs, its output is in the HTML) and the route's modulepreloads; \`startClient\` / \`startClientLazy\` then hydrate the islands from the \`islands\` registry and start nothing else (no router, no app tree). A client-side navigation from an app page TO an islands-only route becomes a full page load; on an islands-only page every link, \`<RouterLink>\` included, is a plain link. \`@pyreon/head\` does not run in the browser there (head tags are server-rendered). Must be a string literal, and never on a page rendered \`'spa'\` (both are \`[Pyreon]\` errors at route-scan time). \`zero({ routeRules: { '/docs/**': { hydrate: 'islands' } } })\` declares it centrally, with the same validation and the precedence \`renderMode\` has (page export > nearest \`_layout\` export > the most specific rule > \`'app'\`); the rule is applied to the route records at generation, so server, SSG, dev and the navigation guard read one value. In dev, an edit to a module the server rendered an islands-only page with reloads that page (there is no client module to hot-swap). See also: startClientLazy, zero.`,
@@ -13448,8 +13486,8 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
   'zero/startClientLazy': {
     signature: `startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client-lazy`,
     example: `// src/entry-client.ts
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({
@@ -14431,7 +14469,7 @@ export default function Hero() {
 usePreloadFont(display)
 // Emits preload + uses auto-generated @font-face`,
     notes: `Vite plugin that transforms \`import x from './path.woff2?font'\` into typed \`FontDescriptor\` modules with auto-generated \`@font-face\` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. \`inter-700.woff2\` → family='inter', weight=700), generates the \`@font-face\` rule as a side-effect CSS import, emits the font file with a content-addressed hash to \`/assets/fonts/\` in production, and serves it via \`/@fs/\` in dev. Auto-wired by the zero plugin alongside \`fontPlugin\` unless \`zero({ font: false })\` is set. See also: usePreloadFont, FontDescriptor, fontPlugin.`,
-    mistakes: `- Forgetting to include font-types ambient declarations in tsconfig — without \`/// <reference types="@pyreon/zero/font-types" />\` or \`"types": ["@pyreon/zero/font-types"]\`, the \`?font\` import returns \`unknown\` instead of a typed \`FontDescriptor\`
+    mistakes: `- Forgetting to include font-types ambient declarations in tsconfig — without \`/// <reference types="@pyreon/zero/font-types" />\` or \`"types": ["@pyreon/zero/font-types"]\`, TypeScript cannot find the module of a \`?font\` import (TS2307)
 - Assuming filename inference applies to all tokens — weight keywords like \`bold\`, \`semibold\`, etc. are recognized, but \`inter-bold-italic.woff2\` extracts \`family='inter'\`, \`weight=700\`, \`style='italic'\`, NOT \`family='inter-bold'\`
 - Overriding \`family\` in the query without matching the CSS rule — the plugin generates \`@font-face { font-family: '...' }\` with the FAMILY from your override, so \`?font&family=Custom\` must match the CSS you reference
 - Using the descriptor's \`src\` directly in custom CSS without the \`?font\` query context — the src changes per mode (dev=\`/@fs/...\`, build=Vite asset placeholder); always use the descriptor object to stay synchronized
@@ -14978,17 +15016,22 @@ E = mc^2
   },
 
   'zero-content/Search / useSearch': {
-    signature: `useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready', toggle, close }`,
+    signature: `useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2 noResultsText? errorText?> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready'|'error', toggle, close }`,
     example: `const search = useSearch({ maxResults: 5 })
 search.query.set('signal')
 <Show when={() => search.status() === 'ready' && search.results().length === 0}>
   <p>No results.</p>
 </Show>
+<Show when={() => search.status() === 'error'}>
+  <p>Search could not load. Please try again.</p>
+</Show>
 
 // Or the ready-made overlay:
 <Search />`,
-    notes: `\`useSearch\` is the headless search state — build a custom search UI on top of it. \`<Search />\` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via \`loadSearchIndex\` (a module-level cache, reference-counted across mounts so it is not re-fetched per component instance) and debounce the query (\`debounceMs\`, default 150ms) before searching. \`status\` exists specifically to avoid a "No results" flash: \`'idle'\` (query empty or below \`minQueryLength\`), \`'searching'\` (in flight), \`'ready'\` (a search COMPLETED for the current query — only then is an empty \`results\` a genuine "no matches"). \`minQueryLength\` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).`,
+    notes: `\`useSearch\` is the headless search state — build a custom search UI on top of it. \`<Search />\` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via \`loadSearchIndex\` (a module-level cache per \`catalogUrl\` and \`fetchFn\`, reference-counted across mounts so it is not re-fetched per component instance; a failed load is not kept) and debounce the query (\`debounceMs\`, default 150ms) before searching. \`status\` exists specifically to avoid a "No results" flash: \`'idle'\` (query empty or below \`minQueryLength\`), \`'searching'\` (in flight), \`'ready'\` (a search COMPLETED for the current query — only then is an empty \`results\` a genuine "no matches"), \`'error'\` (the index could not be loaded; the next search or the next opening loads it again, and the cause is logged to the console). \`<Search />\` shows \`noResultsText(query)\` when nothing matches and \`errorText(query)\` on \`'error'\`. \`minQueryLength\` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).`,
     mistakes: `- Gating the empty state on \`results().length === 0\` alone — during the debounce/index-load window results are momentarily empty for a query that WILL match; gate on \`status() === 'ready'\` too, as shown above
+- Showing "Searching…" for every status but \`'ready'\` — after a failed load the status is \`'error'\`, and a UI that does not handle it looks as if it still searched
+- Keeping the promise of \`loadSearchIndex()\` in a variable of your own — a failed load stays failed there; call \`loadSearchIndex()\` again, it returns the cached index or loads a new one
 - Building a search index yourself instead of calling \`loadSearchIndex\` — the module-level cache is what keeps the ~200 KB index from being fetched/parsed once per mounted search UI`,
   },
 
@@ -15630,7 +15673,7 @@ const rsCustom = rocketstyle({
     mistakes: `- Calling the factory with a tag string — \`rs('button')\` is not a valid form. The factory takes \`{ name, component }\` and BOTH are required (dev mode throws on a missing one)
 - Passing boolean shorthand props under the default \`useBooleans: false\` — \`<Button primary />\` is an UNKNOWN prop that silently does nothing; write \`<Button state="primary" />\` or opt into \`rocketstyle({ useBooleans: true })\`
 - Passing a function accessor to a dimension prop — \`state={() => expr}\` is the wrong shape; dimension props take plain string values (\`state={expr}\`) and the compiler handles reactivity via \`_rp()\` wrapping
-- Using a reserved key as a custom dimension name — \`light\`, \`dark\`, \`provider\`, \`consumer\`, \`DEBUG\`, \`name\`, \`component\`, \`inversed\`, \`passProps\`, \`styled\`, \`theme\`, \`styles\`, \`compose\`, \`attrs\` all throw when the factory is called (\`rs({ name, component })\`) in dev mode
+- Using a reserved key as a custom dimension name — \`light\`, \`dark\`, \`provider\`, \`consumer\`, \`DEBUG\`, \`name\`, \`component\`, \`inversed\`, \`passProps\`, \`theme\`, \`styles\`, \`compose\`, \`attrs\` all throw when the factory is called (\`rs({ name, component })\`) in dev mode
 - Calling a dimension method with the singular prop name — \`.state({...})\` is not a method; DEFINITION methods are plural (\`.states()\`), the consumer PROP is singular (\`state="primary"\`)
 - Mounting each rocketstyle-heavy view under its own theme provider — the \`_rsMemo\` dimension-prop memo is keyed by theme identity, so real apps need ONE shared \`<PyreonUI>\` provider for the memo to span component instances
 - Expecting the chain to mutate — every chain method returns a NEW component; \`Button.states({...})\` without assigning the return value does nothing to \`Button\``,
@@ -15657,7 +15700,7 @@ const Card = rs({ name: 'Card', component: Element })
   },
 
   'rocketstyle/.config()': {
-    signature: '(opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean; styled?: boolean }) => RocketStyleComponent',
+    signature: '(opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean }) => RocketStyleComponent',
     example: `// Parent provides its pseudo-state; child derives its own state from it
 const ButtonGroup = Button.config({ provider: true })
 const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
@@ -15670,12 +15713,12 @@ const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
 
 // Swap the base — resets attrs/compose chains (see mistakes)
 const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '#' })`,
-    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants; \`consumer\` reads a parent provider's state into this component's props), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), toggle dev-only \`console.debug\` render logging (\`DEBUG\`), and control the styled wrapper (\`styled\` — the factory sets it to \`true\`, which wraps a non-rocketstyle base in \`styled()\` so \`.theme()\` / \`.styles()\` CSS is emitted; \`styled: false\` renders the base unwrapped, with no generated CSS). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
+    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants; \`consumer\` takes the parent provider's pseudo-state and dimension values and returns this component's \`state\` / \`size\` / … or \`pseudo\`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), and toggle dev-only \`console.debug\` render logging (\`DEBUG\`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
     mistakes: `- \`.config({ component: NewBase })\` with a DIFFERENT component RESETS the accumulated \`attrs\` / \`priorityAttrs\` / \`filterAttrs\` / \`compose\` chains — they were tailored to the previous component's prop shape and would leak invalid props to the DOM (e.g. \`disabled\` on an \`<a>\`). \`theme\` / \`styles\` / dimension chains ARE preserved. Re-chain shared attrs explicitly after the swap
 - Expecting \`.config({ inversed: true })\` to set a mode — it INVERTS whatever mode the surrounding provider resolves (light↔dark); it does not force dark
 - Expecting \`.config({ inversed: true })\` to flip the component's CHILDREN — it only changes how THIS component resolves \`mode()\`; nested rocketstyle components still read the surrounding mode. For a dark island in a light page, wrap the subtree in \`<PyreonUI inversed>\`
 - \`DEBUG: true\` logging is dev-only (\`process.env.NODE_ENV !== "production"\`) — it is tree-shaken from production builds, so don't rely on it for runtime diagnostics
-- Using \`provider\`/\`consumer\` for theme data — they propagate live PSEUDO-STATE (hover/focus/pressed) between parent and child rocketstyle components; theme/mode flow through the theme provider (\`PyreonUI\` or rocketstyle \`Provider\`), not this channel`,
+- Using \`provider\`/\`consumer\` for theme data — they propagate live PSEUDO-STATE (hover/focus/pressed) and dimension values between parent and child rocketstyle components; theme/mode flow through the theme provider (\`PyreonUI\` or rocketstyle \`Provider\`), not this channel`,
   },
 
   'rocketstyle/.attrs()': {
@@ -15719,7 +15762,9 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
 - Using CSS-spec property order — rocketstyle themes use the unistyle convention (\`borderWidthTop\`, \`borderColorLeft\`), NOT \`borderTopWidth\` / \`borderLeftColor\`
 - Expecting \`:hover\` styles to apply only to interactive components — \`hover\` theme compiles to an UNCONDITIONAL \`:hover\` rule on every component that defines it; only \`cursor: pointer\` is gated on \`onClick\` / \`href\`
 - Annotating the callback parameter with a shape the theme does not have — every \`.theme()\` callback used to silently match the OBJECT arm (\`Partial<Record<string, unknown>>\` accepts any function), so \`(t: Anything) =>\` compiled unchecked; callbacks are now checked against the bound theme — bind it with \`.withTheme<Tokens>()\`
-- Passing unitless numbers to \`mode()\` under \`init({ cssVariables: true })\` — \`mode(8, 12)\` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (\`mode("8px", "12px")\`)`,
+- Passing unitless numbers to \`mode()\` under \`init({ cssVariables: true })\` — \`mode(8, 12)\` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (\`mode("8px", "12px")\`)
+- Putting \`mode()\` into a plain template string (\`1px solid \${mode("black", "white")}\` in backticks) — the mode is not known while the string is built (dev warns); put the whole value into it, \`mode("1px solid black", "1px solid white")\`, or use the \`css\` template from the third callback argument, where a pair does resolve
+- Giving \`mode()\` a breakpoint map, a list or a \`css\` template under \`init({ cssVariables: true })\` — a CSS variable holds one value (dev warns); call it for each value inside, \`color: { xs: mode("red", "black"), md: mode("red", "blue") }\``,
   },
 
   'rocketstyle/.states() / .sizes() / .variants()': {
@@ -15859,9 +15904,8 @@ import { PyreonUI } from '@pyreon/ui-core'
 </PyreonUI>`,
     notes: `Tree-level theme + mode provider. Props are \`{ children, theme?, mode?, inversed?, provider? }\` — \`mode\` is \`"light" | "dark"\`, \`inversed: true\` flips the resolved mode for the subtree, and values merge over any parent rocketstyle context. It is REACTIVE: the parent context and its own props are read LAZILY (the provided value is getter-based), so \`<Provider inversed>\` follows a later parent mode flip and a signal-driven \`theme={t()}\` / \`mode={m()}\` stays live — no remount. Most apps use the higher-level \`<PyreonUI>\` from \`@pyreon/ui-core\` (theme + mode + config in one) and reach for rocketstyle's \`Provider\` only for fine-grained subtree overrides. The raw context object backing it is exported as \`context\`. See also: rocketstyle, context, @pyreon/ui-core.`,
     mistakes: `- Passing a \`value\` prop (React-context muscle memory) — there is no \`value\`; \`Provider\` takes \`theme\` / \`mode\` / \`inversed\` directly
-- Expecting a nested \`<Provider inversed>\` to follow the parent when the parent's mode changes — the parent context is read ONCE at setup, so the inverted mode is frozen at mount; \`<PyreonUI inversed>\` stays reactive
 - Setting only \`mode\` with no theme in scope — the default delegate provides nothing when the resolved theme is empty, so \`<Provider mode="dark">\` outside any themed ancestor leaves descendants on \`"light"\`; pass a \`theme\` or use \`<PyreonUI>\`
-- Expecting \`styled()\` / \`useTheme()\` from \`@pyreon/styler\` to see the theme passed here — this Provider writes only the ui-core context that rocketstyle reads; \`<PyreonUI>\` writes both
+- Expecting \`init({ cssVariables: true })\` to turn the theme passed here into CSS variables — only \`<PyreonUI>\` does; rocketstyle components below this Provider write its values into the CSS as they are, plain \`styled()\` keeps the outer variable for a key both themes have, and its \`mode\` / \`inversed\` do not switch \`mode()\` pairs, which follow the nearest \`<PyreonUI>\` (dev warns)
 - Mounting a fresh \`Provider\`/\`PyreonUI\` per view — the \`_rsMemo\` cache keys on theme identity, so per-view providers defeat cross-instance memoization; share ONE app-level provider
 - Expecting \`inversed\` to FORCE dark — it inverts whatever mode the parent resolves (light↔dark), and tracks that parent as it changes
 - Confusing this theme/mode provider with \`.config({ provider: true })\` — the latter is the component-to-component PSEUDO-STATE channel, unrelated to theming`,
@@ -16974,7 +17018,7 @@ if (worstVerdict(report) !== 'lowers') process.exitCode = 1`,
   // <gen-docs:api-reference:start @pyreon/atlas>
 
   'atlas/atlas scan': {
-    signature: 'atlas scan [dir] [--no-mount] [--check]',
+    signature: 'atlas scan [dir] [--no-mount] [--check] [--allow-requests <origins|all>]',
     example: `$ atlas scan . --no-mount --no-write
 atlas scan · . · static (--no-mount)
 
@@ -17007,7 +17051,7 @@ atlas scan · . · static (--no-mount)
   Run atlas verify <Component> to re-check one component on its own.
 
 ✗ 2 failing scenarios · 12 verified · 8 unverified · 6 components · 137 ms`,
-    notes: 'Discover components (static TS scan + rocketstyle runtime detection), derive controls and variant scenarios, MOUNT each scenario (real module load through a Vite-powered loader) and run the node half of the verify pipeline — a11y (static), interaction (mount + play/click-walk), a REAL leak check (reactive-graph accumulation across repeated mounts, past GC), and SSR-PARITY (`renderToString` + hydrate, asserting the runtime reported no mismatch AND the hydrated DOM equals a fresh client mount — two oracles because SSR and hydrate can agree on the same wrong DOM). Parity skips with a reason when `@pyreon/runtime-server` is absent, and is blind to `typeof window` branching because both renders share one process. Writes `atlas-catalog.json` (every component, control, scenario, and verdict) and `atlas-agent-guide.md` (the AI-consumable summary). Exits non-zero when any scenario FAILS — wiring the scan into CI gates the catalog. `--no-mount` keeps the scan purely static (no project code executes). `--check` turns the scan into a RATCHET: it compares against the COMMITTED `atlas-catalog.json` instead of rewriting it (a ratchet that overwrites its own baseline compares a run to itself and can never report a regression again) and exits non-zero on a REGRESSION or a NEW failure (a check failing that did not fail in the committed catalog, a failing new scenario included); failures the committed catalog already has are carried over and named, not counted, so `--check` can be adopted on a catalog that is not green yet. A check that STOPPED RUNNING counts as a regression — that is the case absolute counts cannot catch, because losing coverage makes the numbers improve: delete a wrapper and every mount-dependent check drops to skip, so `2 failing` becomes `0 failing` and a broken catalog reads as fixed. A missing or unreadable baseline is exit 0 with a note, never a failure — making the first `--check` run red for everybody is how a ratchet gets disabled on day one. See also: atlas verify, atlas verify-browser, createAtlas.',
+    notes: 'Discover components (static TS scan + rocketstyle runtime detection), derive controls and variant scenarios, MOUNT each scenario (real module load through a Vite-powered loader) and run the node half of the verify pipeline — a11y (static), interaction (mount + play/click-walk), a REAL leak check (reactive-graph accumulation across repeated mounts, past GC), and SSR-PARITY (`renderToString` + hydrate, asserting the runtime reported no mismatch AND the hydrated DOM equals a fresh client mount — two oracles because SSR and hydrate can agree on the same wrong DOM). Parity skips with a reason when `@pyreon/runtime-server` is absent, and is blind to `typeof window` branching because both renders share one process. While it mounts and clicks, the requests of components are CLOSED (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon` and every connection made through Node’s `http`, `https`, `http2`, `net` and `tls`; not UDP, worker threads, child processes or, under Bun, `Bun.fetch`): each fails like a lost connection, so the component shows its failure state, and a `requests-suppressed` finding names its method, origin and path; `allowRequests: ["https://sandbox.example.com"]` in the config (or `--allow-requests <origin,origin|all>`) opens an origin. A module that waits for a closed request at its top level (`await fetch(…)`) cannot load: its checks skip with `load-needs-request`, which names the request. Writes `atlas-catalog.json` (every component, control, scenario, and verdict) and `atlas-agent-guide.md` (the AI-consumable summary). Exits non-zero when any scenario FAILS — wiring the scan into CI gates the catalog. `--no-mount` keeps the scan purely static (no project code executes). `--check` turns the scan into a RATCHET: it compares against the COMMITTED `atlas-catalog.json` instead of rewriting it (a ratchet that overwrites its own baseline compares a run to itself and can never report a regression again) and exits non-zero on a REGRESSION or a NEW failure (a check failing that did not fail in the committed catalog, a failing new scenario included); failures the committed catalog already has are carried over and named, not counted, so `--check` can be adopted on a catalog that is not green yet. A check that STOPPED RUNNING counts as a regression — that is the case absolute counts cannot catch, because losing coverage makes the numbers improve: delete a wrapper and every mount-dependent check drops to skip, so `2 failing` becomes `0 failing` and a broken catalog reads as fixed. A missing or unreadable baseline is exit 0 with a note, never a failure — making the first `--check` run red for everybody is how a ratchet gets disabled on day one. See also: atlas verify, atlas verify-browser, createAtlas.',
     mistakes: `- Treating "verified" as a default — a scenario is verified only when a check actually RAN and passed; \`checked: 0\` renders as unverified, never smoothed into a pass
 - Reading \`N verified\` as "everything was checked" — it is a scenario count, not a check count. The \`checks\` row is the one that says which of the six ran, and a package without \`@pyreon/runtime-server\` resolvable reports 1090/1090 verified having run only two of them
 - Running the scan without the project theme in \`atlas.config.ts\` for rocketstyle components — dimension axes resolve empty and the variant scenarios collapse to defaults
@@ -17095,15 +17139,18 @@ atlas build: 10 component(s) → /repo/docs/components
   },
 
   'atlas/atlas verify-browser': {
-    signature: 'atlas verify-browser [dir] [--update-snapshots] [--no-axe] [--axe-min-impact <level>] [--settle-ms <ms>] [--settle-timeout <ms>]',
+    signature: 'atlas verify-browser [dir] [--update-snapshots] [--no-snapshots] [--no-axe] [--axe-min-impact <level>] [--settle-ms <ms>] [--settle-timeout <ms>] [--max-diff-pixels <n>] [--allow-requests <origins|all>]',
     example: `$ atlas verify-browser .
-atlas verify-browser: 26 scenario(s) — coverage measured on 26, 0 baseline(s) created, axe-core run on 26 (2 with violations), 0 baseline(s) created, 0 visual diff(s).
+atlas verify-browser: 26 scenario(s) — coverage measured on 26, axe-core run on 26 (2 with violations), 26 screenshot(s) compared, 0 visual diff(s).
   → atlas-catalog.json`,
-    notes: `The browser half of verification, in real Chromium (playwright-core is an OPTIONAL peer — scan/dev work without it). Boots the workbench, drives every derived scenario through the workbench model, measures reactive coverage on the page’s own devtools bridge (the components’ actual reactivity instance — a NEW-NODE diff so workbench chrome never pollutes the numbers), runs axe-core on each scenario’s live preview and merges it into the \`a11y\` verdict (violations fail it with \`axe-violation\` findings; axe’s needs-a-human items surface as \`axe-incomplete\`; a run that errors is a skip with the reason — never a pass; the scan’s static name check is kept and either side failing fails the verdict; \`--no-axe\` leaves the static verdict, \`--axe-min-impact\` filters by impact), screenshots the preview against per-scenario baselines under \`atlas-snapshots/\` (a perceptual YIQ comparison that forgives anti-aliasing — its own PNG codec + diff, no image dependency), and merges both verdicts back into \`atlas-catalog.json\`. The click-walk DRIVES handlers without FOLLOWING them: anchor navigation, \`<a download>\`/\`mailto:\`, form submit/reset, \`window.open\`, \`alert\`/\`confirm\`/\`prompt\`, \`history.pushState\` and \`form.submit()\` are suppressed in-page while the handlers still run (reported as \`interaction-side-effects-suppressed\` on the pass), and what no guard can stop (\`location.assign\`/\`location.href =\`) is caught from outside — that scenario’s coverage is a skip with a \`navigated-away\` finding naming the destination, the workbench is reloaded, and the run continues (the summary lists them). Capture is gated on READINESS: after the click-walk the runner waits until the preview has been unchanged (DOM mutations, element geometry, each \`<canvas>\`’s pixels; images/fonts loaded, no \`<video>\` playing) for \`--settle-ms\` (default 300; static previews with no canvas/video/image need at most 100) bounded by \`--settle-timeout\` (default 5000), because a one-frame wait records a JavaScript \`requestAnimationFrame\` animation mid-flight — Playwright’s \`animations: 'disabled'\` only fast-forwards CSS/Web Animations (finite ones are finished and infinite ones paused during the wait, the same normalisation). A preview still changing at the cap — an endless loop — is NOT screenshotted and records no baseline: its snapshot check FAILS with a \`capture-unsettled\` finding naming what kept changing, the summary lists it, and the exit code is non-zero. Coverage is a MEASUREMENT, not a threshold gate: pass means measured, and the findings carry the numbers. First run creates baselines (flagged as recorded-not-yet-compared); later runs compare within tolerance and write \`<id>.actual.png\` plus a \`<id>.diff.png\` (differing pixels red) on a diff. Exits non-zero on visual diffs only — axe violations land in the catalog verdict, not the exit code. See also: atlas scan.`,
-    mistakes: `- Committing \`atlas-snapshots/\` across machines — baselines are machine-specific (font antialiasing); gitignore them and let each environment create its own on first run
+    notes: `The browser half of verification, in real Chromium (playwright-core is an OPTIONAL peer — scan/dev work without it). Boots the workbench, drives every derived scenario through the workbench model, measures reactive coverage on the page’s own devtools bridge (the components’ actual reactivity instance — a NEW-NODE diff so workbench chrome never pollutes the numbers), runs axe-core on each scenario’s live preview and merges it into the \`a11y\` verdict (violations fail it with \`axe-violation\` findings; axe’s needs-a-human items surface as \`axe-incomplete\`; a run that errors is a skip with the reason — never a pass; the scan’s static name check is kept and either side failing fails the verdict; \`--no-axe\` leaves the static verdict, \`--axe-min-impact\` filters by impact), screenshots the preview against per-scenario baselines under \`atlas-snapshots/\` (every pixel of another colour counts — its own PNG codec + diff, no image dependency), and merges both verdicts back into \`atlas-catalog.json\`. The click-walk DRIVES handlers without FOLLOWING them: anchor navigation, \`<a download>\`/\`mailto:\`, form submit/reset, \`window.open\`, \`alert\`/\`confirm\`/\`prompt\`, \`history.pushState\` and \`form.submit()\` are suppressed in-page while the handlers still run (reported as \`interaction-side-effects-suppressed\` on the pass), and what no guard can stop (\`location.assign\`/\`location.href =\`) is caught from outside — that scenario’s coverage is a skip with a \`navigated-away\` finding naming the destination, the workbench is reloaded, and the run continues (the summary lists them). The requests of the page, its frames and its workers are closed as well: only GET and HEAD to the workbench’s own origin, \`data:\` and \`blob:\` go through, every step of a redirect is judged by itself, everything else fails like a lost connection and is named in a \`requests-suppressed\` finding (method, origin, path); \`allowRequests\` in the config or \`--allow-requests\` opens an origin. Needs playwright-core 1.48 or newer. Capture is gated on READINESS: after the click-walk the runner waits until the preview has been unchanged (DOM mutations, element geometry, each \`<canvas>\`’s pixels; images/fonts loaded, no \`<video>\` playing) for \`--settle-ms\` (default 300; static previews with no canvas/video/image need at most 100) bounded by \`--settle-timeout\` (default 5000), because a one-frame wait records a JavaScript \`requestAnimationFrame\` animation mid-flight — Playwright’s \`animations: 'disabled'\` only fast-forwards CSS/Web Animations (finite ones are finished and infinite ones paused during the wait, the same normalisation). A preview still changing at the cap — an endless loop — is NOT screenshotted and records no baseline: its snapshot check FAILS with a \`capture-unsettled\` finding naming what kept changing, the summary lists it, and the exit code is non-zero. Coverage is a MEASUREMENT, not a threshold gate: pass means measured, and the findings carry the numbers. Baselines are written only with \`--update-snapshots\`; every other run compares, and any pixel that differs fails the scenario: the message names their number, and \`<id>.actual.png\` plus a \`<id>.diff.png\` (differing pixels red) are written. \`--max-diff-pixels <n>\` allows that many per scenario (default 0; a number, not a share of the image). Record baselines on the same system that compares them. A scenario without a baseline is NOT compared: a skip with \`baseline-missing\`, named in the summary. Stored baselines of no scenario are named. \`--no-snapshots\` takes no screenshots. Exits non-zero on a visual diff, when no scenario had a baseline to compare with, and when there was no scenario at all — axe violations land in the catalog verdict, not the exit code. See also: atlas scan.`,
+    mistakes: `- Committing \`atlas-snapshots/\` across machines — baselines are machine-specific (font antialiasing); gitignore them and record them per environment with \`--update-snapshots\` (in CI: on main, kept in the cache)
+- Running \`verify-browser\` in CI without stored baselines — nothing can be compared, so the run exits non-zero; record them on main and restore them for pull requests, or pass \`--no-snapshots\`
+- Comparing with baselines from another system — a Mac and a Linux runner draw the same text with different pixels, so every scenario fails; record them where they are compared, instead of raising \`--max-diff-pixels\` until it passes
 - Reading "100% of 0 reactive nodes" as broken — a genuinely static scenario creates no reactive nodes and the finding says so explicitly
 - Reading a skipped a11y verdict after \`verify-browser\` as covered — when axe could not run (or \`--no-axe\` was passed) the a11y verdict is still only the static name check, and the finding says so
 - Expecting a component that navigates on click to be measured — \`location.assign\` cannot be stubbed in Chromium, so that scenario is skipped with \`navigated-away\` (route through the router instead); anchors, forms, popups and dialogs are neutralised and DO get measured
+- Expecting a component that loads its data, images or fonts from another origin to show them in its snapshot — those requests are closed, so it shows its failure state; answer them with a mock in the \`wrapper\`, or list the origin in \`allowRequests\`
 - Treating not-drivable scenarios as failures — components living in workbench-host files can’t be driven through the dev nav; the summary names them and their browser verdicts stay skip`,
   },
 
@@ -17125,7 +17172,7 @@ graph.search('button')                 // Catalog Graph queries`,
 const options = defineAtlas({ preset: 'recommended', matrix: 'axes' })
 const graph = await createAtlas(options).build()`,
     notes: 'Identity helper for a typed `createAtlas(...)` options object — returns its argument unchanged, purely for editor DX (autocomplete + type-checking on `plugins` / `preset` / `baseArgs` / `matrix` / `cwd` / `focus`) when the object is built up in its own module instead of inlined at the `createAtlas()` call site. See also: createAtlas, AtlasConfig.projects (monorepo — one site, several packages).',
-    mistakes: `- Reaching for this to type \`atlas.config.ts\` / the \`pyreon.config.ts\` \`atlas:\` section — that file-level convention (\`title\`, \`projects\`, \`pages\`, \`scenarios\`, \`wrapper\`, \`presets\`, \`theme\`, \`parts\`, \`browserOnly\`, \`ignore\`) is a WIDER, separate shape the CLI loads dynamically; \`defineAtlas\`'s \`AtlasConfig\` is specifically the \`createAtlas()\` programmatic-API options bag and does not carry those fields`,
+    mistakes: `- Reaching for this to type \`atlas.config.ts\` / the \`pyreon.config.ts\` \`atlas:\` section — that file-level convention (\`title\`, \`projects\`, \`pages\`, \`scenarios\`, \`wrapper\`, \`presets\`, \`theme\`, \`parts\`, \`browserOnly\`, \`allowRequests\`, \`ignore\`) is a WIDER, separate shape the CLI loads dynamically; \`defineAtlas\`'s \`AtlasConfig\` is specifically the \`createAtlas()\` programmatic-API options bag and does not carry those fields`,
   },
 
   'atlas/atlas init': {
@@ -17135,7 +17182,7 @@ atlas init: wrote pyreon.config.ts (2 project(s) detected)
 
 $ atlas init --dry-run   # print instead of writing
 $ atlas init --force     # overwrite an existing config`,
-    notes: `Writes the config the workspace already implies — the ONE file you author by hand. Atlas works with zero config for a plain single-package library (\`atlas scan\` and \`atlas dev\` need nothing), but the first thing anyone wants to do after that is adjust a guess: rename a monorepo project group, drop an internal package, pin an order. \`atlas init\` detects the workspace's packages (populating \`AtlasConfig.projects\` for a monorepo), guesses a site \`title\` from the root \`package.json\` name, and writes \`pyreon.config.ts\` with every OTHER optional field present but commented out — \`wrapper\`, \`pages\`, \`scenarios\`, \`matrix\`, \`parts\`, \`browserOnly\` — so the file is self-documenting. Nothing regenerates it after; it is yours to edit. It writes no story files by design — components, controls and scenarios stay derived from source. See also: createAtlas, AtlasConfig.projects (monorepo — one site, several packages).`,
+    notes: `Writes the config the workspace already implies — the ONE file you author by hand. Atlas works with zero config for a plain single-package library (\`atlas scan\` and \`atlas dev\` need nothing), but the first thing anyone wants to do after that is adjust a guess: rename a monorepo project group, drop an internal package, pin an order. \`atlas init\` detects the workspace's packages (populating \`AtlasConfig.projects\` for a monorepo), guesses a site \`title\` from the root \`package.json\` name, and writes \`pyreon.config.ts\` with every OTHER optional field present but commented out — \`wrapper\`, \`pages\`, \`scenarios\`, \`matrix\`, \`parts\`, \`browserOnly\`, \`allowRequests\` — so the file is self-documenting. Nothing regenerates it after; it is yours to edit. It writes no story files by design — components, controls and scenarios stay derived from source. See also: createAtlas, AtlasConfig.projects (monorepo — one site, several packages).`,
     mistakes: `- Expecting \`atlas init\` to be required — it is a convenience for adjusting the auto-detected project list and documenting the optional fields; \`atlas scan\`/\`atlas dev\` work with no config file at all
 - Running it a second time expecting an incremental update — \`--force\` OVERWRITES the whole file; hand edits are lost unless you diff first`,
   },

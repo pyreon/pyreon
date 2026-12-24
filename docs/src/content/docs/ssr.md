@@ -565,6 +565,18 @@ export default function ProductPage() {
 
 Streaming improves Time-To-First-Byte for pages with slow data — Suspense boundaries are independent, so a slow one doesn't block earlier chunks. The default per-boundary timeout is `30000` ms; an unresolved boundary keeps its fallback. The node/bun server entries pipe the response body straight to the socket, so out-of-order boundaries reach the client as they resolve rather than being buffered to the end. The node runner also follows the client: a disconnect aborts the request's `signal` and stops the streamed render, and a slow client holds the body back instead of it buffering in memory.
 
+A server of your own can stream without the handler. `renderToStream` yields UTF-8 bytes, so it is the body of a `Response` on every runtime (before 0.60 it yielded strings, which Node refuses):
+
+```tsx
+import { renderToStream } from '@pyreon/runtime-server'
+
+return new Response(renderToStream(<App />, { signal: request.signal }), {
+  headers: { 'content-type': 'text/html; charset=utf-8' },
+})
+```
+
+To read it as text, pipe it through a `TextDecoderStream`.
+
 ### The head in a streamed page
 
 Since 0.56, `useHead()` works in stream mode as it does in string mode (before, stream mode sent the template's `<head>` before rendering and every `useHead()` was dropped: wrong `<title>`, no description or OpenGraph meta). The `<head>` cannot be changed once it is sent, so the server holds the first chunk until the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Everything registered by then is in the first chunk's `<head>`, including `htmlAttrs` / `bodyAttrs` on the shell's `<html>` / `<body>` tags.

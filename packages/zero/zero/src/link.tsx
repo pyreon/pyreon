@@ -1,4 +1,5 @@
 import { createRef, isServer } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import type { CheckHref, LinkConfig } from '@pyreon/router'
 import { classifyHref, getActiveRouter, toRouterPath, useRouter } from '@pyreon/router'
 import { reportNavigationFailure } from './navigation-failure'
@@ -351,6 +352,7 @@ export function createLink(
   Component: (props: LinkRenderProps) => any,
 ): { <const T extends string>(props: LinkProps<T>): any } {
   function WrappedLink(props: LinkProps) {
+    const Own = _appComponent(Component)
     const link = useLink(props)
     // External-ness is a property of `href`; resolve target/rel once at render
     // (matches the historical static `target`/`rel` spread).
@@ -358,7 +360,7 @@ export function createLink(
     const rel = link.rel()
 
     return (
-      <Component
+      <Own
         href={link.href()}
         ref={link.ref}
         onClick={link.handleClick}

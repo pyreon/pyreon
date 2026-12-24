@@ -109,6 +109,9 @@ export const resolve = (
   return result
 }
 
+/** The start of a custom property: two dashes, the rest of its name and the colon. */
+const CUSTOM_PROPERTY = /^--(?:\\[^]|[^\\:])*:/
+
 /**
  * Normalize resolved CSS text for strict `insertRule` compatibility.
  *
@@ -116,7 +119,9 @@ export const resolve = (
  * - Strips block comments and line comments, not in a string or an unquoted
  *   `url(…)`: there `//` and `/*` are text (`url(//cdn.example.com/a.png)`)
  * - Collapses whitespace to single spaces
- * - Removes redundant semicolons
+ * - Removes redundant semicolons: those with nothing in front of them since the
+ *   last `;`, `{` or `}`. The braces in the value of a declaration are part of
+ *   the value, so the `;` after `--x: {a:b}` stays
  * - Trims leading/trailing whitespace
  */
 const normCache = new Map<string, string>()
@@ -142,9 +147,13 @@ export const normalizeCSS = (css: string): string => {
   let last = 0 // charCode of last char written to output (0 = nothing yet)
   let inside = 0 // charCode that ends the string or unquoted url( the scan is in (0 = in none)
   let escaped = false // is this char the one after a `\`?
+  let start = -1 // where the current declaration or selector starts (-1 = nothing of it yet)
+  let depth = 0 // open braces in the value of a declaration
+  let colon = false // is the last char a `:` that is not escaped?
 
   for (let i = 0; i < len; i++) {
     const c = css.charCodeAt(i)
+    const plain = inside === 0 && !escaped // not in a string or url(, not escaped
 
     if (escaped) escaped = false
     else if (c === 92 /* \ */) escaped = true
@@ -186,9 +195,9 @@ export const normalizeCSS = (css: string): string => {
       continue
     }
 
-    // Semicolon → skip if redundant (after start, {, }, or another ;)
-    if (c === 59 /* ; */) {
-      if (last === 0 || last === 123 /* { */ || last === 125 /* } */ || last === 59 /* ; */) {
+    // Semicolon → skip if it ends nothing
+    if (c === 59 /* ; */ && plain) {
+      if (start === -1) {
         if (i > runStart) out += css.slice(runStart, i)
         modified = true
         runStart = i + 1
@@ -197,6 +206,8 @@ export const normalizeCSS = (css: string): string => {
       // Kept `;`: drops any pending space (matches the original), stays in the run.
       space = false
       last = 59
+      if (depth === 0) start = -1
+      colon = false
       continue
     }
 
@@ -210,6 +221,15 @@ export const normalizeCSS = (css: string): string => {
     }
     space = false
     last = c
+
+    if (plain && (c === 123 /* { */ || c === 125) /* } */) {
+      if (depth > 0) depth += 124 - c
+      // Braces open a value after `name:` (no selector ends with a colon), and
+      // anywhere in the value of a custom property.
+      else if (c === 123 && (colon || CUSTOM_PROPERTY.test(css.slice(start, i)))) depth = 1
+      else start = -1
+    } else if (start === -1) start = i
+    colon = plain && c === 58 /* : */
   }
   if (!modified) {
     out = css // identity — nothing was skipped/inserted; return the input as-is

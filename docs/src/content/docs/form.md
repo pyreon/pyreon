@@ -336,6 +336,12 @@ Pass `&#123; type: 'number' &#125;` to `register()` to use `valueAsNumber` on th
 <input type="number" {...form.register('age', { type: 'number' })} />
 ```
 
+A slider works the same way. Write `type="range"` on the `<input>` itself, not in an object that you spread: the compiler reads it there and keeps the value right when `min`, `max` or `step` changes (or call [`trackInputLimits()`](/docs/runtime-dom) once when the app starts).
+
+```tsx
+<input type="range" max={max()} {...form.register('volume', { type: 'number' })} />
+```
+
 ### File Inputs
 
 Pass `&#123; type: 'file' &#125;` to `register()` for a file input. A file input **cannot be value-controlled** — `<input type="file" value=…>` is a no-op the browser rejects for security — so the returned props bag omits `value` (and `checked`). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null`. Read `files?.[0]` for a single file:

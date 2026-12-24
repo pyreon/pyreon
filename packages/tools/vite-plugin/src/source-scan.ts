@@ -1,85 +1,13 @@
 /* oxlint-disable complexity, max-depth -- scanners moved verbatim out of index.ts (where the readable baseline covered them) to take them off the public entry; refactoring them is out of scope for that move */
 /**
  * Source-text scanners used by the transform passes: string/comment masking,
- * balanced-argument extraction, line/column mapping, import-name collection
- * and the oxc-backed reactive-callee locator.
+ * line/column mapping and import-name collection. They answer "does this text
+ * mention X" and find import statements; an edit inside an expression takes
+ * its positions from the AST (`ast-rewrite.ts`, `reactive-calls.ts`).
  *
  * Every masker returns a SAME-LENGTH string so match offsets in the masked
  * text line up with the original.
  */
-
-import { Visitor } from 'oxc-parser'
-import { parseOxc } from './oxc-parse'
-
-export function _skipStringLiteral(code: string, start: number, quote: string): number {
-  let j = start + 1
-  while (j < code.length) {
-    if (code[j] === '\\') {
-      j += 2
-      continue
-    }
-    if (code[j] === quote) break
-    j++
-  }
-
-  return j
-}
-
-export function _extractBalancedArgs(code: string, start: number): string | null {
-  let depth = 1
-  for (let i = start; i < code.length; i++) {
-    const ch = code[i]
-    if (ch === '(') depth++
-    else if (ch === ')') {
-      depth--
-      if (depth === 0) return code.slice(start, i)
-    } else if (ch === '"' || ch === "'" || ch === '`') {
-      i = _skipStringLiteral(code, i, ch)
-    }
-  }
-
-  return null
-}
-
-/**
- * Start offsets of every `signal` / `computed` / `effect` CALLEE identifier
- * in `code` — the ground truth `injectSignalNames` confirms its regex hits
- * against. Returns `null` when the module does not parse, so the caller keeps
- * its regex-only behaviour instead of dropping every injection.
- *
- * @internal — exported for tests.
- */
-export function _reactiveCalleeStarts(code: string, moduleId: string): Set<number> | null {
-  let program: ReturnType<typeof parseOxc>['program']
-  try {
-    const isTs = /\.tsx?(?:$|\?)/.test(moduleId)
-    const tsLang = moduleId.includes('.tsx') ? 'tsx' : 'ts'
-    const lang = isTs ? tsLang : 'jsx'
-    const r = parseOxc(moduleId, code, { sourceType: 'module', lang })
-    if (r.errors.length > 0) return null
-    program = r.program
-  } catch {
-    return null
-  }
-  // oxc's own Visitor walks only the fields its generated visitor keys name
-  // (no `Object.keys` per node), and dispatches on the one node type this
-  // needs. It also works on the default JSON-decoded AST, so the Bun / older
-  // Node path (no raw transfer) gets the same result.
-  const out = new Set<number>()
-  new Visitor({
-    CallExpression(node) {
-      const callee = node.callee
-      if (
-        callee.type === 'Identifier' &&
-        (callee.name === 'signal' || callee.name === 'computed' || callee.name === 'effect')
-      ) {
-        out.add(callee.start)
-      }
-    },
-  }).visit(program)
-
-  return out
-}
 
 /** Characters a masker branch can start on: comment slash, quotes, backtick. */
 const MASK_TRIGGER_RE = /[/"'`]/g
@@ -102,11 +30,8 @@ function _indexOrEnd(code: string, ch: string, from: number): number {
  * replacing their content with spaces. Returns a SAME-LENGTH string so
  * regex match positions in the masked version line up with the original.
  *
- * Used by `injectSignalNames` to skip false-positive matches against
- * reactive-primitive names that appear inside strings or comments. Without
- * masking, a user's `const docs = \`effect(() => x)\`` template literal
- * would get `, { __sourceLocation: ... }` injected INSIDE the string,
- * corrupting runtime values.
+ * Used by the check for a sanitized `innerHTML` prop, where a mention of the
+ * prop inside a string or a comment must not count.
  *
  * Handles:
  *   - `"..."` / `'...'` strings (escape-aware)
@@ -115,8 +40,9 @@ function _indexOrEnd(code: string, ch: string, from: number): number {
  *   - `// ...` line comments
  *   - `/* ... *\/` block comments
  *
- * Regex literals (`/foo/g`) are NOT special-cased — they're rare and the
- * downstream extractBalancedArgs handles unmatched parens by returning null.
+ * Regex literals (`/foo/g`) are NOT special-cased: a quote in one blanks code
+ * after it. Fine for a check that only decides whether to add an import, and
+ * the reason no edit is positioned from this text.
  *
  * @internal — exported for tests.
  */

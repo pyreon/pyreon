@@ -26,6 +26,16 @@ Native workers can outlive the cancelled test step and keep renaming verdicts. G
 ### A published `.d.ts` that is invalid or imports an undeclared package degrades to `any` SILENTLY — the default `skipLibCheck: true` hides it from every consumer
 
 (2026-09, `check-declarations`). Three shipped instances, all green in-repo because the workspace resolves everything and nothing compiled the OUTPUT strictly: `s.string().iso.date()` returned `any` (an inferred `{ date: (…) => this }` put polymorphic `this` in an object type literal — TS2526 in a declaration, fine in source); `@pyreon/feature` emitted `import("@tanstack/table-core")`, a package only its dependency declares; and every `@pyreon/elements` props type violated `ComponentFn<P extends Record<string, unknown>>` once instantiated, because an `interface` has no implicit index signature (source passed only because the generic hid it). **Rules: (1) a props/theme bound should be `object`, not `Record<string, unknown>` — the latter rejects every `interface`; (2) give an inferred PUBLIC export a named type when the inference mentions `this` or a transitive package; (3) a declaration-emitting package must declare every package its `.d.ts` imports.** Gate: `bun run check-declarations` (imports declared + every `types` entry compiles with `skipLibCheck: false`). Probe gotcha: on macOS `/tmp` is a symlink — list the files by REAL path or core's global JSX types load twice and report `Duplicate identifier 'Element'`.
+  - **A name in a `namespace` that is also a type outside of it points at itself once built.** `namespace JSX { export type HTMLAttributes<T> = Props.HTMLAttributes<T> }` is right in the source. The build puts `Props` into the same file and drops the prefix, so the declaration reads `type HTMLAttributes<T> = HTMLAttributes<T>` (TS2456), which is `any` in an app. Keep the names in a module and export the module as the namespace: `export type * as JSX from './preact-jsx'`. The gate names this shape (`strictFix`).
+
+---
+
+### An entry that only holds `declare module` blocks, written by the build
+
+The build ends every declaration it writes with `export {}`, which makes the file a module. Each `declare module '*.jpg?optimize'` in it then extends a module that does not exist, and TypeScript ignores it without a word. The app that references the entry gets TS2307 for its imports, and a strict compile of the entry itself is green.
+  - Write such a file by hand as `types/<name>.d.ts`, without an import or export of its own (use `import('…').Type` inside the blocks), let `exports` name it directly as a string (`"./image-types": "./types/image-types.d.ts"`; with a conditions object the build would write over it), and list `types` in `files`. Not in `src`: publishing drops that folder.
+  - A test that reads the source of the entry cannot see this. Use the entry the way an app does: `bun run check-declarations` references every such entry by its package name and imports each module it declares.
+  - Reference: `scripts/check-declarations.ts` (`ambientProblems`), `packages/zero/zero/types/`.
 
 ---
 

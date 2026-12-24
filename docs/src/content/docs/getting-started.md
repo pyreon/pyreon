@@ -157,16 +157,14 @@ export async function render() {
 }
 ```
 
-To send the page in parts while it renders, use `renderToStream`. It returns a stream of text, and `TextEncoderStream` turns that into the bytes a `Response` needs:
+To send the page in parts while it renders, use `renderToStream`. It returns a stream that a `Response` sends as it is:
 
 ```tsx title="src/entry-server.tsx"
 import { renderToStream } from '@pyreon/runtime-server'
 import App from './App'
 
 export function handleRequest() {
-  const body = renderToStream(<App />).pipeThrough(new TextEncoderStream())
-
-  return new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+  return new Response(renderToStream(<App />), { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }
 ```
 

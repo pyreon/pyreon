@@ -42,7 +42,7 @@ import { locateConfig } from '../config/loader'
 import { isPresetName } from '../config/presets'
 import { resolveLintConfig } from '../lint'
 import { allRules } from '../rules/index'
-import { _resetConfigDiagnosticsCache, fixEdits, lintFile, selectFixEdits } from '../runner'
+import { _resetConfigDiagnosticsCache, checkedFixes, lintFile } from '../runner'
 import type { Diagnostic, Fix, LintConfig, PresetName } from '../types'
 import { LineIndex } from '../utils/source'
 
@@ -737,6 +737,11 @@ export function _computeCodeActions(
   if (fixable.length === 0) return []
   const index = new LineIndex(text)
   const actions: LspCodeAction[] = []
+  // No action when its result would not parse, as `--fix` writes nothing then.
+  const offer = (action: Omit<LspCodeAction, 'edit'>, fixes: readonly Diagnostic[]): void => {
+    const { edits, parses } = checkedFixes(filePath, text, fixes)
+    if (parses) actions.push({ ...action, edit: { changes: { [uri]: toTextEdits(edits, index) } } })
+  }
 
   if (kindRequested('quickfix', only)) {
     const byRule = new Map<string, Diagnostic[]>()
@@ -747,31 +752,18 @@ export function _computeCodeActions(
       if (range && (lsp.range.end.line < range.start.line || lsp.range.start.line > range.end.line)) {
         continue
       }
-      actions.push({
-        title: `Fix: ${d.message.split('. ')[0]?.replace(/\.$/, '') ?? d.ruleId} (${d.ruleId})`,
-        kind: 'quickfix',
-        diagnostics: [lsp],
-        isPreferred: true,
-        edit: { changes: { [uri]: toTextEdits(fixEdits(d.fix!), index) } },
-      })
+      const title = `Fix: ${d.message.split('. ')[0]?.replace(/\.$/, '') ?? d.ruleId} (${d.ruleId})`
+      offer({ title, kind: 'quickfix', diagnostics: [lsp], isPreferred: true }, [d])
       const sameRule = byRule.get(d.ruleId) ?? []
       if (sameRule.length > 1) {
-        actions.push({
-          title: `Fix all ${d.ruleId} problems in this file`,
-          kind: 'quickfix',
-          edit: { changes: { [uri]: toTextEdits(selectFixEdits(sameRule), index) } },
-        })
+        offer({ title: `Fix all ${d.ruleId} problems in this file`, kind: 'quickfix' }, sameRule)
         byRule.set(d.ruleId, []) // offer the rule-wide action once
       }
     }
   }
 
   if (kindRequested(FIX_ALL_KIND, only)) {
-    actions.push({
-      title: 'Fix all auto-fixable Pyreon lint problems',
-      kind: FIX_ALL_KIND,
-      edit: { changes: { [uri]: toTextEdits(selectFixEdits(diagnostics), index) } },
-    })
+    offer({ title: 'Fix all auto-fixable Pyreon lint problems', kind: FIX_ALL_KIND }, diagnostics)
   }
 
   return actions

@@ -26,6 +26,7 @@ const REACT_DOM_SURFACE = [
   'preloadModule',
   'preinit',
   'preinitModule',
+  'useFormState',
   'useFormStatus',
   'requestFormReset',
   // React 17 legacy root API, still imported by older code

@@ -1,5 +1,6 @@
 import type { Ref, VNodeChild } from '@pyreon/core'
-import { createRef, mergeProps, splitProps } from '@pyreon/core'
+import { createRef, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
 import { signal } from '@pyreon/reactivity'
 import type { FormatSource, ProcessedImage } from './image-plugin'
@@ -291,6 +292,7 @@ export function createImage(
   Component: (p: ImageRenderProps) => any,
 ): (props: ImageProps) => any {
   return function WrappedImage(props: ImageProps) {
+    const Own = _appComponent(Component)
     // `raw` mode short-circuits — returns a bare <img> with no optimization
     // wrapper, no container, no createImage composition. Documented as the
     // no-optimization escape hatch.
@@ -359,7 +361,7 @@ export function createImage(
       : imgEl
 
     return (
-      <Component
+      <Own
         containerRef={img.containerRef}
         class={props.class}
         containerStyle={img.containerStyle}
@@ -523,12 +525,12 @@ export function Image(props: ImageDescriptorProps | ImageUrlProps): any {
  * consumers (custom HOCs, advanced layouts) can still call it with the
  * full `ImageProps` shape.
  */
-const ImageInner: (props: ImageProps) => any = createImage((props) => (
+const ImageInner: (props: ImageProps) => any = createImage(nativeCompat((props: ImageRenderProps) => (
   <div ref={props.containerRef} class={props.class} style={props.containerStyle}>
     {props.placeholder}
     {props.image}
   </div>
-))
+)))
 
 /** Props for {@link OptimizedImage}. */
 export interface OptimizedImageProps

@@ -1,3 +1,4 @@
+import { css } from '@pyreon/styler'
 import {
   calculateChainOptions,
   getDimensionThemes,
@@ -405,19 +406,30 @@ describe('getTheme with transform dimensions', () => {
   })
 
   it('transform with mode callback produces light/dark values', () => {
-    const result = getTheme({
-      rocketstate: { modifier: 'themed' },
-      themes: {
-        modifier: {
-          themed: (_theme: any, _app: any, mode: any) => ({
-            shadow: mode('0 2px 4px rgba(0,0,0,0.1)', 'none'),
-          }),
+    const shadow = (mode?: 'light' | 'dark') =>
+      getTheme({
+        rocketstate: { modifier: 'themed' },
+        themes: {
+          modifier: {
+            themed: (_theme: any, _app: any, pair: any) => ({ shadow: pair('0 2px 4px', 'none') }),
+          },
         },
-      },
+        baseTheme: {},
+        transformKeys: { modifier: true },
+        ...(mode && { mode }),
+      }).shadow
+    expect([shadow(), shadow('light'), shadow('dark')]).toEqual(['0 2px 4px', '0 2px 4px', 'none'])
+  })
+
+  it('keeps a css tagged-template result a transform returns', () => {
+    const extendCss = css`color: red;`
+    const result = getTheme({
+      rocketstate: { modifier: 'raw' },
+      themes: { modifier: { raw: () => ({ extendCss }) } },
       baseTheme: {},
       transformKeys: { modifier: true },
     })
-    expect(typeof result.shadow).toBe('function')
+    expect(result.extendCss).toBe(extendCss)
   })
 })
 

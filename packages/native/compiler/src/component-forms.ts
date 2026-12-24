@@ -22,8 +22,8 @@
  * (`const Card: FC<P> = (props) => …`), whose parameter type the native side cannot see.
  */
 
-import { parseSync } from 'oxc-parser'
-import { type Edit, applyEdits } from './inline-hooks'
+import { applyEdits, type Edit } from './source-trace'
+import { parseModule } from './module-language'
 
 type Node = any
 
@@ -37,7 +37,7 @@ const COMPONENT_NAME = /^[A-Z]/
 export function normalizeComponentForms(source: string, filename: string): ComponentFormsResult | null {
   // Cheap gate: every shape this pass handles needs either a default export or a function-valued const.
   if (!/export\s+default\b|=>|\bfunction\b/.test(source)) return null
-  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(filename, source)
   if (parsed.errors.length > 0) return null
   const edits: Edit[] = []
   const warnings: string[] = []
@@ -99,14 +99,15 @@ function constComponent(
     )
     return
   }
+  // The parameters and the body stay as they are: only what is around them is replaced, so their positions are kept.
   const params = fn.params as Node[]
-  const paramText = params.length === 0 ? '()' : `(${source.slice(params[0].start, params[params.length - 1].end)})`
   const returnText = fn.returnType ? source.slice(fn.returnType.start, fn.returnType.end) : ''
-  const bodyText =
-    fn.body.type === 'BlockStatement'
-      ? source.slice(fn.body.start, fn.body.end)
-      : `{ return ${source.slice(fn.body.start, fn.body.end)} }`
-  edits.push({ start: outer.start, end: outer.end, text: `${prefix}function ${name}${paramText}${returnText} ${bodyText}` })
+  const isBlock = fn.body.type === 'BlockStatement'
+  const toBody = `)${returnText} ${isBlock ? '' : '{ return '}`
+  const head = `${prefix}function ${name}(`
+  if (params.length === 0) edits.push({ start: outer.start, end: fn.body.start, text: head + toBody })
+  else edits.push({ start: outer.start, end: params[0].start, text: head }, { start: params[params.length - 1].end, end: fn.body.start, text: toBody })
+  edits.push({ start: fn.body.end, end: outer.end, text: isBlock ? '' : ' }' })
 }
 
 interface Usage {

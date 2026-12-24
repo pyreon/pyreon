@@ -3,7 +3,7 @@ title: Upgrading to 1.0
 description: What to change in your app from Pyreon 0.54 to 0.56, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to **0.56**, on the way to 1.0. The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) cover 0.55. [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each change of 0.56 with its reason, a before-and-after example and the step to take. For the releases after that, read their posts: [0.57](/blog/pyreon-0-57), [0.58](/blog/pyreon-0-58) and [0.59](/blog/pyreon-0-59). From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)).
+This page takes an app from **0.54** to **0.56**, on the way to 1.0. The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) cover 0.55. [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each change of 0.56 with its reason, a before-and-after example and the step to take. For the releases after that, read their posts: [0.57](/blog/pyreon-0-57), [0.58](/blog/pyreon-0-58) and [0.59](/blog/pyreon-0-59). [Upgrading from 0.59 to 0.60](#upgrading-from-059-to-060) lists the changes of 0.60. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)).
 
 **On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
 
@@ -22,7 +22,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
    npm install                                                  # or bun install / pnpm install
    ```
 
-   The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
+   From 0.60 on, the codemods bring their own TypeScript parser, so the project can be on any TypeScript version; an older CLI needs the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
 3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 
@@ -33,14 +33,18 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Node.js 22 and the other platform floors](#platform-floors) | all | by hand |
 | [One version for every package](#one-version-for-every-package) | all | `pyreon upgrade --exact` |
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
+| [`EVENT_HANDLER_ATTRS` is removed](#event_handler_attrs-is-removed) | core | by hand |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
+| [A computed resolves context where it was created](#a-computed-resolves-context-where-it-was-created) | reactivity, runtime-dom, runtime-server | by hand, rarely needed |
 | [Compiled refs run after children and attributes](#compiled-refs-run-after-children-and-attributes) | compiler, runtime-dom | by hand (recompile libraries) |
+| [An element that shows only signals waits for its mount](#an-element-that-shows-only-signals-waits-for-its-mount) | compiler, core, runtime-dom | by hand (recompile libraries) |
 | [An error reaches the `<ErrorBoundary>` that encloses it](#an-error-reaches-the-errorboundary-that-encloses-it) | core, runtime-dom | by hand |
+| [A write no longer throws the error of a reader](#a-write-no-longer-throws-the-error-of-a-reader) | reactivity, runtime-dom | by hand |
 | [Server island names are validated](#server-island-names-are-validated) | server | by hand |
 | [Money uses ISO 4217 digits and codes](#money-uses-iso-4217-digits-and-codes) | money | by hand |
 | [Calendar business hours default to a Saturday and Sunday weekend](#calendar-business-hours-default-to-a-saturday-and-sunday-weekend) | calendar | by hand |
@@ -48,7 +52,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [The `pyreon` bin moved; importing `@pyreon/cli` runs nothing](#the-pyreon-bin-moved) | cli | by hand |
 | [Native router stack elements carry no query](#native-router-stack-elements-carry-no-query) | native-router-swift, native-router-kotlin | by hand |
 | [Android remote images use Coil 3](#android-remote-images-use-coil-3) | native-cli, create-multiplatform | by hand |
-| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom | by hand, rarely needed |
+| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom, runtime-server, core | by hand, rarely needed |
 
 ## Everyone
 
@@ -88,14 +92,14 @@ Exports that were never public API left the main entries for subpaths with no se
 // before
 import { _resetIdCounter } from '@pyreon/core'
 import { _resetHotkeys } from '@pyreon/hotkeys'
-import { mapCompatDomProps } from '@pyreon/core'
+import { shallowEqualProps } from '@pyreon/core'
 // after
 import { _resetIdCounter } from '@pyreon/core/internal'
 import { _resetHotkeys } from '@pyreon/hotkeys/internal'
-import { mapCompatDomProps } from '@pyreon/core/compat'
+import { shallowEqualProps } from '@pyreon/core/compat'
 ```
 
-**Codemod `internal-exports-subpath`** rewrites static imports of every `_`-prefixed export that moved (core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, primitives, solid-compat, vite-plugin, lint, store, i18n, state-tree, form, command, http, storage, document, hotkeys, toast, ambient) and of the `@pyreon/core/compat` names (`isNativeCompat`, `NATIVE_COMPAT_MARKER`, `mapCompatDomProps`, `shallowEqualProps`, `_compatProps`). `nativeCompat()` stays public on `@pyreon/core`.
+**Codemod `internal-exports-subpath`** rewrites static imports of every `_`-prefixed export that moved (core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, primitives, solid-compat, vite-plugin, lint, store, i18n, state-tree, form, command, http, storage, document, hotkeys, toast, ambient) and of the `@pyreon/core/compat` names (`isNativeCompat`, `NATIVE_COMPAT_MARKER`, `shallowEqualProps`, `_compatProps`). `nativeCompat()` stays public on `@pyreon/core`.
 
 **By hand:** internals without a `_` prefix moved too, and no codemod rewrites them. Import each from the package's `./internal` (or `./internal-server`) subpath:
 
@@ -105,6 +109,17 @@ import { mapCompatDomProps } from '@pyreon/core/compat'
 - `@pyreon/lint/internal`: `formatRuleList`, `parseRuleOptionsOverride`, `formatInitResult`, `parsePresetList`, `lintSlice`. `@pyreon/storybook/internal`: `previewPathFor`. `@pyreon/styler/internal`: `setStyleExtraction`. `@pyreon/ui-core/internal`: `getThemeEngine`, `setThemeEngine`. `@pyreon/validate/internal`: `installServerCheck`, `getServerCheck` (`uninstallServerCheck` stays on `@pyreon/validate/server`). `@pyreon/vite-plugin/internal`: the LPIH helpers, `isPyreonPackageFile`, `plainMarkerLocalNames`.
 
 The full list, name by name, is in each package's changelog for this release. The type checker reports every import that no longer resolves.
+
+### `EVENT_HANDLER_ATTRS` is removed
+
+`@pyreon/core` no longer exports the list of event-handler names. Whether an attribute name is an event handler follows from its form (`on` and letters), so ask the function:
+
+```ts
+// before
+EVENT_HANDLER_ATTRS.has(name.toLowerCase())
+// after
+isEventHandlerAttr(name)
+```
 
 ### `provide()` after a child was built is not visible to it
 
@@ -124,6 +139,25 @@ function Panel() {
 }
 ```
 
+### A computed resolves context where it was created
+
+`useContext()` inside a `computed()`, and everything that reads context when it is called (`formatNumber()`, `locale()`), now resolves at the place where the computed was created, as in an `effect()`. The server render does the same. Before, it resolved wherever the computed happened to be read. By hand: a computed created **above** a provider, or before the `provide()` call of its own component, no longer sees that provider.
+
+```tsx
+// before: `price` used the provider on the first read, and the default after the next change
+function App() {
+  const price = computed(() => formatNumber(1234.5))
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+// after: a plain function resolves where it is called; or create the computed below the provider
+function App() {
+  const price = () => formatNumber(1234.5)
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+```
+
+A computed created outside any component, one created after an `await` in an async component, and one that outlives the page that created it (a store's) resolve where they are read.
+
 ### Compiled refs run after children and attributes
 
 A compiled `ref` (written on the element or carried in a spread) now runs after its element's children and attributes are in place, as an `h()` ref always did. A child's ref fires before its parent's, and in a compiled template every ref fires once the whole template is built. A ref that read its element used to see template placeholders and attributes not yet computed; it now sees the mounted content. Most code needs no change, and code that worked around the old order can drop the workaround. Layout reads still belong in `onMount`.
@@ -136,6 +170,87 @@ A compiled `ref` (written on the element or carried in a spread) now runs after 
 ```
 
 By hand, for library authors: **recompile** a library that ships compiled Pyreon output. Output from the new compiler needs the new `@pyreon/runtime-dom`; old output keeps the old ref order on the new runtime. Both are in the same version group, so matching versions (see above) keep them aligned.
+
+### An element that shows only signals waits for its mount
+
+Compiled JSX that is a value (a `const`, a prop, a condition) is built where it stands, as before. New is that it waits for its mount when it shows only what is known: fixed text, an element, a component, and signals that the same file makes with `signal()`, like `<b>{count()}</b>`. Such an element follows its signals after it was hidden and shown again, leaves nothing behind when it is never shown, and is two elements when it is used twice. [When an Element Is Built](/docs/compiler#when-an-element-is-built) has the whole rule.
+
+By hand:
+
+- **A ref on such an element** is set at the mount.
+
+  ```tsx
+  const box = <div ref={ref}>Total</div>
+  ref.current // before: the element; after: null until `box` is on the page
+  ```
+
+  A component inside such an element runs at the mount as well. With server rendering both were so after a reload already.
+
+- **A row with a `key` and the content of a component** are built at the mount, before and after. A call in a row that counts, like `{format(sum.total)}`, sees the last value there. Work the value out above the JSX, which is right everywhere:
+
+  ```tsx
+  const rows = items.map((item) => {
+    sum.total += item.price
+    const total = format(sum.total)
+
+    return <li key={item.id}>{total}</li>
+  })
+  ```
+
+  The compiler warns about it (`variable-read-late`), now also for an object, an array, a `Map` and a `Set` of the component, and in braces that become a function.
+
+- **A built-in method** of a string or an array that the file made, like `{path.join('/')}`, is a plain value and shows the one of its line.
+
+- **A hook called inside JSX** can run after the setup, in the content of a component for example. Call it above the JSX.
+
+  ```tsx
+  const link = <a href={useHref()}>Home</a> // in `<Show>` or a fragment: outside the setup
+  const href = useHref() // in the setup
+  const link = <a href={href}>Home</a>
+  ```
+
+  What a component returns is still built in its setup, also when it was a variable first (`return link`).
+
+- **An id made in the JSX of a component's child** can differ between the server and the browser. In `<Card><label {...idProps()}>Name</label></Card>`, where `idProps()` calls `createUniqueId()`, the server makes the id where the JSX stands and the browser when the label is mounted, after the ids of `Card`. Make ids in the component's setup.
+
+  ```tsx
+  const name = idProps() // in the setup: the same id on both sides
+  return <Card><label {...name}>Name</label></Card>
+  ```
+
+- **A plain part next to a signal in one text** keeps its value in an element that is a `const`, a prop or a row without a `key`. Before, it was read again whenever the signal beside it changed. That was an accident: `{state.count}` alone never followed the store. Write an accessor, as [everywhere in JSX](/docs/reactivity#reading-a-store-in-jsx).
+
+  ```tsx
+  const el = <p>{state.count} {name()}</p> // the `state.count` of this line
+  const el = <p>{() => state.count} {name()}</p> // live
+  ```
+
+- **A library compiled with 0.59 or older** has to be built again: its output can import `_lc`, which `@pyreon/core` no longer exports. The error names the library's file, for example:
+
+  ```text
+  # vite build
+  [MISSING_EXPORT] "_lc" is not exported by "node_modules/@pyreon/core/lib/index.js".
+     ╭─[ node_modules/some-library/lib/index.js:1:10 ]
+
+  # Node.js and the browser
+  SyntaxError: The requested module '@pyreon/core' does not provide an export named '_lc'
+  ```
+
+  Update the library to a version built with the new compiler, or rebuild it if it is yours. Until there is one, stay on 0.59 for all `@pyreon/*` packages.
+
+### An effect that writes what it has read runs again after its first run
+
+The effect runs again after its first run, not in the middle of it. So the code after the write still sees what this run has read, and the cleanup of the first run comes before the second run. Later runs always worked this way.
+
+```tsx
+const step = signal(0)
+effect(() => {
+  const now = step()
+  if (now === 0) step.set(1)
+  log(now)
+})
+// before: 1, 0; after: 0, 1
+```
 
 ### An error reaches the `<ErrorBoundary>` that encloses it
 
@@ -150,7 +265,43 @@ By hand, for library authors: **recompile** a library that ships compiled Pyreon
 <ErrorBoundary fallback={FeedError}><Feed /></ErrorBoundary>
 ```
 
-An error with no enclosing boundary is reported to `registerErrorHandler` and logged in development. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
+A part of the page that throws, or calls `notFound()`, while the page is hydrated now shows the fallback of its boundary, as on a fresh mount. Before, the server's content stayed, and what stood behind the part no longer followed its signals. An error in a row of a `<For>`, in a row of a `.map()` that has a key or stands directly in a component, or in an element that also holds a component, still does not reach the boundary.
+
+In stream mode, a `notFound()` inside a `<Suspense>`, with the `<NotFoundBoundary>` around it, answers 200: the server sends the fallback of the `<Suspense>`, and the not-found page appears in the browser. A component that calls `notFound()` there already did that. New is that it goes for one directly in an element too, `<Suspense fallback={…}><p>{() => notFound()}</p></Suspense>`. For a 404, call `notFound()` in the route's loader. The fallback of an `<ErrorBoundary>` around a `<Suspense>` appears in the browser in the same way.
+
+An error with no enclosing boundary is printed and reported to `registerErrorHandler`. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
+
+### A write no longer throws the error of a reader
+
+`count.set(1)` threw when a binding of the page or a `subscribe()` listener that reads `count` failed. Now that error goes to the error handler, as an error in an `effect()` always did, and the write returns. By hand: move what a `catch` around a write did into the handler.
+
+```ts
+// before
+try {
+  count.set(1)
+} catch (err) {
+  report(err) // a listener or a binding failed
+}
+// after: once, where the app starts
+setErrorHandler(report)
+```
+
+A test that expects the throw collects the errors instead:
+
+```ts
+const errors: unknown[] = []
+setErrorHandler((err) => errors.push(err))
+
+count.set(1)
+
+expect(errors).toHaveLength(1)
+```
+
+A test that says `expect(() => count.set(1)).not.toThrow()` now passes also when a binding fails. Look at the collected errors there as well.
+
+The code inside a `batch()` still throws at its caller, and a component that fails while it is built still fails in its mount.
+
+In a browser, the error of a reader is reported like any uncaught error when no `setErrorHandler()` takes it, so monitoring that listens on `window` sees it. An error in an `effect()` was only printed before: after the upgrade your monitoring can list errors that were always there. With `setErrorHandler()` the handler gets them all, and nothing is reported to `window`. An app that passes errors to its monitoring with `registerErrorHandler()` and also lets the monitoring listen on `window` hears of such an error on both ways, with the same error object; `setErrorHandler(() => {})` leaves only the first. A `redirect()` or `notFound()` that nothing takes is printed and never reported.
 
 ## Router and data loading
 
@@ -358,7 +509,11 @@ A hosted page that waited for the bridge by polling can wait for the `pyreonread
 These need action only if your code depends on the old behaviour:
 
 - **`@pyreon/validate` `email()`** accepts internationalised domains (`jan@müller.de`, punycode TLDs such as `xn--p1ai`) at every precision, and `rfc5322` refuses a domain label longer than 63 characters.
+- **Server HTML** has a name that is in no standard in lower case, as the browser does: `dataTestId` is `datatestid`, not `data-test-id`. Write data attributes with their dashes.
+- **`pyreon check` and `pyreon-lint`** end with exit code 1 when a path you pass does not exist. They passed before, so a CI job with a mistyped or removed path turns red: correct the path, or remove it from the command. A list from `git diff --name-only` also contains deleted files. Leave them out with `--diff-filter=d`, and add `--relative` in a subfolder of the repository: `pyreon check $(git diff --name-only --diff-filter=d --relative main)`.
+- **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder.
 - **Hydration** recovers from a server/client mismatch without leaving its range. A value that renders nothing (`null`, `false`, `''`) over server content now removes that content and reports the mismatch in development.
+- **`PortalSymbol`** (from 0.60, not 0.55): `import { PortalSymbol } from '@pyreon/core'` now fails, because the export is gone. Use `<Portal>`, or `Portal({ target, children })` where there is no JSX.
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 
 For everything else, including fixes and new features, read the package changelogs (or ask the MCP `get_changelog` tool for the range you are crossing).
@@ -747,3 +902,247 @@ These fix bugs; they are listed because the output differs from 0.55:
 - **`@pyreon/native-compiler`**: on iOS, a sized `<Image>` with `fit="cover"` (the default) or `"none"` is clipped to its frame, as on web and Android; a block-bodied accessor (`each={() => { …; return kept }}`) is lifted into a computed instead of lowering to an empty string, and is named where it cannot be; an object literal with a conditional field lowers to a struct; `pyreon-native check` names a scroller nested in an unbounded scroller of its own axis, which throws at measure time on Android.
 - **`@pyreon/sized-map`**: an LRU `get` on a single-entry map no longer deletes and re-inserts it. Eviction order is unchanged.
 - **Dependency floors** of `@pyreon/code`, `query`, `http`, `table`, `virtual`, `rich-text`, `zero`, `zero-content` and `create-zero` were raised to current patch and minor releases. No API changes.
+
+## Upgrading from 0.59.1 to 0.60
+
+Upgrade the versions together, then read the rows of the summary that concern your app:
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file the codemod would change
+npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+npm install                                                  # or bun install / pnpm install
+```
+
+### 0.60 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [`<select defaultValue>` is not in the JSX types any more](#select-defaultvalue-is-not-in-the-jsx-types-any-more) | core | a `<select>` with `defaultValue` |
+| [Style names with a prefix start with a capital](#style-names-with-a-prefix-start-with-a-capital) | core, react-compat, preact-compat | styles with a `webkit…` name |
+| [`mergeProps()` and `from()` of `@pyreon/solid-compat`](#mergeprops-and-from-of-pyreonsolid-compat) | solid-compat | Solid code that passes `undefined` to override a default, or calls `from()` with a source of its own |
+| [`shallowReactive()` of `@pyreon/vue-compat` is shallow](#shallowreactive-of-pyreonvue-compat-is-shallow) | vue-compat | Vue code that changes nested objects of a `shallowReactive()` |
+| [`useReducer()` of `@pyreon/react-compat` keeps a function as its state](#usereducer-of-pyreonreact-compat-keeps-a-function-as-its-state) | react-compat | code that passes a function as the second argument of `useReducer()` |
+| [The types of the React and the Preact layer follow React's and Preact's](#the-types-of-the-react-and-the-preact-layer-follow-reacts-and-preacts) | react-compat, preact-compat | TypeScript apps with props that are no attributes, `forwardRef`, `FC` or `cloneElement` |
+| [`renderToStream` yields bytes](#rendertostream-yields-bytes) | runtime-server | code that calls `renderToStream` itself and reads its chunks as strings |
+| [`.config({ styled })` is removed from rocketstyle](#config-styled-is-removed-from-rocketstyle) | rocketstyle | definitions with `styled` in `.config()` |
+| [`css` templates in a rocketstyle theme apply](#css-templates-in-a-rocketstyle-theme-apply) | rocketstyle | definitions with a `css` template in `.theme()` or a dimension |
+| [rocketstyle's `Provider` reaches `styled()` components](#rocketstyles-provider-reaches-styled-components) | rocketstyle, styler | apps that nest the `Provider` of rocketstyle around a `styled()` component |
+| [The Swift and Kotlin validators have their own entry](#the-swift-and-kotlin-validators-have-their-own-entry) | native-compiler | tools that run `swiftc` or `kotlinc` over emitted code: codemod `native-compiler-validators`, plus by hand for mocks and `validateSwift` |
+| [`atlas verify-browser` compares with stored baselines](#atlas-verify-browser-compares-with-stored-baselines) | atlas | CI jobs that run `atlas verify-browser` |
+
+### Servers in 0.60
+
+#### `renderToStream` yields bytes
+
+**Why.** `renderToStream` returned a stream of strings. Node's `Response` accepts only bytes, so `new Response(renderToStream(<App />))` worked in Bun and failed in Node with `TypeError: Received non-Uint8Array chunk`.
+
+**What changed.** It returns a `ReadableStream<Uint8Array>` of UTF-8, which is the body of a `Response` on every runtime. Apps that render through `createHandler`, `createServer` or Zero have nothing to do.
+
+**By hand**, for code that reads the stream itself. Look for it: old code can fail without an error and print `60,112,62,…` where the HTML should be.
+
+- **Chunks joined to a string.** TypeScript accepts the old form too, because `+=` takes any value:
+
+  ```ts
+  // before
+  for await (const chunk of renderToStream(<App />)) html += chunk
+  // after
+  for await (const chunk of renderToStream(<App />).pipeThrough(new TextDecoderStream())) html += chunk
+  // or, for the whole page at once
+  html = await new Response(renderToStream(<App />)).text()
+  ```
+
+- **A `TextEncoderStream` that was added for Node.** It now encodes the bytes a second time. TypeScript rejects it; JavaScript does not:
+
+  ```ts
+  // before
+  new Response(renderToStream(<App />).pipeThrough(new TextEncoderStream()))
+  // after
+  new Response(renderToStream(<App />))
+  ```
+
+- **Strings of your own around the stream**, such as a document shell: encode them with a `TextEncoder`, as in [Streaming SSR with Document Shell](/docs/runtime-server#streaming-ssr-with-document-shell).
+
+### JSX in 0.60
+
+#### `<select defaultValue>` is not in the JSX types any more
+
+**Why.** It did nothing: HTML has no such attribute, and the first option stayed selected.
+
+**By hand**: give the start as a plain `value`, `<select value="b">`. The user can change it, and only a signal moves it later. For a form with a reset button mark the option instead, `<option value="b" selected>`: `form.reset()` goes back to that one.
+
+React's `defaultValue` still works with `@pyreon/react-compat` and `@pyreon/preact-compat`.
+
+#### Style names with a prefix start with a capital
+
+**Why.** Every capital in a style name becomes a dash and a small letter. `webkitLineClamp` was written as `webkit-line-clamp`, which no browser knows, so it had no effect. TypeScript refuses the `webkit…` names in a `style` now, in every Pyreon app.
+
+**By hand:** search your styles for `webkit`. TypeScript reports a name that is written in the `style` itself, but not one in an object of its own, as here. The style works from then on, so look at the page once:
+
+```tsx
+// was: webkitBoxOrient and webkitLineClamp, without an effect
+const threeLines = {
+  display: '-webkit-box',
+  overflow: 'hidden',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: '3',
+}
+
+export const Teaser = (props: { text: string }) => <p style={threeLines}>{props.text}</p>
+```
+
+The same goes for `MozOsxFontSmoothing` and the other names with a prefix. Only `ms` stays small, as in `msOverflowStyle`.
+
+### Compat layers in 0.60
+
+#### `mergeProps()` and `from()` of `@pyreon/solid-compat`
+
+**Why.** Both now do what Solid does, so ported code and `solid-js` libraries behave the same.
+
+- `mergeProps({ size: 'm' }, props)` gives `'m'` when `props.size` is `undefined`. It gave `undefined`. Pass `null` where a prop has to override a default with nothing.
+- `from(source)` calls `source.subscribe(set)` with a function, which rxjs and `svelte/store` take. It passed an object with `next`. A source of your own that calls `observer.next(value)` calls `set(value)` now:
+
+```ts
+const now = from({
+  subscribe(set) {
+    const timer = setInterval(() => set(Date.now()), 1000)
+
+    return () => clearInterval(timer)
+  },
+})
+```
+
+- `createContext<T>()` without a default is a `Context<T | undefined>`, so TypeScript asks for a check after `useContext()`.
+
+#### `shallowReactive()` of `@pyreon/vue-compat` is shallow
+
+**Why.** It was the same as `reactive()`. In Vue it follows only the properties of the object itself, which is why code uses it.
+
+**By hand**, where nested objects have to be followed:
+
+```ts
+// was shallowReactive({ user })
+const state = reactive({ user })
+```
+
+- A ref in a property of a `readonly()` object reads as its value (`config.host`, not `config.host.value`), as in Vue.
+- `ref()` keeps its value as it is, as before: a change inside an object is not tracked. Writing back the object it holds already (`list.value = list.value`) renders nothing any more. After a change in place call `triggerRef(list)`.
+
+#### `useReducer()` of `@pyreon/react-compat` keeps a function as its state
+
+**Why.** React calls only the third argument to make the first state. Here a function as the second argument was called too, so a reducer whose state is a function started with its result.
+
+**By hand**, where the second argument is a function that makes the state:
+
+```ts
+// was: useReducer(reducer, loadCart)
+const [cart, dispatch] = useReducer(reducer, undefined, loadCart)
+```
+
+`useState(loadCart)` still calls the function, and so does `useReducer()` of `@pyreon/preact-compat`, as in Preact.
+
+#### The types of the React and the Preact layer follow React's and Preact's
+
+**Why.** `HTMLAttributes`, `ComponentProps<'button'>` and the types like them took any name with any value, so a misspelled prop passed. They have the attributes of the element now.
+
+**By hand**, where TypeScript reports an error. It is the same with `@pyreon/preact-compat/compat`:
+
+```tsx
+import {
+  cloneElement,
+  type ComponentType,
+  type FC,
+  forwardRef,
+  type HTMLAttributes,
+  type ReactElement,
+} from '@pyreon/react-compat'
+
+// a prop that is no attribute belongs in the props of your component
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  tone?: 'plain' | 'loud'
+}
+
+// was: forwardRef<CardProps>(…). The first type is what the ref holds.
+export const Card = forwardRef<HTMLDivElement, CardProps>(({ tone, ...rest }, ref) => (
+  <div ref={ref} data-tone={tone} {...rest} />
+))
+
+// was: FC, which took any prop. ComponentType is the same.
+export const Title: FC<{ text: string }> = ({ text }) => <h2>{text}</h2>
+export const pages: ComponentType<{ text: string }>[] = [Title]
+
+// was: child: ReactElement. Say which props you add; the Preact layer takes any.
+export const Active = ({ child }: { child: ReactElement<{ className?: string }> }) =>
+  cloneElement(child, { className: 'active' })
+```
+
+Set `jsxImportSource`, and add `src/compat.d.ts` if your code imports from `react`: see [TypeScript](/docs/react-compat#typescript), also for [Preact](/docs/preact-compat#typescript).
+
+### Styling in 0.60
+
+#### `.config({ styled })` is removed from rocketstyle
+
+**Why.** The option never had an effect.
+
+**By hand**: delete it from the `.config()` calls that have it. TypeScript names them.
+
+#### `css` templates in a rocketstyle theme apply
+
+**Why.** A `css` template inside `.theme()` or a dimension (``extendCss: css`…` ``) was dropped in light and dark mode, unless the app used CSS variables.
+
+**By hand**: look at the definitions that have one. Its styles show now; delete the template where the look without it is the one you want.
+
+#### rocketstyle's `Provider` reaches `styled()` components
+
+**Why.** The `theme` of the `Provider` from `@pyreon/rocketstyle` reached only the rocketstyle components inside. A `styled()` component below it kept the theme of the app.
+
+**By hand**: look at `styled()` components inside such a nested `Provider`. They see its theme now, added to the one around it: a key that both have comes from the nearer one, except that with CSS variables `styled()` keeps the outer variable.
+
+### Native targets in 0.60
+
+#### The Swift and Kotlin validators have their own entry
+
+The functions that run `swiftc` and `kotlinc` over emitted code come from `@pyreon/native-compiler/validators`: `validateSwiftWithStubs`, `validateSwiftFilesWithStubs`, `validateSwiftTypecheck`, `validateKotlin`, `validateKotlinFiles`, `isSwiftcAvailable`, `isSwiftUIAvailable`, `isKotlincAvailable`, `typecheckSwiftAppModule`, `swiftSourcesIn` and their types. The main entry no longer exports them, so it no longer carries the Swift and Kotlin stubs they compile against. The commands of `pyreon-native` need no change.
+
+`validateSwift` is gone: it only parsed the source. Use `validateSwiftWithStubs`, which type-checks it with the same toolchain. The types `AppModuleTypecheckEnv` and `SwiftRunResult` are no longer exported.
+
+**Codemod `native-compiler-validators`** rewrites `import { … }` and `export { … }` declarations. By hand:
+
+- a namespace import, `export * from`, `require()` or a dynamic `import()`;
+- `vi.mock('@pyreon/native-compiler', …)` or `jest.mock`. The codemod moves the import and leaves the mock, so the test then runs the real validator. Mock `@pyreon/native-compiler/validators` instead.
+
+```ts
+// before
+import { transform, validateSwiftWithStubs } from '@pyreon/native-compiler'
+// after
+import { transform } from '@pyreon/native-compiler'
+import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
+```
+
+### Tools in 0.60
+
+#### `atlas verify-browser` compares with stored baselines
+
+Before 0.60 a scenario without a baseline recorded one and passed. A CI machine starts empty, so every run recorded what it saw and no visual change could fail. Now nothing is recorded unless you ask for it, and a run that has nothing to compare with exits 1. **A CI job that only runs `atlas verify-browser` is red after the upgrade.** By hand, one of the two:
+
+```yaml
+# before
+- run: bunx @pyreon/atlas verify-browser .
+
+# after, without visual comparison: reactive coverage and axe-core only
+- run: bunx @pyreon/atlas verify-browser . --no-snapshots
+
+# after, with it: main records, pull requests compare
+- if: github.event_name == 'push'
+  run: bunx @pyreon/atlas verify-browser . --update-snapshots
+- if: github.event_name == 'pull_request'
+  run: bunx @pyreon/atlas verify-browser .
+```
+
+The second form also has to keep `atlas-snapshots/` between the two runs: [CI wiring](/docs/atlas#ci-wiring) has the whole workflow with the cache.
+
+**Baselines stored by 0.59.1: record all of them once after the upgrade**, on a state you trust, with `bunx @pyreon/atlas verify-browser . --update-snapshots`. 0.59.1 accepted small differences and kept the old image, so every component that changed a little since then fails now. If components load fonts or images from another origin, allow it first with [`allowRequests`](/docs/atlas#requests-while-verifying): requests to other origins are closed, and the images would show the components without them.
+
+Two more things can turn a green run red:
+
+- **Any differing pixel fails a scenario.** The old limit was one percent of the whole preview, and a badge could lose its text within it. A colour that changed only a little and the smoothed edge of a letter count now, too. Record baselines on the same system that compares them; `--max-diff-pixels <n>` allows a number of pixels where you have measured noise.
+- **A run without any scenario exits 1**, as `atlas verify` does.

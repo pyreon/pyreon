@@ -55,7 +55,7 @@ describe('every real wait on the shell path is a flush point', () => {
     const chunk = deferred<{ default: ComponentFn }>()
     const Thing = lazy(() => chunk.promise)
     const { Registers, shellPrefix } = withHead()
-    const reader = renderToStream(h('main', null, h(Registers, null), h(Thing, null)), { shellPrefix }).getReader()
+    const reader = renderToStream(h('main', null, h(Registers, null), h(Thing, null)), { shellPrefix }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first).toBe('<head>title</head><main><header>top</header>')
     chunk.resolve({ default: () => h('p', null, 'lazy') })
@@ -67,7 +67,7 @@ describe('every real wait on the shell path is a flush point', () => {
     const { Registers, shellPrefix } = withHead()
     const reader = renderToStream(h('main', null, h(Registers, null), value.promise as unknown as VNodeChild), {
       shellPrefix,
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first).toBe('<head>title</head><main><header>top</header>')
     value.resolve(h('p', null, 'promised'))
@@ -81,7 +81,7 @@ describe('every real wait on the shell path is a flush point', () => {
       return h('p', null, 'slow')
     }) as unknown as ComponentFn
     const { Registers, shellPrefix } = withHead()
-    const reader = renderToStream(h('main', null, h(Registers, null), h(Slow, null)), { shellPrefix }).getReader()
+    const reader = renderToStream(h('main', null, h(Registers, null), h(Slow, null)), { shellPrefix }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first).toBe('<head>title</head><main><header>top</header><!--$pas-->')
     gate.resolve()
@@ -98,7 +98,7 @@ describe('every real wait on the shell path is a flush point', () => {
       return h('path', null)
     }) as unknown as ComponentFn
     const { Registers, shellPrefix } = withHead()
-    const reader = renderToStream(page(h(Registers, null), h(Slow, null)), { shellPrefix }).getReader()
+    const reader = renderToStream(page(h(Registers, null), h(Slow, null)), { shellPrefix }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first).toBe('<head>title</head><main><header>top</header>')
     gate.resolve()
@@ -109,7 +109,7 @@ describe('every real wait on the shell path is a flush point', () => {
     const hole = deferred<string>()
     const { Registers, shellPrefix } = withHead()
     const node = _ssrDeferred(() => _ssr(['<main>', '', '</main>'], _ssrNode(h(Registers, null)), hole.promise) as never)
-    const reader = renderToStream(node as never, { shellPrefix }).getReader()
+    const reader = renderToStream(node as never, { shellPrefix }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first).toBe('<head>title</head><main><header>top</header>')
     hole.resolve('<i>late</i>')
@@ -127,6 +127,7 @@ describe('every real wait on the shell path is a flush point', () => {
  * spread over several lines in a way that puts its expression on the next line.
  */
 const STREAM_FUNCTIONS = [
+  'streamList',
   'streamVNode',
   'streamComponentNode',
   'streamElementNode',
@@ -137,7 +138,8 @@ const STREAM_FUNCTIONS = [
   'inOneString',
   'streamPart',
   'streamSuspenseBoundary',
-  'streamScopedFallback',
+  'suspenseContent',
+  'streamFallback',
 ]
 
 const RECURSION: Array<[prefix: string, reason: string]> = [
@@ -147,14 +149,15 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamComponentNode(', 'recursion'],
   ['streamElementNode(', 'recursion'],
   ['streamElementContent(', 'recursion: an element\'s content, closed by its caller on a throw'],
+  ['streamList(', 'recursion'],
   ['streamVNode(', 'recursion'],
   ['bufferComponentRow(', 'recursion: a <For> component row, into its buffer frame'],
   ['inOneString(', 'recursion: an element that goes out as one string, into its buffer frame'],
   ['streamSuspenseBoundary(', 'recursion: only the fallback is awaited on the shell path'],
-  ['streamScopedFallback(', 'recursion: the boundary\'s fallback, in its own position scope'],
+  ['streamFallback(', 'recursion: the boundary\'s fallback, in its own position scope'],
   ['_bufferFrameAls.run(', 'recursion inside an ALS frame (a <For> row buffer, an element in one string, a boundary\'s own children)'],
   ['_selectValueAls.run(', 'recursion inside the <select value> frame'],
-  ['(code === undefined ? streamChildren()', 'recursion, optionally inside a namespace frame'],
+  ['(ns === undefined ? streamChildren()', 'recursion, optionally inside a namespace frame'],
   ['(p.ns === undefined ? streamNode(', 'recursion, optionally inside a namespace frame'],
 ]
 
@@ -167,8 +170,8 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
 const MARKER = '// shell-wait-scan: boundary-only'
 
 const BOUNDARY_ONLY: Array<[fn: string, prefix: string, reason: string]> = [
-  ['streamSuspenseBoundary', 'raceSuspenseTimeout(', 'the boundary\'s own resolution against its timeout: runs after the shell, never on it'],
-  ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its target to land: boundary resolution only'],
+  ['suspenseContent', 'raceSuspenseTimeout(', 'the boundary\'s own resolution against its timeout: runs after the shell, or behind the flush of a boundary in place'],
+  ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its place to land: boundary resolution only'],
 ]
 
 function functionBody(src: string, name: string): string {
@@ -220,8 +223,8 @@ describe('structural lock: no shell-path await without a flush', () => {
       })
     }
     expect(offenders).toEqual([])
-    // The four real waits (lazy chunk, async component, Promise child, async template hole).
-    expect(flushed).toBe(4)
+    // The real waits: lazy chunk, async component, Promise child, async template hole, a boundary in place.
+    expect(flushed).toBe(5)
     // No stale entries in the allow-list.
     expect([...RECURSION.map(([p]) => p), ...BOUNDARY_ONLY.map(([, p]) => p)].filter((p) => !used.has(p))).toEqual([])
   })

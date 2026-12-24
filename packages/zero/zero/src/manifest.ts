@@ -192,8 +192,8 @@ const Calculator = island(() => import('../../islands/Calculator'), { name: 'Cal
 export default function Pricing() { /* static markup + <Calculator /> */ }
 
 // src/entry-client.ts — the app is loaded only on pages that start it
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })`,
       mistakes: [
@@ -214,8 +214,8 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
       summary:
         "The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). On a page the server marked islands-only it hydrates the islands with the `islands` registry (wrapped in `islandRoot` when given; loaded with the first island) and starts nothing else; a marked page with no islands loads nothing at all. On any other page it loads the routes and the app with dynamic imports, then hydrates or mounts exactly as `startClient` does. Its own subpath so the router never enters the entry chunk. `startClient` takes the same `islands` / `islandRoot` options and honours islands-only pages too, but its static `routes` import keeps the app in the entry. SSG, SSR (string and streaming) and ISR pages all preload the app chunks on app pages and the islands runtime on islands-only pages with an island, so neither waits for the entry to discover them (the SSR post-step reads them from the client manifest and bakes them into the server bundle as `__ZERO_CLIENT_PRELOAD__`; an ISR cache entry keeps the set its page kind was rendered with). When EVERY page is islands-only, the production client build carries no app: the client routes module is empty and the app path compiles out (`__ZERO_APP_PAGES__`). With any islands-only page, `@pyreon/server/client` and the islands runtime are grouped into one `islands-runtime` chunk (what the entry itself needs stays in the entry); `island()` and the island prop encoder are an `island` chunk of their own, loaded only with an island that renders another `island()` in the browser, so hydration ships the decoder alone.",
       example: `// src/entry-client.ts
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({
@@ -1480,7 +1480,7 @@ export default function Hero() {
 usePreloadFont(display)
 // Emits preload + uses auto-generated @font-face`,
       mistakes: [
-        'Forgetting to include font-types ambient declarations in tsconfig — without `/// <reference types="@pyreon/zero/font-types" />` or `"types": ["@pyreon/zero/font-types"]`, the `?font` import returns `unknown` instead of a typed `FontDescriptor`',
+        'Forgetting to include font-types ambient declarations in tsconfig — without `/// <reference types="@pyreon/zero/font-types" />` or `"types": ["@pyreon/zero/font-types"]`, TypeScript cannot find the module of a `?font` import (TS2307)',
         'Assuming filename inference applies to all tokens — weight keywords like `bold`, `semibold`, etc. are recognized, but `inter-bold-italic.woff2` extracts `family=\'inter\'`, `weight=700`, `style=\'italic\'`, NOT `family=\'inter-bold\'`',
         'Overriding `family` in the query without matching the CSS rule — the plugin generates `@font-face { font-family: \'...\' }` with the FAMILY from your override, so `?font&family=Custom` must match the CSS you reference',
         'Using the descriptor\'s `src` directly in custom CSS without the `?font` query context — the src changes per mode (dev=`/@fs/...`, build=Vite asset placeholder); always use the descriptor object to stay synchronized',

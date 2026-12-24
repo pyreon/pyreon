@@ -406,6 +406,7 @@
         "@pyreon/preact-compat": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "zustand": "^5.1.0",
       },
       "devDependencies": {
         "@pyreon/tsconfig": "workspace:*",
@@ -422,6 +423,9 @@
         "@pyreon/react-compat": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "react-hook-form": "^7.92.0",
+        "use-sync-external-store": "^1.7.0",
+        "zustand": "^5.1.0",
       },
       "devDependencies": {
         "@pyreon/tsconfig": "workspace:*",
@@ -1341,7 +1345,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
       "optionalPeers": [
@@ -1376,6 +1380,7 @@
       "devDependencies": {
         "@pyreon/compiler": "workspace:^",
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "esbuild": "^0.28.2",
@@ -1691,10 +1696,10 @@
       "dependencies": {
         "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
         "@atlaskit/pragmatic-drag-and-drop-auto-scroll": "^3.2.1",
-        "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
         "@pyreon/a11y": "workspace:^",
       },
       "devDependencies": {
+        "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
         "@dnd-kit/dom": "0.5.3",
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1794,7 +1799,7 @@
         "@vitest/browser-playwright": "^5.1.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
@@ -1962,6 +1967,7 @@
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/validate": "workspace:*",
@@ -2560,7 +2566,9 @@
         "@pyreon/core": "workspace:^",
         "@pyreon/rocketstyle": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/ui-core": "workspace:^",
+        "vite": "^8.4.0",
       },
       "devDependencies": {
         "@pyreon/reactivity": "workspace:^",
@@ -2692,7 +2700,7 @@
         "@pyreon/vitest-config": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": "^21.0.4",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
         "zod": "^4.6.7",
       },
@@ -2705,7 +2713,7 @@
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": ">=15",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
       },
       "optionalPeers": [
@@ -2737,10 +2745,10 @@
         "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "typescript": "^6.0.3",
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:*",
-        "typescript": ">=5.0.0 <7.0.0",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2926,17 +2934,22 @@
       "version": "0.59.0",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/attrs": "workspace:^",
+        "@pyreon/rocketstyle": "workspace:^",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/ui-core": "workspace:^",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
-        "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
     },
     "packages/tools/react-compat": {
@@ -2944,17 +2957,22 @@
       "version": "0.59.0",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/attrs": "workspace:^",
+        "@pyreon/rocketstyle": "workspace:^",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/ui-core": "workspace:^",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
-        "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
     },
     "packages/tools/solid-compat": {
@@ -2968,6 +2986,7 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
+        "solid-js": "^1.9.19",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
@@ -2979,7 +2998,7 @@
       "name": "@pyreon/storybook",
       "version": "0.59.0",
       "dependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
       },
@@ -3068,7 +3087,7 @@
         "@pyreon/core": "workspace:^",
       },
       "peerDependencies": {
-        "typescript": ">=5.9.0 <7.0.0",
+        "typescript": ">=5.9.0",
       },
     },
     "packages/tools/vite-plugin": {
@@ -3102,10 +3121,11 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
+        "vue": "^3.5.45",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
     },
@@ -3124,7 +3144,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
       },
       "optionalPeers": [
@@ -3218,6 +3238,7 @@
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/compiler": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
@@ -3366,7 +3387,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
       },
@@ -3407,9 +3428,12 @@
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/kinetic": "workspace:^",
         "@pyreon/perf-harness": "workspace:*",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/server": "workspace:^",
         "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
@@ -3565,7 +3589,6 @@
       "name": "@pyreon/zero",
       "version": "0.59.0",
       "dependencies": {
-        "@capsizecss/core": "^4.1.3",
         "@capsizecss/metrics": "^4.5.0",
         "@capsizecss/unpack": "^4.0.1",
         "@pyreon/compiler": "workspace:^",
@@ -3580,6 +3603,7 @@
         "oxc-parser": "^0.159.0",
       },
       "devDependencies": {
+        "@capsizecss/core": "^4.1.3",
         "@pyreon/ansi": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
@@ -3608,7 +3632,6 @@
         "@pyreon/head": "workspace:^",
         "@pyreon/router": "workspace:^",
         "@pyreon/validation": "workspace:^",
-        "esbuild": "^0.28.2",
         "hast-util-to-html": "^9.0.7",
         "mdast-util-to-hast": "^13.2.2",
         "minisearch": "^7.2.0",
@@ -3629,13 +3652,14 @@
         "@types/hast": "^3.0.5",
         "@types/mdast": "^4.0.4",
         "@vitest/browser-playwright": "^5.1.0",
+        "esbuild": "^0.28.2",
         "mdast-util-directive": "^3.2.0",
         "mdast-util-mdx-jsx": "^3.2.1",
         "unist-util-visit": "^5.2.0",
         "vite": "^8.3.8",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/zero": "workspace:^",
@@ -6967,6 +6991,10 @@
 
     "@pyreon/query/vue": ["vue@3.5.48", "", { "dependencies": { "@vue/compiler-dom": "3.5.48", "@vue/compiler-sfc": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/server-renderer": "3.5.48", "@vue/shared": "3.5.48" }, "peerDependencies": { "typescript": "*" }, "optionalPeers": ["typescript"] }, "sha512-gKZNTRN5XnjUZsCxzP8FmJPh2CjeyQhigwnmCFugna0DrXhPFm6MQJvq2VBaE5sFcargITTOkpExdhUXzn6SOQ=="],
 
+    "@pyreon/solid-compat/solid-js": ["solid-js@1.9.21", "", { "dependencies": { "csstype": "^3.1.0", "seroval": "~1.6.11", "seroval-plugins": "~1.6.8" } }, "sha512-KN9H1aPHJHJG3si1y1PUJVohSellzJ2U2ls7HyfaRgYhBuVcXt7djyrLrEShDERfF1V0KfRvNa/QoMowawQbVQ=="],
+
+    "@pyreon/vue-compat/vue": ["vue@3.5.48", "", { "dependencies": { "@vue/compiler-dom": "3.5.48", "@vue/compiler-sfc": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/server-renderer": "3.5.48", "@vue/shared": "3.5.48" }, "peerDependencies": { "typescript": "*" }, "optionalPeers": ["typescript"] }, "sha512-gKZNTRN5XnjUZsCxzP8FmJPh2CjeyQhigwnmCFugna0DrXhPFm6MQJvq2VBaE5sFcargITTOkpExdhUXzn6SOQ=="],
+
     "@rolldown/binding-wasm32-wasi/@emnapi/core": ["@emnapi/core@2.0.0-beta.2", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A=="],
 
     "@rolldown/binding-wasm32-wasi/@emnapi/runtime": ["@emnapi/runtime@2.0.0-beta.2", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JcrSPzPvZuNZvJqPTF9Fw25LbOJ8avzFVlaf2grmH4Cku0oGP47tRgqPZadcfj3YoZMHkFVnCYFbQM8I+i5QEw=="],
@@ -7477,6 +7505,12 @@
 
     "@pyreon/query/vue/@vue/server-renderer": ["@vue/server-renderer@3.5.48", "", { "dependencies": { "@vue/compiler-ssr": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-8g8cj+B4v4FpusFq9GUSfK4MVEelMAo+0KW1Qb9T4MghAAfl1HL7QkvdsQWHoxcSwpSQrwXiniqJiuifSb9rKg=="],
 
+    "@pyreon/vue-compat/vue/@vue/compiler-dom": ["@vue/compiler-dom@3.5.48", "", { "dependencies": { "@vue/compiler-core": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-KDOIgoJuUh6kyFpNLG7My2dqSZqlPetdjT7sFXa5WjVgWK07DlBDK17gqhb7uct/OEaxDJ9+CbQKVFbmDZiGEQ=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom": ["@vue/runtime-dom@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/runtime-core": "3.5.48", "@vue/shared": "3.5.48", "csstype": "^3.2.4" } }, "sha512-vypjP3sRZAfzfIjLjeFp2u7qwtQpuQFaML1fuXt6lRuYl5L5ssuJESHLO/nO9i5L5vBr3brf0Cd+7gqImeYu+A=="],
+
+    "@pyreon/vue-compat/vue/@vue/server-renderer": ["@vue/server-renderer@3.5.48", "", { "dependencies": { "@vue/compiler-ssr": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-8g8cj+B4v4FpusFq9GUSfK4MVEelMAo+0KW1Qb9T4MghAAfl1HL7QkvdsQWHoxcSwpSQrwXiniqJiuifSb9rKg=="],
+
     "@rolldown/binding-wasm32-wasi/@emnapi/core/@emnapi/wasi-threads": ["@emnapi/wasi-threads@2.2.0", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw=="],
 
     "@tanstack/react-form/@tanstack/form-core/@tanstack/devtools-event-client": ["@tanstack/devtools-event-client@0.4.4", "", { "bin": { "intent": "./bin/intent.js" } }, "sha512-6T5Yop/793YI+H+5J8Hsyj4kCih9sl4t3ElLgKioW5hk3ocn+ZdSJ94tT7vL7uabxSugWYBZlOTMPzEw2puvQw=="],
@@ -7666,6 +7700,10 @@
     "@pyreon/query/vue/@vue/runtime-dom/@vue/reactivity": ["@vue/reactivity@3.5.48", "", { "dependencies": { "@vue/shared": "3.5.48" } }, "sha512-WRxdFLPq8nEx7/jMx69G36OE42K5eTqTYu/2j0Bq+CnaCnMWluWRrFTLCKzu5hVC/tTBwVvAElhR2weLnViY/g=="],
 
     "@pyreon/query/vue/@vue/runtime-dom/@vue/runtime-core": ["@vue/runtime-core@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-aYR0CwrCpmObCzv/zAVmXTHGYmwANgobZohLw7AHP8Ixctcm3pIv62P8FgYgn0SiZfqFQeXURYQckf0sBbIyWg=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom/@vue/reactivity": ["@vue/reactivity@3.5.48", "", { "dependencies": { "@vue/shared": "3.5.48" } }, "sha512-WRxdFLPq8nEx7/jMx69G36OE42K5eTqTYu/2j0Bq+CnaCnMWluWRrFTLCKzu5hVC/tTBwVvAElhR2weLnViY/g=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom/@vue/runtime-core": ["@vue/runtime-core@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-aYR0CwrCpmObCzv/zAVmXTHGYmwANgobZohLw7AHP8Ixctcm3pIv62P8FgYgn0SiZfqFQeXURYQckf0sBbIyWg=="],
 
     "@visx/vendor/d3-scale/d3-interpolate/d3-color": ["d3-color@3.1.1", "", {}, "sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA=="],
 

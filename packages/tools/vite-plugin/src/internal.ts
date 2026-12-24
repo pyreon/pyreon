@@ -35,11 +35,8 @@ export { isPyreonPackageFile } from './pyreon-package-file'
 export {
   _collectImportedNames,
   _computeLineStarts,
-  _extractBalancedArgs,
   _maskComments,
   _maskCommentsAndStrings,
   _maskStringsAndComments,
   _offsetToLineCol,
-  _reactiveCalleeStarts,
-  _skipStringLiteral,
 } from './source-scan'

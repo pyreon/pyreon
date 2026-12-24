@@ -133,9 +133,9 @@ describe('`if` over an OPTIONAL — bind-and-narrow vs a bare nil test', () => {
   it('the truthiness and `!== null` forms both bind `if let x` and NARROW the body', () => {
     // `.length` on the narrowed local proves the narrowing: an un-narrowed
     // `String?` would not offer it.
-    const { code } = sw(`    const t: string | undefined = props.tok
+    const { code } = sw(`    const t: string | null = props.tok
     if (t) { n.set(t.length) }
-    if (t !== null) { n.set(t.length) }`, 'props: { tok?: string }')
+    if (t !== null) { n.set(t.length) }`, 'props: { tok: string | null }')
     // The truthiness form also rejects '' (JS falsy) — a `!== null` test does not.
     expect(code).toContain('if let t, !t.isEmpty {')
     expect(code.match(/if let t \{/g)).toHaveLength(1)
@@ -143,9 +143,9 @@ describe('`if` over an OPTIONAL — bind-and-narrow vs a bare nil test', () => {
   })
 
   it('`=== null` WITH an else binds the ELSE body (swapped); without an else it stays a nil test', () => {
-    const { code } = sw(`    const t: string | undefined = props.tok
+    const { code } = sw(`    const t: string | null = props.tok
     if (t === null) { n.set(0) } else { n.set(t.length) }
-    if (t === null) { n.set(0) }`, 'props: { tok?: string }')
+    if (t === null) { n.set(0) }`, 'props: { tok: string | null }')
     // swapped: the narrowed body is the else
     expect(code).toContain('if let t {\n      n = t.utf16.count\n    } else {\n      n = 0\n    }')
     // a LONE absent-check has no body to narrow — keeps `== nil`

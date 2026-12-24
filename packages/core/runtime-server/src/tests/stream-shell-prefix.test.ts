@@ -36,7 +36,7 @@ describe('renderToStream shellPrefix', () => {
         order.push('prefix')
         return '<head/>'
       },
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = await reader.read()
     expect(first.value).toBe('<head/><main>shell</main>')
     expect((await reader.read()).done).toBe(true)
@@ -52,7 +52,7 @@ describe('renderToStream shellPrefix', () => {
     }) as unknown as ComponentFn
     const reader = renderToStream(h('main', null, h('header', null, 'top'), h(Slow, null), h('footer', null, 'end')), {
       shellPrefix: prefix,
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first.startsWith('<head/><main><header>top</header>')).toBe(true)
     expect(first).not.toContain('slow')
@@ -70,7 +70,7 @@ describe('renderToStream shellPrefix', () => {
 
   it('a shell over 4 KB: the prefix goes out with the first batch', async () => {
     const rows = Array.from({ length: 40 }, (_, i) => h('p', null, `${i} ${'x'.repeat(400)}`))
-    const reader = renderToStream(h('main', null, ...rows), { shellPrefix: () => '<head/>' }).getReader()
+    const reader = renderToStream(h('main', null, ...rows), { shellPrefix: () => '<head/>' }).pipeThrough(new TextDecoderStream()).getReader()
     const chunks: string[] = []
     for (;;) {
       const { done, value } = await reader.read()
@@ -99,7 +99,7 @@ describe('renderToStream shellPrefix', () => {
         sawSibling = siblingRendered
         return '<head/>'
       },
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(sawSibling).toBe(true)
     expect(first.startsWith('<head/>')).toBe(true)
@@ -114,7 +114,7 @@ describe('renderToStream shellPrefix', () => {
       shellPrefix: () => {
         throw new Error('boom')
       },
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = await reader.read()
     const logged = String(error.mock.calls[0]?.[0])
     error.mockRestore()
@@ -141,7 +141,7 @@ describe('renderToStream interleave', () => {
         calls.push('interleave')
         return `<i${n++}/>`
       },
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     const first = (await reader.read()).value as string
     expect(first.endsWith('</main><i0/>')).toBe(true)
     gate.resolve()
@@ -157,8 +157,8 @@ describe('renderToStream interleave', () => {
   })
 
   it('unset hooks leave the stream byte- and chunk-identical', async () => {
-    const read = async (s: ReadableStream<string>) => {
-      const r = s.getReader()
+    const read = async (s: ReadableStream<Uint8Array<ArrayBuffer>>) => {
+      const r = s.pipeThrough(new TextDecoderStream()).getReader()
       const out: string[] = []
       for (;;) {
         const { done, value } = await r.read()

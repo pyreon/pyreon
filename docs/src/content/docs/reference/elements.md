@@ -296,7 +296,7 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 ### `Util` `component`
 
 ```ts
-Util(props: { children: VNodeChild; className?: string | string[]; style?: object }): VNodeChild
+Util(props: { children: VNodeChild; className?: ClassValue | (() => ClassValue); style?: object }): VNodeChild
 ```
 
 Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via core `render`) with the merged props. Use it to stamp a class or inline style onto a child you do not otherwise control (a component that forwards to a single DOM node) without introducing an extra wrapper element. Reactive: a getter-shaped `className={cls()}` re-reads per change. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`.

@@ -168,6 +168,13 @@ describe('pyreon/no-eager-import (info, performance)', () => {
     expect(find(result, 'pyreon/no-eager-import').length).toBe(0)
   })
 
+  it('does NOT report a file that runs only on the server: it is in no browser bundle', () => {
+    const source = `import { render } from '@pyreon/document'`
+    const at = (file: string) => find(lintFile(file, source, allRules, defaultConfig()), 'pyreon/no-eager-import').length
+    expect(at('src/lib/email.server.ts')).toBe(0)
+    expect(at('src/lib/email.ts')).toBe(1)
+  })
+
   it('STILL reports a value import that also carries an inline type', () => {
     const result = lintFile(fp, `import { createEditor, type EditorInstance } from '@pyreon/code'`, allRules, defaultConfig())
     expect(find(result, 'pyreon/no-eager-import').length).toBeGreaterThan(0)

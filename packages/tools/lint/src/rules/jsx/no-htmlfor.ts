@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan } from '../../utils/ast'
+import { getJSXAttribute, getSpan } from '../../utils/ast'
+import { renameAttributeFix } from '../../utils/fix'
 
 export const noHtmlFor: Rule = {
   meta: {
@@ -11,14 +12,13 @@ export const noHtmlFor: Rule = {
   },
   create(context) {
     const callbacks: VisitorCallbacks = {
-      JSXAttribute(node: any) {
-        if (node.name?.type !== 'JSXIdentifier') return
-        if (node.name.name !== 'htmlFor') return
-        const nameSpan = getSpan(node.name)
+      JSXOpeningElement(node: any) {
+        const attribute = getJSXAttribute(node, 'htmlFor')
+        if (!attribute) return
         context.report({
           message: 'Use `for` instead of `htmlFor` — Pyreon uses standard HTML attributes.',
-          span: getSpan(node),
-          fix: { span: nameSpan, replacement: 'for' },
+          span: getSpan(attribute),
+          ...renameAttributeFix(node, attribute, 'for'),
         })
       },
     }

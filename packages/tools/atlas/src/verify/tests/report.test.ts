@@ -249,6 +249,19 @@ describe('formatNotRun', () => {
     expect(unmountableSkip({}).findings?.[0]?.message).toContain('metadata only')
   })
 
+  it('a module that waits for a closed request names that request and how to allow it', () => {
+    const why = unmountableSkip({
+      loadError: 'could not import src/X.tsx: [Pyreon Atlas] This request was not sent',
+      loadRequest: 'GET https://api.example.com/flags',
+    })
+    expect(why.status).toBe('skip')
+    expect(why.findings).toHaveLength(1)
+    const [found] = why.findings!
+    expect(found?.code).toBe('load-needs-request')
+    expect(found?.message).toContain('waits for GET https://api.example.com/flags while it loads')
+    expect(found?.fix).toContain('allowRequests: ["https://api.example.com"]')
+  })
+
   it('says nothing when every check ran', () => {
     const all = Object.fromEntries(CHECK_KEYS.map((k) => [k, pass])) as Record<
       CheckKey,

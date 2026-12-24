@@ -11,7 +11,7 @@
  */
 import { hash } from './hash'
 import { type Interpolation, normalizeCSS, resolve } from './resolve'
-import { sheet } from './sheet'
+import { KEYFRAMES, sheet } from './sheet'
 
 class KeyframesResult {
   readonly name: string
@@ -19,7 +19,7 @@ class KeyframesResult {
   constructor(strings: TemplateStringsArray, values: Interpolation[]) {
     const body = normalizeCSS(resolve(strings, values, {}))
     const h = hash(body)
-    this.name = `pyr-kf-${h}`
+    this.name = KEYFRAMES + h
 
     sheet.insertKeyframes(this.name, body)
   }

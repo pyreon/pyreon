@@ -4,7 +4,7 @@
 
 Vue 3 Composition API shim — write Vue-style code that runs on Pyreon's reactive engine.
 
-`@pyreon/vue-compat` provides the Vue 3 Composition API surface (`ref`, `shallowRef`, `computed`, `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRef`, `toRefs`, `toRaw`, `toValue`, `unref`, `isRef`, `isReactive`, `isReadonly`, `isProxy`, `markRaw`, `triggerRef`, `watch`, `watchEffect`, lifecycle hooks `onMounted` / `onUnmounted` / `onUpdated` / `onBeforeMount` / `onBeforeUnmount`, `nextTick`, `provide` / `inject`, `defineComponent`, `defineAsyncComponent`, `createApp`, `effectScope` / `getCurrentScope` / `onScopeDispose`, error/render-track hooks, `<Teleport>`, `<KeepAlive>`, `<Transition>`) all running on Pyreon's reactive engine. **This is a runtime shim, not Vue** — it covers what code imports, NOT the Single-File Component compiler. `.vue` files require a separate SFC compiler.
+`@pyreon/vue-compat` provides the Vue 3 Composition API surface (`ref`, `shallowRef`, `computed`, `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRef`, `toRefs`, `toRaw`, `toValue`, `unref`, `isRef`, `isReactive`, `isReadonly`, `isProxy`, `markRaw`, `triggerRef`, `watch`, `watchEffect`, lifecycle hooks `onMounted` / `onUnmounted` / `onUpdated` / `onBeforeUpdate` / `onBeforeMount` / `onBeforeUnmount` / `onServerPrefetch`, `nextTick`, `provide` / `inject` / `hasInjectionContext`, `defineComponent`, `defineAsyncComponent`, `createApp`, `effectScope` / `getCurrentScope` / `onScopeDispose`, error/render-track hooks, `<Teleport>`, `<KeepAlive>`, `<Transition>`) all running on Pyreon's reactive engine. **This is a runtime shim, not Vue** — it covers what code imports, NOT the Single-File Component compiler. `.vue` files require a separate SFC compiler.
 
 ## Install
 
@@ -71,11 +71,11 @@ Components are functions with JSX: the layer does not read `.vue` files. You can
 | ---------------- | --------------------------------------------------------------------------------------------- |
 | Refs             | `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`             |
 | Computed         | `computed` (getter form + writable `{ get, set }` form)                                       |
-| Reactive         | `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isProxy` |
-| Watchers         | `watch`, `watchEffect`, `WatchOptions`                                                         |
-| Lifecycle        | `onMounted`, `onUnmounted`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onRenderTracked`, `onRenderTriggered` |
+| Reactive         | `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isProxy`, `isShallow` |
+| Watchers         | `watch`, `watchEffect`, `watchPostEffect`, `watchSyncEffect`, `WatchOptions`                   |
+| Lifecycle        | `onMounted`, `onUnmounted`, `onUpdated`, `onBeforeUpdate`, `onBeforeMount`, `onBeforeUnmount`, `onServerPrefetch`, `onErrorCaptured`, `onRenderTracked`, `onRenderTriggered` |
 | Scheduling       | `nextTick`                                                                                     |
-| DI               | `provide`, `inject`                                                                            |
+| DI               | `provide`, `inject`, `hasInjectionContext`                                                     |
 | Components       | `defineComponent`, `defineAsyncComponent`, `createApp(App, props?)`                            |
 | Scope            | `effectScope`, `getCurrentScope`, `onScopeDispose`                                             |
 | Built-ins        | `Teleport`, `KeepAlive`, `Transition`                                                          |
@@ -101,8 +101,9 @@ Components are plain functions returning JSX that run on Pyreon's reactive engin
 - **`.value` reads/writes work** because Pyreon signals wrap a value getter/setter to match Vue's ref shape.
 - **`reactive(obj)` returns a Proxy** that delegates to Pyreon signals — mutating `obj.x = 5` triggers subscribers as Vue does.
 - **`watch` deps are tracked automatically** for function sources. For an array of sources, the watcher fires when any one changes.
-- **`createApp(App).mount(selector)`** maps to Pyreon's `mount()` — returns an app instance with `.unmount()`.
-- **Not every hook does something.** `onBeforeMount` runs together with `onMounted`, and `onBeforeUnmount` with `onUnmounted`. `onErrorCaptured`, `onRenderTracked` and `onRenderTriggered` can be imported but never run; catch errors with `<ErrorBoundary>` from `@pyreon/core`.
+- **`createApp(App).mount(selector)`** maps to Pyreon's `mount()` and returns a function that takes the app off the page.
+- **Undeclared props do not reach the root element.** Vue puts `class`, `id` and listeners such as `onClick` there when a component does not declare them. Here they are only in `attrs`: write `<button {...attrs}>`.
+- **Not every hook does something.** `onBeforeMount` runs together with `onMounted`, and `onBeforeUnmount` with `onUnmounted`. `onRenderTracked` and `onRenderTriggered` can be imported but never run.
 
 ## Known limitation: a parent re-render mounts its children again
 
@@ -110,7 +111,7 @@ When a component re-renders, the compat layer mounts its child components again 
 
 What works today:
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Keep state that must survive in a store, or in a `ref`, `reactive` or signal created outside the component. Read it in a function, `{() => count.value}`: a component does not render again when such state changes, so `{count.value}` keeps the old value (Vue follows it). Or lift the state into the parent and pass it down.
 - Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
 
 Real reconciliation, which updates children in place, is planned.

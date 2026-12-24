@@ -28,7 +28,7 @@ function textNodes(root: Node): Text[] {
 }
 
 async function streamed(vnode: VNode): Promise<string> {
-  const reader = renderToStream(vnode).getReader()
+  const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

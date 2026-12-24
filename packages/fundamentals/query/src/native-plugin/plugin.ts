@@ -84,14 +84,15 @@ export const queryContainerDecl: DeclEmitter = {
     kotlin: (d, ctx) => ({ pending: `${ctx.ident(d.name)}.isPending.value`, error: `${ctx.ident(d.name)}.error.value != null` }),
   },
   // `q.error()` is the optional error OBJECT on every layer, so `q.error()?.message` reads the error's message (the
-  // web's `HttpError` / TanStack text) instead of a `message` member a native `Error` does not have. `q.data()` is the
+  // web's `HttpError` / TanStack text) instead of a `message` member a native `Error` does not have. It is `null` while
+  // there is none, as on the web, so `q.error() === null` asks what it says. `q.data()` is the
   // declared `useQuery<T>` type, optional (the web signal is `T | undefined`, Swift `T?`, Kotlin `MutableState<T?>`):
   // untyped, every computed over it (`computed(() => q.data()?.items ?? [])`) was Swift `Any` (#5212).
   typing: {
     callRead: (d, property) => {
       if (property === 'data') return optionalData((d.payload as unknown as QueryPayload).type)
       if (property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
-      return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] } : undefined
+      return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] } : undefined
     },
     member: (d, property) => {
       // The property form is the native field itself, `T?` on both runtimes: a bare `T` here dropped the optional text
@@ -243,6 +244,7 @@ export const queryPlugin: CompilerPlugin = {
   name: QUERY_PLUGIN_NAME,
   apiVersion: 2,
   modules: ['@pyreon/query'],
+  exportRoles: { useMutation: 'later', useQuery: 'later-options', useQueries: 'later-options', useInfiniteQuery: 'later-options' },
   scanModule: (scan) => {
     scanQuery(scan)
     scanMutations(scan)

@@ -693,6 +693,7 @@ extension View {
   public func disabled(_ disabled: Bool) -> some View { self }
   // labelsHidden — chained on every <Toggle> emit (its label is always "").
   public func labelsHidden() -> some View { self }
+  public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { self }
   // navigationDestination(for:destination:) — the multi-screen router emit's
   // push target. \`D: Hashable\` mirrors SwiftUI's real constraint (route values
   // must be Hashable to key the navigation path); a loose \`D\` would let an
@@ -1387,17 +1388,23 @@ public struct PyreonRouterTab {
   public init(name: String, root: String) { self.name = name; self.root = root }
 }
 public final class PyreonRouter {
-  public init() {}
-  // Tab-bar router (#4060): mirrors the real init's trailing tabs: label.
-  public init(tabs: [PyreonRouterTab]) {}
+  // The labels the emit writes, in the real init's order: tabs (#4060), then the global guards and hooks.
+  public init(
+    tabs: [PyreonRouterTab] = [], beforeEach: [(String) -> Bool] = [], afterEach: [(String) -> Void] = []
+  ) {}
   // Static pattern matcher the multi-screen emit calls to resolve a pushed
   // path. Returns the captured params, or nil when the pattern does not match —
   // keeping the OPTIONAL return is load-bearing: an emit that forgets to unwrap
   // it must fail here, not silently on-device.
   public static func matchPath(_ path: String, _ pattern: String) -> [String: String]? { nil }
-  // Global guards, mirroring the real PyreonRouter: the emit appends named guard functions here. Missing, every
-  // \`beforeEach\` / \`afterEach\` emit failed the gate while compiling against the real runtime.
+  public static func canonicalPath(_ url: String) -> String { url }
+  public func replace(_ path: String) {}
+  public func back() {}
+  // Global guards, mirroring the real PyreonRouter (host code may append to them).
   public var beforeEachGuards: [(String) -> Bool] = []
+  // The root page behind the global guards: what the root view and the pushed screens read.
+  public func rootRefused(_ tab: String? = nil) -> Bool { false }
+  public var canGoBack: Bool { false }
   public var afterEachHooks: [(String) -> Void] = []
   // Search parameters, mirroring the real PyreonRouter. useUrlState lowers to
   // a value type over these two, so a stub missing them would reject a correct
@@ -1903,6 +1910,17 @@ public enum PyreonURL {
 // template interpoland lowers through. Mirrors the real overload pair.
 public func pyreonNumberString(_ v: Double) -> String { "" }
 public func pyreonNumberString(_ v: Int) -> String { "" }
+// pyreonTruthy — JS truthiness of a fractional number: 0, NaN and nil are falsy (PyreonNumber.swift).
+// Mirrors the real overload pair.
+public func pyreonTruthy(_ v: Double) -> Bool { false }
+public func pyreonTruthy(_ v: Double?) -> Bool { false }
+// pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric array search by value (PyreonNumber.swift).
+public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }
+public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int { -1 }
+public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool { false }
+public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool { false }
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }
@@ -1919,6 +1937,8 @@ public func pyreonToNumber(_ text: String) -> Double { 0 }
 // pyreonOptionalText — an optional value as the web's text (PyreonNumber.swift). Mirrors the real overloads.
 public func pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String { "" }
 public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String { "" }
+// pyreonAbsent — an always-absent Never? as an optional of any type (PyreonNumber.swift).
+public func pyreonAbsent<T>(_ v: Never?) -> T? { nil }
 // str.split(sep) / [...str] (PyreonSlice.swift). Mirror the real signatures.
 public func pyreonSplit(_ s: String, _ separator: String, _ limit: Int? = nil) -> [String] { [] }
 public func pyreonCodePoints(_ s: String) -> [String] { [] }

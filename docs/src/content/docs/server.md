@@ -822,8 +822,8 @@ Only components actually present in the HTML are loaded — if a page doesn't us
 When using `@pyreon/vite-plugin` (`pyreon({ islands: true })` is the default), the plugin auto-scans the source tree for every `island()` declaration and emits a virtual module containing the registry. Use `hydrateIslandsAuto(registry)` to consume it without writing the registry by hand:
 
 ```ts title="src/entry-client.ts"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islandsRegistry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islandsRegistry)
@@ -1072,8 +1072,8 @@ export default function Newsletter() {
 The client entry starts the islands instead of the whole app. The Vite plugin finds every `island()` in your source and lists them in the registry:
 
 ```ts title="src/entry-client.ts"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(registry)

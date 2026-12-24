@@ -202,6 +202,25 @@ export const blog = defineBlog({
 
 Full guide: [pyreon.dev/docs/blog](https://pyreon.dev/docs/blog).
 
+## Search — `<Search>` and `useSearch()`
+
+`<Search />` is a Cmd+K search box over an index that the build writes and the browser loads on the first opening. `useSearch()` is the same search without a UI:
+
+```tsx
+import { useSearch } from '@pyreon/zero-content'
+
+const search = useSearch({ maxResults: 5 })
+```
+
+It returns `open`, `query`, `results`, `status`, `toggle` and `close`. `status()` is:
+
+- `'idle'`: the query is empty or shorter than `minQueryLength` (default 2).
+- `'searching'`: a query runs, or waits for the index.
+- `'ready'`: the search is complete. No `results` now means no matches.
+- `'error'`: the index could not be loaded. The next search, or the next opening, loads it again.
+
+`<Search>` shows `noResultsText(query)` when nothing matches and `errorText(query)` when the index could not be loaded.
+
 ## Conventions
 
 Every path/filename the plugin treats specially, in one place. **`<root>`** is the Vite root.

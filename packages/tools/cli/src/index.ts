@@ -10,6 +10,7 @@
  *   pyreon loom     — the Loom dependency observatory (delegates to @pyreon/loom)
  *   pyreon lathe    — the Lathe spec-to-client generator (delegates to @pyreon/lathe)
  *   pyreon doctor   — project-wide health audit (score + per-category bars + findings)
+ *   pyreon doctor diagnose — explain one error message (argument or standard input)
  *   pyreon context  — generate .pyreon/context.json for AI tools
  *   pyreon info      — environment + installed @pyreon versions + version-skew check
  *   pyreon upgrade   — align all @pyreon/* dependencies to one version
@@ -17,6 +18,7 @@
  */
 
 import cliPkg from '../package.json' with { type: 'json' }
+import { COMMANDS } from './command-names'
 import { FAST_GATES, type GateName, SLOW_GATES } from './doctor/gate-names'
 // Command handlers are lazy-imported in `main()` (below) so each loads only
 // when its command runs — the bin stays a slim dispatcher and a new command
@@ -83,6 +85,9 @@ function printUsage(): void {
                                      schemas/endpoints/queries from OpenAPI, check fails on stale output
     doctor [options]                 Project-wide health audit with 0-100 score.
                                      Runs ${FAST_GATES.length} fast gates by default; --full enables ${SLOW_GATES.length} slow gates.
+    doctor diagnose [message] [--json]
+                                     Cause and fix of one Pyreon error message; without a message it reads
+                                     standard input. Exits 1 when the message is not known
     context [--out <path>]           Generate .pyreon/context.json for AI tools
     info [--json]                    Environment + installed @pyreon versions + skew check
     upgrade [--to <v>] [--write]     Align all @pyreon/* deps to one version (--exact pins; dry-run default)
@@ -222,6 +227,22 @@ export async function runPyreonCli(argv: readonly string[]): Promise<void> {
   }
 }
 
+/** `pyreon doctor diagnose [message] [--json]`, with `rest` behind `diagnose`. */
+async function runDiagnose(rest: readonly string[]): Promise<never> {
+  const unknown = rest.find((a) => /^--?[a-z][a-z-]*$/.test(a) && a !== '--json')
+  if (unknown !== undefined) {
+    return usageError(`pyreon doctor diagnose: unknown argument '${unknown}'.`, 'pass the message in quotes; the only flag is --json')
+  }
+  const { diagnose, readStdin } = await import('./diagnose')
+  const typed = rest.filter((a) => a !== '--json').join(' ')
+  const message = typed || process.stdin.isTTY ? typed : await readStdin()
+  if (message.trim() === '') {
+    return usageError('pyreon doctor diagnose: no error message.', 'pass it in quotes, or pipe a log in: my-app 2>&1 | pyreon doctor diagnose')
+  }
+
+  return exit(await diagnose(message, { json: rest.includes('--json') }))
+}
+
 async function dispatch(): Promise<void> {
   if (!command || command === '--help' || command === '-h') {
     printUsage()
@@ -231,6 +252,11 @@ async function dispatch(): Promise<void> {
   if (command === '--version' || command === '-v') {
     console.log(cliPkg.version)
     return
+  }
+
+  if (!COMMANDS.includes(command)) {
+    printUsage()
+    await usageError(`Unknown command: ${command}`, 'run pyreon --help for the list of commands')
   }
 
   if (command === 'info') {
@@ -366,6 +392,7 @@ async function dispatch(): Promise<void> {
       printUsage()
       return
     }
+    if (args[1] === 'diagnose') await runDiagnose(args.slice(2))
     await rejectUnknownDoctorFlags()
     const { doctor } = await import('./doctor')
     const format = args.includes('--gha')
@@ -400,12 +427,7 @@ async function dispatch(): Promise<void> {
     const outIdx = args.indexOf('--out')
     const outPath = outIdx >= 0 ? args[outIdx + 1] : undefined
     await generateContext({ cwd: process.cwd(), outPath })
-
-    return
   }
-
-  printUsage()
-  await usageError(`Unknown command: ${command}`, 'run pyreon --help for the list of commands')
 }
 
 

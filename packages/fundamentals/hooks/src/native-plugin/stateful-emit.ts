@@ -162,7 +162,7 @@ export const rateDecl: DeclEmitter = {
     swift: (decl, ctx) => {
       const payload = data<RateData>(decl)
       const parameter = payload.fn.params[0]
-      const body = ctx.statements(payload.fn.body, 8).join('; ')
+      const body = ctx.statements(payload.fn.body, 8, undefined, { callback: true }).join('; ')
       return [
         '.onAppear {',
         `  ${ctx.ident(decl.name)}.action = { ${parameter === undefined ? '_' : ctx.ident(parameter.name)} in ${body} }`,
@@ -231,7 +231,7 @@ export const updateEffectDecl: DeclEmitter = {
         ...(payload.newName === undefined ? [] : [[payload.newName, type] as const]),
         ...(payload.oldName === undefined ? [] : [[payload.oldName, type] as const]),
       ])
-      const body = ctx.statements(payload.body, 8, locals)
+      const body = ctx.statements(payload.body, 8, locals, { callback: true })
       return [
         `.onChange(of: ${ctx.expr(payload.source, 6)}) { ${payload.oldName === undefined ? '_' : ctx.ident(payload.oldName)}, ${payload.newName === undefined ? '_' : ctx.ident(payload.newName)} in`,
         ...body.map((line) => `  ${line}`),
@@ -247,7 +247,7 @@ export const updateEffectDecl: DeclEmitter = {
         ...(payload.newName === undefined ? [] : [[payload.newName, type] as const]),
         ...(payload.oldName === undefined ? [] : [[payload.oldName, type] as const]),
       ])
-      const body = ctx.statements(payload.body, 6, locals)
+      const body = ctx.statements(payload.body, 6, locals, { callback: true })
       return [
         `LaunchedEffect(${source}) {`,
         `  if (${source} != ${name}) {`,
@@ -273,7 +273,7 @@ export const timerDecl: DeclEmitter = {
     earlyOrder: 10,
     swift: (decl, ctx) => {
       const payload = data<TimerData>(decl)
-      const body = ctx.statements(payload.body, 10)
+      const body = ctx.statements(payload.body, 10, undefined, { callback: true })
       const sleep = `try? await _Concurrency.Task.sleep(nanoseconds: ${payload.delayMs}_000_000)`
       return payload.mode === 'interval'
         ? [
@@ -295,7 +295,7 @@ export const timerDecl: DeclEmitter = {
     },
     kotlin: (decl, ctx) => {
       const payload = data<TimerData>(decl)
-      const body = ctx.statements(payload.body, 6)
+      const body = ctx.statements(payload.body, 6, undefined, { callback: true })
       return payload.mode === 'interval'
         ? [
             'LaunchedEffect(Unit) {',

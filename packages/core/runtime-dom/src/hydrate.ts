@@ -20,20 +20,22 @@ import type { ComponentFn, LazyComponent, LifecycleHooks, NativeItem, RefProp, V
 import {
   ForSymbol,
   Fragment,
-  PortalSymbol,
   reportError,
   SuspenseBoundaryContext,
   useContext,
 } from '@pyreon/core'
 import {
+  _entered,
   dispatchToErrorBoundary,
   type ErrorBoundaryRender,
   propagateError,
+  _hostVNode,
   _isNativeItem,
   _isVNodeLike,
   _setSuspenseHydrating,
   _runHooked,
   _takeHooks,
+  PortalSymbol,
 } from '@pyreon/core/internal'
 import {
   type EffectScope,
@@ -41,25 +43,29 @@ import {
   getContextOwner,
   type RunCapture,
   type SubscriberHost,
-  runWithContextOwner,
   setContextOwner,
   setCurrentScope,
 } from '@pyreon/reactivity'
 import {
   _captureRun,
+  _captureOwners,
   _releaseRun,
   _replayReads,
   _sampleReads,
   _currentScope,
   _devOwner,
   _swapPendingOwner,
-  _abortOwnerFrame,
   _closeOwnerFrame,
+  _leaveOwnerFrame,
+  _of,
   _openOwnerFrame,
+  _ownEnd,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { suspenseAttachOf } from './suspense-boundary'
+import { clearContent, contentEnd, isPortalStart } from './portal-targets'
 import { installDevTools } from './devtools'
+import { _at, _call, _enter, _inParent, _rootAt, warnPlaced } from './child-ns'
 import {
   _bindWithAdoption,
   _popPathRoot,
@@ -83,11 +89,12 @@ import {
   mountOwned,
   runUnmountHooks,
 } from './mount'
+import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
 import { buildRowPlan, findMatchingClose, replayRowPlan, tplAdoptVerify } from './hydration-plan'
 import { releaseRef } from './teardown'
 import type { RowPlan } from './hydration-plan'
-import { _detachAsUnit, _setPendingForAdoption, detachNode, mountKeyedList, mountReactive } from './nodes'
+import { _abandon, _detachAsUnit, _setPendingForAdoption, detachNode, mountKeyedList, mountReactive, rowEnd } from './nodes'
 import { _hideRegions, _settleRegions } from './regions'
 import { _park, _setParkHooks, _takeParked } from './parked-text'
 import {
@@ -101,6 +108,7 @@ import {
   _tplAdoptDidConsume,
 } from './template'
 import type { DeferredNativeItem } from './template'
+import { _take } from './late'
 import { _markAdoptedHtmlEl, applyProps, applySelectValueProp } from './props'
 
 type Cleanup = () => void
@@ -123,13 +131,43 @@ const noop: Cleanup = () => {
 const ASYNC_START_MARKER = '$pas'
 const ASYNC_END_MARKER = '$pae'
 
+/** The marker carries the number of the component it belongs to (`ownsAsyncRange`). */
+const isAsyncStart = (data: string): boolean => data.startsWith(ASYNC_START_MARKER)
+
 /** True if `node` is the `<!--$pas-->` async-start comment. */
 function isAsyncStartMarker(node: ChildNode | null): boolean {
-  return (
-    node !== null &&
-    node.nodeType === Node.COMMENT_NODE &&
-    (node as Comment).data === ASYNC_START_MARKER
-  )
+  return node !== null && node.nodeType === Node.COMMENT_NODE && isAsyncStart((node as Comment).data)
+}
+
+/** The start of the async range at the cursor, which may stand on whitespace in front of it. */
+function asyncStartAt(cursor: ChildNode | null): Comment | null {
+  const node = cursor === null || cursor.nodeType === 1 ? null : firstReal(cursor)
+
+  return isAsyncStartMarker(node) && findMatchingAsyncEnd(node as Comment) !== null ? (node as Comment) : null
+}
+
+/** How many components were entered at an async start marker that is not theirs. */
+const enteredAt = new WeakMap<Node, number>()
+
+/** The nodes behind async ranges that no component owned (`hydrateInUnownedRange`). */
+const behindUnowned = new WeakSet<Node>()
+
+/**
+ * Is the async range that starts at the cursor this component's? The first
+ * component of a place is often not the async one: its output may start with
+ * that one, or it rendered nothing in front of it. The server counted the
+ * components it entered at the place and wrote the number into the marker
+ * (`Place` in runtime-server; no number means none). The browser enters the
+ * same ones, whatever they render (#5483).
+ */
+function ownsAsyncRange(start: Comment, type: ComponentFn): boolean {
+  const entered = enteredAt.get(start) ?? 0
+  const next = _entered(type, entered)
+  // One that is not counted is not the async one either.
+  if (next > entered && entered === Number(start.data.slice(ASYNC_START_MARKER.length))) return true
+  enteredAt.set(start, next)
+
+  return false
 }
 
 /**
@@ -144,7 +182,7 @@ function findMatchingAsyncEnd(start: Comment): Comment | null {
   while (node) {
     if (node.nodeType === Node.COMMENT_NODE) {
       const data = (node as Comment).data
-      if (data === ASYNC_START_MARKER) depth++
+      if (isAsyncStart(data)) depth++
       else if (data === ASYNC_END_MARKER) {
         depth--
         if (depth === 0) return node as Comment
@@ -168,10 +206,12 @@ function firstReal(initialNode: ChildNode | null): ChildNode | null {
     if (node.nodeType === Node.COMMENT_NODE) {
       const data = (node as Comment).data
       // Structural markers — return as-is so the caller can handle them.
-      if (data === ASYNC_START_MARKER || data === ASYNC_END_MARKER) return node
+      if (isAsyncStart(data) || data === ASYNC_END_MARKER) return node
       if (data.startsWith('k:')) return node
       if (data === 'pyreon-for' || data.startsWith('/pyreon-for')) return node
       if (data === '$' || data === '/$') return node
+      // A live Portal's content: the element's own content ends here.
+      if (isPortalStart(node)) return null
       node = node.nextSibling
       continue
     }
@@ -247,7 +287,7 @@ function skippedWhitespaceBefore(
     }
     const d = (p as Comment).data
     if (
-      d === ASYNC_START_MARKER ||
+      isAsyncStart(d) ||
       d === ASYNC_END_MARKER ||
       d.startsWith('k:') ||
       d === 'pyreon-for' ||
@@ -373,12 +413,12 @@ function soleAccessorChild(children: VNodeChild[] | undefined): (() => VNodeChil
  * run the accessor. Every path below hands `acc` to exactly one binding, so the
  * captured work always lands somewhere.
  */
-function primeAccessor<T>(child: () => T): { initial: T; acc: () => T } {
+function primeAccessor<T>(child: () => T, parent: Node): { initial: T; acc: () => T } {
   const reads: SubscriberHost[] = []
   const run: RunCapture = { inner: null, cleanups: null }
   let initial: T
   try {
-    initial = _captureRun(() => _sampleReads(child, reads), run)
+    initial = _call(_at(parent), () => _captureRun(() => _sampleReads(child, reads), run))
   } catch (err) {
     _releaseRun(run)
     throw err
@@ -415,10 +455,11 @@ function hydrateSoleAccessorChild(
   el: Element,
   path: string,
 ): Cleanup {
-  const primed = primeAccessor(child)
+  const primed = primeAccessor(child, el)
   const { initial } = primed
   child = primed.acc
-  const first = el.firstChild
+  const stop = contentEnd(el)
+  const first = el.firstChild === stop ? null : el.firstChild
 
   // Adopt: exactly one text child, text-ish initial. Deliberately NOT gated on
   // a value match — a genuine server/client divergence still adopts the SAME
@@ -428,7 +469,7 @@ function hydrateSoleAccessorChild(
     (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
     first !== null &&
     first.nodeType === Node.TEXT_NODE &&
-    first.nextSibling === null
+    first.nextSibling === stop
   ) {
     const bound = first as Text
     const expected = textValue(initial)
@@ -461,16 +502,20 @@ function hydrateSoleAccessorChild(
   // An empty/null initial does NOT imply a text binding — the accessor can yield
   // a VNode on a later flip — so `mountReactive` remains the only correct
   // boundary either way.
-  if (first !== null) {
-    const end = document.createComment('pyreon')
-    el.appendChild(end)
-    const cleanup = adoptReactiveRange(child, initial, el, first, end, path)
-    end.remove()
+  if (first !== null) return adoptWholeList(primed, el, first, path)
 
-    return cleanup
-  }
   // SSR rendered nothing into the element — no region to adopt.
-  return mountOverEmpty(child, el, null, path)
+  return mountOverEmpty(child, el, stop, path)
+}
+
+/** Adopt all of `parent`'s own content, `first` and on, for an accessor: with a close marker in place of the elided one. */
+function adoptWholeList(primed: ReturnType<typeof primeAccessor<VNodeChild>>, parent: Node, first: ChildNode, path: string): Cleanup {
+  const end = document.createComment('pyreon')
+  parent.insertBefore(end, contentEnd(parent))
+  const cleanup = adoptReactiveRange(primed.acc, primed.initial, parent, first, end, path)
+  end.remove()
+
+  return cleanup
 }
 
 /**
@@ -498,6 +543,7 @@ function mountOverEmpty(child: () => VNodeChild, parent: Node, anchor: Node | nu
   // machinery it hands off to mounts every run through `mountOwned` itself.
   const cleanup = mountOwned(child, parent, anchor)
   for (let n = before === null ? parent.firstChild : before.nextSibling; n !== null && n !== anchor; n = n.nextSibling) {
+    if (isPortalStart(n)) break
     if (n.nodeType === Node.ELEMENT_NODE) {
       warnHydrationMismatch('tag', (n as Element).localName, '', `${path} > reactive`)
       break
@@ -772,8 +818,8 @@ const EB_RENDER: unique symbol = Symbol.for('pyreon.eb') as never
  * children that failed on the server are not run again until the fallback
  * calls `reset()`. The marker comment is removed.
  */
-function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | null): void {
-  const marker = open?.nodeType === 8 && (open as Comment).data === '$' ? open.nextSibling : null
+function adoptServerFallback(boundary: ErrorBoundaryRender, open: Comment | null): void {
+  const marker = open?.nextSibling
   if (marker?.nodeType !== 8) return
   const shown = boundary.rules.read?.((marker as Comment).data)
   if (shown == null) return
@@ -781,7 +827,24 @@ function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | nu
   marker.remove()
 }
 
-/** Hydrate a reactive accessor (function child). */
+/** Done with a range: take its two markers away. The walk goes on behind it. */
+function leaveRange(open: Comment, end: Comment, cleanup: Cleanup): [Cleanup, ChildNode | null] {
+  const after = end.nextSibling
+  open.remove()
+  end.remove()
+
+  return [cleanup, after ? firstReal(after) : null]
+}
+
+/**
+ * Does the server's range hold the fallback of a streamed `<Suspense>`? The
+ * content timed out or failed there, or is still on its way: the range opens
+ * with an empty `<template id="pyreon-s-…">`, which leaves when the content comes.
+ */
+const isUnsent = (first: ChildNode | null | undefined): first is Element =>
+  (first as Element | null)?.localName === 'template' && (first as Element).id.startsWith('pyreon-s-')
+
+/** Hydrate a reactive accessor (function child) over the range the server wrote for it. */
 function hydrateReactiveChild(
   child: () => VNodeChild,
   domNode: ChildNode | null,
@@ -790,9 +853,34 @@ function hydrateReactiveChild(
   path: string,
 ): [Cleanup, ChildNode | null] {
   domNode = skipRefused(domNode, anchor, '$')
+  const open =
+    domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === '$'
+      ? (domNode as Comment)
+      : null
+  let end = open && findRangeClose(open)
+  const first = open?.nextSibling
+  if (open && isUnsent(first)) {
+    if (!end) {
+      // Rows written straight into a <table>: the parser put them in a <tbody>
+      // of its own, and the end of the range with them. The tree has none.
+      const added = first.nextSibling as Element | null
+      added?.replaceWith(...added.childNodes)
+      end = findRangeClose(open)
+    }
+    // Nothing to adopt, and no mismatch: the boundary mounts as on a new page,
+    // with its own fallback while it loads.
+    const hydrating = setHydrating(false)
+    try {
+      while (end && open.nextSibling !== end) open.nextSibling!.remove()
+      if (end) return leaveRange(open, end, mountOwned(child, parent, open))
+    } finally {
+      setHydrating(hydrating)
+    }
+  }
   const boundary = (child as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
-  if (boundary !== undefined) adoptServerFallback(boundary, domNode)
-  const primed = primeAccessor(child)
+  if (boundary !== undefined) adoptServerFallback(boundary, open)
+  if (!open || !end) return hydrateUnmarked(child, domNode, parent, anchor, path)
+  const primed = primeAccessor(child, parent)
   const { initial } = primed
   child = primed.acc
 
@@ -802,105 +890,81 @@ function hydrateReactiveChild(
   // subtree). Pre-markers this path removed exactly ONE node before re-mounting,
   // so a multi-root initial left the rest of its SSR output DUPLICATED and an
   // empty initial mis-anchored the binding, corrupting sibling order.
-  if (domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === '$') {
-    // Find the matching end marker, depth-aware (accessors nest).
-    let end: ChildNode | null = null
-    let depth = 0
-    let n: ChildNode | null = domNode.nextSibling
-    while (n) {
-      if (n.nodeType === Node.COMMENT_NODE) {
-        const d = (n as Comment).data
-        if (d === '$') depth++
-        else if (d === '/$') {
-          if (depth === 0) {
-            end = n
-            break
-          }
-          depth--
-        }
-      }
-      n = n.nextSibling
+
+  // Single-text-node range + text-ish initial → ADOPT the node and bind
+  // directly (the dominant reactive-text case, no remount). Deliberately NOT
+  // gated on `data === domText(textValue(initial))`: a genuine server/client divergence
+  // still adopts the SAME text node and the renderEffect writes the client
+  // value on its first run, so recovery is in-place rather than a
+  // double-mount. Only the value is corrected; the mismatch is reported.
+  const only = open.nextSibling
+  if (
+    (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
+    only &&
+    only.nodeType === Node.TEXT_NODE &&
+    only.nextSibling === end
+  ) {
+    const bound = only as Text
+    const expected = textValue(initial)
+    if (textChanged(expected, bound.data)) {
+      warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
     }
-    if (end) {
-      const after = end.nextSibling
-      // Single-text-node range + text-ish initial → ADOPT the node and bind
-      // directly (the dominant reactive-text case, no remount). Deliberately NOT
-      // gated on `data === domText(textValue(initial))`: a genuine server/client divergence
-      // still adopts the SAME text node and the renderEffect writes the client
-      // value on its first run, so recovery is in-place rather than a
-      // double-mount. Only the value is corrected; the mismatch is reported.
-      const only = domNode.nextSibling
-      if (
-        (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-        only &&
-        only.nodeType === Node.TEXT_NODE &&
-        only.nextSibling === end
-      ) {
-        const bound = only as Text
-        const expected = textValue(initial)
-        if (textChanged(expected, bound.data)) {
-          warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
-        }
-        // Polymorphic binding: the accessor may later yield a VNode
-        // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
-        // upgrades the adopted text node to a subtree mount when it does.
-        const dispose = bindOwnedText(child, bound, parent)
-        domNode.remove()
-        end.remove()
+    // Polymorphic binding: the accessor may later yield a VNode
+    // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
+    // upgrades the adopted text node to a subtree mount when it does.
+    return leaveRange(open, end, bindOwnedText(child, bound, parent))
+  }
+  // An EMPTY range (initial rendered nothing) or a multi-node range falls
+  // through to the general case below. An empty/null initial does NOT imply a
+  // text binding — the accessor can produce a VNode subtree on a later flip —
+  // so only `mountReactive` handles the general case correctly. (A first cut
+  // bound a text node here; the parity fuzzer's post-flip oracle caught
+  // 217/3000 divergences, VNodes stringified into the text node.)
 
-        return [dispose, after ? firstReal(after) : null]
-      }
-      // An EMPTY range (initial rendered nothing) or a multi-node range falls
-      // through to the general case below. An empty/null initial does NOT imply a
-      // text binding — the accessor can produce a VNode subtree on a later flip —
-      // so only `mountReactive` handles the general case correctly. (A first cut
-      // bound a text node here; the parity fuzzer's post-flip oracle caught
-      // 217/3000 divergences, VNodes stringified into the text node.)
-
-      // MULTI-ROOT ADOPTION. A non-empty range holds real server nodes, and
-      // mounting fresh + deleting them is the same discard `_tpl` adoption
-      // exists to stop: it destroys node identity, and with it typed input,
-      // focus, scroll and any listener non-Pyreon code attached. The binding
-      // must still be LIVE (a later flip re-renders), so the adoption goes
-      // through `mountReactive` exactly as before — only its FIRST mount is
-      // swapped for a hydrating one, which walks the accessor's initial value
-      // against the nodes already in the range.
-      //
-      // The marker anchors AFTER the range (before `/$`), so re-renders insert
-      // at the right position and the first hydration walk has a terminator.
-      // Only the two markers are removed; the content stays put.
-      //
-      // Any structural divergence inside the walk is handled by the same
-      // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
-      // mismatch degrades to the pre-existing correctness, never past it.
-      const rangeFirst = domNode.nextSibling
-      if (rangeFirst !== null && rangeFirst !== end) {
-        const cleanup = adoptReactiveRange(child, initial, parent, rangeFirst, end, path)
-        domNode.remove()
-        end.remove()
-
-        return [cleanup, after ? firstReal(after) : null]
-      }
-
-      // General case — mount the live binding at the range position, then remove
-      // the SSR range, markers included. Reached with an EMPTY range, so any
-      // content the client renders is a divergence (`mountOverEmpty`).
-      const marker = insertMarker(parent, domNode, 'pyreon')
-      const cleanup = mountOverEmpty(child, parent, marker, path)
-      let cur: ChildNode | null = domNode
-      while (cur) {
-        const nx: ChildNode | null = cur === end ? null : cur.nextSibling
-        cur.remove()
-        cur = nx
-      }
-      domNode.remove()
-      end.remove()
-
-      return [cleanup, after ? firstReal(after) : null]
-    }
+  // MULTI-ROOT ADOPTION. A non-empty range holds real server nodes, and
+  // mounting fresh + deleting them is the same discard `_tpl` adoption
+  // exists to stop: it destroys node identity, and with it typed input,
+  // focus, scroll and any listener non-Pyreon code attached. The binding
+  // must still be LIVE (a later flip re-renders), so the adoption goes
+  // through `mountReactive` exactly as before — only its FIRST mount is
+  // swapped for a hydrating one, which walks the accessor's initial value
+  // against the nodes already in the range.
+  //
+  // The marker anchors AFTER the range (before `/$`), so re-renders insert
+  // at the right position and the first hydration walk has a terminator.
+  // Only the two markers are removed; the content stays put.
+  //
+  // Any structural divergence inside the walk is handled by the same
+  // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
+  // mismatch degrades to the pre-existing correctness, never past it.
+  const rangeFirst = open.nextSibling
+  if (rangeFirst !== null && rangeFirst !== end) {
+    return leaveRange(open, end, adoptReactiveRange(child, initial, parent, rangeFirst, end, path))
   }
 
-  // Legacy SSR output (no range markers — older @pyreon/runtime-server).
+  // General case — mount the live binding at the range position, then remove
+  // the two markers. Reached with an EMPTY range, so any content the client
+  // renders is a divergence (`mountOverEmpty`).
+  const marker = insertMarker(parent, open, 'pyreon')
+
+  return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
+}
+
+/**
+ * Hydrate a reactive accessor that has no range of its own: HTML of an older
+ * `@pyreon/runtime-server`, or a function that is the whole page. Its container
+ * is its range then, and the first range in there belongs to something inside.
+ */
+function hydrateUnmarked(
+  child: () => VNodeChild,
+  domNode: ChildNode | null,
+  parent: Node,
+  anchor: Node | null,
+  path: string,
+): [Cleanup, ChildNode | null] {
+  const primed = primeAccessor(child, parent)
+  const { initial } = primed
+  child = primed.acc
   if (initial == null || typeof initial === 'boolean') {
     const marker = insertMarker(parent, domNode ?? anchor, 'pyreon')
     const cleanup = mountReactive(child, parent, marker, mountOwned)
@@ -1094,6 +1158,9 @@ function hydrateVNode(
   path: string,
 ): [Cleanup, ChildNode | null] {
   if (vnode.type === Fragment) {
+    const live = vnode as VNode & LiveFragment
+    if (live._mount) return live._hydrate(domNode, parent, anchor, hydrateChild)
+
     return hydrateChildren(vnode.children ?? [], domNode, parent, anchor, path)
   }
 
@@ -1259,7 +1326,7 @@ function hydrateVNode(
           adoptRows: (ops) => {
             if (!rowsAdoptable || ops.n !== rowKeysRaw.length) return null
             // Hoist the ops fields — the per-row loop below runs 1000+ times.
-            const { items, n: rowCount, getKey, renderItem, tailMarker: opsTail, setEntry } = ops
+            const { items, n: rowCount, getKey, adoptRow, tailMarker: opsTail, setEntry } = ops
             const keys = new Array<string | number>(rowCount)
             // Phase 1 — verify every key BEFORE any mutation (all-or-nothing).
             for (let i = 0; i < rowCount; i++) {
@@ -1294,7 +1361,7 @@ function hydrateVNode(
               const rowFirst = rowFirsts[i] as ChildNode
               const rowLast = rowLasts[i] as ChildNode
               const rowAfter: Node = i + 1 < rowCount ? (rowMarkers[i + 1] as ChildNode) : opsTail
-              // COMPILED rows: arm the one-shot _tpl target BEFORE renderItem —
+              // COMPILED rows: arm the one-shot _tpl target BEFORE the row renders —
               // the _tpl call inside binds against the SSR row when the
               // structure verifies. h()-rows ignore it; cleared either way.
               // `true` = opt into the verifier's cached-plan fast path. Sound
@@ -1303,33 +1370,32 @@ function hydrateVNode(
               // construction. Component-root adoption cannot promise that and
               // therefore always runs the full skeleton verify.
               if (rowFirst.nodeType === 1) _setTplAdoptTarget(rowFirst as Element, true)
-              const rowVNode = renderItem(items[i])
-              const tplAdopted = _tplAdoptDidConsume()
-              _setTplAdoptTarget(null) // defensive clear
-              let cleanup: (() => void) | null
               // Anchor on the row's k: MARKER (kept in the DOM) — the row range
               // is [marker .. last]; moves/removals carry the marker with the
               // row, so no per-row marker removal at adoption time.
               let endNode: Node | null = rowLast !== rowMarker ? rowLast : null
               let rowAnchor: ChildNode = rowMarker
-              if (tplAdopted) {
-                const native = rowVNode as { el: ChildNode; cleanup?: (() => void) | null }
-                const nativeCleanup = native.cleanup ?? null
-                const el = native.el
-                cleanup = () => {
-                  nativeCleanup?.()
-                  // NativeItem binds don't remove their element — mirror
-                  // hydrateElement's cleanup contract explicitly.
-                  el.remove()
+              const cleanup = adoptRow(items[i], (rowVNode) => {
+                // Not in a fragment, whose first element took the node: the walk hydrates that row.
+                const tplAdopted = _tplAdoptDidConsume() && (rowVNode as Partial<NativeItem> | null)?.el === rowFirst
+                _setTplAdoptTarget(null) // defensive clear
+                if (tplAdopted) {
+                  const { el, cleanup: nativeCleanup } = rowVNode as { el: ChildNode; cleanup?: (() => void) | null }
+
+                  return () => {
+                    nativeCleanup?.()
+                    // NativeItem binds don't remove their element — mirror
+                    // hydrateElement's cleanup contract explicitly.
+                    el.remove()
+                  }
                 }
-              } else {
                 // Dispatch-free plan replay first; any verification failure
                 // falls back to the interpretive walk for THIS row.
                 if (!planTried) {
                   planTried = true
                   rowPlan = buildRowPlan(rowVNode as VNodeChild)
                 }
-                cleanup =
+                const endRow =
                   (rowPlan ? replayRowPlan(rowPlan, rowVNode as VNodeChild, rowFirst) : null) ??
                   hydrateChild(rowVNode as VNodeChild, rowFirst, parent, rowAfter, `${path}.for`)[0]
                 // A bare row IS its own anchor. If it did NOT adopt it was
@@ -1339,24 +1405,16 @@ function hydrateVNode(
                   rowAnchor = (rowAfter as ChildNode).previousSibling as ChildNode
                   endNode = null
                 }
-              }
+
+                return endRow
+              })
               if (i >= leadCount) {
                 // A marked row's end must come from the LIVE DOM, after the row
                 // hydrated: the node the scan saw last is often a hydration
                 // marker the walk has since consumed (`<!--/$-->` around a
-                // reactive text child), or a node a swapped row replaced. And a
-                // text end can itself be replaced later — a polymorphic text
-                // binding swaps its node for a subtree — so it gets a comment
-                // nothing inside the row can replace, exactly as a client-mounted
-                // row does (`mountFor`'s renderInto).
+                // reactive text child), or a node a swapped row replaced.
                 const lastLive = (rowAfter as ChildNode).previousSibling
-                if (lastLive && lastLive.nodeType === 3) {
-                  const endMark = document.createComment('')
-                  parent.insertBefore(endMark, rowAfter)
-                  endNode = endMark
-                } else {
-                  endNode = lastLive && lastLive !== (rowMarker as ChildNode) ? lastLive : null
-                }
+                endNode = lastLive && lastLive !== rowMarker ? rowEnd(lastLive) : null
               }
               setEntry(keys[i] as string | number, rowAnchor, cleanup, i, endNode)
             }
@@ -1369,6 +1427,8 @@ function hydrateVNode(
         return [cleanup, after ? firstReal(after) : null]
       }
     }
+    const inRange = hydrateInUnownedRange(vnode, domNode, parent, path)
+    if (inRange !== null) return inRange
     // No block markers — the SSR output for this <For> is unparseable (legacy
     // output, a truncated stream, markup edited between render and hydrate).
     // The extent is unknowable, so this branch CLAIMS the rest of the parent
@@ -1405,11 +1465,17 @@ function hydrateVNode(
   }
 
   if (typeof vnode.type === 'function') {
-    return hydrateComponent(vnode, domNode, parent, anchor, path)
+    return ownHydrated(_of.l.length, hydrateComponent(vnode, domNode, parent, anchor, path))
   }
 
   if (typeof vnode.type === 'string') {
-    return hydrateElement(vnode, domNode, parent, anchor, path)
+    const host = _hostVNode(vnode)
+    if (vnode.type === 'svg' || vnode.type === 'math') {
+      // Foreign content begins here: from now on the parent decides (see `_into`).
+      return _call(domNode ?? parent, () => hydrateElement(host, domNode, parent, anchor, path))
+    }
+
+    return hydrateElement(host, domNode, parent, anchor, path)
   }
 
   return [noop, domNode]
@@ -1440,11 +1506,12 @@ function hydrateMountHole(
   // inside a hole would render nothing at all. Anchoring on the cursor puts the
   // recovery BEFORE the content it replaces, so the sweep removes only the
   // stale nodes. When the cursor is null there is nothing left to precede and
-  // the anchor is `null` again, which is the append the caller wants.
+  // the anchor is the end of the element's own content.
+  const anchor = start ?? contentEnd(parent)
   // Dev: mismatch paths from the hydration root, through the hole's element.
   return process.env.NODE_ENV !== 'production'
-    ? hydrateChild(child, start, parent, start, compiledParentPath(parent))
-    : hydrateChild(child, start, parent, start)
+    ? hydrateChild(child, start, parent, anchor, compiledParentPath(parent))
+    : hydrateChild(child, start, parent, anchor)
 }
 
 /** A slot whose extent is its parent's whole child list (see `hydrateMountSlot`). */
@@ -1454,32 +1521,27 @@ function hydrateWholeList(
   slotPath: string,
   sweep: boolean,
 ): Cleanup {
-  const first = parent.firstChild
+  const stop = contentEnd(parent)
+  const first = parent.firstChild === stop ? null : parent.firstChild
   if (typeof children === 'function') {
     // SSR rendered nothing into the slot, so there is no region to adopt —
     // install the boundary a cold mount would have built, at the end of the
     // (empty) child list.
     if (first === null) {
-      return mountOverEmpty(children as () => VNodeChild, parent, null, slotPath)
+      return mountOverEmpty(children as () => VNodeChild, parent, stop, slotPath)
     }
     // Synthesize the close SSR elided so the shared adoption core runs on
     // exactly the shape it gets for a marked range — including the removal
     // contract, which a direct `hydrateChild` call does NOT carry: its
     // cleanups dispose bindings only, so the server nodes would survive every
     // future flip and the region would DUPLICATE on the first re-render.
-    const end = document.createComment('pyreon')
-    parent.appendChild(end)
-    const primed = primeAccessor(children as () => VNodeChild)
-    const cleanup = adoptReactiveRange(primed.acc, primed.initial, parent, first, end, slotPath)
-    end.remove()
-
-    return cleanup
+    return adoptWholeList(primeAccessor(children as () => VNodeChild, parent), parent, first, slotPath)
   }
   // A literal (non-accessor) value installs no reactive boundary, so it is
   // walked against the region directly — there is no later render whose
   // cleanup would have to remove these nodes.
   const cursor = first === null ? null : first.nodeType === 1 ? first : firstReal(first)
-  const [cleanup, rest] = hydrateChild(children, cursor, parent, null, slotPath)
+  const [cleanup, rest] = hydrateChild(children, cursor, parent, stop, slotPath)
   // A claimed `_setChild` region (#4599) holds nothing but server nodes, and
   // the walk inserts its repairs BEFORE its cursor: everything from the cursor
   // on is server content the value did not claim (`sweepUnclaimed`, which
@@ -1505,13 +1567,14 @@ function hydrateWholeList(
  */
 function claimRegion(children: VNodeChild | VNodeChild[], el: Element, region: Node, slotPath: string): Cleanup {
   if (region.nodeType === 11) {
-    if (el.firstChild !== null) {
+    const stop = contentEnd(el)
+    if (el.firstChild !== stop) {
       if (process.env.NODE_ENV !== 'production') (region as { _fellBack?: true })._fellBack = true
       _park(el, region)
 
-      return mountChild(children, el, null)
+      return mountChild(children, el, stop)
     }
-    el.appendChild(region)
+    el.insertBefore(region, el.firstChild)
   }
   // The element leaves with its template: `_setChild` asks for a unit cleanup
   // (`hydrateMountSlot`), so the region's own removals are skipped (O(1): no
@@ -1539,7 +1602,7 @@ function hydrateMountSlot(
   open: Comment | null,
   unit?: 1,
 ): Cleanup {
-  const cleanup = hydrateSlot(children, parent, open)
+  const cleanup = _ownEnd(_of.l.length, hydrateSlot(children, parent, open))
   // `unit`: a STATIC slot (`_setChild`, `_setChildAt`), whose content leaves
   // with its template element, as the fresh path's `mountChildAsUnit` content
   // does. Its scope-owned cleanup then disposes effects and removes nothing
@@ -1597,6 +1660,37 @@ function hydrateSlot(children: VNodeChild | VNodeChild[], parent: Node, open: Co
   return cleanup
 }
 
+/** `_ownEnd` for a step of the walk, which returns the next cursor with its end. (Arguments run in order: the mark is read first.) */
+function ownHydrated<T extends [Cleanup, ChildNode | null]>(mark: number, step: T): T {
+  _ownEnd(mark, step[0])
+  return step
+}
+
+/**
+ * A node of ours found no node to adopt. When an async range stands at the
+ * cursor, no component here has its number: the server had other components. The
+ * first node takes it then, so the range and what is behind it keep their nodes.
+ * Asked only then: a page where all nodes match does not pay for it.
+ * A marker without a number belongs to a component: in a page of an older version
+ * it can stand behind the range of another one.
+ */
+function hydrateInUnownedRange(
+  child: VNodeChild,
+  domNode: ChildNode | null,
+  parent: Node,
+  path: string,
+): [Cleanup, ChildNode | null] | null {
+  if (
+    !isAsyncStartMarker(domNode) ||
+    (domNode as Comment).data === ASYNC_START_MARKER ||
+    findMatchingAsyncEnd(domNode as Comment) === null
+  ) return null
+  const range = hydrateSyncOutputInAsyncRange(child, domNode as Comment, parent, path)
+  if (range[1] !== null) behindUnowned.add(range[1])
+
+  return range
+}
+
 function hydrateChild(
   child: VNodeChild | VNodeChild[],
   domNode: ChildNode | null,
@@ -1624,7 +1718,7 @@ function hydrateChild(
   if (child == null || typeof child === 'boolean') return [noop, domNode]
 
   if (typeof child === 'function') {
-    return hydrateReactiveChild(child as () => VNodeChild, domNode, parent, anchor, path)
+    return ownHydrated(_of.l.length, hydrateReactiveChild(child as () => VNodeChild, domNode, parent, anchor, path))
   }
 
   // TEXT by the shared child-text rule: any primitive (`true` and a bigint
@@ -1699,6 +1793,8 @@ function hydrateChild(
 
       return [() => detachNode(tn), after]
     }
+    const inRange = isWhitespaceOnly(expected) ? null : hydrateInUnownedRange(child, domNode, parent, path)
+    if (inRange !== null) return inRange
     warnHydrationMismatch('text', 'TextNode', domNode?.nodeType ?? 'null', `${path} > text`)
     // Recover AT THE CURSOR (not at the parent-level anchor) so sibling
     // order survives the mismatch.
@@ -1709,53 +1805,81 @@ function hydrateChild(
     return [() => detachNode(tn), domNode]
   }
 
-  // NativeItem — output of the compiler's `_tpl()` fast path. `_tpl` HAS a true
-  // hydration mode: armed with a target and approved by the verifier, its bind
-  // runs against the LIVE server node (adoption). During the hydration walk
-  // `_tpl` additionally DEFERS its build (template.ts): the item arrives here
-  // lazy, and `__adoptAt` arms THIS cursor — the server node the item actually
-  // corresponds to — before building. That is what lets every compiled region
-  // in an h() children array adopt at its own position instead of the first
-  // `_tpl` in the evaluation window consuming the component root's one-shot
-  // arm. A build that cannot adopt (verify bail, non-element cursor, multi-root
-  // template) produces a clone, and the swap below keeps the final DOM correct.
   if (_isNativeItem(child)) {
-    const native = child as NativeItem & Partial<Pick<DeferredNativeItem, '__deferred' | '__adoptAt'>>
-    if (native.__deferred === true && domNode !== null && domNode.nodeType === 1) {
-      // Deferred `_tpl` meeting its real cursor: adopt HERE. On success
-      // `native.el` IS `domNode` and the adopted arm below keeps it in place;
-      // on a verify bail the build produced a clone and the swap arm below
-      // replaces the server node — the historical fallback.
-      native.__adoptAt!(domNode as Element)
-    }
-    const next = domNode ? nextReal(domNode) : null
-    // Swap fallback (below): for a deferred item whose cursor was not an
-    // element (or whose adoption bailed), this read is what triggers the lazy
-    // clone build — today's eager behavior, just moved to first use. Read ONCE
-    // and before any cleanup: a re-mountable item read after its cleanup builds
-    // again (see `RemountableItem` in template.ts).
-    const el = native.el
-    const cleanup = () => {
-      native.cleanup?.()
-      detachNode(el)
-    }
-    if (el === domNode) {
-      // ADOPTED — `_tpl` bound against this very node (target armed by
-      // hydrateComponent). It is already in place; replacing it with itself
-      // would detach + reattach, destroying focus/selection for nothing.
-      return [cleanup, next]
-    }
-    if (process.env.NODE_ENV !== 'production' && el.nodeType === 1) reportSwappedTemplate(domNode, el, parent)
-    if (domNode && domNode.parentNode) {
-      domNode.parentNode.replaceChild(el, domNode)
-    } else {
-      parent.insertBefore(el, anchor)
-    }
+    const ownerFrame = _openOwnerFrame()
+    try {
+      const step = hydrateNative(child, domNode, parent, anchor, path)
+      _leaveOwnerFrame(ownerFrame)
 
-    return [cleanup, next]
+      return step
+    } catch (err) {
+      // It is caught like a component that throws here, as `mountNative` does.
+      _abandon(parent, ownerFrame)
+      if (dispatchToErrorBoundary(err)) return [noop, domNode]
+      throw err
+    }
   }
 
   return hydrateVNode(child, domNode, parent, anchor, path)
+}
+
+/**
+ * NativeItem — output of the compiler's `_tpl()` fast path. `_tpl` HAS a true
+ * hydration mode: armed with a target and approved by the verifier, its bind
+ * runs against the LIVE server node (adoption). During the hydration walk
+ * `_tpl` additionally DEFERS its build (template.ts): the item arrives here
+ * lazy, and `__adoptAt` arms THIS cursor — the server node the item actually
+ * corresponds to — before building. That is what lets every compiled region
+ * in an h() children array adopt at its own position instead of the first
+ * `_tpl` in the evaluation window consuming the component root's one-shot
+ * arm. A build that cannot adopt (verify bail, non-element cursor, multi-root
+ * template) produces a clone, and the swap below keeps the final DOM correct.
+ */
+function hydrateNative(
+  child: NativeItem & VNodeChild,
+  domNode: ChildNode | null,
+  parent: Node,
+  anchor: Node | null,
+  path: string,
+): [Cleanup, ChildNode | null] {
+  // Not taken before this: the range hydrates the same item.
+  const inRange = domNode?.nodeType === 1 ? null : hydrateInUnownedRange(child, domNode, parent, path)
+  if (inRange !== null) return inRange
+  // The parent decides the namespace of a tag HTML shares with SVG (#5285), as it did for the server's node.
+  const taken = _take(child, parent)
+  if (!_isNativeItem(taken)) return hydrateVNode(taken, domNode, parent, anchor, path)
+  const native: NativeItem & Partial<Pick<DeferredNativeItem, '__deferred' | '__adoptAt'>> = taken
+  if (native.__deferred === true && domNode?.nodeType === 1) {
+    // Deferred `_tpl` meeting its real cursor: adopt HERE. On success
+    // `native.el` IS `domNode` and the adopted arm below keeps it in place;
+    // on a verify bail the build produced a clone and the swap arm below
+    // replaces the server node — the historical fallback.
+    native.__adoptAt!(domNode as Element)
+  }
+  const next = domNode ? nextReal(domNode) : null
+  // Swap fallback (below): for a deferred item whose cursor was not an
+  // element (or whose adoption bailed), this read is what triggers the lazy
+  // clone build — today's eager behavior, just moved to first use. Read ONCE.
+  const el = native.el
+  if (process.env.NODE_ENV !== 'production') warnPlaced(native, parent)
+  const cleanup = () => {
+    native.cleanup?.()
+    detachNode(el)
+  }
+  if (el === domNode) {
+    // ADOPTED — `_tpl` bound against this very node (target armed by
+    // hydrateComponent). It is already in place; replacing it with itself
+    // would detach + reattach, destroying focus/selection for nothing.
+    return [cleanup, next]
+  }
+  if (process.env.NODE_ENV !== 'production' && el.nodeType === 1) reportSwappedTemplate(domNode, el, parent)
+  if (domNode && domNode.parentNode) {
+    domNode.parentNode.replaceChild(el, domNode)
+  } else {
+    parent.insertBefore(el, anchor)
+  }
+
+  return [cleanup, next]
 }
 
 // ─── Boundary sweep ───────────────────────────────────────────────────────────
@@ -1804,7 +1928,7 @@ function sweepUnclaimed(
   parent: Node,
   cursor: ChildNode | null,
   first: ChildNode | null = parent.firstChild as ChildNode | null,
-  end: Node | null = null,
+  end: Node | null = contentEnd(parent),
   emptyPath?: string,
 ): void {
   // `first`/`end` bound a RANGE (a marked slot, an async component's range):
@@ -1837,12 +1961,7 @@ function sweepUnclaimed(
       emptyPath,
     )
   } else if (firstReal(first) === cursor) return
-  let n: ChildNode | null = cursor
-  while (n && n !== end) {
-    const nx: ChildNode | null = n.nextSibling
-    n.remove()
-    n = nx
-  }
+  clearContent(parent, cursor, end)
 }
 
 // ─── Element hydration ────────────────────────────────────────────────────────
@@ -1904,12 +2023,12 @@ function hydrateElement(
     const sole = soleAccessorChild(vnode.children)
     let childCleanup: Cleanup
     if (sole) {
-      childCleanup = hydrateSoleAccessorChild(sole, el, elPath)
+      childCleanup = _ownEnd(_of.l.length, hydrateSoleAccessorChild(sole, el, elPath))
     } else {
       const fc = el.firstChild as ChildNode | null
       const firstChild = fc !== null && fc.nodeType === 1 ? fc : firstReal(fc)
       const kids = vnode.children ?? []
-      const residual = hydrateChildren(kids, firstChild, el, null, elPath)
+      const residual = hydrateChildren(kids, firstChild, el, contentEnd(el), elPath)
       childCleanup = residual[0]
       // ELEMENT BOUNDARY SWEEP. The closing tag is the extent — see
       // `sweepUnclaimed`. Gated on the walk having actually walked: with NO
@@ -1921,7 +2040,7 @@ function hydrateElement(
       // both that shape. A childless vnode over server children therefore
       // keeps today's behavior; the sweep is for divergence INSIDE a walked
       // child list, which is where every reported cell lives.
-      if (kids.length > 0) sweepUnclaimed(el, residual[1], undefined, null, rendersNothing(kids) ? elPath : undefined)
+      if (kids.length > 0) sweepUnclaimed(el, residual[1], undefined, undefined, rendersNothing(kids) ? elPath : undefined)
     }
 
     // The cleanup slots are statically known (props / children / select-value /
@@ -1951,6 +2070,9 @@ function hydrateElement(
 
     return [cleanup, ns !== null && ns.nodeType === 1 ? ns : firstReal(ns)]
   }
+
+  const inRange = hydrateInUnownedRange(vnode, domNode, parent, path)
+  if (inRange !== null) return inRange
 
   // Mismatch — fall back to fresh mount.
   const actual =
@@ -1996,7 +2118,8 @@ function hydrateChildren(
   const cleanups: Cleanup[] = []
   let cursor = domNode
   for (const child of children) {
-    const [cleanup, next] = hydrateChild(child, cursor, parent, anchor, path)
+    // Asked for each child: one before it can open a Portal in `parent`, and the rest stays in front of that.
+    const [cleanup, next] = hydrateChild(child, cursor, parent, anchor ?? contentEnd(parent), path)
     cleanups.push(cleanup)
     cursor = next
   }
@@ -2074,6 +2197,20 @@ function findRangeClose(open: Comment): Comment | null {
 }
 
 /**
+ * A component that goes takes its server range with it, markers included. What
+ * it hydrated has removed its own nodes by then. What it has not hydrated yet
+ * (its data or chunk is on the way, or failed) belongs to nobody else.
+ */
+function removeRange(start: Comment, end: Comment, detach: (node: ChildNode) => void = detachNode): void {
+  if (start.parentNode !== end.parentNode) return
+  for (let n: ChildNode | null = start; n; ) {
+    const next: ChildNode | null = n === end ? null : n.nextSibling
+    detach(n)
+    n = next
+  }
+}
+
+/**
  * HYDRATION OF A STILL-LOADING LAZY — keep the server's nodes, hydrate them
  * when the chunk lands.
  *
@@ -2102,45 +2239,49 @@ function hydrateDeferredLazy(
   open: Comment,
   close: Comment,
   { settled, view }: PendingLazy,
-  anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
-  const owner = getContextOwner()
-  let cancelled = false
+  // `null` once unmounted: a chunk that never arrives must not keep the page.
+  let underOwners: ReturnType<typeof _captureOwners> | null = _captureOwners()
   let inner: Cleanup | null = null
+  // The walk needs the range: unmounted by what it builds, the end waits for it.
+  let walking = false
   settled.then(() => {
     const parent = open.parentNode
-    if (cancelled || parent === null) return
+    if (underOwners === null || parent === null) return
     const prev = setHydrating(true)
+    walking = true
     try {
-      runWithContextOwner(owner, () => {
+      underOwners(() => {
         // The load failed: show that failure, also where another place on the
         // page got it first. Rendering the lazy again would load it again.
         const failed = view?.()
         const shown = typeof failed === 'object' && failed !== null ? failed : vnode
-        ;[inner] = hydrateComponent(shown, open, parent, anchor, `${path}:lazy`)
+        // The range may have moved since the walk (a `<For>` row): what is behind it is asked now.
+        ;[inner] = _call(_rootAt(parent), () =>
+          hydrateComponent(shown, open, parent, close.nextSibling, `${path}:lazy`),
+        )
       })
     } finally {
       setHydrating(prev)
+      walking = false
+      // Unmounted while it was built: nobody else will end it.
+      if (underOwners === null) inner?.()
     }
     // A successful adoption consumes both markers; one still standing means
     // the render did not claim the range. Drop it rather than leave server
-    // nodes with no bindings behind.
-    if (open.parentNode !== null) {
-      let n: ChildNode | null = open
-      while (n) {
-        const nx: ChildNode | null = n === close ? null : n.nextSibling
-        n.remove()
-        n = nx
-      }
-    }
+    // nodes with no bindings behind. No teardown is running here, and the range
+    // may be parked by a `<Suspense>`: `detachNode` leaves that alone.
+    removeRange(open, close, (n) => n.remove())
   })
   const after = close.nextSibling
 
   return [
     () => {
-      cancelled = true
+      underOwners = null
+      if (walking) return
       inner?.()
+      removeRange(open, close)
     },
     after ? firstReal(after) : null,
   ]
@@ -2228,8 +2369,7 @@ function hydrateSyncOutputInAsyncRange(
   return [
     () => {
       childCleanup()
-      detachNode(start)
-      detachNode(end)
+      removeRange(start, end)
     },
     after ? firstReal(after) : null,
   ]
@@ -2247,7 +2387,7 @@ function hydrateComponent(
   const loading = pendingLazyContent(vnode.type)
   if (loading !== null && domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === '$') {
     const close = findRangeClose(domNode as Comment)
-    if (close !== null) return hydrateDeferredLazy(vnode, domNode as Comment, close, loading, anchor, path)
+    if (close !== null) return hydrateDeferredLazy(vnode, domNode as Comment, close, loading, path)
   }
 
   // Owner chain — mirrors mount.ts so `useContext()` resolves up the tree
@@ -2302,14 +2442,14 @@ function hydrateComponent(
   try {
     // Built inside the try, exactly as `mountComponent` does: the catch below
     // restores every frame set above, so a throwing props builder is contained.
-    output = _runHooked(vnode.type as ComponentFn, componentProps(vnode))
+    output = _call(_at(parent), () => _runHooked(vnode.type as ComponentFn, componentProps(vnode)))
     hooks = _takeHooks()
   } catch (err) {
     if (adoptTarget !== null) _setTplAdoptTarget(null)
     setCurrentScope(prevScope)
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
-    _abortOwnerFrame(ownerFrame)
+    _abandon(parent, ownerFrame)
     scope.stop()
 
     console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
@@ -2320,7 +2460,7 @@ function hydrateComponent(
       timestamp: Date.now(),
       props: vnode.props as Record<string, unknown>,
     })
-    dispatchToErrorBoundary(err)
+    dispatchToErrorBoundary(err, true)
 
     return [noop, domNode]
   }
@@ -2345,9 +2485,11 @@ function hydrateComponent(
   // no cleanup to return (siblings' effects could never be disposed) and the
   // context owner pointing at this dead component.
   try {
+    const start = asyncStartAt(domNode)
     if (output instanceof Promise) {
-      // See `mountComponent`: this scope if the setup provided, else the parent's.
-      const asyncOwner = getContextOwner()
+      // See `mountComponent`: this scope if the setup provided, else the parent's,
+      // and `null` once unmounted.
+      let underOwners: ReturnType<typeof _captureOwners> | null = _captureOwners()
       // Async component hydration. SSR wraps the awaited output in `<!--$pas-->` /
       // `<!--$pae-->` sentinels, so we find the matching end marker (depth-tracked
       // for nesting), snapshot the bounded DOM range, advance the parent's sibling
@@ -2356,13 +2498,14 @@ function hydrateComponent(
       // node in the subtree.
       //
       // Without markers (older runtime-server) we leave the SSR DOM standing
-      // unhydrated, as before, and warn in dev.
+      // unhydrated and warn in dev.
       let resolvedCleanup: Cleanup = noop
-      let cancelled = false
+      // The walk needs the range: unmounted by what it builds, the end waits for it.
+      let walking = false
 
-      const startMarker = isAsyncStartMarker(domNode) ? (domNode as Comment) : null
-      const endMarker = startMarker ? findMatchingAsyncEnd(startMarker) : null
-      const rangeStart = startMarker ? startMarker.nextSibling : null
+      const startMarker = start
+      const endMarker = startMarker && findMatchingAsyncEnd(startMarker)
+      const rangeStart = startMarker && startMarker.nextSibling
 
       // The body's code after an `await` builds its templates once the walk
       // has ended; keep `_tpl` deferring until the `.then` below has hydrated
@@ -2375,7 +2518,11 @@ function hydrateComponent(
         nextDom = endMarker.nextSibling
         releaseDeferral = _holdTplDeferral()
       } else {
-        // Markers missing — fall back to "do not touch SSR DOM" behaviour.
+        // Markers missing — fall back to "do not touch SSR DOM" behaviour. Nothing
+        // tells where its content ends, so what stands behind this component is
+        // mounted new: compared with the content, it would take the place of it.
+        // Behind a range that was nobody's, the content was in that range.
+        if (domNode !== null && !behindUnowned.has(domNode)) nextDom = null
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] Hydration: async component <${componentName}> SSR markers ` +
@@ -2384,17 +2531,18 @@ function hydrateComponent(
               '<!--$pas-->/<!--$pae--> around awaited component output.',
           )
         }
-        nextDom = null
       }
 
       output
         .then((resolved) => {
-          if (cancelled) return
-          if (resolved == null) {
+          const owners = underOwners
+          if (owners === null) return
+          // Where the range is now: an enclosing `<Suspense>` may have parked it.
+          const live = endMarker?.parentNode
+          if (resolved == null || !live) {
             releaseDeferral()
             return
           }
-          if (!startMarker || !endMarker) return
           try {
             // Hydrate the resolved subtree against the SSR DOM range.
             // `anchor = endMarker` bounds the sibling walk; hydrateChild
@@ -2411,17 +2559,26 @@ function hydrateComponent(
             //    lazy child (and later remounts it), and a compiled `_tpl` builds
             //    eagerly instead of adopting at its cursor.
             const prev = setHydrating(true)
+            walking = true
             try {
-              const [childCleanup] = runWithContextOwner(asyncOwner, () =>
-                hydrateChild(resolved as VNodeChild, rangeStart, parent, endMarker, `${path}:async`),
+              const [childCleanup] = owners(() =>
+                _call(_rootAt(live), () =>
+                  hydrateChild(resolved as VNodeChild, rangeStart, live, endMarker, `${path}:async`),
+                ),
               )
               resolvedCleanup = childCleanup
             } finally {
               setHydrating(prev)
               releaseDeferral()
+              walking = false
+              // Unmounted while it was built: nobody else will end it.
+              if (underOwners === null) {
+                resolvedCleanup()
+                removeRange(startMarker as Comment, endMarker, (n) => n.remove())
+              }
             }
           } catch (err) {
-            const handled = runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+            const handled = owners(() => dispatchToErrorBoundary(err))
             if (!handled && process.env.NODE_ENV !== 'production') {
               console.error(
                 `[Pyreon] <${componentName}> threw during async hydration:`,
@@ -2432,8 +2589,8 @@ function hydrateComponent(
         })
         .catch((err) => {
           releaseDeferral()
-          if (cancelled) return
-          const handled = runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+          if (underOwners === null) return
+          const handled = underOwners(() => dispatchToErrorBoundary(err))
           if (!handled && process.env.NODE_ENV !== 'production') {
             console.error(
               `[Pyreon] <${componentName}> async hydration rejected:`,
@@ -2447,16 +2604,13 @@ function hydrateComponent(
       }
 
       subtreeCleanup = () => {
-        cancelled = true
+        underOwners = null
         releaseDeferral()
+        if (walking) return
         resolvedCleanup()
-        // Remove the SSR markers themselves on unmount so re-mount doesn't
-        // confuse the walker. The DOM range between them is owned by the
-        // resolved cleanup (subtree's mount cleanup removes its nodes).
-        if (startMarker?.parentNode) startMarker.parentNode.removeChild(startMarker)
-        if (endMarker?.parentNode) endMarker.parentNode.removeChild(endMarker)
+        if (startMarker && endMarker) removeRange(startMarker, endMarker)
       }
-    } else if (isAsyncStartMarker(domNode) && findMatchingAsyncEnd(domNode as Comment) !== null) {
+    } else if (start !== null && ownsAsyncRange(start, vnode.type as ComponentFn)) {
       // SYNC output over an ASYNC server range. The component was async on the
       // server (runtime-server wrapped its awaited output in `<!--$pas-->` /
       // `<!--$pae-->`) and sync here — `island()` is the main case: its server
@@ -2466,7 +2620,7 @@ function hydrateComponent(
       // node, throwing away the server-rendered subtree. The range is the
       // component's extent, exactly as for the Promise path above: hydrate
       // inside it, then continue the parent's walk after the end marker.
-      const range = hydrateSyncOutputInAsyncRange(output, domNode as Comment, parent, path)
+      const range = hydrateSyncOutputInAsyncRange(output, start, parent, path)
       subtreeCleanup = range[0]
       nextDom = range[1]
       // Registered with devtools like every other hydrated component (the markers
@@ -2476,7 +2630,7 @@ function hydrateComponent(
           scope,
           prevOwner,
           componentName,
-          _devFirstElementIn((domNode as Comment).nextSibling, findMatchingAsyncEnd(domNode as Comment)),
+          _devFirstElementIn(start.nextSibling, findMatchingAsyncEnd(start)),
         )
       }
     } else if (output != null) {
@@ -2523,7 +2677,7 @@ function hydrateComponent(
     // Contained: no cleanup is handed out, so release what the frame recorded
     // (and close it — left open, every later owned binding was recorded in it
     // forever), exactly as `mountComponent`'s render catch does.
-    _abortOwnerFrame(ownerFrame)
+    _abandon(parent, ownerFrame)
     scope.stop()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
@@ -2545,7 +2699,7 @@ function hydrateComponent(
     // The hydration walk threw: nothing will ever receive this component's
     // cleanup, so release what it built and restore the parent owner before
     // the error continues up the walk (it propagates, as before).
-    _abortOwnerFrame(ownerFrame)
+    _abandon(parent, ownerFrame)
     scope.stop()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
@@ -2617,7 +2771,7 @@ function hydrateComponent(
  * // Client:
  * const unmount = hydrateRoot(document.getElementById("app")!, h(App, null))
  */
-export function hydrateRoot(container: Element, vnode: VNodeChild): () => void {
+export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild): () => void {
   // Register the compiled-template adoption verifier on FIRST hydration
   // (idempotent, CALL-time — a module-load call would pin the verify/plan
   // machinery into CSR bundles that tree-shake hydrateRoot).
@@ -2652,19 +2806,35 @@ export function hydrateRoot(container: Element, vnode: VNodeChild): () => void {
   // The context owner is ambient walk state too: restored with the flags, so
   // a throw that escapes the walk never leaves it pointing into the tree.
   const prevOwner = getContextOwner()
-  // A root owner when none is current, exactly as `mount()` installs one (see\n  // the ROOT OWNER note in index.ts).
-  if (prevOwner === null) setContextOwner(effectScope())
+  // A root owner when none is current, exactly as `mount()` installs one and
+  // stops it (see the ROOT OWNER note in index.ts).
+  const rootOwner = prevOwner === null ? effectScope() : null
+  if (rootOwner !== null) setContextOwner(rootOwner)
   // Dev: compiled mismatch paths are DOM ancestors up to this container.
   if (process.env.NODE_ENV !== 'production') _pushPathRoot(container)
+  const prevInto = _enter(_rootAt(container))
+  const mark = _of.l.length
   try {
-    const [cleanup, residual] = hydrateChild(vnode, firstChild, container, null)
+    const stop = contentEnd(container)
+    const [cleanup, residual] =
+      typeof vnode === 'function'
+        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root')
+        : hydrateChild(vnode, firstChild, container, stop)
+    // A root belongs to the handle it returns (see `mount`).
+    _of.l.length = mark
     // ROOT BOUNDARY SWEEP — the container's end is the extent, exactly as a
     // closing tag is for an element (see `sweepUnclaimed`). A null/false tree
     // claims nothing and says nothing about the container, so it declines
     // rather than emptying it.
     if (vnode != null && vnode !== false) sweepUnclaimed(container, residual)
-    return cleanup
+    if (rootOwner === null) return cleanup
+
+    return () => {
+      cleanup()
+      rootOwner.stop()
+    }
   } finally {
+    _enter(prevInto)
     setHydrating(prevHydrationActive)
     setContextOwner(prevOwner)
     if (process.env.NODE_ENV !== 'production') _popPathRoot(container)

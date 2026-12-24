@@ -150,11 +150,11 @@ const Card = () => {
 | [`mergeProps`](#mergeprops-function) | function | Merge multiple props objects with last-source-wins semantics. |
 | [`removeUndefinedProps`](#removeundefinedprops-function) | function | Copy a props object, dropping keys whose DATA value is exactly `undefined` while preserving every getter-shaped… |
 | [`createUniqueId`](#createuniqueid-function) | function | Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in… |
-| [`Portal`](#portal-component) | component | Render children into a DOM element outside the component tree (typically `document.body`). |
+| [`Portal`](#portal-component) | component | Render children into a DOM element outside the component tree: `document.body`, or the `target` you pass (an element or… |
 | [`mapArray`](#maparray-function) | function | Low-level reactive array mapping used internally by `<For>`. |
 | [`createRef`](#createref-function) | function | Create a mutable ref object (`{ current: T \| null }`) for holding DOM element references. |
 | [`elementRef`](#elementref-function) | function | A single value that is BOTH a ref and the `() => T \| null` accessor element-consuming hooks take (`useElementSize`,… |
-| [`nativeCompat`](#nativecompat-function) | function | Mark a Pyreon framework component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid}-compat`) skip… |
+| [`nativeCompat`](#nativecompat-function) | function | Mark a Pyreon component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid,svelte}-compat`) skip… |
 | [`Defer`](#defer-component) | component | Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided): `when` loads once the condition… |
 | [`registerErrorHandler / reportError`](#registererrorhandler-reporterror-function) | function | `registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component… |
 | [`isClient / isServer`](#isclient-isserver-constant) | constant | Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its… |
@@ -199,10 +199,10 @@ const vnode = h("div", { class: "container" },
 ### `Fragment` `constant`
 
 ```ts
-Fragment: symbol
+Fragment: symbol, also a JSX tag that takes `key` and `children`
 ```
 
-Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements.
+Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements. Write `<Fragment key={id}>` when the group needs a key, because `<>` cannot take one.
 
 **Example**
 
@@ -212,6 +212,14 @@ Symbol used as the type for fragment VNodes that group children without producin
   <h1>Title</h1>
   <p>Content</p>
 </>
+
+// With a key, inside a list:
+{terms.map((term) => (
+  <Fragment key={term.id}>
+    <dt>{term.name}</dt>
+    <dd>{term.meaning}</dd>
+  </Fragment>
+))}
 
 // h() API:
 h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
@@ -437,7 +445,7 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T
 <Show when={condition} fallback={alternative}>{children}</Show>
 ```
 
-Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt, and `<Switch>` rebuilds its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler's signal auto-call rewrites it to `when={signal()}`.
+Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt. `<Switch>` does the same with its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler's signal auto-call rewrites it to `when={signal()}`.
 
 **Example**
 
@@ -664,7 +672,7 @@ Catches render errors thrown by descendant components — the boundary that ENCL
 lazy(loader: () => Promise<{ default: ComponentFn }>): LazyComponent & { preload: () => Promise<void> }
 ```
 
-Wrap a dynamic import for code splitting. Returns a component that integrates with `Suspense` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by `lazy()` itself: the chunk is requested on first use (the first render, a `Suspense` / SSR / hydration loading check, or `preload()`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an `ErrorBoundary` shows its fallback), and the next use — the boundary's `reset()`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). In the browser every place that waited for a load shares its failure: each shows it, and none of those renders calls the loader again. A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — `preload()` it to fetch both at once. Takes no options; `@pyreon/router`'s `lazy(loader, { loading, error })` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: `renderToStream` resolves it inside the Suspense boundary after flushing the fallback, and `renderToString` renders the loaded content. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a `Suspense`.
+Wrap a dynamic import for code splitting. Returns a component that integrates with `Suspense` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by `lazy()` itself: the chunk is requested on first use (the first render, a `Suspense` / SSR / hydration loading check, or `preload()`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an `ErrorBoundary` shows its fallback), and the next use — the boundary's `reset()`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). In the browser every place that waited for a load shares its failure: each shows it, and none of those renders calls the loader again. A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — `preload()` it to fetch both at once. Takes no options; `@pyreon/router`'s `lazy(loader, { loading, error })` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: `renderToStream` resolves it inside the Suspense boundary after flushing the fallback, and `renderToString` renders the loaded content. The loader runs outside of the request, because the chunk is loaded once for all requests. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a `Suspense`.
 
 **Example**
 
@@ -824,7 +832,7 @@ const Badge = () => {
 - Calling `useColorMode()()` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders
 - Adding a separate mode prop to each library component — `<PyreonUI mode>` or `<ColorModeProvider mode>` sets it for everything below; a component that takes its own mode prop should treat it as an override of `useColorMode()`, not the source
 - Reading `matchMedia('(prefers-color-scheme: dark)')` directly — it ignores both an app's pinned mode and the page's declared `color-scheme`
-- Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's
+- Calling it in an event handler, a timer or after an `await` — no component is active there, so it returns the mode of the page and the system, not a provider's (dev warns once); call it in setup and call the accessor in the handler
 
 **See also:** `createReactiveContext` · `provide`
 
@@ -849,7 +857,6 @@ const Button = (props: { class?: string; onClick: () => void; children: VNodeChi
 
 **Common mistakes**
 
-- Spreading `rest` on an HTML element in a form that reads it once: an attribute after the spread (`<button {...rest} class="btn">`), a component written inside (`<button {...rest}><Icon /></button>`) or a self-closing tag (`<input {...rest} />`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, `<input {...rest} value={props.value} />`
 - `const { class: cls, ...rest } = props` — destructuring captures once, loses reactivity. Use `splitProps(props, ["class"])`
 - Passing a non-props object — `splitProps` relies on reactive getter descriptors that the compiler creates on props objects
 - Forgetting that symbol-keyed props are preserved — `splitProps` uses `Reflect.ownKeys` so symbols (like `REACTIVE_PROP`) survive
@@ -916,7 +923,7 @@ const merged = mergeProps(defaults, filtered)
 createUniqueId(): string
 ```
 
-Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Use for `id`/`for`/`aria-*` attribute pairing in components.
+Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. The content of a `<Portal>`, which the server does not render, has its own too (`pyreon-p1-…`). It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser. Use for `id`/`for`/`aria-*` attribute pairing in components.
 
 **Example**
 
@@ -939,20 +946,29 @@ const LabeledInput = (props: { label: string }) => {
 ### `Portal` `component`
 
 ```ts
-<Portal target={element}>{children}</Portal>
+<Portal target?={element | () => element}>{children}</Portal>
 ```
 
-Render children into a DOM element outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved.
+Render children into a DOM element outside the component tree: `document.body`, or the `target` you pass (an element or a shadow root, or a function that returns it when the Portal mounts). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. The server renders nothing for a Portal and does not run its content; hydration mounts it in the browser.
 
 **Example**
 
 ```tsx
-<Portal target={document.body}>
+<Portal>
   <div class="modal-overlay">
     <div class="modal">Content</div>
   </div>
 </Portal>
+
+// An element of your own, looked up when the Portal mounts:
+<Portal target={() => document.getElementById('modals')}><Toolbar /></Portal>
 ```
+
+**Common mistakes**
+
+- `target={document.body}` in a component that also renders on the server — the prop is evaluated before the Portal exists and throws "document is not defined". Leave `target` out, or pass a function
+- A `target` function whose element is not in the document yet, e.g. one created by the same first render as the Portal — the Portal renders nothing. Put the element in `index.html`, or open the Portal later
+- Relying on `useHead()` or a query inside a Portal for the server response — the content first runs in the browser. Put it outside the Portal
 
 **See also:** `Dynamic`
 
@@ -1040,7 +1056,7 @@ function Card() {
 <T>(fn: T) => T
 ```
 
-Mark a Pyreon framework component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid}-compat`) skip their wrapping and route the component through Pyreon's mount path. Use on every `@pyreon/*` JSX component whose setup body uses `provide()` / lifecycle hooks / signal subscriptions — wrapping breaks those by running the body inside the compat layer's render context instead of Pyreon's. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (`Symbol.for("pyreon:native-compat")`), so framework and compat sides share it without an import dependency between them. The compat layers read it through `isNativeCompat()` from `@pyreon/core/compat`, an internal subpath with no semver promise.
+Mark a Pyreon component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid,svelte}-compat`) skip their wrapping and route the component through Pyreon's mount path. Use on every `@pyreon/*` JSX component whose setup body uses `provide()` / lifecycle hooks / signal subscriptions, and on your own Pyreon components. In a React or Preact app an unmarked body runs again with each render: its hooks and effects start again, and a signal made in it goes back to its first value. A marked one runs once. In a Vue, Solid or Svelte app every child, marked or not, is mounted again when its parent renders again, so keep state that has to last outside of it. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (`Symbol.for("pyreon:native-compat")`), so framework and compat sides share it without an import dependency between them. The compat layers read it through `isNativeCompat()` from `@pyreon/core/compat`, an internal subpath with no semver promise.
 
 **Example**
 
@@ -1054,8 +1070,8 @@ export const RouterView = nativeCompat(function RouterView(props) {
 
 **Common mistakes**
 
-- Forgetting to mark a new framework JSX export — under compat mode, the component's `provide()` / `onMount()` calls fail with "called outside component setup" warnings and the rendered DOM silently breaks.
-- Marking user-app components — only `@pyreon/*` framework components that already manage their own reactivity should be marked. User components in compat mode are SUPPOSED to be wrapped (that's how they get re-render-on-state-change semantics).
+- Forgetting to mark a new framework JSX export — in a React or Preact app its body runs again with each render, so `onMount()` runs again and a signal made in the body loses its value.
+- Marking a component written for the framework of the layer, with `useState`, `ref()` or `createSignal` — it is SUPPOSED to be wrapped (that's how it gets re-render-on-state-change semantics), and the hooks of the layer fail in a marked component.
 
 **See also:** `createContext` · `provide`
 

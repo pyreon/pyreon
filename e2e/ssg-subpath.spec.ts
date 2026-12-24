@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { portalPageSpecs } from './portal-page.shared'
 
 /**
  * SSG subpath / base-path runtime gate (PR E).
@@ -43,6 +44,8 @@ import { expect, test } from '@playwright/test'
  * the URL assertion.
  */
 test.describe('SSG subpath / base-path runtime', () => {
+  portalPageSpecs('/blog/portal-probe/')
+
   test('initial load at /blog/ renders home page without console errors', async ({
     page,
   }) => {

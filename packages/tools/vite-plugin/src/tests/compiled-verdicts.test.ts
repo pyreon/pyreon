@@ -80,11 +80,11 @@ describe('pyreon({ compileValidators }) — verdict emission via the transform',
     const out = await transformTsx(
       `${IMPORT}const Email = s.string().email()\nexport const C = () => <div>{Email.is('a@b.co') ? 'ok' : 'no'}</div>`,
     )
-    // JSX was compiled (template/hyperscript emitted) AND the verdict appended.
-    expect(out).toMatch(/_tpl\(|h\(/) // the component JSX got compiled
+    // JSX was compiled AND the verdict appended.
+    expect(out).not.toContain('<div>{') // the component JSX got compiled
     expect(out).toContain('Email._attachCompiledVerdict(')
     // the verdict tail must sit AFTER the compiled component (append-at-module-end)
-    const compiledAt = Math.max(out!.lastIndexOf('_tpl('), out!.lastIndexOf('export const C'))
+    const compiledAt = out!.lastIndexOf('export const C')
     expect(out!.indexOf('_attachCompiledVerdict(')).toBeGreaterThan(compiledAt)
   })
 

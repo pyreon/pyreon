@@ -10,8 +10,9 @@
  * The streamed half: a boundary's swap template carried no range markers, so
  * after `__NS` swapped the fallback out the DOM no longer matched a string
  * render and the client REBUILT the boundary — for an async child it even
- * mounted a second copy beside the server's. The template now carries the
- * same `<!--$-->…<!--/$-->` the string renderer emits. And the `<script>` with
+ * mounted a second copy beside the server's. The fallback now stands in the
+ * same `<!--$-->…<!--/$-->` the string renderer emits, and the content takes its
+ * place there. And the `<script>` with
  * the helper stayed where the first boundary starts, so hydration found a
  * script in place of that boundary's content. It now removes itself.
  */
@@ -19,6 +20,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h, lazy, Suspense } from '@pyreon/core'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
 import { disableHydrationWarnings, hydrateRoot, onHydrationMismatch } from '../index'
+import { loadStreamed } from './_load-streamed'
 
 const Quote: ComponentFn<{ who: string }> = (p) => h('p', { class: 'q' }, `quote:${p.who}`)
 
@@ -54,32 +56,14 @@ describe('lazy() inside Suspense — SSR → hydrate', () => {
     c.remove()
   })
 
-  async function read(st: ReadableStream<string>): Promise<string> {
-    const r = st.getReader()
+  async function read(st: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const r = st.pipeThrough(new TextDecoderStream()).getReader()
     let out = ''
     for (;;) {
       const { value, done } = await r.read()
       if (done) return out
       out += value
     }
-  }
-
-  // Parse the streamed document, then run its OWN inline scripts (the `__NS`
-  // helper and each swap call) in order, each as the document's current script —
-  // `innerHTML` never executes scripts, and re-implementing the swap here would
-  // test the copy, not the shipped one. A script stays where it is unless it
-  // removes itself: hydration meets it in a browser too.
-  function loadStreamed(html: string): HTMLElement {
-    const c = document.createElement('div')
-    document.body.appendChild(c)
-    c.innerHTML = html
-    for (const script of [...c.querySelectorAll('script')]) {
-      Object.defineProperty(document, 'currentScript', { value: script, configurable: true })
-      // oxlint-disable-next-line no-eval
-      ;(0, eval)(script.textContent!)
-    }
-    delete (document as { currentScript?: unknown }).currentScript
-    return c
   }
 
   async function slowAsync(): Promise<ReturnType<typeof h>> {

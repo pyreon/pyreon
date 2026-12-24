@@ -62,15 +62,18 @@ beforeAll(() => {
   mkdirSync(compiler, { recursive: true })
   writeFileSync(
     join(compiler, 'package.json'),
-    JSON.stringify({ type: 'module', exports: './index.js' }),
+    JSON.stringify({ type: 'module', exports: { '.': './index.js', './validators': './validators.js' } }),
   )
   // This boundary probe records which installed plugin objects and stubs Lathe
   // forwards. Actual native lowering is exercised by the existing native suites.
   writeFileSync(
     join(compiler, 'index.js'),
     `export const transform = () => [];
-     export const createCompiler = ({ discovered }) => ({ transform: () => discovered.map(p => p.name) });
-     export const validateSwiftWithStubs = (_, options) => options?.augment ?? [];`,
+     export const createCompiler = ({ discovered }) => ({ transform: () => discovered.map(p => p.name) });`,
+  )
+  writeFileSync(
+    join(compiler, 'validators.js'),
+    `export const validateSwiftWithStubs = (_, options) => options?.augment ?? [];`,
   )
 }, 60_000)
 
@@ -109,4 +112,47 @@ describe('optional native plugin packaging', () => {
       assert.deepEqual(compile.swift(''), ${JSON.stringify(installed)});`)
     },
   )
+
+  it('a compiler without the validators entry reports every compile as skipped, never as nothing', () => {
+    const manifest = join(fixture, 'node_modules', '@pyreon', 'native-compiler', 'package.json')
+    const complete = readFileSync(manifest, 'utf8')
+    writeFileSync(manifest, JSON.stringify({ type: 'module', exports: './index.js' }))
+    try {
+      run(`import assert from 'node:assert/strict';
+      import { resolveNativeCompiler, verifyNative } from './lib/lower.js';
+      const { transform, compile } = await resolveNativeCompiler();
+      assert.equal(typeof transform, 'function');
+      const why = /native-compiler\\/validators\` did not load/;
+      for (const check of ['swift', 'kotlin', 'swiftFiles', 'kotlinFiles']) {
+        const result = compile[check](check.endsWith('Files') ? [''] : '');
+        assert.equal(result.skipped, true, check);
+        assert.match(result.skipReason, why);
+      }
+      const files = ['a', 'b'].map((name) => ({ path: name + '.native.tsx', contents: '' }));
+      const report = verifyNative(files, () => ({ code: '', warnings: [] }), compile);
+      assert.equal(report.files.length, 4);
+      for (const file of report.files) assert.match(file.compiled.skipped, why);
+      assert.deepEqual(report.modules.map((m) => m.target), ['swift', 'kotlin']);
+      for (const m of report.modules) assert.match(m.compiled.skipped, why);`)
+    } finally {
+      writeFileSync(manifest, complete)
+    }
+  })
+
+  it('a validators entry that lacks a check reports that check as skipped and runs the others', () => {
+    // The fixture's entry has `validateSwiftWithStubs` only.
+    run(`import assert from 'node:assert/strict';
+      import { resolveNativeCompiler, verifyNative } from './lib/lower.js';
+      const { compile } = await resolveNativeCompiler();
+      assert.deepEqual(compile.swift(''), []);
+      const why = /has no such check/;
+      for (const check of ['kotlin', 'swiftFiles', 'kotlinFiles']) {
+        const result = compile[check](check.endsWith('Files') ? [''] : '');
+        assert.equal(result.skipped, true, check);
+        assert.match(result.skipReason, why);
+      }
+      const files = [{ path: 'a.native.tsx', contents: '' }];
+      const report = verifyNative(files, () => ({ code: '', warnings: [] }), compile);
+      assert.match(report.files.find((f) => f.target === 'kotlin').compiled.skipped, why);`)
+  })
 })

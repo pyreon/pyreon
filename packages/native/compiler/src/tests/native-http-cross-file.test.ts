@@ -16,14 +16,14 @@ import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createModuleIndex } from '../module-index'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-http-cross-file-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 let seq = 0
 type Target = 'swift' | 'kotlin'
-type Built = Record<string, Record<Target, { code: string; warnings: string[] }>>
+type Built = Record<string, Record<Target, { code: string; warnings: string[]; refused?: string | undefined }>>
 
 /** Write `files`, compile every `.tsx` for both targets with one module index per target (as the CLI does). */
 function build(files: Record<string, string>): Built {
@@ -37,9 +37,9 @@ function build(files: Record<string, string>): Built {
   for (const target of ['swift', 'kotlin'] as const) {
     const moduleIndex = createModuleIndex({ compiledModules: tsx.map((n) => join(dir, n)) })
     for (const name of tsx) {
-      const r = transform(files[name]!, { target, filename: join(dir, name), moduleIndex })
+      const r = transformOrRefusal(files[name]!, { target, filename: join(dir, name), moduleIndex })
       out[name] ??= { swift: { code: '', warnings: [] }, kotlin: { code: '', warnings: [] } }
-      out[name]![target] = { code: r.code, warnings: r.warnings }
+      out[name]![target] = { code: r.code, warnings: r.warnings, refused: r.refused }
     }
   }
 
@@ -212,7 +212,7 @@ export function App() {
     }
   })
 
-  it('a client whose bearer token is read in its own file stays web, by name, instead of losing the token', () => {
+  it('a client whose bearer token reads a function of its own file is refused, by name, instead of losing the token', () => {
     const built = build({
       'data.tsx': `import { createHttp } from '@pyreon/http'
 import { bearer } from '@pyreon/http/middleware'
@@ -224,10 +224,10 @@ export const listItems = http.endpoint<'GET /items', (raw: unknown) => Items>('G
       'App.tsx': APP_IMPORTING('./data'),
     })
     for (const target of ['swift', 'kotlin'] as const) {
-      const w = built['App.tsx']![target].warnings.join('\n')
-      expect(w).toContain('bearer')
-      expect(w).toContain('data.tsx')
-      expect(built['App.tsx']![target].code).not.toContain('PyreonQuery<Items>')
+      // `items` is read by the view: refused with the reason, not emitted reading nothing (#5162).
+      const refused = built['App.tsx']![target].refused ?? ''
+      expect(refused).toMatch(/^\[Pyreon\] `items` is read in App/)
+      expect(refused).toMatch(/token reads `token`, which data\.tsx .* does not import from an app module/)
     }
   })
 })
@@ -443,8 +443,10 @@ function Inner() {
 }
 function Local() {
   const listItems = { query: () => ({ queryKey: ['local'], queryFn: async (): Promise<Items> => ({ names: ['a'] }) }) }
+  // Not an endpoint, and its async queryFn does not lower: unread here, it stays a warning (read, it refuses the compile).
   const q = useQuery<Items>(() => listItems.query())
-  return <Text>{String(q.data()?.names.length ?? 0)}</Text>
+  void q
+  return <Text>local</Text>
 }
 `
     const head = `import { useQuery } from '@pyreon/query'

@@ -293,8 +293,8 @@ const Calculator = island(() => import('../../islands/Calculator'), { name: 'Cal
 export default function Pricing() { /* static markup + <Calculator /> */ }
 
 // src/entry-client.ts — the app is loaded only on pages that start it
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })
 ```
@@ -324,8 +324,8 @@ The client entry for an app with islands-only routes (`export const hydrate = 'i
 
 ```tsx
 // src/entry-client.ts
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({
@@ -2095,7 +2095,7 @@ usePreloadFont(display)
 
 **Common mistakes**
 
-- Forgetting to include font-types ambient declarations in tsconfig — without `/// <reference types="@pyreon/zero/font-types" />` or `"types": ["@pyreon/zero/font-types"]`, the `?font` import returns `unknown` instead of a typed `FontDescriptor`
+- Forgetting to include font-types ambient declarations in tsconfig — without `/// <reference types="@pyreon/zero/font-types" />` or `"types": ["@pyreon/zero/font-types"]`, TypeScript cannot find the module of a `?font` import (TS2307)
 - Assuming filename inference applies to all tokens — weight keywords like `bold`, `semibold`, etc. are recognized, but `inter-bold-italic.woff2` extracts `family='inter'`, `weight=700`, `style='italic'`, NOT `family='inter-bold'`
 - Overriding `family` in the query without matching the CSS rule — the plugin generates `@font-face { font-family: '...' }` with the FAMILY from your override, so `?font&family=Custom` must match the CSS you reference
 - Using the descriptor's `src` directly in custom CSS without the `?font` query context — the src changes per mode (dev=`/@fs/...`, build=Vite asset placeholder); always use the descriptor object to stay synchronized

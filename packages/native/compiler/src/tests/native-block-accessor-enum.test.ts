@@ -50,8 +50,9 @@ describe('a block-bodied accessor whose result lands in an enum-typed position',
       expect(code).not.toContain('"\\("")"')
     }
     // The String read from a prop reaches `tag`'s enum parameter through the raw-value lookup.
-    expect(swift.code).toContain('return tag((Mode(rawValue: s) ?? Mode.grid))')
-    expect(swift.code).toContain('return tag(m == .grid ? .listView : m)')
+    // `tag` is a SwiftUI View member, so a component calls the helper through its file-scope alias.
+    expect(swift.code).toContain('return __pyreonFn_tag((Mode(rawValue: s) ?? Mode.grid))')
+    expect(swift.code).toContain('return __pyreonFn_tag(m == .grid ? .listView : m)')
     expect(kotlin.code).toContain('Mode.entries.firstOrNull { it.rawValue == pyreonRaw } ?: Mode.grid')
     expect(kotlin.code).toContain('tag(if (m == Mode.grid) Mode.listView else m)')
     // The lifted block reads a prop, so on Android it is keyed on it (#4960's `computedRemember`).

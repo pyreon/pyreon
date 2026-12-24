@@ -50,7 +50,7 @@ export default defineConfig({ plugins: [pyreon({ compat: 'preact' })] })
 
 The option points every import from `preact`, `preact/hooks`, `preact/compat` and `@preact/signals` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the first hook fails.
 
-**2. Keep your code.** Named imports stay as they are:
+**2. Keep your code.** Imports stay as they are, `import React from 'preact/compat'` too:
 
 ```tsx title="src/main.tsx"
 import { render } from 'preact'
@@ -75,7 +75,93 @@ render(<Counter />, document.getElementById('app')!)
 
 You can also import from `@pyreon/preact-compat` and its `/hooks` and `/signals` directly, which is the same code. The examples below do that.
 
-A component written for Pyreon itself needs one extra step in such an app: see [Your own Pyreon components](/docs/native-compat#your-own-pyreon-components).
+Pyreon's own hooks work in these components too, once for each run of the body: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
+
+## TypeScript
+
+The plugin replaces `preact` in the build. TypeScript does not read the Vite config, so it needs two things. A new project made with `--compat preact` has both.
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@pyreon/preact-compat"
+  }
+}
+```
+
+```ts title="src/compat.d.ts"
+declare module 'preact' {
+  export * from '@pyreon/preact-compat'
+}
+
+declare module 'preact/hooks' {
+  export * from '@pyreon/preact-compat/hooks'
+}
+
+declare module 'preact/compat' {
+  export * from '@pyreon/preact-compat/compat'
+}
+
+declare module '@preact/signals' {
+  export * from '@pyreon/preact-compat/signals'
+}
+
+declare module '@preact/signals-core' {
+  export * from '@pyreon/preact-compat/signals'
+}
+
+// Libraries name these in their types; your own code does not need them.
+declare module 'preact/jsx-runtime' {
+  export * from '@pyreon/preact-compat/jsx-runtime'
+}
+
+declare module 'preact/jsx-dev-runtime' {
+  export * from '@pyreon/preact-compat/jsx-runtime'
+}
+
+declare module 'preact/compat/jsx-runtime' {
+  export * from '@pyreon/preact-compat/jsx-runtime'
+}
+
+declare module 'preact/compat/jsx-dev-runtime' {
+  export * from '@pyreon/preact-compat/jsx-runtime'
+}
+```
+
+- **`jsxImportSource`** gives JSX the types of the layer, where class components are tags. Without it JSX has the types of `@pyreon/core`.
+- **`src/compat.d.ts`** is for imports of `preact`, in your code and in the types of Preact libraries. Without it TypeScript does not find the module, or it finds Preact's own types, whose elements do not fit the ones of the layer. If you import from `@pyreon/preact-compat` and use no Preact library, you do not need the file.
+
+The types have Preact's names. `ComponentChildren`, `FunctionalComponent`, `ComponentProps`, `HTMLAttributes`, `TargetedEvent` and the others of `preact` are in the main entry. React's names, such as `ChangeEvent`, `FC`, `ReactNode` and `ComponentPropsWithoutRef`, are in `@pyreon/preact-compat/compat`.
+
+```tsx
+import type { HTMLAttributes, TargetedMouseEvent } from 'preact'
+
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  tone?: 'plain' | 'loud'
+}
+
+export function Card({ tone = 'plain', children, ...rest }: CardProps) {
+  const log = (event: TargetedMouseEvent<HTMLDivElement>) => console.log(event.currentTarget.id)
+
+  return (
+    <div data-tone={tone} onClick={log} {...rest}>
+      {children}
+    </div>
+  )
+}
+```
+
+The names that Preact 10 has under `JSX` work as well, such as `JSX.HTMLAttributes<HTMLDivElement>` and `JSX.TargetedEvent`. `HTMLAttributes` has what every element has. For the attributes of one element, use its own type: `InputHTMLAttributes<HTMLInputElement>`.
+
+Some things that Preact's types take are an error here:
+
+| Refused | Instead |
+| --- | --- |
+| `suppressHydrationWarning` | Nothing silences the warning. Text that differs from the server's is replaced, so render what only the browser knows in an effect. |
+| `AllHTMLAttributes` | The type of the element: `InputHTMLAttributes<HTMLInputElement>`, or `ComponentProps<'input'>` |
+
+A function as the `action` of a form is refused in Preact and here: use `onSubmit`.
 
 ## Key Differences from Preact
 
@@ -83,10 +169,9 @@ A component written for Pyreon itself needs one extra step in such an app: see [
 
 | Behavior                                              | Preact                                     | @pyreon/preact-compat                                                                                                                                                                                                                  |
 | ----------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reactive engine                                       | VDOM diff + reconciliation                 | Pyreon signals driving a per-component re-render                                                                                                                                                                                       |
-| **Nested child state across an _ancestor_ re-render** | Preserved (reconciliation by position/key) | **Reset** -- a parent re-render rebuilds the child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to initial and `useEffect([])` re-fires. Lift such state up, or avoid re-rendering the ancestor. (`memo` does not prevent this.) |
-| Class lifecycle                                       | Full lifecycle                             | `componentDidMount` / `componentDidUpdate` / `componentWillUnmount` / `shouldComponentUpdate` fire; `componentDidCatch` / `getDerivedStateFromError` / `getDerivedStateFromProps` / `getSnapshotBeforeUpdate` are **not** implemented (no class-based error boundaries) |
-| `useLayoutEffect`                                     | Fires synchronously before paint           | Runs before the elements are in the page; measure in [`useEffect`](#uselayouteffect)                                                                                                                                                                               |
+| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place |
+| Which child is kept, order of cleanups | Its own rules | React's rules, see [What a re-render keeps](#what-a-re-render-keeps) |
+| Effect timing | `useEffect` after the browser painted | `useEffect` in a microtask, before the browser paints |
 | Signals `.value`                                      | Native Preact Signals API                  | Wrapped Pyreon signals with the same `.value` interface                                                                                                                                                                              |
 | `version`                                             | Real Preact version                        | Reports `10.0.0-pyreon`                                                                                                                                                                                                              |
 
@@ -147,16 +232,40 @@ count.value++ // same API
 console.log(count.value) // same API
 ```
 
-## Known limitation: a parent re-render mounts its children again
+### Events and element props
 
-When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/preact-compat` the child is a new instance: its `useState` / `useReducer` / `useRef` start over, its `useEffect([])` runs again, and its DOM is rebuilt. Preact keeps the child and updates it.
+A handler gets the event of the browser, as in Preact. The names are those of `preact/compat`, also in an app that imports only `preact`: `onChange` of a text field runs with every letter, `onFocus` and `onBlur` bubble, and `onDoubleClick` and `onClickCapture` work.
 
-What works today:
+An element keeps its props as you wrote them, so code that reads `child.props.className` or merges handlers with `cloneElement` finds them. `strokeWidth`, `xlinkHref`, `autoFocus` and `defaultValue` of a `<select>` work too.
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
-- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+`onChange` and `onInput` are one event of the browser. `stopPropagation()` in one also stops the other further up.
 
-Real reconciliation, which updates children in place, is planned.
+## What a re-render keeps
+
+As in Preact, a component keeps its state, its effects and its DOM nodes as long as the same component with the same `key` stands at the same place in its parent. The text a person typed, the focus and the scroll position stay too.
+
+- Another component, another element or another `key` at that place starts new.
+- `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
+- In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
+- State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
+
+Where Preact and React differ, `@pyreon/preact-compat` and `@pyreon/react-compat` both do as React does:
+
+- A child without a key is looked for at its own index only. Preact also takes the next one of the same type, so a component can get the state of its neighbour when something before it changes.
+- A fragment around an only child keeps the state of that child.
+- All cleanups of an update run before its first new effect. Preact goes component by component.
+- A component that sets state in every render is stopped after 50 renders in a row, with an error.
+- `disabled={error}` with an empty text, `0` or `NaN` is off, in the HTML of the server too. Preact's server writes the attribute and its client takes it away again. Preact also leaves `autoFocus`, `autoPlay`, `allowFullScreen` and `itemScope` on.
+
+A Pyreon component in a Preact app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in two cases: when it gets a prop it did not have before, and when `<For>` gets another row function. Create that function once, outside the component or with `useCallback`.
+
+## Pyreon's own hooks in a component
+
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work next to the hooks of Preact. In a component that uses a hook of Preact they belong to one run of its body. When the body runs again, the hooks of the new run start as soon as its content is on the page, and what the last run set up ends just before that.
+
+`onMount()` runs again after every run of the body. To load data once, use `useEffect(..., [])`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+
+So a `signal()` or a `useForm()` made in such a body starts over with each run. Keep state that has to last in `useState()`, or mark the component with [`nativeCompat()`](/docs/native-compat). A marked component runs once, as in Pyreon, and cannot use the hooks of Preact.
 
 ## Module Structure
 
@@ -165,9 +274,9 @@ Real reconciliation, which updates children in place, is planned.
 | Import | Provides |
 | --- | --- |
 | `@pyreon/preact-compat` | `h`, `createElement`, `Fragment`, `render`, `hydrate`, `Component`, `PureComponent`, `createContext`, `useContext`, `createRef`, `cloneElement`, `toChildArray`, `isValidElement`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `options`, `version` |
-| `@pyreon/preact-compat/hooks` | `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useMemo`, `useCallback`, `useRef`, `useImperativeHandle`, `useContext`, `useId`, `memo`, `forwardRef`, `useErrorBoundary`, `useDebugValue` (does nothing), `useTransition` and `useDeferredValue` (update at once, nothing is deferred) |
-| `@pyreon/preact-compat/signals` | `signal`, `computed`, `effect`, `batch`, `useSignal`, `useComputed`, `useSignalEffect` |
-| `@pyreon/preact-compat/compat` | Everything from the first two, for code that imports from `preact/compat` |
+| `@pyreon/preact-compat/hooks` | `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useImperativeHandle`, `useContext`, `useId`, `useSyncExternalStore`, `memo`, `forwardRef`, `useErrorBoundary`, `useDebugValue` (does nothing), `useTransition` (pending while an async function runs) and `useDeferredValue` (nothing is deferred) |
+| `@pyreon/preact-compat/signals` | `signal`, `computed`, `effect`, `batch`, `untracked`, `Signal`, `useSignal`, `useComputed`, `useSignalEffect` |
+| `@pyreon/preact-compat/compat` | Everything from the first two, for code that imports from `preact/compat`, and [`use`](/docs/react-compat#use), `useEffectEvent`, `isElement`, `isFragment`, `isMemo`, `flushSync`, `startTransition`, `StrictMode`, `unstable_batchedUpdates` |
 
 ## Core API (`@pyreon/preact-compat`)
 
@@ -228,7 +337,7 @@ const same = h(Fragment, null, h('li', null, 'Item 1'), h('li', null, 'Item 2'))
 function render(vnode: VNodeChild, container: Element): void
 ```
 
-Mounts a VNode tree into a DOM container. Maps to Pyreon's `mount()`.
+Shows a tree in a DOM container; it is done when the call returns. Rendering into the same container again updates the tree in place, and `render(null, container)` removes it.
 
 ```tsx
 import { h, render } from '@pyreon/preact-compat'
@@ -260,13 +369,17 @@ hydrate(<App />, document.getElementById('app')!)
 class Component<P extends Props, S extends Record<string, unknown>> {
   props: P
   state: S
-  setState(partial: Partial<S> | ((prev: S) => Partial<S>)): void
-  forceUpdate(): void
-  render(): VNodeChild
+  context: unknown
+  setState(
+    partial: Partial<S> | null | ((prev: S, props: P) => Partial<S> | null),
+    callback?: () => void,
+  ): void
+  forceUpdate(callback?: () => void): void
+  render(props: P, state: S, context: unknown): VNodeChild
 }
 ```
 
-A class-based component with `setState` and `forceUpdate`. State changes are backed by a Pyreon signal, so `setState` triggers reactive updates through Pyreon's batching system.
+A class component with Preact's whole lifecycle, the old methods (`componentWillMount`, `componentWillReceiveProps`, `componentWillUpdate`) included. `setState` merges into the state of the next render; several calls in one handler render once.
 
 ```tsx
 import { Component, render } from '@pyreon/preact-compat'
@@ -324,7 +437,9 @@ class Form extends Component<{}, { name: string; email: string; submitted: boole
 }
 ```
 
-**Difference from Preact:** Lifecycle methods (`componentDidMount`, `componentWillUnmount`, `shouldComponentUpdate`, `componentDidUpdate`, `componentWillReceiveProps`, `getSnapshotBeforeUpdate`) are **not** called. Use hooks for lifecycle logic. If you need class component lifecycle behavior, refactor to functional components with hooks.
+**Error boundary:** a class with `getDerivedStateFromError` or `componentDidCatch` takes the errors of what it shows.
+
+`defaultProps`, `contextType` and a `ref` that gets the instance work too. `getChildContext` is not supported: use `createContext`. An app without class components does not carry the code for them.
 
 ### `cloneElement`
 
@@ -384,7 +499,7 @@ function FilteredList(props: { children: VNodeChild }) {
 ### `isValidElement`
 
 ```ts
-function isValidElement(x: unknown): x is VNode
+function isValidElement<P>(x: unknown): x is VNode<P>
 ```
 
 Returns `true` if JSX, `h()` or `cloneElement()` created the value. A plain object is not an element, whatever its keys are.
@@ -399,7 +514,7 @@ isValidElement({ type: 'div', props: {}, children: [] }) // false: a plain objec
 
 ### `createContext` / `useContext`
 
-As in Preact: `createContext` returns a context with a `Provider`, and `useContext` reads the nearest one.
+As in Preact: `createContext` returns a context with a `Provider` and a `Consumer`, and `useContext` reads the nearest one. The context is its own provider too: `<Theme value={theme}>` is `<Theme.Provider value={theme}>`. When the value changes, every component that reads it renders again, also below a `memo` component.
 
 ```tsx
 import { createContext, useContext } from '@pyreon/preact-compat'
@@ -407,7 +522,7 @@ import { createContext, useContext } from '@pyreon/preact-compat'
 const Theme = createContext('light')
 
 function ThemedButton() {
-  const theme = useContext(Theme) // 'light'
+  const theme = useContext(Theme)
   return <button class={theme}>Click me</button>
 }
 ```
@@ -531,6 +646,8 @@ function useEffect(fn: () => CleanupFn | void, deps?: unknown[]): void
 
 Runs a side effect after render. The deps array is **honored** (re-runs when a dep changes), exactly like Preact. Return a cleanup function for disposal.
 
+**On a server**, as in Preact, no effect runs: not `useEffect`, `useLayoutEffect`, `useSignalEffect` or `useImperativeHandle`, and not `componentDidMount`. A state set while rendering is in the answer.
+
 **Mount-only:** Pass `[]` to run once on mount; the cleanup runs on unmount.
 
 ```tsx
@@ -586,7 +703,7 @@ function UserProfile(props: { userId: number }) {
 
 ### `useLayoutEffect`
 
-Runs at the end of each render, before the elements of that render are in the page. A ref is `null` the first time, and afterwards the element still has its old content. Measure in `useEffect` instead: here it runs before the browser paints, so nothing flickers.
+Runs as soon as the DOM of the whole update is in place, before the browser paints, children before their parents. Use it to measure an element. `useInsertionEffect` runs right before the layout effects.
 
 ### `useMemo`
 
@@ -717,7 +834,19 @@ function LabeledInput(props: { label: string }) {
 
 ### `useContext`
 
-Re-export from `@pyreon/core`.
+Returns the value of the nearest `Provider`, or the default value. It reads a context made with `createContext` of `@pyreon/core` as well.
+
+### `useSyncExternalStore`
+
+```ts
+function useSyncExternalStore<T>(
+  subscribe: (onStoreChange: () => void) => () => void,
+  getSnapshot: () => T,
+  getServerSnapshot?: () => T,
+): T
+```
+
+Follows a store that is not made of hooks. The component renders again when `getSnapshot` returns another value.
 
 ### Catching errors
 
@@ -742,7 +871,34 @@ function Page() {
 }
 ```
 
-The hook `useErrorBoundary` is exported too, but it does not catch anything yet ([#5436](https://github.com/pyreon/pyreon/issues/5436)). Use the component instead.
+The hook `useErrorBoundary` does the same for the component that calls it:
+
+```ts
+function useErrorBoundary(
+  callback?: (error: Error, errorInfo: { componentStack?: string }) => void,
+): [error: Error | undefined, resetError: () => void]
+```
+
+Makes the component the error boundary of what it renders, as in Preact. It takes an error that a component below throws in a render, an effect or a cleanup. `callback` runs once per error. `resetError()` clears the error and tries the content again.
+
+```tsx
+function SafeZone(props: { children: VNodeChild }) {
+  const [error, resetError] = useErrorBoundary((err) => report(err))
+
+  if (error) {
+    return (
+      <div class="error">
+        <p>Error: {error.message}</p>
+        <button onClick={resetError}>Try again</button>
+      </div>
+    )
+  }
+
+  return props.children
+}
+```
+
+An error of the component itself, of its callback, or of what it shows for an error goes to the next boundary above. `redirect()` and `notFound()` from `@pyreon/router` are not errors and pass through. `errorInfo` is empty: Preact fills it only with `preact/debug`.
 
 ## Signals (`@pyreon/preact-compat/signals`)
 
@@ -751,11 +907,12 @@ This module provides a Preact Signals-compatible API with `.value` accessors, ba
 ### `signal`
 
 ```ts
-function signal<T>(initial: T): WritableSignal<T>
+function signal<T>(initial: T): Signal<T>
 
-interface WritableSignal<T> {
+class Signal<T> {
   value: T // get (tracked) / set
   peek(): T // get (untracked)
+  subscribe(fn: (value: T) => void): () => void
 }
 ```
 
@@ -769,6 +926,22 @@ count.value++ // write
 console.log(count.value) // read (tracked)
 console.log(count.peek()) // read (untracked)
 ```
+
+**A signal in JSX:**
+
+```tsx
+const count = signal(0)
+
+const Counter = () => (
+  <button title={count} onClick={() => count.value++}>
+    {count}
+  </button>
+)
+```
+
+As a child or an attribute, a signal shows its value. A new value changes only that text or attribute, and the component does not render again. With `{count.value}` it does.
+
+A prop of your own that takes a value or a signal of it has the type `Signalish<string>`, from `@pyreon/preact-compat`.
 
 **Using signals in components:**
 
@@ -811,7 +984,7 @@ function TodoApp() {
 }
 ```
 
-A component that reads `.value` renders again when the signal changes. Write `{count.value}` in JSX: a signal without `.value` as a child is not supported yet ([#5437](https://github.com/pyreon/pyreon/issues/5437)).
+A component that reads `.value` renders again when the signal changes.
 
 ### `computed`
 
@@ -824,7 +997,7 @@ interface ReadonlySignal<T> {
 }
 ```
 
-Create a derived signal. Reads via `.value` are tracked.
+Create a derived signal. Reads via `.value` are tracked. When `fn` throws, reading the signal throws that error.
 
 ```tsx
 import { signal, computed } from '@pyreon/preact-compat/signals'
@@ -891,6 +1064,14 @@ batch(() => {
 // Effects that depend on both run only once
 ```
 
+### `untracked`
+
+```ts
+function untracked<T>(fn: () => T): T
+```
+
+Runs `fn` and returns its value. An effect or a computed around it does not follow the signals that `fn` reads.
+
 ### `useSignal`, `useComputed`, `useSignalEffect`
 
 The component hooks from `@preact/signals`, for use inside a component:
@@ -955,60 +1136,9 @@ const App = () => (
 
 render(<App />, document.body)
 
-// After (Pyreon)
-import { h, render } from '@pyreon/preact-compat'
-// Note: preact-router will need to be replaced with @pyreon/router
-
-const App = () => (
-  <div>
-    <Home />
-  </div>
-)
-
+// After (Pyreon, with `pyreon({ compat: 'preact' })` in vite.config.ts): the same code.
+// Only the container is new: use an element of the page, not its body.
 render(<App />, document.getElementById('app')!)
-```
-
-### Converting a Component with Lifecycle Methods
-
-```tsx
-// Before (Preact class component)
-import { Component, h } from 'preact'
-
-class Timer extends Component {
-  state = { seconds: 0 }
-  interval = null
-
-  componentDidMount() {
-    this.interval = setInterval(() => {
-      this.setState((prev) => ({ seconds: prev.seconds + 1 }))
-    }, 1000)
-  }
-
-  componentWillUnmount() {
-    clearInterval(this.interval)
-  }
-
-  render() {
-    return <p>Seconds: {this.state.seconds}</p>
-  }
-}
-
-// After (Pyreon functional component with hooks)
-import { h } from '@pyreon/preact-compat'
-import { useState, useEffect } from '@pyreon/preact-compat/hooks'
-
-function Timer() {
-  const [seconds, setSeconds] = useState(0)
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      setSeconds((prev) => prev + 1)
-    }, 1000)
-    return () => clearInterval(id)
-  }, [])
-
-  return <p>Seconds: {seconds}</p>
-}
 ```
 
 ### Converting Signals-Based State Management
@@ -1037,26 +1167,33 @@ import { signal, computed } from '@pyreon/preact-compat/signals'
 // ... all code remains identical
 ```
 
+## Pages and Other Components the Framework Mounts
+
+Hooks work in every component of your app, also where it does not appear as JSX: a page, a `_layout`, `_error`, `_loading` or `_404` file, a route's `component`, `styled(Card)`, a component you pass to `Dynamic`, `Defer`, `island()` or a slot.
+
+Such a component follows Preact's rule as soon as it uses a hook of Preact: its body runs again when its state or a context changes, or a prop or signal it reads. Without one it is run as a Pyreon component. A signal does not run its body again, so read signals and queries in a function, `{() => todos.data()?.length}`, as the pages of a new project do. A changed prop runs it again if the body read that prop, unless the body has set something up: an effect, a `computed()`, `onMount`, `useForm`, `useQuery`. A bare `signal()` does not count as that, so next to one read a changing prop in a function too, `{() => props.query.tab}`, or keep that state in `useState`. Development warns when a signal starts over this way.
+
+Pyreon's own functions (`signal()`, `useForm`, `useQuery`) expect a body that runs once. In a component with Preact hooks, put them in a component of their own, or a changed state makes a new form.
+
 ## Handling Third-Party Preact Libraries
 
-`pyreon({ compat: 'preact' })` also covers the imports inside your dependencies. No `resolve.alias` is needed.
+`pyreon({ compat: 'preact' })` also covers the imports inside your dependencies. No `resolve.alias` is needed. `preact-router`, `wouter-preact`, `@tanstack/preact-query` and `react-hook-form` were tried in a browser and do the same as with Preact.
+
+**What may stay installed.** The real `preact` can stay in `node_modules`, also because a library brings it along. With the plugin nothing imports it, in the browser or on the server: the plugin finds the libraries in your `package.json` that name it as a dependency or a peer, and what they bring along, CommonJS ones included. A library the plugin cannot find that way (it imports the framework without naming it) needs a line in `ssr.noExternal`.
 
 **What does not work:**
 
-- The default import of `preact/compat` (`import React from 'preact/compat'`) does not load ([#5553](https://github.com/pyreon/pyreon/issues/5553)). In your own code write `import * as React from 'preact/compat'`. A library with the default import stops the build.
-- `preact/compat` maps to `@pyreon/preact-compat/compat` (the main entry plus the hooks, `memo` and `forwardRef`). Its React-only extras (`Children`, `StrictMode`, `createRoot` from `preact/compat/client`) are not provided, and in compat mode an import of any unaliased `preact/*` subpath prints a warning.
+- `preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode` here, and there is no `preact/compat/client`. For `Children`, use `toChildArray(children)`: it gives a flat array. An import of any other `preact/*` subpath prints a warning.
 - Libraries that access `options._diff`, `options._commit`, or other internal hooks will not receive notifications
-- Libraries that use `__H` (internal hooks state) or other underscore-prefixed internals will not work
+- Libraries that use `__H` (internal hooks state) or other underscore-prefixed internals will not work. `preact-iso` is one.
 
 ## Migration Checklist
 
 1. Turn the layer on with `pyreon({ compat: 'preact' })` in `vite.config.ts`. Imports from `preact` and `@preact/signals` can stay.
 2. Hook state reads are unchanged -- `useState` returns the value directly (`count`, not `count()`), and deps arrays are honored, so most hook code ports as-is.
-3. Lift any state that must survive an **ancestor** re-render -- a parent re-render rebuilds the child subtree, resetting nested `useState` and re-firing `useEffect([])`.
-4. Replace class-based **error boundaries** (`componentDidCatch` / `getDerivedStateFromError`) with an `ErrorBoundary` component -- those class lifecycle methods are not implemented (the other four lifecycle methods do fire).
-5. Verify any `options` plugin code -- the `options` object is an empty stub.
-6. Check `toChildArray` usage -- should work identically.
-7. Test `cloneElement` usage -- props merging behavior is the same.
-8. Replace `preact-router` or other Preact-specific router with `@pyreon/router`.
-9. Test `isValidElement` -- `true` for what JSX, `h()` and `cloneElement()` create, `false` for a plain object (as in Preact).
-10. Write signals in JSX with `.value`: `{count.value}`, not `{count}`.
+3. Class components stay as they are; replace `getChildContext` with `createContext`.
+4. Verify any `options` plugin code -- the `options` object is an empty stub.
+5. Check `toChildArray` usage -- should work identically.
+6. Test `cloneElement` usage -- props merging behavior is the same.
+7. Keep your libraries. `preact-router`, `wouter-preact`, `@tanstack/preact-query` and `react-hook-form` run on the layer as they are. `preact-iso` reads Preact's internals, so replace it, for example with `@pyreon/router`.
+8. Test `isValidElement` -- `true` for what JSX, `h()` and `cloneElement()` create, `false` for a plain object (as in Preact).

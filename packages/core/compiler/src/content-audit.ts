@@ -37,6 +37,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
+import { isBuildOutput } from './build-output'
 import { assertClassicTs } from './ts'
 
 export type ContentFindingCode =
@@ -119,8 +120,6 @@ const CONFIG_FILENAMES = new Set([
 
 const SKIP_DIRS = new Set([
   'node_modules',
-  'lib',
-  'dist',
   '__tests__',
   'tests',
   '.git',
@@ -152,7 +151,7 @@ export function findContentConfigs(startDir: string, max = 32): string[] {
         // skip dotfiles except .pyreon (gitignored generated dir)
         continue
       }
-      if (SKIP_DIRS.has(name)) continue
+      if (SKIP_DIRS.has(name) || isBuildOutput(dir, name, entries)) continue
       const full = join(dir, name)
       let isDir = false
       try {

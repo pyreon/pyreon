@@ -10,6 +10,7 @@
  */
 import type { Props, VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { createEffect, createSignal, ErrorBoundary, onCleanup, onMount, Show } from '../index'
 import { jsx } from '../jsx-runtime'
 
@@ -424,7 +425,13 @@ describe('solid-compat child instance identity', () => {
     expect(log).toEqual(['A', 'B'])
   })
 
-  it('a parent re-render that throws after creating the child: unmounting still cleans the child up once', async () => {
+  it.each([
+    // The boundary replaces what threw, as in Solid.
+    { name: 'below an ErrorBoundary', caught: true, shows: 'boom', cleaned: 1 },
+    // Nobody takes the error: what the first render mounted stays.
+    { name: 'without one', caught: false, shows: 'c', cleaned: 0 },
+  ])('a parent re-render that throws after creating the child cleans the child up once, $name', async (given) => {
+    const error = spyOnErrors()
     const root = container()
     let cleanups = 0
     let explode!: () => void
@@ -443,22 +450,21 @@ describe('solid-compat child instance identity', () => {
 
       return jsx('div', { children: child })
     }
-    const dispose = mount(
-      jsx(ErrorBoundary, {
-        fallback: () => jsx('b', { children: 'error' }),
-        children: jsx(Parent, {}),
-      }),
-      root,
-    )
+    const page = jsx(Parent, {})
+    const fallback = (err: unknown) => jsx('b', { children: (err as Error).message })
+    const dispose = mount(given.caught ? jsx(ErrorBoundary, { fallback, children: page }) : page, root)
     await tick()
     explode()
     await tick()
-    // The re-render threw; the mounted child is the first render's, still live.
-    expect(cleanups).toBe(0)
+    expect(root.textContent).toBe(given.shows)
+    expect(cleanups).toBe(given.cleaned)
+    expect(error).toHaveBeenCalledTimes(given.caught ? 0 : 1)
     dispose()
     await tick()
     expect(cleanups).toBe(1)
+    error.mockRestore()
   })
+
   it('a child re-shown by <Show> after its removal starts fresh: new state, onMount again', async () => {
     // The parent renders once; <Show> mounts the same child vnode again. The
     // instance was removed in between, so it must not keep its old state.

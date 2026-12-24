@@ -144,7 +144,7 @@ describe('a visitor leaves', () => {
     [
       'cuts the page',
       async (req) => {
-        const page = renderToStream(h(Late, null), { signal: req.signal }).pipeThrough(new TextEncoderStream())
+        const page = renderToStream(h(Late, null), { signal: req.signal })
 
         return new Response(page, { headers: { 'content-type': 'text/html' } })
       },

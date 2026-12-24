@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
+import { isPyreonFunction, signalWriteFix } from '../../utils/fix'
 
 /**
  * Mirrors the D1 MCP detector (`signal-write-as-call`) at lint time so
@@ -15,7 +16,8 @@ import { getSpan, isCallTo } from '../../utils/ast'
  *
  * Only `const` declarations qualify — `let`/`var` may be reassigned to a
  * non-signal value, so a use-site call wouldn't be a reliable
- * signal-write.
+ * signal-write. A `signal` from another package is not Pyreon's, and
+ * calling it can write.
  */
 export const noSignalCallWrite: Rule = {
   meta: {
@@ -27,9 +29,14 @@ export const noSignalCallWrite: Rule = {
     fixable: true,
   },
   create(context) {
-    const bindings = new Set<string>()
+    const signals = new Set<string>()
+    const computeds = new Set<string>()
+    let program: any
 
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       VariableDeclaration(node: any) {
         if (node.kind !== 'const') return
         for (const decl of node.declarations ?? []) {
@@ -37,37 +44,30 @@ export const noSignalCallWrite: Rule = {
           if (decl.id?.type !== 'Identifier') continue
           const init = decl.init
           if (!init) continue
-          if (!isCallTo(init, 'signal') && !isCallTo(init, 'computed')) continue
-          bindings.add(decl.id.name)
+          if (isCallTo(init, 'signal')) {
+            if (isPyreonFunction(program, 'signal')) signals.add(decl.id.name)
+          } else if (isCallTo(init, 'computed') && isPyreonFunction(program, 'computed')) {
+            computeds.add(decl.id.name)
+          }
         }
       },
       CallExpression(node: any) {
         const callee = node.callee
         if (!callee || callee.type !== 'Identifier') return
-        if (!bindings.has(callee.name)) return
+        if (!signals.has(callee.name) && !computeds.has(callee.name)) return
         // Zero-arg call is a READ — the documented Pyreon API.
         if (!node.arguments || node.arguments.length === 0) return
 
-        // Autofix ONLY the unambiguous shape: exactly one argument that is
-        // not a function. `sig(prev => prev + 1)` reads as UPDATE intent, and
-        // `.set(fn)` would store the function itself as the value — a
-        // different bug, silently introduced by the fixer. Multi-arg calls
-        // are equally unclear. Both are reported without a fix.
-        const args = node.arguments
-        const only = args.length === 1 ? args[0] : null
-        const fixable =
-          only !== null &&
-          only.type !== 'ArrowFunctionExpression' &&
-          only.type !== 'FunctionExpression' &&
-          only.type !== 'SpreadElement'
+        const isSignal = signals.has(callee.name)
 
         context.report({
           message:
-            `\`${callee.name}(value)\` does NOT write the signal — \`signal()\` is the read-only callable surface and ignores its arguments. Use \`${callee.name}.set(value)\` or \`${callee.name}.update((prev) => …)\`.`,
+            `\`${callee.name}(value)\` does NOT write the signal — \`signal()\` is the read-only callable surface and ignores its arguments. ` +
+            (isSignal
+              ? `Use \`${callee.name}.set(value)\` or \`${callee.name}.update((prev) => …)\`.`
+              : `\`${callee.name}\` is a computed and has no \`.set\`: write the signals it reads.`),
           span: getSpan(node),
-          ...(fixable
-            ? { fix: { span: { start: callee.end, end: callee.end }, replacement: '.set' } }
-            : {}),
+          ...(isSignal && signalWriteFix(program, node)),
         })
       },
     }

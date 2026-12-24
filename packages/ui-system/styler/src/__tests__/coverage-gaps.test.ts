@@ -3,7 +3,7 @@
  * paths in styler that the happy-dom live-DOM and SSR suites leave
  * unexercised. Each test drives a real code path:
  *
- * - sheet.ts: no-sheet defensive branches, hydrateFromTag edge cases
+ * - sheet.ts: no-sheet defensive branches, taking over a server page
  *   (non-class selectors, media rules with non-style inners), empty-rule
  *   splits, layerDecl ternaries with a non-layered SSR buffer, the
  *   ruleCountForTest/injectRules no-sheet fallbacks, trackDomRule(null).
@@ -104,8 +104,8 @@ describe('StyleSheet — live sheet unavailable (this.sheet === null)', () => {
   })
 })
 
-// ─── sheet.ts: hydrateFromTag edge cases ───────────────────────────────────
-describe('StyleSheet — hydrateFromTag edge cases', () => {
+// ─── sheet.ts: taking over a server page ───────────────────────────────────
+describe('StyleSheet — edge cases of taking over a server page', () => {
   function freshTag(): HTMLStyleElement {
     document.querySelectorAll('style[data-pyreon-styler]').forEach((e) => {
       e.remove()
@@ -116,49 +116,44 @@ describe('StyleSheet — hydrateFromTag edge cases', () => {
     return el
   }
 
-  it('existing <style> with a null sheet: hydrateFromTag early-returns', () => {
+  it('existing <style> with a null sheet: nothing to take over', () => {
     const el = freshTag()
     Object.defineProperty(el, 'sheet', { value: null, configurable: true })
     // Construction finds the existing tag, takes `existing.sheet ?? null`
-    // (null side), hydrateFromTag's `if (!sheet) return` fires.
+    // (null side), so there are no rules to read.
     expect(() => new StyleSheet()).not.toThrow()
   })
 
-  it('non-class top-level selector is skipped (extractClassName → null)', () => {
+  it('non-class top-level selector is skipped', () => {
     const el = freshTag()
-    // `body { ... }` does not start with '.', so extractClassName returns
-    // null and `if (className)` is false — nothing cached.
     el.sheet?.insertRule('body { color: red }', 0)
     const s = new StyleSheet()
     expect(s.has('body')).toBe(false)
     expect(s.cacheSize).toBe(0)
   })
 
-  it('compound class selector (.a.a) extracts the first class (dotIdx > 0)', () => {
+  it('only the exact class selector of insert() is taken over', () => {
     const el = freshTag()
     el.sheet?.insertRule('.pyr-dup.pyr-dup { color: red }', 0)
+    el.sheet?.insertRule('.pyr-own { color: red }', 1)
     const s = new StyleSheet()
-    expect(s.has('pyr-dup')).toBe(true)
+    expect([s.has('pyr-dup'), s.has('pyr-own')]).toEqual([false, true])
   })
 
-  it('@media rule with a non-CSSStyleRule inner is skipped', () => {
+  it('a rule inside two blocks is taken over', () => {
     const el = freshTag()
-    // Inner is a nested @media (a CSSMediaRule, not a CSSStyleRule) →
-    // `if (inner instanceof CSSStyleRule)` false.
     el.sheet?.insertRule(
       '@media (min-width: 1px) { @media (min-width: 2px) { .pyr-deep { color: red } } }',
       0,
     )
     const s = new StyleSheet()
-    // The directly-nested .pyr-deep is two levels deep, never hydrated.
-    expect(s.has('pyr-deep')).toBe(false)
+    expect(s.has('pyr-deep')).toBe(true)
   })
 
-  it('@media rule with a non-class inner selector is skipped (className null)', () => {
+  it('@media rule with a non-class inner selector is skipped', () => {
     const el = freshTag()
     el.sheet?.insertRule('@media (min-width: 1px) { span { color: red } }', 0)
     const s = new StyleSheet()
-    // `span` extracts to null → `if (className)` false for the media inner.
     expect(s.cacheSize).toBe(0)
   })
 })

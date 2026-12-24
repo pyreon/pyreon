@@ -12,22 +12,22 @@ The `pyreon` developer-tool binary — anti-pattern scanning, Plain-Mode readine
 bun add -D @pyreon/cli
 ```
 
-`@pyreon/cli` declares `typescript` as a peer dependency (`>=5.0.0`) because the audit gates lean on TypeScript's compiler API for AST analysis. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
+`@pyreon/cli` needs no `typescript` of yours: the codemods and the audit gates parse with the copy that `@pyreon/compiler` installs, so your project can be on any version, TypeScript 7 included. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
 
 ## `pyreon check`
 
 Fast, file-scoped Pyreon/React anti-pattern scan — the terminal-native twin of the MCP `validate` tool. Runs `detectPyreonPatterns` ("using Pyreon wrong" footguns — `signal-write-as-call`, `<For>` without `by`, destructured props, …) and `detectReactPatterns` ("from React" mistakes — `useState`, `className`, …), printing each finding with its inline fix.
 
 ```bash
-pyreon check                 # scan git-changed .ts/.tsx files (the pre-commit inner loop)
-pyreon check src/            # scan a directory (recursive; skips node_modules/lib/dist/build/.git/coverage)
+pyreon check                 # scan git-changed .ts/.tsx files, in every folder (the pre-commit inner loop)
+pyreon check src/            # scan a directory (recursive; skips node_modules and build folders, and names them)
 pyreon check src/App.tsx     # scan specific files
 pyreon check --fix           # apply the mechanically-safe auto-fixes in place
 pyreon check --json          # machine-readable findings for tooling
 pyreon check --gha           # GitHub Actions annotations (inline on the PR diff)
 ```
 
-Exits non-zero on any finding. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates).
+Exits non-zero on any finding, and when a path you pass does not exist. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates).
 
 ## `pyreon plain`
 
@@ -96,6 +96,18 @@ pyreon doctor --audit-min-risk high    # tighten the test-environment audit
 pyreon doctor --format text|json|gha   # explicit format (alternative to --json / --gha)
 pyreon doctor --roots src,apps/*       # explicit scan roots (non-standard layouts)
 ```
+
+### `pyreon doctor diagnose`
+
+Explains one error message: the cause, the fix and an example, from the same catalog as the MCP `diagnose` tool. It checks nothing in the project.
+
+```bash
+pyreon doctor diagnose "props.when is not a function"
+my-app 2>&1 | pyreon doctor diagnose          # reads standard input, colours and control characters are dropped
+pyreon doctor diagnose --json "…"             # { "found": true, "cause", "fix", "fixCode"?, "related"? }
+```
+
+Exit code 0 when the cause is known, 1 when not. A log gets one answer, for the first entry of the catalog that matches.
 
 ### Scan scope — workspace roots
 
@@ -233,6 +245,8 @@ The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in 
 
     @pyreon/core  ^0.30.0 → ^0.51.0
 ```
+
+In a workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
 
 `upgrade` never runs your package manager's install itself — run it after `--write`. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
 

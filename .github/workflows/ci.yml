@@ -446,7 +446,7 @@ jobs:
           # suite in Chromium against each fresh scaffold's dev server. `emit` writes BOTH
           # outputs on every exit path so the cell job can never see a
           # `has=true` with an empty matrix.
-          CELLS='["cpa-smoke-app-vercel","cpa-smoke-app-static","cpa-smoke-blog-cloudflare","cpa-smoke-dashboard-vercel-full","cpa-smoke-dashboard-node-supabase","cpa-smoke-app-node","cpa-smoke-monorepo-vercel","cpa-smoke-app-react-compat","cpa-smoke-app-vue-compat","cpa-smoke-app-solid-compat","cpa-smoke-app-preact-compat"]'
+          CELLS='["cpa-smoke-app-vercel","cpa-smoke-app-static","cpa-smoke-blog-cloudflare","cpa-smoke-dashboard-vercel-full","cpa-smoke-dashboard-node-supabase","cpa-smoke-app-node","cpa-smoke-monorepo-vercel","cpa-smoke-app-react-compat","cpa-smoke-app-vue-compat","cpa-smoke-app-solid-compat","cpa-smoke-app-preact-compat","cpa-smoke-app-npm-ts7"]'
           emit() {
             echo "has=$1" >> "$GITHUB_OUTPUT"
             if [ "$1" = "true" ]; then
@@ -488,6 +488,10 @@ jobs:
           packages/zero/meta/
           packages/core/
           packages/tools/vite-plugin/
+          packages/tools/cli/
+          packages/tools/lint/
+          packages/tools/mcp/
+          packages/tools/typescript/
           packages/tools/react-compat/
           packages/tools/vue-compat/
           packages/tools/solid-compat/

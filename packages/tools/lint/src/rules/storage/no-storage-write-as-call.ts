@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { isPyreonFunction, signalWriteFix } from '../../utils/fix'
 import { isProjectDependency } from '../../utils/project-deps'
 
 /**
@@ -28,8 +29,8 @@ import { isProjectDependency } from '../../utils/project-deps'
  *   - only `const` declarations qualify (`let`/`var` may be reassigned to
  *     a non-signal, so a use-site call wouldn't be a reliable write)
  *
- * Auto-fixable: `name(arg)` → `name.set(arg)` (pure syntactic rewrite of
- * the callee identifier; the argument list is left untouched).
+ * Auto-fixable: `name(arg)` → `name.set(arg)`, where `signalWriteFix` finds
+ * that nothing else changes.
  *
  * Stays completely silent in projects that don't depend on
  * `@pyreon/storage` (no noise, no config).
@@ -62,7 +63,12 @@ export const noStorageWriteAsCall: Rule = {
 
     const bindings = new Set<string>()
 
+    let program: any
+
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       VariableDeclaration(node: any) {
         if (node.kind !== 'const') return
         for (const decl of node.declarations ?? []) {
@@ -72,7 +78,7 @@ export const noStorageWriteAsCall: Rule = {
           if (!init || init.type !== 'CallExpression') continue
           const factory = init.callee
           if (!factory || factory.type !== 'Identifier') continue
-          if (!STORAGE_FACTORIES.has(factory.name)) continue
+          if (!STORAGE_FACTORIES.has(factory.name) || !isPyreonFunction(program, factory.name)) continue
           bindings.add(decl.id.name)
         }
       },
@@ -90,7 +96,7 @@ export const noStorageWriteAsCall: Rule = {
           message:
             `Calling a storage signal ("${name}(...)") reads and discards the argument — use ${name}.set(...) (or .update(...)) to write.`,
           span: getSpan(node),
-          fix: { span: getSpan(callee), replacement: `${name}.set` },
+          ...signalWriteFix(program, node),
         })
       },
     }

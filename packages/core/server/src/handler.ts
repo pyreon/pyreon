@@ -26,6 +26,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h, provide } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
@@ -44,7 +45,9 @@ import {
   _onRequestCaughtError,
   _renderPosition,
   _renderSignal,
+  _renderToTextStream,
   _requestReportedError,
+  _streamHeadStyles,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
 import {
@@ -436,7 +439,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             throw err
           }
 
-          const app = h(RouterProvider, { router }, h(App, null))
+          const app = h(RouterProvider, { router }, h(_appComponent(App), null))
           // Pass through the render's signal so an upstream abort (client disconnect,
           // request timeout, parent AbortController) propagates into the
           // streaming render: pending Suspense boundaries are cancelled and
@@ -676,8 +679,9 @@ function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unkno
 /**
  * The streamed document's shell and head (#5011): a head collector provided at
  * request scope, and `renderShell` for `renderToStream`'s `shellPrefix`. The
- * head slot holds the preloads and then the page's head tags, as in string
- * mode (a page with no head keeps the exact bytes it had before), and the
+ * head slot holds the preloads, the styles the render used so far and the page's
+ * head tags, as in string mode (a page with none of them keeps the exact bytes it
+ * had before), and the
  * `htmlAttrs` / `bodyAttrs` known at the shell are written into its `<html>` /
  * `<body>` tags (`shellDocumentAttrs`). `interleave` delivers later changes.
  */
@@ -685,6 +689,7 @@ function streamShellHead(
   compiled: CompiledTemplate,
   appPreload: string,
   nonce: string | undefined,
+  nonceAttr: string,
   reportStreamError: ((err: unknown) => void) | undefined,
 ): { renderShell: () => string; interleave: () => string } {
   const head = createStreamHead({
@@ -708,7 +713,9 @@ function streamShellHead(
       return shell
     })
 
-    return p0 + (appPreload && tags ? `${appPreload}\n${tags}` : appPreload + tags) + p1
+    // In the order of a string page, whose app stylesheet comes behind the slot
+    // or in front of it: the styles have to win or lose against it the same way.
+    return p0 + [appPreload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }
@@ -779,7 +786,9 @@ async function renderStreamResponse(
   // Use pre-split parts: [before-head, between-head-app, between-app-scripts, after-scripts]
   const [, , p2, p3] = compiled.parts
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
-  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, reportStreamError)
+  const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
+  const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
+  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, nonceAttr, reportStreamError)
   const renderShell = head.renderShell
   // Server-to-browser state (store) goes out wherever the stream can write a
   // script: after the shell, after each Suspense swap (a store first written
@@ -787,11 +796,9 @@ async function renderStreamResponse(
   // end — each time only what changed, and always inside the render's request
   // context, before the request ends. The client entry runs after the whole
   // document is parsed, so every write is queued before hydration reads it.
-  const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
-  const transferNonce = safeNonce ? ` nonce="${safeNonce}"` : ''
   // A chain the guards refused rendered nothing of the page: nothing is sent.
   const transfer = routeChainApproved(router)
-  const writeTransfer = transfer ? createTransferWriter(transferNonce, true) : null
+  const writeTransfer = transfer ? createTransferWriter(nonceAttr, true) : null
   const interleave = (): string => head.interleave() + (writeTransfer ? writeTransfer() : '')
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
@@ -802,7 +809,9 @@ async function renderStreamResponse(
   // after that with a client-side redirect (`clientRedirectTail`).
   const thrown = watchStreamRedirect()
   const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
-  const reader = renderToStream(app, options).getReader()
+  // Strings: the shell, the scripts and a redirect are written around them, and
+  // `push` below encodes the whole document once.
+  const reader = _renderToTextStream(renderToStream, app, options).getReader()
   const { first, answerStatus } = await readFirstChunk(reader, status)
   // The response has not started: the redirect is the answer.
   if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect)

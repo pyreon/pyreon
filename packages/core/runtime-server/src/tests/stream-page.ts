@@ -47,7 +47,7 @@ export function pageOf(source: string, compile?: Compile): ComponentFn<Record<st
 }
 
 export async function chunks(node: VNode, options?: server.RenderToStreamOptions): Promise<string[]> {
-  const reader = renderToStream(node, options).getReader()
+  const reader = renderToStream(node, options).pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   for (;;) {
     const { done, value } = await reader.read()

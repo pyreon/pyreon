@@ -47,6 +47,8 @@ export const CSS_UNITLESS = new Set([
   'strokeMiterlimit',
   'strokeOpacity',
   'strokeWidth',
+  // The only name of a vendor in this list: there is no other way yet to end a text after some lines.
+  'WebkitLineClamp',
 ])
 
 // ─── Class utilities ─────────────────────────────────────────────────────────
@@ -91,9 +93,9 @@ export function cx(value: ClassValue): string {
 
 // ─── Style utilities ─────────────────────────────────────────────────────────
 
-/** Convert a camelCase CSS property name to kebab-case. */
+/** Convert a camelCase CSS property name to kebab-case. `ms` is the one vendor in lower case: `msFlex` is `-ms-flex`. */
 export function toKebabCase(str: string): string {
-  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).replace(/^ms-/, '-ms-')
 }
 
 /**

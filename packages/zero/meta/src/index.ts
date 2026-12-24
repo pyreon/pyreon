@@ -276,8 +276,8 @@ export {
 } from '@pyreon/document'
 
 // ─── UI Core (provider surface) ──────────────────────────────────────────────
-// Only the high-value consumer-app surface: `PyreonUI` (the unified provider)
-// + `useMode`. Framework-internal utilities (`init` / `compose` / `Provider`
+// Only the high-value consumer-app surface: `PyreonUI` (the unified provider).
+// The mode is read with `useColorMode` from `@pyreon/core`. Framework-internal utilities (`init` / `compose` / `Provider`
 // / `context` / `render` / generic `get`/`set`/`omit`/`pick`/`throttle`/
 // `merge`) are deliberately omitted — they target ui-system authors, not
 // app code, and several would collide with other meta entries.
@@ -289,4 +289,4 @@ export type {
   ThemeMode,
   ThemeModeInput,
 } from '@pyreon/ui-core'
-export { PyreonUI, useMode } from '@pyreon/ui-core'
+export { PyreonUI } from '@pyreon/ui-core'

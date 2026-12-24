@@ -62,6 +62,14 @@ export function _setSuspenseHydrating(v: boolean): boolean {
 // ─── Boundary registration (the React / Vue model) ───────────────────────────
 // The boundary type and context live in `suspense-context.ts`.
 
+/**
+ * @internal True while server content is adopted. It has its data already, so a
+ * component waits for its own copy, and no boundary shows its fallback.
+ */
+export function _suspenseHydrating(): boolean {
+  return _hydrating
+}
+
 function createSuspenseBoundary(fallback: () => VNodeChild): SuspenseBoundary {
   const count = signal(0)
   const settle = () => count.update((n) => n - 1)

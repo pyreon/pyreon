@@ -1,4 +1,4 @@
-import { effect, watch } from '@pyreon/reactivity'
+import { _bind, effect, setErrorHandler, watch } from '@pyreon/reactivity'
 import { createMachine } from '../machine'
 
 const chain = () =>
@@ -177,6 +177,28 @@ describe('createMachine — events sent from a watcher during the batch flush (#
     // processing was released — the machine still works.
     const s = m()
     expect(m.send('TOGGLE')).not.toBe(s)
+  })
+
+  // A binding of the page that threw ended `send()` with its error, and the events that
+  // were still queued were dropped with it.
+  it('a reader of the page that throws keeps no event from running, and does not end send()', () => {
+    const told: string[] = []
+    setErrorHandler((err) => told.push((err as Error).message))
+    const m = chain()
+    const stop = watch(
+      () => m(),
+      (s) => {
+        if (s !== 'd') m.send('NEXT')
+      },
+    )
+    const end = _bind(() => {
+      if (m() === 'b') throw new Error('page')
+    })
+    expect(m.send('NEXT')).toBe('d')
+    expect(told).toEqual(['page'])
+    stop()
+    end()
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
   })
 
   it('an infinite onEnter send loop is guarded too', () => {

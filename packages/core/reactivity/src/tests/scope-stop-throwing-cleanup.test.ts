@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { effect, effectScope, setErrorHandler, signal } from '../index'
+import { _setStoppedScopeAddHook } from '../internal'
 
 /**
  * `EffectScope.stop()` runs user code (a registered cleanup: an `onCleanup` in
@@ -32,6 +33,54 @@ describe('EffectScope.stop with a cleanup that throws', () => {
       s.set(1)
       expect(seen).toEqual([0])
     } finally {
+      // Back to the default handler.
+      setErrorHandler(undefined as never)
+    }
+  })
+})
+
+/**
+ * What is handed to a scope that has already stopped is released at once. A
+ * cleanup has then done its work, so nobody is warned; an effect made too late
+ * never runs again, and that is worth a word.
+ */
+describe('EffectScope.add after stop()', () => {
+  function stoppedScope() {
+    const told: string[] = []
+    _setStoppedScopeAddHook(() => told.push('made too late'))
+    const scope = effectScope()
+    scope.stop()
+
+    return { scope, told }
+  }
+
+  it('runs a cleanup at once, without a word', () => {
+    const { scope, told } = stoppedScope()
+    try {
+      const ran: string[] = []
+      scope.add(() => ran.push('cleanup'))
+      expect(ran).toEqual(['cleanup'])
+      expect(told).toEqual([])
+      scope.runInScope(() => effect(() => {}))
+      expect(told).toEqual(['made too late'])
+    } finally {
+      _setStoppedScopeAddHook(null)
+    }
+  })
+
+  it('reports a cleanup that throws', () => {
+    const errors: unknown[] = []
+    setErrorHandler((err) => errors.push(err))
+    const { scope } = stoppedScope()
+    try {
+      expect(() =>
+        scope.add(() => {
+          throw new Error('late')
+        }),
+      ).not.toThrow()
+      expect(errors.map(String)).toEqual(['Error: late'])
+    } finally {
+      _setStoppedScopeAddHook(null)
       // Back to the default handler.
       setErrorHandler(undefined as never)
     }

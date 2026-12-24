@@ -41,7 +41,8 @@ describe('createResource — stale-resolution race (#730 Class F shape)', () => 
     // Call 1 in flight (slow).
     expect(resource.loading).toBe(true)
 
-    // Call 2 starts before slow has settled.
+    // Call 2 starts before slow has settled. In the same tick it would send nothing, as in Solid.
+    await Promise.resolve()
     refetch()
     expect(callCount).toBe(2)
 
@@ -81,6 +82,7 @@ describe('createResource — stale-resolution race (#730 Class F shape)', () => 
     }
 
     const [resource, { refetch }] = createResource(fetcher, { initialValue: 'INIT' })
+    await Promise.resolve()
     refetch()
     resolveFast!('OK')
     await new Promise<void>((r) => queueMicrotask(r))

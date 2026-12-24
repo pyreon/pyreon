@@ -31,6 +31,7 @@ const DEV_WARNING_STRINGS = [
   '[styler] Failed to insert CSS rule:',
   '[styler] Failed to insert @keyframes rule:',
   '[styler] Failed to insert global CSS rule:',
+  '[styler] Failed to insert rule:',
 ]
 
 async function bundleWithVite(entry: string, dev: boolean): Promise<string> {

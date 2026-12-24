@@ -108,21 +108,14 @@
       "import": "./lib/image-plugin.js",
       "types": "./lib/types/image-plugin.d.ts"
     },
-    "./image-types": {
-      "bun": "./src/image-types.ts",
-      "import": "./lib/image-types.js",
-      "types": "./lib/types/image-types.d.ts"
-    },
+    "./islands-registry": "./types/islands-registry.d.ts",
+    "./image-types": "./types/image-types.d.ts",
     "./font-import-plugin": {
       "bun": "./src/font-import-plugin.ts",
       "import": "./lib/font-import-plugin.js",
       "types": "./lib/types/font-import-plugin.d.ts"
     },
-    "./font-types": {
-      "bun": "./src/font-types.ts",
-      "import": "./lib/font-types.js",
-      "types": "./lib/types/font-types.d.ts"
-    },
+    "./font-types": "./types/font-types.d.ts",
     "./actions": {
       "bun": "./src/actions.ts",
       "import": "./lib/actions.js",
@@ -232,6 +225,7 @@
   "files": [
     "lib",
     "!lib/analysis",
+    "types",
     "src",
     "!src/tests",
     "LICENSE",
@@ -258,7 +252,6 @@
     }
   },
   "dependencies": {
-    "@capsizecss/core": "^4.1.3",
     "@capsizecss/metrics": "^4.5.0",
     "@capsizecss/unpack": "^4.0.1",
     "@pyreon/compiler": "workspace:^",
@@ -273,6 +266,7 @@
     "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
+    "@capsizecss/core": "^4.1.3",
     "@pyreon/ansi": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/test-utils": "workspace:^",

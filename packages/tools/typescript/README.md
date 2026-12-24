@@ -9,8 +9,10 @@ TypeScript config presets for Pyreon projects — base, app, lib.
 ## Install
 
 ```bash
-bun add -D @pyreon/typescript
+npm install -D @pyreon/typescript
 ```
+
+It works with TypeScript 5.9 or later.
 
 ## Usage
 
@@ -35,7 +37,8 @@ For publishable packages that need `.d.ts` output:
   "extends": "@pyreon/typescript/lib",
   "include": ["src/**/*"],
   "compilerOptions": {
-    "outDir": "./lib"
+    "outDir": "./lib",
+    "rootDir": "./src"
   }
 }
 ```
@@ -81,6 +84,7 @@ All presets configure:
 | `@pyreon/typescript`  | `base.json`  |
 | `@pyreon/typescript/app` | `app.json`  |
 | `@pyreon/typescript/lib` | `lib.json`  |
+| `@pyreon/typescript/globals` | `global.d.ts`, the types of `import.meta.main` |
 
 ## Peer dependencies
 

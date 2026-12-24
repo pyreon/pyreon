@@ -23,8 +23,8 @@ import { renderToStream, renderToString, runWithRequestContext } from '../index'
 const Ctx = createContext<string>('default')
 const Reader = () => h('span', null, useContext(Ctx))
 
-async function drain(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function drain(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -46,7 +46,7 @@ describe('request-context inheritance', () => {
   it('renderToStream sees request-level provide() frames', async () => {
     const html = await runWithRequestContext(async () => {
       provide(Ctx, 'streamed-request')
-      return drain(renderToStream(h(Reader, null)) as unknown as ReadableStream<string>)
+      return drain(renderToStream(h(Reader, null)))
     })
     expect(html).toContain('<span>streamed-request</span>')
   })

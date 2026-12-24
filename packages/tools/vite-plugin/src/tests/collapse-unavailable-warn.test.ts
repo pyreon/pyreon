@@ -75,3 +75,18 @@ describe('pyreon({ collapse }) — a build where nothing CAN collapse says so on
     expect(await buildTwice('healthy')).toEqual([])
   })
 })
+
+describe('pyreon({ collapse: { mode } }) — the option that 0.60 removed', () => {
+  it('warns once that it has no effect, and not without it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    pyreon({ collapse: { components: ['Button'] } })
+    pyreon({ collapse: true })
+    expect(warn).not.toHaveBeenCalled()
+    // A config that is not type-checked still has it.
+    const old = { components: ['Button'], mode: { name: 'useMode', source: '@pyreon/ui-core' } }
+    pyreon({ collapse: old })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toContain('collapse: { mode }')
+    warn.mockRestore()
+  })
+})

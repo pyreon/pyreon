@@ -34,7 +34,7 @@ import {
 
   // Styling
   styled, css, keyframes,
-  PyreonUI, useMode,
+  PyreonUI,
 
   // Hooks
   useHover, useFocus, useBreakpoint,
@@ -91,7 +91,7 @@ import {
 | `@pyreon/kinetic-presets` | `createFade`, `createSlide`, `createScale`, `createRotate`, `createBlur` |
 | `@pyreon/attrs` | `attrs` |
 | `@pyreon/rocketstyle` | `rocketstyle` |
-| `@pyreon/ui-core` | `PyreonUI`, `useMode` (consumer-app surface; framework-internal utilities omitted) |
+| `@pyreon/ui-core` | `PyreonUI` (consumer-app surface; read the mode with `useColorMode` from `@pyreon/core`; framework-internal utilities omitted) |
 
 ## Bundle hygiene
 
@@ -111,7 +111,7 @@ Heavy upstream deps stay lazy at the source-package level:
 - **`rx` is a namespace, not individual operators.** Use `rx.filter(src, p)` / `rx.pipe(src, rx.filter(p), rx.map(f))`. The namespace avoids collisions with `@pyreon/hooks` / `@pyreon/dnd` operator-name twins (`throttle`, `debounce`, `merge`).
 - **No Experimental packages in meta.** `@pyreon/meta` is Stable, so it re-exports Stable packages only. `@pyreon/document-primitives` (the `Doc*` JSX primitives) and `@pyreon/connector-document` are Experimental: install and import them directly. `@pyreon/document`'s own generic-named JSX primitives (`Text`, `List`, `Row`, `Table`, `Image`) are not re-exported either, because they would collide with `@pyreon/elements` / `@pyreon/coolgrid`; import them from `@pyreon/document`.
 - **Pure builder/renderer API from `@pyreon/document`.** Only `createDocument`, `render`, `download`, `isDocNode`, `registerRenderer`, `unregisterRenderer` and types are re-exported — the format-renderer chunks stay lazy.
-- **`@pyreon/ui-core` surface is narrow.** Only `PyreonUI` and `useMode` are re-exported; framework-internal utilities (`init`, `compose`, `context`, `omit`, `pick`, `throttle`, `merge`) are NOT — they target ui-system authors, not app code.
+- **`@pyreon/ui-core` surface is narrow.** Only `PyreonUI` is re-exported; framework-internal utilities (`init`, `compose`, `context`, `omit`, `pick`, `throttle`, `merge`) are NOT — they target ui-system authors, not app code.
 
 ## Documentation
 

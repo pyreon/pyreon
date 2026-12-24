@@ -8,7 +8,7 @@
 // - the frequent pure ones LOWER (the `Number.` spellings canonicalize to the globals, `isFinite`, a NaN test on a
 //   parse call, `localeCompare`, `crypto.randomUUID`, every `console` level), proven by executing the emitted helpers
 //   on both toolchains against the web's own answer;
-// - everything else that survives is NAMED (`verbatimPlatformWarnings`), judged by survival in the final output.
+// - everything else that survives is NAMED (`platformLeftovers`), judged by survival in the final output.
 
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'

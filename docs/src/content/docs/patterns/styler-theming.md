@@ -17,7 +17,7 @@ import { theme } from './theme'   // your own theme object (colors, spacing, …
 </PyreonUI>
 ```
 
-`mode` accepts `"light" | "dark" | "system"`. `"system"` reads `prefers-color-scheme` and tracks live; `useMode()` returns the resolved mode (`'light' | 'dark'`) as a plain value — call it inside a reactive scope to track changes.
+`mode` accepts `"light" | "dark" | "system"`. `"system"` reads `prefers-color-scheme` and tracks live; `useColorMode()` from `@pyreon/core` returns an accessor of the resolved mode (`'light' | 'dark'`); get it in the component and call it in JSX, an effect or an event handler.
 
 Inline component styles with `styled`:
 

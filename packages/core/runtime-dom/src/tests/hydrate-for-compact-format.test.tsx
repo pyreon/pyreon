@@ -37,7 +37,7 @@ function hydrateHtml(html: string, ids: number[]) {
 }
 
 async function streamed(node: VNode): Promise<string> {
-  const reader = renderToStream(node).getReader()
+  const reader = renderToStream(node).pipeThrough(new TextDecoderStream()).getReader()
   let html = ''
   for (;;) {
     const { done, value } = await reader.read()

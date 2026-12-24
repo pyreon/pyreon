@@ -12,9 +12,9 @@
  * to what the renderer writes.
  */
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
-import { streamSwapPage } from './_stream-swap-page'
+import { streamSwapList, streamSwapPage } from './_stream-swap-page'
 import fixture from './fixtures/stream-swap.json'
 
 /** Parse `html` as a document of its own, so that the browser runs its scripts as it would while a page loads. */
@@ -85,4 +85,24 @@ it('text typed while the second boundary is still on its way stays in its field'
   })
   document.body.appendChild(host)
   expectTextStays(host)
+})
+
+it('a boundary that arrives in a row of a list leaves each row with its one cell', async () => {
+  const host = await parsed(fixture.list)
+  document.body.appendChild(host)
+  const rows = (): string[] => [...host.querySelectorAll('li')].map((row) => row.textContent)
+  const server = [...host.querySelectorAll('span')]
+  expect(host.querySelector('main > b')?.textContent).toBe('data')
+  expect(rows()).toEqual(['row 0', 'row 1', 'row 2'])
+  const mismatches: unknown[] = []
+  const stop = onHydrationMismatch((ctx) => void mismatches.push(ctx))
+  const onCell = vi.fn()
+  const dispose = hydrateRoot(host, streamSwapList(undefined, onCell))
+  await vi.waitFor(() => expect(onCell).toHaveBeenCalledTimes(3))
+  stop()
+  expect(rows()).toEqual(['row 0', 'row 1', 'row 2'])
+  expect([...host.querySelectorAll('span')].every((cell, i) => cell === server[i])).toBe(true)
+  expect(mismatches).toEqual([])
+  dispose()
+  host.remove()
 })

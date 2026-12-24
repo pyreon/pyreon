@@ -39,6 +39,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { loadOutsideRequest } from './load-outside-request'
 import { gateOrCredentialsDecided, ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 import { h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
@@ -166,7 +167,7 @@ export async function renderOgSvgFromLoaded(
         `(got ${og === null ? 'null' : typeof og}).`,
     )
   }
-  const markup = await renderToString(h(og, { path, params: resolved.params, data: loaderData.get(leaf) }))
+  const markup = await renderToString(h(_appComponent(og), { path, params: resolved.params, data: loaderData.get(leaf) }))
 
   return normalizeSvg(markup, path)
 }

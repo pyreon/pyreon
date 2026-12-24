@@ -67,7 +67,8 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
-    "happy-dom": "^21.0.4"
+    "happy-dom": "^21.0.4",
+    "solid-js": "^1.9.19"
   },
   "engines": {
     "node": ">=22"

@@ -60,7 +60,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { resolveOptions, TscBatch } from './tsc-batch'
+import { type BatchDiagnostic, resolveOptions, TscBatch } from './tsc-batch'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const CACHE_DIR = join(REPO_ROOT, '.cache', 'manifest-examples')
@@ -91,7 +91,6 @@ const NON_ENFORCED: Record<string, string> = {
   '@pyreon/permissions': 'harness-limited: predicate-context example data is untyped → `unknown` property access',
   '@pyreon/form': 'harness-limited: `register()` spread into a fully-typed input-attributes shape (aria accessor props)',
   '@pyreon/validation': 'harness-limited: arktype schema types demand `strict`/`strictNullChecks` (the harness runs non-strict); the `.issues` discriminated-union access needs the strict narrowing the harness config does not apply',
-  '@pyreon/document-primitives': 'harness-limited: rocketstyle dimension-prop types intersect with the base Element `Direction` union, so a valid string dimension (`direction="column"`) is un-assignable at the type level though correct at runtime',
   '@pyreon/connector-document': 'harness-limited: the DocumentMarker example puts the `_documentProps` connector prop on a raw `<div>`, which needs the connector JSX augmentation the harness does not load',
 }
 
@@ -109,6 +108,7 @@ const HARNESS_EXEMPT: Record<string, string> = {
 // ─── Manifest example → TS shape from the ApiEntry type ──────────────────────
 
 type ApiKind = 'function' | 'hook' | 'component' | 'type' | 'class' | 'constant'
+
 interface ApiEntry {
   name: string
   kind: ApiKind
@@ -116,6 +116,7 @@ interface ApiEntry {
   summary: string
   example: string
 }
+
 interface PackageManifest {
   name: string
   api: ApiEntry[]
@@ -140,6 +141,7 @@ const RESERVED = new Set([
   'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super',
   'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with',
 ])
+
 function isInjectable(name: string): boolean {
   return IDENT_RE.test(name) && !RESERVED.has(name)
 }
@@ -175,6 +177,7 @@ async function loadManifests(): Promise<Array<{ path: string; manifest: PackageM
       if (mod.default) out.push({ path: manifestPath, manifest: mod.default })
     }
   }
+
   return out
 }
 
@@ -203,6 +206,7 @@ function boundNames(body: string): Set<string> {
       if (nm && IDENT_RE.test(nm)) bound.add(nm)
     }
   }
+
   return bound
 }
 
@@ -239,6 +243,7 @@ function buildFile(ex: Example, valueApiNames: string[], notMainExport: Set<stri
   const preamble = importLines.join('\n')
   // Ensure module-ness for isolatedModules even when nothing was injected.
   const suffix = preamble || /\b(import|export)\b/.test(ex.body) ? '' : '\nexport {}'
+
   return `${preamble}${preamble ? '\n' : ''}${ex.body}${suffix}\n`
 }
 
@@ -305,7 +310,24 @@ function discoverPyreonPaths(): Record<string, string[]> {
   for (const [alias, p] of Object.entries(subpaths)) {
     if (existsSync(join(REPO_ROOT, p))) paths[alias] = [p]
   }
+
   return paths
+}
+
+/**
+ * An example shows that a name is no named export of the package `pkg`: a default
+ * import, an import from another Pyreon package (both are type-checked like any
+ * other example, so the path has to be one of `modules`), or a name that the APP
+ * exports (`export const hydrate` in a route file).
+ */
+function isNoNamedExport(body: string, name: string, pkg: string, modules: ReadonlySet<string>): boolean {
+  const from = (clause: string) => new RegExp(`import\\s+${clause}\\s*from\\s*['"]([^'"]+)['"]`).exec(body)?.[1]
+  const asDefault = from(`${name}\\b(?:\\s*,[^'"]*)?`)
+  if (asDefault !== undefined) return modules.has(asDefault)
+  const named = from(`[^'"]*\\{[^}'"]*\\b${name}\\b[^}'"]*\\}`)
+  if (named !== undefined) return modules.has(named) && named !== pkg && !named.startsWith(`${pkg}/`)
+
+  return new RegExp(`export\\s+(?:const|(?:async\\s+)?function)\\s+${name}\\b`).test(body)
 }
 
 interface PkgExportProbe {
@@ -315,9 +337,27 @@ interface PkgExportProbe {
   missingEverywhere: Set<string>
 }
 
+/** Per probe file: the names that tsc reports as missing, and the files whose specifier is no module. */
+function readProbes(diagnostics: readonly BatchDiagnostic[]) {
+  const missingPerFile = new Map<string, Set<string>>()
+  // A probe whose specifier is no module exports none of the names. Without this,
+  // one such subpath counted as having them all, and hid every missing export.
+  const noModule = new Set<string>()
+  for (const d of diagnostics) {
+    if (/is not a module|Cannot find module/.test(d.message)) noModule.add(d.file)
+    // The second form is TS2459 and TS2460: the module has the name, but no longer exports it.
+    const nm = /(?:has no exported member (?:named )?|declares )'([^']+)'/.exec(d.message)
+    if (!nm) continue
+    if (!missingPerFile.has(d.file)) missingPerFile.set(d.file, new Set())
+    missingPerFile.get(d.file)!.add(nm[1]!)
+  }
+
+  return { missingPerFile, noModule }
+}
+
 // Probe which value-kind api names each package ACTUALLY exports, from
 // its MAIN entry AND every `exports` subpath, by compiling import-only
-// files and collecting the names tsc reports as missing (TS2305/2724).
+// files and collecting the names tsc reports as missing (TS2305/2724/2459/2460).
 //
 // Two results per package:
 //   • notMainExport — names missing from the MAIN entry. Only confirmed
@@ -365,14 +405,7 @@ function probeExports(
     filenames.map((f) => join(CACHE_DIR, f)),
     (fileName) => /\/p-\d+\.ts$/.test(fileName),
   )
-  // Per probe file, collect the names it reported as missing.
-  const missingPerFile = new Map<string, Set<string>>()
-  for (const d of diagnostics) {
-    const nm = /has no exported member (?:named )?'([^']+)'/.exec(d.message)
-    if (!nm) continue
-    if (!missingPerFile.has(d.file)) missingPerFile.set(d.file, new Set())
-    missingPerFile.get(d.file)!.add(nm[1]!)
-  }
+  const { missingPerFile, noModule } = readProbes(diagnostics)
 
   // Aggregate per package: names resolved by main, names resolved anywhere.
   const resolvedMain = new Map<string, Set<string>>()
@@ -385,6 +418,7 @@ function probeExports(
       resolvedAnywhere.set(probe.pkg, new Set())
     }
     for (const n of probe.names) allNames.get(probe.pkg)!.add(n)
+    if (noModule.has(fname)) continue
     const missing = missingPerFile.get(fname) ?? new Set<string>()
     for (const n of probe.names) {
       if (missing.has(n)) continue
@@ -405,6 +439,7 @@ function probeExports(
     }
     result.set(pkg, { notMainExport, missingEverywhere })
   }
+
   return result
 }
 
@@ -466,11 +501,13 @@ function writeTsconfig(filenames: string[]): void {
  * pays for it.
  */
 let batch: TscBatch | undefined
+
 function tscBatch(): TscBatch {
   batch ??= new TscBatch({
     dir: CACHE_DIR,
     options: resolveOptions({ compilerOptions: compilerOptionsObject() }, CACHE_DIR),
   })
+
   return batch
 }
 
@@ -500,6 +537,10 @@ const DRIFT_CODES = new Set([
   2305, // Module X has no exported member Y
   2724, // no exported member named X (did you mean Y)
   2614, // Module has no exported member (did you mean default import)
+  2459, // Module declares X locally, but it is not exported
+  2460, // Module declares X locally, but it is exported as Y
+  1192, // Module has no default export
+  2613, // Module has no default export (did you mean a named import)
   2345, // Argument of type X is not assignable to parameter of type Y
   2322, // Type X is not assignable to type Y
   2339, // Property X does not exist on type Y
@@ -554,7 +595,8 @@ async function main(): Promise<number> {
   // '@pyreon/zero/server') so the probe can confirm subpath-only exports.
   const pkgNames = new Set(pkgToNames.keys())
   const subpathsByPkg = new Map<string, string[]>()
-  for (const specifier of Object.keys(discoverPyreonPaths())) {
+  const modules = new Set(Object.keys(discoverPyreonPaths()))
+  for (const specifier of modules) {
     const slash = specifier.indexOf('/', '@pyreon/'.length)
     if (slash === -1) continue
     const base = specifier.slice(0, slash)
@@ -679,6 +721,7 @@ async function main(): Promise<number> {
       // entry (`s.string().serverCheck(...)`) is member-only in code and
       // must not be flagged as a missing top-level export.
       const body = stripComments(api.example ?? '')
+      if (isNoNamedExport(body, api.name, manifest.name, modules)) continue
       // Bare reference OR an explicit import from the package = intent to
       // export it. Member-only usage = documents a method, not an export.
       const importsIt = new RegExp(`import[^\\n]*\\b${api.name}\\b[^\\n]*from`).test(body)
@@ -739,5 +782,6 @@ async function main(): Promise<number> {
   console.error('These manifest api[].example blocks do not typecheck against the shipped')
   console.error('exports. Fix the example/signature to match the real API (the shipped')
   console.error('runtime is the source of truth), then re-run `bun run gen-docs`.')
+
   return 1
 }

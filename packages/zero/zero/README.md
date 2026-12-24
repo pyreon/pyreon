@@ -130,8 +130,8 @@ Islands-only pages: `export const hydrate = 'islands'` (route or `_layout`, casc
 
 ```ts
 // src/entry-client.ts
+/// <reference types="@pyreon/zero/islands-registry" />
 import { startClientLazy } from '@pyreon/zero/client-lazy'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRoot: () => import('./IslandRoot') })

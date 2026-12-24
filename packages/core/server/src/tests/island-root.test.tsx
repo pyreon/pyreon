@@ -9,8 +9,10 @@
  * islands never downloads it), and it must render only its children, so the
  * island still ADOPTS its server HTML.
  */
-import type { VNodeChild } from '@pyreon/core'
-import { createContext, h, provide, useContext } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { createContext, Fragment, h, provide, useContext } from '@pyreon/core'
+import { _IslandIds } from '@pyreon/core/internal'
+import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateIslands, hydrateIslandsAuto } from '../client'
 
@@ -71,6 +73,63 @@ describe('hydrateIslands — root', () => {
     await until(() => el.hasAttribute('data-island-hydrated'))
     expect(el.firstChild).toBe(serverNode)
     cleanup()
+  })
+
+  // On the server nothing stands around an island, so the browser must not count
+  // what the root adds when it looks for the range of an async component (#5483).
+  describe.each<[string, ComponentFn<{ children?: VNodeChild }>]>([
+    ['returns its children', ThemeRoot],
+    ['renders a component around them', (props) => h(ThemeRoot, null, props.children)],
+  ])('below a root that %s', (_name, Root) => {
+    const hydrated = async (onServer: ComponentFn, inBrowser: ComponentFn) => {
+      // What `island()` renders inside its marker.
+      const ids = { prefix: 'pyreon-i1-' }
+      const el = marker(await renderToString(h(_IslandIds, ids, h(onServer, null))))
+      el.setAttribute('data-id-prefix', ids.prefix)
+      const button = el.querySelector('b')
+      const cleanup = hydrateIslands(
+        { Themed: async () => ({ default: inBrowser }) },
+        { root: async () => ({ default: Root as ComponentFn }) },
+      )
+      await until(() => el.hasAttribute('data-island-hydrated'))
+      await new Promise((r) => setTimeout(r, 5))
+
+      return { el, button, cleanup }
+    }
+
+    it('an async island works', async () => {
+      const clicked: string[] = []
+      const Async = (async () => {
+        const theme = useContext(Theme)
+        await Promise.resolve()
+
+        return h('b', { onClick: () => clicked.push(theme) }, 'go')
+      }) as unknown as ComponentFn
+      const { el, button, cleanup } = await hydrated(Async, Async)
+      button?.click()
+      expect(el.querySelector('b')).toBe(button)
+      expect(clicked).toEqual(['dark'])
+      cleanup()
+    })
+
+    it('what only the server renders stays, and the island goes on behind it', async () => {
+      const Notice = (async () => h('i', null, 'server')) as unknown as ComponentFn
+      const page = (First: ComponentFn, onClick?: () => void) => () =>
+        h(Fragment, null, h(First, null), h('b', { onClick }, 'go'))
+      let clicks = 0
+      const { el, button, cleanup } = await hydrated(
+        page(Notice),
+        page(
+          () => null,
+          () => clicks++,
+        ),
+      )
+      button?.click()
+      expect(el.querySelector('b')).toBe(button)
+      expect(el.textContent).toBe('servergo')
+      expect(clicks).toBe(1)
+      cleanup()
+    })
   })
 
   it('without a root the island has no provider (the case the option exists for)', async () => {

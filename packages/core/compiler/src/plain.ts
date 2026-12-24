@@ -50,6 +50,7 @@
  */
 import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync } from 'oxc-parser'
+import { collectPatternNames, FUNCTION_NODE_TYPES, someNode, unwrapTypeLayers } from './ast'
 import type { CompilerWarning } from './jsx'
 
 // oxc-parser's ESTree output is consumed untyped, matching jsx.ts.
@@ -99,9 +100,6 @@ const PLAIN_SOURCE = '@pyreon/core/plain'
  */
 export const SIGNAL_OF_MARK = '/*@pyreon:signal*/'
 const REACTIVITY_SOURCE = '@pyreon/reactivity'
-/** What TypeScript allows around an assignment target: `(x as T)`, `x!`, `(x satisfies T)`, `(<T>x)`, `(x)`. */
-const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
-
 /**
  * Cheap pre-parse gate — callers use it to skip the parse entirely.
  *
@@ -112,6 +110,7 @@ const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSN
  * that merely CONTAINS the quoted token gets parsed, and the parser's real
  * directive check decides; `transformPlain` returns null for false alarms.
  */
+
 export function detectPlain(code: string): boolean {
   if (code.includes(PLAIN_SOURCE)) return true
   return code.includes("'use plain'") || code.includes('"use plain"')
@@ -536,38 +535,6 @@ function plainPass(
     }
   }
 
-  function collectPatternNames(pat: N, into: Set<string>): void {
-    if (!pat) return
-    switch (pat.type) {
-      case 'Identifier':
-        into.add(pat.name)
-        break
-      case 'ObjectPattern':
-        for (const p of pat.properties ?? []) {
-          if (p.type === 'RestElement') collectPatternNames(p.argument, into)
-          else collectPatternNames(p.value ?? p.key, into)
-        }
-        break
-      case 'ArrayPattern':
-        for (const el of pat.elements ?? []) if (el) collectPatternNames(el, into)
-        break
-      case 'AssignmentPattern':
-        collectPatternNames(pat.left, into)
-        break
-      case 'RestElement':
-        collectPatternNames(pat.argument, into)
-        break
-      case 'TSParameterProperty':
-        collectPatternNames(pat.parameter, into)
-        break
-      default: {
-        // A wrapped assignment target (`[count!] = …`) writes its name.
-        const id = targetIdentifier(pat)
-        if (id) into.add(id.name)
-      }
-    }
-  }
-
   /**
    * The \`var\` names a body hoists, from every nested statement (not from
    * nested functions, classes or namespaces). Only \`var\` leaves a block:
@@ -595,53 +562,16 @@ function plainPass(
   /** Does any declaration ANYWHERE inside `node` (nested functions included)
    *  bind `name`? Used to pick a collision-free props variable. */
   function declaresNameDeep(node: N, name: string): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'VariableDeclaration') {
-        const names = new Set<string>()
-        for (const d of n.declarations ?? []) collectPatternNames(d.id, names)
-        if (names.has(name)) {
-          found = true
-          return
-        }
-      }
-      if (
-        (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') &&
-        n.id?.name === name
-      ) {
-        found = true
-        return
-      }
+    return someNode(node, (n) => {
+      const names = new Set<string>()
+      if (n.type === 'VariableDeclaration') for (const d of n.declarations ?? []) collectPatternNames(d.id, names)
+      if (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') collectPatternNames(n.id, names)
       // A parameter or a catch binding binds it too.
-      const params: N[] | null =
-        n.type === 'CatchClause'
-          ? [n.param]
-          : n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression'
-            ? n.params
-            : null
-      if (params) {
-        const names = new Set<string>()
-        for (const p of params) collectPatternNames(p, names)
-        if (names.has(name)) {
-          found = true
-          return
-        }
-      }
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(node)
+      if (n.type === 'CatchClause') collectPatternNames(n.param, names)
+      if (FUNCTION_NODE_TYPES.has(n.type)) for (const p of n.params) collectPatternNames(p, names)
 
-    return found
+      return names.has(name) || undefined
+    })
   }
 
   /** Register every name a pattern binds as `shadow` in the CURRENT scope. */
@@ -676,8 +606,7 @@ function plainPass(
    * bare one.
    */
   function targetIdentifier(target: N): N | null {
-    let n = target
-    while (n && TARGET_WRAPPERS.has(n.type)) n = n.expression
+    const n = unwrapTypeLayers(target)
 
     return n?.type === 'Identifier' ? n : null
   }
@@ -689,28 +618,11 @@ function plainPass(
   }
 
   function containsJsxReturn(fnBody: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'JSXElement' || n.type === 'JSXFragment') {
-        found = true
-        return
-      }
-      if (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression') return
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(fnBody)
+    return someNode(fnBody, (n) => {
+      if (n.type === 'JSXElement' || n.type === 'JSXFragment') return true
 
-    return found
+      return n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' ? false : undefined
+    })
   }
 
   /**
@@ -1100,71 +1012,22 @@ function plainPass(
   }
 
   function statementContainsReturn(s: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'ReturnStatement') {
-        found = true
-        return
-      }
-      if (
-        n.type === 'FunctionDeclaration' ||
-        n.type === 'FunctionExpression' ||
-        n.type === 'ArrowFunctionExpression'
-      )
-        return
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(s)
-
-    return found
+    return someNode(s, (n) => n.type === 'ReturnStatement' || (FUNCTION_NODE_TYPES.has(n.type) ? false : undefined))
   }
 
   /** Does an expression mention a binding this pass treats as reactive? */
   function mentionsReactive(expr: N): boolean {
-    let found = false
-    const visit = (n: N): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c)
-        return
-      }
-      if (typeof n.type !== 'string') return
+    return someNode(expr, (n) => {
       if (n.type === 'Identifier') {
         const b = lookup(n.name)
-        if (b && b.kind !== 'shadow') found = true
-        return
-      }
-      if (n.type === 'MemberExpression') {
-        // `props.loading` — a props-member read is reactive for components.
-        const fnInfo = fnStack[fnStack.length - 1]
-        if (
-          fnInfo?.propsVar &&
-          n.object?.type === 'Identifier' &&
-          n.object.name === fnInfo.propsVar
-        ) {
-          found = true
-          return
-        }
-      }
-      for (const key of Object.keys(n)) {
-        if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
-        const v = n[key]
-        if (v && typeof v === 'object') visit(v)
-      }
-    }
-    visit(expr)
 
-    return found
+        return !!b && b.kind !== 'shadow'
+      }
+      // `props.loading` — a props-member read is reactive for components.
+      const propsVar = fnStack[fnStack.length - 1]?.propsVar
+
+      return (n.type === 'MemberExpression' && !!propsVar && n.object?.type === 'Identifier' && n.object.name === propsVar) || undefined
+    })
   }
 
   function walkStmt(stmt: N): void {

@@ -14,7 +14,9 @@
  *      (`<button onClick={() => …}>`, `ref={(el) => …}`);
  *   2. the value of an `on*` property in an object literal
  *      (`useForm({ onSuccess: () => … })`);
- *   3. a local function (`const go = () => …` / `function go() {}`) whose
+ *   3. the `target` function of a `<Portal>`, which the browser calls when it
+ *      mounts the Portal and the server never calls;
+ *   4. a local function (`const go = () => …` / `function go() {}`) whose
  *      every reference is in one of those positions, or inside a function that
  *      is already event-only — `<button onClick={go}>`, or a helper only ever
  *      called from a handler. Resolved to a fixpoint.
@@ -28,6 +30,8 @@
  * the references cannot be told apart by name.
  */
 import { visitorKeys } from 'oxc-parser'
+import { getJSXAttribute } from './ast'
+import { extractImportInfo } from './imports'
 
 const EVENT_PROP = /^on[A-Z]/
 
@@ -54,25 +58,69 @@ function unwrap(n: any): any {
   return x
 }
 
-/** The expression in an event slot (`onClick={x}`, `{ onSuccess: x }`), or null. */
-function eventSlotValue(node: any): any {
-  if (node.type === 'JSXAttribute') {
-    const name = node.name?.type === 'JSXIdentifier' ? node.name.name : null
-    if (!name || !(EVENT_PROP.test(name) || name === 'ref')) return null
-    const v = node.value
-    if (v?.type !== 'JSXExpressionContainer') return null
+/** The expression of a JSX attribute's value (`{x}`), or null. */
+function attributeExpression(attribute: any): any {
+  const value = attribute?.value
 
-    return unwrap(v.expression)
+  return value?.type === 'JSXExpressionContainer' ? unwrap(value.expression) : null
+}
+
+function isEventAttribute(node: any): boolean {
+  return node.name?.type === 'JSXIdentifier' && (EVENT_PROP.test(node.name.name) || node.name.name === 'ref')
+}
+
+function isEventProperty(node: any): boolean {
+  if (node.computed || node.kind !== 'init') return false
+  const name = node.key?.type === 'Identifier' ? node.key.name : node.key?.value
+
+  return EVENT_PROP.test(String(name))
+}
+
+/** `Portal` for `<Portal>`, `Core.Portal` for `<Core.Portal>`, and nothing for a deeper name. */
+function tagName(name: any): string {
+  if (name?.type === 'JSXMemberExpression' && name.object?.type === 'JSXIdentifier') return `${name.object.name}.${name.property.name}`
+
+  return name?.type === 'JSXIdentifier' ? name.name : ''
+}
+
+/**
+ * The expression in an event slot (`onClick={x}`, `{ onSuccess: x }`, a Portal's `target={x}`), or null.
+ * `portals` holds the names the file knows a Portal by.
+ */
+function eventSlotValue(node: any, portals: Set<string>): any {
+  switch (node.type) {
+    case 'JSXOpeningElement':
+      return portals.has(tagName(node.name))
+        ? attributeExpression(getJSXAttribute(node, 'target'))
+        : null
+    case 'JSXAttribute':
+      return isEventAttribute(node) ? attributeExpression(node) : null
+    case 'Property':
+      return isEventProperty(node) ? unwrap(node.value) : null
+    default:
+      return null
   }
-  if (node.type === 'Property' && !node.computed && node.kind === 'init') {
-    const key = node.key
-    const name = key?.type === 'Identifier' ? key.name : key?.type === 'Literal' ? String(key.value) : null
-    if (!name || !EVENT_PROP.test(name)) return null
+}
 
-    return unwrap(node.value)
+/**
+ * The names a `<Portal>` has in this file: `Portal`, and what `import { Portal as X }` or `import * as X` calls it.
+ * A `Portal` the file declares itself is not one, because it may call its `target` at any time.
+ */
+function portalNames(program: any): Set<string> {
+  const names = new Set(['Portal'])
+  for (const n of program.body ?? []) {
+    const d = n.declaration ?? n
+    if (d.id?.name === 'Portal' || d.declarations?.some((v: any) => v.id?.name === 'Portal')) names.delete('Portal')
+  }
+  for (const n of program.body ?? []) {
+    if (n.type !== 'ImportDeclaration') continue
+    for (const s of extractImportInfo(n)?.specifiers ?? []) {
+      if (s.imported === 'Portal') names.add(s.local)
+      if (s.imported === '*') names.add(`${s.local}.Portal`)
+    }
   }
 
-  return null
+  return names
 }
 
 /** `const x = …` / `function x() {}`: the bound identifier and its function (or null). */
@@ -159,10 +207,12 @@ export function collectEventOnlyFunctions(program: any): WeakSet<object> {
     bindings.set(name, bindings.has(name) ? null : fn)
   }
 
+  const portals = portalNames(program)
+
   const walk = (node: any, fns: any[]): void => {
     if (!node || typeof node.type !== 'string') return
 
-    const slot = eventSlotValue(node)
+    const slot = eventSlotValue(node, portals)
     if (slot && isFunctionNode(slot)) eventOnly.add(slot)
     else if (slot?.type === 'Identifier') slotIdentifiers.add(slot)
 

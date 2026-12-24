@@ -19,12 +19,14 @@ export const useByNotKey: Rule = {
         if (!keyAttr) return
         if (hasJSXAttribute(node, 'by')) return // already has by
 
-        const attrSpan = getSpan(keyAttr.name)
+        // Only a function is sure to be a `by`. Another value can be the key of the
+        // `<For>` itself in a list.
+        const isFunction = keyAttr.value?.expression?.type.endsWith('FunctionExpression')
         context.report({
           message:
             'Use `by` prop on `<For>` instead of `key` — JSX reserves `key` for VNode reconciliation.',
           span: getSpan(keyAttr),
-          fix: { span: attrSpan, replacement: 'by' },
+          ...(isFunction && { fix: { span: getSpan(keyAttr.name), replacement: 'by' } }),
         })
       },
     }

@@ -1,4 +1,5 @@
-import { loadTs } from './load-ts'
+import { loadTs } from '../typescript'
+import { appendSpecifiers } from './partition-list'
 import type { Codemod } from './types'
 
 type TS = typeof import('typescript')
@@ -29,9 +30,8 @@ function addRouterTabsImport(ts: TS, sf: SourceFile, out: string): string {
     if (st.moduleSpecifier.text !== '@pyreon/router' || st.importClause?.isTypeOnly) continue
     const named = st.importClause?.namedBindings
     if (named === undefined || !ts.isNamedImports(named) || named.elements.length === 0) continue
-    const at = named.elements[named.elements.length - 1]!.getEnd()
 
-    return `${out.slice(0, at)}, routerTabs${out.slice(at)}`
+    return appendSpecifiers(ts, out, named, ['routerTabs'])
   }
 
   return out

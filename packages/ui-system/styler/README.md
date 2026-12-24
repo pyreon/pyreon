@@ -58,8 +58,10 @@ const StyledLink = styled(Link)`
 `
 const Wider = styled(Box)`
   padding: 24px;
-` // wrap an existing styled
+` // restyle an existing styled one
 ```
+
+`Wider` renders the element of `Box` with the class of `Box` and one of its own, whose rule comes later, so its own CSS wins. The props reach the CSS of both, `as` keeps the CSS of both, and with `shouldForwardProp` on both a prop has to pass each filter. `Link` is not a `styled()` component: it gets the class in its `class` prop.
 
 #### Dynamic interpolations
 

@@ -142,12 +142,6 @@ const PATHS: Record<string, Write> = {
 
     return el
   },
-  'a compiled attribute, upper case': (ns, tag, name, text) => {
-    const el = bare(ns, tag)
-    _setAttr(el, name.toUpperCase(), text)
-
-    return el
-  },
 }
 
 const warn = console.warn
@@ -185,12 +179,14 @@ describe('the known handler names', () => {
       const wrong: string[] = []
       for (const [path, write] of Object.entries(PATHS)) {
         for (const name of HANDLER_NAMES) {
-          const { text, ran } = probe(name)
-          const el = write(ns, tag, name, text)
-          expect(el.localName).toBe(tag)
-          if (ran(el)) wrong.push(`${path}: ${name} ran`)
-          if (has(el, name)) wrong.push(`${path}: ${name} written`)
-          host.replaceChildren()
+          for (const spelling of [name, name.toUpperCase()]) {
+            const { text, ran } = probe(name)
+            const el = write(ns, tag, spelling, text)
+            expect(el.localName).toBe(tag)
+            if (ran(el)) wrong.push(`${path}: ${spelling} ran`)
+            if (has(el, name)) wrong.push(`${path}: ${spelling} written`)
+            host.replaceChildren()
+          }
         }
       }
       expect(wrong).toEqual([])
@@ -249,13 +245,33 @@ describe('a name of that form on a custom element', () => {
       },
     )
     for (const [path, write] of Object.entries(PATHS)) {
-      if (path.endsWith('upper case')) continue
       for (const name of ['onsale', 'onsteps']) {
         const el = write(null, 'x-own', name, 'two')
         expect((el as unknown as Record<string, unknown>)[name], `${path}: ${name}`).toBe('two')
         expect(has(el, name), `${path}: ${name}`).toBe(false)
         host.replaceChildren()
       }
+    }
+  })
+
+  it('is no attribute either when the class refuses the value', () => {
+    customElements.define(
+      'x-own-fixed',
+      class extends HTMLElement {
+        get onsale() {
+          return 'fixed'
+        }
+
+        get plain() {
+          return 'fixed'
+        }
+      },
+    )
+    for (const [path, write] of Object.entries(PATHS)) {
+      expect(write(null, 'x-own-fixed', 'onsale', 'two').getAttributeNames(), path).toEqual([])
+      host.replaceChildren()
+      expect(write(null, 'x-own-fixed', 'plain', 'two').getAttribute('plain'), path).toBe('two')
+      host.replaceChildren()
     }
   })
 
@@ -273,4 +289,29 @@ describe('a name of that form on a custom element', () => {
     expect(warnings[0]).toContain('<x-own-later>')
     host.replaceChildren()
   })
+})
+
+describe('only ASCII letters change their case', () => {
+  // Each has a letter that `toLowerCase` changes and an HTML attribute name keeps.
+  const NAMES = [
+    ['on\u212Aeydown', 'onkeydown'],
+    ['xlin\u212A:href', 'xlink:href'],
+  ] as const
+
+  for (const [ns, tag] of [[SVG, 'g'], [SVG, 'a'], [MATH, 'mi'], [null, 'div']] as const) {
+    it(`<${tag}>: the name is written as it is given`, () => {
+      const wrong: string[] = []
+      for (const [path, write] of Object.entries(PATHS)) {
+          for (const [name, ascii] of NAMES) {
+          const { text, ran } = probe(ascii)
+          const el = write(ns, tag, name, text)
+          if (ran(el)) wrong.push(`${path}: ${ascii} ran`)
+          if (el.getAttributeNames().join() !== name) wrong.push(`${path}: ${el.getAttributeNames().join()}`)
+          if (el.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')) wrong.push(`${path}: a link`)
+          host.replaceChildren()
+        }
+      }
+      expect(wrong).toEqual([])
+    })
+  }
 })

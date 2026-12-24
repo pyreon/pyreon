@@ -39,10 +39,13 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { isNativeCompat } from '@pyreon/core/compat'
-import { runUntracked, signal } from '@pyreon/reactivity'
+import { _compatRuns, type CompatRun, _instanceScope, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { type EffectScope, runUntracked, signal } from '@pyreon/reactivity'
+import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
+import { type LiveProps, liveProps } from './live-props'
 
 export { Fragment }
+export type { JSX } from './jsx-types'
 
 // ─── Render context (used by hooks) ──────────────────────────────────────────
 
@@ -53,12 +56,27 @@ export interface RenderContext {
   pendingEffects: EffectEntry[]
   /** Layout effect entries pending execution after render */
   pendingLayoutEffects: EffectEntry[]
+  /** The page has shown it. A body before that is not over yet, so the next one asks for its `onMount` again. */
+  isMounted?: boolean
   /** Set to true when the component is unmounted */
   unmounted: boolean
   /** Callbacks to run on unmount (lifecycle + effect cleanups) */
   unmountCallbacks: (() => void)[]
   /** The component cleanups registered by the render in progress (`registerRenderCleanup`) */
   renderCleanups?: (() => void)[] | undefined
+  /** Owns what is created after the body ran; see `_instanceScope` */
+  scope?: EffectScope | undefined
+  /**
+   * Set by a render that made or read a resource on a server, or while
+   * hydrating: gives what stands for its `run`, until the data is there.
+   */
+  hold?: ((run: CompatRun, start: () => CompatRun, commit: () => void) => VNodeChild) | undefined
+  /**
+   * Set by a read of data that is still loading. The next `<Suspense>` the body
+   * makes takes it (`own`) and gets its content back, or, when the body has
+   * ended without one, the boundary above.
+   */
+  boundary?: ((own: boolean, content?: VNodeChild) => VNodeChild) | undefined
 }
 
 export interface EffectEntry {
@@ -67,19 +85,72 @@ export interface EffectEntry {
   cleanup: (() => void) | undefined
 }
 
+/** The component whose hook slots the running code takes: only its body does. */
 let _currentCtx: RenderContext | null = null
 let _hookIndex = 0
+/** The component whose body is running, also while it runs one of its parts. */
+let _rendering: RenderContext | null = null
+/** The component that the running part belongs to. */
+let _partOf: RenderContext | null = null
 
 export function getCurrentCtx(): RenderContext | null {
   return _currentCtx
+}
+
+export function getRenderingCtx(): RenderContext | null {
+  return _rendering
+}
+
+/** Whom a signal renders again: the component whose body or part makes it. */
+export function getSignalCtx(): RenderContext | null {
+  return _currentCtx ?? _partOf
+}
+
+/**
+ * Runs `fn`, a part of a component that is not its body: an effect, a memo or a
+ * row of a list. It runs at other times than the body, so what it makes takes
+ * no hook slots: they would be those of the signals after it at the next render.
+ */
+export function runPart<T>(ctx: RenderContext | null, fn: () => T): T {
+  const slots = _currentCtx
+  const outer = _partOf
+  _currentCtx = null
+  _partOf = ctx
+  try {
+    return fn()
+  } finally {
+    _currentCtx = slots
+    _partOf = outer
+  }
 }
 
 export function getHookIndex(): number {
   return _hookIndex++
 }
 
+/**
+ * The same during a server render, where a body runs again once the data it
+ * waited for is there. The part has slots of its own, in one of the body, so a
+ * resource made in it is found again.
+ */
+export function runServerPart<T>(ctx: RenderContext | null, fn: () => T): T {
+  if (ctx === null) return fn()
+  const { hooks } = ctx
+  const own = (hooks[_hookIndex++] ??= []) as unknown[]
+  const next = _hookIndex
+  ctx.hooks = own
+  _hookIndex = 0
+  try {
+    return fn()
+  } finally {
+    ctx.hooks = hooks
+    _hookIndex = next
+  }
+}
+
 export function beginRender(ctx: RenderContext): void {
   _currentCtx = ctx
+  _rendering = ctx
   _hookIndex = 0
   ctx.pendingEffects = []
   ctx.pendingLayoutEffects = []
@@ -117,9 +188,39 @@ export function registerRenderCleanup(ctx: RenderContext, fn: () => void): void 
   claimed.push(fn)
 }
 
+function takeReads(ctx: RenderContext, own: boolean, content?: VNodeChild): VNodeChild {
+  const { boundary } = ctx
+  ctx.boundary = undefined
+
+  return boundary ? boundary(own, content) : content
+}
+
 export function endRender(): void {
   _currentCtx = null
+  _rendering = null
   _hookIndex = 0
+}
+
+/**
+ * What a component makes once, in one hook slot: the first render calls
+ * `create`, every later one gets the same result. `create` runs as code outside
+ * a component does, so what it makes takes no slots of its own, and its effects
+ * and cleanups end when the component is removed.
+ */
+export function instanceSlot<T>(ctx: RenderContext, create: () => T): T {
+  const idx = _hookIndex++
+  if (idx >= ctx.hooks.length) {
+    _currentCtx = null
+    _rendering = null
+    try {
+      ctx.hooks[idx] = _instanceScope(ctx).runInScope(create)
+    } finally {
+      _currentCtx = ctx
+      _rendering = ctx
+    }
+  }
+
+  return ctx.hooks[idx] as T
 }
 
 // ─── Effect runners ──────────────────────────────────────────────────────────
@@ -149,8 +250,9 @@ function scheduleEffects(ctx: RenderContext, entries: EffectEntry[]): void {
 /** Stored in the parent's hooks array to preserve child state across re-renders */
 interface ChildInstance {
   ctx: RenderContext
+  /** Its props, made at its first mount. */
+  live?: LiveProps
   version: ReturnType<typeof signal<number>>
-  updateScheduled: boolean
   /** The component this slot was created for; another component never reuses it. */
   type: Function
   /** The JSX key it was created with; a different key never reuses it. */
@@ -200,12 +302,11 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       const fresh = createChildInstance(existing.type, existing.key)
       existing.ctx = fresh.ctx
       existing.version = fresh.version
+      delete existing.live
     }
     const ctx: RenderContext = existing?.ctx ?? {
       hooks: [],
-      scheduleRerender: () => {
-        // Will be replaced below after version signal is created
-      },
+      scheduleRerender: noop,
       pendingEffects: [],
       pendingLayoutEffects: [],
       unmounted: false,
@@ -219,16 +320,27 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
 
     const version = existing?.version ?? signal(0)
 
-    // Use a shared updateScheduled flag (preserved across parent re-renders)
-    let updateScheduled = existing?.updateScheduled ?? false
+    // Strip the internal prop before passing to the component
+    // Descriptor-preserving split, NOT a rest-destructure: a rest-destructure
+    // is a value copy that fires every getter once, here, and freezes each
+    // reactive prop (the mount pipeline turns a parent's `prop={signal()}` into
+    // a getter). Component props are reactive in this framework, so a prop read
+    // inside an effect or a JSX accessor must see later changes. `splitProps`
+    // copies descriptors onto a plain `{}`, so the component still gets an
+    // `Object.prototype` object.
+    let ownProps: object = splitProps(props as Record<string | symbol, unknown>, [_CHILD_INSTANCE])[1]
+    if (existing) {
+      if (existing.live) existing.live.take(ownProps)
+      else existing.live = liveProps(ownProps)
+      ownProps = existing.live.props
+    }
 
-    ctx.scheduleRerender = () => {
-      if (ctx.unmounted || updateScheduled) return
-      updateScheduled = true
-      queueMicrotask(() => {
-        updateScheduled = false
-        if (!ctx.unmounted) version.set(version.peek() + 1)
-      })
+    // A reused instance keeps its own
+    if (ctx.scheduleRerender === noop) {
+      const rerender = createRerender(ctx, solidComponent, () => version.set(version.peek() + 1))
+      ctx.scheduleRerender = () => {
+        if (!ctx.hold) rerender()
+      }
     }
 
     // Run the instance's cleanups when it is REMOVED. A re-render of an
@@ -247,7 +359,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       ctx.unmounted = true
       const callbacks = ctx.unmountCallbacks
       ctx.unmountCallbacks = []
-      for (const cb of callbacks) cb()
+      _disposeAll(callbacks)
     }
     onUnmount(() => {
       if (!existing) return remove()
@@ -256,31 +368,49 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       })
     })
 
-    // Strip the internal prop before passing to the component
-    // Descriptor-preserving split, NOT a rest-destructure: a rest-destructure
-    // is a value copy that fires every getter once, here, and freezes each
-    // reactive prop (the mount pipeline turns a parent's `prop={signal()}` into
-    // a getter). Component props are reactive in this framework, so a prop read
-    // inside an effect or a JSX accessor must see later changes. `splitProps`
-    // copies descriptors onto a plain `{}`, so the component still gets an
-    // `Object.prototype` object.
-    const cleanProps = splitProps(props as Record<string | symbol, unknown>, [_CHILD_INSTANCE])[1]
+
+    const body = (): VNodeChild => {
+      beginRender(ctx)
+      // runUntracked prevents signal reads (from createSignal getters) from
+      // being tracked by this accessor — only the version signal should trigger re-renders
+      try {
+        const result = runUntracked(() => (solidComponent as ComponentFn)(ownProps as Props))
+        takeReads(ctx, false)
+
+        return result
+      } finally {
+        endRender()
+        // Nothing is unmounted on a server: the instance ends with the request.
+        // After the body, because a request that has already ended (the reader
+        // left, a boundary timed out) ends it here.
+        _requestOwner()?.add(remove)
+      }
+    }
+    const commit = (): void => {
+      // A server render mounts nothing, so no effect runs, as in Solid.
+      if (_requestOwner()) return
+      ctx.isMounted = true
+      const { pendingLayoutEffects, pendingEffects } = ctx
+      runLayoutEffects(pendingLayoutEffects)
+      scheduleEffects(ctx, pendingEffects)
+    }
+
+    const start = _compatRuns(ctx, solidComponent, body)
 
     // Return reactive accessor — Pyreon's mountChild calls mountReactive
     return () => {
       version() // tracked read — triggers re-execution when state changes
-      beginRender(ctx)
-      // runUntracked prevents signal reads (from createSignal getters) from
-      // being tracked by this accessor — only the version signal should trigger re-renders
-      const result = runUntracked(() => (solidComponent as ComponentFn)(cleanProps as Props))
-      const layoutEffects = ctx.pendingLayoutEffects
-      const effects = ctx.pendingEffects
-      endRender()
+      const run = start()
+      if (run.failed) {
+        // It waits for nothing: a change of its state renders it again.
+        ctx.hold = ctx.boundary = undefined
 
-      runLayoutEffects(layoutEffects)
-      scheduleEffects(ctx, effects)
+        return run.show()
+      }
+      if (ctx.hold) return ctx.hold(run, start, commit)
+      commit()
 
-      return result
+      return run.show()
     }
   }) as unknown as ComponentFn
 
@@ -298,6 +428,8 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
   }
 
   _wrapperCache.set(solidComponent, wrapped)
+  // A wrapper that comes back (a `lazy()` given to a route) is not wrapped again.
+  _wrapperCache.set(wrapped, wrapped)
 
   return wrapped
 }
@@ -317,7 +449,6 @@ function createChildInstance(type: Function, key: string | number | null): Child
       unmountCallbacks: [],
     },
     version: signal(0),
-    updateScheduled: false,
     claims: 0,
   }
 }
@@ -362,12 +493,10 @@ function resolveChildInstance(
 }
 
 /**
- * The component a compat `lazy()` should mount once its chunk resolves: the
- * compat wrapper for a framework-style component (so hooks run inside a render
- * frame), or the component itself when it is marked `nativeCompat`. Exactly
- * the choice `jsx()` makes — a lazy's loaded component must get the same
- * treatment it would have got written as JSX, or its hooks throw
- * "Hook called outside of a component render".
+ * What to mount for a component of the app: the wrapper, so that its hooks run
+ * inside a render frame, or the component itself when it is marked
+ * `nativeCompat`. The choice `jsx()` makes, for a component that does not
+ * arrive as JSX: a page, a `lazy()` chunk, a slot.
  */
 export function toCompatComponent<P extends object>(component: ComponentFn<P>): ComponentFn<P> {
   return isNativeCompat(component)
@@ -375,7 +504,20 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
     : (wrapCompatComponent(component) as unknown as ComponentFn<P>)
 }
 
+// The framework asks here for the components it mounts itself: pages, `lazy()`, slots.
+_setAppComponent('solid', toCompatComponent)
+
 // ─── JSX functions ───────────────────────────────────────────────────────────
+
+const read = (value: unknown): unknown => (typeof value === 'function' ? value() : value)
+
+/** Solid's `classList` adds its names to `class`. */
+function joinClasses(props: Props): void {
+  const { class: own, classList } = props
+  const names = () => [read(own), read(classList)]
+  props.class = typeof own === 'function' || typeof classList === 'function' ? names : names()
+  delete props.classList
+}
 
 /**
  * A component with typed props takes exactly those props, as `h()` does: a
@@ -407,7 +549,13 @@ export function jsx(
     // doesn't cost a property lookup and ensures the marker is never lost
     // through any tree-shaking edge case).
     if (_nativeComponents.has(type)) {
-      const componentProps = children !== undefined ? { ...propsWithKey, children } : propsWithKey
+      // JSX is evaluated inside out: what the content of a boundary reads was
+      // read before the boundary is made.
+      const content =
+        type === Suspense && _currentCtx?.boundary
+          ? takeReads(_currentCtx, true, children as VNodeChild)
+          : children
+      const componentProps = content !== undefined ? { ...propsWithKey, children: content } : propsWithKey
       return h(type as ComponentFn, componentProps)
     }
 
@@ -435,6 +583,13 @@ export function jsx(
     return h(wrapped, componentProps)
   }
 
+  if (typeof type === 'string') blanksOff(type, propsWithKey, /^(?:allowFullS|auto[FP]|itemScope)/)
+  if ('classList' in propsWithKey) joinClasses(propsWithKey)
+  const { ref } = propsWithKey
+  // Solid calls a ref with an element, never with `null` when that goes
+  if (typeof type === 'string' && typeof ref === 'function') {
+    propsWithKey.ref = elementRef(ref, (el) => el && ref(el))
+  }
   // DOM element or symbol (Fragment): children go in vnode.children
   const childArray = children === undefined ? [] : Array.isArray(children) ? children : [children]
 

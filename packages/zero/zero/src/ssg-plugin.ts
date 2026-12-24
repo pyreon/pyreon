@@ -44,10 +44,10 @@ import { collectFileRouteModes, parseFileRoutes, scanRouteFiles, scanRouteFilesW
 import { expandRoutesForLocales, type I18nRoutingConfig } from './i18n-routing'
 import { assertModesSupported, formatRouteModeTable, type RouteModeEntry, type RouteRules } from './route-modes'
 import {
-  extractStylerStyleTag,
   hashCss,
   injectSpeculationRules,
   injectViewTransitions,
+  linkStylerCss,
 } from './ssg-enhance'
 import {
   _peekMkdirCacheSize,
@@ -178,6 +178,7 @@ import { routes } from "virtual:zero/routes"
 // standalone-404 fallback below (router-less, pre-L5 tree shapes).
 // Every routed render goes through the shared renderPage pipeline.
 import { h } from "@pyreon/core"
+import { _appComponent } from "@pyreon/core/internal"
 import { renderWithHead } from "@pyreon/head/ssr"
 import { renderPage } from "@pyreon/server"
 import { runWithRequestContext } from "@pyreon/runtime-server"
@@ -441,7 +442,7 @@ export async function __renderNotFound(locale) {
   if (typeof component !== "function") return null
 
   return runWithRequestContext(async () => {
-    const vnode = h(component, null)
+    const vnode = h(_appComponent(component), null)
     const { html: appHtml, head, htmlAttrs, bodyAttrs } = await renderWithHead(vnode)
 
     const styleTag = __pyreonGetStylerTag()
@@ -1950,15 +1951,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             }
           }
 
-          // Phase 6 — cssMode 'asset': pull the styler tag out of the head,
-          // write the rule set ONCE as a content-hashed shared file, link it.
-          if (cssAsset) {
-            const extracted = extractStylerStyleTag(result.head)
-            if (extracted) {
-              const href = await cssAsset.write(extracted.css)
-              result.head = `<link rel="stylesheet" href="${href}">\n${extracted.head}`
-            }
-          }
+          // Phase 6 — cssMode 'asset': the CSS of the styler's tags is written
+          // ONCE as content-hashed shared files, linked in the place of the tags.
+          if (cssAsset) result.head = await linkStylerCss(result.head, cssAsset.write)
 
           let html = injectIntoTemplate(template, result)
           // Route OG image: rasterize the SVG the entry rendered from the

@@ -42,9 +42,10 @@
  * be rare. Every finding includes file paths + line/column + actionable
  * fix suggestion so the user can verify in seconds.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
+import { isBuildOutput } from './build-output'
 import { findSyntaxErrors, syntaxErrorsIn } from './syntax-check'
 import { assertClassicTs } from './ts'
 
@@ -124,7 +125,7 @@ function findProjectRoot(startDir: string): string | null {
   return null
 }
 
-function walkSourceFiles(dir: string, out: string[], depth = 0, walkRoot = dir): void {
+function walkSourceFiles(dir: string, out: string[], depth = 0): void {
   if (depth > 12) return
   let entries: string[]
   try {
@@ -132,13 +133,10 @@ function walkSourceFiles(dir: string, out: string[], depth = 0, walkRoot = dir):
   } catch {
     return
   }
-  const isPackageRoot = dir === walkRoot || existsSync(join(dir, 'package.json'))
   for (const name of entries) {
     if (name.startsWith('.')) continue
     if (name === 'node_modules') continue
-    // These names are build output only at a package root. An author's
-    // src/lib (or src/build) directory is still application source.
-    if (isPackageRoot && (name === 'lib' || name === 'dist' || name === 'build')) continue
+    if (isBuildOutput(dir, name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(dir, name)
     let isDir = false
@@ -148,7 +146,7 @@ function walkSourceFiles(dir: string, out: string[], depth = 0, walkRoot = dir):
       continue
     }
     if (isDir) {
-      walkSourceFiles(full, out, depth + 1, walkRoot)
+      walkSourceFiles(full, out, depth + 1)
       continue
     }
     if (/\.(tsx?|jsx?)$/.test(name) && !/\.(test|spec)\.(tsx?|jsx?)$/.test(name)) {
@@ -561,9 +559,9 @@ export function auditIslands(rootDir: string): IslandAuditResult {
   }
   if (hasWorkspacePackages) {
     // Preserve explicit workspace audits and the legacy packages/ marker.
-    walkSourceFiles(join(root, 'packages'), files, 0, root)
-    walkSourceFiles(join(root, 'examples'), files, 0, root)
-    walkSourceFiles(join(root, 'src'), files, 0, root)
+    walkSourceFiles(join(root, 'packages'), files)
+    walkSourceFiles(join(root, 'examples'), files)
+    walkSourceFiles(join(root, 'src'), files)
   } else {
     walkSourceFiles(root, files)
   }

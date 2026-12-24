@@ -38,7 +38,7 @@ async function onServer(mode: 'string' | 'stream', page: (h: CoreH, island: Isla
     const root = h('main', null, page(h, island))
     if (mode === 'string') return await renderToString(root)
 
-    return await new Response(renderToStream(root).pipeThrough(new TextEncoderStream())).text()
+    return await new Response(renderToStream(root)).text()
   } finally {
     vi.doUnmock('@pyreon/reactivity')
     vi.resetModules()

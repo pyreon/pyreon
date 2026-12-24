@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // `zeroPlugin()` returns Plugin[] — `[mainPlugin]` for non-SSG modes,
@@ -51,6 +54,31 @@ describe('zero vite-plugin config', () => {
     // Nonexistent root — no @pyreon packages found
     const config = await plugin.config({ root: '/tmp/nonexistent-project' })
     expect(config.optimizeDeps.exclude).toEqual([])
+  })
+
+  it('finds the packages of the project when the root is a subfolder of it', async () => {
+    const { zeroPlugin } = await vitePluginModulePromise
+    const project = mkdtempSync(join(tmpdir(), 'pyreon-zero-root-'))
+    const installed = join(project, 'node_modules/@pyreon')
+    const server = join(installed, 'zero/node_modules/@pyreon/server')
+    mkdirSync(server, { recursive: true })
+    mkdirSync(join(installed, 'runtime-server'))
+    const root = join(project, 'apps/site')
+    // The app has packages of its own, one of them also further up.
+    for (const name of ['charts', 'zero']) {
+      mkdirSync(join(root, 'node_modules/@pyreon', name), { recursive: true })
+    }
+    const config = await getMainPlugin(zeroPlugin()).config({ root })
+    rmSync(project, { recursive: true })
+    expect(config.optimizeDeps.exclude.sort()).toEqual([
+      '@pyreon/charts',
+      '@pyreon/runtime-server',
+      '@pyreon/zero',
+    ])
+    expect(config.resolve.alias.map((alias: { replacement: string }) => alias.replacement)).toEqual([
+      join(installed, 'runtime-server'),
+      server,
+    ])
   })
 
   it('config() includes define for __ZERO_MODE__ and __ZERO_BASE__', async () => {

@@ -415,12 +415,25 @@ Without `as`, the component uses its own tag. The tag is read once, when the com
 
 By default, standard HTML attributes, event handlers (`on*`), `data-*`, and `aria-*` props are forwarded to the DOM element. Custom styling props (like `primary`, `variant`, `spacing`) are filtered out automatically to prevent invalid DOM attributes.
 
-The default forwarding set includes (~180 keys total, see `HTML_PROPS_LIST` in `forward.ts` for the exhaustive list):
+A DOM element gets:
 
-- Standard attributes: `id`, `class`/`className`, `style`, `title`, `role`, `tabIndex`, `href`, `src`, `alt`, `type`, `name`, `value`, `checked`, `disabled`, `readOnly`, `placeholder`, `for`/`htmlFor`, `action`, `method`, `target`, `rel`, `width`, `height`, `min`, `max`, `step`, `pattern`, `required`, `autoFocus`, `hidden`, `draggable`, `contentEditable`, `loading`, `dangerouslySetInnerHTML`, `ref`, `key`, and more
-- Event handlers: any prop starting with `on` **that appears in the allowlist** (e.g., `onClick`, `onMouseEnter`, `onInput`) — an unrecognized `on*` prop is still filtered out unless it's in `HTML_PROPS_LIST`
-- Data attributes: any prop starting with `data-`
-- ARIA attributes: any prop starting with `aria-`
+- **Every attribute of the HTML standard**, in the standard's spelling and in camelCase: `tabindex` and `tabIndex`, `popovertarget` and `popoverTarget`.
+- **Event handlers**: every prop that starts with `on` and a capital letter, such as `onClick`, `onToggle` or a custom event.
+- **Every name with a dash**: `data-*`, `aria-*`, `stroke-width`.
+
+A few HTML attributes are also common names for styling props. They pass only on the elements that have them: `color` on `<link>`, `label` on `<option>`, `<optgroup>` and `<track>`, `content` and `property` on `<meta>`, `data` on `<object>`, `kind` on `<track>`, `command` on `<button>`, and `alpha`, `colorspace` and `switch` on `<input>`. A custom element gets all of these.
+
+To keep any other styling prop out of the DOM, start its name with `$`.
+
+On `styled('svg')` these rules let `width`, `height` and names with a dash through, but not `viewBox`, `fill` or `d`. Name the ones you use with `shouldForwardProp`:
+
+```tsx
+const Icon = styled('svg', {
+  shouldForwardProp: (prop) => ['viewBox', 'width', 'height', 'fill', 'aria-hidden'].includes(prop),
+})`
+  display: block;
+`
+```
 
 `children` is **not** part of this list — component children are extracted from `props.children` and passed through separately (as the element's rendered children), never as a spread-in prop, so they always reach the element regardless of `shouldForwardProp`.
 
@@ -475,6 +488,34 @@ A layer block nested inside another becomes the dotted sublayer (`@layer a { @la
 
 `insertLayer` on `sheet.insert()` is the lower-level per-call equivalent (see below). The sheet feature-detects `@layer` support once, when it first mounts its `<style>` element (by attempting to insert an `@layer` ordering rule and catching the failure): on the **client**, if that probe fails (e.g. a very old browser, or happy-dom in tests), every later `layer` wrapper is omitted entirely and rules are inserted un-layered — an unsupported `@layer` block would otherwise have its whole body dropped by the parser, which is worse than no layering. On the **server** the `@layer` wrapper is always emitted (SSR output is served to real, `@layer`-capable browsers). See [`sheet.insertGlobal(css)`](#sheetinsertglobalcss) for the equivalent fallback in the global-CSS path.
 
+### Restyling a Component: `styled(Base)`
+
+`styled()` also takes a component. Over one that `styled()` made itself, it adds a level to it:
+
+```ts
+const Button = styled('button')`
+  color: white;
+  background: ${(p) => p.$color ?? 'gray'};
+`
+
+const Wide = styled(Button)`
+  padding: 0 48px;
+  background: navy;
+`
+
+<Wide $color="red" as="a" href="/start" />
+// one <a> with the class of Button and the class of Wide
+```
+
+- The element has **the class of every level**, and the rule of the outer one comes later. `Wide` wins over `Button` on every page, also where one of the two depends on props. Each level keeps its own `layer`, and layers come before the order of the levels.
+- A selector that names the class of `Button` applies to `Wide` too: with `& + & { margin-left: 8px; }` in `Button`, the two next to each other have the gap.
+- **Props** reach the functions of every level, the `$` ones too: `$color` above is read by the CSS of `Button`.
+- **`as`** changes the element and keeps the CSS of all levels.
+- **`shouldForwardProp`** on several levels: a prop reaches the element only if each of these filters allows it. A `Base` without one allows what an element takes by default, and a `$` prop never passes.
+- A **global style** that sets the same property as both stands between them if it is defined between them: it wins over `Button`, and `Wide` wins over it.
+
+With another kind of component between the two (a plain function, one from `attrs()` or `rocketstyle()`), `styled()` passes its class on through the `class` prop. The rule that was written later wins then: that is the outer one, except where only the inner one depends on props. If both set the same property, give the inner one a [`layer`](#layer-css-layer-wrapping): CSS without a layer wins over it.
+
 ### Class Merging
 
 A `class` that you pass is added after the generated class name:
@@ -484,6 +525,16 @@ const Box = styled('div')`display: flex;`
 
 const box = <Box class="custom-class" />
 // class="pyr-1gsnvr5 custom-class"
+```
+
+The value can be anything a plain element takes: text, a list, an object, a mix of them, or an accessor. The generated name always comes first, and a value that reads a signal stays live:
+
+```tsx
+<Box class={['card', isWide() && 'is-wide']} />
+// class="pyr-abc123 card is-wide", then class="pyr-abc123 card"
+
+<Box class={{ active: isActive(), muted: false }} />
+// class="pyr-abc123 active"
 ```
 
 When the CSS is empty, only the user class is applied:
@@ -696,6 +747,10 @@ const ThemedGlobalStyle = createGlobalStyle`
 
 As in `styled()`, a theme that changes later does not change this CSS. For light and dark, use the variables from the [Dark Mode Example](#dark-mode-example). `props.theme?.colors` has a type once you [describe your theme](#typescript-theme-augmentation).
 
+A static global style has its place where it is defined. If it and a static component set the same property on an element with the same specificity, the one defined later wins, on a server-rendered page as on a client-only one. A dynamic global style comes after the static components.
+
+"Defined later" means that its module is loaded later. If one of the two is in a module that loads on demand, the result depends on which one loads first, and on the server the first load decides for the whole process. To be sure, load the global style before the components, or give one of the two rules a higher specificity.
+
 ## `sheet` (StyleSheet)
 
 The singleton stylesheet manager that handles all CSS injection. You rarely need to interact with it directly, but it is available for advanced use cases.
@@ -705,14 +760,14 @@ The singleton stylesheet manager that handles all CSS injection. You rarely need
 The `StyleSheet` class maintains:
 
 - A **cache** (`Map<string, string>`) that maps CSS strings to generated class names for deduplication
-- A **`<style>` element** (client-side) injected into `document.head` with a `data-pyreon-styler` attribute
+- A **`<style>` element** (client-side) injected into `document.head` with a `data-pyreon-styler` attribute. On a server-rendered page the sheet takes over the server's element with its rules and writes only new ones. A streamed page has one more element for each part that brought rules (`data-pyreon-stream`), in front of it, which the sheet takes over in the same way. The variables of the theme (`init({ cssVariables: true })`) are in an element of their own in front of it, marked with `data-pyreon-vars`
 - An **SSR rules buffer** (server-side) that collects rules as strings
 
 The sheet automatically detects whether it is running in a browser or server environment via `typeof document === 'undefined'`.
 
 ### `sheet.insert(cssText, insertLayer?)`
 
-Inserts a CSS rule and returns the generated class name. Rules are deduplicated -- inserting the same CSS text (and the same `insertLayer`) twice returns the same class name without creating a duplicate rule.
+Inserts a CSS rule and returns the generated class name. Rules are deduplicated -- inserting the same CSS text in the same layer twice returns the same class name without creating a duplicate rule. The same text in another layer is another rule, with its own class name.
 
 ```ts
 import { sheet } from '@pyreon/styler'
@@ -730,11 +785,31 @@ const layered = sheet.insert('color: blue;', 'app-base')
 
 Use the `insertLayer` argument (or `layer` in `StyledOptions`/`StyleSheetOptions`) if you need cascade control.
 
-The generated class name has the format `pyr-&#123;hash&#125;` where the hash is a base-36 FNV-1a hash of the CSS string.
+The generated class name has the format `pyr-&#123;hash&#125;` where the hash is a base-36 FNV-1a hash of the CSS string and, if it has one, its layer.
 
 ### Cache Eviction
 
 The sheet keeps up to 10,000 entries. When there are more, it removes the oldest ones, about 10% of the limit at a time, together with their rules on the page. It keeps the class names that an element on the page still has, all keyframes, and the global styles that are in use.
+
+The browser orders `@layer` names by the first rule of each. If your app has layer names of its own, declare their order once, before the components, in a static global style (createGlobalStyle`@layer kit, app;`). It is never evicted. Otherwise a layer whose rules were all evicted comes last when they are written again.
+
+### `sheet.hold(cssText)`
+
+Like `sheet.insert()`, for CSS whose variants depend on the visitors and not on your code, for example a hue that a visitor picks. The rule ends with its last user, so it does not fill the sheet. A nested `PyreonUI` uses it for the variables of its theme.
+
+```ts
+// The text is CSS: check a value that comes from a visitor.
+const { className, release } = sheet.hold(`--hue: ${Number(hue)};`)
+element.className = className
+
+// when the element is gone, or has another class
+release()
+```
+
+- **In the browser**, `release` drops the rule when nobody else holds the same CSS and no element of the page has the class any more. If you do not call it, the rule stays.
+- **On the server**, the rule belongs to the request that asked for it, and nothing of it stays in the process. In a render outside a request (`renderToString` without `runWithRequestContext`) it stays until `sheet.reset()`. `release` does nothing.
+
+Give the class only to elements of the caller, and do not keep it in a cache. For the style of a component use `styled` or `sheet.insert()`: they keep a rule, so the next use costs nothing.
 
 ### `sheet.insertKeyframes(name, body)`
 
@@ -779,7 +854,7 @@ browsers need a specificity/source-order strategy instead.
 
 ### `sheet.getStyleTag(nonce?)`
 
-Returns all accumulated rules as a `<style>` tag string for server-side rendering. Returns an empty (still-tagged) `<style>` if no rules have been inserted. Any literal `</style` sequence inside the accumulated CSS is escaped (`<\/style`) so a value that happens to contain it can't prematurely close the tag.
+Returns all accumulated rules as a `<style>` tag string for server-side rendering. Returns an empty (still-tagged) `<style>` if no rules have been inserted. Any literal `</style` sequence inside the accumulated CSS is escaped (`<\/style`) so a value that happens to contain it can't prematurely close the tag. If the request has theme variables, they come first, in a `<style data-pyreon-vars>` of their own.
 
 ```ts
 const html = sheet.getStyleTag()
@@ -807,7 +882,7 @@ Do not call `sheet.reset()` between server requests. Keyframes and static `creat
 
 ### `sheet.clearAll()` — full reset (client / HMR)
 
-Clears the same caches as `reset()` **and** deletes every live CSS rule from the mounted `<style>` element's `sheet.cssRules` (the `<style>` tag itself stays in the DOM, just emptied), and notifies internal subscribers so downstream component caches (e.g. `styled()`'s per-source-location component cache) invalidate too. This is what you want on the client for a full teardown — e.g. dev-time hot reload:
+Clears the same caches as `reset()` **and** deletes every live CSS rule from the mounted `<style>` element's `sheet.cssRules` (the `<style>` tag itself stays in the DOM, just emptied), and notifies internal subscribers so downstream component caches (e.g. `styled()`'s per-source-location component cache) invalidate too. The order of the layers, `keyframes`, the root variables of the current theme, the variables of `mode()` pairs and the rules of collapsed components stay, because nothing writes them a second time. A static `createGlobalStyle` is removed, and comes back when its module runs again (a hot update of that module, or a page reload). This is what you want on the client for a full teardown — e.g. dev-time hot reload:
 
 ```ts
 sheet.clearAll()
@@ -902,7 +977,7 @@ The hash uses the standard FNV-1a algorithm with offset basis `2166136261` (`HAS
 
 The hash is deterministic -- the same input always produces the same output. This means:
 
-- The same CSS always gets the same class name
+- The same CSS in the same layer always gets the same class name
 - SSR and client hydration produce matching class names
 - No runtime randomness or counters
 
@@ -1393,7 +1468,7 @@ const Cell = styled('td')`
 const price = <Cell data-kind="number">42</Cell>
 ```
 
-Components with the same CSS share one class and one rule. A `css` piece without functions is worked out once, also when the template around it has functions.
+Components with the same CSS in the same layer share one class and one rule. A `css` piece without functions is worked out once, also when the template around it has functions.
 
 ## CSS Normalization
 
@@ -1404,7 +1479,7 @@ Every caller that resolves a template (`styled()`, `createGlobalStyle`, `keyfram
 - Collapses **newlines, tabs, carriage returns** to single spaces
 - Collapses **consecutive spaces** to a single space
 - Trims **leading and trailing whitespace**
-- Drops redundant semicolons (e.g. after `{`, `}`, or another `;`)
+- Drops redundant semicolons (e.g. after `{`, `}`, or another `;`). The one after a value in braces (`--x: {a:b};`) stays
 
 This ensures consistent hashing regardless of how the template is formatted — two templates differing only in whitespace/comments/formatting resolve to the same class name. `clearNormCache()` clears the memoization (used during HMR).
 
@@ -1433,13 +1508,13 @@ Written inside `class={…}`, as here, it runs again when `props.selected` or th
 
 ### `buildProps` and `filterProps`
 
-`filterProps(props)` returns a new object containing only the props styler would forward to a DOM element (HTML attributes, `data-*`, `aria-*` — the same allowlist `styled()` uses internally), stripping `$`-prefixed transient props and anything unrecognized. `buildProps(rawProps, generatedClassName, isDOM, customFilter?)` does the same filtering **plus** merges in a generated class name and wires up `ref` — it's the single-pass helper `styled()`'s render functions call internally. Both preserve getter-shaped reactive props (they copy property *descriptors*, not resolved values) so wrapping them around a signal-driven prop doesn't freeze it.
+`filterProps(props, tag?)` returns a new object with only the props that `styled()` would forward to a DOM element (see [`shouldForwardProp`](#shouldforwardprop)), without `$`-prefixed props and unknown names. Pass the `tag` to keep the attributes that only some elements have, such as `label` on `<option>`. `buildProps(rawProps, generatedClassName, target, customFilter?)`, where `target` is the tag, or `false` for a component, does the same filtering **plus** merges in a generated class name and wires up `ref` — it's the single-pass helper `styled()`'s render functions call internally. Both preserve getter-shaped reactive props (they copy property *descriptors*, not resolved values) so wrapping them around a signal-driven prop doesn't freeze it.
 
 ```ts
 import { filterProps } from '@pyreon/styler'
 
 function PassthroughDiv(props) {
-  return <div {...filterProps(props)}>{props.children}</div>
+  return <div {...filterProps(props, 'div')}>{props.children}</div>
   // $variant, $size, etc. are stripped; id/class/onClick/data-*/aria-* pass through
 }
 ```
@@ -1450,7 +1525,6 @@ function PassthroughDiv(props) {
 - **Expecting a signal or a new theme to change the CSS of a component on the page.** A `styled()` component works out its CSS once. See [What follows a signal](#what-follows-a-signal) for the ways that do follow, and the [Dark Mode Example](#dark-mode-example) for themes.
 - **Calling `sheet.reset()` on the client expecting it to remove already-injected CSS.** It only clears the internal dedup caches — any rule already in the live `<style>` element's `sheet.cssRules` stays there. `reset()` is for test isolation; use `sheet.clearAll()` on the client (e.g. for a full HMR-style wipe).
 - **Getting silently-wrong CSS from a theme-token expression and not noticing.** In development, every resolved CSS string is scanned for common footguns before insertion — a `NaN` (JS arithmetic on a CSS-variable token, e.g. `${(props) => props.theme.spacing.sm * 2}` where `spacing.sm` is a `var(--...)` string), the text `undefined` or `null` as a value, a malformed `var(--x)concat` (string concatenation instead of `calc()`/`color-mix()`), or `content-visibility: auto` without `contain-intrinsic-size` (a Cumulative Layout Shift footgun) all print a `[Pyreon] styler: ...` console warning naming the exact declaration. Watch for these when styles silently don't apply. A function that returns `undefined` writes nothing and prints no warning. [Describe your theme](#typescript-theme-augmentation), and TypeScript finds a token name that does not exist.
-- **Assuming `styled()`'s `on*` forwarding is a wildcard.** It's a fixed allowlist of ~40 specific handler names (`onClick`, `onInput`, `onMouseEnter`, ...), not "any prop starting with `on`" — an unrecognized custom `onXyz` prop is filtered out just like any other unknown prop. Use `shouldForwardProp` to allow it through.
 - **Extending `DefaultTheme` in two places.** Two versions that do not agree give type errors far from the cause, or the types of the wrong theme. Extend it once, next to your theme.
 
 ## API Reference

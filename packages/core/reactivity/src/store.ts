@@ -13,7 +13,9 @@
  * state.items[0].text = "world"           // only text-tracking effects re-run
  */
 
-import { type Signal, signal } from './signal'
+import { _t } from './tracking'
+import { batch } from './batch'
+import { _hasSubscribers, type Signal, signal } from './signal'
 
 // WeakMap: raw object → its reactive proxy (ensures each raw object gets one proxy)
 const proxyCache = new WeakMap<object, object>()
@@ -112,6 +114,9 @@ export function shallowReactive<T extends object>(initial: T): T {
   return wrap(initial, true) as T
 }
 
+/** So many signals a store object holds before it looks for ones that nobody needs. */
+const SWEEP_FLOOR = 64
+
 function wrap(raw: object, shallow: boolean): object {
   // Cache lookup FIRST — the dominant path. A deep store's `get` trap calls
   // `wrap()` on every nested-object property read, so the cache hit is the hot
@@ -138,12 +143,20 @@ function wrap(raw: object, shallow: boolean): object {
   // For arrays: track length changes separately (push/pop/splice affect length)
   const isArray = Array.isArray(raw)
   const lengthSig = isArray ? signal((raw as unknown[]).length) : null
+  let sweepAt = SWEEP_FLOOR
 
   function getOrCreateSignal(key: PropertyKey): Signal<unknown> {
     // Single Map lookup (was has()+get()): `undefined` is never a stored value
     // — every entry is a real Signal — so a missing key is unambiguous.
     let sig = propSignals.get(key)
     if (sig === undefined) {
+      // A key that is not there keeps its signal while somebody waits for it. Without
+      // this, a store that is asked for ever new ids would keep one for each of them.
+      // The bound doubles with what is left, so a new key pays a constant share.
+      if (propSignals.size >= sweepAt) {
+        for (const [name, old] of propSignals) if (!(name in raw) && !_hasSubscribers(old)) propSignals.delete(name)
+        sweepAt = Math.max(SWEEP_FLOOR, propSignals.size * 2)
+      }
       sig = signal((raw as Record<PropertyKey, unknown>)[key])
       propSignals.set(key, sig)
     }
@@ -161,20 +174,12 @@ function wrap(raw: object, shallow: boolean): object {
       // Array length — tracked via dedicated signal for push/pop/splice reactivity
       if (isArray && key === 'length') return lengthSig?.()
 
-      // Non-own properties without a tracked signal: prototype methods (forEach,
-      // map, push, …) are returned untracked so array methods work. BUT if a
-      // signal already exists for this key the property WAS tracked before and is
-      // most likely absent due to a `delete` — keep tracking via the existing
-      // signal so a later reassign re-runs effects that read the key during its
-      // absent window.
-      if (!Object.hasOwn(target, key)) {
-        // Single lookup (was has()+get()): `undefined` is never a stored value
-        // — every entry is a real Signal — so a `get` miss is unambiguous, same
-        // as `getOrCreateSignal`. A prototype-method read (`.map`/`.push`) pays
-        // one `get` miss (== the old `has` miss); the tracked-but-deleted-key
-        // read now pays one hash instead of two.
-        const existing = propSignals.get(key)
-        if (existing !== undefined) return existing()
+      // A key that is not there: `undefined`, or a method of the prototype (forEach,
+      // map, push, …), which is returned untracked. With a signal the key was there
+      // before, or somebody waits for it. Without one it gets one when somebody
+      // follows this read: adding the property has to reach him. Nobody does: no
+      // signal, or probing a store for keys would fill it.
+      if (!Object.hasOwn(target, key) && !propSignals.has(key) && (_t.e === null || key in target)) {
         return (target as Record<PropertyKey, unknown>)[key]
       }
 
@@ -191,16 +196,7 @@ function wrap(raw: object, shallow: boolean): object {
       return value
     },
 
-    // Lint flags 4 `.set()` calls at function scope, but PER-TRAP-CALL the proxy
-    // notifies AT MOST ONE signal: a freshly-created signal has no subscribers;
-    // `lengthSig.set(prev)` short-circuits via `Object.is`; and the "writes prop
-    // AND length in one trap" shape requires the prop signal to pre-exist AND
-    // length to change, which are mutually exclusive (a differing value implies
-    // the slot was in-bounds, so length did NOT change).
-    // A `batch()` wrap was prototyped, measured, and proven a no-op by bisect in
-    // real Chromium across push / splice / direct-index / length-truncation —
-    // every variant fires exactly 1 effect re-run with or without it. Suppressed
-    // inline so the lint count stays honest and nobody redoes the experiment.
+    // One write tells each reader once: where two signals change, it batches.
     // pyreon-lint-disable-next-line pyreon/no-unbatched-updates
     set(target, key, value) {
       if (typeof key === 'symbol') {
@@ -224,21 +220,36 @@ function wrap(raw: object, shallow: boolean): object {
 
       // Array length set directly (e.g. arr.length = 0)
       if (isArray && key === 'length') {
-        lengthSig?.set(value as number)
+        const cut = value as number
+        batch(() => {
+          // The entries that are cut off are gone for their readers too. The shorter way:
+          // the array can have a million holes, or a thousand readers and one entry less.
+          if (prevLength - cut <= propSignals.size) {
+            for (let i = cut; i < prevLength; i++) propSignals.get(`${i}`)?.set(undefined)
+          } else {
+            for (const [name, sig] of propSignals) {
+              const i = Number(name) >>> 0
+              if (i >= cut && `${i}` === name) sig.set(undefined)
+            }
+          }
+          lengthSig?.set(cut)
+        })
+
         return true
       }
 
-      // Update or create signal for this property. Single lookup (was
-      // has()+get()) — same invariant as `getOrCreateSignal`: a `get` miss is
-      // unambiguous because every stored entry is a real Signal. Removes one
-      // hash-of-key per store write on the steady-state (key-already-exists) path.
+      // A key without a signal gets it with its first read.
       const existing = propSignals.get(key)
-      if (existing !== undefined) existing.set(value)
-      else propSignals.set(key, signal(value))
-
-      // If array length changed (e.g. via push/splice index assignment), update it
-      if (isArray && (target as unknown[]).length !== prevLength) {
-        lengthSig?.set((target as unknown[]).length)
+      // An array that grew (push, splice, an index past the end).
+      const length = isArray ? (target as unknown[]).length : 0
+      if (length === prevLength) existing?.set(value)
+      else if (existing === undefined) lengthSig?.set(length)
+      // Somebody waits for this entry: he may read the length as well.
+      else {
+        batch(() => {
+          existing.set(value)
+          lengthSig?.set(length)
+        })
       }
 
       return true
@@ -246,13 +257,8 @@ function wrap(raw: object, shallow: boolean): object {
 
     deleteProperty(target, key) {
       delete (target as Record<PropertyKey, unknown>)[key]
-      // Notify that the property is now undefined, but KEEP the signal in
-      // `propSignals`. Deleting the entry means a later `set` on the same key
-      // creates a FRESH signal, while every effect that previously read the key
-      // still tracks the old (dropped) one and never re-runs. Keeping it
-      // preserves signal identity across delete-then-reassign cycles. Trade-off:
-      // long-lived stores with high churn on transient keys retain those entries
-      // — reassign to undefined instead of deleting if that's a real leak.
+      // Its readers get `undefined`, and the signal stays: they still follow it when
+      // the key is set again. Once nobody does, `sweep` takes it.
       if (typeof key !== 'symbol') {
         // Single lookup (was has()+get()) — same invariant as the get/set traps.
         propSignals.get(key)?.set(undefined)

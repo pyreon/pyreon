@@ -9,10 +9,8 @@ import {
   _getCompatTarget,
   _isPyreonWorkspaceFile,
   _isTruthyEnv,
-  _extractBalancedArgs,
   _maskCommentsAndStrings,
   _maskStringsAndComments,
-  _skipStringLiteral,
   _offsetToLineCol,
   _computeLineStarts,
   _collectImportedNames,
@@ -135,63 +133,6 @@ describe('_isPyreonWorkspaceFile — walk-up behavior', () => {
     _isPyreonWorkspaceFile(path, cache)
     // Second call hits cache
     expect(_isPyreonWorkspaceFile(path, cache)).toBe(false)
-  })
-})
-
-// ─── _skipStringLiteral / _extractBalancedArgs ──────────────────────────────
-
-describe('_skipStringLiteral', () => {
-  it('returns the position of the closing quote (start is at opening quote)', () => {
-    const code = `"hello"X`
-    const end = _skipStringLiteral(code, 0, '"')
-    // end points to the closing quote position
-    expect(code[end]).toBe('"')
-    expect(code[end + 1]).toBe('X')
-  })
-
-  it('handles escaped quote inside the literal', () => {
-    const code = `"he\\"llo"Y`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(code[end + 1]).toBe('Y')
-  })
-
-  it('skips a single-quote string', () => {
-    const code = `'world'Z`
-    const end = _skipStringLiteral(code, 0, "'")
-    expect(code[end + 1]).toBe('Z')
-  })
-
-  it('returns end-of-input for unterminated literal', () => {
-    const code = `"unterminated`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(end).toBe(code.length)
-  })
-})
-
-describe('_extractBalancedArgs', () => {
-  // start is the position AFTER the opening (
-  it('extracts balanced parentheses content', () => {
-    const code = 'fn(a, b, c)'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe('a, b, c')
-  })
-
-  it('handles nested parentheses', () => {
-    const code = 'fn(a, (b + c), d)'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe('a, (b + c), d')
-  })
-
-  it('handles string literals containing parentheses', () => {
-    const code = `fn(a, ")", b)`
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe(`a, ")", b`)
-  })
-
-  it('returns null when not balanced', () => {
-    const code = 'fn(unclosed'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBeNull()
   })
 })
 

@@ -6,13 +6,15 @@
  * INLINE styles (which happy-dom's getComputedStyle resolves) — class-based
  * computed styles are real-browser territory, verified in the browser twin.
  */
-import { useContext } from '@pyreon/core'
-import { context as coreContext, useMode } from '@pyreon/ui-core'
+import { useColorMode, useContext } from '@pyreon/core'
+import { context as coreContext } from '@pyreon/ui-core'
 import { describe, expect, it } from 'vitest'
 import { expectComputedStyle, normalizeCssValue, renderWithTheme } from '../ui'
 
 function ModeProbe() {
-  return <span data-testid="mode">{() => useMode()}</span>
+  const mode = useColorMode()
+
+  return <span data-testid="mode">{() => mode()}</span>
 }
 
 function ThemeProbe() {

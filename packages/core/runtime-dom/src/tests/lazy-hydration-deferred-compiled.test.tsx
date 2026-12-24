@@ -8,7 +8,7 @@
 import { transformSync } from 'esbuild'
 import { transformJSX } from '@pyreon/compiler'
 import type { ComponentFn } from '@pyreon/core'
-import { Fragment, Suspense, _fuse, _lc, h, lazy } from '@pyreon/core'
+import { Fragment, Suspense, _fuse, h, lazy } from '@pyreon/core'
 import { _bind } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import {
@@ -36,7 +36,7 @@ function build(source: string, opts: Record<string, unknown>, Lazy: unknown): ()
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const deps = { _tpl, _bind, _bindText, _bindDirect, _applyProps, _setAttr, _setClass, _mountSlot, _mountChild, _lc, _fuse, bindPolymorphicText, h, Fragment, Suspense, Lazy }
+  const deps = { _tpl, _bind, _bindText, _bindDirect, _applyProps, _setAttr, _setClass, _mountSlot, _mountChild, _fuse, bindPolymorphicText, h, Fragment, Suspense, Lazy }
   return new Function(...Object.keys(deps), `${body}\nreturn App`)(...Object.values(deps)) as () => unknown
 }
 

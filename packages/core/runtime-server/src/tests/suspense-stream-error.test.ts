@@ -2,8 +2,8 @@ import { h, Suspense } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
 import { renderToStream } from '../index'
 
-async function collectStream(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   while (true) {
     const { value, done } = await reader.read()

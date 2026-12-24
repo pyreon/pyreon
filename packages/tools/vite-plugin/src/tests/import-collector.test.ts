@@ -2,14 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { buildLpihClientScript, resolveLpihCachePath } from '../lpih-bridge'
 import {
   _collectImportedNames,
-  _extractBalancedArgs,
   _getCompatTarget,
   _handleSsrRequest,
   _isPyreonWorkspaceFile,
   _isTruthyEnv,
   _maskCommentsAndStrings,
   _maskStringsAndComments,
-  _skipStringLiteral,
 } from '../internal'
 
 describe('_collectImportedNames', () => {
@@ -84,23 +82,6 @@ describe('_maskCommentsAndStrings — block comment branch (L2025-2029)', () => 
   })
 })
 
-describe('_skipStringLiteral — handles escaped chars (L1355-1356)', () => {
-  it('skips an escaped quote character via j+=2 branch', () => {
-    // String starts at index 0 (the opening quote), escaped quote inside
-    const code = `"escape \\" here"`
-    const end = _skipStringLiteral(code, 0, '"')
-    // Should land on the FINAL closing quote, not the escaped one
-    expect(code[end]).toBe('"')
-    expect(end).toBe(code.length - 1)
-  })
-
-  it('skips an escaped backslash before quote', () => {
-    const code = `"a\\\\" rest`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(code[end]).toBe('"')
-  })
-})
-
 describe('_isPyreonWorkspaceFile (L347-384)', () => {
   it('returns false for empty path / virtual modules (L351)', () => {
     const cache = new Map<string, boolean>()
@@ -133,14 +114,6 @@ describe('_isPyreonWorkspaceFile (L347-384)', () => {
   it('strips query string from id (L349-350)', () => {
     const cache = new Map<string, boolean>([['/abs/packages/foo/src', false]])
     expect(_isPyreonWorkspaceFile('/abs/packages/foo/src/x.ts?vue&type=script', cache)).toBe(false)
-  })
-})
-
-describe('_extractBalancedArgs — unbalanced inside rewriteSignals (L1412-1413)', () => {
-  it('returns null when arg list never closes', () => {
-    // The unbalanced path inside rewriteSignals just continues to the
-    // next match. _extractBalancedArgs returning null is the trigger.
-    expect(_extractBalancedArgs(`a, b, c\nconst x = 1`, 0)).toBeNull()
   })
 })
 
@@ -310,23 +283,3 @@ describe('_getCompatTarget (L390-404)', () => {
     expect(_getCompatTarget('react', '@pyreon/core/jsx-dev-runtime')).toBe('@pyreon/react-compat/jsx-runtime')
   })
 })
-
-describe('_extractBalancedArgs — handles unbalanced parens (L1377)', () => {
-  it('returns null on unclosed parens', () => {
-    expect(_extractBalancedArgs(`a, b, c`, 0)).toBeNull()
-  })
-
-  it('returns the slice when parens close', () => {
-    // Caller passes `start` pointing past the OPENING paren; depth starts at 1.
-    expect(_extractBalancedArgs(`a, b)`, 0)).toBe('a, b')
-  })
-
-  it('handles nested parens correctly', () => {
-    expect(_extractBalancedArgs(`fn(x), y)`, 0)).toBe('fn(x), y')
-  })
-
-  it('handles strings containing closing parens (skipStringLiteral branch)', () => {
-    expect(_extractBalancedArgs(`"a)b", c)`, 0)).toBe('"a)b", c')
-  })
-})
-

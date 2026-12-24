@@ -47,17 +47,20 @@ import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import {
   _collectImportedNames,
-  _computeLineStarts,
-  _extractBalancedArgs,
   _maskComments,
   _maskCommentsAndStrings,
   _maskStringsAndComments,
-  _offsetToLineCol,
-  _reactiveCalleeStarts,
-  _skipStringLiteral,
 } from './source-scan'
+import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction, islandCallOffsets } from './ast-rewrite'
-import { createAppScriptFilter, storeSignalEdits } from './store-hmr'
+import {
+  componentModuleSignals,
+  hotSignalEdits,
+  readReactiveCalls,
+  signalNameEdits,
+  storeSignals,
+} from './reactive-calls'
+import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
   type CollapsibleSite,
@@ -65,6 +68,7 @@ import {
   transformDeferInline,
   transformJSX,
 } from '@pyreon/compiler'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
@@ -276,8 +280,8 @@ export interface PyreonPluginOptions {
 
   /**
    * P0 — opt-in compile-time rocketstyle wrapper collapse. `true` uses
-   * the default provider/theme/mode wiring (PyreonUI + theme +
-   * useMode from @pyreon/ui-core / @pyreon/ui-theme). Pass an object to
+   * the default provider and theme (PyreonUI from @pyreon/ui-core, theme
+   * from @pyreon/ui-theme). The mode is the one rocketstyle reads. Pass an object to
    * override. OFF by default (zero behaviour change). When on, the
    * plugin SSR-resolves every literal-prop call site of a candidate
    * component (real component, light + dark) and the compiler collapses
@@ -446,8 +450,6 @@ export interface PyreonCollapseOptions {
   provider?: { name: string; source: string }
   /** Override the theme object. Default theme@@pyreon/ui-theme. */
   theme?: { name: string; source: string }
-  /** Override the live mode accessor. Default useMode@@pyreon/ui-core. */
-  mode?: { name: string; source: string }
 }
 
 export interface PyreonLpihOptions {
@@ -601,8 +603,14 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     name: 'PyreonUI',
     source: '@pyreon/ui-core',
   }
+  if ('mode' in collapseUserCfg) {
+    console.warn(
+      "[Pyreon] pyreon({ collapse: { mode } }) has no effect since 0.60: a collapsed component reads the same mode as the component itself. Remove the option.",
+    )
+  }
   const collapseTheme = collapseUserCfg.theme ?? { name: 'theme', source: '@pyreon/ui-theme' }
-  const collapseMode = collapseUserCfg.mode ?? { name: 'useMode', source: '@pyreon/ui-core' }
+  // Rocketstyle reads the mode from this context, so a collapsed component does too.
+  const collapseModeContext = { name: 'context', source: '@pyreon/ui-core' }
   const collapseSources = new Set(collapseUserCfg.sources ?? ['@pyreon/ui-components'])
 
   // ── JSX auto-import config ───────────────────────────────────────────────
@@ -683,6 +691,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // consumer running `vite dev` isn't left wondering why nothing collapsed.
   let warnedDevCollapse = false
   let projectRoot = ''
+  let compatServer: CompatPackages | undefined
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -763,7 +772,19 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // Server environments (and test runs) resolve `pyreon-server` before a
     // package's `browser` build: see `./server-condition`.
     configEnvironment(name, config, env) {
-      return serverConditionFor(name, config, env)
+      const server = serverConditionFor(name, config, env)
+      if (name !== 'ssr' || !compatServer || isBuild) return server
+      // Here the export conditions are known, the app's own ones too.
+      const conditions = [...(config.resolve?.conditions ?? []), ...(server?.resolve?.conditions ?? [])]
+
+      return {
+        ...server,
+        optimizeDeps: {
+          include: compatServer.commonjs(conditions),
+          exclude: Object.keys(COMPAT_ALIASES[compat!]),
+          rolldownOptions: { plugins: [requireToImport(compat!)] },
+        },
+      }
     },
 
     configResolved(resolved) {
@@ -789,6 +810,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // Tell Vite's dep scanner not to pre-bundle the aliased framework imports —
       // they resolve to workspace packages via our resolveId hook, not node_modules.
       const compatExclude = compat ? Object.keys(COMPAT_ALIASES[compat]) : []
+      // The server must not hand the framework, or a library that imports it, to Node: see `compat-libraries.ts`.
+      compatServer = compat ? compatPackages(compat, projectRoot) : undefined
       // Auto-detect `@pyreon/*` deps in the consumer's package.json and add
       // them to optimizeDeps.exclude. Vite's deps optimizer pre-bundles
       // node_modules deps via esbuild, but the plugin's `bun` resolve
@@ -876,7 +899,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // chains (zero → runtime-server → core; user `_layout.tsx` →
         // ui-core → core) all converge on the same module instance.
         ssr: {
-          noExternal: [/@pyreon\//],
+          noExternal: [/@pyreon\//, ...(compatServer?.noExternal ?? [])],
         },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
@@ -1217,7 +1240,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // expects an edit to keep, and it never reaches the JSX compile
         // below, where `.tsx` modules get the same rewrite (#5097). Only app
         // modules that import `signal` from a Pyreon package and declare one
-        // at the top level (read from the AST, see `store-hmr.ts`): two
+        // at the top level (read from the AST, see `reactive-calls.ts`): two
         // `includes` calls are the whole cost for every other file. The
         // footer self-accepts, so the module's `dispose` runs and saves the
         // values, then invalidates, so every importer re-executes against the
@@ -1230,10 +1253,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           code.includes('@pyreon/') &&
           isAppScript(id)
         ) {
-          const edits = storeSignalEdits(code, id, id.split('?')[0]!)
-          if (edits.length > 0) {
+          const signals = storeSignals(readReactiveCalls(code, id))
+          if (signals.length > 0) {
             const chain = new SourceMapChain(code, id, hookInput)
-            chain.edit(edits)
+            chain.edit(hotSignalEdits(signals, id))
             chain.append(hmrFooter(id, true))
 
             return { code: chain.code, map: chain.map() }
@@ -1399,7 +1422,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
                 config: {
                   provider: collapseProvider,
                   theme: collapseTheme,
-                  mode: collapseMode,
                 },
               })
               if (!resolved) continue
@@ -1413,7 +1435,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
               })
             }
             if (sites.size > 0) {
-              collapseRocketstyle = { candidates, sites, mode: collapseMode }
+              collapseRocketstyle = { candidates, sites, modeContext: collapseModeContext }
             }
           }
           // After the loop: a capability failure surfaces during `resolve`.
@@ -1507,8 +1529,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // (`dangerouslySetInnerHTML` is raw by design and needs no sanitizer —
       // the check deliberately excludes it via the negative lookbehind on
       // the attribute/key spellings that end in `innerHTML`.)
-      // Tested against the MASKED source (strings + comments blanked, the
-      // same helper `injectSignalNames` uses) and only in PROP position — a
+      // Tested against the MASKED source (strings + comments blanked) and
+      // only in PROP position — a
       // JSX attribute `innerHTML={…}` or an object key `innerHTML:` — never a
       // raw DOM assignment `el.innerHTML = ''` (the `.` lookbehind), which
       // needs no sanitizer. Each false positive pinned a ~1.9 kB gz
@@ -1534,19 +1556,22 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
       // ── Dev-only transforms ────────────────────────────────────────────
       if (!isBuild) {
-        const hmr = hmrEdits(chain.code, id)
-        if (hmr) {
-          chain.edit(hmr.edits)
-          chain.append(hmr.footer)
-        }
-        // Inject debug names + LPIH source locations for signal() calls
-        // not rewritten by HMR. `id` is Vite's resolved module path —
-        // the same path the runtime would have parsed from new Error().
-        // The location is the SOURCE position (traced back through the
-        // compile), not the position in the compiled text.
-        chain.edit(
-          signalNameEdits(chain.code, id, (line, col) => chain.originalPosition(line, col)),
+        // Module-scope signals keep their value across a hot reload; every
+        // other reactive call gets its debug name and source location. `id`
+        // is Vite's resolved module path, the same path the runtime would
+        // have parsed from new Error(). Both sets of edits come from one
+        // parse of the compiled code, so they are applied together.
+        const compiled = readReactiveCalls(chain.code, id)
+        const hot = componentModuleSignals(compiled)
+        const named = signalNameEdits(
+          chain.code,
+          compiled.calls.filter((c) => !hot.some((h) => h === c)),
+          id,
+          (line, col) => chain.originalPosition(line, col),
         )
+        const needsFooter = hot.length > 0 || EXPORT_COMPONENT_RE.test(chain.code)
+        chain.edit([...hotSignalEdits(hot, id), ...named])
+        if (needsFooter) chain.append(hmrFooter(id, hot.length > 0))
       }
 
       // One map from Vite's input to the returned code, through every pass
@@ -1700,280 +1725,11 @@ async function generateProjectContext(root: string, isDisposed: () => boolean): 
 // ── HMR injection ─────────────────────────────────────────────────────────────
 
 /**
- * Regex that detects signal declarations (prefix + variable name).
- * The arguments are extracted via balanced-paren matching in `rewriteSignalEdits`.
- * A brace-depth check filters out matches inside functions/blocks — only
- * module-scope (depth 0) signals are rewritten for HMR state preservation.
- *
- * The optional `<...>` group accepts a TypeScript type parameter so that
- * `signal<T>(initial)` declarations are also rewritten — without it, any
- * generic-typed module-scope signal silently skipped HMR preservation.
- *
- * The inner `(?:[^<>]|<[^<>]*>)*` permits one level of generic nesting
- * (e.g. `signal<Array<Row>>([])`, `signal<Map<string, number>>(m)`).
- * Deeper nesting (`signal<Array<{ id: T<U> }>>(...)`) falls back to
- * not-rewritten — tracked as a follow-up if real consumers need it,
- * but unlikely at module scope where generics are usually shallow.
- */
-const SIGNAL_PREFIX_RE =
-  /^((?:export\s+)?(?:const|let)\s+(\w+)\s*=\s*)signal(?:<(?:[^<>]|<[^<>]*>)*>)?\(/gm
-
-/**
  * Detect whether the module exports any component-like functions
  * (uppercase first letter — standard convention for JSX components).
  */
 const EXPORT_COMPONENT_RE =
   /export\s+(?:default\s+)?(?:function\s+([A-Z]\w*)|const\s+([A-Z]\w*)\s*[=:])/
-
-/**
- * Compute brace depth at position `pos` — returns 0 for module scope.
- * Skips string literals to avoid counting braces inside strings.
- */
-function braceDepthAt(code: string, pos: number): number {
-  let depth = 0
-  for (let i = 0; i < pos; i++) {
-    const ch = code[i]
-    if (ch === '{') depth++
-    else if (ch === '}') depth--
-    else if (ch === '"' || ch === "'" || ch === '`') {
-      i = _skipStringLiteral(code, i, ch)
-    }
-  }
-
-  return depth
-}
-
-/**
- * Rewrite module-scope `signal()` calls to `__hmr_signal()` for state
- * preservation, as edits: only the callee is replaced
- * (`signal(` → `__hmr_signal(id, "name", signal, `), so the arguments and the
- * closing paren keep their mapped positions.
- */
-function rewriteSignalEdits(code: string, moduleId: string): TextEdit[] {
-  const escapedId = JSON.stringify(moduleId)
-  const edits: TextEdit[] = []
-  let m: RegExpExecArray | null = SIGNAL_PREFIX_RE.exec(code)
-  while (m !== null) {
-    const argsStart = m.index + m[0].length
-    const args = _extractBalancedArgs(code, argsStart)
-    if (args === null) {
-      m = SIGNAL_PREFIX_RE.exec(code)
-      continue // unbalanced — skip
-    }
-    // Only rewrite module-scope signals (brace depth 0).
-    if (braceDepthAt(code, m.index) === 0) {
-      const prefix = m[1] ?? ''
-      const name = m[2] ?? ''
-      edits.push({
-        start: m.index + prefix.length,
-        end: argsStart,
-        text: `__hmr_signal(${escapedId}, ${JSON.stringify(name)}, signal, `,
-      })
-    }
-    m = SIGNAL_PREFIX_RE.exec(code)
-  }
-  SIGNAL_PREFIX_RE.lastIndex = 0
-
-  return edits
-}
-
-/** Check if an argument string contains a top-level comma (i.e. has multiple arguments). */
-function hasMultipleArgs(args: string): boolean {
-  let depth = 0
-  for (const ch of args) {
-    if (ch === '(' || ch === '[' || ch === '{') depth++
-    else if (ch === ')' || ch === ']' || ch === '}') depth--
-    else if (ch === ',' && depth === 0) return true
-  }
-
-  return false
-}
-
-/**
- * Inject `{ name?, __sourceLocation: { file, line, col } }` into
- * `signal()` / `computed()` / `effect()` calls that don't already have
- * an options argument. Only runs in dev mode for debugging/devtools.
- *
- * Three forms covered:
- *
- *   `const count = signal(0)` →
- *     `const count = signal(0, { name: "count", __sourceLocation: {...} })`
- *
- *   `const doubled = computed(() => count() * 2)` →
- *     `const doubled = computed(() => count() * 2, { name: "doubled", __sourceLocation: {...} })`
- *
- *   `effect(() => console.log(count()))` →
- *     `effect(() => console.log(count()), { __sourceLocation: {...} })`
- *     (no `name` — anonymous effects have no binding to derive from)
- *
- * Module-scope signals rewritten to __hmr_signal() are naturally skipped
- * because the regex matches `signal(` not `__hmr_signal(`.
- *
- * **LPIH integration**: `__sourceLocation` is consumed by
- * `@pyreon/reactivity`'s `signal()` / `computed()` / `effect()` to skip
- * the `new Error().stack` capture in `_rdRegister` — saves ~2.2µs per
- * creation when devtools is active. The injected literal is byte-for-byte
- * the same info the runtime would have parsed from the stack, so behavior
- * is identical except no stack-parse cost.
- *
- * **Anonymous-effect detection**: `effect(` can also appear as a property
- * access (`obj.effect(...)`), a longer identifier (`sideEffect(...)`), or
- * a previously-injected call (`effect(fn, { ... })`). The unbound-effect
- * pass guards against all three:
- *   - preceded by NOT `[A-Za-z0-9_$.]` (so `.effect`/`sideEffect` skip)
- *   - args do NOT already contain a 2nd arg (`hasMultipleArgs` check)
- *
- * @param code - source text
- * @param moduleId - the file path to embed in the injected `__sourceLocation`.
- *                   Vite passes the resolved module ID (absolute path).
- */
-function signalNameEdits(
-  code: string,
-  moduleId: string,
-  toSource: (line: number, col: number) => { line: number; col: number } | null = () => null,
-): TextEdit[] {
-  // Pre-pass: mask string-literal, template-literal, and comment regions
-  // so the regexes below don't false-fire on `effect(` inside docstrings,
-  // help-text strings, JS-as-text test fixtures, or comments mentioning
-  // reactive primitives. The regex runs against the MASKED code (positions
-  // are preserved), so a match's index points at real code; args extraction
-  // pulls from the ORIGINAL code for accurate output.
-  //
-  // Without this, user code like `const docs = \`effect(() => x)\`` would
-  // get `, { __sourceLocation: ... }` injected INSIDE the template literal,
-  // corrupting the help-text content at runtime.
-  // Both regexes below need a literal `signal(` / `computed(` / `effect(`, and
-  // masking only blanks characters — a module without any of them cannot
-  // match, so skip the full-source mask (and the AST confirmation below).
-  if (!code.includes('signal(') && !code.includes('computed(') && !code.includes('effect(')) {
-    return []
-  }
-  const masked = _maskStringsAndComments(code)
-  // The mask cannot see JSX TEXT (`<Code>effect()</Code>` in a demo), and a
-  // character scanner cannot tell a JSX `<` from less-than reliably. So every
-  // regex hit is CONFIRMED against the AST: only a real call whose callee is
-  // the matched identifier gets the injection. `null` (the file did not parse)
-  // keeps the regex-only behaviour — the pre-existing conservative default.
-  //
-  // The parse is LAZY: it runs on the first regex hit that needs confirming,
-  // so a module with no `signal(`/`computed(`/`effect(` text (~80% of a real
-  // app's .tsx files) never pays a second full parse. That parse cost about
-  // 3x the whole native JSX compile across a 775-file corpus; deferring it
-  // changes no output, because `isRealCall` is only ever asked about a hit.
-  let realCallees: Set<number> | null | undefined
-  const isRealCall = (tokenStart: number): boolean => {
-    if (realCallees === undefined) realCallees = _reactiveCalleeStarts(code, moduleId)
-    return realCallees === null || realCallees.has(tokenStart)
-  }
-
-  // Pass 1: bound forms — `const X = (signal|computed|effect)(…)`.
-  // Extract `X` as the debug name + the reactive primitive kind.
-  const reBound = /(?:const|let)\s+(\w+)\s*=\s*(signal|computed|effect)\(/gm
-  // Pass 2: unbound effect — `effect(() => …)` at statement position,
-  // not following a member-access (.) or identifier char ($_a-zA-Z0-9).
-  // Reactive primitives other than `effect` are rare without binding,
-  // so we skip the bare `signal(` / `computed(` form to stay conservative.
-  const reUnboundEffect = /(?<![\w$.])effect\(/gm
-
-  type Match = {
-    start: number
-    end: number
-    name: string | null
-    args: string
-    matchIdx: number
-  }
-  const matches: Match[] = []
-  // Track call positions covered by pass 1 so pass 2 can skip them.
-  const covered = new Set<number>()
-
-  let m: RegExpExecArray | null = reBound.exec(masked)
-  while (m !== null) {
-    const argsStart = m.index + m[0].length
-    const args = _extractBalancedArgs(code, argsStart)
-    const boundTokenStart = m.index + m[0].length - (m[2]?.length ?? 0) - 1
-    if (args !== null && !hasMultipleArgs(args) && isRealCall(boundTokenStart)) {
-      matches.push({
-        start: argsStart,
-        end: argsStart + args.length,
-        name: m[1] ?? '',
-        args,
-        matchIdx: m.index,
-      })
-      // Mark the `effect(`/`signal(`/`computed(` token start so the
-      // unbound-effect pass doesn't double-process it.
-      const tokStart = m.index + m[0].length - (m[2]?.length ?? 0) - 1
-      covered.add(tokStart)
-    }
-    m = reBound.exec(masked)
-  }
-  reBound.lastIndex = 0
-
-  m = reUnboundEffect.exec(masked)
-  while (m !== null) {
-    if (!covered.has(m.index) && isRealCall(m.index)) {
-      const argsStart = m.index + m[0].length
-      const args = _extractBalancedArgs(code, argsStart)
-      if (args !== null && !hasMultipleArgs(args)) {
-        matches.push({
-          start: argsStart,
-          end: argsStart + args.length,
-          name: null,
-          args,
-          matchIdx: m.index,
-        })
-      }
-    }
-    m = reUnboundEffect.exec(masked)
-  }
-  reUnboundEffect.lastIndex = 0
-
-  if (matches.length === 0) return []
-
-  // Pre-compute line offsets ONCE — avoids O(N²) when many calls share
-  // a file. Each lookup becomes O(log N) via binary search.
-  const lineStarts = _computeLineStarts(code)
-
-  // Each edit INSERTS after the call's arguments, so nothing before it moves.
-  const edits: TextEdit[] = []
-  for (const { end, name, matchIdx } of matches) {
-    // `code` is the COMPILED module; report where the call is in the source
-    // (`toSource` traces back through the transform's map), and fall back to
-    // the compiled position only when it does not map.
-    const here = _offsetToLineCol(matchIdx, lineStarts)
-    const { line, col } = toSource(here.line, here.col) ?? here
-    const locLiteral = `__sourceLocation: { file: ${JSON.stringify(moduleId)}, line: ${line}, col: ${col} }`
-    const inner = name !== null ? `name: ${JSON.stringify(name)}, ${locLiteral}` : locLiteral
-    edits.push({ start: end, end, text: `, { ${inner} }` })
-  }
-
-  return edits
-}
-
-/**
- * The HMR rewrite of `code`: edits for module-scope signals plus a footer to
- * append, or `null` when the module needs no HMR wiring.
- */
-function hmrEdits(code: string, moduleId: string): { edits: TextEdit[]; footer: string } | null {
-  // `includes` first — the regex needs the literal `signal` and scans line by line.
-  const mentionsSignal = code.includes('signal')
-  const regexHit = mentionsSignal && SIGNAL_PREFIX_RE.test(code)
-  SIGNAL_PREFIX_RE.lastIndex = 0
-  // The top-level declarations read from the AST, as for a `.ts` store: a
-  // typed binding and several declarators in one statement included. The
-  // line regex stays the fallback for a module whose `signal` is not a direct
-  // Pyreon import the AST pass recognises.
-  const astEdits = mentionsSignal ? storeSignalEdits(code, moduleId, moduleId.split('?')[0]!) : []
-  const hasSignals = regexHit || astEdits.length > 0
-
-  const hasComponentExport = EXPORT_COMPONENT_RE.test(code)
-
-  // Only inject HMR if the module exports components or has module-scope signals
-  if (!hasComponentExport && !hasSignals) return null
-
-  const edits = astEdits.length > 0 ? astEdits : regexHit ? rewriteSignalEdits(code, moduleId) : []
-
-  return { edits, footer: hmrFooter(moduleId, hasSignals) }
-}
 
 /**
  * The HMR footer of a module: dispose (saving module-scope signal values when
@@ -2276,8 +2032,8 @@ interface IslandDecl {
  * prescans (signal exports, `island()` declarations). ONE walker for both —
  * they were duplicated, and a fix landed in one of them and not the other.
  *
- * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT — i.e.
- * at the walk root or beside a `package.json`. Skipping every directory of
+ * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT
+ * (`isBuildOutput`). Skipping every directory of
  * that name at any depth made `src/lib/store.ts` (the `$lib` / shadcn
  * convention) invisible: its exported signal then rendered as its own
  * function SOURCE, non-reactively, in every importer, because a plain `.ts`
@@ -2299,14 +2055,8 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
     } catch {
       return // permission error / race — skip the directory
     }
-    const isPackageRoot = dir === root || existsSync(pathJoin(dir, 'package.json'))
     for (const entry of entries) {
-      if (
-        entry.startsWith('.') ||
-        entry === 'node_modules' ||
-        (isPackageRoot && (entry === 'dist' || entry === 'lib' || entry === 'build'))
-      )
-        continue
+      if (entry.startsWith('.') || entry === 'node_modules' || isBuildOutput(dir, entry, entries)) continue
       const full = pathJoin(dir, entry)
       try {
         const stat = statSync(full)

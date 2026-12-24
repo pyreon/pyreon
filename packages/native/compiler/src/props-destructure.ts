@@ -20,8 +20,9 @@
  * lowered by the parser and is left untouched.
  */
 
-import { parseSync } from 'oxc-parser'
-import { type Edit, applyEdits, collectAllIdentifierNames, collectNestedBindings, lineEnd, walkRefs } from './inline-hooks'
+import { collectAllIdentifierNames, collectNestedBindings, lineEnd, walkRefs } from './inline-hooks'
+import { applyEdits, type Edit } from './source-trace'
+import { parseModule } from './module-language'
 
 type Node = any
 
@@ -44,7 +45,7 @@ const COMPONENT_NAME = /^[A-Z]/
 export function rewritePropsDestructuring(source: string, filename: string): PropsDestructureResult | null {
   // Cheap gate: no destructuring pattern anywhere means nothing to do.
   if (!/[({,]\s*\{/.test(source) && !/(const|let)\s*\{/.test(source)) return null
-  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(filename, source)
   if (parsed.errors.length > 0) return null
   const edits: Edit[] = []
   const warnings: string[] = []
@@ -185,9 +186,25 @@ function readPattern(pattern: Node, source: string): Entry[] | string {
   return entries.length > 0 ? entries : 'is empty'
 }
 
+/**
+ * Defaults that bind looser than `??` (or cannot stand beside it): `a ?? c ? x : y` is `(a ?? c) ? x : y`, and `??`
+ * mixed with `||` / `&&` without parentheses is a syntax error (#5208).
+ */
+const LOOSER_THAN_COALESCE = new Set([
+  'ConditionalExpression',
+  'LogicalExpression',
+  'AssignmentExpression',
+  'SequenceExpression',
+  'ArrowFunctionExpression',
+  'YieldExpression',
+])
+
 function read(propsName: string, e: Entry): string {
   const access = `${propsName}.${e.key}`
-  return e.defaultText === undefined ? access : `(${access} ?? ${e.defaultText})`
+  if (e.defaultText === undefined) return access
+  const grouped = LOOSER_THAN_COALESCE.has(e.defaultNode?.type as string) ? `(${e.defaultText})` : e.defaultText
+
+  return `(${access} ?? ${grouped})`
 }
 
 function freshName(fn: Node, base: string): string {

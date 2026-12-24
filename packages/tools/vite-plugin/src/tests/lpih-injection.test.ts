@@ -454,7 +454,7 @@ describe('_maskStringsAndComments', () => {
   })
 })
 
-describe('injectSignalNames — string-region false-positive prevention', () => {
+describe('debug names — string-region false-positive prevention', () => {
   it('does NOT inject into `effect(` inside a template literal (docstring)', async () => {
     const code = `import { signal } from "@pyreon/reactivity"
 export function App() {

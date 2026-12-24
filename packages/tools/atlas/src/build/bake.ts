@@ -197,6 +197,7 @@ export function splitBakedRpc(baked: BakedRpc, root: string): SplitBakedRpc {
     files.set(file, entry)
     index[key] = file
   }
+
   return { inline, files, index }
 }
 
@@ -211,8 +212,10 @@ export function relativizePaths<T>(value: T, root: string): T {
       for (const [k, inner] of Object.entries(v)) out[k] = walk(inner)
       return out
     }
+
     return v
   }
+
   return walk(value) as T
 }
 

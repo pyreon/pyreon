@@ -62,7 +62,7 @@
     "storybook": ">=8.0.0"
   },
   "dependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^"
   },

@@ -53,9 +53,7 @@ async function run(fn: () => Promise<number>): Promise<{ code: number; out: stri
     chunks.push(a.map(String).join(' '))
   })
   const stdout = stdoutToConsoleLog()
-  const err = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => {
-    chunks.push(a.map(String).join(' '))
-  })
+  const err = vi.spyOn(process.stderr, 'write').mockImplementation((text) => chunks.push(String(text)) > 0)
   const code = await fn()
   log.mockRestore()
   stdout.mockRestore()
@@ -144,6 +142,7 @@ describe('check expands its path arguments', () => {
     // The empty-scan failure: exiting 0 with no findings for a typo'd
     // path is indistinguishable from a clean project.
     const r = await run(() => check({ paths: ['src/nope.ts'], cwd, json: false, fix: false }))
+    expect(r.code).toBe(1)
     expect(r.out.toLowerCase(), 'the bad path must be named').toContain('not found')
   })
 

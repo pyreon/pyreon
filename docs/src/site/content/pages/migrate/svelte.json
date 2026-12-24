@@ -9,15 +9,15 @@
   },
   "covers": [
     "`svelte/store`: `writable`, `readable`, `derived`, `readonly`, `get`, with Svelte's lazy start and stop and its equality check.",
-    "`svelte`: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`.",
+    "`svelte`: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `untrack`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createContext`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`.",
     "Control-flow components re-exported for JSX: `<For>`, `<Show>`, `<Switch>`, `<Match>`, `<ErrorBoundary>`, `<Suspense>`."
   ],
   "doesNotCover": [
     "The `.svelte` compiler: single-file components, rune syntax (`$state`, `$derived`, `$effect`), `$:` statements and `$store` auto-subscription.",
     "`<svelte:component>` and `<svelte:element>`.",
-    "`onDestroy` (and an `onMount` cleanup) also fires when a parent re-renders, not only on real unmount.",
+    "A parent that renders again makes the elements of its child components anew. `onMount` does not run again for them, and `onDestroy` runs once, when the component is removed.",
     "`beforeUpdate` / `afterUpdate` run after the first render only, not on every update.",
-    "`getAllContexts()` returns an empty `Map`; `createEventDispatcher` reaches the direct parent only, with no bubbling.",
+    "`createEventDispatcher` reaches the direct parent only, with no bubbling.",
     "The `create-zero` scaffold has no Svelte option; set the plugin up by hand."
   ],
   "install": "npm install @pyreon/svelte-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",

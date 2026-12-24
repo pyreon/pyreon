@@ -28,6 +28,7 @@
       "import": "./lib/client.js",
       "types": "./lib/types/client.d.ts"
     },
+    "./islands-registry": "./types/islands-registry.d.ts",
     "./paths": {
       "bun": "./src/paths.ts",
       "import": "./lib/paths.js",
@@ -42,6 +43,7 @@
   "files": [
     "lib",
     "!lib/analysis",
+    "types",
     "src",
     "README.md",
     "LICENSE"

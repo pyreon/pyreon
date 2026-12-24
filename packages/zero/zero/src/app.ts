@@ -1,5 +1,6 @@
 import type { ComponentFn, Props } from '@pyreon/core'
-import { Fragment, h } from '@pyreon/core'
+import { Fragment, h, nativeCompat } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
 import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
@@ -165,7 +166,7 @@ export function createApp(options: CreateAppOptions) {
       '[Pyreon] `createApp({ layout })` was passed a component that is ALSO a parent route in the matched chain (likely an fs-router `_layout.tsx`). The explicit `layout` option is being ignored to prevent double-mount. Remove the `layout` argument from `createApp`/`startClient` — the fs-router-emitted route handles it.',
     )
   }
-  const Layout = hasLayoutInRoutes ? DefaultLayout : (options.layout ?? DefaultLayout)
+  const layout = hasLayoutInRoutes ? undefined : options.layout
 
   // App is router-AGNOSTIC. The RouterProvider lives at the CALL SITE
   // (createHandler in production SSR, renderSsr in dev, renderPath in SSG)
@@ -185,13 +186,16 @@ export function createApp(options: CreateAppOptions) {
   // router is fresh each time. Production `createServer` calls
   // `createApp` ONCE at module init, so the bug is production-only.
   // Fix: drop the inner RouterProvider; every caller supplies its own.
-  function App() {
+  // `nativeCompat`: a component of ours, also in a compat app. The layout is the app's.
+  const App = nativeCompat(function App() {
+    const Layout = layout ? _appComponent(layout) : DefaultLayout
+
     return h(
       HeadProvider,
       null,
       h(Layout, null, h(RouterView as ComponentFn<Props>, null)),
     )
-  }
+  })
 
   return { App, router }
 }

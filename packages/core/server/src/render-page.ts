@@ -36,6 +36,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { renderWithHead } from '@pyreon/head/ssr'
 import type { Router } from '@pyreon/router'
 import {
@@ -279,7 +280,7 @@ export async function renderPage(
     const app = h(
       RouterProvider as unknown as ComponentFn,
       { router } as never,
-      h(App, null),
+      h(_appComponent(App), null),
     )
     // Per-request CSP nonce (set by e.g. zero's `cspMiddleware` onto
     // `useRequestLocals().cspNonce`). Read ONCE here — the single string-mode

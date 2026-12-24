@@ -13,7 +13,7 @@
 // method AND a path, and every `opts` key outside `headers` / `response` is
 // named rather than ignored.
 import { describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
+import { transform, transformOrRefusal } from './first-party-plugins'
 
 const P = '@pyreon/primitives'
 
@@ -40,6 +40,17 @@ const bakedUrl = (decl: string, call: string, client?: string): string =>
 
 const warns = (decl: string, call: string, client?: string): string[] => run(decl, call, client).warnings
 
+/**
+ * The reasons a call that cannot lower gives. The view reads `u`, so since #5162 its declaration is refused with them (a
+ * `[Pyreon]` compile error) instead of a warning plus an emit reading a `u` nothing declares.
+ */
+const declined = (decl: string, call: string, client?: string): string[] => {
+  const r = transformOrRefusal(app(decl, call, client), { target: 'swift' })
+  expect(r.refused).toMatch(/^\[Pyreon\] `u` is read in S/)
+
+  return r.warnings
+}
+
 const EP = `const ep = api.endpoint('GET /users')`
 
 describe('endpoint DECLARATION recognition', () => {
@@ -50,17 +61,17 @@ describe('endpoint DECLARATION recognition', () => {
   it('a member call that is not `.endpoint` does not register', () => {
     // `api.request(...)` is a plausible neighbour; treating it as an endpoint
     // would bake a URL for a call that never had one.
-    const w = warns(`const ep = api.request('GET /users')`, 'ep()')
+    const w = declined(`const ep = api.request('GET /users')`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a NON-LITERAL spec does not register', () => {
-    const w = warns(`const SPEC = 'GET /users'\nconst ep = api.endpoint(SPEC)`, 'ep()')
+    const w = declined(`const SPEC = 'GET /users'\nconst ep = api.endpoint(SPEC)`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a spec with no space carries no path, so it does not register', () => {
-    const w = warns(`const ep = api.endpoint('GET')`, 'ep()')
+    const w = declined(`const ep = api.endpoint('GET')`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
@@ -130,7 +141,7 @@ describe('endpoint DECLARATION recognition', () => {
 
 describe('endpoint baseUrl resolution', () => {
   it('a computed baseUrl names the client and keeps the call on web', () => {
-    const w = warns(EP, 'ep()', 'createHttp({ baseUrl: compute() })')
+    const w = declined(EP, 'ep()', 'createHttp({ baseUrl: compute() })')
     expect(w.some((m) => m.includes('needs a LITERAL baseUrl on client api'))).toBe(true)
   })
 
@@ -139,7 +150,7 @@ describe('endpoint baseUrl resolution', () => {
   })
 
   it('an unknown callee is not an endpoint call at all — no warning about ours', () => {
-    const w = warns(EP, 'somethingElse()')
+    const w = declined(EP, 'somethingElse()')
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
   })
 })
@@ -207,17 +218,17 @@ describe('endpoint call-site `params`', () => {
   })
 
   it('a MISSING param bails and says the web throws for this shape too', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, `ep({})`)
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, `ep({})`)
     expect(w.some((m) => m.includes('needs the `id` path parameter'))).toBe(true)
   })
 
   it('an EXPLICITLY nullish param is treated as missing', () => {
-    expect(warns(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: null } })`)
+    expect(declined(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: null } })`)
       .some((m) => m.includes('needs the `id` path parameter'))).toBe(true)
   })
 
   it('a RUNTIME param under useFetch names useQuery as the hook to reach for', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: runtime } })`)
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: runtime } })`)
     expect(w.some((m) => m.includes('ONE-SHOT native task') && m.includes('useQuery'))).toBe(true)
   })
 })
@@ -288,7 +299,7 @@ describe('endpoint call-site `json` and `headers`', () => {
 
 describe('endpoint call-site — every other option is NAMED', () => {
   it('a call argument that is not an object literal bails loudly', () => {
-    const w = warns(EP, `ep(ARGS)`)
+    const w = declined(EP, `ep(ARGS)`)
     expect(w.some((m) => m.includes('the call argument is not an object literal'))).toBe(true)
   })
 
@@ -346,7 +357,7 @@ describe('object-literal KEY spellings on the endpoint path', () => {
   })
 
   it('a computed key that is only known at runtime is NAMED, never read as a parameter', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, 'ep({ params: { [k]: "x" } })')
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, 'ep({ params: { [k]: "x" } })')
     expect(w.some((m) => m.includes('the `params` key `[k]` is computed'))).toBe(true)
   })
 })
@@ -364,13 +375,13 @@ describe('numeric object keys on the client and the params object', () => {
   })
 
   it('a MEMBER-expression call is not an endpoint call — resolution needs a bare name', () => {
-    const w = warns(EP, `api.ep({ query: { a: 1 } })`)
+    const w = declined(EP, `api.ep({ query: { a: 1 } })`)
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a bare call to an UNREGISTERED name is not ours either', () => {
-    const w = warns(EP, `other({ query: { a: 1 } })`)
+    const w = declined(EP, `other({ query: { a: 1 } })`)
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
   })
 })

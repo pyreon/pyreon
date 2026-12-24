@@ -315,8 +315,8 @@ If one of your plain objects legitimately uses `__pyreon_t` as an own key, the c
 Under `@pyreon/vite-plugin`, the client-side registry is **auto-discovered from your source**. The plugin pre-scans for `island(() => import('PATH'), { name, hydrate })` calls and emits a virtual module you import in your entry. This is enabled by default (`pyreon({ islands: true })` is the default; only `pyreon({ islands: false })` opts out).
 
 ```ts title="src/entry-client.ts"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module — provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(registry)
@@ -394,8 +394,8 @@ A zero page whose only interactive parts are islands can skip the app entirely: 
 Without zero, a route declares `meta: { hydrate: 'islands' }` and `createHandler` renders it the same way. Tell `@pyreon/server`'s `startClient` what to run on such a page instead of the app:
 
 ```ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry)) })
@@ -425,8 +425,8 @@ Ending an island means, depending on how far it got:
 Navigating back to the page mounts one fresh instance; an island is never hydrated twice, even if `hydrateIslands()` runs again without its cleanup.
 
 ```ts title="entry-client.ts (static islands page)"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 const cleanup = hydrateIslandsAuto(registry)

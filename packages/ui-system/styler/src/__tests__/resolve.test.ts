@@ -256,6 +256,42 @@ describe("normalizeCSS", () => {
     it("removes redundant semicolons after }", () => {
       expect(normalizeCSS(".foo { color: red; }; .bar { }")).toBe(".foo { color: red; } .bar { }")
     })
+
+    it.each([
+      ["a value in braces", "--x: {a:b}; color: red;"],
+      ["no spaces", "--x:{a:b};padding:0"],
+      ["a list in the braces", '--j: {"a":[1,2]}; margin: 0;'],
+      ["braces in braces", "--x: {a:b;c:{d:e};f:{}}; margin: 1px; color: blue"],
+      ["two pairs of braces", "--x: {a:b} {c:d}; color: red;"],
+      ["braces in parentheses", "--x: ({a:b}); color: red;"],
+      ["an escape in the name", "--a\\:b: {a:b}; --\\31 c: {a:b}; color: red;"],
+      ["in a nested rule", "&:hover { --x: {a:b}; color: red; } margin: 0;"],
+      ["before an at-rule", "--x: {a:b}; @media (min-width: 1px) { color: red; } margin: 0;"],
+      ["an escaped brace", "--x: a\\}; color: red;"],
+      ["a descriptor of @property", '@property --x { syntax: "*"; initial-value: {a:b}; inherits: false; }'],
+      ["a descriptor of @function", "@function --f() { result: {a:b}; --y: 1; }"],
+      ["braces directly behind the colon", "x:{a:b;c:{d:e}}; color: red;"],
+      ["a brace in a string", 'content: "};"; color: red;'],
+      ["semicolons in a string and a url()", 'content: ";;{;"; background: url(a;;b);'],
+    ])("keeps the semicolon after the value of a declaration: %s", (_name, text) => {
+      expect(normalizeCSS(text)).toBe(text)
+    })
+
+    it.each([
+      ["--x: {a:b}; ; color: red", "--x: {a:b}; color: red"],
+      ["--x /* n */ : {a:b} ; color: red;", "--x : {a:b}; color: red;"],
+      ["--x: {a:b};; a {b:c};d {e:f};", "--x: {a:b}; a {b:c}d {e:f}"],
+      // Without the two dashes, a brace that is not directly behind the colon opens a block.
+      ["x: y {a:b}; color: red;", "x: y {a:b} color: red;"],
+      ["x\\: {a:b}; color: red;", "x\\: {a:b} color: red;"],
+      ["a:; {b:c}; d {e:f}", "a:; {b:c} d {e:f}"],
+      ["a{color:red};b{color:blue}", "a{color:red}b{color:blue}"],
+      ["&:hover{color:red};margin:0", "&:hover{color:red}margin:0"],
+      ["@media print{a{color:red}};b{color:blue}", "@media print{a{color:red}}b{color:blue}"],
+      [".a--b:hover{color:red};.c{d:e}", ".a--b:hover{color:red}.c{d:e}"],
+    ])("removes only the redundant ones: %s", (text, expected) => {
+      expect(normalizeCSS(text)).toBe(expected)
+    })
   })
 
   describe("edge cases", () => {

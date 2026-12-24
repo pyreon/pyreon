@@ -27,7 +27,7 @@ around Solid's compiler:
   `readonly`
 - **`svelte`** — `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`,
   `tick`, `setContext`, `getContext`, `hasContext`, `getAllContexts`,
-  `createEventDispatcher`, `mount`, `unmount`, `flushSync`
+  `createContext`, `createEventDispatcher`, `untrack`, `mount`, `unmount`, `flushSync`
 - **control flow** — `Show`, `For`, `Switch`, `Match`, `Suspense`,
   `ErrorBoundary` (re-exported from `@pyreon/core`)
 
@@ -69,9 +69,10 @@ to Svelte; the genuine differences:
 | Update model                                          | Fine-grained, compiler-generated targeted DOM updates              | The compat component **re-renders its subtree** (teardown + rebuild) on store change — output is correct, but not Svelte's per-binding patch                                                                                                                                    |
 | `onDestroy` / `onMount` cleanup                       | Fires once, on unmount                                              | Fires once, when the component is **removed**, not on a parent re-render that keeps it. The body re-runs on every re-render, so create resources in `onMount`, not in the body (see the note below) |
 | `beforeUpdate` / `afterUpdate`                        | Run before / after **every** reactive update                       | Map to a **post-first-render hook only** — the wrapper re-renders by teardown + rebuild (no per-update diff), so they do **not** re-fire per update                                                                                                                             |
-| `getAllContexts()`                                    | Returns the full `Map` of provided context                         | Returns a **fresh empty `Map`** (best-effort stub) — Pyreon contexts are not enumerable per-component. `setContext` / `getContext` / `hasContext` resolve correctly; only enumerate-everything is unsupported                                                                   |
 | `createEventDispatcher`                               | Compiler-forwarded `on:foo`, bubbles across the component tree     | Forwards to the **direct parent's** matching prop (`on<Type>` / `on:<type>` / `on<type>`) with a `CustomEvent`; **no cross-level bubbling, no `on:foo` compiler transform**. Props are captured at the `createEventDispatcher()` call site                                       |
 | Control flow                                          | `{#if}` / `{#each}` / `{#await}` block syntax                      | `<Show>` / `<For>` / `<Suspense>` etc. re-exported from `@pyreon/core` (recognized as native, not wrapped)                                                                                                                                                                     |
+
+An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Svelte: `disabled={error}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there.
 
 :::note{title="onDestroy and an onMount cleanup run once, on removal"}
 A compat component re-renders by **teardown + rebuild** of its subtree. A
@@ -102,12 +103,22 @@ function Live() {
 
 When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/svelte-compat` keeps the child's hook state (an `onMount` that already ran, a cached store subscription) by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though: `onMount` does not run again (and `onDestroy` does not run, since the child lives on), so an element captured in `onMount` is left detached. A child that was removed and is shown again starts fresh, with its own `onMount`. The component body runs again on every parent re-render, so create timers and subscriptions in `onMount`, not in the body: a timer the body starts on each render is cleared only by the cleanup of the render that is current when the component is removed. Svelte keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
 
+The component's own elements are made again too, so an element ref gets `null` and the new element on each update. A ref that writes a store the component shows renders it once more only when its element appears or goes.
+
 What works today:
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Keep state that must survive in a store, or in a signal created outside the component. A component that subscribes to a store in its body renders again when the store changes. It does not follow a signal that way: read the signal in a function, `{() => count()}`, because `{count()}` keeps the old value.
 - Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
 
 Real reconciliation, which updates children in place, is planned.
+
+## Pyreon's own hooks in a component
+
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. They belong to one run of its body. When the state of the component changes, the body runs again: what the last run set up ends, and the new run sets it up anew.
+
+`onMount()` runs again after every run of the body. To load data once, use `onMount()` of `svelte`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+
+So a `signal()` or a `useForm()` made in the body starts over when that happens. Keep state that has to last in a store outside the component. A component marked with [`nativeCompat()`](/docs/native-compat) runs its body once, as in Pyreon, until a component around it renders again. It cannot use the hooks of this layer.
 
 ## Installation
 
@@ -179,7 +190,7 @@ In Svelte the script of a component runs once. Here the body runs again on every
 
 **With TypeScript**, set `"jsxImportSource": "@pyreon/svelte-compat"` in `tsconfig.json` and import from `@pyreon/svelte-compat`, as the examples below do.
 
-A component written for Pyreon itself needs one extra step in such an app: see [Your own Pyreon components](/docs/native-compat#your-own-pyreon-components).
+Pyreon's own hooks work in these components too, once for each run of the body: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
 ### Two import surfaces
 
@@ -452,6 +463,11 @@ path exists so *existing* Svelte store code ports without a rewrite.
 
 ## Lifecycle
 
+**On a server**, as in Svelte, only `onDestroy` runs, when the request ends:
+after the render, or at the end of your own `runWithRequestContext`. `onMount`,
+`beforeUpdate` and `afterUpdate` do not. The component also lets go of the
+stores it subscribed to.
+
 ### `onMount`
 
 ```ts
@@ -567,12 +583,28 @@ count.set(42)
 await tick() // queued re-renders / microtasks have flushed
 ```
 
+### `untrack`
+
+```ts
+function untrack<T>(fn: () => T): T
+```
+
+Returns `fn()`. What it reads does not make the effect around it run again.
+Here that is a Pyreon `effect()` or `computed()` that reads signals; a store
+is followed only through `subscribe`.
+
+```ts
+import { effect } from '@pyreon/reactivity'
+import { untrack } from '@pyreon/svelte-compat'
+
+effect(() => save(document(), untrack(() => user()))) // runs again for `document` only
+```
+
 ## Context
 
 Svelte's context is keyed by an arbitrary value (commonly a `Symbol`).
-The compat layer backs each key with a Pyreon context registered in a
-global registry, so `setContext` / `getContext` / `hasContext` resolve
-through Pyreon's context tree.
+The keys themselves are compared, and `setContext` / `getContext` /
+`hasContext` resolve through Pyreon's context tree.
 
 ### `setContext`
 
@@ -597,8 +629,8 @@ Reads the nearest value provided up-tree for `key`.
 function hasContext(key: unknown): boolean
 ```
 
-Reports whether a value was provided up-tree for `key` (true when the
-resolved value is not `undefined`).
+Reports whether `key` was set in this component or above it, also when the
+value is `undefined`.
 
 ```tsx
 import { setContext, getContext, hasContext } from '@pyreon/svelte-compat'
@@ -623,16 +655,41 @@ function Consumer() {
 function getAllContexts<T extends Map<unknown, unknown>>(): T
 ```
 
-Best-effort — returns an empty `Map`. See the boundary note.
+Returns the contexts of the current component as a `Map`: what it sets
+itself and what it inherits, the nearest value for each key. Use it to pass
+the contexts on to a component you mount yourself:
 
-:::warning{title="getAllContexts returns an empty Map"}
-Pyreon contexts are not enumerable per-component, so `getAllContexts`
-cannot reconstruct the set of all provided keys and returns an empty
-`Map`. `setContext` / `getContext` / `hasContext` resolve correctly —
-only the *enumerate-everything* operation is unsupported. If you relied
-on `getAllContexts` to forward context to a dynamically-created child
-component, pass the values explicitly through the relevant keys instead.
-:::
+```ts
+const contexts = getAllContexts()
+onMount(() => {
+  const dialog = mount(Dialog, { target: document.body, context: contexts })
+  return () => unmount(dialog)
+})
+```
+
+### `createContext`
+
+```ts
+function createContext<T>(): [get: () => T, set: (context: T) => T, has: () => boolean]
+```
+
+One context with its type and without a key. `get` throws when no component
+set it here or above; ask with `has` first where that can happen.
+
+```tsx
+import { createContext } from '@pyreon/svelte-compat'
+
+const [getUser, setUser] = createContext<{ name: string }>()
+
+function Page() {
+  setUser({ name: 'Ada' })
+  return <Greeting />
+}
+
+function Greeting() {
+  return <p>Hello {getUser().name}</p>
+}
+```
 
 ## Events — `createEventDispatcher`
 
@@ -714,12 +771,8 @@ const instance = mount(App, {
 unmount(instance)
 ```
 
-:::note
-The `context` option is accepted for API-shape parity with Svelte 5's
-`mount`. Context for the mounted tree is established the Pyreon way —
-through `setContext` inside the component, or a provider component — not
-via a pre-seeded `Map`.
-:::
+`context` holds the contexts the component starts with, as `getContext` and
+`hasContext` read them.
 
 ### `unmount`
 
@@ -737,19 +790,19 @@ safe no-op.
 function flushSync<T>(fn?: () => T): T | undefined
 ```
 
-Runs `fn` (if provided) and returns its result. Pyreon batches reactive
-work synchronously, so this is effectively just invoking `fn` — the
-"flush" Svelte 5 needs after a synchronous state change is already
-guaranteed by Pyreon's synchronous notify model.
+Runs `fn` (if provided) and returns its result. Before it returns, the
+components that wait for a re-render have rendered and the `onMount` callbacks
+that wait have run, so the page is up to date in the next line.
 
 ```ts
 import { flushSync } from '@pyreon/svelte-compat'
 
-const result = flushSync(() => {
-  count.set(1)
-  return get(count) // 1 — already applied
-})
+flushSync(() => items.update((all) => [...all, item]))
+list.scrollTop = list.scrollHeight // the new row is on the page
 ```
+
+In a component body and in a `ref` callback it only runs `fn`: the page is
+being built there.
 
 ## Control flow
 
@@ -793,7 +846,7 @@ function List(props: { items: () => Item[]; status: () => string }) {
 
 ## Pyreon components in a Svelte compat app
 
-Components from `@pyreon/*` packages work as they are. A component that you write for Pyreon yourself needs `nativeCompat` around it, see [Pyreon components in compat apps](/docs/native-compat#your-own-pyreon-components).
+Components from `@pyreon/*` packages work as they are. Put `nativeCompat` around a component that you write for Pyreon yourself, see [Pyreon components in compat apps](/docs/native-compat#your-own-pyreon-components).
 
 ## Migration
 
@@ -857,9 +910,8 @@ import { writable, derived, get } from '@pyreon/svelte-compat/store'
 2. **Lifecycle** — swap `svelte` → `@pyreon/svelte-compat`. `onMount` /
    `onDestroy` / `tick` are exact. Audit `beforeUpdate` / `afterUpdate`:
    they map to a post-first-render hook, not per-tick (see the boundary).
-3. **Context** — `setContext` / `getContext` / `hasContext` port
-   directly. Replace any `getAllContexts` usage with explicit per-key
-   passing — it returns an empty `Map`.
+3. **Context** — `setContext` / `getContext` / `hasContext` /
+   `getAllContexts` port directly.
 4. **Events** — `createEventDispatcher` ports, but the parent must pass
    the handler as a prop (`onFoo` / `on:foo`); there is no `on:foo`
    bubbling across levels.
@@ -895,14 +947,16 @@ import { writable, derived, get } from '@pyreon/svelte-compat/store'
 | `beforeUpdate(fn)`               | `(fn: () => void) => void`                                        | Runs once before the first render commits (see boundary — not per-tick).                                 |
 | `afterUpdate(fn)`                | `(fn: () => void) => void`                                        | Runs after the first render, on top of `onMount` (see boundary — not per-tick).                          |
 | `tick()`                         | `() => Promise<void>`                                            | Resolves after the current microtask.                                                                    |
-| `setContext(key, context)`       | `(key: unknown, context: T) => T`                                | Provides a value for descendants; returns it.                                                            |
-| `getContext(key)`                | `(key: unknown) => T`                                            | Reads the nearest provided value up-tree.                                                                 |
-| `hasContext(key)`                | `(key: unknown) => boolean`                                      | Whether a value was provided up-tree (resolved value not `undefined`).                                   |
-| `getAllContexts()`               | `() => Map<unknown, unknown>`                                    | Best-effort — returns an empty `Map` (see boundary).                                                     |
+| `untrack(fn)`                    | `(fn: () => T) => T`                                             | Runs `fn`; what it reads is not followed.                                                               |
+| `setContext(key, context)`       | `(key: unknown, context: T) => T`                                | Sets a value for this component and those below it; returns it.                                          |
+| `getContext(key)`                | `(key: unknown) => T`                                            | Reads the nearest value set for `key`.                                                                    |
+| `hasContext(key)`                | `(key: unknown) => boolean`                                      | Whether `key` was set here or above, also to `undefined`.                                                |
+| `getAllContexts()`               | `() => Map<unknown, unknown>`                                    | The contexts of this component as a `Map`, with those it inherits.                                       |
+| `createContext()`                | `() => [get, set, has]`                                          | One typed context without a key; `get` throws when it was not set.                                       |
 | `createEventDispatcher()`        | `() => (type, detail?) => boolean`                              | Returns `dispatch(type, detail?)`; forwards to the parent's `on<Type>` / `on:<type>` / `on<type>` prop with a `CustomEvent`; returns `!defaultPrevented`. |
 | `mount(Component, options)`      | `(Component, { target, props?, context? }) => P`                | Svelte-5 client API — mounts a component into `target`; returns the props object (carries the disposer). |
 | `unmount(mounted)`               | `(mounted: Record<symbol, unknown>) => void`                    | Disposes a component mounted via `mount`; no-op on a non-mounted object.                                 |
-| `flushSync(fn?)`                 | `(fn?: () => T) => T \| undefined`                              | Runs `fn` and returns its result (Pyreon batches synchronously).                                         |
+| `flushSync(fn?)`                 | `(fn?: () => T) => T \| undefined`                              | Runs `fn`, then the re-renders and `onMount` callbacks that wait; returns the result of `fn`.            |
 
 ### Control flow (re-exported from `@pyreon/core`)
 
@@ -938,9 +992,6 @@ import { writable, derived, get } from '@pyreon/svelte-compat/store'
   (no per-update diff). They do not re-fire on each store-driven
   re-render. Most Svelte interop uses `onMount` / `onDestroy`, which are
   exact.
-- **`getAllContexts`** returns an empty `Map` (Pyreon contexts are not
-  enumerable per-component). `setContext` / `getContext` / `hasContext`
-  resolve correctly.
 - **`createEventDispatcher`** forwards to the parent's matching prop
   (`onFoo` / `on:foo` / `onfoo`) — no bubbling across component levels,
   no `on:foo` compiler forwarding.

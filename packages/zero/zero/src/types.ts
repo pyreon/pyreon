@@ -518,10 +518,12 @@ export interface ZeroConfig {
      * Phase 6 — how the styler's collected CSS ships on prerendered pages.
      * `'inline'` (default): the full rule set inlined in a `<style>` tag
      * per page — self-contained pages, but the CSS bytes are re-downloaded
-     * with every page's HTML. `'asset'`: the rule set is written ONCE to a
-     * content-hashed `assets/pyreon-ssg.<hash>.css` and every page links
-     * it — pages share the browser-cached file (HTML shrinks by the full
-     * sheet per page; one extra request on first visit).
+     * with every page's HTML. `'asset'`: each distinct rule set is written
+     * ONCE to a content-hashed `assets/pyreon-ssg.<hash>.css` that its pages
+     * link — pages share the browser-cached file (HTML shrinks by the full
+     * sheet per page; an extra request on first visit). With
+     * `init({ cssVariables: true })` the variables of the theme are in a
+     * second file in front of it.
      */
     cssMode?: 'inline' | 'asset'
     /**

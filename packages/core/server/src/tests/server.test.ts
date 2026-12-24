@@ -478,6 +478,14 @@ describe('createHandler — stream mode', () => {
     expect(html).toContain('</body></html>')
   })
 
+  test('stream mode keeps a character whose halves are two text children', async () => {
+    // A flush is due between the halves, and each chunk is encoded on its own.
+    const Page: ComponentFn = () => h('p', null, `${'x'.repeat(5000)}\uD83D`, '\uDC1F!')
+    const handler = createHandler({ App: Page, routes, mode: 'stream' })
+    const res = await handler(new Request('http://localhost/'))
+    expect(await res.text()).toContain('x🐟!</p>')
+  })
+
   test('stream mode with custom client entry', async () => {
     const handler = createHandler({
       App: Home,

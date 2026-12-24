@@ -1,4 +1,4 @@
-import { _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
+import { _isNativeItem, _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
 import { resolveStyles, type VarResolver } from './resolveStyles'
 import type { DocChild, DocNode, NodeType } from './types'
 
@@ -147,8 +147,12 @@ function extractChildren(children: unknown[], options: ExtractOptions): DocChild
       continue
     }
 
-    if (_isVNode(child)) {
-      const extracted = extractNode(child, options)
+    // An element with a spread in a component, `<Doc><div {...attrs()}>…</div></Doc>`, comes as an item that a
+    // mount makes the element of (`_lateNode`). Nothing is mounted here: `node()` gives it.
+    const late = _isNativeItem(child) ? (child as { node?: () => unknown }) : null
+    const vnode = late?.node ? late.node() : child
+    if (_isVNode(vnode)) {
+      const extracted = extractNode(vnode, options)
       if (Array.isArray(extracted)) {
         result.push(...extracted)
       } else if (extracted != null) {

@@ -98,8 +98,8 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 
 | Integration | Files written | Replaces |
 |---|---|---|
-| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
-| `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
+| `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
+| `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
 The `dashboard` template preselects both. Copy the generated `.env.example` to `.env.local` and fill it in. Only the dev server loads that file; for a deployed app, set the variables on your host.
 

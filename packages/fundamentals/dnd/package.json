@@ -58,10 +58,10 @@
   "dependencies": {
     "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
     "@atlaskit/pragmatic-drag-and-drop-auto-scroll": "^3.2.1",
-    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
     "@pyreon/a11y": "workspace:^"
   },
   "devDependencies": {
+    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
     "@dnd-kit/dom": "0.5.3",
     "@happy-dom/global-registrator": "21.0.4",
     "@pyreon/manifest": "workspace:*",

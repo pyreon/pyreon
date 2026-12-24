@@ -111,6 +111,16 @@ function scanString(code: string, start: number, triple: boolean): { out: string
   return { out, end: i }
 }
 
+/** Whether the emitted `code` still spells the imported `local` (as a call or a value) with nothing native declaring it. */
+export function survivesInOutput(local: string, code: string): boolean {
+  const body = stripLiteralsAndComments(code)
+  const name = escapeRegExp(local)
+  // Not a member (`x.name`), and not a label (`name:`, `name =`), which a native API's parameter can share.
+  if (!new RegExp(`(?<![\\w.$])${name}(?![\\w$])(?!\\s*(?::|=(?!=)))`).test(body)) return false
+
+  return !new RegExp(`\\b(?:func|fun|let|var|val|const)\\s+${name}\\b`).test(body)
+}
+
 /**
  * Warnings for functions imported from a `@pyreon/*` package whose call survives in the emitted `code`, skipping any
  * name an earlier warning already mentions (a plugin's own diagnostic is more specific than this one).
@@ -354,22 +364,28 @@ function declaredInSource(source: string, name: string): boolean {
   )
 }
 
+/** Something only JavaScript has that the output still spells, with the warning that names it. */
+export interface PlatformLeftover {
+  readonly name: string
+  readonly warning: string
+}
+
 /**
- * Warnings for a JavaScript or browser global, or a JavaScript-only method, that survives VERBATIM in the emitted code
+ * Every JavaScript or browser global, and every JavaScript-only method, that survives VERBATIM in the emitted code
  * — the shapes that otherwise fail the native build with no diagnostic. A name an earlier warning already mentions is
  * skipped (that warning is more specific).
  */
-export function verbatimPlatformWarnings(
+export function platformLeftovers(
   source: string,
   code: string,
   target: string,
   existingWarnings: readonly string[],
-): string[] {
+): PlatformLeftover[] {
   const body = stripLiteralsAndComments(code)
   const sourceBody = stripLiteralsAndComments(source.replace(/^\s*import\b[^\n]*$/gm, ''))
   const known = existingWarnings.join('\n')
   const mentioned = (name: string) => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(known)
-  const out: string[] = []
+  const out: PlatformLeftover[] = []
   for (const [name, advice] of Object.entries(PLATFORM_GLOBAL_ADVICE)) {
     const n = escapeRegExp(name)
     // A call (`setTimeout(`) or a namespace read (`crypto.`), not a member of something else (`x.fetch(`).
@@ -378,11 +394,13 @@ export function verbatimPlatformWarnings(
     if (declaredInSource(source, name) || mentioned(name)) continue
     // The emitted file declares it itself (a helper the emitter wrote, a binding the user wrote).
     if (new RegExp(`\\b(?:func|fun|let|var|val|struct|class|enum|object)\\s+${n}\\b`).test(body)) continue
-    out.push(
-      `${name} is a JavaScript/browser global with no native lowering — it is reproduced verbatim in the emitted ` +
+    out.push({
+      name,
+      warning:
+        `${name} is a JavaScript/browser global with no native lowering — it is reproduced verbatim in the emitted ` +
         `${targetLabel(target)}, where no such symbol exists, so the native build fails with ${missingSymbolError(target, name)}. ` +
         `${advice[0]!.toUpperCase()}${advice.slice(1)}.`,
-    )
+    })
   }
   // `Date.prototype.toISOString.call(d)`, `Object.prototype.hasOwnProperty.call(o, k)`: no Swift or Kotlin value has a
   // `prototype`, so one that survives into the emit is always a build failure.
@@ -390,21 +408,26 @@ export function verbatimPlatformWarnings(
   const sourcePrototypes = new Set([...sourceBody.matchAll(prototypeUse)].map((m) => m[1]!))
   for (const owner of new Set([...body.matchAll(prototypeUse)].map((m) => m[1]!))) {
     if (!sourcePrototypes.has(owner) || mentioned(`${owner}.prototype`)) continue
-    out.push(
-      `${owner}.prototype has no native counterpart — no Swift or Kotlin value has a prototype, so the expression is reproduced ` +
+    out.push({
+      name: owner,
+      warning:
+        `${owner}.prototype has no native counterpart — no Swift or Kotlin value has a prototype, so the expression is reproduced ` +
         `verbatim and the native build fails. Call the method on the value itself (\`d.toISOString()\`, not ` +
         `\`Date.prototype.toISOString.call(d)\`), or keep the code behind a \`<Web>\` escape hatch.`,
-    )
+    })
   }
   const methods = target === 'swift' ? [...JS_ONLY_METHODS, ...JS_METHODS_SWIFT_ONLY] : JS_ONLY_METHODS
   for (const name of methods) {
     const call = new RegExp(`\\.\\s*${escapeRegExp(name)}\\s*\\(`)
     if (!call.test(body) || !call.test(sourceBody) || mentioned(name)) continue
-    out.push(
-      `.${name}(…) is a JavaScript method with no ${targetLabel(target)} lowering — it is reproduced verbatim, and the native build fails ` +
+    out.push({
+      name,
+      warning:
+        `.${name}(…) is a JavaScript method with no ${targetLabel(target)} lowering — it is reproduced verbatim, and the native build fails ` +
         `with ${target === 'kotlin' ? `"unresolved reference '${name}'"` : `"value has no member '${name}'"`}. Rewrite it with a method that lowers (the supported-TypeScript table lists them), ` +
         `or keep the code behind a \`<Web>\` escape hatch.`,
-    )
+    })
   }
+
   return out
 }

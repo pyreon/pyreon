@@ -373,8 +373,8 @@ hydrateIslands({
       summary:
         'Auto-discovered counterpart to `hydrateIslands()`. Under `@pyreon/vite-plugin` (`pyreon({ islands: true })` is the default), the plugin pre-scans your source for `island()` declarations and emits a `virtual:pyreon/islands-registry` virtual module. The user imports it into `entry-client.ts` and passes it here. Eliminates the manual `Name → loader` sync that drives the #1 author foot-gun for islands. Never-strategy islands are omitted from the auto-registry by design — their components stay out of the client bundle. `options` is forwarded to `hydrateIslands` (`root`).',
       example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)`,
@@ -392,8 +392,8 @@ hydrateIslandsAuto(registry)`,
       summary:
         "Islands-only page support for `@pyreon/server`'s own `startClient` (apps without `@pyreon/zero`). Pass the result as `startClient({ App, routes, islandsOnly })`: on a page the server marked islands-only (route `meta: { hydrate: 'islands' }`, so `createHandler` wrote `<meta name=\"pyreon-hydrate\" content=\"islands\">` and no loader data), `start` runs INSTEAD of the app (no router, no tree hydration) and its return is the cleanup; on an app page a client-side navigation to an islands-only route becomes a full page load (never for the current path). A separate function so the marker check, the guard and the islands runtime enter a bundle only when the app imports it: an app that never uses the mode pays 47 B gzip in `startClient` (measured, Vite production build). Without it, a marked page starts the whole app and warns in dev. `ISLANDS_ONLY_SELECTOR` is the matching CSS selector.",
       example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })`,

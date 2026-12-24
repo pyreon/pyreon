@@ -126,7 +126,7 @@ describe.each(kinds)('%s', (_kind, create) => {
         runWithRequestContext(
           async () => {
             if (mode === 'string') return renderToString(page(user))
-            const reader = renderToStream(page(user)).getReader()
+            const reader = renderToStream(page(user)).pipeThrough(new TextDecoderStream()).getReader()
             while (!(await reader.read()).done);
 
             return ''
@@ -192,7 +192,10 @@ describe('an error', () => {
     create(from, () => {
       if (from.count.peek() === 1) throw new Error('the callback failed')
     })
-  const throwing = kinds.filter(([kind]) => ['renderEffect', '_bind', 'signal.subscribe', 'signal.direct'].includes(kind))
+  const only = (...names: string[]) => kinds.filter(([kind]) => names.includes(kind))
+  const listeners = only('signal.subscribe', 'signal.direct')
+  const effects = only('effect', 'renderEffect', '_bind')
+  const throwing = [...only('renderEffect', '_bind'), ...listeners]
 
   test.each(kinds)('of %s goes to the handlers of its own request', async (_kind, create) => {
     const from = sources()
@@ -206,16 +209,17 @@ describe('an error', () => {
     await Promise.all([anna.end(), ben.end()])
   })
 
-  test.each(throwing)('of %s in the same request is thrown where it is written', async (_kind, create) => {
+  test.each(throwing)('of %s in the same request goes to its handlers, and the write returns', async (_kind, create) => {
     const from = sources()
     const anna = await visit('anna')
+    await anna.run(listen('anna'))
     await anna.run(() => failing(create, from))
-    await expect(anna.run(() => from.count.set(1))).rejects.toThrow('the callback failed')
-    expect(log).not.toHaveBeenCalled()
+    await anna.run(() => from.count.set(1))
+    expect(heard).toEqual([`anna, asked by ${all('anna')}`])
     await anna.end()
   })
 
-  test('in a page that the same visitor gets it is thrown there too, from the request of the callback', async () => {
+  test('in a page that the same visitor gets it goes to the handlers of that page, from the request of the callback', async () => {
     const from = sources()
     const seen: string[] = []
     const anna = await visit('anna')
@@ -225,15 +229,20 @@ describe('an error', () => {
         throw new Error('the callback failed')
       }),
     )
-    const page = (): Promise<unknown> =>
-      runWithRequestContext(async () => from.count.set(1), { request: requestOf('the page') }).catch((err) => err)
-    expect(await anna.run(page)).toEqual(new Error('the callback failed'))
+    let there = ''
+    const write = async (): Promise<void> => {
+      listen('the page')()
+      there = here()
+      from.count.set(1)
+    }
+    await anna.run(() => runWithRequestContext(write, { request: requestOf('the page') }))
     expect(seen).toEqual([all('anna')])
-    expect(log).not.toHaveBeenCalled()
+    expect(there).not.toBe(all('anna'))
+    expect(heard).toEqual([`the page, asked by ${there}`])
     await anna.end()
   })
 
-  test.each(throwing)('of %s created outside every request is thrown where it is written', async (_kind, create) => {
+  test.each(listeners)('of %s created outside every request goes to the handlers of the request that writes', async (_kind, create) => {
     const from = sources()
     const seen: string[] = []
     create(from, () => {
@@ -243,22 +252,22 @@ describe('an error', () => {
     seen.length = 0
     const anna = await visit('anna')
     await anna.run(listen('anna'))
-    await expect(anna.run(() => from.count.set(1))).rejects.toThrow('the callback failed')
+    await anna.run(() => from.count.set(1))
     expect(seen).toEqual([nobody])
-    expect(heard).toEqual([])
-    expect(log).not.toHaveBeenCalled()
+    expect(heard).toEqual([`anna, asked by ${all('anna')}`])
     await anna.end()
   })
 
-  test('of an effect created outside every request is reported there', async () => {
+  test.each(effects)('of %s created outside every request is reported there', async (_kind, create) => {
     const from = sources()
     const stop = registerErrorHandler(() => heard.push(`the server, asked by ${here()}`))
-    const startup = failing((source, run) => effect(() => (source.count(), run())), from) as { dispose(): void }
+    const startup = effectScope()
+    startup.runInScope(() => failing(create, from))
     const anna = await visit('anna')
     await anna.run(listen('anna'))
     await anna.run(() => from.count.set(1))
     expect(heard).toEqual([`the server, asked by ${nobody}`])
-    startup.dispose()
+    startup.stop()
     stop()
     await anna.end()
   })
@@ -360,7 +369,7 @@ describe('the clean-ups of an effect', () => {
       watched(from, seen)
       return h(Suspense, { fallback: 'wait' }, h((() => new Promise(() => {})) as unknown as ComponentFn, null))
     }
-    const reader = runWithRequestContext(async () => renderToStream(h(Page, null)).getReader(), {
+    const reader = runWithRequestContext(async () => renderToStream(h(Page, null)).pipeThrough(new TextDecoderStream()).getReader(), {
       request: requestOf('anna'),
     })
     const page = await reader
@@ -406,7 +415,7 @@ test('a late boundary: in its request until the page has ended', async () => {
   const page = await anna.run(() =>
     renderToStream(
       h('div', null, h(Suspense, { fallback: 'a' }, h(Late, null)), h(Suspense, { fallback: 'b' }, h(Slow, null))),
-    ).getReader(),
+    ).pipeThrough(new TextDecoderStream()).getReader(),
   )
   await tick(5)
   await ben.run(() => from.count.set(1))
@@ -499,7 +508,7 @@ describe('a listener of the application given in several requests', () => {
     await cleo!.end()
   })
 
-  test.each(channels)('%s: given at startup too, it runs in no request, and its error is thrown', async (channel, give) => {
+  test.each(channels)('%s: given at startup too, it runs in no request, and its error does not reach the write', async (_channel, give) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const from = sources()
     const seen: string[] = []
@@ -511,16 +520,14 @@ describe('a listener of the application given in several requests', () => {
     const [anna, ben] = await Promise.all([visit('anna'), visit('ben')])
     await anna.run(() => give(from, shared))
     seen.length = 0
-    const thrown = await ben.run(() => from.count.set(1)).catch((err) => err)
+    await ben.run(() => from.count.set(1))
     expect([...new Set(seen)]).toEqual([nobody])
-    // A selector calls its listeners from an effect, which reports the error.
-    expect(thrown ?? log.mock.calls[0]?.[1]).toEqual(new Error('the listener failed'))
-    expect(log).toHaveBeenCalledTimes(channel === 'selector.subscribe' ? 1 : 0)
+    expect(log.mock.calls).toEqual([[expect.stringMatching(/^\[pyreon\]/i), new Error('the listener failed')]])
     log.mockRestore()
     await Promise.all([anna.end(), ben.end()])
   })
 
-  test('its error is thrown in the request that writes only when that one gave it', async () => {
+  test('its error is reported once for each write, whoever writes', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const from = sources()
     const shared = (): void => {
@@ -529,11 +536,10 @@ describe('a listener of the application given in several requests', () => {
     const [anna, ben, cleo] = await Promise.all(users.map(visit))
     await anna!.run(() => from.count.subscribe(shared))
     await ben!.run(() => from.count.subscribe(shared))
-    await expect(anna!.run(() => from.count.set(1))).rejects.toThrow('the listener failed')
-    expect(log).not.toHaveBeenCalled()
+    await anna!.run(() => from.count.set(1))
     await cleo!.run(() => from.count.set(2))
     from.count.set(3)
-    expect(log.mock.calls).toEqual(Array.from({ length: 2 }, () => [expect.stringMatching(/^\[pyreon\]/i), new Error('the listener failed')]))
+    expect(log.mock.calls).toEqual(Array.from({ length: 3 }, () => [expect.stringMatching(/^\[pyreon\]/i), new Error('the listener failed')]))
     log.mockRestore()
     await Promise.all([anna!.end(), ben!.end(), cleo!.end()])
   })

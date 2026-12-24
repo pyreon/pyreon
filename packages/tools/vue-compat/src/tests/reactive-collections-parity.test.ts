@@ -60,9 +60,11 @@ describe('reactive Map', () => {
     expect(r.count()).toBe(3)
     m.clear()
     expect(r.count()).toBe(3)
+    // The effect reads 'a' only: another key is nothing to it, `clear()` is
     m.set('x', 1)
+    expect(r.count()).toBe(3)
     m.clear()
-    expect(r.count()).toBe(5)
+    expect(r.count()).toBe(4)
   })
 
   test('non-method properties pass through (Symbol.toStringTag, methods bound to the target)', () => {

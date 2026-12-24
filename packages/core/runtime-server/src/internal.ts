@@ -7,7 +7,9 @@
  * The `_ssr*` / `_esc*` helpers that compiled SSR code imports are the
  * compiler ABI and stay on the main `@pyreon/runtime-server` entry.
  */
+export { _renderToTextStream } from './stream-chunk'
 export { _setStreamFlushBytes } from './stream-flush'
+export { _streamHeadStyles } from './stream-styles'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
   _awaitRender,

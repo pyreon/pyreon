@@ -104,6 +104,60 @@ public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { pyreonToFixed(Dou
 /// The integer overload: `String(Int)` already matches JavaScript.
 public func pyreonNumberString(_ v: Int) -> String { String(v) }
 
+/// JavaScript truthiness of a fractional number: `0`, `-0` and `NaN` are falsy, and so is an absent value. The
+/// compiler calls it for `!v`, `Boolean(v)` and a condition on a `Double` (`truthiness.ts`).
+public func pyreonTruthy(_ v: Double) -> Bool { v != 0 && !v.isNaN }
+
+/// The optional overload: an absent value is falsy.
+public func pyreonTruthy(_ v: Double?) -> Bool { v.map { pyreonTruthy($0) } ?? false }
+
+/// JavaScript's `indexOf` / `lastIndexOf` / `includes` on an array of numbers: elements compare by VALUE, so `1` and
+/// `1.0` are one number, as on the web (one `number` type there). `includes` uses SameValueZero (it finds `NaN`);
+/// `indexOf` / `lastIndexOf` use strict equality (they never do). The compiler calls these whenever the element type
+/// or the needle is fractional (`truthiness.ts` / `emit-swift.ts`), where a typed search cannot hold both kinds.
+public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: false)
+}
+public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: false)
+}
+public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: true, sameValueZero: false)
+}
+public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: true, sameValueZero: false)
+}
+public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: true) >= 0
+}
+public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: true) >= 0
+}
+
+/// The web's ToIntegerOrInfinity of a search start (`xs.indexOf(v, n / 2)`): NaN is 0, a fraction truncates toward
+/// zero, and ±Infinity lies past either end (clamped to one beyond, which the walk treats as the web does).
+func pyreonSearchIndex(_ from: Double, _ n: Int) -> Int {
+    if from.isNaN { return 0 }
+    return Int(min(max(from.rounded(.towardZero), -Double(n) - 1), Double(n) + 1))
+}
+
+/// The shared walk: a negative start counts from the end (clamped), as the web's `fromIndex`.
+func pyreonNumSearch(_ xs: [Double], _ v: Double, from fromStart: Double?, last: Bool, sameValueZero: Bool) -> Int {
+    let n = xs.count
+    let from = fromStart.map { pyreonSearchIndex($0, n) }
+    let same: (Double) -> Bool = { x in x == v || (sameValueZero && x.isNaN && v.isNaN) }
+    if last {
+        let start = from.map { $0 < 0 ? n + $0 : min($0, n - 1) } ?? (n - 1)
+        if start < 0 { return -1 }
+        var i = start
+        while i >= 0 { if same(xs[i]) { return i }; i -= 1 }
+        return -1
+    }
+    var i = max(from.map { $0 < 0 ? n + $0 : $0 } ?? 0, 0)
+    while i < n { if same(xs[i]) { return i }; i += 1 }
+    return -1
+}
+
 /// JavaScript's `Math.round`: the nearest integer, a tie rounding toward +Infinity (`-2.5` is `-2`), and NaN,
 /// ±Infinity and every value already whole (|x| >= 2^52) returned unchanged. The Android emit calls the same
 /// function, so `Math.round(0 / 0) + 1` is NaN on both targets (and `0` once stored into an integer field)
@@ -263,6 +317,11 @@ public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String {
     guard let v else { return absent }
     return pyreonNumberString(v)
 }
+
+/// A value that is always absent — the result of a helper whose every return is `null` / `undefined`, typed `Never?` —
+/// as an optional of the type its position needs (`pyreonAbsent(maybe(1)) ?? "none"`, an optional argument or prop, a
+/// ternary arm). The helper call has already run: its result is the argument.
+public func pyreonAbsent<T>(_ v: Never?) -> T? { nil }
 
 // MARK: - Integer arithmetic with JavaScript's results
 //

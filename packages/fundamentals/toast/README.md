@@ -189,7 +189,7 @@ await findToast(/saved/) // wait for one to appear
 
 ## Native (iOS / Android)
 
-The imperative `toast("msg")` call and its `success` / `error` / `warning` / `info` / `loading` presets lower to the process-global `PyreonToast` queue, and `<Toaster />` to a native overlay over it. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+The imperative `toast("msg")` call and its `success` / `error` / `warning` / `info` / `loading` presets lower to the process-global `PyreonToast` queue, and `<Toaster />` to a native overlay over it. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

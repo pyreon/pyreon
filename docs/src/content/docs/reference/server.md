@@ -539,8 +539,8 @@ Auto-discovered counterpart to `hydrateIslands()`. Under `@pyreon/vite-plugin` (
 
 ```tsx
 // src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)
@@ -568,8 +568,8 @@ Islands-only page support for `@pyreon/server`'s own `startClient` (apps without
 
 ```tsx
 // src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })

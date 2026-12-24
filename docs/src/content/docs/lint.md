@@ -58,7 +58,7 @@ Add it to your `package.json` scripts:
 }
 ```
 
-`pyreon-lint` exits with code `1` when there are any **errors** (warnings and infos do not fail the process; use `--preset strict` to promote warnings to errors for CI gating).
+`pyreon-lint` exits with code `1` when there are any **errors** (warnings and infos do not fail the process; use `--preset strict` to promote warnings to errors for CI gating), and when a path you pass does not exist. For a list from git, leave out the deleted files: `pyreon-lint $(git diff --name-only --diff-filter=d --relative main)`.
 
 ## CLI Usage
 
@@ -151,7 +151,7 @@ The `$schema` reference enables IDE autocomplete + validation while editing the 
 | `exclude` | `string[]`                              | Substring patterns — a matching file is skipped (takes precedence over `include`).  |
 
 :::note
-`include` / `exclude` are **substring matches against the file path**, not full glob patterns. `"exclude": ["generated", ".test."]` skips any path containing `generated` or `.test.`. The directory walk additionally skips dot-directories, `node_modules`, `lib`, and `dist` automatically, and only considers JS/TS files.
+`include` / `exclude` are **substring matches against the file path**, not full glob patterns. `"exclude": ["generated", ".test."]` skips any path containing `generated` or `.test.`. The directory walk additionally skips dot-directories, `node_modules` and build output (see [Ignore file](#ignore-file)), and only considers JS/TS files.
 :::
 
 #### Rule entries
@@ -243,7 +243,13 @@ src/generated/
 src/tests/fixtures/
 ```
 
-`.gitignore` patterns are respected automatically in addition to `.pyreonlintignore`. Pass `--ignore <path>` to load a custom ignore file.
+`.gitignore` patterns are respected automatically in addition to `.pyreonlintignore`. Only the ignore files in the directory you run the linter from are read, not those in its parent or child folders. Pass `--ignore <path>` to load a custom ignore file.
+
+Patterns work as in git: the last one that matches decides. A `!pattern` brings back what an earlier pattern in the same file excluded, so `lib` followed by `!src/lib` lints `src/lib/`. It cannot bring back a file whose folder is excluded.
+
+Without any pattern, the linter skips `node_modules`, folders that start with a dot, and build output: a `lib` or `dist` folder beside a `src` folder or the `package.json` of a package. Any other `lib` or `dist` folder, like `src/lib/`, is linted. A `package.json` that only sets how Node loads a folder, like `{ "type": "module" }` in `src/`, is not one of a package.
+
+When a skipped `lib` or `dist` folder has code in it and git does not ignore it, the run names it on stderr, and in `--format json` under `skipped`. If it is your own code, pass the folder as a path too: `pyreon-lint . lib`. With `--quiet` there is no such note.
 
 ## Files that do not parse
 
@@ -322,7 +328,7 @@ All rules at their declared default severity, **except** opt-in best-practice ru
 - `pyreon/require-browser-smoke-test` → `off`
 
 :::warning{title="no-process-dev-gate stays ON in the app preset"}
-The bundler-coupled dev-gate bug hits **user-facing browser code regardless** of whether the project ships as a library or an app — so `pyreon/no-process-dev-gate` is deliberately kept on in `app`. (`recommended`/`strict`/`lib` keep it on too.)
+A `typeof process` guard is dead code in the browser build of an app too, so `pyreon/no-process-dev-gate` is kept on in `app`. `import.meta.env.DEV` is fine there, and the rule reports it only in a package that others import. (`recommended`/`strict`/`lib` keep the rule on too.)
 :::
 
 ### `lib`
@@ -382,10 +388,13 @@ The programmatic `lint()` stays synchronous for the LSP and watch mode; `lintAsy
 
 `--fix` applies fixes that are unambiguous. A fix may carry **several edits** — `prefer-isserver` rewrites `typeof window !== 'undefined'` to `isClient` *and* adds the import, as one fix — and a multi-edit fix is applied whole or not at all, because half of that pair is broken code.
 
-Overlapping fixes from different rules are **deferred**, not applied blind: the first in source order wins, the other stays reported for a later pass. Fixes are deliberately conservative about intent:
+Fixes that overlap or touch are **deferred**, not applied blind: the first in source order wins, the other stays reported for a later pass, so run `--fix` again while it still reports fixable findings. The result of a file has to parse. If it does not, nothing is written, and the file gets one `pyreon-lint/broken-fix` error that names the rules. An editor offers no action for such a fix. A fix keeps what the code does, apart from the one thing its rule is about. Where that is not possible, the rule reports the finding without a fix:
 
-- `no-signal-call-write` fixes `count(5)` → `count.set(5)`, but leaves `count(prev => prev + 1)` alone — that reads as *update* intent, and `.set(fn)` would store the function as the value.
-- `prefer-isserver` refuses to fix through a namespace or type-only import, where adding a specifier would produce code that doesn't compile.
+- `no-signal-call-write` fixes `count(5)` → `count.set(5)`, but leaves `count(prev => prev + 1)` alone — that reads as *update* intent, and `.set(fn)` would store the function as the value. It also leaves a call whose result is used, like `const next = count(5)`, because `.set()` returns nothing. A `signal` from another package is not reported: in `alien-signals`, `count(5)` writes.
+- `prefer-isserver` refuses to fix through a namespace or type-only import, where adding a specifier would produce code that doesn't compile. The same goes for a file that binds `isServer` itself, for example as a variable, a parameter or an enum, and for one without imports that starts with a comment or a directive.
+- `no-process-dev-gate` leaves an expression with a comment in it, and one after which a statement would start with `(`. Without a semicolon before it, that calls the end of the line above.
+- `query-options-as-function` leaves options that call a hook, `await`, or make a new value each time, like `crypto.randomUUID()`. Move that above the query first, then wrap the options.
+- `no-classname`, `no-htmlfor`, `no-autofocus` and `no-positive-tabindex` fix DOM elements only. A component decides itself what its props mean. An attribute is not renamed when the element already has the new name.
 - `no-peek-in-tracked` has no fixer at all: `.peek()` inside a tracked scope is frequently intentional loop-prevention, so rewriting it would turn "skip writes during a write" into an infinite loop.
 
 Reading fixes programmatically? `Diagnostic.fix` is `Fix | readonly Fix[]` — normalize with `fixEdits(d.fix)`.
@@ -719,7 +728,7 @@ Accessibility, layout-shift (CLS) and asset-optimization checks. 6 of the 12 rul
 | `pyreon/no-positive-tabindex`                       | warn     | yes     | `tabIndex={n}` where n > 0 breaks natural tab order — use `0` (autofix) or `-1`           |
 | `pyreon/no-discarded-optimize-fields` ᵒ             | warn     |         | A raw `<img src={x.src}>` that discards the rest of a `?optimize` descriptor (CLS + no responsive images; auto-gated on `@pyreon/zero`) |
 | `pyreon/no-autofocus`                               | warn     | yes     | `autoFocus` disorients screen-reader/keyboard users by moving focus on load (autofix removes it) |
-| `pyreon/no-redundant-role`                          | warn     | yes     | An ARIA `role` that duplicates the element's implicit role (autofix removes it)           |
+| `pyreon/no-redundant-role`                          | warn     | yes     | An ARIA `role` that duplicates the element's implicit role (autofix removes it). `role="list"` on `ul` and `ol` is allowed: Safari needs it when the bullets are hidden |
 | `pyreon/anchor-is-valid`                            | warn     |         | `<a>` that isn't a valid link — missing `href`, or `href` is `""`/`#`/`javascript:`       |
 | `pyreon/heading-order` ᵒ                            | warn     |         | A skipped heading level (e.g. `<h1>` → `<h3>`) breaks the screen-reader outline           |
 | `pyreon/color-contrast` ᵒ                           | warn     |         | A low-contrast `color`/`background` literal-hex pair in a style object (below the WCAG AA `4.5:1` ratio)  |
@@ -794,7 +803,7 @@ Server-role request-handler correctness — files that run once per request, on 
 | `pyreon/no-await-in-loop-over-io`           | warn     | An awaited I/O call inside a loop runs N sequential round-trips where `Promise.all` would run one batch — on a request path that scales linearly with data nobody controls |
 | `pyreon/require-request-signal-forwarding`  | warn     | An outbound fetch that ignores the inbound request's abort signal keeps working after the client hangs up — a connection spent on a response nobody will read |
 | `pyreon/no-module-mutable-in-handler`       | error    | Request state written to a module-level binding is shared by every concurrent request — one request overwrites another between its own write and read, so a handler finishes using someone else's data |
-| `pyreon/no-secret-in-shared-module`         | error    | A non-public env var read from a file that also runs on the client — the bundler inlines the value, so the secret ships in the browser bundle without failing the build |
+| `pyreon/no-secret-in-shared-module`         | error    | A non-public env var read in a file that client code can import, so a secret can end up in the browser bundle without failing the build. A file that runs only on the server is named `*.server.ts` or is in a `server/` folder |
 
 ### Web Perf (7)
 
@@ -818,7 +827,7 @@ Opt-in — must survive iOS + Android through the Pyreon Multi-Target Compiler (
 | ------------------------------------------------ | -------- | ---------------------------------------------------------------------------------------------- |
 | `pyreon/no-web-only-import-in-portable`      | error    | A web-only package imported from shared source that must reach iOS and Android — PMTC refuses it at build time; this refuses it at authoring time |
 | `pyreon/prefer-canonical-primitive`          | warn     | A raw DOM element in portable source — PMTC lowers only the canonical primitives, and a `<div>` has no SwiftUI or Compose counterpart to lower to |
-| `pyreon/require-native-compat-marker`        | warn     | A component using `provide()` / `onMount()` without `nativeCompat()` breaks under the compat JSX runtimes — its setup runs in the wrapper, not Pyreon's setup frame, and unit tests cannot see it |
+| `pyreon/require-native-compat-marker`        | warn     | A component using `provide()` / `onMount()` without `nativeCompat()` — in a React or Preact compat app its body runs again with each render, so its hooks start again and a signal made in it loses its value. A test that renders once cannot see it |
 | `pyreon/no-css-in-js-in-portable`            | error    | CSS-in-JS in portable source — the styler stack emits real CSS into a real stylesheet, and neither native target has one |
 | `pyreon/no-out-of-subset-construct`          | warn     | A construct outside the PMTC subset (`enum`, `class`, `try`/`throw`, regex literal, `JSON.*`, computed key) in a file meant to reach iOS and Android — reported at authoring time rather than at the next native build |
 | `pyreon/no-platform-branch-without-fallback` | warn     | A `<Web>` / `<NativeIOS>` / `<NativeAndroid>` branch with no sibling for the other targets renders NOTHING there — a blank region on a device rather than an error in source |
@@ -866,7 +875,7 @@ if (import.meta.env.DEV) warn()
 if (process.env.NODE_ENV !== 'production') warn()
 ```
 
-Every modern bundler auto-replaces `process.env.NODE_ENV` at consumer build time and tree-shakes the dev branch to zero bytes in production — no consumer config needed. The companion rule `pyreon/dev-guard-warnings` recognises `if (process.env.NODE_ENV === 'production') return` as a valid early-return guard so warnings in the function body don't fire spuriously. Server-only packages are exempt because they always run in Node where `process` is real. **Stays on in `app`** — the bug hits user-facing browser code regardless of project type.
+Every modern bundler auto-replaces `process.env.NODE_ENV` at consumer build time and tree-shakes the dev branch to zero bytes in production — no consumer config needed. The companion rule `pyreon/dev-guard-warnings` recognises `if (process.env.NODE_ENV === 'production') return` as a valid early-return guard so warnings in the function body don't fire spuriously. Server-only packages are exempt because they always run in Node where `process` is real. **`import.meta.env.DEV` is reported in libraries only.** An application is built by its own bundler: its `package.json` has no `main`, `module`, `browser` or `exports`, also not under `publishConfig`. A package with one of them is a library, also when it is `private`, because other packages of the workspace import it. A `package.json` with neither a name nor dependencies, like `{ "type": "module" }` in `src/`, is not a package, and the rule asks the one above it. Code that assigns to `import.meta.env.DEV` is not reported. The `typeof process` guard is reported in both.
 
 :::warning{title="Don't copy the typeof-process pattern from other codebases"}
 The `typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'` pattern works in Node (and in vitest) but is dead code in browser bundles. Vitest passing is not proof the gate works for real users.
@@ -933,7 +942,7 @@ Pure effects (`effect(() => sum.set(a() + b()))`, `effect(() => console.log(coun
 
 ### `pyreon/no-signal-call-write` & `pyreon/no-signal-in-props`
 
-`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
+`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `signal` has to come from a `@pyreon/*` package: one that your own file re-exports is not reported. The same goes for `useStorage` in `no-storage-write-as-call`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
 
 ### `pyreon/no-context-destructure`
 
@@ -990,7 +999,7 @@ for (const rule of listRules()) {
 | `config`               | `string`                              | Path to a specific config file (skips auto-discovery)                    |
 | `ignore`               | `string`                              | Path to a custom ignore file                                             |
 
-Returns `LintResult`: `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }`. Each `files[i]` is a `LintFileResult` (`{ filePath, diagnostics, fixed?, fixedSource? }`). With `fix: true`, the diagnostics whose fix was written move from `diagnostics` to `fixed` (not counted in the totals); a fixable diagnostic whose fix was deferred because it overlapped another fix stays in `diagnostics`, so a second `--fix` pass applies it.
+Returns `LintResult`: `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }`. `skipped` names the folders with code that the run left out as [build output](#ignore-file). Each `files[i]` is a `LintFileResult` (`{ filePath, diagnostics, fixed?, fixedSource? }`). With `fix: true`, the diagnostics whose fix was written move from `diagnostics` to `fixed` (not counted in the totals); a fixable diagnostic whose fix was deferred because it overlapped another fix stays in `diagnostics`, so a second `--fix` pass applies it.
 
 ```ts
 // Severity + options overrides on a single run
@@ -1149,7 +1158,7 @@ The server also advertises `textDocumentSync: full` and `inlayHintProvider: true
   run: bunx @pyreon/lint --preset strict --quiet
 ```
 
-`--preset strict` promotes every warning to an error so the job fails on any deviation; `--quiet` keeps the output to errors only. The `--format json` output (`{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }`) feeds dashboards and custom gates. For a ratcheted burn-down (counts may only decrease), pair the JSON output with a baseline file.
+`--preset strict` promotes every warning to an error so the job fails on any deviation; `--quiet` keeps the output to errors only. The `--format json` output (`{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }`) feeds dashboards and custom gates. For a ratcheted burn-down (counts may only decrease), pair the JSON output with a baseline file.
 
 ## API Reference
 
@@ -1164,7 +1173,7 @@ The server also advertises `textDocumentSync: full` and `inlayHintProvider: true
 | `getPreset`                                | `getPreset(name: PresetName): LintConfig`                                                                       | Resolve a preset name to a concrete config                               |
 | `loadConfig`                               | `loadConfig(cwd: string): LintConfigFile \| null`                                                               | Walk up from `cwd` for a config file / `package.json` field              |
 | `loadConfigFromPath`                       | `loadConfigFromPath(filePath: string): LintConfigFile \| null`                                                  | Load a specific config file                                              |
-| `createIgnoreFilter`                       | `createIgnoreFilter(cwd: string, ignorePath?: string): (filePath: string) => boolean`                           | Build an ignore predicate from `.pyreonlintignore` + `.gitignore`        |
+| `createIgnoreFilter`                       | `createIgnoreFilter(cwd: string, ignorePath?: string): (path: string, isFolder?: boolean) => boolean`                           | Build an ignore predicate from `.pyreonlintignore` + `.gitignore`        |
 | `watchAndLint`                             | `watchAndLint(options: LintOptions & { format: string }): void`                                                 | Watch directories and re-lint on change (debounced, cached)              |
 | `startLspServer`                           | `startLspServer(): void`                                                                                        | Start the LSP server over stdin/stdout JSON-RPC                          |
 | `formatText` / `formatJSON` / `formatCompact` | `(result: LintResult): string`                                                                               | Render results in text / JSON / compact form                            |
@@ -1186,7 +1195,7 @@ The server also advertises `textDocumentSync: full` and `inlayHintProvider: true
 | Export                                        | Description                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------- |
 | `LintOptions`                                 | Input to `lint` (`paths` required; preset/fix/quiet/overrides/…)  |
-| `LintResult`                                  | `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics }` |
+| `LintResult`                                  | `{ files, totalErrors, totalWarnings, totalInfos, configDiagnostics, skipped }` |
 | `LintFileResult`                              | `{ filePath, diagnostics, fixed?, fixedSource? }`                 |
 | `Diagnostic`                                  | `{ ruleId, severity, message, span, loc, fix? }`                  |
 | `ConfigDiagnostic`                            | Config-level diagnostic (malformed rule options)                  |

@@ -1,4 +1,5 @@
 import { reportRegionLost } from './hydration-debug'
+import { clearContent, contentEnd } from './portal-targets'
 import { _batch, PARKED, type Parked, _takeParked } from './parked-text'
 
 /**
@@ -34,7 +35,8 @@ export function _hideRegions(target: Element): void {
     if (el.nodeType === 1 && s != null && s.nodeType !== 11 && el.firstChild === s && target.contains(el)) {
       // Re-marked in place: still parked, still in this batch.
       const f = document.createDocumentFragment()
-      while (el.firstChild !== null) f.appendChild(el.firstChild)
+      const stop = contentEnd(el)
+      while (el.firstChild !== stop) f.appendChild(el.firstChild as ChildNode)
       el[PARKED] = f
       if (process.env.NODE_ENV !== 'production') {
         ;(globalThis as { __pyreon_count__?: (name: string) => void }).__pyreon_count__?.('runtime.tpl.hide')
@@ -67,7 +69,7 @@ export function _settleRegions(parked: Node[], done: boolean): void {
       }
     } else if (done && el.firstChild === s) {
       if (process.env.NODE_ENV !== 'production') reportRegionLost(el, el, '')
-      el.textContent = ''
+      clearContent(el)
     }
   }
 }

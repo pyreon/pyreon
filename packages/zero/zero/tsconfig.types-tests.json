@@ -18,5 +18,5 @@
     "emitDeclarationOnly": false
   },
   "include": ["src/index.ts", "src/tests/**/*.types.test.ts"],
-  "exclude": ["src/image-types.ts", "src/font-types.ts"]
+  "exclude": []
 }

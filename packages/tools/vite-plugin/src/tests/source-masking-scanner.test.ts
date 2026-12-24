@@ -1,26 +1,20 @@
 /**
- * `_maskStringsAndComments` — what stops the signal-name injector from
- * writing into a user's string.
+ * `_maskStringsAndComments` — what lets a pattern test look at code only.
  *
- * `injectSignalNames` finds reactive-primitive calls by pattern and
- * splices `, { __sourceLocation: … }` into them. A match inside a string
- * or a comment is a false positive whose consequence is not a missed
- * name but a CORRUPTED VALUE: a template literal documenting
- * `effect(() => x)` gets the injection spliced into the string, and the
- * user's runtime data silently changes.
+ * The check for a sanitized `innerHTML` prop runs over the masked text, so a
+ * mention of the prop in a string or a comment does not pull the sanitizer
+ * into a module that never uses it. (The specs below use reactive calls as
+ * the text to find; the edits of those take their positions from the AST, see
+ * `reactive-calls.test.ts`.)
  *
- * So the masking has one job in each direction, and both matter. Blank
- * everything a match must not be found in, and blank NOTHING else —
- * over-masking loses real `signal()` calls, which is a silently missing
- * devtools name rather than a crash.
+ * The masking has one job in each direction, and both matter: blank
+ * everything a match must not be found in, and blank NOTHING else.
  *
  * Two properties hold everywhere and are asserted per shape:
  *
- *   * **length is preserved.** Offsets computed against the masked text
- *     are applied to the ORIGINAL, so a single dropped character shifts
- *     every subsequent splice by one and injects mid-token.
- *   * **newlines survive.** Line numbers are what the injected location
- *     reports, so collapsing one renumbers everything after it.
+ *   * **length is preserved**, so an offset in the masked text is the same
+ *     offset in the original.
+ *   * **newlines survive**, so a line number is too.
  *
  * The interesting case is `${…}` inside a template literal: its content
  * is real code that can contain a real `signal()` call, so it is kept
@@ -56,8 +50,7 @@ describe('string literals are blanked', () => {
     ['a template literal', 'const s = `computed(x)`', 'computed(x)'],
   ] as Array<[string, string, string]>) {
     it(`blanks ${label}`, () => {
-      // A match here would splice the injection INSIDE the string and
-      // silently change the user's runtime value.
+      // A match here would be found in text, not in code.
       const out = invariants(src)
       expect(out, label).not.toContain(mustNotSurvive)
       expect(out.startsWith('const s = '), 'the surrounding code survives').toBe(true)
@@ -66,7 +59,7 @@ describe('string literals are blanked', () => {
 
   it('does not end a string at an ESCAPED quote', () => {
     // `"a \" signal(0)"` is one string. Ending early leaves the tail as
-    // code, and the injector writes into it.
+    // code.
     const out = invariants('const s = "a \\" signal(0)"\nconst b = 1')
     expect(out).not.toContain('signal(0)')
     expect(out).toContain('const b = 1')
@@ -80,8 +73,7 @@ describe('string literals are blanked', () => {
   })
 
   it('preserves newlines inside a multi-line template literal', () => {
-    // The injected location reports a LINE number; collapsing one
-    // renumbers everything after it.
+    // Collapsing one renumbers every line after it.
     const src = 'const s = `line one\nline two signal(0)\nline three`\nconst x = 1'
     const out = invariants(src)
     expect(out).not.toContain('signal(0)')
@@ -92,9 +84,8 @@ describe('string literals are blanked', () => {
 describe('a line continuation inside a literal keeps its newline', () => {
   it('preserves `\\<LF>` in a double-quoted string', () => {
     // A backslash-newline continues a string across lines. Blanking the
-    // newline collapses two source lines into one, so every injected
-    // location after it reports a line number one too high — and the
-    // devtools panel then points at the wrong call.
+    // newline collapses two source lines into one, and every line number
+    // after it is off by one.
     const src = 'const s = "a \\\nb signal(0)"\nconst x = 1'
     const out = invariants(src)
     expect(out, 'the string content is still blanked').not.toContain('signal(0)')
@@ -191,8 +182,7 @@ describe('a ${} interpolation is KEPT as code', () => {
 
   it('tracks brace DEPTH so an object literal does not end it early', () => {
     // `${ {a: 1} }` contains a nested brace. Ending at the first `}`
-    // leaves ` }` as literal text and the rest of the template as code
-    // — the injector then writes into the string.
+    // leaves ` }` as literal text and the rest of the template as code.
     const out = invariants('const s = `${ fn({ a: 1 }) } effect(x)`')
     expect(out).toContain('fn(')
     expect(out, 'text AFTER the interpolation is still literal').not.toContain('effect(x)')
@@ -220,17 +210,12 @@ describe('a ${} interpolation is KEPT as code', () => {
   it('KNOWN LIMIT: a nested template literal inside ${} is not re-masked', () => {
     // Interpolation content is passed through as code, and that
     // pass-through does not re-enter the masker — so the TEXT of a
-    // template nested inside one stays visible. `effect(q)` there would
-    // get an injection spliced into the string.
+    // template nested inside one stays visible.
     //
-    // Pinned rather than fixed, deliberately. The masker feeds a
-    // DEV-ONLY devtools-name injection, and every other mis-parse in it
-    // fails toward blanking (the spec above); this is the one that fails
-    // the other way, and it needs a nested template whose literal text
-    // contains a reactive-primitive call. Rewriting the scanner that all
-    // of dev-mode transform depends on, to close a case that narrow, is
-    // a worse trade than recording it — the same call the file already
-    // makes for regex literals.
+    // Pinned rather than fixed, deliberately. The masker only decides
+    // whether a module imports the sanitizer: the cost of this case is an
+    // import nobody needed, and it takes a nested template whose text
+    // reads like an `innerHTML` prop. No edit is positioned from it.
     //
     // If it is ever fixed, this spec fails and should be inverted.
     //

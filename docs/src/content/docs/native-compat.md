@@ -6,7 +6,7 @@ description: Use Pyreon's own components and signals inside a React, Preact, Vue
 A compat layer runs components written for another framework: [React](/docs/react-compat), [Preact](/docs/preact-compat), [Vue](/docs/vue-compat), [Solid](/docs/solid-compat) or [Svelte](/docs/svelte-compat). You can use Pyreon components in the same app.
 
 - **Components from `@pyreon/*` packages** work as they are. There is nothing to do.
-- **Components you write for Pyreon yourself** need `nativeCompat` around them.
+- **Components you write for Pyreon yourself** need `nativeCompat` around them when their body must run once, for example because it creates a signal or a form.
 
 <PackageBadge name="@pyreon/core" href="/docs/core" />
 
@@ -30,23 +30,15 @@ export const Likes = nativeCompat((props: { label: string }) => (
 
 Three things are different from a component in a normal Pyreon app:
 
-1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle.
+1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle. In Vue, Solid and Svelte mode it still starts over when a component of that framework around it renders again, so keep state that has to last outside of it, like `likes` here.
 2. **Each read in the JSX is a function**, `{() => likes()}`. In a normal app the Pyreon compiler adds the function for you. In a compat app the layer handles the JSX, and a plain `{likes()}` is read only once.
-3. **The first line** tells TypeScript that the JSX in this file is Pyreon's. In a React project with `@types/react`, add a cast as well, so that your React components accept the result:
-
-```tsx title="src/Likes.tsx"
-import type { FC } from 'react'
-
-export const Likes = nativeCompat((props: { label: string }) => (
-  // … as above
-)) as FC<{ label: string }>
-```
+3. **The first line** tells TypeScript that the JSX in this file is Pyreon's.
 
 When the last component of the other framework is gone, remove `compat` from the Vite config. `nativeCompat`, the functions and the first line can go too.
 
 ### Provide a value
 
-The same applies to a component that provides a context:
+A component that provides a context is written the same way:
 
 ```tsx title="src/ThemeProvider.tsx"
 import { createContext, nativeCompat, provide, useContext, type VNodeChild } from '@pyreon/core'
@@ -66,13 +58,13 @@ export const useTheme = () => useContext(ThemeContext)
 
 ## Without `nativeCompat`
 
-The layer treats the component as one of the other framework and runs its body again on every change:
+The layer treats the component as one of the other framework. Its body runs again when the component around it renders again, and in React and Preact mode also when a signal changes that the body reads:
 
 | In the component | What happens |
 | --- | --- |
-| `onMount`, `onUnmount` | Do not run. The console says `onMount() called outside component setup`. |
-| `effect` | One more is created each time the body runs, and the old ones stay. |
-| `provide` | The console warns that it ran after children were mounted. |
+| `onMount`, `onUnmount` | Run again with every run of the body. |
+| `effect` | The one of the last run stops, and a new one starts. |
+| `provide` | Works. |
 | Signals created in the body | Start again. |
 
 The lint rule [`pyreon/require-native-compat-marker`](/docs/lint) finds components that use `provide` or `onMount` without it.
@@ -92,7 +84,7 @@ These are marked in the packages:
 | `@pyreon/a11y` | `RouteAnnouncer` |
 | `@pyreon/charts` | `ChartThemeProvider` |
 | `@pyreon/coolgrid` | `Container`, `Row` |
-| `@pyreon/core` | `ColorModeProvider`, `ErrorBoundary`, `Suspense` |
+| `@pyreon/core` | `ColorModeProvider`, `ErrorBoundary`, `Match`, `Show`, `Suspense`, `Switch` |
 | `@pyreon/elements` | `Overlay`, `OverlayProvider` |
 | `@pyreon/form` | `Form`, `FormProvider`, `Submit` |
 | `@pyreon/head` | `HeadProvider` |

@@ -51,7 +51,7 @@ yarn pyreon doctor
 
 :::
 
-`@pyreon/cli` declares `typescript` as a peer dependency (`>=5.0.0`) because the audit gates lean on TypeScript's compiler API for AST analysis. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
+`@pyreon/cli` needs no `typescript` of yours: the codemods and the audit gates parse with the copy that `@pyreon/compiler` installs, so your project can be on any version, TypeScript 7 included. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
 
 ## Why a doctor command?
 
@@ -116,15 +116,23 @@ By default `pyreon doctor` runs the **13 fast gates** (~2-5s on a warm cache). T
 
 ## `pyreon check`
 
-A **fast, file-scoped** scan for Pyreon/React anti-patterns — the terminal-native twin of the MCP `validate` tool. It runs the compiler's two static detectors (`detectPyreonPatterns` for "using Pyreon wrong" footguns, `detectReactPatterns` for "from React" mistakes) over source files and prints each finding **with its inline fix**. It exits non-zero on any finding, so it doubles as a pre-commit / CI gate.
+A **fast, file-scoped** scan for Pyreon/React anti-patterns — the terminal-native twin of the MCP `validate` tool. It runs the compiler's two static detectors (`detectPyreonPatterns` for "using Pyreon wrong" footguns, `detectReactPatterns` for "from React" mistakes) over source files and prints each finding **with its inline fix**. It exits non-zero on any finding, and when a path you pass does not exist, so it doubles as a pre-commit / CI gate.
 
 ```bash
-pyreon check                    # scan git-changed .ts/.tsx files (the pre-commit inner loop)
-pyreon check src/              # scan a directory (recursive; skips node_modules/lib/dist)
+pyreon check                    # scan git-changed .ts/.tsx files, in every folder (the pre-commit inner loop)
+pyreon check src/              # scan a directory (recursive; skips node_modules and build folders)
 pyreon check src/App.tsx        # scan specific files
 pyreon check --fix              # apply the mechanically-safe auto-fixes in place
 pyreon check --json             # machine-readable findings for tooling
 pyreon check --gha              # GitHub Actions annotations (inline on the PR diff)
+```
+
+A scan of a directory skips `node_modules` and build folders: `lib`, `dist` and `build` beside a `package.json` or a `src` folder, and folders like `out`, `.next` and `.vitepress`. In a git repository it also skips the files git ignores. The report names the folders with code that it skipped, in `--json` under `skipped`. To check such a folder, pass it: `pyreon check lib/`. Without paths the folder name does not matter: every changed file that git does not ignore is checked.
+
+To check what a branch changed, pass the list from git without the deleted files, which `--diff-filter=d` leaves out. `--relative` makes it work in a subfolder of the repository too:
+
+```bash
+pyreon check $(git diff --name-only --diff-filter=d --relative main)
 ```
 
 Example output:
@@ -275,12 +283,12 @@ Example output:
   Run `pyreon plain --write` to apply.
 ```
 
-Conversion is per-**binding**: a `let`/`const` converts only when **every** reference to it has a plain form (calls, `.set`, a simple `.update`, `.peek` → `untrack`); anything else stays byte-untouched with a named reason, and an object/array-literal signal becomes `state.raw(...)` rather than changing semantics. With no path arguments it scans the whole project (unlike `pyreon check`, whose no-arg default is git-changed files — a readiness report is a project-wide question, not a per-diff one). The **declined-shape histogram** at the bottom tells you which rewrite is worth building next if a lot of your codebase declines for the same reason.
+Conversion is per-**binding**: a `let`/`const` converts only when **every** reference to it has a plain form (calls, `.set`, a simple `.update`, `.peek` → `untrack`); anything else stays byte-untouched with a named reason, and an object/array-literal signal becomes `state.raw(...)` rather than changing semantics. With no path arguments it scans the whole project (unlike `pyreon check`, whose no-arg default is git-changed files — a readiness report is a project-wide question, not a per-diff one). It skips the same folders as [`pyreon check`](#pyreon-check) and names the ones with code, in `--json` under `skipped`. The **declined-shape histogram** at the bottom tells you which rewrite is worth building next if a lot of your codebase declines for the same reason.
 
 | Flag | Effect |
 | --- | --- |
 | `--write` | Apply the codemod to every fully-convertible binding, in place. |
-| `--json` | Machine-readable report (`files`, `summary`, `declinedHistogram`). |
+| `--json` | Machine-readable report (`files`, `summary`, `declinedHistogram`, `skipped`). |
 | `--include-tests` | Also scan test and spec files (skipped by default). |
 
 ## `pyreon doctor`
@@ -294,6 +302,18 @@ Each gate emits **findings** in a unified shape: a `category` (`correctness` / `
 :::note{title="Gate isolation"}
 A gate that throws is caught and recorded as a single `<gate>/gate-failed` **error** finding rather than rejecting the whole run. You always get a complete report — a broken gate surfaces as one finding instead of swallowing the other fourteen.
 :::
+
+### Explain one error message
+
+`pyreon doctor diagnose` prints the cause, the fix and an example for an error message, from the same catalog as the MCP `diagnose` tool. It checks nothing in the project.
+
+```bash
+pyreon doctor diagnose "props.when is not a function"
+my-app 2>&1 | pyreon doctor diagnose
+pyreon doctor diagnose --json "props.when is not a function"
+```
+
+Without a message it reads standard input, so you can pipe a log in; it answers with the first entry of the catalog that matches. It reads the first 1000 characters of each line, so an error text further along in a longer line is missed. Colours and other terminal control characters are dropped. The exit code is 0 when the cause is known and 1 when it is not. `--json` prints `{ "found": true, "cause", "fix" }`, with `fixCode` and `related` where the entry has them, or `{ "found": false, "hint" }`.
 
 ### Scan scope — workspace roots
 
@@ -606,6 +626,16 @@ By default the target is the **highest** `@pyreon/*` version already present (al
     @pyreon/core  ^0.30.0 → ^0.37.0
 ```
 
+**In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from, as with a `catalog:` (`notRaised` and `noVersion` in `--json`). For a `catalog:`, write the version you have now into the `package.json` of the package, run the command there, put `catalog:` back, and raise the catalog. When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
+
+A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`).
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, or packages below this folder still need a run (`notRaised`). |
+| 2 | Done, and the codemods left places to you (`byHand`). When packages below still need a run, the code is 1, and the places are listed all the same. |
+
 After `--write`, run your package manager's install to pull the aligned versions. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
 
 ### Upgrade codemods
@@ -618,7 +648,18 @@ When an upgrade crosses a release with a breaking change that can be migrated me
       vite.config.ts
 ```
 
-Codemods only make changes that keep behaviour the same, and skip `node_modules`, `dist` and `lib`. Current codemods:
+Codemods only make changes that keep behaviour the same, and a file keeps its line endings. The report has three more parts:
+
+- **by hand** (`byHand` of each codemod in `--json`): the places a codemod leaves to you, with file, line and what to do. A file is listed here with the reason, and stays as it is, when it does not parse already (a merge conflict), or when the rewrite would delete a comment, would not parse, or would split an import below a line directive such as `@ts-expect-error`, or when the codemod fails on it. The other files are still migrated, and `pyreon upgrade` exits with code 2. Keep that list: once `--write` has raised the versions, the next `pyreon upgrade` does not run those codemods again. The list has what a codemod can see in one file, not every use of a changed name: run your type checker after the install, and read the [upgrade guide](/docs/upgrading-to-v1).
+- **note** (`note` in `--json`): one sentence about the change as a whole, when a codemod changed or found something.
+- **The codemods did not read …** (`skipped` in `--json`): code in build folders (`lib`, `dist` and `build` beside a `package.json` or a `src` folder, and folders like `.next` and `coverage`), and files that git tracks but ignores. If it is your own code, migrate it by hand. `node_modules`, symbolic links, and files that git ignores and does not track are skipped without being named.
+
+```text
+  by hand: the codemods leave this place to you:
+    src/Email.tsx:12: write `name` after the `register()` spread of a `@pyreon/form` form (the form cannot be followed) (form-register-name-last)
+```
+
+Current codemods:
 
 | Id | Since | What it does |
 | --- | --- | --- |
@@ -630,6 +671,9 @@ Codemods only make changes that keep behaviour the same, and skip `node_modules`
 | `router-tabs-function` | 0.54.0 | Wraps the `tabs` option of `createRouter` in `routerTabs(...)`. |
 | `form-use-form-fields` | 0.55.0 | Rewrites the removed `useForm({ fields: [field(…)] })` shape to `useForm({ initialValues, validators })` when the field definitions are inline or declared in the same file. |
 | `internal-exports-subpath` | 0.55.0 | Moves imports of the `_` internals and the compat plumbing that left the public entries to their new `./internal` and `@pyreon/core/compat` subpaths (same bindings). |
+| `ui-core-use-color-mode` | 0.60.0 | Rewrites the removed `useMode()` of `@pyreon/ui-core` and `@pyreon/meta` to `useColorMode()()` from `@pyreon/core` where it is directly in a component's body, its JSX or its `effect` and `onMount`. Every other use, and each `export *` of the two packages, is listed and not changed. |
+| `form-register-name-last` | 0.60.0 | Moves a `name` written before a `register()` spread behind it (`<input {...form.register('email')} name="email" />`), because `register()` now returns a `name` of its own. A form it cannot follow in the file is listed by hand. |
+| `native-compiler-validators` | 0.60.0 | Moves imports of the Swift and Kotlin validators (`validateSwift…`, `validateKotlin…`, `is…Available`) from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings). |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 

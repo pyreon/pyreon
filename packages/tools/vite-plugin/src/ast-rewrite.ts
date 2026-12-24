@@ -12,7 +12,7 @@ import { parseOxc } from './oxc-parse'
 
 type Lang = 'js' | 'jsx' | 'ts' | 'tsx'
 
-function langOf(id: string): Lang {
+export function langOf(id: string): Lang {
   const path = id.split('?')[0]!
   if (/\.[cm]?tsx$/.test(path)) return 'tsx'
   if (/\.[cm]?ts$/.test(path)) return 'ts'

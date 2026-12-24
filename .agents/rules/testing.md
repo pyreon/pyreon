@@ -62,6 +62,10 @@ Enable only the item under test so a neighbour cannot stand in for it, and asser
 
 Specs can assert broken behaviour (a `??` that swallowed an explicit `null`; an adapter output asserted at the wrong path; `props.children` compared to an eagerly-read value). When an existing test blocks your fix, find the invariant it protects, keep that invariant, rewrite only the assertion, and say so in the PR body.
 
+## `expect(() => s.set(x)).not.toThrow()` proves nothing about the page
+
+An error in a binding, a listener or an effect goes to the error handler, never to the code that writes the signal, so the write returns while the page is broken. Use `expectCleanUpdate(() => s.set(x))` from `@pyreon/test-utils`: it runs the update and throws the first error that anything had in it. A test that expects the error collects it with `setErrorHandler`. 23 cases in runtime-dom had the empty form.
+
 ## Timeouts and CI-only failures
 
 - Tests of timing helpers must exercise policy with an injected monotonic clock and deterministic work, rather than run microbenchmarks inside the required coverage pool. `measureComplexity` accepts `clock`; its controls count real linear/nested-loop work, calibration, fastest samples, resampling and flat-growth stops. The default clock is `cpuClock` (this process's CPU time), so waiting for a core under load is not counted. Ratios reduce sensitivity to machine speed, but cache and allocation contention can still skew them; do not claim load independence or retry the helper's own unit tests into passing.
@@ -94,6 +98,10 @@ Reference: `packages/fundamentals/sync/src/tests/ws-relay.test.ts`.
 
   This applies to any assertion that fails only remotely (CI, device, load): print the observed state, not just the expectation.
 
+## `toEqual` does not see that an element was replaced
+
+`toEqual` compares DOM nodes with `isEqualNode`, also inside a list, so an element that was made again with the same content passes as the old one. A test that says "keeps its nodes" compares the nodes themselves: `toBe(el)` for one, `now.every((el, i) => el === nodes[i])` together with the length for a list, or an event on the old node.
+
 ## `mountInBrowser` takes a VNode
 
 `mountInBrowser(() => Comp(props))` passes a function child, i.e. a general reactive accessor, which runs twice at mount (untracked classification sample, then the tracked bind). The sampled instance is never mounted, but its setup already ran, so its effects, observers and timers are live. Use `mountInBrowser(h(Comp, props))` whenever the component owns a timer, observer or subscription.
@@ -113,6 +121,10 @@ If step 3 passes, the test is not load-bearing (for example, a minifier can fold
 ### Route sweeps need independent budgets
 
 Parameterize direct-route boot checks as one test per navigation destination. A loop over every cold route shares one test timeout; longer per-navigation timeouts and retry backoffs cannot extend it. Use the real navigation list, fresh pages, the hydration barrier and visible route content before checking captured page errors. Keep client-side navigation contracts in their own interaction tests. Reference: `e2e/fundamentals/playground.spec.ts`.
+
+### Compat e2e
+
+A page in a compat e2e uses the hooks of the framework it stands for (`useState`, `ref`, `createSignal`), not Pyreon's signals. A signal also works in a component the layer never wrapped: the suite was green for months while the first `useState` in a page threw. `scripts/compat-hook-pages.ts` holds such pages for the scaffolds.
 
 ### Dev-server e2e
 

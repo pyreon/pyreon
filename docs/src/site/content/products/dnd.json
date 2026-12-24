@@ -13,7 +13,7 @@
   "facts": [
    {
     "key": "engine",
-    "value": "pragmatic-drag-and-drop<small>Atlassian's engine: native drag events, hit-testing, edges.</small>"
+    "value": "pragmatic-drag-and-drop<small>Atlassian's engine: native drag events, hit-testing, auto-scroll.</small>"
    },
    {
     "key": "keyboard",

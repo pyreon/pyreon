@@ -89,7 +89,7 @@ That's it. Add `<root>/.pyreon/**` to your `tsconfig.json` `include` so the auto
 | `highlight`      | `boolean`                         | `true`                   | Shiki code highlighting. Build-time only — SSR ships pre-rendered HTML, no runtime. Disable for fast preview builds. |
 | `highlighter`    | `{ themes?, langs? }`             | github-light/dark        | Shiki theme + language config. See [Custom themes](#custom-themes).                          |
 | `mdxDir`         | `string`                          | `<root>/src/mdx`         | Override the convention-scan directory.                                                      |
-| `compileJsx`     | `boolean`                         | `true`                   | Run the final esbuild JSX → `h()` pass. Tests set this `false` to assert on raw emit output. |
+| `compileJsx`     | `boolean`                         | `true`                   | Run the final JSX → `h()` pass, Vite's Oxc transform. Tests set this `false` to assert on raw emit output. |
 | `searchBodyMax`  | `number`                          | `1500`                   | Max characters of body text indexed per page for search. `Infinity` disables truncation.    |
 | `searchChunkWarnBytes`  | `number`                   | `307200` (300 KiB)       | One collection's search index over this many bytes logs a build warning.                    |
 | `searchChunkErrorBytes` | `number`                   | `1048576` (1 MiB)        | One collection's search index over this many bytes fails the build. `Infinity` turns it off. |
@@ -585,6 +585,26 @@ export default defineContentRoute('docs', {
 `<Search>` is a minisearch-backed Cmd+K search box: debounced query, SPA-navigated results, lazy index loading. At build close the plugin writes `dist/search-index.json` (a catalog) + `dist/search-index-<collection>.json` (per-collection chunks); the runtime lazy-fetches the catalog on first open. One search document per page, with heading anchors stored alongside so a hit deep-links to the best-matching section.
 
 In dev there is no build-close step, so the plugin serves `/search-index*.json` from a middleware that transforms the markdown on demand — search works in `vite dev` without a build. Body text is indexed up to `searchBodyMax` characters (default `1500`); raise it for full-text recall on blog-style collections.
+
+`useSearch()` is the same search without a UI. Its `status` says what to show:
+
+| `status()`    | Meaning                                                                                             | `<Search>` shows                              |
+| ------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `'idle'`      | The query is empty or shorter than `minQueryLength` (default `2`).                                  | Nothing                                       |
+| `'searching'` | A query runs, or waits for the index.                                                               | Nothing, or the results of the query before   |
+| `'ready'`     | The search for the query is complete. No `results` now means no matches.                            | The results, or `noResultsText(query)`        |
+| `'error'`     | The index could not be loaded. The next search, or the next opening, loads it again.                | `errorText(query)`                            |
+
+Both texts are functions of the query, so they can be translated:
+
+```tsx
+<Search
+  noResultsText={(query) => t('search.empty', { query })}
+  errorText={() => t('search.unavailable')}
+/>
+```
+
+The cause of a failed load is logged to the browser console. When a host answers a missing index with its fallback page, the message says so.
 
 ## SEO outputs
 

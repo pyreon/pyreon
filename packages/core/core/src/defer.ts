@@ -1,3 +1,4 @@
+import { _appComponent } from './app-component'
 import { effect, signal } from '@pyreon/reactivity'
 import { nearestErrorBoundary } from './component'
 import { Fragment, h } from './h'
@@ -277,7 +278,7 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
     // `<Comp />` with no props as a best-effort fallback.
     const ch = props.children
     if (typeof ch === 'function') return ch(Comp)
-    return h(Comp as ComponentFn, {})
+    return h(_appComponent(Comp as ComponentFn), {})
   }
 
   if ('on' in props && props.on === 'visible') {

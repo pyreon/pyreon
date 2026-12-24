@@ -5,7 +5,7 @@ description: "Signal-driven drag and drop over @atlaskit/pragmatic-drag-and-drop
 
 > **Generated** from `dnd`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [dnd](/docs/dnd).
 
-Signal-driven drag and drop for Pyreon. A thin wrapper over Atlassian's `pragmatic-drag-and-drop` (the engine behind Trello / Jira): pdnd owns the native-event lifecycle, hit-testing, and edge detection; `@pyreon/dnd` adapts every state field into a Pyreon signal accessor (`isDragging` / `isOver` / `activeId` / `overId` / `overEdge` / `dragData`) and wires every pdnd teardown into `onCleanup`. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering + opt-in cross-list boards, native-file drop with MIME / count filtering, and a page-global drag monitor.
+Signal-driven drag and drop for Pyreon. A thin wrapper over Atlassian's `pragmatic-drag-and-drop` (the engine behind Trello / Jira): pdnd owns the native-event lifecycle and hit-testing, and @pyreon/dnd computes the closest edge itself; `@pyreon/dnd` adapts every state field into a Pyreon signal accessor (`isDragging` / `isOver` / `activeId` / `overId` / `overEdge` / `dragData`) and wires every pdnd teardown into `onCleanup`. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering + opt-in cross-list boards, native-file drop with MIME / count filtering, and a page-global drag monitor.
 
 ## Multiplatform
 
@@ -296,6 +296,6 @@ const { isDragging, dragData } = useDragMonitor({
 
 > **SSR-safe:** Every hook short-circuits when `document` is undefined and returns inert zero-state accessors (`isDragging: () => false`, no-op refs). Real registration happens client-side only — nothing to guard manually.
 
-> **pdnd not bundled:** The three `@atlaskit/pragmatic-drag-and-drop*` packages are regular dependencies (installed automatically, never imported directly by consumers) and tree-shake per hook — `useDraggable` pulls only the element adapter (~6KB min), `useFileDrop` only the external/file adapter, `useSortable` adds auto-scroll + hitbox.
+> **pdnd not bundled:** The two `@atlaskit/pragmatic-drag-and-drop*` packages (the engine and `-auto-scroll`) are regular dependencies (installed automatically, never imported directly by consumers) and tree-shake per hook — `useDraggable` pulls only the element adapter (~6KB min), `useFileDrop` only the external/file adapter, `useSortable` adds auto-scroll. Closest-edge detection is @pyreon/dnd's own code.
 
 > **No dispose():** Cleanup is wired into Pyreon's `onCleanup` — teardown fires when the owning component unmounts. There is no public teardown method; unmount the component (e.g. behind `<Show>`) to stop a drag interaction.

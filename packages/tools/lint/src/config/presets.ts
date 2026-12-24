@@ -87,9 +87,9 @@ function buildApp(): LintConfig {
       // applies to published libraries — apps don't ship as packages
       // with smoke obligations.
       'pyreon/require-browser-smoke-test': 'off',
-      // `no-process-dev-gate` stays ON in `app` preset because the bug
-      // hits user-facing browser code regardless of whether it's a lib
-      // or an app.
+      // `no-process-dev-gate` stays ON in `app`: a `typeof process` guard is
+      // dead code in an app's browser build too. The rule itself allows
+      // `import.meta.env.DEV` in an application.
     },
   }
 }

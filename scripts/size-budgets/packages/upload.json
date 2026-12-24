@@ -2,13 +2,13 @@
   "package": "@pyreon/upload",
   "bundle": 9608,
   "imports": {
-    "chunked-transport": 2722,
+    "chunked-transport": 3418,
     "components": 5778,
     "form": 3162,
     "picker-drop": 2453,
     "query": 364,
-    "s3-transport": 2555,
-    "tus-transport": 2741,
+    "s3-transport": 3302,
+    "tus-transport": 2920,
     "uploader": 6982,
     "validate": 2670,
     "xhr-transport": 2173

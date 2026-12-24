@@ -63,6 +63,10 @@ import { recognizeFileFromUri, scanFileFromUri, UPLOAD_FILE_TYPE, uploadFileExpr
 const num = { kind: 'number' as const }
 const bool = { kind: 'boolean' as const }
 const str = { kind: 'string' as const }
+/** A runtime type by name (`PyreonPaymentActions`). */
+const ref = (name: string) => ({ kind: 'typeRef' as const, name, args: [] })
+/** A closure that returns nothing. */
+const VOID = { kind: 'undefined' as const }
 /** `Error?` on Swift, `Throwable?` on Kotlin — an error OBJECT, never a string. */
 const ERROR_OBJECT = { kind: 'typeRef' as const, name: 'Error', args: [] }
 /** A picker's `pick()` / the camera's `capture()`: the URI, or `null` when the user cancelled. */
@@ -153,7 +157,7 @@ const nativePlugin = {
   callExprs: recognizeFileFromUri,
   exprs: { [UPLOAD_FILE_TYPE]: uploadFileExpr },
   // The type `fileFromUri` resolves to natively, so a helper typed against it resolves.
-  runtimeTypes: ['PyreonUploadFile'],
+  runtimeTypes: ['PyreonUploadFile', 'PyreonPurchase', 'PyreonRestore'],
   // `const { data, isPending } = useFetch(url)` aliases onto the container.
   destructureCalls: [
     'useFetch',
@@ -513,6 +517,19 @@ const nativePlugin = {
       kotlinState: ['products', 'ownedProductIds', 'purchasing', 'error'],
       destructure: true,
       optionalFields: { purchasing: str, error: ERROR_OBJECT },
+      // `pay.connect(() => ({ purchase, restore }))`: the register closure returns the runtime's actions struct.
+      methodParams: {
+        connect: [{ type: { kind: 'function', params: [], returnType: ref('PyreonPaymentActions') }, swiftLabel: 'register' }],
+      },
+      structs: [
+        {
+          name: 'PyreonPaymentActions',
+          fields: [
+            { name: 'purchase', type: { kind: 'function', params: [{ type: ref('PyreonPurchase') }], returnType: VOID } },
+            { name: 'restore', type: { kind: 'function', params: [{ type: ref('PyreonRestore') }], returnType: VOID } },
+          ],
+        },
+      ],
     },
   },
 } satisfies CompilerPlugin

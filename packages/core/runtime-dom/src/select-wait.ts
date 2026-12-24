@@ -1,9 +1,5 @@
 import { _setSelectWaitHook } from './props'
-
-/** The observer of a select whose value waits for a matching option. */
-const WAIT = Symbol('pyreon.selectWait')
-
-type WaitingSelect = HTMLSelectElement & { [WAIT]?: MutationObserver }
+import { setValueWait } from './value-wait'
 
 /**
  * `<select value>` whose matching option does not exist yet (#4820).
@@ -11,23 +7,25 @@ type WaitingSelect = HTMLSelectElement & { [WAIT]?: MutationObserver }
  * so a `<For>` over a list that loads after mount left the first option
  * selected while the signal held a valid value. Such a select watches its own
  * children until the option arrives, applies the value once and stops. After
- * that the selection is the user's: a pick, an `onChange` that declines the
- * change, a removed option and an unmatched value (the browser default) behave
- * as without a framework; set the signal to select something else. A
- * `multiple` select, a nullish value and a value that matched at once cost a
- * property read. The observer lives only while the value is unmatched.
+ * that, or once the user picks an option before (`value-wait.ts`), the selection
+ * is the user's: a pick, an `onChange` that declines the change, a removed
+ * option and an unmatched value (the browser default) behave as without a
+ * framework; set the signal to select something else. A `multiple` select, a
+ * nullish value and a value that matched at once cost a property read. The
+ * observer lives only while the value is unmatched.
  */
-function waitForOption(sel: WaitingSelect, value: unknown): void {
-  sel[WAIT]?.disconnect()
+function waitForOption(sel: HTMLSelectElement, value: unknown): void {
+  setValueWait(sel)
   if (value == null || sel.multiple || sel.value === (value = String(value))) return
-  const observer = (sel[WAIT] = new MutationObserver(() => {
+  const observer = new MutationObserver(() => {
     const prev = sel.selectedIndex
     sel.value = value as string
     // Still no such option: keep what the browser selected.
-    if (sel.value === value) observer.disconnect()
+    if (sel.value === value) setValueWait(sel)
     else sel.selectedIndex = prev
-  }))
+  })
   observer.observe(sel, { childList: true, subtree: true })
+  setValueWait(sel, observer)
 }
 
 /**
@@ -36,6 +34,6 @@ function waitForOption(sel: WaitingSelect, value: unknown): void {
  * without one never ship it. Idempotent. Call it yourself only when you build
  * a `<select value>` with `h()` and no compiler.
  */
-export function _selectWait(): void {
+export function trackSelectOptions(): void {
   _setSelectWaitHook(waitForOption)
 }

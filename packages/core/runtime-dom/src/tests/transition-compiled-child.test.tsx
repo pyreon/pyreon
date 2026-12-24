@@ -9,10 +9,10 @@
  * `_tpl`, so the h()-only suite could not see this.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _lc, Fragment, h } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { _tpl, mount } from '../index'
 import { Transition } from '../transition'
 
@@ -26,14 +26,21 @@ function compile(src: string, show: () => boolean): () => unknown {
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const deps = { _tpl, _lc, h, Fragment, Transition, show }
+  const deps = { _tpl, h, Fragment, Transition, show }
 
   return new Function(...Object.keys(deps), `${body}\nreturn App`)(...Object.values(deps)) as () => unknown
 }
 
 const hosts: HTMLElement[] = []
+const getAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations') ?? {}
+
+beforeEach(() => {
+  // happy-dom runs no CSS. Without `getAnimations` a phase lasts until its end event, not until the next frame.
+  Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, writable: true, value: undefined })
+})
 
 afterEach(() => {
+  Object.defineProperty(Element.prototype, 'getAnimations', getAnimations)
   for (const el of hosts.splice(0)) el.remove()
 })
 
@@ -75,8 +82,6 @@ describe('<Transition> over a compiled literal child (#4382)', () => {
       expect(host.querySelector('.box')).toBeNull()
 
       show.set(true)
-      await flush()
-      await flush()
       const entered = host.querySelector('.box')
       expect(entered).not.toBeNull()
       expect(entered!.classList.contains('fade-enter-active')).toBe(true)

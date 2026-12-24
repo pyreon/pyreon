@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { diagnoseError } from '../diagnose'
+import { diagnoseError, ERROR_PATTERNS } from '../diagnose'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -387,12 +387,14 @@ describe('diagnoseError — text-binding coercion residuals (post VNode-upgrade)
 })
 
 describe('diagnoseError — TypeScript 7 Compiler-API removal entry', () => {
-  it('maps the cryptic ESNext deref (bunx MCP crash) to the typescript-cap fix', () => {
+  it('maps the cryptic ESNext deref (bunx MCP crash) to the override that causes it', () => {
     // The exact runtime error a fresh `bunx @pyreon/mcp` throws under TS7.
     const r = diagnoseError("Cannot read properties of undefined (reading 'ESNext')")
     expect(r).not.toBeNull()
     expect(r!.cause).toContain('TypeScript 7')
-    expect(r!.fix).toContain('>=5.0.0 <7.0.0')
+    expect(r!.fix).toContain('Remove the override')
+    // The project's own version is not the cause, so no advice to pin it.
+    expect(JSON.stringify(r)).not.toContain('<7')
   })
 
   it('does not fire on an unrelated "reading X" TypeError', () => {
@@ -877,5 +879,37 @@ describe('diagnoseError — client navigation loops (#5146)', () => {
 
   it('leaves an unrelated navigation message alone', () => {
     expect(diagnoseError('[Pyreon] Navigation to "/a" was cancelled by a guard')).toBeNull()
+  })
+})
+
+// Node prints the whole source line of a crash, which in minified code is the bundle.
+describe('diagnoseError — a log with a very long line', () => {
+  const MESSAGE = 'TypeError: props.when is not a function'
+  const LONG: Record<string, string> = {
+    'one word': 'a'.repeat(100_000),
+    'member access': 'a.'.repeat(50_000),
+    spaces: ' '.repeat(100_000),
+    'open brackets': 'a('.repeat(50_000),
+    'minified code': 'function a(b,c){return b.d(c)?e.f(b):(0,g.h)(c,"x")}'.repeat(2_000),
+    'words of the catalog': 'Duplicate key defaultValue muted checkbox list row '.repeat(2_000),
+  }
+
+  it.each(Object.entries(LONG))('%s: answers at once, with the cause of the message after it', (_, line) => {
+    const start = performance.now()
+    expect(diagnoseError(`file.js:1\n${line}\n${MESSAGE}`)?.cause).toBe(diagnoseError(MESSAGE)?.cause)
+    expect(diagnoseError(line)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  // The cut is not the only guard: these patterns read a line once.
+  it.each(['a'.repeat(50_000), 'a.'.repeat(25_000), ' '.repeat(50_000)])('no pattern takes the square of a line of one kind', (line) => {
+    const start = performance.now()
+    for (const { pattern } of ERROR_PATTERNS) expect(line.match(pattern)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  it('reads the first 1000 characters of a line', () => {
+    expect(diagnoseError(`${' '.repeat(900)}${MESSAGE}`)).not.toBeNull()
+    expect(diagnoseError(`${' '.repeat(1_000)}${MESSAGE}`)).toBeNull()
   })
 })

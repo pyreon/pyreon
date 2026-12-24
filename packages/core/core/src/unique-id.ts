@@ -19,7 +19,9 @@ import type { VNodeChild } from './types'
  *    on the server (the request stack's first frame, see `_requestIdFrame`), so both count 1, 2, 3 … through
  *    the same synchronous render order;
  *  - each island gets its OWN namespace (`pyreon-i1-…`) on both sides (`_IslandIds`), so its ids neither
- *    depend on the page's count (an island's subtree is not part of the client page walk) nor collide with it.
+ *    depend on the page's count (an island's subtree is not part of the client page walk) nor collide with it;
+ *  - each mounted Portal gets its own namespace too (`pyreon-p1-…`, `_PortalIds`): its content runs in the browser
+ *    only, so counting it on the page would shift the ids of everything after it.
  */
 interface IdScope {
   prefix: string
@@ -32,6 +34,7 @@ interface IdScope {
 
 const IdScopeContext = /* @__PURE__ */ createContext<IdScope | undefined>(undefined)
 const _defaultScope: IdScope = { prefix: 'pyreon-', n: 0, islands: 0 }
+let _portals = 0
 const currentScope = (): IdScope => useContext(IdScopeContext) ?? _defaultScope
 
 /**
@@ -41,6 +44,9 @@ const currentScope = (): IdScope => useContext(IdScopeContext) ?? _defaultScope
  * the server counts per request and each island has its own namespace (see {@link IdScope}). It holds while the
  * components that call it render in the same order on both sides — the synchronous page render and each island
  * are; a streamed Suspense boundary that resolves out of order is the exception.
+ *
+ * Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked
+ * for in the JSX can differ between server and browser.
  *
  * @example
  * const id = createUniqueId()
@@ -58,6 +64,7 @@ export function createUniqueId(): string {
 export function _resetIdCounter(): void {
   _defaultScope.n = 0
   _defaultScope.islands = 0
+  _portals = 0
 }
 
 /** The first frame of a server request stack: a fresh page scope, so every request counts from 1. */
@@ -89,3 +96,9 @@ export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props:
 export function _inStillIsland(): boolean {
   return currentScope().still === true
 }
+
+/** Gives a Portal's content an id namespace of its own (the server renders no Portal content to agree with). */
+export const _PortalIds = /* @__PURE__ */ nativeCompat(function PortalIds(props: { children?: VNodeChild }): VNodeChild {
+  provide(IdScopeContext, { prefix: `pyreon-p${++_portals}-`, n: 0, islands: 0 })
+  return props.children ?? null
+})

@@ -32,10 +32,35 @@
       "import": "./src/url-guard-cases.ts",
       "types": "./src/url-guard-cases.ts"
     },
+    "./standard-attributes": {
+      "bun": "./src/standard-attributes.ts",
+      "import": "./src/standard-attributes.ts",
+      "types": "./src/standard-attributes.ts"
+    },
     "./built-lib": {
       "bun": "./src/built-lib.ts",
       "import": "./src/built-lib.ts",
       "types": "./src/built-lib.ts"
+    },
+    "./app-code": {
+      "bun": "./src/app-code.ts",
+      "import": "./src/app-code.ts",
+      "types": "./src/app-code.ts"
+    },
+    "./server": {
+      "bun": "./src/server/index.ts",
+      "import": "./src/server/index.ts",
+      "types": "./src/server/index.ts"
+    },
+    "./render-counter": {
+      "bun": "./src/render-counter.ts",
+      "import": "./src/render-counter.ts",
+      "types": "./src/render-counter.ts"
+    },
+    "./reported-errors": {
+      "bun": "./src/reported-errors.ts",
+      "import": "./src/reported-errors.ts",
+      "types": "./src/reported-errors.ts"
     },
     "./regex-steps": {
       "bun": "./src/regex-steps.ts",
@@ -46,6 +71,11 @@
       "bun": "./src/cookie-names.ts",
       "import": "./src/cookie-names.ts",
       "types": "./src/cookie-names.ts"
+    },
+    "./compat": {
+      "bun": "./src/compat/index.ts",
+      "import": "./src/compat/index.ts",
+      "types": "./src/compat/index.ts"
     },
     "./globals": {
       "types": "./src/globals.d.ts"
@@ -61,7 +91,9 @@
     "@pyreon/core": "workspace:^",
     "@pyreon/rocketstyle": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^",
-    "@pyreon/ui-core": "workspace:^"
+    "@pyreon/runtime-server": "workspace:^",
+    "@pyreon/ui-core": "workspace:^",
+    "vite": "^8.4.0"
   },
   "devDependencies": {
     "@pyreon/reactivity": "workspace:^",

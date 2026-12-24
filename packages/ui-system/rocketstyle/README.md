@@ -186,7 +186,7 @@ Button.config({
   component: NewBase,         // swap base — resets prop chains
   provider: true,             // make this a context provider for children
   consumer: (ctx) => …,       // consume parent component context
-  inversed: true,             // invert theme mode for subtree
+  inversed: true,             // invert the mode this component resolves (not its children)
   DEBUG: true,
 })
 ```
@@ -274,14 +274,16 @@ const ButtonIcon = rocketstyle()({ name: 'ButtonIcon', component: Element })
 </ButtonGroup>
 ```
 
+The callback runs again whenever the parent state it reads changes, and the child restyles in place. The parent's own dimension values are there too (`ctx<typeof ButtonGroup>((parent) => …)`). A value the child has itself, from a prop or `.attrs()`, wins over the consumer's.
+
 ## Light / dark mode
 
-Theme + dimension callbacks receive `(theme, mode, css)`. `mode === 'light' | 'dark'`. Use `inversed: true` on `.config()` to flip the mode for a subtree.
+Theme and dimension callbacks receive `(theme, mode, css)`. `mode(light, dark)` picks a value per mode, also inside a modifier function. `inversed: true` on `.config()` flips the mode for that component; `<PyreonUI inversed>` flips it for everything inside.
 
 ```ts
 Button.theme((theme, mode) => ({
-  color: mode === 'dark' ? '#fff' : '#1a1a1a',
-  backgroundColor: mode === 'dark' ? '#333' : '#fff',
+  color: mode('#1a1a1a', '#fff'),
+  backgroundColor: mode('#fff', '#333'),
 }))
 ```
 

@@ -11,9 +11,9 @@
  *  - renderWithRouter navigation settle in a real browser history env.
  *  - renderWithTheme setMode reactivity on real elements.
  */
+import { useColorMode } from '@pyreon/core'
 import type { FormState } from '@pyreon/form'
 import { Form, useForm } from '@pyreon/form'
-import { useMode } from '@pyreon/ui-core'
 import { toast, Toaster } from '@pyreon/toast'
 import { describe, expect, it } from 'vitest'
 import { expectForm, fillForm, submitForm } from '../form'
@@ -114,9 +114,11 @@ describe('@pyreon/testing/ui — computed styles + mode (real browser)', () => {
     style.remove()
   })
 
-  it('renderWithTheme setMode flips useMode() consumers reactively', async () => {
+  it('renderWithTheme setMode flips useColorMode() consumers reactively', async () => {
     function ModeProbe() {
-      return <span data-testid="mode">{() => useMode()}</span>
+      const mode = useColorMode()
+
+      return <span data-testid="mode">{() => mode()}</span>
     }
     const { getByTestId, setMode } = renderWithTheme(<ModeProbe />, { theme: { rootSize: 16 } })
     const el = getByTestId('mode')

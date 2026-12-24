@@ -92,12 +92,12 @@ describe('readonly() deep nesting', () => {
     }).toThrow('Cannot delete')
   })
 
-  it('does not wrap ref values in readonly recursively', () => {
+  it('reads a ref in a property as its value, one in a list as a readonly ref', () => {
     const r = ref(42)
-    const ro = readonly({ myRef: r })
-    // Accessing the ref should return the ref itself, not a readonly proxy of it
-    expect(isRef(ro.myRef)).toBe(true)
-    expect(ro.myRef.value).toBe(42)
+    const ro = readonly({ myRef: r, list: [r] })
+    expect(ro.myRef).toBe(42)
+    expect(ro.list[0]?.value).toBe(42)
+    expect(isReadonly(ro.list[0])).toBe(true)
   })
 
   it('does not wrap null or non-object values', () => {
@@ -464,15 +464,8 @@ describe('watch() with array source', () => {
   })
 })
 
+// What it gets and what it stops: `error-captured.test.ts`
 describe('onErrorCaptured()', () => {
-  it('is callable and stores handler in hook context', () => {
-    const { ctx } = withHookCtx(() => {
-      onErrorCaptured((_err) => true)
-    })
-    expect(ctx.hooks.length).toBe(1)
-    expect(typeof ctx.hooks[0]).toBe('function')
-  })
-
   it('is idempotent on re-render', () => {
     const ctx: RenderContext = {
       hooks: [],
@@ -494,6 +487,7 @@ describe('onErrorCaptured()', () => {
     endRender()
 
     expect(ctx.hooks.length).toBe(hooksBefore)
+    expect(ctx.captured).toHaveLength(1)
   })
 
   it('is a no-op outside component', () => {
@@ -546,9 +540,11 @@ describe('Teleport', () => {
     target.remove()
   })
 
-  it('returns children when target is not found', () => {
-    const result = Teleport({ to: '#nonexistent-target', children: 'fallback' })
-    expect(result).toBe('fallback')
+  it('renders nothing and warns when the target is not found', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(Teleport({ to: '#nonexistent-target', children: 'content' })).toBeNull()
+    expect(warn.mock.calls[0]?.[0]).toContain('to="#nonexistent-target"')
+    warn.mockRestore()
   })
 
   it('returns null when no children and no target', () => {
@@ -903,8 +899,8 @@ describe('defineComponent() with setup context', () => {
   it('passes SetupContext with emit to setup', () => {
     let emittedArgs: unknown[] = []
     const Comp = defineComponent({
-      setup(_props, ctx) {
-        ctx!.emit('click', 'arg1', 'arg2')
+      setup(_props, { emit }) {
+        emit('click', 'arg1', 'arg2')
         return () => h('div', null, 'test')
       },
     })
@@ -983,14 +979,18 @@ describe('template ref with Vue ref', () => {
     expect(elRef.value).toBeNull()
   })
 
-  it('callback ref still works unchanged', async () => {
+  it('calls a callback ref with the element, and with null on unmount', async () => {
     const { jsx: jsxFn } = await import('../jsx-runtime')
-    const cbRef = (el: Element | null) => { void el }
+    const calls: (Element | null)[] = []
+    const vnode = jsxFn('div', { ref: (el: Element | null) => calls.push(el), children: 'hello' })
 
-    const vnode = jsxFn('div', { ref: cbRef, children: 'hello' })
+    const target = document.createElement('main')
+    const unmount = mount(vnode, target)
+    const div = target.querySelector('div')
+    expect(calls).toEqual([div])
 
-    // Callback ref should pass through unchanged
-    expect(vnode.props.ref).toBe(cbRef)
+    unmount()
+    expect(calls).toEqual([div, null])
   })
 
   it('does not convert refs on component types', async () => {
@@ -1310,7 +1310,7 @@ describe('defineComponent slots', () => {
     let capturedSlots: Record<string, (() => unknown) | undefined> = {}
     const Comp = defineComponent({
       setup(_props, ctx) {
-        capturedSlots = ctx!.slots as Record<string, (() => unknown) | undefined>
+        capturedSlots = ctx.slots as Record<string, (() => unknown) | undefined>
         return () => h('div', null, 'test')
       },
     })
@@ -1328,7 +1328,7 @@ describe('defineComponent slots', () => {
     let capturedSlots: Record<string, (() => unknown) | undefined> = {}
     const Comp = defineComponent({
       setup(_props, ctx) {
-        capturedSlots = ctx!.slots as Record<string, (() => unknown) | undefined>
+        capturedSlots = ctx.slots as Record<string, (() => unknown) | undefined>
         return () => h('div', null, 'test')
       },
     })

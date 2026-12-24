@@ -385,7 +385,16 @@ const SUITES: Suite[] = [
   {
     name: 'ssg-subpath',
     script: 'test:e2e:ssg-subpath',
-    triggers: [...ROUTER_CORE, 'examples/fixtures/ssr-showcase/', 'e2e/ssg-subpath', 'e2e/ssg-cdn-base'],
+    triggers: [
+      ...ROUTER_CORE,
+      'examples/fixtures/ssr-showcase/',
+      'e2e/ssg-subpath',
+      'e2e/ssg-cdn-base',
+      // The variables of the theme on a static page (`ssg-css-files`).
+      'e2e/ssg-css-files',
+      'packages/ui-system/styler/src/sheet.ts',
+      'packages/ui-system/ui-core/src/PyreonUI.tsx',
+    ],
   },
   {
     name: 'ssg-i18n',

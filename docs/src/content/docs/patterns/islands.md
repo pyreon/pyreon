@@ -59,8 +59,8 @@ export default function App() {
 
 ```ts
 // src/entry-client.ts — auto-discovered registry under @pyreon/vite-plugin
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module — provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(registry)

@@ -1,6 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { h, popContext } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { computed, effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import * as format from '../index'
 import { resetLocaleState } from '../locale'
@@ -57,6 +57,26 @@ describe('provideLocale', () => {
     expect(root.textContent).toBe(raw('de'))
     active.set('ja')
     expect(root.textContent).toBe(raw('ja'))
+    done()
+  })
+
+  it('inside a computed first read outside the component, the provided locale is used and tracked (#5360)', () => {
+    const active = signal('de')
+    let text!: () => string
+    const Probe = () => {
+      text = computed(() => formatNumber(1234.5))
+
+      return h('i', null)
+    }
+    const Provider = () => {
+      provideLocale(() => active())
+      return h(Probe, null)
+    }
+    const { done } = render(h(Provider, null))
+
+    expect(text()).toBe(new Intl.NumberFormat('de').format(1234.5))
+    active.set('en-US')
+    expect(text()).toBe(new Intl.NumberFormat('en-US').format(1234.5))
     done()
   })
 

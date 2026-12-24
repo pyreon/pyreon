@@ -56,7 +56,7 @@ export interface UploaderOptions {
   onError?(file: UploadFile, error: UploadError): void
   onReject?(file: UploadFile, rejections: readonly FileRejection[]): void
   onAllDone?(files: readonly UploadFile[]): void
-  /** Called when a transport saves resume state. */
+  /** Called when a transport saves resume state, and with `undefined` when it drops it because the server no longer has the upload. */
   onResumeState?(file: UploadFile, state: unknown): void
   /** Persist resume state (see `createResumeStore`) so an upload can continue after a page reload: it is loaded when a file is added and cleared when the upload finishes, is cancelled or removed. */
   resume?: ResumeStore

@@ -1,7 +1,7 @@
 {
   "package": "@pyreon/core",
-  "bundle": 8333,
+  "bundle": 8178,
   "imports": {
-    "jsx": 757
+    "jsx": 879
   }
 }

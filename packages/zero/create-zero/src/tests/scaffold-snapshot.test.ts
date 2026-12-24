@@ -142,12 +142,12 @@ describe('scaffold — output file-set snapshots', () => {
       )
       const files = await listFiles(dir)
       // Supabase overlay files.
-      expect(files).toContain('src/lib/supabase.ts')
+      expect(files).toContain('src/lib/supabase.server.ts')
       // Supabase _dashboard sub-overlay overwrites the in-memory stubs.
       expect(files).toContain('src/lib/auth.ts')
       expect(files).toContain('src/lib/db.ts')
       // Email overlay files.
-      expect(files).toContain('src/lib/email.ts')
+      expect(files).toContain('src/lib/email.server.ts')
       expect(files).toContain('src/emails/welcome.tsx')
       expect(files).toContain('src/routes/api/email/welcome.ts')
       // .env.example with both integrations' keys.

@@ -1,8 +1,9 @@
+import { _b, _ownContent } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
 import { _t, runUntracked } from './tracking'
-/** Run the disposers of a stopping scope or an effect; one that throws is reported and never stops the rest. */
+/** @internal Run the disposers of something that ends; one that throws is reported and never stops the rest. */
 export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
   for (const e of effects) {
     try {
@@ -18,7 +19,8 @@ export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
   // (one 16 B object per binding, kept for the binding's lifetime).
-  private _effects: ({ dispose(): void } | (() => void))[] | null = null
+  /** @internal Compat instances read its length: did a body register something? */
+  _effects: ({ dispose(): void } | (() => void))[] | null = null
   private _active = true
   private _updateHooks: (() => void)[] | null = null
   private _updatePending = false
@@ -79,7 +81,7 @@ export class EffectScope {
     return this._effects === null && this._updateHooks === null && !this._pinned
   }
 
-  /** @internal Whether this scope has not been stopped. */
+  /** @internal Whether this scope has not been stopped. A stopped one released its values: nothing resolves context in it. */
   _isLive(): boolean {
     return this._active
   }
@@ -87,13 +89,14 @@ export class EffectScope {
   /** Register an effect/computed to be disposed when this scope stops. */
   add(e: { dispose(): void } | (() => void)): void {
     if (!this._active) {
-      if (process.env.NODE_ENV !== 'production' && _stoppedAddHook !== null) _stoppedAddHook(this)
+      // A plain function is a cleanup, not a node: nothing is lost by running it.
+      if (process.env.NODE_ENV !== 'production' && typeof e !== 'function') _stoppedAddHook?.(this)
       // A stopped scope never disposes anything again, so dropping the
       // registration left it live with no owner — e.g. an effect whose FIRST
       // run stopped its own scope (registration happens after that run).
       // Release it now instead.
-      if (typeof e === 'function') e()
-      else e.dispose()
+      _disposeAll([e])
+
       return
     }
     // `[e]`, not `[]` + push: V8's first push reserves 16 slots, which a
@@ -117,9 +120,15 @@ export class EffectScope {
     // inside a component would otherwise hand its cleanups to that component)
     // nor vanish when no window is open (onCleanup inside onMount).
     const token = _enterCleanupFrame()
+    // A component's scope has a parent. One without lives on its own (a store, a
+    // shared theme): its effects are not content of the boundary that happened to
+    // use it first, neither for the order of a flush nor for the memory they hold.
+    const owner = _b.o
+    if (this._parent === null) _b.o = null
     try {
       return fn()
     } finally {
+      _b.o = owner
       _sc.s = prev
       const collected = _exitCleanupFrame(token)
       if (collected !== null) for (const c of collected) this.add(c)
@@ -214,7 +223,8 @@ interface ScopeFrame {
   p: EffectScope | null
 }
 
-const _sc: ScopeFrame = {
+/** @internal Written directly only where a call would cost a stack frame per computed (see `createComputed`). */
+export const _sc: ScopeFrame = {
   s: null,
   o: null,
   r: null,
@@ -357,9 +367,14 @@ export function _unbound(fn: () => void): () => void {
   return fn
 }
 
+/** @internal `fn` for a call that comes later: it runs where `run` (see `_bound`) runs. */
+export function _boundTo(run: () => void, fn: () => void): () => void {
+  return _sc.b === null ? fn : () => _sc.b?.within(run, fn)
+}
+
 /** @internal Run the clean-up of an effect, untracked, where `run` (see `_bound`) runs. */
 export function _tearDown(run: () => void, cleanUp: () => void): void {
-  runUntracked(_sc.b === null ? cleanUp : () => _sc.b?.within(run, cleanUp))
+  runUntracked(_boundTo(run, cleanUp))
 }
 
 /**
@@ -501,6 +516,21 @@ export function runWithContextOwner<T>(owner: EffectScope | null, fn: () => T): 
     _sc.o = prev
     _sc.p = prevPending
   }
+}
+
+/**
+ * @internal For a mount that happens later (an async component, a lazy one that
+ * hydrates when its chunk is there): capture both owners at SETUP and return
+ * what runs the mount under them. The CONTEXT owner, so `useContext()` finds the
+ * providers above; the CONTENT owner, so what is mounted waits for the
+ * condition around it like everything mounted at once ("Content waits for its
+ * owner" in batch.ts).
+ */
+export function _captureOwners(): <T>(mount: () => T) => T {
+  const context = getContextOwner()
+  const content = _b.o
+
+  return (mount) => _ownContent(content, () => runWithContextOwner(context, mount))
 }
 
 /**

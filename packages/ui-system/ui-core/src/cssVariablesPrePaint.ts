@@ -13,8 +13,9 @@ export interface CssVariablesPrePaintOptions {
    */
   storageKey?: string
   /**
-   * Mode to use when there is no stored preference AND the system query is
-   * unavailable. Defaults to `'light'`.
+   * Mode to use when there is no stored preference AND the browser has no
+   * `matchMedia`. A device that is set to light gets light, whatever the
+   * fallback is. Defaults to `'light'`.
    */
   fallback?: 'light' | 'dark'
 }
@@ -54,9 +55,10 @@ export function cssVariablesPrePaintScript(options: CssVariablesPrePaintOptions 
   const fb = JSON.stringify(fallback)
   return (
     `(function(){try{` +
-    `var s=localStorage.getItem(${key});` +
+    // Storage can be blocked, which throws: that is the same as nothing stored.
+    `var s;try{s=localStorage.getItem(${key})}catch(e){}` +
     `var m=s==="light"||s==="dark"?s:` +
-    `(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":${fb});` +
+    `window.matchMedia?matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light":${fb};` +
     `document.documentElement.setAttribute(${attr},m)` +
     `}catch(e){}})()`
   )

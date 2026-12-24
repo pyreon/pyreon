@@ -34,6 +34,12 @@ import { expect, test, type Page } from '@playwright/test'
  *     component would read `undefined`. Test 3 (loader populates)
  *     catches that exact regression.
  *
+ *   - **The hooks of the framework, in every file a route can have.** The
+ *     template's own pages keep their state in Pyreon signals, which also work
+ *     in a component the layer never saw. `scripts/compat-hook-pages.ts` adds
+ *     pages with `useState` / `ref` / `createSignal` at their top: page,
+ *     layout, error, loading and 404.
+ *
  *   - **Signal reactivity inside the compat wrapper.** User components
  *     (`Counter`) are NOT marked native — they go through
  *     `wrapCompatComponent`. The wrapper's contract is to preserve
@@ -56,6 +62,7 @@ const TOLERATED_CONSOLE_NOISE = [
 
 function captureRealConsoleErrors(page: Page): string[] {
   const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return
     const text = msg.text()
@@ -124,5 +131,47 @@ export function defineCpaCompatRuntimeSuite(compat: 'react' | 'vue' | 'solid' | 
       // means we have two `<main>` elements — assert the first is non-empty.
       await expect(page.locator('main').first()).not.toBeEmpty()
     })
+
+    test('a page and its layout keep state in hooks of the framework, from the server on', async ({ page, request }) => {
+      const answer = await request.get('/hooks', { headers: { accept: 'text/html' } })
+      expect(answer.status()).toBe(200)
+      const html = (await answer.text()).replace(/<!--.*?-->/g, '')
+      expect(html).toContain('page 0')
+      expect(html).toContain('layout 0')
+
+      const consoleErrors = captureRealConsoleErrors(page)
+      await page.goto('/hooks')
+      await expect(page.locator('html')).toHaveAttribute('data-mounted', 'yes')
+      await page.locator('#page').click()
+      await page.locator('#page').click()
+      await expect(page.locator('#page')).toHaveText('page 2')
+      await page.locator('#layout').click()
+      await expect(page.locator('#layout')).toHaveText('layout 1')
+      expect(consoleErrors).toEqual([])
+    })
+
+    test('the loading page of a route has its state while the page loads', async ({ page }) => {
+      await page.goto('/hooks')
+      await expect(page.locator('html')).toHaveAttribute('data-mounted', 'yes')
+      await page.getByRole('link', { name: 'slow' }).click()
+      await expect(page.locator('#loading')).toHaveText('loading 0')
+      await expect(page.locator('#slow')).toHaveText('slow is here')
+      await expect(page.locator('#loading')).toHaveCount(0)
+    })
+
+    for (const [what, path, id, status] of [
+      ['error', '/hooks/broken', 'error', 500],
+      ['404', '/hooks/nothing-here', 'missing', 404],
+    ] as const) {
+      test(`the ${what} page of a route has its state and its status`, async ({ page }) => {
+        const answer = await page.goto(path)
+        expect(answer?.status()).toBe(status)
+        await expect(page.locator(`#${id}`)).toHaveText(`${id} 0`)
+        await expect(async () => {
+          await page.locator(`#${id}`).click()
+          await expect(page.locator(`#${id}`)).not.toHaveText(`${id} 0`, { timeout: 300 })
+        }).toPass()
+      })
+    }
   })
 }

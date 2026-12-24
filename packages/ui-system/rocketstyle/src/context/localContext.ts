@@ -12,24 +12,24 @@ type LocalContext = Partial<
  * and additional styling attributes from a parent provider component
  * to its rocketstyle children.
  */
-const localContext = createContext<LocalContext>({})
+const localContext = createContext<() => LocalContext>(() => ({}))
 
 const EMPTY_CTX = { pseudo: {} } as LocalContext
 
+const readEmpty = (): LocalContext => EMPTY_CTX
+
 /**
- * Retrieves the local pseudo-state context. When a consumer callback
- * is provided, it transforms the raw context; otherwise returns defaults.
- *
- * In Pyreon, components are plain functions that run once — no useMemo needed.
+ * Reads what a `consumer` callback takes from the parent provider's context;
+ * without a consumer, the defaults. Returns an ACCESSOR: the callback runs on
+ * every call, so the parent state it reads (`pseudo.hover ? … : …`) is tracked
+ * where the result is used and the child follows it.
  */
-type UseLocalContext = (consumer: any) => LocalContext
+type UseLocalContext = (consumer: any) => () => LocalContext
 export const useLocalContext: UseLocalContext = (consumer) => {
+  if (!consumer) return readEmpty
   const ctx = useContext(localContext)
 
-  if (!consumer) return EMPTY_CTX
-
-  const result = consumer((callback: any) => callback(ctx))
-  return { pseudo: {}, ...result }
+  return () => ({ pseudo: {}, ...consumer((callback: any) => callback(ctx())) })
 }
 
 export { localContext }

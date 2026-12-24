@@ -17,23 +17,23 @@
  * navigation that real users browse.
  */
 
+import { useColorMode } from '@pyreon/core'
 import { state } from '@pyreon/core/plain'
-import { PyreonUI, useMode } from '@pyreon/ui-core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { Button } from '@pyreon/ui-components'
 import { theme } from '@pyreon/ui-theme'
 
-// Tiny probe component — reads the resolved mode from `useMode()`
-// inside a reactive accessor so signal changes patch the text in
-// place. `useMode()` returns a value (it auto-calls the underlying
-// reactive context), so wrapping the call in `() => useMode()` makes
-// the JSX text re-evaluate on every mode change. Renders the
+// Tiny probe component: `useColorMode()` returns an accessor, and reading
+// it in JSX patches the text in place on every mode change. Renders the
 // resolved mode as text so the e2e spec can assert via text content
 // rather than theme-color side-effects (which depend on theme
 // authorship and aren't always mode-aware for every state).
 function ModeProbe(props: { id: string }) {
+  const mode = useColorMode()
+
   return (
     <div data-test-mode-probe={props.id}>
-      Mode: <strong>{() => useMode()}</strong>
+      Mode: <strong>{() => mode()}</strong>
     </div>
   )
 }

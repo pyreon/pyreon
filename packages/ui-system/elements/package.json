@@ -57,6 +57,7 @@
     "@pyreon/unistyle": "workspace:^"
   },
   "devDependencies": {
+    "@pyreon/compiler": "workspace:^",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",

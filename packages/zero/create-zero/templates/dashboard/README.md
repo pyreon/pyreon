@@ -38,9 +38,9 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) SaaS dashboard starter — marketi
 
 The in-memory stub hashes passwords (PBKDF2, Web Crypto) and uses 256-bit random session ids, but it is a starting point, not an auth system: no persistence, rate limiting or password reset. The **demo account** (`demo@example.com` / `demo1234`) exists only under `{{run}} dev`; a production build has no seeded user.
 
-If you scaffolded with `--integrations supabase`, the `auth.ts` + `db.ts` stubs are replaced with real Supabase wiring + `src/lib/supabase.ts`. A Supabase client belongs to one visitor, so there is no shared one: `supabaseFor(request)` builds a client that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. The tables need **row-level security**: `src/lib/db.ts` has the schema and starting policies.
+If you scaffolded with `--integrations supabase`, the `auth.ts` + `db.ts` stubs are replaced with real Supabase wiring + `src/lib/supabase.server.ts`. A Supabase client belongs to one visitor, so there is no shared one: `supabaseFor(request)` builds a client that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. The tables need **row-level security**: `src/lib/db.ts` has the schema and starting policies.
 
-If you scaffolded with `--integrations email`, you also get `src/lib/email.ts` (Resend), `src/emails/welcome.tsx` (a document-primitives email template), and `src/routes/api/email/welcome.ts`, which sends yourself the welcome email under `{{run}} dev` and answers 404 in a production build. Links in emails use `APP_URL`.
+If you scaffolded with `--integrations email`, you also get `src/lib/email.server.ts` (Resend), `src/emails/welcome.tsx` (a document-primitives email template), and `src/routes/api/email/welcome.ts`, which sends yourself the welcome email under `{{run}} dev` and answers 404 in a production build. Links in emails use `APP_URL`.
 
 ## Scripts
 
@@ -78,7 +78,7 @@ The dashboard template requires a server runtime (auth + db are server-mediated)
 - **Docs** — https://pyreon.dev/docs
 - **Zero meta-framework** — https://pyreon.dev/docs/zero
 - **`@pyreon/document-primitives`** — https://pyreon.dev/docs/document-primitives (one component tree, many output formats)
-- **Authentication patterns** — https://pyreon.dev/docs/router#guards
-- **The 67+ UI components** — https://pyreon.dev/docs/ui-components
+- **Authentication patterns** — https://pyreon.dev/docs/router#navigation-guards
+- **All Pyreon packages** — https://pyreon.dev/docs/package-catalog
 
 Found a bug or have a question? https://github.com/pyreon/pyreon/issues
