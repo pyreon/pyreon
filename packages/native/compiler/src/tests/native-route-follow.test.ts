@@ -415,6 +415,12 @@ describe.each(TARGETS)('a member that the same file replaces is what the file gi
   it('an object that nothing writes to keeps its own', () => {
     expect(() => compile(loads('calm.go()', `${pre}const other: any = {}\nother[key] = () => { redirect('/login') }`), target)).not.toThrow()
   })
+
+  it('of two objects with the same text, only the one that is written to', () => {
+    const two = `${pre}const app: any = { first: { go: () => 1 }, second: { go: () => 1 } }\napp.second[key] = () => { redirect('/login') }`
+    expect(() => compile(loads('app.second.go()', two), target)).toThrow(/route "\/admin" `loader` cannot be lowered/)
+    expect(() => compile(loads('app.first.go()', two), target)).not.toThrow()
+  })
 })
 
 // What a value stands for is remembered for each expression; past a certain depth, the innermost one is worked out first.

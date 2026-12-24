@@ -303,19 +303,22 @@ function pathTo(pattern: AnyNode, name: string): readonly string[] | undefined {
 }
 
 /** Whether some place of the app gives a member of this name something that is not plain data, or `it` any member. */
-const isAssigned = (it: Known, name: string): boolean => appOf(it.file).held.get(name)?.some((one) => one.assigned && !DATA.test(one.value.type)) === true || extendedIn(it.file).has(identityOf(it))
+const isAssigned = (it: Known, name: string): boolean => appOf(it.file).held.get(name)?.some((one) => one.assigned && !DATA.test(one.value.type)) === true || isExtended(it)
 
-/** The objects that are given members under a key only known at run time; an entry goes with the facts of its app. */
-const extended = new WeakMap<object, Set<string>>()
+/** The objects that are given members under a key only known at run time, by what they are known by; an entry goes with the facts of its app. */
+const extended = new WeakMap<object, Map<string, Map<AnyNode, RouteSource>>>()
 
-function extendedIn(file: RouteSource): ReadonlySet<string> {
+/** Whether `it` is one of them. Two objects of a file can have the same text: then their places tell them apart, unless the file is compiled from another text. */
+const isExtended = (it: Known): boolean => [...(extendedIn(it.file).get(identityOf(it)) ?? [])].some(([node, { source }]) => source !== it.file.source || node.start === it.node.start)
+
+function extendedIn(file: RouteSource): ReadonlyMap<string, ReadonlyMap<AnyNode, RouteSource>> {
   const app = appOf(file)
   const objects = extended.get(app)
   if (objects !== undefined) return objects
-  const found = new Set<string>()
+  const found = new Map<string, Map<AnyNode, RouteSource>>()
   extended.set(app, found)
   apart(() => {
-    for (const { to, value, file: from } of app.unnamed) if (!DATA.test(value.type)) for (const it of objectsOf(to!, from)) found.add(identityOf(it))
+    for (const { to, value, file: from } of app.unnamed) if (!DATA.test(value.type)) for (const it of objectsOf(to!, from)) found.set(identityOf(it), (found.get(identityOf(it)) ?? new Map<AnyNode, RouteSource>()).set(it.node, it.file))
   })
 
   return found
