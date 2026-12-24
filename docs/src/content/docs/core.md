@@ -423,7 +423,7 @@ function Account() {
 
 ### Switch / Match
 
-Shows the first `<Match>` whose `when` is truthy, or the `fallback` if there is none. Write each `<Match>` directly inside `<Switch>`; one that comes out of a `.map()` is not found.
+Shows the first `<Match>` whose `when` is truthy, or the `fallback` if there is none. The `<Match>` can also come from a list, a fragment or a condition such as `{isAdmin() && <Match …>}`. The first one in the order of the page wins.
 
 <Example file="./examples/core/core-switch-match" title="Switch / Match — cycle the signal, one panel shows at a time" />
 
@@ -446,6 +446,28 @@ function UploadStatus(props: { status: 'waiting' | 'sending' | 'failed' | 'done'
   )
 }
 ```
+
+One `<Match>` for each item of a list:
+
+```tsx
+import { Match, Switch } from '@pyreon/core'
+
+type Tab = { id: string; text: string }
+
+function Panel(props: { tabs: Tab[]; active: string }) {
+  return (
+    <Switch fallback={<p>Choose a tab.</p>}>
+      {props.tabs.map((tab) => (
+        <Match when={() => props.active === tab.id}>
+          <p>{tab.text}</p>
+        </Match>
+      ))}
+    </Switch>
+  )
+}
+```
+
+`<Switch>` does not look into other elements and components, so a `<Match>` inside `<For>` is not found. In development a warning names it.
 
 ### For
 
