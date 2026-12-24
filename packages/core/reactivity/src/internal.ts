@@ -76,8 +76,8 @@ export {
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
 export { _isPlainRecord } from './mergeable'
 export { _directRunner } from './direct'
-// `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export { _browserSignal } from './browser-signal'
+// `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export {
   _b,
   _closeBatch,

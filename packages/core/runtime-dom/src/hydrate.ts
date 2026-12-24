@@ -1533,19 +1533,19 @@ function hydrateWholeList(
   const stop = contentEnd(parent)
   const first = parent.firstChild === stop ? null : parent.firstChild
   if (typeof children === 'function') {
-    return primeAccessor(children as () => VNodeChild, parent, (child, initial) =>
+    return primeAccessor(children as () => VNodeChild, parent, (child, initial) => {
       // SSR rendered nothing into the slot, so there is no region to adopt —
       // install the boundary a cold mount would have built, at the end of the
       // (empty) child list.
-      first === null
-        ? mountOverEmpty(child, parent, stop, slotPath)
-        : // Synthesize the close SSR elided so the shared adoption core runs on
-          // exactly the shape it gets for a marked range — including the removal
-          // contract, which a direct `hydrateChild` call does NOT carry: its
-          // cleanups dispose bindings only, so the server nodes would survive every
-          // future flip and the region would DUPLICATE on the first re-render.
-          adoptWholeList(child, initial, parent, first, slotPath),
-    )
+      if (first === null) return mountOverEmpty(child, parent, stop, slotPath)
+
+      // Synthesize the close SSR elided so the shared adoption core runs on
+      // exactly the shape it gets for a marked range — including the removal
+      // contract, which a direct `hydrateChild` call does NOT carry: its
+      // cleanups dispose bindings only, so the server nodes would survive every
+      // future flip and the region would DUPLICATE on the first re-render.
+      return adoptWholeList(child, initial, parent, first, slotPath)
+    })
   }
   // A literal (non-accessor) value installs no reactive boundary, so it is
   // walked against the region directly — there is no later render whose
