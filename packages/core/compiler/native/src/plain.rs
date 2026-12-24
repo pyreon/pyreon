@@ -473,7 +473,7 @@ impl<'a> P<'a> {
     }
 
     /// Mirror of JS `recordPath`: record `object` + `step` when it is a static
-    /// member path of a tracked binding.
+    /// member path of deep state that the file declares.
     fn record_path(&mut self, object: &Expression<'a>, step: Option<String>) -> bool {
         let mut path: Vec<String> = Vec::new();
         let mut step = step;
@@ -489,7 +489,7 @@ impl<'a> P<'a> {
             };
         }
         let Expression::Identifier(root) = cur else { return false };
-        if self.lookup(root.name.as_str()).map_or(true, Bind::is_shadow) {
+        if !matches!(self.lookup(root.name.as_str()), Some(Bind::Store)) {
             return false;
         }
         path.reverse();

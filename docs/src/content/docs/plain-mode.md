@@ -101,6 +101,17 @@ Two escapes, both static and visible at the declaration:
 
 Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch or an `await` is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding and destructured prop the callback **statically mentions** in its own body: a conditional read is hoisted into a prologue read, so the subscription exists from the first run. A prop read behind a condition (`if (user) log(name)`) is followed from the start: the prologue reads it, never fails where your condition would have kept the read from running, and never calls a function, so a default like `size = measure()` runs only where you read it. A read in a nested function stays where it is; it belongs to whoever calls that function. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
 
+Deep state of the same file is followed by the key you read (`cart.items`). A prop, state from another file and a `derived` are followed as a whole: when `cart` is a prop and `cart.n` is read behind a condition or after an `await`, a change of `cart.n` alone does not start the effect. Read it at the top, before the condition or the `await`:
+
+```tsx
+effect(async () => {
+  const n = cart.n // followed
+  await save(n)
+})
+```
+
+A `derived` that fails while the prologue reads it reports its own error, also when your condition would have kept it from being read.
+
 What you read through the whole props (`props.title`), or through a rest (`rest.title`), is not a binding of its own, so it follows the classic rule: read after an `await`, it is not subscribed. Read it before the `await`, or destructure it.
 
 The trade: an effect may re-run when a branch it will not take changes its dependency. That is deliberate — predictability over minimal re-runs.

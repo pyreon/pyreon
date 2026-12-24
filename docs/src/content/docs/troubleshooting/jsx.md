@@ -233,7 +233,7 @@ In `ssrSerializeAttr` (both backends):
 
 ### Plain Mode total tracking hoisting reads it does not own
 
-The prologue (`try { a() } catch {}`) may hoist a read only at the effect's own function depth, outside JSX, and only for a name not declared inside the effect (`hoistable(frame, name)`). Reads inside nested callbacks (`setTimeout`, cleanups) are never hoisted, matching classic code; what JSX reads is followed by the element. It runs before the author's guards, so every read is guarded on its own (a prop is a getter that runs the parent's expression, `uname={user.name}`), and nothing in it is a call the author wrote. Change the JS oracle (`compiler/src/plain.ts:recordRead`/`recordPath`) and the Rust mirror (`native/src/plain.rs`) together; `plain-native-equivalence.test.ts` locks byte equality.
+The prologue (`try { a() } catch {}`) may hoist a read only at the effect's own function depth, outside JSX, and only for a name not declared inside the effect (`hoistable(frame, name)`). Reads inside nested callbacks (`setTimeout`, cleanups) are never hoisted, matching classic code; what JSX reads is followed by the element. It runs before the author's guards, so every read is guarded on its own (a prop is a getter that runs the parent's expression, `uname={user.name}`), and nothing in it is a call the author wrote. Only deep state of the file is followed by its path, anything else as a whole: `if (open) cart.items = []; else show(cart.items)` with `props.cart.items` in the prologue starts itself again. Change the JS oracle (`compiler/src/plain.ts:recordRead`/`recordPath`) and the Rust mirror (`native/src/plain.rs`) together; `plain-native-equivalence.test.ts` locks byte equality.
 
 ---
 

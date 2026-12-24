@@ -395,10 +395,16 @@ function plainPass(
   }
 
   /**
-   * Record a static member path of a tracked binding (`user.name`,
-   * `props.user.name`), so that a store is followed by the key and not only as
-   * a whole. False when a step is not static (a computed key): what it starts
-   * with is recorded on its own then.
+   * Record a static member path of deep state that this file declares
+   * (`user.name`, `todos[0].done`), so that it is followed by the key and not
+   * only as a whole. Anything else (a prop, imported state, a `derived`) is
+   * followed as a whole: an effect that writes a key in one branch, or after an
+   * `await`, and reads it in another place would run again on its own write,
+   * without end. A path of a prop would also run what getters and libraries do
+   * on the way (`sdk.editor.mount()`, `el.offsetHeight`).
+   *
+   * False when nothing is recorded, or when a step is not static (a computed
+   * key): what it starts with is recorded on its own then.
    */
   function recordPath(node: N): boolean {
     if (trackStack.length === 0) return false
@@ -413,7 +419,7 @@ function plainPass(
       cur = unwrapTypeLayers(cur.object)
     }
     const kind = cur?.type === 'Identifier' ? lookup(cur.name)?.kind : undefined
-    if (kind === undefined || kind === 'shadow') return false
+    if (kind !== 'store') return false
     recordRead(cur.name, path)
 
     return true
