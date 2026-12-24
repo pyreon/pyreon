@@ -1186,6 +1186,7 @@
 .dx-prose :where(li > p) { margin-bottom: 8px; }
 .dx-prose :where(ul), .dx-prose :where(ol) { margin: 0 0 18px; padding-left: 1.4em; max-width: 68ch; }
 .dx-prose :where(li) { margin: 6px 0; }
+.dx-prose :where(li > ul), .dx-prose :where(li > ol) { margin: 6px 0 0; }
 .dx-prose :where(li)::marker { color: var(--dx-fog); }
 .dx-prose :where(strong) { font-weight: 600; color: var(--dx-strong); }
 .dx-prose :where(a) { color: var(--dx-link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--dx-link) 40%, transparent); text-underline-offset: 3px; }

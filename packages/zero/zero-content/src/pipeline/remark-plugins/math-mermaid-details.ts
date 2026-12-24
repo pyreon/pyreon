@@ -1,5 +1,6 @@
+import { mdastChildrenToText } from '../emit-jsx'
 import { visit } from '../visit'
-import type { Root, BlockContent } from 'mdast'
+import type { BlockContent, Paragraph, Root } from 'mdast'
 import type { ContainerDirective, LeafDirective, TextDirective } from 'mdast-util-directive'
 
 // ─── remark plugin: math / mermaid / details directives (PR-M) ────────────
@@ -88,13 +89,8 @@ export function extractDirectiveLabel(
   const onParagraph = first.data?.directiveLabel === true
   const onChild = first.children?.[0]?.data?.directiveLabel === true
   if (!onParagraph && !onChild) return undefined
-  // Concatenate every text child's value (a label can contain inline
-  // formatting; we keep it plain for now).
-  const parts: string[] = []
-  for (const child of first.children ?? []) {
-    if (typeof child.value === 'string') parts.push(child.value)
-  }
-  return parts.join('').trim() || undefined
+  // The attribute it becomes holds plain text, so formatting falls away and its words stay.
+  return mdastChildrenToText((first as Paragraph).children).trim() || undefined
 }
 
 function makeJsxElement(
@@ -210,32 +206,8 @@ export function remarkMathMermaidDetails(
         }
         case 'details': {
           const label = extractDirectiveLabel(directive)
-          const childrenAfterLabel = directive.children.filter((c, i) => {
-            // Drop the synthetic label paragraph from the body so it
-            // doesn't render twice.
-            //
-            // The marker sits on the PARAGRAPH in some remark-directive
-            // versions and on its first INLINE CHILD in others —
-            // `extractDirectiveLabel` above reads both, and this filter
-            // has to match it exactly. Checking only the child placement
-            // meant that with a paragraph-marker parser the summary was
-            // lifted correctly AND the label was left in the body, so
-            // every `:::details[Label]` rendered its label twice: once
-            // as the disclosure handle and once as the first line of the
-            // content. Nothing warns, and it reads as an authoring
-            // mistake rather than a pipeline one.
-            if (i !== 0) return true
-            const p = c as {
-              type: string
-              data?: { directiveLabel?: boolean }
-              children?: Array<{ data?: { directiveLabel?: boolean } }>
-            }
-            if (p.type !== 'paragraph') return true
-            return !(
-              p.data?.directiveLabel === true
-              || p.children?.[0]?.data?.directiveLabel === true
-            )
-          })
+          // The label is the summary, so it leaves the body.
+          if (label !== undefined) directive.children.shift()
           const jsx = {
             type: 'mdxJsxFlowElement' as const,
             name: 'Details',
@@ -244,7 +216,8 @@ export function remarkMathMermaidDetails(
                 ? [{ type: 'mdxJsxAttribute' as const, name: 'summary', value: label }]
                 : []),
             ],
-            children: childrenAfterLabel,
+            // The directive's own array: the walker goes on into it, so a directive in this one is replaced too.
+            children: directive.children,
           }
           parent.children.splice(index, 1, jsx as unknown as BlockContent)
           return index + 1

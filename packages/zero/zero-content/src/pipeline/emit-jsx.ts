@@ -246,8 +246,6 @@ async function emitNode(
       return emitLink(node as Link, headings, opts)
     case 'list':
       return emitList(node as List, headings, opts)
-    case 'listItem':
-      return emitListItem(node as ListItem, headings, opts)
     case 'blockquote':
       return emitBlockquote(node as Blockquote, headings, opts)
     case 'thematicBreak':
@@ -356,9 +354,10 @@ async function emitNode(
       return `<table>${head}${body}</table>`
     }
     // `tableRow` / `tableCell` are only valid as children of `table`
-    // and consumed inside the `table` case above. If the walker hits
-    // one standalone (malformed AST), fall through to the default
-    // unhandled-node branch so the issue is loud, not silent.
+    // and consumed inside the `table` case above, and `listItem` only as
+    // a child of `list` (`emitList`, which knows whether it is tight). If
+    // the walker hits one standalone (malformed AST), fall through to the
+    // default unhandled-node branch so the issue is loud, not silent.
     // ─── PR-H audit M5 — footnotes via remark-gfm ────────────────────
     case 'footnoteReference': {
       // Reference site → `<sup><a id="..." href="#fn-..."> N </a></sup>`
@@ -575,25 +574,48 @@ async function emitList(
   const start = node.ordered && typeof node.start === 'number' && node.start !== 1
     ? ` start={${node.start}}`
     : ''
-  const inner = await emitChildren(node.children as Nodes[], headings, opts)
-  return `<${tag}${start}>${inner}</${tag}>`
+  // GitHub's class names, so a stylesheet can take the bullet away beside a checkbox.
+  const className = node.children.some(isTask) ? ' class="contains-task-list"' : ''
+  // CommonMark: a list is loose when a blank line stands between two items, or between two blocks of one item.
+  const loose = node.spread === true || node.children.some((item) => item.spread === true)
+  const items = await Promise.all(
+    node.children.map((item) => emitListItem(item, loose, headings, opts)),
+  )
+
+  return `<${tag}${start}${className}>${items.join('')}</${tag}>`
 }
 
+/** `- [x]` or `- [ ]`: `checked` is `null` for every other item. */
+function isTask(item: ListItem): boolean {
+  return typeof item.checked === 'boolean'
+}
+
+/**
+ * One item. Its texts are paragraphs only in a loose list; in a tight one they stand directly in the `<li>`.
+ *
+ * The first text of a task is the `<label>` of its checkbox: that names the box for a screen reader in the
+ * page's own language. GFM reads `[x]` only at the start of a paragraph, so a task always begins with one.
+ */
 async function emitListItem(
   node: ListItem,
+  loose: boolean,
   headings: Heading[],
   opts: EmitOptions,
 ): Promise<string> {
-  const inner = await emitChildren(node.children as Nodes[], headings, opts)
-  // GFM task list checkbox support — comes from remark-gfm in PR 2.
-  const checked = (node as ListItem & { checked?: boolean | null }).checked
-  if (typeof checked === 'boolean') {
-    const cb = checked
-      ? '<input type="checkbox" checked disabled />'
-      : '<input type="checkbox" disabled />'
-    return `<li>${cb}${inner}</li>`
-  }
-  return `<li>${inner}</li>`
+  const task = isTask(node)
+  const blocks = await Promise.all(
+    node.children.map(async (child, index) => {
+      if (child.type !== 'paragraph') return emitNode(child, headings, opts)
+      const inner = await emitChildren(child.children, headings, opts)
+      const text = task && index === 0
+        ? `<label><input type="checkbox"${node.checked ? ' checked' : ''} disabled /> ${inner}</label>`
+        : inner
+
+      return loose ? `<p>${text}</p>` : text
+    }),
+  )
+
+  return `<li${task ? ' class="task-list-item"' : ''}>${blocks.join('')}</li>`
 }
 
 async function emitBlockquote(
@@ -686,7 +708,7 @@ function emitImage(node: MdastImage, opts: EmitOptions): string {
  * slug extraction (where we need the text BEFORE inline formatting is
  * applied) and the headings export.
  */
-function mdastChildrenToText(nodes: Nodes[]): string {
+export function mdastChildrenToText(nodes: Nodes[]): string {
   let result = ''
   for (const n of nodes) {
     if (n.type === 'text' || n.type === 'inlineCode') {

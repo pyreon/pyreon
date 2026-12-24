@@ -1,7 +1,7 @@
 import { visit } from '../visit'
 import type { Root } from 'mdast'
 import type { ContainerDirective } from 'mdast-util-directive'
-import { escapeHtmlAttr as escapeAttr } from '../../_shared/html-escape'
+import type { MdxJsxFlowElement } from 'mdast-util-mdx-jsx'
 import { extractDirectiveLabel } from './math-mermaid-details'
 
 // ─── pyreon-remark-callout ────────────────────────────────────────────────
@@ -15,13 +15,9 @@ import { extractDirectiveLabel } from './math-mermaid-details'
 //   This is the tip body.
 //   :::
 //
-// Output: a `mdxJsxFlowElement` or — for v1 simplicity — an `html` node
-// containing the opening + closing `<Callout>` tags around the body.
-//
-// We rewrite as `html` nodes flanking the body content; the emit-jsx
-// layer renders `html` nodes through verbatim (PR 1 wired this).
-// PR 3's MDX integration will switch to proper `mdxJsxFlowElement`
-// for full type-checked component props.
+// Output: a `mdxJsxFlowElement` for `<Callout>` that holds the body, as
+// `:::details` gives. The body stays inside its own node, so what stands
+// around the callout (a tight list item, for one) never applies to it.
 
 type CalloutType = 'tip' | 'warning' | 'note' | 'danger' | 'info'
 
@@ -200,28 +196,27 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
       let title = typeof directive.attributes?.title === 'string'
         ? directive.attributes.title
         : undefined
-      let body = directive.children
       // A `[label]` always gets stripped from the body when present (or it
       // renders as leading body text). Its VALUE becomes the title only when
       // no explicit `{title="…"}` attribute overrides it — the attribute wins.
       const label = extractDirectiveLabel(directive)
       if (label !== undefined) {
-        body = body.slice(1) // drop the directiveLabel paragraph
+        directive.children.shift() // drop the directiveLabel paragraph
         if (title === undefined) title = label
       }
 
-      const openTag = title
-        ? `<Callout type="${type}" title="${escapeAttr(title)}">`
-        : `<Callout type="${type}">`
-
-      const openNode = { type: 'html' as const, value: openTag }
-      const closeNode = { type: 'html' as const, value: '</Callout>' }
-
-      // Replace the directive with: [openTag, ...body, closeTag].
-      // remark-directive's children are already-parsed mdast — they'll
-      // walk through the emit pipeline normally.
-      parent.children.splice(index, 1, openNode, ...body, closeNode)
-      return index + 2 + body.length
+      const callout: MdxJsxFlowElement = {
+        type: 'mdxJsxFlowElement',
+        name: 'Callout',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'type', value: type },
+          ...(title ? [{ type: 'mdxJsxAttribute' as const, name: 'title', value: title }] : []),
+        ],
+        // The directive's own array: the walker goes on into it, so a callout in this one is replaced too.
+        children: directive.children,
+      }
+      parent.children.splice(index, 1, callout)
+      return index + 1
     })
 
     // Raw-leak diagnostic. `:::warning bare text` (a directive name followed
