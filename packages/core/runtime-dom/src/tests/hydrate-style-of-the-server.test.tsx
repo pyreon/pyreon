@@ -1,0 +1,103 @@
+/**
+ * The server and the browser give one element different styles: a stored setting,
+ * the window size, or a mistake. The page then has the style of the browser, as
+ * after a fresh mount, and nothing of the server's.
+ */
+import { transformJSX } from '@pyreon/compiler'
+import * as core from '@pyreon/core'
+import { h } from '@pyreon/core'
+import { _bind, renderEffect, type Signal, signal } from '@pyreon/reactivity'
+import { renderToString } from '@pyreon/runtime-server'
+import { query } from '@pyreon/test-utils'
+import { transformSync } from 'esbuild'
+import { describe, expect, it } from 'vitest'
+import * as dom from '../index'
+import { hydrateRoot, mount } from '../index'
+
+const internals = (from: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(from).filter(([name]) => name.startsWith('_')))
+
+function compile(source: string, isOn: Signal<boolean>, ssr: boolean): () => unknown {
+  const { code } = transformJSX(source, 'case.tsx', { ...(ssr ? { ssr: true } : {}), knownSignals: ['isOn'] })
+  const plain = transformSync(code.replace(/^import[^\n]*\n/gm, ''), { loader: 'jsx', jsx: 'transform', jsxFactory: 'h' }).code
+  const all = { ...internals(dom), ...internals(core), _bind, renderEffect, h, isOn }
+
+  return new Function(...Object.keys(all), `${plain}\nreturn App`)(...Object.values(all)) as () => unknown
+}
+
+const STYLES: Record<string, [browser: string, server: string]> = {
+  'nothing instead of an object': ['undefined', "{ display: 'none' }"],
+  'nothing instead of a text': ['null', "'display: none'"],
+  'an object with less': ["{ color: 'red' }", "{ color: 'blue', opacity: 0 }"],
+  'an object instead of a text': ["{ color: 'red' }", "'color: blue; opacity: 0'"],
+  'a text instead of an object': ["'color: red'", "{ color: 'blue', opacity: 0 }"],
+  'an object of nothing': ['{ opacity: undefined }', '{ opacity: 0 }'],
+  'a longer name': ['{ marginTop: 4 }', '{ margin: 9 }'],
+  'the same': ["{ color: 'red' }", "{ color: 'red' }"],
+}
+
+const WAYS: Record<string, (style: string) => string> = {
+  'an attribute': (style) => `const App = () => <main><p style={${style}}>a</p></main>`,
+  'the root of a component': (style) => `const App = () => <p style={${style}}>a</p>`,
+  'a prop': (style) => `const Kid = (props) => <p style={props.style}>a</p>\nconst App = () => <main><Kid style={${style}} /></main>`,
+  'a spread': (style) => `const App = () => <main><p {...{ style: ${style} }}>a</p></main>`,
+  'a function without the compiler': (style) => `const App = () => h('main', null, h('p', { style: () => ${style} }, 'a'))`,
+  'a new element without the compiler': (style) => `const App = () => h('main', null, () => h('p', { style: ${style} }, 'a'))`,
+}
+
+const cases = Object.keys(STYLES).flatMap((style) => Object.keys(WAYS).map((way) => [style, way] as const))
+const styleIn = (host: HTMLElement): string => query<HTMLElement>(host, 'p').style.cssText
+
+async function hydrate(source: string): Promise<{ host: HTMLElement; sent: Element; isOn: Signal<boolean>; fresh: HTMLElement }> {
+  const host = document.createElement('div')
+  host.innerHTML = await renderToString(h(compile(source, signal(false), true) as never, null) as never)
+  const sent = query(host, 'p')
+  const isOn = signal(true)
+  const page = compile(source, isOn, false) as never
+  hydrateRoot(host, h(page, null))
+  const fresh = document.createElement('div')
+  mount(h(page, null), fresh)
+
+  return { host, sent, isOn, fresh }
+}
+
+describe('a style of the server that the browser gives differently', () => {
+  it.each(cases)('%s, in %s', async (style, way) => {
+    const [browser, server] = STYLES[style]!
+    const { host, sent, isOn, fresh } = await hydrate(WAYS[way]!(`isOn() ? ${browser} : ${server}`))
+    expect(styleIn(host)).toBe(styleIn(fresh))
+    expect(query(host, 'p')).toBe(sent)
+
+    isOn.set(false)
+    expect(styleIn(host)).toBe(styleIn(fresh))
+    isOn.set(true)
+    expect(styleIn(host)).toBe(styleIn(fresh))
+  })
+
+  it('what someone else sets on the element afterwards stays', async () => {
+    const { host, isOn } = await hydrate(WAYS['an attribute']!("isOn() ? { color: 'red' } : undefined"))
+    query<HTMLElement>(host, 'p').style.setProperty('width', '40px')
+    isOn.set(false)
+    expect(styleIn(host)).toBe('width: 40px;')
+  })
+
+  const OTHERS: Record<string, string> = {
+    'a ref before it': "const App = () => <main><p ref={(el) => { el.style.width = '40px' }} style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }}>a</p></main>",
+    'a ref after it': "const App = () => <main><p style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }} ref={(el) => { el.style.width = '40px' }}>a</p></main>",
+    'a ref, without the compiler': "const App = () => h('p', { ref: (el) => { el.style.width = '40px' }, style: () => (isOn() ? { color: 'red' } : { opacity: 0 }) }, 'a')",
+    'a text before a spread': "const App = () => <main><p style=\"width: 40px\" {...{ style: isOn() ? { color: 'red' } : { opacity: 0 } }}>a</p></main>",
+    'a text after a spread': "const App = () => <main><p {...{ style: isOn() ? { color: 'red' } : { opacity: 0 } }} style=\"width: 40px\">a</p></main>",
+    'an object before a spread': "const App = () => <main><p style={{ width: 40 }} {...{ style: isOn() ? { color: 'red' } : { opacity: 0 } }}>a</p></main>",
+    'an object after a spread': "const App = () => <main><p {...{ style: isOn() ? { color: 'red' } : { opacity: 0 } }} style={{ width: 40 }}>a</p></main>",
+    'a spread of nothing after it': "const App = () => <main><p style={isOn() ? { color: 'red' } : { opacity: 0 }} {...{ title: 'x' }}>a</p></main>",
+  }
+
+  it.each(Object.keys(OTHERS))('beside %s: as after a fresh mount', async (name) => {
+    const { host, isOn, fresh } = await hydrate(OTHERS[name]!)
+    expect(styleIn(host)).toBe(styleIn(fresh))
+    isOn.set(false)
+    expect(styleIn(host)).toBe(styleIn(fresh))
+    isOn.set(true)
+    expect(styleIn(host)).toBe(styleIn(fresh))
+  })
+})

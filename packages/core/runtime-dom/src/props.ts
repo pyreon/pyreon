@@ -24,6 +24,7 @@ import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
 import { _userCodeHook } from './parked-text'
 import { releaseRef } from './teardown'
+import { _isHydrationActive } from './template'
 
 type Cleanup = () => void
 
@@ -717,6 +718,23 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
   writeStyle(el, value)
 }
 
+/**
+ * Whether the declaration on the element has to go before anything but a string
+ * is written.
+ *
+ * - `writeStyle` last wrote a STRING: `style={c ? 'color:red' : undefined}` and
+ *   `style={c ? 'color:red' : { width: 1 }}` both kept `color: red` forever,
+ *   because the string branch tracks its text only for the skip-if-equal
+ *   compare. The cache is dropped too, so that the next string is written.
+ * - It is the first write to an element of the SERVER: the declaration is the
+ *   server's own. `style={isOpen() ? undefined : 'display: none'}` stayed
+ *   hidden, and a key the browser does not have stayed too.
+ *
+ * Never otherwise: a style set by someone else is not ours to wipe.
+ */
+const replacesDeclaration = (el: HTMLElement): boolean =>
+  _prevStyleText.delete(el) || (_isHydrationActive() && !_prevStyleKeys.has(el))
+
 function writeStyle(el: HTMLElement, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
   if (typeof value === 'string') {
@@ -749,14 +767,7 @@ function writeStyle(el: HTMLElement, value: unknown): void {
     return
   }
 
-  // Anything but a string replaces a STRING declaration this function last
-  // wrote: `style={c ? 'color:red' : undefined}` and `style={c ? 'color:red' :
-  // { width: 1 }}` both kept `color: red` forever, because the string branch
-  // tracks its text only for the skip-if-equal compare. Clear `cssText` only
-  // when the string cache says WE wrote the declaration (never wipe a style set
-  // by someone else), and drop the cache so the next string is written rather
-  // than skipped.
-  if (_prevStyleText.delete(el)) el.style.cssText = ''
+  if (replacesDeclaration(el)) el.removeAttribute('style')
 
   const prev = _prevStyleKeys.get(el)
 
