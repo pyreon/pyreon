@@ -1,7 +1,7 @@
 import { WRITTEN_CHECKED } from '@pyreon/core/internal'
 import { _setSelectWaitHook, DEFAULT_VALUE_INIT } from './props'
 import { _isHydrationActive } from './template'
-import { setValueWait } from './value-wait'
+import { setValueWait, WAIT } from './value-wait'
 
 /**
  * The option of the first value gets `selected`, as in the markup of a server
@@ -29,11 +29,14 @@ function markDefault(sel: HTMLSelectElement): void {
  * observer lives only while the value is unmatched.
  */
 function waitForOption(sel: HTMLSelectElement, value: unknown): void {
+  const seen = sel as unknown as Record<symbol, unknown>
+  const waits = seen[WAIT]
   setValueWait(sel)
   if (value == null) return
   value = String(value)
-  const isFirst = !(DEFAULT_VALUE_INIT in sel)
-  ;(sel as unknown as Record<symbol, unknown>)[DEFAULT_VALUE_INIT] = true
+  // The first value once more, while it still waits for its option, is still the first.
+  const isFirst = !(DEFAULT_VALUE_INIT in sel) || (waits !== undefined && seen[DEFAULT_VALUE_INIT] === value)
+  seen[DEFAULT_VALUE_INIT] = isFirst ? value : true
   if (sel.value === value) {
     // The server marked the options of an adopted select.
     if (isFirst && !(_isHydrationActive() && sel.querySelector('[selected]'))) markDefault(sel)

@@ -141,6 +141,38 @@ describe('the default of a <select value>', () => {
     expect(state(el)).toEqual([['b'], ['b']])
   })
 
+  it('also when the same value is written again before the option comes', async () => {
+    const names = signal<string[]>([])
+    const form = signal({ country: 'b', city: '' })
+    const el = show(late(() => form().country, names))
+    form.set({ country: 'b', city: 'x' })
+    names.set(['a', 'b', 'c'])
+    await tick()
+    expect(state(el)).toEqual([['b'], ['b']])
+  })
+
+  it('but not a second value that is written again', async () => {
+    const names = signal<string[]>([])
+    const form = signal({ country: 'b', city: '' })
+    const el = show(late(() => form().country, names))
+    form.set({ country: 'c', city: '' })
+    form.set({ country: 'c', city: 'x' })
+    names.set(['a', 'b', 'c'])
+    await tick()
+    expect(state(el)).toEqual([[], ['c']])
+  })
+
+  it('and not the first value once the user has chosen', async () => {
+    const names = signal(['a'])
+    const form = signal({ country: 'b', city: '' })
+    const el = show(late(() => form().country, names))
+    el.querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true }))
+    names.set(['a', 'b', 'c'])
+    await tick()
+    form.set({ country: 'b', city: 'x' })
+    expect(state(el)).toEqual([[], ['b']])
+  })
+
   it('but not the option of a second value, and not after a choice of the user', async () => {
     const names = signal(['a'])
     const value = signal('b')

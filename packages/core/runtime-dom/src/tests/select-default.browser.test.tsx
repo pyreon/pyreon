@@ -89,6 +89,22 @@ describe('form.reset() and <select value>', () => {
     expect(reset(form)).toBe('b')
   })
 
+  it('goes back to it when the form was set again before the options came', async () => {
+    const names = signal<string[]>([])
+    const data = signal({ country: 'b', city: '' })
+    const options = h(For, {
+      each: names,
+      by: (o: string) => o,
+      children: (o: string) => h('option', { value: o }, o),
+    })
+    const form = show(h('select', { value: () => data().country }, options))
+    data.set({ country: 'b', city: 'x' })
+    names.set(['a', 'b', 'c'])
+    await flush()
+    form.querySelector('select')!.value = 'c'
+    expect(reset(form)).toBe('b')
+  })
+
   it('does so in a compiled component', () => {
     expect(
       reset(show(h(ForPicker, { value: signal('b'), options: signal(['a', 'b', 'c']) }))),
