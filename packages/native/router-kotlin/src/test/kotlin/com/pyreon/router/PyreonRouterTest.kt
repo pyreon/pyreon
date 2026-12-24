@@ -477,9 +477,9 @@ fun main() {
 
     runTest("redirect target itself is allowed (no infinite recursion)") {
         val router = PyreonRouter()
-        var guardCalls = 0
+        val guarded = mutableListOf<String>()
         router.beforeEachGuards.add { path ->
-            guardCalls += 1
+            guarded.add(path)
             if (path == "/admin") {
                 router.redirect("/login")
                 false
@@ -488,7 +488,9 @@ fun main() {
             }
         }
         router.push("/admin")
-        expectEq(guardCalls, 1, "guard fired ONCE — nested redirect skipped re-check")
+        // Nobody asks about "/login". The root page it replaced is asked about,
+        // because Back would lead there.
+        expectEq(guarded.toList(), listOf("/admin", "/"), "nested redirect skipped re-check")
         expectEq(router.currentPath, "/login", "ended at redirect target")
     }
 
@@ -1275,6 +1277,370 @@ fun main() {
             tabs = listOf(PyreonRouterTab("feed", "/feed"), PyreonRouterTab("me", "/me")),
         )
         expectEq(r.currentPath, "/feed", "guarded tab root not shown")
+    }
+
+    // ── The global guards and hooks cover the initial path ──────────────────
+    // The call shape is the one the compiler emits.
+    runTest("launch link: behaves like the same link in a running app") {
+        val tabs = listOf(PyreonRouterTab("feed", "/feed"), PyreonRouterTab("me", "/me"))
+        val allow: (String) -> Boolean = { !it.startsWith("/admin") && it != "/me" }
+        for (tabSet in listOf(emptyList(), tabs)) {
+            for (target in listOf("/admin", "/admin/billing?tab=1", "/me", "/me/settings", "/item/42", "/item/42?q=cat")) {
+                val launchHooks = mutableListOf<String>()
+                val runningHooks = mutableListOf<String>()
+
+                PyreonDeepLink.reset()
+                PyreonDeepLink.receive(target)
+                val launched = PyreonRouter(
+                    tabs = tabSet,
+                    beforeEach = listOf<(String) -> Boolean>(allow),
+                    afterEach = listOf<(String) -> Unit>({ launchHooks.add(it) }),
+                )
+
+                PyreonDeepLink.reset()
+                val running = PyreonRouter(
+                    tabs = tabSet,
+                    beforeEach = listOf<(String) -> Boolean>(allow),
+                    afterEach = listOf<(String) -> Unit>({ runningHooks.add(it) }),
+                )
+                PyreonDeepLink.receive(target)
+
+                expectEq(launched.currentPath, running.currentPath, "$target currentPath")
+                expectEq(launched.path.value, running.path.value, "$target path")
+                expectEq(launched.activeTab.value, running.activeTab.value, "$target tab")
+                expectEq(launched.query.value, running.query.value, "$target query")
+                expectEq(launchHooks.toList(), emptyList<String>(), "$target: the page the app opens on is not a navigation")
+                val path = PyreonRouter.canonicalPath(target)
+                expectEq(runningHooks.toList(), if (allow(path)) listOf(path) else emptyList(), "$target hooks")
+            }
+        }
+        PyreonDeepLink.reset()
+    }
+
+    // Guards and hooks receive the path the page is chosen by, however the URL
+    // is written and however it arrives.
+    runTest("guards and hooks receive the path the page is chosen by") {
+        val rows = listOf(
+            Triple("/item/42", "/item/42", true),
+            Triple("/item/42?q=cat", "/item/42", true),
+            Triple("/item/42#top", "/item/42", true),
+            Triple("/item/42#top?q=cat", "/item/42", true),
+            Triple("/item/42/", "/item/42", true),
+            Triple("//item//42", "/item/42", true),
+            Triple("/%69tem/42", "/%69tem/42", false),
+        )
+        for ((url, path, matches) in rows) {
+            for (arrival in listOf("launch", "running", "push")) {
+                val guarded = mutableListOf<String>()
+                val entered = mutableListOf<String>()
+                val hooked = mutableListOf<String>()
+                PyreonDeepLink.reset()
+                if (arrival == "launch") PyreonDeepLink.receive(url)
+                val r = PyreonRouter(
+                    routes = listOf(RouteRecord(path = "/item/:id", component = {}, beforeEnter = { entered.add(it); true })),
+                    beforeEach = listOf<(String) -> Boolean>({ guarded.add(it); true }),
+                    afterEach = listOf<(String) -> Unit>({ hooked.add(it) }),
+                )
+                if (arrival == "running") PyreonDeepLink.receive(url)
+                if (arrival == "push") r.push(url)
+
+                val what = "$arrival $url"
+                expectEq(guarded.filter { it != "/" }, listOf(path), "$what guard")
+                expectEq(entered.toList(), if (matches) listOf(path) else emptyList(), "$what beforeEnter")
+                expectEq(hooked.toList(), if (arrival == "launch") emptyList() else listOf(path), "$what hook")
+                expectEq(PyreonRouter.canonicalPath(r.currentPath), path, "$what current path")
+                expectEq(r.params.value["id"], if (matches) "42" else null, "$what param")
+            }
+        }
+        PyreonDeepLink.reset()
+    }
+
+    runTest("a guard for one path covers every spelling of it") {
+        for (url in listOf("/admin", "/admin?x=1", "/admin#a", "/admin/", "//admin", "/admin/?x=1#a")) {
+            PyreonDeepLink.reset()
+            PyreonDeepLink.receive(url)
+            val r = PyreonRouter(beforeEach = listOf<(String) -> Boolean>({ it != "/admin" }))
+            expectEq(r.path.value, emptyList<String>(), "launch $url")
+            PyreonDeepLink.receive(url)
+            expectEq(r.path.value, emptyList<String>(), "running $url")
+            r.push(url)
+            expectEq(r.path.value, emptyList<String>(), "push $url")
+        }
+        PyreonDeepLink.reset()
+    }
+
+    runTest("a guard that throws refuses, for a launch link, a running link and a push") {
+        for (perRoute in listOf(false, true)) {
+            val fails: (String) -> Boolean = { if (it == "/admin") throw IllegalStateException("no") else true }
+            val hooked = mutableListOf<String>()
+            PyreonDeepLink.reset()
+            PyreonDeepLink.receive("/admin")
+            val r = PyreonRouter(
+                routes = if (perRoute) listOf(RouteRecord(path = "/admin", component = {}, beforeEnter = fails)) else emptyList(),
+                beforeEach = if (perRoute) emptyList() else listOf(fails),
+                afterEach = listOf<(String) -> Unit>({ throw IllegalStateException("hook") }, { hooked.add(it) }),
+            )
+            expectEq(r.path.value, emptyList<String>(), "launch")
+            PyreonDeepLink.receive("/admin")
+            r.push("/admin")
+            expectEq(r.path.value, emptyList<String>(), "running")
+            r.push("/a")
+            expectEq(r.path.value, listOf("/a"), "the router still navigates")
+            expectEq(hooked.toList(), listOf("/a"), "a hook that throws does not stop the next one")
+        }
+        PyreonDeepLink.reset()
+    }
+
+    runTest("launch link: a refused one opens the root and runs no hook") {
+        PyreonDeepLink.reset()
+        PyreonDeepLink.receive("/admin")
+        val committed = mutableListOf<String>()
+        val r = PyreonRouter(
+            beforeEach = listOf<(String) -> Boolean>({ it != "/admin" }),
+            afterEach = listOf<(String) -> Unit>({ committed.add(it) }),
+        )
+        expectEq(r.path.value, emptyList<String>(), "root")
+        expectEq(r.currentPath, "/", "currentPath")
+        expectEq(committed.toList(), emptyList<String>(), "nothing committed")
+        PyreonDeepLink.reset()
+    }
+
+    runTest("initial path: global guards in order, then beforeEnter, then the hooks") {
+        val calls = mutableListOf<String>()
+        fun router(first: Boolean, second: Boolean): PyreonRouter {
+            calls.clear()
+            return PyreonRouter(
+                initialPath = listOf("/admin"),
+                routes = listOf(RouteRecord(path = "/admin", component = {}, beforeEnter = { calls.add("route $it"); true })),
+                beforeEach = listOf<(String) -> Boolean>({ calls.add("first $it"); first }, { calls.add("second $it"); second }),
+                afterEach = listOf<(String) -> Unit>({ calls.add("after $it") }),
+            )
+        }
+        expectEq(router(true, true).path.value, listOf("/admin"), "allowed")
+        // The root page under the link is judged after it, each guard once.
+        expectEq(calls.toList(), listOf("first /admin", "second /admin", "route /admin", "first /", "second /"), "order")
+        expectEq(router(true, false).path.value, emptyList<String>(), "second refuses")
+        expectEq(calls.toList(), listOf("first /admin", "second /admin", "first /", "second /"), "stops at the refusal")
+        expectEq(router(false, true).path.value, emptyList<String>(), "first refuses")
+        expectEq(calls.toList(), listOf("first /admin", "first /"), "stops at the first refusal")
+    }
+
+    runTest("the root page is judged once and is not a navigation") {
+        PyreonDeepLink.reset()
+        val guarded = mutableListOf<String>()
+        val committed = mutableListOf<String>()
+        val r = PyreonRouter(
+            beforeEach = listOf<(String) -> Boolean>({ guarded.add(it); true }),
+            afterEach = listOf<(String) -> Unit>({ committed.add(it) }),
+        )
+        expectEq(guarded.toList(), listOf("/"), "judged once")
+        expectEq(committed.toList(), emptyList<String>(), "no hook")
+        expect(!r.rootRefused(), "admitted")
+        r.push("/a")
+        expectEq(guarded.toList(), listOf("/", "/a"), "an admitted root is not asked about again")
+        expectEq(committed.toList(), listOf("/a"), "hook after the first push")
+        expect(r.canGoBack, "back to the root")
+
+        // A link to the root page IS the root page: judged once.
+        guarded.clear()
+        PyreonRouter(initialPath = listOf("/"), beforeEach = listOf<(String) -> Boolean>({ guarded.add(it); true }))
+        expectEq(guarded.toList(), listOf("/"), "a link to the root")
+    }
+
+    runTest("a router without guards admits its root") {
+        PyreonDeepLink.reset()
+        val r = PyreonRouter()
+        expect(!r.rootRefused() && !r.canGoBack, "at the root")
+        r.replace("/a")
+        expect(r.canGoBack, "over the root")
+        r.back()
+        expectEq(r.path.value, emptyList<String>(), "back at the root")
+        expect(!r.rootRefused(), "still admitted")
+    }
+
+    // ── The start page, behind the guards ───────────────────────────────────
+    // The documented sign-in start: the root is refused, the login page opens
+    // over it with nothing behind it, and signing in opens the root in place.
+    runTest("start page: the sign-in start") {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        val committed = mutableListOf<String>()
+        val r = PyreonRouter(
+            beforeEach = listOf<(String) -> Boolean>({ it == "/login" || signedIn }),
+            afterEach = listOf<(String) -> Unit>({ committed.add(it) }),
+        )
+        expect(r.rootRefused() && !r.canGoBack, "refused start")
+        expectEq(committed.toList(), emptyList<String>(), "a refused start runs no hook")
+
+        r.replace("/login")
+        expectEq(r.path.value, listOf("/login"), "login page")
+        expect(r.rootRefused() && !r.canGoBack, "nothing behind the login page")
+        r.back()
+        expectEq(r.path.value, listOf("/login"), "back does nothing")
+
+        signedIn = true
+        r.replace("/?welcome=1")
+        expectEq(r.path.value, emptyList<String>(), "the root in its own place")
+        expectEq(r.currentPath, "/?welcome=1", "with its query")
+        expectEq(r.query.value, mapOf("welcome" to "1"), "parsed")
+        expect(!r.rootRefused(), "admitted")
+        expectEq(committed.toList(), listOf("/login", "/"), "one hook per navigation")
+    }
+
+    runTest("start page: an allowed navigation asks about the root again") {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        val r = PyreonRouter(beforeEach = listOf<(String) -> Boolean>({ it == "/login" || it == "/help" || signedIn }))
+        r.push("/login")
+        r.push("/help")
+        expect(r.canGoBack, "back to the login page")
+        r.back()
+        expectEq(r.path.value, listOf("/login"), "login page")
+        expect(!r.canGoBack, "nothing behind it")
+        signedIn = true
+        r.push("/a")
+        expect(!r.rootRefused(), "admitted")
+        r.back()
+        r.back()
+        expectEq(r.path.value, emptyList<String>(), "back at the root")
+    }
+
+    runTest("start page: the root under a launch link is judged") {
+        val r = PyreonRouter(initialPath = listOf("/shared"), beforeEach = listOf<(String) -> Boolean>({ it == "/shared" }))
+        expectEq(r.path.value, listOf("/shared"), "the link opens")
+        expect(r.rootRefused(), "the root does not")
+        r.back()
+        expectEq(r.path.value, listOf("/shared"), "nothing to go back to")
+        r.reset()
+        expect(r.rootRefused(), "still refused after a reset")
+    }
+
+    runTest("start page: replacing the root asks about it again") {
+        PyreonDeepLink.reset()
+        var signedIn = true
+        val r = PyreonRouter(beforeEach = listOf<(String) -> Boolean>({ it == "/login" || signedIn }))
+        expect(!r.rootRefused(), "signed in")
+        signedIn = false
+        r.replace("/login")
+        expect(r.rootRefused() && !r.canGoBack, "signed out: nothing behind the login page")
+    }
+
+    runTest("start page: replacing a page over the root asks about the root again") {
+        PyreonDeepLink.reset()
+        var signedIn = true
+        val r = PyreonRouter(beforeEach = listOf<(String) -> Boolean>({ it == "/login" || signedIn }))
+        r.push("/notes")
+        r.replace("/drafts")
+        expect(r.canGoBack, "a root the guards still admit stays")
+        signedIn = false
+        r.replace("/login")
+        expectEq(r.path.value, listOf("/login"), "login page")
+        expect(r.rootRefused() && !r.canGoBack, "signed out: nothing behind the login page")
+        r.back()
+        expectEq(r.path.value, listOf("/login"), "back does nothing")
+    }
+
+    runTest("start page: showing a tab asks about its root again") {
+        PyreonDeepLink.reset()
+        var signedIn = true
+        val r = PyreonRouter(
+            tabs = listOf(PyreonRouterTab("feed", "/feed"), PyreonRouterTab("me", "/me")),
+            beforeEach = listOf<(String) -> Boolean>({ it == "/me/login" || signedIn }),
+        )
+        r.selectTab("me")
+        r.selectTab("feed")
+        signedIn = false
+        r.replace("/me/login")
+        expectEq(r.activeTab.value, "me", "opens in its tab")
+        expectEq(r.path.value, listOf("/me/login"), "login page")
+        expect(r.rootRefused() && !r.canGoBack, "nothing behind it")
+    }
+
+    runTest("start page: a tab that redirects keeps the root behind the page") {
+        PyreonDeepLink.reset()
+        var welcomed = true
+        var r: PyreonRouter? = null
+        val router = PyreonRouter(
+            tabs = listOf(PyreonRouterTab("home", "/home"), PyreonRouterTab("me", "/me")),
+            beforeEach = listOf<(String) -> Boolean>({ to ->
+                if (to == "/me" || !welcomed) {
+                    welcomed = true
+                    r?.redirect("/login")
+                    false
+                } else {
+                    true
+                }
+            }),
+        )
+        r = router
+        router.selectTab("me")
+        expectEq(router.activeTab.value, "home", "the refused tab does not open")
+        expectEq(router.path.value, listOf("/login"), "redirected")
+        expect(router.canGoBack, "over the root of its own tab")
+        // The tab on screen, whose root redirects once.
+        welcomed = false
+        router.selectTab("home")
+        expectEq(router.path.value, listOf("/login"), "redirected again")
+        expect(router.canGoBack, "over the same root")
+    }
+
+    runTest("start page: each tab root is judged") {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        val r = PyreonRouter(
+            tabs = listOf(PyreonRouterTab("feed", "/feed"), PyreonRouterTab("me", "/me")),
+            beforeEach = listOf<(String) -> Boolean>({ it == "/me/login" || signedIn }),
+        )
+        expect(r.rootRefused("feed") && r.rootRefused("me"), "refused until shown and admitted")
+        r.push("/me/login")
+        expectEq(r.activeTab.value, "me", "opens in its tab")
+        expect(r.rootRefused("me") && !r.canGoBack, "with nothing behind it")
+        r.selectTab("feed")
+        expectEq(r.activeTab.value, "me", "a refused tab does not open")
+        signedIn = true
+        r.selectTab("feed")
+        expectEq(r.activeTab.value, "feed", "opens once allowed")
+        expect(!r.rootRefused("feed"), "admitted")
+        r.selectTab("me")
+        expect(!r.rootRefused("me") && r.canGoBack, "judged when its tab is shown")
+    }
+
+    runTest("start page: selecting the tab on screen asks about its refused root again") {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        val r = PyreonRouter(tabs = listOf(PyreonRouterTab("feed", "/feed")), beforeEach = listOf<(String) -> Boolean>({ signedIn }))
+        expect(r.rootRefused(), "refused")
+        signedIn = true
+        r.selectTab("feed")
+        expect(!r.rootRefused(), "admitted")
+    }
+
+    runTest("start page: a guard that redirects from the root") {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        var r: PyreonRouter? = null
+        val router = PyreonRouter(
+            beforeEach = listOf<(String) -> Boolean>({ to ->
+                if (to == "/login" || to == "/help" || signedIn) {
+                    true
+                } else {
+                    r?.redirect("/login")
+                    false
+                }
+            }),
+        )
+        r = router
+        router.push("/admin")
+        expectEq(router.path.value, listOf("/login"), "redirected")
+        expect(router.rootRefused(), "root refused")
+        router.push("/help")
+        expectEq(router.path.value, listOf("/login", "/help"), "asking about the root underneath moves nothing")
+        router.reset()
+        expectEq(router.path.value, listOf("/login"), "on screen, the refused root redirects like any page")
+        signedIn = true
+        router.replace("/")
+        expectEq(router.path.value, emptyList<String>(), "signed in")
+        expect(!router.rootRefused(), "admitted")
     }
 
     runTest("a global guard added later does not eject from the standing path") {

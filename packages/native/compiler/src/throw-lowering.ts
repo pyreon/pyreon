@@ -43,6 +43,16 @@ export function childStatementLists(s: StatementIR): StatementIR[][] {
   }
 }
 
+/** Whether a `break` in a `switch` case ends the `switch`, rather than a loop inside the case or one it names. */
+export function breaksSwitch(body: readonly StatementIR[]): boolean {
+  return body.some((s) => {
+    if (s.kind === 'break') return s.label === undefined
+    const ownsBreaks = s.kind === 'switch' || s.kind === 'while' || s.kind === 'do-while' || s.kind === 'for-of' || s.kind === 'for-range'
+
+    return !ownsBreaks && childStatementLists(s).some(breaksSwitch)
+  })
+}
+
 /**
  * Whether `t` is the `Error` object a container's `error()` / an `onError` parameter is typed as (`ERROR_OBJECT`),
  * optionally with `null` / `undefined` — the receivers whose `.message` reads through {@link ERROR_MESSAGE_FN}.

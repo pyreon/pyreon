@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 /**
@@ -163,14 +163,16 @@ export function UserCard(props: { userId: string }) {
 
 describe('endpoint DSL — the shapes that still bail, and why', () => {
   it('useFetch names useQuery rather than saying "reactive params are unsupported"', () => {
-    const r = swift(app(`const u = useFetch<User>(getUser({ params: { id: id() } }))`))
+    const r = transformOrRefusal(app(`const u = useFetch<User>(getUser({ params: { id: id() } }))`), { target: 'swift' })
+    expect(r.refused).toMatch(/`u` is read in \w+, but its declaration/)
     expect(r.warnings.join('\n')).toContain('ONE-SHOT')
     expect(r.warnings.join('\n')).toContain('useQuery(() => getUser.query({ params: { id } }))')
     expect(r.code).not.toContain('PyreonURL')
   })
 
   it('a MISSING param still bails — the web throws for that shape too', () => {
-    const r = swift(app(`const u = useQuery<User>(() => getUser.query({ params: {} }))`))
+    const r = transformOrRefusal(app(`const u = useQuery<User>(() => getUser.query({ params: {} }))`), { target: 'swift' })
+    expect(r.refused).toMatch(/`u` is read in \w+, but its declaration/)
     expect(r.warnings.join('\n')).toContain('needs the `id` path parameter')
     expect(r.code).not.toContain('PyreonURL')
   })

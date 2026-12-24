@@ -2329,9 +2329,9 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val provisionalLabels = if (cfg.horizontal == true) if (cfg.showYAxis) sideLabels else listOf() else if (cfg.showYAxis) valueTicksY(cfg.height, 0.0).map({ t -> t.label }) else listOf()
     val yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     val widest = yProvisional.widest
-    val yTitleH = if (when (val yTitle = cfg.yTitle) { null -> false else -> yTitle != "" && cfg.showYAxis }) titleH else 0.0
+    val yTitleH = when (val yTitle = cfg.yTitle) { null -> 0.0 else -> if (yTitle != "" && cfg.showYAxis) titleH else 0.0 }
     val yBand = (if (cfg.showYAxis) widest + labelGap + tickLen else 0.0) + yTitleH
-    val xTitleH = if (when (val xTitle = cfg.xTitle) { null -> false else -> xTitle != "" && cfg.showXAxis }) titleH else 0.0
+    val xTitleH = when (val xTitle = cfg.xTitle) { null -> 0.0 else -> if (xTitle != "" && cfg.showXAxis) titleH else 0.0 }
     val y2dom = (cfg.y2Domain ?: Domain(min = 0.0, max = 1.0))
     val hasY2 = cfg.y2Domain != null && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -5179,10 +5179,10 @@ fun valuePoint(s: VisualStrip, at: PyreonChartPt, v: Double): PyreonChartPt {
   }
 
 fun pieceContains(p: VisualPiece, v: Double): Boolean {
-    if (when (val min = p.min) { null -> false else -> v < (min) }) {
+    if (when (val min = p.min) { null -> false else -> v < ((p.min ?: v)) }) {
       return false
     }
-    if (when (val max = p.max) { null -> false else -> v > (max) }) {
+    if (when (val max = p.max) { null -> false else -> v > ((p.max ?: v)) }) {
       return false
     }
     return true
@@ -5472,11 +5472,8 @@ fun hitFunnel(stages: List<FunnelStage>, plot: PyreonChartRect, px: Double, py: 
   }
 
 fun nodeValue(node: TreeNode): Double {
-    when (val value = node.value) {
-      null -> {}
-      else -> {
-        return value
-      }
+    if (node.value != null) {
+      return (node.value ?: 0.0)
     }
     var sum = 0.0
     val stack: MutableList<TreeNode> = mutableListOf()
@@ -9690,27 +9687,24 @@ fun layoutSingleAxis(axis: SingleAxisSpec, points: List<SingleAxisPoint>, box: P
       lo = 0.0
       hi = Math.max(0.0, ((axis.categories ?: listOf())).length * 1.0 - 1.0)
     } else {
-      when (val domainValue = axis.domain) {
-        null -> {
-          lo = 999999999999999.0
-          hi = -999999999999999.0
-          for (p in points) {
-            if (p.x < lo) {
-              lo = p.x
-            }
-            if (p.x > hi) {
-              hi = p.x
-            }
+      if (axis.domain != null) {
+        val domain = (axis.domain ?: Domain(min = 0.0, max = 1.0))
+        lo = domain.min
+        hi = domain.max
+      } else {
+        lo = 999999999999999.0
+        hi = -999999999999999.0
+        for (p in points) {
+          if (p.x < lo) {
+            lo = p.x
           }
-          if (lo == 999999999999999.0) {
-            lo = 0.0
-            hi = 1.0
+          if (p.x > hi) {
+            hi = p.x
           }
         }
-        else -> {
-          val domain = domainValue
-          lo = domain.min
-          hi = domain.max
+        if (lo == 999999999999999.0) {
+          lo = 0.0
+          hi = 1.0
         }
       }
     }
@@ -10600,10 +10594,10 @@ fun treeTip(layout: TreeLayout, px: Double, py: Double, symbolSize: Double? = nu
       return listOf()
     }
     val n = layout.nodes[(i).toInt()]
-    val value = n.value ?: run {
+    if (n.value == null) {
       return listOf(n.name)
     }
-    return listOf(n.name, formatNumber(value, fmt))
+    return listOf(n.name, formatNumber((n.value ?: 0.0), fmt))
   }
 
 fun riverTip(layout: RiverLayout, px: Double, py: Double, curve: String? = null): List<String> {
@@ -10643,10 +10637,10 @@ fun graphTip(layout: GraphLayout, px: Double, py: Double, fmt: ((Double) -> Stri
       return listOf()
     }
     val n = layout.nodes[(i).toInt()]
-    val value = n.value ?: run {
+    if (n.value == null) {
       return listOf(n.name)
     }
-    return listOf(n.name, formatNumber(value, fmt))
+    return listOf(n.name, formatNumber((n.value ?: 0.0), fmt))
   }
 
 fun ganttTip(layout: GanttLayout, px: Double, py: Double, fmt: ((Double) -> String)? = null): List<String> {

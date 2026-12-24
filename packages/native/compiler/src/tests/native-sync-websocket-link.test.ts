@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const SRC = `import { connectPyreonSync, PyreonCrdtDoc, syncedSignal, webSocketChannel } from '@pyreon/sync'
 import { Button, Stack, Text } from '@pyreon/primitives'
@@ -49,7 +49,8 @@ describe('connectPyreonSync over webSocketChannel', () => {
   it('a custom channel is refused by name, never emitted verbatim', () => {
     const custom = SRC.replace("webSocketChannel('ws://localhost:8792/sync')", 'myChannel')
     for (const target of ['swift', 'kotlin'] as const) {
-      const out = transform(custom, { target })
+      const out = transformOrRefusal(custom, { target })
+      expect(out.refused).toMatch(/`link` is read in Synced, but its declaration/)
       expect(out.warnings.join('\n')).toContain('connectPyreonSync `link`: native lowers')
       expect(out.code).not.toContain('connectPyreonSync(')
     }

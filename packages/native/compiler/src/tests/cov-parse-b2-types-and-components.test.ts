@@ -206,11 +206,14 @@ describe('parse.ts — componentStmtKeyword names each dropped statement kind', 
     ['do…while', '  do { } while (false)'],
     ['switch', '  switch (1) { case 1: break }'],
     ['try', '  try { } catch (e) { }'],
-    ['throw', "  throw new Error('x')"],
     ['labeled', '  lbl: { }'],
     ['block', '  { const q = 1 }'],
   ])('names a dropped `%s` statement', (keyword, stmt) => {
     expect(warnOf(stmt)).toContain(`a top-level \`${keyword}\` statement has no native lowering`)
+  })
+
+  it('stops at a `throw`: the page would show what comes after it', () => {
+    expect(() => warnOf("  throw new Error('x')")).toThrow("`throw` in a component's body (input.tsx:2:3) cannot be lowered to iOS/Android")
   })
 
   it('names an `if` statement with its own conditional-render-aware text', () => {
@@ -229,6 +232,7 @@ describe('parse.ts — componentStmtKeyword names each dropped statement kind', 
 })
 
 describe('parse.ts — tryEarlyReturnConditional folds a conditional render', () => {
+  const LOST = "this statement of a component's body returns (input.tsx:2:"
   const C = (b: string) => `export function App(p: { on: boolean }){\n${b}\n}`
 
   it('folds `if (cond) return <A>` + a trailing return into an if/else view', () => {
@@ -246,28 +250,26 @@ describe('parse.ts — tryEarlyReturnConditional folds a conditional render', ()
     expect(withElse.code).toBe(trailing.code)
   })
 
-  it('accepts a ONE-statement block branch, and declines a multi-statement one', () => {
+  it('accepts a ONE-statement block branch, and stops at a multi-statement one', () => {
     const block = swift(C('  if (p.on) { return <Text>A</Text> }\n  return <Text>B</Text>'))
     expect(block.warnings).toEqual([])
     expect(block.code).toContain('if on {')
-    const multi = swift(C('  if (p.on) { const q = 1; return <Text>A</Text> }\n  return <Text>B</Text>'))
-    expect(multi.warnings.join('\n')).toContain('a top-level `if` statement has no native lowering')
-    expect(multi.code).not.toContain('if on {')
+    expect(() => swift(C('  if (p.on) { const q = 1; return <Text>A</Text> }\n  return <Text>B</Text>'))).toThrow(LOST)
   })
 
-  it('declines an `else` branch that is not a clean JSX return', () => {
-    const r = swift(C('  if (p.on) return <Text>A</Text>\n  else { const q = 1; return <Text>B</Text> }\n  return <Text>C</Text>'))
-    expect(r.warnings.join('\n')).toContain('a top-level `if` statement has no native lowering')
-    expect(r.code).toContain('Text("C")')
+  it('stops at an `else` branch that is not a clean JSX return', () => {
+    expect(() => swift(C('  if (p.on) return <Text>A</Text>\n  else { const q = 1; return <Text>B</Text> }\n  return <Text>C</Text>'))).toThrow(LOST)
   })
 
-  it('declines an imperative (non-JSX) early return', () => {
-    const r = swift(C('  if (p.on) return 0\n  return <Text>B</Text>'))
-    expect(r.warnings.join('\n')).toContain('a top-level `if` statement has no native lowering')
+  it('stops at an early return of a value that is no element', () => {
+    expect(() => swift(C('  if (p.on) return 0\n  return <Text>B</Text>'))).toThrow(LOST)
   })
 
-  it('declines a bare `return` with no argument', () => {
-    const r = swift(C('  if (p.on) return\n  return <Text>B</Text>'))
-    expect(r.warnings.join('\n')).toContain('a top-level `if` statement has no native lowering')
+  it('shows nothing for an early return of nothing', () => {
+    for (const nothing of ['return', 'return null', 'return undefined', "return ''", 'return false', '{ return null }']) {
+      const r = swift(C(`  if (p.on) ${nothing}\n  return <Text>B</Text>`))
+      expect(r.warnings, nothing).toEqual([])
+      expect(r.code, nothing).toMatch(/if on \{\s+EmptyView\(\)\s+\} else \{\s+Text\("B"\)/)
+    }
   })
 })

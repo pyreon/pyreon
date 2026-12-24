@@ -22,7 +22,7 @@
 
 import type { ResolvedNativeAuth } from '../core/config'
 import type { GeneratedFile } from '../emit/writer'
-import { nativeAuthCheck } from './native-auth'
+import { namingNativeAuth, nativeAuthCheck, RefusedModule } from './native-auth'
 
 /**
  * `partial` — the module lowers, but PMTC DROPPED part of it (a field it
@@ -321,7 +321,7 @@ function verifyFile(
         path: file.path,
         target,
         verdict: 'broken',
-        warnings: [`transform threw: ${(err as Error).message}`],
+        warnings: [`transform threw: ${(err as Error).message}`, ...(err instanceof RefusedModule ? err.problems : []), ...checks.warnings],
         markers: [],
         leaked: [],
         declarations: [],
@@ -718,11 +718,8 @@ export async function resolveNativeCompiler(checks: { nativeAuth?: ResolvedNativ
         transform: TransformFn & NativeProject<unknown>['transform']
       }
       transform?: TransformFn
-      validateSwiftWithStubs?: (code: string, options?: unknown) => ReturnType<CompileFn>
-      validateKotlin?: (code: string, options?: unknown) => ReturnType<CompileFn>
-      validateSwiftFilesWithStubs?: (codes: readonly string[], options?: unknown) => ReturnType<CompileFn>
-      validateKotlinFiles?: (codes: readonly string[], options?: unknown) => ReturnType<CompileFn>
     }
+    const validators = await loadValidators()
     // The libraries own their native lowering: each ships a plugin in its OWN package
     // (`@pyreon/http`, `@pyreon/query`, `@pyreon/validate`, `@pyreon/validation`), loaded here from the project's installs — resolved, never
     // fetched — exactly as `pyreon-native` discovers them. A library the project does not have simply
@@ -732,29 +729,56 @@ export async function resolveNativeCompiler(checks: { nativeAuth?: ResolvedNativ
     const own = checks.nativeAuth ? [nativeAuthCheck(checks.nativeAuth)] : []
     const compiler =
       plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins, plugins: own }) : undefined
+    const transform = compiler && checks.nativeAuth ? namingNativeAuth(compiler.transform, checks.nativeAuth) : compiler?.transform
     const options = stubs.length > 0 ? { augment: stubs } : undefined
 
     return {
       app:
-        compiler !== undefined && typeof mod.createModuleIndex === 'function'
-          ? { createModuleIndex: mod.createModuleIndex, transform: compiler.transform }
+        transform !== undefined && typeof mod.createModuleIndex === 'function'
+          ? { createModuleIndex: mod.createModuleIndex, transform }
           : undefined,
-      transform: compiler?.transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
+      transform: transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
       compile: {
-        swift: typeof mod.validateSwiftWithStubs === 'function' ? (code) => mod.validateSwiftWithStubs!(code, options) : undefined,
-        kotlin: typeof mod.validateKotlin === 'function' ? (code) => mod.validateKotlin!(code, options) : undefined,
-        // Absent on a compiler that predates them — the module-set check then
-        // simply does not run, and the report says nothing about it.
-        swiftFiles:
-          typeof mod.validateSwiftFilesWithStubs === 'function'
-            ? (codes) => mod.validateSwiftFilesWithStubs!(codes, options)
-            : undefined,
-        kotlinFiles:
-          typeof mod.validateKotlinFiles === 'function' ? (codes) => mod.validateKotlinFiles!(codes, options) : undefined,
+        swift: (code) => validators.validateSwiftWithStubs(code, options),
+        kotlin: (code) => validators.validateKotlin(code, options),
+        swiftFiles: (codes) => validators.validateSwiftFilesWithStubs(codes, options),
+        kotlinFiles: (codes) => validators.validateKotlinFiles(codes, options),
       },
     }
   } catch {
     return { transform: undefined, compile: {} }
+  }
+}
+
+type Validator<Input> = (input: Input, options?: unknown) => ReturnType<CompileFn>
+
+interface NativeValidators {
+  validateSwiftWithStubs: Validator<string>
+  validateKotlin: Validator<string>
+  validateSwiftFilesWithStubs: Validator<readonly string[]>
+  validateKotlinFiles: Validator<readonly string[]>
+}
+
+/**
+ * The compile gates, which `@pyreon/native-compiler` ships behind their own entry. When that entry does not load (a
+ * compiler older than this package, a broken install) or lacks a gate, the gate answers `skipped` with the reason: the
+ * modules still lower, and the report says that nothing compiled them instead of staying silent about it.
+ */
+async function loadValidators(): Promise<NativeValidators> {
+  let loaded: Partial<NativeValidators> = {}
+  let reason = 'the installed `@pyreon/native-compiler` has no such check'
+  try {
+    loaded = (await import('@pyreon/native-compiler/validators')) as Partial<NativeValidators>
+  } catch (err) {
+    reason = `\`@pyreon/native-compiler/validators\` did not load; install the same version of every \`@pyreon/*\` package (${(err as Error).message})`
+  }
+  const skip = () => ({ ok: true, skipped: true, skipReason: reason })
+
+  return {
+    validateSwiftWithStubs: loaded.validateSwiftWithStubs ?? skip,
+    validateKotlin: loaded.validateKotlin ?? skip,
+    validateSwiftFilesWithStubs: loaded.validateSwiftFilesWithStubs ?? skip,
+    validateKotlinFiles: loaded.validateKotlinFiles ?? skip,
   }
 }
 

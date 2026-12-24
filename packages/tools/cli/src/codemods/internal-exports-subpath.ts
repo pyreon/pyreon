@@ -193,10 +193,14 @@ function indexMoves(moves: readonly ExportMove[]): Map<string, Map<string, strin
 }
 
 /**
- * Build the codemod for a move table. Exported so the tests can drive the
- * rewrite logic with a small table of their own.
+ * Build the codemod for a move table; `id` names it when `typescript` is
+ * missing. Shared with `native-compiler-validators`, and exported so the tests
+ * can drive the rewrite logic with a small table of their own.
  */
-export function createExportMoveCodemod(moves: readonly ExportMove[]): Codemod['transform'] {
+export function createExportMoveCodemod(
+  moves: readonly ExportMove[],
+  id = 'internal-exports-subpath',
+): Codemod['transform'] {
   const index = indexMoves(moves)
 
   return (source, relPath) => {
@@ -207,7 +211,7 @@ export function createExportMoveCodemod(moves: readonly ExportMove[]): Codemod['
     }
     if (!candidate) return null
 
-    const ts = loadTs('internal-exports-subpath')
+    const ts = loadTs(id)
     const kind = /\.[mc]?tsx$|\.jsx$/.test(relPath) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
     const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.ESNext, true, kind)
     const edits: { start: number; end: number; text: string }[] = []

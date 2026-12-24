@@ -104,6 +104,13 @@ export interface ParseContext {
   typeArgOf(call: AstNode): TypeIR
   /** Plugin-owned memory for THIS file (see {@link ModuleScan.fileState}); namespace the key with the plugin name. */
   fileState<T>(key: string, init: () => T): T
+  /**
+   * Fail the compile: the construct cannot lower, and dropping it would build an app that does something else than the
+   * web app (a request never sent, a handler that does nothing). `message` becomes an ERROR, followed by every warning
+   * this hook reported first (the reason): `transform` throws it, `pyreon-native check` exits non-zero and `build` stops.
+   * Prefer a warning only where the native app stays correct without the construct.
+   */
+  fail(message: string): never
   /** Requests plugins can resolve from a call of a binding they recorded (see `CompilerPlugin.requestSources`). */
   readonly requests: {
     has(name: string): boolean
@@ -360,6 +367,12 @@ export interface DeclEmitter {
    * nothing.
    */
   readonly usesRouter?: boolean | undefined
+  /**
+   * On Compose the binding is a plain value, read again each time the component runs (`val scheme = …`), not state. Code
+   * kept across runs (a `remember` block) holds the first value it saw, so a lowering that puts a callback there asks
+   * for this (`ComponentInfo.reads`).
+   */
+  readonly snapshot?: boolean | undefined
   /** Lifecycle contributions of this declaration type. */
   readonly lifecycle?: DeclLifecycle | undefined
   /** Lines this declaration seeds in the component's generated SwiftUI `init()` (see {@link DeclSwiftInit}). */

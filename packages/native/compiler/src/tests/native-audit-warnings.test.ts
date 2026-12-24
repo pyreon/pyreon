@@ -576,35 +576,24 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
       }
     `
 
-    it('warns when `beforeEnter: () => { … }` is a block-body arrow on a route', () => {
-      const result = transform(
-        ROUTER_HARNESS(`[
-          { path: '/', component: HomePage },
-          { path: '/admin', component: AdminPage, beforeEnter: () => { return isAuthed() } },
-        ]`),
-        { target: 'swift' },
-      )
-      expect(
-        result.warnings.some(
-          (w) =>
-            w.includes('beforeEnter') &&
-            w.includes('block-body') &&
-            w.includes('UNGUARDED'),
-        ),
-      ).toBe(true)
+    it('`beforeEnter: () => { return x }` is the guard `() => x`', () => {
+      const routes = (guard: string) =>
+        ROUTER_HARNESS(`[{ path: '/', component: HomePage }, { path: '/admin', component: AdminPage, beforeEnter: ${guard} }]`)
+      const block = transform(routes('() => { return isAuthed() }'), { target: 'swift' })
+      expect(block.warnings.some((w) => w.includes('beforeEnter'))).toBe(false)
+      expect(block.code).toBe(transform(routes('() => isAuthed()'), { target: 'swift' }).code)
     })
 
-    it('names the route path in the warning when path is captured first', () => {
-      const result = transform(
-        ROUTER_HARNESS(`[
-          { path: '/', component: HomePage },
-          { path: '/admin', component: AdminPage, beforeEnter: () => { return isAuthed() } },
-        ]`),
-        { target: 'swift' },
-      )
-      expect(
-        result.warnings.some((w) => w.includes('"/admin"')),
-      ).toBe(true)
+    it('a longer block body that reads the component\'s state is a compile error naming the route', () => {
+      expect(() =>
+        transform(
+          ROUTER_HARNESS(`[
+            { path: '/', component: HomePage },
+            { path: '/admin', component: AdminPage, beforeEnter: () => { const ok = isAuthed(); return ok } },
+          ]`),
+          { target: 'swift' },
+        ),
+      ).toThrow(/route "\/admin" `beforeEnter` cannot be lowered to iOS\/Android: an inline guard reads `isAuthed`/)
     })
 
     it('does NOT warn when `beforeEnter` is an expression-body arrow (the supported shape — baseline)', () => {
@@ -632,19 +621,14 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
       ).toBe(false)
     })
 
-    it('fires on Kotlin target too (target-independent)', () => {
-      const result = transform(
-        ROUTER_HARNESS(`[
-          { path: '/', component: HomePage },
-          { path: '/admin', component: AdminPage, beforeEnter: () => { return isAuthed() } },
-        ]`),
-        { target: 'kotlin' },
+    it('Kotlin reads the same shapes the same way', () => {
+      const routes = (guard: string) =>
+        ROUTER_HARNESS(`[{ path: '/', component: HomePage }, { path: '/admin', component: AdminPage, beforeEnter: ${guard} }]`)
+      const block = transform(routes('() => { return isAuthed() }'), { target: 'kotlin' })
+      expect(block.code).toBe(transform(routes('() => isAuthed()'), { target: 'kotlin' }).code)
+      expect(() => transform(routes('() => { const ok = isAuthed(); return ok }'), { target: 'kotlin' })).toThrow(
+        /route "\/admin" `beforeEnter` cannot be lowered to iOS\/Android: an inline guard reads `isAuthed`/,
       )
-      expect(
-        result.warnings.some(
-          (w) => w.includes('beforeEnter') && w.includes('block-body'),
-        ),
-      ).toBe(true)
     })
   })
 

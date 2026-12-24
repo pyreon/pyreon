@@ -172,11 +172,11 @@ describe('defineStore — a setup body that is neither a block nor an object', (
 })
 
 describe('defineStore — setup-body and return shapes that are walked past', () => {
-  it('a plain `const q = 5` in the setup body is skipped, not fatal', () => {
+  it('a plain `const q = 5` in the setup body is left out by name, not fatal', () => {
     // Not a signal, not a computed, not an arrow — nothing the singleton can
     // carry, and nothing worth refusing the whole store over.
     const src = store(`() => { const q = 5; const n = signal(0); return { n } }`)
-    expect(warnings(src)).toEqual([])
+    expect(warnings(src)).toEqual([expect.stringContaining('the native store leaves out `q`, so what reads it does not build')])
     expect(emitsStore(src)).toBe(true)
   })
 

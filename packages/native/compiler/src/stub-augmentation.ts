@@ -25,10 +25,22 @@ export interface ValidateOptions {
   readonly augment?: readonly StubAugmentation[] | undefined
 }
 
+/** Whether Swift text uses the `@Observable` macro; a comment that names it does not. */
+export const usesObservable = (text: string): boolean => /@Observable\b/.test(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))
+
+/**
+ * The import that a Swift file with this text needs for `@Observable`, or `''`. Imports count per file, and macOS finds the
+ * macro without one, so a missing import fails only on Linux.
+ */
+export const observationImport = (text: string): string => (usesObservable(text) && !/^import Observation\s*$/m.test(text) ? 'import Observation\n' : '')
+
 export function swiftAugmentation(options: ValidateOptions | undefined, source: string): string {
   let out = ''
   for (const a of options?.augment ?? []) out += a.swift?.(source) ?? ''
-  return out
+  const imported = observationImport(out)
+
+  // The text goes behind other declarations, so the import starts a line of its own.
+  return imported === '' ? out : `\n${imported}${out}`
 }
 
 export function kotlinAugmentation(options: ValidateOptions | undefined, source: string): string {

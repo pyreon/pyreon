@@ -5322,9 +5322,9 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
-    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis } ?? false) ? titleH : 0.0
+    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis ? titleH : 0.0 } ?? 0.0)
     let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
-    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis } ?? false) ? titleH : 0.0
+    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis ? titleH : 0.0 } ?? 0.0)
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -8168,10 +8168,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if (p.min.map { min in v < (min) } ?? false) {
+    if (p.min.map { min in v < ((p.min ?? v)) } ?? false) {
       return false
     }
-    if (p.max.map { max in v > (max) } ?? false) {
+    if (p.max.map { max in v > ((p.max ?? v)) } ?? false) {
       return false
     }
     return true
@@ -8461,8 +8461,8 @@ public func hitFunnel(_ stages: [FunnelStage], _ plot: PyreonChartRect, _ px: Do
   }
 
 public func nodeValue(_ node: TreeNode) -> Double {
-    if let value = node.value {
-      return value
+    if node.value != nil {
+      return (node.value ?? 0.0)
     }
     var sum = 0.0
     var stack: [TreeNode] = []
@@ -12676,8 +12676,8 @@ public func layoutSingleAxis(_ axis: SingleAxisSpec, _ points: [SingleAxisPoint]
       lo = 0.0
       hi = max(0.0, Double(((axis.categories ?? [])).count) * 1.0 - 1.0)
     } else {
-      if let domainValue = axis.domain {
-        let domain = domainValue
+      if axis.domain != nil {
+        let domain = (axis.domain ?? Domain(min: 0.0, max: 1.0))
         lo = domain.min
         hi = domain.max
       } else {
@@ -13580,10 +13580,10 @@ public func treeTip(_ layout: TreeLayout, _ px: Double, _ py: Double, _ symbolSi
       return []
     }
     let n = layout.nodes[i]
-    guard let value = n.value else {
+    if n.value == nil {
       return [n.name]
     }
-    return [n.name, formatNumber(value, fmt)]
+    return [n.name, formatNumber((n.value ?? 0.0), fmt)]
   }
 
 public func riverTip(_ layout: RiverLayout, _ px: Double, _ py: Double, _ curve: String? = nil) -> [String] {
@@ -13623,10 +13623,10 @@ public func graphTip(_ layout: GraphLayout, _ px: Double, _ py: Double, _ fmt: (
       return []
     }
     let n = layout.nodes[i]
-    guard let value = n.value else {
+    if n.value == nil {
       return [n.name]
     }
-    return [n.name, formatNumber(value, fmt)]
+    return [n.name, formatNumber((n.value ?? 0.0), fmt)]
   }
 
 public func ganttTip(_ layout: GanttLayout, _ px: Double, _ py: Double, _ fmt: ((Double) -> String)? = nil) -> [String] {

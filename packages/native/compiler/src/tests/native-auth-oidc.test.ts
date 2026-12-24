@@ -6,7 +6,7 @@
 // compiles only because native `status` is a String, and `signOut({ endProviderSession })` only
 // because the receiver rewrites the object literal into a labelled argument.
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SCREEN = `import { useOidc } from '@pyreon/auth'
@@ -114,7 +114,9 @@ export function A(props: { issuer: string }) {
   for (const [what, opts, msg] of cases) {
     it(`${what} is reported and nothing half-configured is emitted`, () => {
       for (const target of ['swift', 'kotlin'] as const) {
-        const r = transform(screen(opts), { target })
+        const r = transformOrRefusal(screen(opts), { target })
+        // `auth` is read by the view: the compile is refused with the reason (#5162), not emitted reading nothing.
+        expect(r.refused, target).toMatch(/^\[Pyreon\] `auth` is read in A/)
         expect(r.warnings.join('\n'), target).toMatch(msg)
         expect(r.code, target).not.toMatch(/PyreonOidcAuth\(|rememberPyreonOidcAuth\(/)
       }

@@ -426,21 +426,21 @@ describe('classifyOptionalCondition / nilCoalesceTernary / optionalMemberTernary
   const a = computed(() => sel() ? sel().name : 'none')`)).toContain('?.name')
   })
 
-  it('`x === null ? fb : x` collapses to a nil-coalesce', () => {
+  it('`x === undefined ? fb : x` collapses to a nil-coalesce', () => {
     const out = sw(`${optDecls}
-  const a = computed(() => sel() === null ? rs()[0] : sel())`)
+  const a = computed(() => sel() === undefined ? rs()[0] : sel())`)
     expect(out).toContain('??')
   })
 
-  it('`x !== null ? x : fb` collapses the same way (the mirrored operand order)', () => {
+  it('`x !== undefined ? x : fb` collapses the same way (the mirrored operand order)', () => {
     const out = sw(`${optDecls}
-  const a = computed(() => sel() !== null ? sel() : rs()[0])`)
+  const a = computed(() => sel() !== undefined ? sel() : rs()[0])`)
     expect(out).toContain('??')
   })
 
   it('a ternary whose two sides are DIFFERENT expressions is not a coalesce', () => {
     const out = sw(`${optDecls}
-  const a = computed(() => sel() === null ? rs()[0] : rs()[1])`)
+  const a = computed(() => sel() === undefined ? rs()[0] : rs()[1])`)
     expect(out).not.toContain('?? rs[0]')
   })
 
@@ -452,11 +452,11 @@ describe('classifyOptionalCondition / nilCoalesceTernary / optionalMemberTernary
     expect(out).toContain('== nil')
   })
 
-  it('`opt !== null` binds rather than merely testing', () => {
+  it('`opt !== undefined` binds rather than merely testing', () => {
     const out = sw(
       `${optDecls}
   const one = computed(() => sel())`,
-      '<Text>{one() !== null ? "full" : "empty"}</Text>',
+      '<Text>{one() !== undefined ? "full" : "empty"}</Text>',
     )
     expect(out).toContain('nil')
   })

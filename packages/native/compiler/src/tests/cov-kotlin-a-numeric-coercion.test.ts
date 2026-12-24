@@ -102,8 +102,8 @@ describe('Kotlin expr: Boolean(x) truthiness lowering', () => {
     expect(out).toContain('(n != 0L)')
     expect(out).toContain('(name).isNotEmpty()')
     // optional string / number check the INNER value — JS Boolean(undefined) is false
-    expect(out).toContain('(opt ?: "").isNotEmpty()')
-    expect(out).toContain('((optn ?: 0L) != 0L)')
+    expect(out).toContain('(opt?.isNotEmpty() == true)')
+    expect(out).toContain('((optn?.toDouble() ?: 0.0) != 0.0)')
   })
 
   it('an unresolvable arg keeps the raw call AND warns (never a silent wrong truthiness)', () => {
@@ -131,8 +131,9 @@ describe('Kotlin expr: `!` / `!!` truthiness (the unary case)', () => {
     expect(out).toContain('(name).isNotEmpty()')
     expect(out).toContain('val e by remember { derivedStateOf { !flag } }')
     expect(out).toContain('val f by remember { derivedStateOf { flag } }')
-    expect(out).toContain('(opt == null)')
-    expect(out).toContain('(opt != null)')
+    // An optional string tests its value, not only presence: `!''` is true, `!!''` false (#5191).
+    expect(out).toContain('(opt?.isNotEmpty() != true)')
+    expect(out).toContain('(opt?.isNotEmpty() == true)')
   })
 })
 

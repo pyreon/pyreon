@@ -11,7 +11,7 @@
 // the whole file, so no fabricated verdict can ever reach the shared cache.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -441,5 +441,63 @@ describe('validate — failure-diagnostic assembly', () => {
       expect(run('let x = 1\n'), name).toEqual({ ok: true })
     }
     expect(validateKotlin('fun main() {}\n')).toEqual({ ok: true })
+  })
+})
+
+// Imports count per file in Swift. macOS finds `@Observable` without one and Linux does not, so the files that swiftc is
+// given are read here, and not only its verdict.
+describe('validate — a plugin whose stubs use `@Observable`', () => {
+  const CLIENT = '@Observable public final class AcmeClient {\n  public init() {}\n}\n'
+  const EMIT = 'struct App: View { let client = AcmeClient() }\n'
+  const files = new Map<string, string>()
+  const given = (name: string): string => [...files].find(([path]) => path.endsWith(name))![1]
+
+  beforeEach(() => {
+    files.clear()
+    route = (_, args) => {
+      if (!isProbeCompile(args)) for (const path of args) if (path.endsWith('.swift')) files.set(path, readFileSync(path, 'utf8'))
+
+      return {}
+    }
+  })
+
+  const CHECKS: Record<string, (stubs: string, emit?: string) => { ok: boolean; skipped?: boolean | undefined }> = {
+    'one file': (stubs, emit = EMIT) => validateSwiftWithStubs(emit, { augment: [{ swift: () => stubs }] }),
+    'several files': (stubs, emit = EMIT) => validateSwiftFilesWithStubs([emit, 'struct Other: View {}\n'], { augment: [{ swift: () => stubs }] }),
+  }
+
+  describe.each(Object.entries(CHECKS))('%s', (_, check) => {
+    it('the stub file imports Observation, on a line of its own, and the emitted file does not', () => {
+      expect(check(CLIENT).ok).toBe(true)
+      expect(given('PyreonSwiftStubs.swift')).toMatch(/^import Observation\n@Observable public final class AcmeClient/m)
+      expect(given(files.size > 2 ? 'Input0.swift' : 'Input.swift')).not.toContain('import Observation')
+    })
+
+    it.each([
+      ['do not use it', 'public final class AcmeClient {}\n'],
+      ['name it in a comment', '// The real one is @Observable.\n/* @Observable\n   too */\npublic final class AcmeClient {}\n'],
+      ['are empty', ''],
+    ])('stubs that %s get no import', (_label, stubs) => {
+      check(stubs)
+      expect(given('PyreonSwiftStubs.swift')).not.toMatch(/^import Observation/m)
+    })
+
+    it('stubs that import it themselves get no second import', () => {
+      check(`import Observation\n${CLIENT}`)
+      expect(given('PyreonSwiftStubs.swift').match(/^import Observation/gm)).toHaveLength(1)
+    })
+
+    it('an emitted file that uses it keeps its own import', () => {
+      check('', '@Observable final class Store {}\n')
+      expect(given(files.size > 2 ? 'Input0.swift' : 'Input.swift')).toMatch(/^import Observation$/m)
+      expect(given('PyreonSwiftStubs.swift')).not.toMatch(/^import Observation/m)
+    })
+
+    it('a toolchain without Observation skips such stubs, and fails when the check is required', () => {
+      route = (_file, args) => (isProbe(args, 'observation') ? { err: { status: 1, stderr: 'no such module' } } : {})
+      expect(check(CLIENT)).toMatchObject({ ok: true, skipped: true })
+      process.env.PYREON_REQUIRE_NATIVE_VALIDATE = '1'
+      expect(check(CLIENT)).toMatchObject({ ok: false, error: expect.stringContaining('Observation is required') })
+    })
   })
 })

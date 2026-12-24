@@ -4,12 +4,14 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { refuseDefaultsDroppedByFunctionValue } from './function-value-defaults'
+import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
 import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
-import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
+import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
@@ -19,6 +21,7 @@ import { applyDestructureAbsence, applyDestructureAbsenceToLets, foldAbsenceDefa
 import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
+import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
@@ -26,11 +29,13 @@ import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
+import type { ExportRole } from './export-roles'
 import {
   topLevelDeclarators,
   staticPropKey,
   hasDynamicKey,
   dynamicKeyText,
+  isNullishLiteral,
   unwrapTypeLayers,
 } from './plugin-ast'
 import {
@@ -42,11 +47,13 @@ import {
   findUnloweredModule,
   hookClaimsSource,
   isElementLoweringTag,
+  pluginCallReadType,
   pluginExprReduce,
 } from './registry-lookup'
 import { createImportReferenceQuery } from './import-reference'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
-import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
+import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
+import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
 import {
   isJson,
@@ -65,7 +72,6 @@ import {
   type ModuleParseContext,
 } from './module-items'
 import { recordScanState, type JsxRewriteContext, type ModuleScan, type ResponseSchemaRef } from './module-scan'
-import { parseSync } from 'oxc-parser'
 import { detectPlain, transformPlain } from '@pyreon/compiler/plain'
 import {
   typeIsOptional,
@@ -77,15 +83,23 @@ import {
   inferType,
   moduleConstType,
   type InferenceCtx,
+  unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
 import { importedBindings, importedItems } from './module-index'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
-import { referencesOf, type Reference } from './request-scope'
+import { warnFunctionsInJson } from './function-in-json'
+import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
+import { findReached, isHeld, type Answer, type Finds, type ReachOptions } from './route-reach'
+import type { Unknown } from './route-follow'
+import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
+import { exportWithRole, packageOf, valueOf } from './route-value'
+import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
+import { recordPatternNames, recordWrittenName } from './component-reads'
 import { rewritePropsDestructuring } from './props-destructure'
 import type {
   AttrIR,
@@ -96,6 +110,8 @@ import type {
   ExprIR,
   ModuleDeclIR,
   ParseResult,
+  Refusal,
+  RouteGuardIR,
   RouteIR,
   JsxElementIR,
   StatementIR,
@@ -108,9 +124,14 @@ import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
+import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
-import { carryIrSideTables, recordSourceLocation } from './source-location'
+import { withoutReturnedValues } from './callback-body'
+import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
+import { carryIrSideTables, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { noteSameLines, writtenLocation } from './source-trace'
+import { parseModule } from './module-language'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
 // `any` to keep the parser readable. As the IR coverage grows we can
@@ -191,6 +212,15 @@ interface ParseCtx {
   fnTypeAliases: Map<string, TypeIR>
   /** Plugin aliases live within one component and are hidden by narrower bindings. */
   pluginAliases: Map<string, ExprIR>
+  /** By the call of a library (`useStorage(…)`, `useQuery(…)`), the declaration that its recognizer made of it. */
+  pluginDecls: WeakMap<AnyNode, DeclIR>
+  /**
+   * Declarations of the component being parsed that a plugin claimed without declaring while the component reads them
+   * (`failIfDeclinedIsRead`): recorded as refusals scoped to the component when it ends (`recordDeclinedReads`).
+   */
+  declinedReads?: { readonly name: string; readonly message: string; readonly reasons: readonly string[] }[] | undefined
+  /** What cannot lower, raised per target where the emit reaches it (`Refusal`, refusals.ts). */
+  refusals: Refusal[]
   /**
    * Next index for a destructured callback parameter's synthesized name (`__pN`). Unique per file, so a nested
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
@@ -203,6 +233,13 @@ interface ParseCtx {
    * itself, so the alias is a TAG rename: `<RevenueBar>` lowers as `<Bar>`.
    */
   typedComponentAliases: Map<string, string>
+  /** Module `const X = ['a', 'b'] as const` lists of string literals, for `(typeof X)[number]` (#5017). */
+  constStringLists?: ReadonlyMap<string, readonly string[]>
+  /**
+   * Bodies of the aliases that name neither an enum, a struct nor a function (`type Id = string`, `type Ids = Id[]`,
+   * `type T = (typeof SIZES)[number]`). Nothing declares such a name natively, so a reference is read as the body.
+   */
+  plainAliases?: ReadonlyMap<string, AnyNode>
   /**
    * Declarations a plugin's element rewrite asked for (`JsxRewriteContext.requestComponentDecls`), by key: applied to the
    * component when it is finished. One per key per component, not per element — every box of one kind enters on the same
@@ -224,7 +261,13 @@ interface ParseCtx {
   referenceHandles?: ReadonlySet<string> | undefined
   /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
   collectionBindings?: ReadonlySet<string> | undefined
+  /** The file's functions that return a new `Map` / `Set` on every path (`collectFreshCollectionFunctions`). */
+  freshCollectionFunctions?: ReadonlySet<string> | undefined
+  /** The file's `Map` / `Set` bindings it reads as a value somewhere (`collectHandedOnCollections`). */
+  handedOnCollections?: ReadonlySet<string> | undefined
   blockCollectionParams?: ReadonlySet<string> | undefined
+  /** The parsed function's parameter fields declared as a `Map` / `Set` (`b.m`), for the ownership check. */
+  blockCollectionFields?: ReadonlySet<string> | undefined
   /** The same for arrays (`collectArrayBindings`): a built-in callback on one runs during the call. */
   arrayBindings?: ReadonlySet<string> | undefined
   blockArrayParams?: ReadonlySet<string> | undefined
@@ -255,6 +298,8 @@ interface ParseCtx {
    * the NAMED warning — the IR has no generic-parameter representation).
    */
   helperFns: Extract<DeclIR, { kind: 'function' }>[]
+  /** The declarations of the file that a package owns (a store), as far as the main pass has read them. */
+  moduleItems: ExtModuleItem[]
   /**
    * The resolved theme vocabulary the styler + rocketstyle native frontends
    * resolve tokens against — the app's `defineTheme({ … })` (parsed in a
@@ -282,6 +327,14 @@ interface ParseCtx {
   collectDecodeEvidence?: boolean | undefined
   /** Items plugins synthesized outside a declaration (`ModuleParseContext.addItem`), appended after the declaration-level ones. */
   lateModuleItems: ExtModuleItem[]
+  /** Where each function a router names as a guard is named (`guardKey`), for the errors found once every function is known. */
+  guardNodes: Map<string, AnyNode>
+  /** Every `createRouter(…)` call lowered as a component's router; any other one is refused (`refuseUnreadRouters`). */
+  loweredRouters: Set<AnyNode>
+  /** This file as `route-reach.ts` reads it, built when a router first needs it. */
+  routeSource?: RouteSource | undefined
+  /** Whether anything the file can run ends with `redirect()` or `notFound()`. */
+  leavesPages?: boolean
 }
 
 /**
@@ -315,6 +368,8 @@ export interface ParseOptions {
   readonly importedElsewhere?: ReadonlySet<string> | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
+  /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
+  readonly guardRoots?: readonly GuardRead[] | undefined
 }
 
 export function parsePyreon(
@@ -328,7 +383,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -340,7 +395,7 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
  * of how a component is WRITTEN. `inline-hooks.ts` runs it over a sibling to see that sibling as its compile does.
  */
 export function prepareForInlining(source: string, filename: string): string {
-  const plained = detectPlain(source) ? (transformPlain(source, filename)?.code ?? source) : source
+  const plained = plainStage(source, filename)?.code ?? source
   const forms = normalizeComponentForms(plained, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
 
@@ -374,20 +429,23 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
   // understands. One dialect, three targets, zero per-target awareness —
   // the pre-pass strips are line-preserving, so PMTC warning line numbers
   // stay faithful to what the author wrote.
-  if (detectPlain(source)) {
-    const plained = transformPlain(source, filename)
-    if (plained) {
-      const plainWarnings = plained.warnings.map(
-        (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
-      )
-      const result = parseWithInlinedHooks(plained.code, filename, readModule)
-      if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
+  const plained = plainStage(source, filename)
+  if (!plained) return parseWithInlinedHooks(source, filename, readModule)
+  const plainWarnings = plained.warnings.map(
+    (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
+  )
+  const result = parseWithInlinedHooks(plained.code, filename, readModule)
+  if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
 
-      return result
-    }
-  }
+  return result
+}
 
-  return parseWithInlinedHooks(source, filename, readModule)
+/** The Plain Mode pass over a source that is written in it. It leaves every line in its place. */
+function plainStage(source: string, filename: string): ReturnType<typeof transformPlain> {
+  const plained = detectPlain(source) ? transformPlain(source, filename) : null
+  if (plained) noteSameLines(source, plained.code)
+
+  return plained
 }
 
 /**
@@ -402,14 +460,7 @@ function formatParseError(
   filename: string,
   source: string,
 ): string {
-  const offset = err.labels?.[0]?.start ?? 0
-  // Count newlines up to the offset. `lastIndexOf` gives the start of the
-  // line the offset sits on, so the column is 1-based from there.
-  const upTo = source.slice(0, offset)
-  const line = upTo.split('\n').length
-  const column = offset - (upTo.lastIndexOf('\n') + 1) + 1
-
-  return `${filename}:${line}:${column}: ${err.message}`
+  return `${filename}:${writtenLocation(source, err.labels?.[0]?.start ?? 0)}: ${err.message}`
 }
 
 /** The name a top-level `type X = …` / `interface X { … }` declares (exported or not). */
@@ -439,6 +490,7 @@ function parsePyreonClassic(
     enumTypeNames: new Set(),
     fnTypeAliases: new Map(),
     pluginAliases: new Map(),
+    pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
     aliasFactories: new Map(),
     typedComponentAliases: new Map(),
@@ -446,6 +498,8 @@ function parsePyreonClassic(
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
     helperFns: [],
+    moduleItems: [],
+    refusals: [],
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -453,9 +507,11 @@ function parsePyreonClassic(
     loweredImports: new Set(),
     responseDecodes: [],
     lateModuleItems: [],
+    guardNodes: new Map(),
+    loweredRouters: new Set(),
     stringConsts: new Map(),
   }
-  const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const ast = parseModule(filename, source)
   ctx.programAst = ast.program as unknown as AnyNode
   // A SYNTAX ERROR must stop here, loudly.
   //
@@ -490,6 +546,8 @@ function parsePyreonClassic(
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
   ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
   ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
+  ctx.freshCollectionFunctions = collectFreshCollectionFunctions(ast.program as AnyNode)
+  ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
   ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   ctx.warnings.push(
     ...canonicalizeHookBindings(
@@ -537,6 +595,7 @@ function parsePyreonClassic(
   // accept `const KEY = 'filter'` and not only an inline literal. Runs before
   // component bodies so declaration ORDER does not matter.
   collectStringConsts(ast.program.body as AnyNode[], ctx.stringConsts)
+  refuseImperativeGuards(ast.program as AnyNode, ctx)
   ctx.moduleStaticExprs = new Map()
   for (const top of ast.program.body as AnyNode[]) {
     const declaration = top.type === 'ExportNamedDeclaration' ? top.declaration : top
@@ -555,6 +614,9 @@ function parsePyreonClassic(
   // from this parse are DISCARDED (a scratch ctx) — the main pass's
   // tryStructFromTypeAlias re-parses the same annotation and owns the
   // user-facing diagnostics, so nothing double-fires.
+  const statements = ast.program.body as AnyNode[]
+  ctx.constStringLists = new Map([...importedConstStringLists(statements, ctx.source, ctx.filename, ctx.resolution), ...collectConstStringLists(statements)])
+  ctx.plainAliases = collectPlainAliases(statements)
   collectObjectTypeAliases(ast.program.body as AnyNode[], ctx)
   // Pre-pass: warn on imports of WEB-ONLY @pyreon/* packages. These render
   // via the DOM / a browser-only library (ECharts, CodeMirror, elkjs,
@@ -564,6 +626,7 @@ function parsePyreonClassic(
   // scope`, far from the cause. Name the package + the escape-hatch fix.
   warnWebOnlyImports(ast.program.body as AnyNode[], ctx)
   collectTypedComponentAliases(ast.program.body as AnyNode[], ctx)
+  collectRenamedPyreonComponents(ast.program.body as AnyNode[], ctx)
   // Plugin pre-passes (`CompilerPlugin.scanModule`): a library records the facts its top-level
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
@@ -572,6 +635,7 @@ function parsePyreonClassic(
   warnUnloweredPyreonHooks(ast.program.body as AnyNode[], ctx)
   warnUnloweredControlFlow(ast.program.body as AnyNode[], ctx)
   warnUnloweredPyreonModules(ast.program.body as AnyNode[], ctx)
+  refuseDefaultsDroppedByFunctionValue(ast.program as AnyNode)
   // Pre-pass: map alias-tag local names to their import source, so the emit's
   // Registered element lowerings intercept ONLY a tag imported from
   // its expected @pyreon package (not a same-named user component).
@@ -590,12 +654,14 @@ function parsePyreonClassic(
   const enums: EnumIR[] = []
   const structs: StructIR[] = []
   const moduleDecls: ModuleDeclIR[] = []
-  const moduleItems: ExtModuleItem[] = []
+  const { moduleItems } = ctx
+  const instances = moduleInstances(ast.program as AnyNode)
   structs.push(...collectLiftedPropsStructs(ast.program.body as AnyNode[], declaredTypeNames, ctx))
 
   for (const node of ast.program.body as AnyNode[]) {
     // Alias bindings belong to the current top-level scope.
     ctx.pluginAliases.clear()
+    for (const name of instances) ctx.pluginAliases.set(name, { kind: 'identifier', name })
     // Hook-field aliases (`const { data } = useFetch()`) are likewise
     // component-scoped — reset before each top-level node, and reset the
     // synthetic-name counter so names stay short + deterministic per component.
@@ -617,7 +683,7 @@ function parsePyreonClassic(
     const declaredElsewhere = typeName !== undefined && externalTypes.has(typeName)
     const markExternal = <T extends EnumIR | StructIR>(xs: T[]): T[] =>
       declaredElsewhere ? xs.map((x) => ({ ...x, external: true })) : xs
-    const en = tryEnumFromTypeAlias(node)
+    const en = tryEnumFromTypeAlias(node, ctx.constStringLists)
     if (en) enums.push(...markExternal([en]))
     // G5 follow-up: try struct extraction for object-shape type aliases.
     // Falls through silently when the alias is a union (already caught by
@@ -666,8 +732,10 @@ function parsePyreonClassic(
     // `let nextId = 1`, `const APP_VERSION = '1.0.0'` etc. Closes the
     // TodoMVC `nextId undefined` typecheck blocker by emitting these
     // at file scope on the target.
+    const declMark = ctx.warnings.length
     const mds = tryModuleDeclsFromTopLevel(node, ctx)
     if (mds) moduleDecls.push(...mds)
+    for (const md of mds ?? []) recordUnlowered(md, ctx.warnings.slice(declMark))
     warnDroppedTopLevelStatement(node, ctx)
   }
 
@@ -816,7 +884,9 @@ function parsePyreonClassic(
   // built (a helper param/return can reference a declared struct). A body whose
   // type still can't be determined is warned + dropped (never a broken emit).
   // Router guards are shaped first: their parameter is the native path, which return inference needs.
-  const guardsToCheck = lowerRouterGuards(components, ctx.helperFns, ctx.warnings)
+  refuseUnknownRouter(ast.program as AnyNode, ctx)
+  refuseUnreadRouters(ast.program as AnyNode, ctx)
+  const guardsToCheck = lowerRouterGuards(components, ctx)
   typeJsonParseReturns([...ctx.helperFns, ...components.flatMap((c) => c.decls.filter((d) => d.kind === 'function'))])
   // `const x: T = JSON.parse(s)` decodes into `T` at module scope and as a component's `const` too, not only as a
   // function-body local: both were left untyped and emitted the call as `""` — at module scope with no warning.
@@ -828,12 +898,14 @@ function parsePyreonClassic(
   // With every named-struct Int→Double refinement settled and every `JSON.parse` typed (a helper's return type is read
   // just above), name the decode-type fields that are STILL the integer default. A typed `JSON.parse` is a decode like a
   // fetch's, with no response schema to refine it.
+  const parsedTypes = typedJsonParseTargets([ctx.helperFns, components, moduleDecls])
   warnIntegerDecodeFields(
     structs,
     // A decode whose schema could not be read is warned like one with no schema: never an `Int` in silence.
-    [...ctx.responseDecodes.map((d) => (decodeTypes.proven.has(d) ? d : { type: d.type, response: undefined })), ...typedJsonParseTargets([ctx.helperFns, components, moduleDecls]).map((type) => ({ type, response: undefined }))],
+    [...ctx.responseDecodes.map((d) => (decodeTypes.proven.has(d) ? d : { type: d.type, response: undefined })), ...parsedTypes.map((type) => ({ type, response: undefined }))],
     ctx.warnings,
   )
+  warnFunctionsInJson({ decoded: [...ctx.responseDecodes.map((d) => d.type), ...parsedTypes], components, structs }, ctx.warnings)
   // A helper returning an object literal no declared struct describes (`return { id: 'i' }`, #5111) returns a struct of
   // its own, lifted like an annotated inline return (`MkResult`): before, the inference had no name for it, the helper
   // was dropped and every caller failed to build.
@@ -860,9 +932,15 @@ function parsePyreonClassic(
       }),
     )
   }
-  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
+  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
-  checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))
+  const guardCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts, moduleItems)
+  for (const md of moduleDecls) {
+    if (md.reactive?.kind === 'signal') guardCtx.signals.set(md.name, md.type)
+    else if (md.reactive !== undefined) guardCtx.computeds.set(md.name, md.type.kind === 'unknown' ? inferType(md.initial, guardCtx) : md.type)
+  }
+  checkGuardReturns(guardsToCheck, ctx, guardCtx)
+  const guardReads = checkGuardBodies({ components, moduleDecls, moduleItems, enums, structs }, reader.guardRoots ?? [], ctx, componentCtx)
   for (const c of components) {
     const cctx = componentCtx(c)
     for (const d of c.decls) {
@@ -899,10 +977,13 @@ function parsePyreonClassic(
     aliasImports,
     typeImports,
     helperFns: ctx.helperFns,
+    refusals: ctx.refusals,
     warnings: ctx.warnings,
+    ...(guardReads !== undefined ? { guardReads } : {}),
   }
   // What this file's plugin scans recorded, for a file that imports from it (`ModuleScan.importedBindings`).
   recordScanState(result, ctx.pluginState)
+  recordParsedText(result, ctx.source)
   recordDecodeEvidence(result, decodeTypes.evidence)
   // `const Pet = …` beside `type Pet = …` is two namespaces in TypeScript and
   // one on native — the value is renamed so the pair compiles (a feature's
@@ -985,22 +1066,6 @@ function warnUnsupportedTopLevelDecl(node: AnyNode, ctx: ParseCtx): void {
   }
 }
 
-/** Top-level STATEMENTS (not declarations) — no extractor consumes them, and no plugin claimed this one. */
-const DROPPED_TOP_LEVEL_STATEMENTS = new Set([
-  'ExpressionStatement',
-  'IfStatement',
-  'ForStatement',
-  'ForInStatement',
-  'ForOfStatement',
-  'WhileStatement',
-  'DoWhileStatement',
-  'BlockStatement',
-  'TryStatement',
-  'SwitchStatement',
-  'LabeledStatement',
-  'ThrowStatement',
-])
-
 /**
  * A module-scope statement that runs on the web at import and emits NOTHING natively: `count.set(5)` after
  * `const count = signal(0)` (the web renders 5, native 0), `if (dev) theme.set('dark')`, `router.beforeEach(guard)`.
@@ -1008,7 +1073,7 @@ const DROPPED_TOP_LEVEL_STATEMENTS = new Set([
  * and skip, so a statement a plugin lowers is never named. A directive (`'use client'`) is not a statement here.
  */
 function warnDroppedTopLevelStatement(node: AnyNode, ctx: ParseCtx): void {
-  if (!DROPPED_TOP_LEVEL_STATEMENTS.has(node.type as string)) return
+  if (!TOP_LEVEL_STATEMENTS.has(node.type as string)) return
   // A directive, or any bare string literal (`'use client'` below the imports): no effect to lose.
   if (node.type === 'ExpressionStatement' && (typeof node.directive === 'string' || (node.expression?.type === 'Literal' && typeof node.expression.value === 'string'))) return
   ctx.warnings.push(
@@ -1219,6 +1284,75 @@ function collectTypedComponentAliases(body: AnyNode[], ctx: ParseCtx): void {
         ctx.typedComponentAliases.set(name, target)
     }
   }
+}
+
+/**
+ * `import { Video as Clip } from '@pyreon/primitives'`: `<Clip>` is the `Video` element, and `<When>` is `Show` after
+ * `import { Show as When } from '@pyreon/core'` (#5268). Every element lowering and the emitters' dispatch key on the
+ * exported name, so the local name was emitted as an unresolved `Clip(…)`. A renamed import is read as its exported
+ * name, unless the file binds that name to something else, which is named. Importing the component under both names
+ * (`import { Text, Text as T }`) is not a clash: both are the one element.
+ */
+function collectRenamedPyreonComponents(body: AnyNode[], ctx: ParseCtx): void {
+  const renamed = new Map<string, { imported: string; from: string }>()
+  const bound = new Set<string>()
+  for (const node of body) {
+    if (node.type !== 'ImportDeclaration') {
+      for (const name of topLevelNames(node)) bound.add(name)
+      continue
+    }
+    for (const spec of (node.specifiers as AnyNode[]) ?? []) {
+      const local = spec?.local?.name as string | undefined
+      if (typeof local !== 'string') continue
+      if (!isOwnNameImport(node, spec)) bound.add(local)
+      const imported = renamedPyreonComponent(node, spec)
+      if (imported !== undefined) renamed.set(local, { imported, from: node.source.value as string })
+    }
+  }
+  for (const [local, { imported, from }] of renamed) {
+    if (bound.has(imported)) {
+      ctx.warnings.push(
+        `\`${imported} as ${local}\` is imported from ${from}, but this file also binds \`${imported}\`, so \`<${local}>\` cannot be lowered as \`<${imported}>\` and is emitted as written, which does not build on iOS or Android. Import it under its own name, or rename the other binding.`,
+      )
+      continue
+    }
+    ctx.typedComponentAliases.set(local, imported)
+  }
+}
+
+/** The packages whose components the emitters lower by their exported name. */
+function isElementPackage(src: unknown): boolean {
+  return typeof src === 'string' && ['@pyreon/primitives', '@pyreon/core'].some((p) => src === p || src.startsWith(`${p}/`))
+}
+
+/** `import { Text } from '@pyreon/primitives'`: the element under its own name. */
+function isOwnNameImport(decl: AnyNode, spec: AnyNode): boolean {
+  return spec.type === 'ImportSpecifier' && isElementPackage(decl.source?.value) && (spec.imported?.name ?? spec.imported?.value) === spec.local?.name
+}
+
+/**
+ * The exported name of `spec` when it renames a component (capitalized, not type-only) imported from
+ * `@pyreon/primitives` or `@pyreon/core`. A package whose plugin owns its element lowering decides for itself whether an alias is
+ * claimed (`ElementLowering.aliasable`).
+ */
+function renamedPyreonComponent(decl: AnyNode, spec: AnyNode): string | undefined {
+  if (spec?.type !== 'ImportSpecifier' || !isElementPackage(decl.source?.value)) return undefined
+  if ((decl as { importKind?: string }).importKind === 'type' || (spec as { importKind?: string }).importKind === 'type') return undefined
+  const local = spec.local?.name as string | undefined
+  const imported = (spec.imported?.name ?? spec.imported?.value) as string | undefined
+  if (typeof local !== 'string' || typeof imported !== 'string' || local === imported) return undefined
+
+  return /^[A-Z]/.test(imported) ? imported : undefined
+}
+
+/** The names a top-level statement declares (a function, a class, each variable of a declaration, exported or not). */
+function topLevelNames(node: AnyNode): string[] {
+  const decl = node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? (node.declaration as AnyNode | undefined) : node
+  if (decl === undefined || decl === null) return []
+  if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && typeof decl.id?.name === 'string') return [decl.id.name as string]
+  if (decl.type === 'VariableDeclaration') return ((decl.declarations as AnyNode[]) ?? []).map((d) => d.id?.name).filter((n): n is string => typeof n === 'string')
+
+  return []
 }
 
 function isTypedAliasNode(node: AnyNode, ctx: ParseCtx): boolean {
@@ -2445,7 +2579,7 @@ function refineFunctionDefaults(
   }
 }
 
-function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
+function tryEnumFromTypeAlias(node: AnyNode, constLists?: ReadonlyMap<string, readonly string[]>): EnumIR | null {
   // Walk through `ExportNamedDeclaration` to the type alias.
   let alias: AnyNode | null = null
   if (
@@ -2463,11 +2597,28 @@ function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
   const name = alias.id?.name as string | undefined
   if (!name) return null
   const body = alias.typeAnnotation as AnyNode | undefined
-  if (!body || body.type !== 'TSUnionType') return null
+  const listed = body === undefined ? undefined : indexedConstListCases(body, constLists)
+  // A list of ONE string is one literal type, a String like `type T = 'a'`.
+  const cases = body === undefined || listed?.length === 1 ? null : (listed ?? stringUnionCases(body, constLists))
+
+  return cases === null ? null : { name, cases }
+}
+
+/**
+ * The strings of a union of string literals (`'a' | 'b'`), or null for any other type. A branch may be a constant list's
+ * members (`(typeof LOCALES)[number] | 'other'`).
+ */
+function stringUnionCases(body: AnyNode, constLists?: ReadonlyMap<string, readonly string[]>): string[] | null {
+  if (body.type !== 'TSUnionType') return null
   const branches = body.types as AnyNode[] | undefined
   if (!branches || branches.length === 0) return null
   const cases: string[] = []
   for (const branch of branches) {
+    const listed = indexedConstListCases(branch, constLists)
+    if (listed !== undefined) {
+      cases.push(...listed.filter((c) => !cases.includes(c)))
+      continue
+    }
     if (branch.type !== 'TSLiteralType') return null
     const lit = branch.literal as AnyNode | undefined
     if (!lit || lit.type !== 'Literal') return null
@@ -2479,7 +2630,7 @@ function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
     cases.push(v)
   }
 
-  return { name, cases }
+  return cases
 }
 
 /**
@@ -2786,7 +2937,10 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // Shared, not copied — the pre-pass POPULATES this for the main ctx.
     enumTypeNames: ctx.enumTypeNames,
     fnTypeAliases: new Map(),
+    plainAliases: ctx.plainAliases ?? new Map(),
+    moduleStaticExprs: ctx.moduleStaticExprs ?? new Map(),
     pluginAliases: new Map(),
+    pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
     aliasFactories: new Map(),
     // Scratch ctx: deliberately isolated from the main pass (see the doc
@@ -2797,6 +2951,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
     helperFns: [],
+    moduleItems: [],
+    refusals: [],
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -2804,6 +2960,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     loweredImports: new Set(),
     responseDecodes: [],
     lateModuleItems: [],
+    guardNodes: new Map(),
+    loweredRouters: new Set(),
   }
   for (const node of body) {
     // An `interface` is registered alongside the aliases. The struct
@@ -2824,7 +2982,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // alias still resolves a parameter typed with it. `tryEnumFromTypeAlias` is
     // the one predicate for "is this an enum", shared with the lifting pass, so
     // the two cannot disagree about which aliases are enums.
-    const preEnum = tryEnumFromTypeAlias(node)
+    const preEnum = tryEnumFromTypeAlias(node, ctx.constStringLists)
     if (preEnum) ctx.enumTypeNames.add(preEnum.name)
 
     let iface: AnyNode | null = null
@@ -3071,6 +3229,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
 
     return { viewFunction: d.id.name as string }
   }
+  recordHelperRefusal(d.id.name as string, arrow, decl, ctx)
   if (!unsupportedHelperParams(arrow, d.id.name as string, ctx)) ctx.helperFns.push(decl)
 
   return true
@@ -3122,8 +3281,20 @@ function componentStmtKeyword(type: string): string {
   }
 }
 
+/** Whether a component that returns `value` renders nothing: `return`, `return null`, `return ''`. */
+function rendersNothing(value: AnyNode | null | undefined): boolean {
+  const node = unwrapTypeLayers(value ?? undefined)
+
+  return node === undefined || (node.type === 'Literal' && (node.value === null || node.value === '' || typeof node.value === 'boolean')) || (node.type === 'Identifier' && node.name === 'undefined')
+}
+
+const isNothing = (e: ExprIR): boolean => e.kind === 'literal' && e.value == null
+
+/** `cond ? then : otherwise`; nothing, where both are nothing. */
+const eitherView = (cond: ExprIR, then: ExprIR, otherwise: ExprIR): ExprIR => (isNothing(then) && isNothing(otherwise) ? otherwise : { kind: 'ternary', cond, then, otherwise })
+
 /** A branch that is exactly `return <JSX>` (directly, or a one-statement block
- *  wrapping it) → its parsed JSX expr; else null. */
+ *  wrapping it) → its parsed JSX expr; else null. One that returns nothing renders nothing. */
 function jsxReturnBranch(branch: AnyNode | undefined, ctx: ParseCtx): ExprIR | null {
   let ret: AnyNode | null = null
   if (branch?.type === 'ReturnStatement') {
@@ -3132,7 +3303,8 @@ function jsxReturnBranch(branch: AnyNode | undefined, ctx: ParseCtx): ExprIR | n
     const stmts = (branch.body as AnyNode[] | undefined) ?? []
     if (stmts.length === 1 && stmts[0]?.type === 'ReturnStatement') ret = stmts[0]!
   }
-  if (!ret?.argument) return null
+  if (ret === null) return null
+  if (!ret.argument || rendersNothing(ret.argument)) return { kind: 'literal', value: null }
   const expr = parseExpr(ret.argument, ctx)
   // Conditional RENDERING only — the branch must resolve to JSX. An imperative
   // value early-return (`if (x) return 0`) is a different, unsupported shape.
@@ -3224,6 +3396,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // helper `f` was told "Component f: a top-level reassignment isn't emitted" about a statement its emit kept (and
   // that is not even a reassignment when it writes a property), and an `{}` was reported twice (#5128, #5022).
   const componentWalkMark = ctx.warnings.length
+  ctx.declinedReads = undefined
 
   const decls: DeclIR[] = []
   let returnExpr: ExprIR | null = null
@@ -3233,6 +3406,19 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // only emit these once the function is confirmed a genuine component
   // (right before the component return), never for a helper.
   const droppedStmtWarnings: string[] = []
+  /** Every statement left out, warned about or not: one that ends in a redirect is no ordinary loss. */
+  const droppedStmts: AnyNode[] = []
+  /** The statements that render: a part of what they return can be left out where it is emitted. */
+  const rendered: AnyNode[] = []
+  /** The values that lower: what they call runs natively too, as far as it lowers. */
+  const evaluated: AnyNode[] = []
+  /** `onMount` and `effect`, each at the place of its decls: what one returns is known once all functions are. */
+  const runs = new Map<DeclIR, PendingRun>()
+  const addRun = (run: PendingRun): void => {
+    const place: DeclIR = { kind: 'on-mount', body: [] }
+    runs.set(place, run)
+    decls.push(place)
+  }
   // Early-return conditional renders (`if (cond) return <JSX>`) collected in
   // source order — folded into a nested ternary at the final return.
   const pendingConditionals: { cond: ExprIR; thenExpr: ExprIR }[] = []
@@ -3242,14 +3428,21 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     let re = base
     for (let i = pendingConditionals.length - 1; i >= 0; i--) {
       const pc = pendingConditionals[i]!
-      re = { kind: 'ternary', cond: pc.cond, then: pc.thenExpr, otherwise: re }
+      re = eitherView(pc.cond, pc.thenExpr, re)
     }
     pendingConditionals.length = 0
 
     return re
   }
 
+  nameServices(body, ctx)
+  let bound: number | undefined
   for (const stmt of body) {
+    // A name for a part holds wherever it is declared: a function above it reads it too.
+    if (ctx.pluginAliases.size !== bound) {
+      for (const [declarator, kind] of declarators(body)) bindParts(declarator, kind, body, ctx)
+      bound = ctx.pluginAliases.size
+    }
     if (stmt.type === 'VariableDeclaration') {
       for (const declarator of stmt.declarations as AnyNode[]) {
         if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && declarator.init) {
@@ -3264,7 +3457,15 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         // calls lower through the alias (`requestBindingName`), and it declares nothing natively. Emitted, it named
         // `other`, which no native code declares, so neither target built.
         if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && isRequestAlias(declarator, ctx)) continue
-        const decl = tryDeclFromVarDeclarator(declarator, ctx)
+        const copies = bindParts(declarator, stmt.kind as string, body, ctx)
+        if (copies !== undefined) {
+          decls.push(...copies.map((copy): DeclIR => ({ kind: 'value', name: copy.name, expr: copy.expr })))
+          continue
+        }
+        // A name given ahead (`nameServices`) says nothing about whether the hook lowers.
+        if (declarator.id.type === 'Identifier') ctx.pluginAliases.delete(declarator.id.name as string)
+        const warned = ctx.warnings.length
+        const decl = recordingLosses(ctx, () => tryDeclFromVarDeclarator(declarator, ctx))
         // `const id = setInterval(fn, ms)` (or `setTimeout`, `const` or `let`) in the component body. The web runs the
         // body once, so this starts ONE timer. Emitted as a body value it ran on every SwiftUI `body` evaluation /
         // recomposition, starting a new timer each time, and Swift's const inlining turned a later `clearInterval(id)`
@@ -3312,7 +3513,11 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           })
           continue
         }
+        if (decl?.kind === 'ext' || decl?.kind === 'service') ctx.pluginAliases.set(decl.name, { kind: 'identifier', name: decl.name })
         if (decl) decls.push(decl)
+        // A function runs where it is called. A value is left out, or only a part of it is there.
+        const init = plainValue(declarator.init as AnyNode | null)
+        if (init !== undefined && !isFunctionNode(init)) (decl === null || ctx.warnings.length > warned ? droppedStmts : evaluated).push(declarator)
       }
     } else if (stmt.type === 'FunctionDeclaration' && stmt.id?.name) {
       // Round-1 audit fix: previously the body walker only handled
@@ -3330,6 +3535,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       // Fold any early-return conditionals collected before this final return
       // into a nested ternary the emitter lowers to a result-builder view.
       returnExpr = foldPending(unwrapAccessorReturn(parseExpr(stmt.argument, ctx), name, ctx))
+      rendered.push(stmt)
     } else if (stmt.type === 'ExpressionStatement') {
       // A bare component-body statement. `onMount(fn)` — the documented
       // lifecycle escape hatch — LOWERS to a mount-time harness decl.
@@ -3370,28 +3576,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           call.arguments[0]?.type === 'FunctionExpression')
       ) {
         const cb = call.arguments[0] as AnyNode
-        let bodyStmts: StatementIR[]
-        if (cb.body?.type === 'BlockStatement') {
-          bodyStmts = parseStatementBlock(cb.body, ctx)
-        } else {
-          bodyStmts = [{ kind: 'expr', expr: parseExpr(cb.body, ctx) }]
-        }
-        // A returned CLEANUP fn (onMount's unmount contract) runs when the view goes away: Swift
-        // `.onDisappear`, Kotlin `DisposableEffect`'s `onDispose`. It is stripped from the mount body either
-        // way — a bare `return <closure>` inside `.onAppear` / `LaunchedEffect` would be a type error.
-        const cleanup = onMountCleanup(cb, ctx)
-        if (cleanup === 'captures-mount-locals') {
-          // The cleanup closes over a value the mount body computed (`const id = setInterval(…); return () =>
-          // clearInterval(id)`). Separate mount / unmount hooks cannot share that local, so the mount runs as an
-          // UNTRACKED effect instead: one function whose returned closure keeps it, run once on appear, its cleanup
-          // on disappear — the same lifetime as onMount, and the web's closure semantics.
-          decls.push(...effectDecls(cb, decls, ctx, false))
-        } else {
-          const kept = bodyStmts.filter(
-            (st) => !(st.kind === 'return' && st.expr !== undefined && st.expr.kind === 'arrow'),
-          )
-          decls.push({ kind: 'on-mount', body: kept, ...(cleanup !== undefined ? { cleanup } : {}) })
-        }
+        // The one closure at the end can stand beside the callback; one that reads what the callback computed cannot.
+        const closure = onMountCleanup(cb, ctx)
+        addRun({ body: callbackStatements(cb, ctx), tracked: false, isAsync: cb.async === true, closure: closure === 'captures-mount-locals' ? undefined : closure })
       } else if (
         call?.type === 'CallExpression' &&
         call.callee?.type === 'Identifier' &&
@@ -3401,8 +3588,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           call.arguments[0]?.type === 'FunctionExpression') &&
         call.arguments[0]?.async !== true
       ) {
-        const effect = effectDecls(call.arguments[0] as AnyNode, decls, ctx, true)
-        decls.push(...effect)
+        addRun({ body: callbackStatements(call.arguments[0] as AnyNode, ctx), tracked: true, isAsync: false })
       } else if (
         call?.type === 'CallExpression' &&
         call.callee?.type === 'Identifier' &&
@@ -3422,6 +3608,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         // warning on it was an over-eager regression (rx-full's 20 `void`
         // refs). Only genuine calls warn.
         const callee = call.callee?.type === 'Identifier' ? `${call.callee.name}(...)` : 'a call'
+        droppedStmts.push(stmt)
         // DEFERRED like the control-flow arm below: a pure-logic HELPER's body
         // legitimately contains bare calls (`out.push(x)`), and the helper
         // carve-out re-parses the whole body via tryFunctionDecl — warning
@@ -3443,9 +3630,13 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         // initial value. NAMED-warn so it's never silent. (`void x` / unary /
         // logical discards stay silent — they carry no effect; only genuine
         // reassignments warn.)
+        droppedStmts.push(stmt)
         droppedStmtWarnings.push(
           `Component ${name}: a top-level reassignment isn't emitted on native (PMTC) — a component body emits declarations + the return JSX, not setup-time statements. Compute the final value directly (\`const x = …\`) or use a signal.`,
         )
+      } else {
+        // `void x`, `a || b`: nothing is lost with it, unless it can send the user away.
+        droppedStmts.push(stmt)
       }
     } else if (stmt.type === 'IfStatement') {
       // Early-return conditional render — the ONE control-flow shape a result
@@ -3453,19 +3644,16 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       // return <B>` folds now (self-contained); `if (c) return <A>` collects,
       // and the subsequent top-level return supplies the else branch.
       const c = tryEarlyReturnConditional(stmt, ctx)
+      if (c) rendered.push(stmt)
       if (c && c.elseExpr !== undefined) {
-        returnExpr = foldPending({
-          kind: 'ternary',
-          cond: c.cond,
-          then: c.thenExpr,
-          otherwise: c.elseExpr,
-        })
+        returnExpr = foldPending(eitherView(c.cond, c.thenExpr, c.elseExpr))
       } else if (c) {
         pendingConditionals.push({ cond: c.cond, thenExpr: c.thenExpr })
       } else {
         // A non-conditional-render `if` (decls in a branch, imperative body, an
         // `else` that isn't a JSX return) has no result-builder lowering —
         // keep the deferred NAMED "dropped" warning.
+        droppedStmts.push(stmt)
         droppedStmtWarnings.push(
           `Component ${name}: a top-level \`if\` statement has no native lowering and was DROPPED — an early-return conditional render (\`if (cond) return <JSX>\`, optionally \`else return <JSX>\`) DOES lower to a native conditional view, but other \`if\` shapes (imperative body, decls in the branch) don't. Render conditionally in JSX (a ternary / \`<Show>\`), or move the logic into a helper.`,
         )
@@ -3484,6 +3672,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       // Type-only decls + true no-ops (see the allowlist) stay silent.
       // DEFERRED (see droppedStmtWarnings) so a param-taking helper whose
       // body lowers this exact statement doesn't warn spuriously.
+      droppedStmts.push(stmt)
       droppedStmtWarnings.push(
         `Component ${name}: a top-level \`${componentStmtKeyword(stmt.type)}\` statement has no native lowering and was DROPPED — a component body emits declarations + the return JSX, not imperative control flow. Move loops/switch into a helper function that takes parameters (they DO lower there) and call it, compute values with array methods (\`.map\`/\`.reduce\`/\`.filter\`), or render conditionally/iteratively in JSX (\`<Show>\` / \`<For>\`).`,
       )
@@ -3526,7 +3715,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     //     both toolchains). Kotlin auto-promotes Int×Double, needing only the
     //     Double return. A genuinely-un-inferable body is warned + dropped by
     //     `refineHelperReturns`.
-    if (!unsupportedHelperParams(fn, name, ctx)) ctx.helperFns.push(tryFunctionDecl(name, fn, ctx))
+    const helper = unsupportedHelperParams(fn, name, ctx) ? undefined : tryFunctionDecl(name, fn, ctx)
+    recordHelperRefusal(name, fn, helper, ctx)
+    if (helper !== undefined) ctx.helperFns.push(helper)
     // The deferred props warnings were about PARAMETERS, not props. An
     // unresolvable parameter type still reaches the native signature verbatim,
     // so it is re-named in helper terms rather than dropped.
@@ -3620,8 +3811,16 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       : ''
   const VIEW_RETURN_TYPES = /^(VNodeChild|JSX\.Element|Element|ReactNode|VNode|void|null)$/
   const hasNonViewReturnAnnotation = annoText !== '' && !VIEW_RETURN_TYPES.test(annoText.trim())
+  // A camelCase function with no JSX anywhere and no return annotation, whose body does more than `return null`,
+  // cannot be rendering nothing on purpose: its `return null` is a value, so it goes to the helper path, which types it
+  // or asks for an annotation (#5152). Before, `function maybe(n: number) { if (n > 1) return null; return undefined }`
+  // became a view whose `if` was dropped. A body that is only `return null`, or a view annotation (`VNodeChild`), keeps
+  // the empty view: nothing is dropped, and the annotation says what it is.
+  const bodyStatements = (fn.body as { body?: unknown[] } | undefined)?.body?.length ?? 0
+  const camelCaseWithoutJsx = annoText === '' && bodyStatements > 1 && /^[a-z]/.test(name) && !astContainsJsx(fn.body)
   const returnsNothing =
     !hasNonViewReturnAnnotation &&
+    !camelCaseWithoutJsx &&
     returnExpr.kind === 'literal' &&
     (returnExpr.value === null || returnExpr.value === undefined)
   // camelCase is the third condition, and it is what keeps a RENDER-PROP
@@ -3686,6 +3885,20 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     return { name, props, propsParamName, decls: [], returnExpr: { kind: 'jsx-fragment', children: [] } }
   }
   for (const w of deferredPropsWarnings) ctx.warnings.push(w)
+  for (const statement of droppedStmts) refuseDroppedExit(statement, endsPage, ctx)
+  for (const statement of rendered) refuseDroppedExit(statement, leavesNoThrow, ctx)
+  for (const statement of evaluated) refuseDroppedExit(statement, losesThrow, ctx)
+  if (/^[A-Z]/.test(name) || returnContainsJsx(returnExpr)) for (const statement of droppedStmts) refuseLostWay(statement, ctx)
+  if (runs.size > 0) {
+    const scope = cleanupScope(decls, props, propsParamName, ctx)
+    const lost = (e: ExprIR): void => void droppedStmtWarnings.push(lostCleanupWarning(name, e))
+    const order = [...runs.keys()]
+    const settled = decls.flatMap((d) => {
+      const run = runs.get(d)
+      return run === undefined ? [d] : runDecls(run, order.indexOf(d), scope, lost)
+    })
+    decls.splice(0, decls.length, ...settled)
+  }
   for (const w of droppedStmtWarnings) ctx.warnings.push(w)
 
   // Declarations a plugin's element rewrite asked for while this component's tree was parsed. A request made while
@@ -3699,6 +3912,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
   returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
+  recordDeclinedReads(name, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }
 }
@@ -3791,107 +4005,19 @@ function hasNestedValueReturns(fn: AnyNode, name: string, ctx: ParseCtx): boolea
     }
   }
   visit(fn.body?.body)
-  if (args.length === 0 || bare) return false
+  if (args.length === 0) return false
   const isNullish = (a: AnyNode): boolean =>
     (a.type === 'Literal' && a.value === null) || (a.type === 'Identifier' && a.name === 'undefined')
-  if (!nonViewAnno && args.every(isNullish)) return false
+  // Only nils (a bare `return` beside them is `return undefined`): a helper when its return is annotated, or when its
+  // body does more than return (`calls++; if (n > 5) return null; return`, #5253) — the top-level rule's test — and
+  // never with JSX in the body (a render function). A body that only branches into `return null` keeps the empty view.
+  if (args.every(isNullish)) {
+    const statements = (fn.body as { body?: unknown[] } | undefined)?.body?.length ?? 0
+    return !astContainsJsx(fn.body) && (nonViewAnno || statements > 1)
+  }
+  if (bare) return false
 
   return !args.some(astContainsJsx)
-}
-
-/**
- * `effect(fn)` in a component body — the reactive side effect: `fn` runs once, then again whenever a signal it read
- * changes, and the function it returns (if any) runs before each re-run and when the component goes away.
- *
- * The body becomes a component-scope FUNCTION (`__pyEffectN`), so its locals, `if`s, loops and `try` lower exactly
- * as a handler's do, and a returned cleanup closure captures the locals it reads (`const id = …; return () => use(id)`)
- * — the web's closure semantics, which `onMount`'s split mount/cleanup hooks cannot give. The `effect` decl beside it
- * names the function; the emitters derive the re-run triggers from the body's reactive reads (`effect-deps.ts`).
- */
-function effectDecls(cb: AnyNode, decls: readonly DeclIR[], ctx: ParseCtx, tracked: boolean): DeclIR[] {
-  const index = decls.filter((d) => d.kind === 'effect').length
-  const fn = `__pyEffect${index}`
-  const body: StatementIR[] =
-    cb.body?.type === 'BlockStatement'
-      ? parseStatementBlock(cb.body, ctx)
-      : // `effect(() => expr)`: an arrow that returns an arrow returns its cleanup; anything else is a statement.
-        cb.body?.type === 'ArrowFunctionExpression' || cb.body?.type === 'FunctionExpression'
-        ? [{ kind: 'return', expr: parseExpr(cb.body, ctx) }]
-        : [{ kind: 'expr', expr: parseExpr(cb.body, ctx) }]
-  const cleanup = statementsReturnValue(body)
-  const returnType: TypeIR = cleanup
-    ? {
-        kind: 'union',
-        branches: [{ kind: 'function', params: [], returnType: { kind: 'unknown' } }, { kind: 'undefined' }],
-      }
-    : { kind: 'unknown' }
-  // With a cleanup, every exit returns one: a bare `return` returns none, and so does falling off the end.
-  const finalBody = cleanup ? withExplicitUndefinedReturns(body) : body
-
-  return [
-    { kind: 'function', name: fn, params: [], returnType, body: finalBody },
-    { kind: 'effect', fn, cleanup, tracked },
-  ]
-}
-
-/** Whether any `return` in `body` (outside nested closures) returns a value — an effect's cleanup. */
-function statementsReturnValue(body: readonly StatementIR[]): boolean {
-  let found = false
-  forEachNestedStatement(body, (st) => {
-    if (st.kind === 'return' && st.expr !== undefined) found = true
-  })
-
-  return found
-}
-
-/** Every value-less `return` becomes `return undefined`, and a body that can fall off its end gains one. */
-function withExplicitUndefinedReturns(body: StatementIR[]): StatementIR[] {
-  const undef: ExprIR = { kind: 'literal', value: null }
-  const rewrite = (list: StatementIR[]): StatementIR[] =>
-    list.map((st): StatementIR => {
-      if (st.kind === 'return' && st.expr === undefined) return { kind: 'return', expr: undef }
-      return mapNestedStatementLists(st, rewrite)
-    })
-  const out = rewrite(body)
-  const last = out[out.length - 1]
-  if (last === undefined || last.kind !== 'return') out.push({ kind: 'return', expr: undef })
-
-  return out
-}
-
-/** Visit every statement in `list`, descending into nested statement lists (not into expressions or closures). */
-function forEachNestedStatement(list: readonly StatementIR[], visit: (st: StatementIR) => void): void {
-  for (const st of list) {
-    visit(st)
-    mapNestedStatementLists(st, (inner) => {
-      forEachNestedStatement(inner, visit)
-      return inner
-    })
-  }
-}
-
-/** `st` with each of its nested statement lists replaced by `f(list)` (the statement itself is otherwise unchanged). */
-function mapNestedStatementLists(st: StatementIR, f: (list: StatementIR[]) => StatementIR[]): StatementIR {
-  switch (st.kind) {
-    case 'if':
-      return { ...st, then: f(st.then), ...(st.elseBody !== undefined ? { elseBody: f(st.elseBody) } : {}) }
-    case 'while':
-    case 'do-while':
-    case 'for-of':
-    case 'for-range':
-      return { ...st, body: f(st.body) }
-    case 'switch':
-      return { ...st, cases: st.cases.map((c) => ({ ...c, body: f(c.body) })) }
-    case 'try':
-      return {
-        ...st,
-        body: f(st.body),
-        ...(st.catchBody !== undefined ? { catchBody: f(st.catchBody) } : {}),
-        ...(st.finallyBody !== undefined ? { finallyBody: f(st.finallyBody) } : {}),
-      }
-    default:
-      return st
-  }
 }
 
 /** `setTimeout(…)` / `setInterval(…)` — a call that STARTS a timer (the emitters lower it to `PyreonTimers`). */
@@ -3917,6 +4043,43 @@ function containsRenderTimeTimer(n: unknown): boolean {
 function renderTimeTimerWarning(component: string, binding: string): string {
   return `Component ${component}: \`${binding}\` starts a timer (setTimeout / setInterval) while the component body is evaluated. Natively the body is re-evaluated on every render, so a new timer would start each time. Start it in onMount(() => { … }) or a handler, or write it as its own \`const id = setInterval(fn, ms)\` statement, which lowers to a single mount-time timer.`
 }
+
+/** The statements of a callback; an arrow with an expression returns it. */
+const callbackStatements = (cb: AnyNode, ctx: ParseCtx): StatementIR[] =>
+  cb.body?.type === 'BlockStatement' ? parseStatementBlock(cb.body, ctx) : [{ kind: 'return', expr: parseExpr(cb.body, ctx) }]
+
+function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[], propsParamName: string | undefined, ctx: ParseCtx, receiver?: string): CleanupScope {
+  const items = [...importedItems(), ...ctx.moduleItems]
+  let inference: InferenceCtx | undefined
+
+  return {
+    decls,
+    infer: (e) => inferType(e, (inference ??= buildInferenceCtx([...decls], [], props, propsParamName, new Map(ctx.helperFns.map((h) => [h.name, h.returnType])), undefined, items, receiver))),
+    fileFunction: (name) => fileFunctionGives(name, ownSource(ctx), (annotation) => holdsFunction(parseTypeAnnotation(annotation, ctx))),
+    action: (callee) => {
+      const owner = rootReceiverName(callee)
+      for (const own of items.filter((item) => item.name === owner).flatMap(pluginItemScopes)) {
+        const fn = own.declarations.find((d) => d.kind === 'function' && d.name === callee.property)
+        if (fn?.kind === 'function') return { fn, scope: cleanupScope(own.declarations, [], undefined, ctx, own.receiver) }
+      }
+
+      return undefined
+    },
+  }
+}
+
+/** `x = x + 1` on a parameter: JavaScript changes it, a native parameter is a constant. */
+function warnAssignedParameter(target: AnyNode, ctx: ParseCtx): void {
+  if (target.type !== 'Identifier') return
+  const name = target.name as string
+  const params = (declaredAt(name, target, ownSource(ctx))?.node.params as AnyNode[] | undefined) ?? []
+  if (!params.some((p) => plainParameter(p)?.name === name)) return
+  warnOnce(ctx, `The parameter \`${name}\` is changed. A native parameter cannot be changed, so the build fails on both targets. Change a variable: \`let next = ${name}\`.`)
+}
+
+const lostCleanupWarning = (component: string, e: ExprIR): string =>
+  `Component ${component}: a callback of onMount or effect returns \`${describeAccess(e)}\`, and the compiler cannot see whether that is a cleanup. ` +
+  'It runs, and what it gives back is dropped. If it is a cleanup, keep it and return a function: `const stop = …; return () => stop()`. If not, write it without `return`.'
 
 /**
  * The teardown an `onMount` callback returns, as statements — or `undefined` when there is none. Only a TOP-LEVEL
@@ -4073,11 +4236,15 @@ function inferHelperReturnsToFixedPoint(
   helperFns: readonly Extract<DeclIR, { kind: 'function' }>[],
   structs: StructIR[],
   moduleConsts: Map<string, TypeIR>,
+  moduleDecls: readonly ModuleDeclIR[],
 ): Map<Extract<DeclIR, { kind: 'function' }>, TypeIR> {
   type Helper = Extract<DeclIR, { kind: 'function' }>
   const known = new Map<string, TypeIR>()
   for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
   const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
+  // A helper reading the file's shared state (`return count()` on a module `signal`) types through it, as a component
+  // does; without it the helper was dropped as un-inferable and every handler naming it failed to build (#5151).
+  seedModuleReactive(ctx, moduleDecls, moduleConsts)
   const inferred = new Map<Helper, TypeIR>()
   // An unknown return with a value, or a `number` one (refined Int / Double from the body); nothing else is inferred.
   const open = helperFns.filter(
@@ -4105,6 +4272,16 @@ function inferHelperReturnsToFixedPoint(
   }
 
   return inferred
+}
+
+/** Seed a file's module `signal` / `computed` bindings into `ctx`, typed by their value. */
+function seedModuleReactive(ctx: InferenceCtx, moduleDecls: readonly ModuleDeclIR[], moduleConsts: Map<string, TypeIR>): void {
+  for (const md of moduleDecls) {
+    if (md.reactive === undefined) continue
+    const t = md.type.kind !== 'unknown' ? md.type : (moduleConsts.get(md.name) ?? md.type)
+    if (t.kind === 'unknown') continue
+    ;(md.reactive.kind === 'signal' ? ctx.signals : ctx.computeds).set(md.name, t)
+  }
 }
 
 /** The names of `names` that `body` calls, other than `self`. */
@@ -4145,11 +4322,67 @@ function helperCallees(body: readonly StatementIR[], names: ReadonlySet<string>,
  * so this can only ever ADD coverage, never regress. Mutates `helperFns` in place
  * (splices the un-inferable ones); iterates in reverse so the splice is safe.
  */
+/** Is `e` the literal `null` or `undefined`? */
+function isNilValue(e: ExprIR): boolean {
+  const x = unparenExpr(e)
+  if (x.kind === 'literal') return x.value === null
+  return x.kind === 'identifier' && x.name === 'undefined'
+}
+
+/**
+ * The nils THIS function (not a nested arrow) can return, when every `return <value>` returns the literal `null` /
+ * `undefined`: each literal's own kind, plus `undefined` for a bare `return` and for a body that can end without one.
+ * Undefined when some return gives a value (or none does).
+ */
+function nilReturnKinds(body: StatementIR[]): ReadonlySet<'null' | 'undefined'> | undefined {
+  const returns: Extract<StatementIR, { kind: 'return' }>[] = []
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (node === null || typeof node !== 'object') return
+    const n = node as { kind?: string }
+    if (n.kind === 'arrow') return
+    if (n.kind === 'return') returns.push(node as Extract<StatementIR, { kind: 'return' }>)
+    for (const v of Object.values(node)) walk(v)
+  }
+  walk(body)
+  const valued = returns.filter((r) => r.expr !== undefined)
+  if (valued.length === 0 || !valued.every((r) => isNilValue(r.expr!))) return undefined
+  const kinds = new Set<'null' | 'undefined'>(valued.map((r) => nilLiteralKind(r.expr!)))
+  if (valued.length < returns.length || !alwaysReturns(body)) kinds.add('undefined')
+
+  return kinds
+}
+
+/**
+ * A nil-only helper's body as its native function needs it: every bare `return` returns `undefined`, and so does a
+ * path that falls off the end (natively a function with a result must return one on every path).
+ */
+function returnNilOnEveryPath(body: StatementIR[]): void {
+  const undef = (): ExprIR => ({ kind: 'literal', value: null, undefined: true })
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (node === null || typeof node !== 'object') return
+    const n = node as { kind?: string; expr?: unknown }
+    if (n.kind === 'arrow') return
+    if (n.kind === 'return' && n.expr === undefined) n.expr = undef()
+    for (const v of Object.values(node)) walk(v)
+  }
+  walk(body)
+  if (!alwaysReturns(body)) body.push({ kind: 'return', expr: undef() })
+}
+
+/** The kind of a `null` / `undefined` literal (see {@link isNilValue}). */
+function nilLiteralKind(e: ExprIR): 'null' | 'undefined' {
+  const x = unparenExpr(e)
+  return x.kind === 'literal' && x.value === null && x.undefined !== true ? 'null' : 'undefined'
+}
+
 function refineHelperReturns(
   helperFns: Extract<DeclIR, { kind: 'function' }>[],
   structs: StructIR[],
   warnings: string[],
   moduleConsts: Map<string, TypeIR>,
+  moduleDecls: readonly ModuleDeclIR[],
 ): void {
   if (helperFns.length === 0) return
   // Structs available so a typed-struct param / return resolves; no
@@ -4161,7 +4394,19 @@ function refineHelperReturns(
   // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
   // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
   // genuinely un-inferable (or a cycle) and is warned below.
-  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts)
+  // Every value it returns is `null` / `undefined` (#5152: `function maybe(n) { if (n > 1) return null; return
+  // undefined }`): its result is always absent. It returns an optional of no value (`Never?` / `Nothing?`), typed
+  // with the nils its returns can give, so every read lowers as an absent value does (and a read that depends on
+  // which nil is refused by name when both can occur, #5310). Typed BEFORE the rounds, so a helper that returns its
+  // call (`function g() { return maybe(1) }`) types through it.
+  for (const h of helperFns) {
+    const nils = h.returnType.kind === 'unknown' ? nilReturnKinds(h.body) : undefined
+    if (nils === undefined) continue
+    h.returnType = { kind: 'union', branches: [...nils].map((kind): TypeIR => ({ kind })) }
+    markNilOnlyHelperType(h.returnType, h.name)
+    returnNilOnEveryPath(h.body)
+  }
+  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts, moduleDecls)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
@@ -4186,6 +4431,7 @@ function refineHelperReturns(
       h.returnType = inferred
     }
   }
+
 }
 
 /** Parse the function's first parameter as Pyreon props (object type or interface). */
@@ -4408,6 +4654,7 @@ function bodyReferencesPropsParam(body: AnyNode[], paramName: string): boolean {
 
 /** The facade a plugin's `CallRecognizer` reads the call through; each member delegates to parser state. */
 function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseContext {
+  const reported = ctx.warnings.length
   const facade: ParseContext = {
     declName,
     initialType: (expression) => inferTypeFromInitial(expression),
@@ -4424,9 +4671,12 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
     report: (message) => {
       ctx.warnings.push(message)
     },
+    fail: (message) => {
+      throw new DeferredRefusal(message, ctx.warnings.slice(reported))
+    },
     args: ((call.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
     typeArg: () => parseGenericTypeArg(call, ctx),
-    expr: (node) => parseExpr(node as AnyNode, ctx),
+    expr: (node) => recordingLosses(ctx, () => parseExpr(node as AnyNode, ctx)),
     resolveStatic: (input) => {
       let expr = input as AnyNode | undefined
       const seen = new Set<string>()
@@ -4447,7 +4697,7 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
     dynamicKeyText: (prop) => dynamicKeyText(prop as AnyNode, ctx),
     warnDynamicKey: (prop, where) => warnDynamicKey(prop as AnyNode, where, ctx),
     staticString: (node) => staticStringArg(node as AnyNode | null | undefined, ctx),
-    statements: (block) => parseStatementBlock(block as AnyNode, ctx),
+    statements: (block) => recordingLosses(ctx, () => parseStatementBlock(block as AnyNode, ctx)),
     functionDeclaration: (name, node) => tryFunctionDecl(name, node as AnyNode, ctx),
     typeArgOf: (other) => parseGenericTypeArg(other as AnyNode, ctx),
     fileState: <T>(key: string, init: () => T): T => {
@@ -4481,6 +4731,8 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
 
 /** The facade a plugin's module-level recognizers read the parser through. */
 function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): ModuleParseContext {
+  const reported = ctx.warnings.length
+
   return {
     source: ctx.source,
     theme: ctx.theme,
@@ -4488,12 +4740,15 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): Mo
     report: (message) => {
       ctx.warnings.push(message)
     },
+    fail: (message) => {
+      throw new DeferredRefusal(message, ctx.warnings.slice(reported))
+    },
     fileState: <T>(key: string, init: () => T): T => {
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
       return ctx.pluginState.get(key) as T
     },
     staticString: (node) => staticStringArg(node as AnyNode | null | undefined, ctx),
-    expr: (node) => parseExpr(node as AnyNode, ctx),
+    expr: (node) => recordingLosses(ctx, () => parseExpr(node as AnyNode, ctx)),
     functionDeclaration: (name, node) => {
       if (
         node.type !== 'ArrowFunctionExpression' &&
@@ -4539,10 +4794,58 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): Mo
 }
 
 /** Run a plugin hook, naming the plugin when it throws (a plugin failure must not read as a parser bug). */
+/**
+ * A compile that must stop with a message for the author (`ParseContext.fail`, a declined declaration still read): not a
+ * plugin crash, so `runPluginHook` passes it through as written.
+ */
+class NativeCompileError extends Error {}
+
+/**
+ * `ParseContext.fail` / `ModuleParseContext.fail`: the call cannot lower. Caught where an expression-position call is
+ * recognized (`recognizeOrRefuse`), which records it as a `Refusal` and leaves a placeholder the emit for a target
+ * raises only if it reaches it; anywhere else it stops the compile as written.
+ */
+class DeferredRefusal extends NativeCompileError {
+  constructor(
+    readonly refusal: string,
+    readonly reasons: readonly string[],
+  ) {
+    super(compileError(refusal, reasons).message)
+  }
+}
+
+/**
+ * The placeholder for a call that cannot lower (`DeferredRefusal`): an identifier nothing declares, recorded as a
+ * refusal so `raiseReachedRefusals` fails the compile for a target whose emit reads it. Unreached (inside `<Web>`, the
+ * other platform's escape hatch, or a helper nothing calls), it is never emitted, and its reasons stay warnings.
+ */
+function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): ExprIR {
+  const name = `__pyreonRefused${ctx.refusals.length}`
+  ctx.refusals.push({ names: [name], message: refusal.refusal, reasons: refusal.reasons })
+
+  return { kind: 'identifier', name }
+}
+
+/** Run an expression-position recognizer, turning its `fail` into a recorded refusal (`refusedCall`). */
+function recognizeOrRefuse(run: () => ExprIR | undefined, ctx: ParseCtx): ExprIR | undefined {
+  try {
+    return run()
+  } catch (cause) {
+    if (cause instanceof DeferredRefusal) return refusedCall(cause, ctx)
+    throw cause
+  }
+}
+
+/** `message`, then each reason a hook reported before it gave up. */
+export function compileError(message: string, reasons: readonly string[]): NativeCompileError {
+  return new NativeCompileError(`[Pyreon] ${message}${reasons.map((r) => `\n  - ${r}`).join('')}`)
+}
+
 function runPluginHook<T>(owner: string, hook: string, run: () => T): T {
   try {
     return run()
   } catch (cause) {
+    if (cause instanceof NativeCompileError) throw cause
     throw new Error(
       `[Pyreon] Native compiler plugin "${owner}" failed in ${hook}: ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
@@ -4585,13 +4888,13 @@ function tryPluginMethodCall(node: AnyNode, ctx: ParseCtx): ExprIR | undefined {
     args: ((node.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
   }
   for (const { owner, recognize } of recognizers) {
-    const verdict = runPluginHook(owner, `methodCalls.${method}`, () =>
-      recognize(site, moduleParseContextFor(ctx, owner, site.node)),
-    )
-    if (verdict === undefined) continue
-    return verdict === null
-      ? { kind: 'literal', value: '' }
-      : stampExtExpr(registry, owner, verdict)
+    const lowered = recognizeOrRefuse(() => {
+      const verdict = runPluginHook(owner, `methodCalls.${method}`, () => recognize(site, moduleParseContextFor(ctx, owner, site.node)))
+      if (verdict === undefined) return undefined
+
+      return verdict === null ? { kind: 'literal', value: '' } : stampExtExpr(registry, owner, verdict)
+    }, ctx)
+    if (lowered !== undefined) return lowered
   }
 
   return undefined
@@ -4611,13 +4914,13 @@ function tryPluginCallExpr(node: AnyNode, ctx: ParseCtx): ExprIR | undefined {
     ...(node.type === 'NewExpression' ? { construct: true } : {}),
   }
   for (const { owner, recognize } of registry.callExprs) {
-    const verdict = runPluginHook(owner, 'callExprs', () =>
-      recognize(site, moduleParseContextFor(ctx, owner, site.node)),
-    )
-    if (verdict === undefined) continue
-    return verdict === null
-      ? { kind: 'literal', value: '' }
-      : stampExtExpr(registry, owner, verdict)
+    const lowered = recognizeOrRefuse(() => {
+      const verdict = runPluginHook(owner, 'callExprs', () => recognize(site, moduleParseContextFor(ctx, owner, site.node)))
+      if (verdict === undefined) return undefined
+
+      return verdict === null ? { kind: 'literal', value: '' } : stampExtExpr(registry, owner, verdict)
+    }, ctx)
+    if (lowered !== undefined) return lowered
   }
 
   return undefined
@@ -4803,6 +5106,11 @@ function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
 
 function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   const init = node.init as AnyNode | undefined
+  // `createRouter({ … }) as Router` is the router its call creates.
+  const cast = unwrapTypeLayers(init)
+  if (cast !== init && cast?.type === 'CallExpression' && hasRole(cast.callee, 'router', ctx)) {
+    return tryDeclFromVarDeclarator({ ...node, init: cast }, ctx)
+  }
   if (
     node.id?.type !== 'Identifier' &&
     init?.type === 'CallExpression' &&
@@ -4819,8 +5127,14 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
         facade,
       )
       if (verdict === null) return null
-      if (verdict !== undefined)
-        return declFromSpec(entry.owner, `__pyreonPattern${node.start ?? 0}`, verdict, init, ctx)
+      if (verdict !== undefined) {
+        const decl = declFromSpec(entry.owner, `__pyreonPattern${node.start ?? 0}`, verdict, init, ctx)
+        const names = new Set<string>()
+        bindingNames(node.id, names)
+        if (decl !== null) recordPatternNames(decl, [...names])
+
+        return decl
+      }
     }
   }
   const factory =
@@ -5016,7 +5330,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   if (calleeName === 'signal') {
     const generic = parseGenericTypeArg(init, ctx)
     const initialArg = init.arguments?.[0]
-    const initial: ExprIR = initialArg ? parseExpr(initialArg, ctx) : { kind: 'literal', value: 0 }
+    const initial: ExprIR = initialArg ? parseInitialOf(generic, initialArg, ctx) : { kind: 'literal', value: 0 }
     // Un-annotated `signal('')` / `signal(0)` / `signal(false)` infers
     // its type from the initial literal — same contract the store-setup
     // path applies (and what inferTypeFromInitial's own docstring
@@ -5089,20 +5403,22 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // instances. Conservative bail: a missing / non-literal / wrong-shape
   // routes arg → undefined `routes` → emit falls back to C4 bare-instance.
   if (calleeName === 'createRouter') {
-    const routes = tryExtractRoutes(init.arguments?.[0], ctx)
-    // Global guards — beforeEach / afterEach arrays on the router
-    // config. Captures IDENTIFIER REFS only (conservative shape);
-    // inline arrow bodies are dropped here, same as per-route
-    // beforeEnter bails non-arrow-expression shapes.
-    const beforeEach = tryExtractGuardRefArray(init.arguments?.[0], 'beforeEach', ctx.warnings, ctx)
-    const afterEach = tryExtractGuardRefArray(init.arguments?.[0], 'afterEach', ctx.warnings, ctx)
+    ctx.loweredRouters.add(init)
+    const config = unwrapTypeLayers(init.arguments?.[0])
+    const options = routerOptions(config, ctx)
+    const routesNode = unwrapTypeLayers(options.get('routes'))
+    const routes = isNullishLiteral(routesNode) ? null : parseRouteArray(routesNode!, ctx)
     const decl: DeclIR = { kind: 'router', name }
     if (routes !== null) decl.routes = routes
-    if (beforeEach.length > 0) decl.beforeEach = beforeEach
-    if (afterEach.length > 0) decl.afterEach = afterEach
-    const tabs = tryExtractRouterTabs(init.arguments?.[0], ctx.warnings)
+    // Global guards — a named function, or an inline one lifted to a file-level helper, referenced by name.
+    for (const key of ['beforeEach', 'afterEach'] as const) {
+      const names = parseGlobalGuards(options.get(key), key, ctx)
+      if (names.length > 0) decl[key] = names
+    }
+    if (options.has('middleware')) refuseMiddleware({ field: 'middleware', node: options.get('middleware')! }, ctx)
+    const tabs = tryExtractRouterTabs(config, ctx.warnings)
     if (tabs !== undefined) decl.tabs = tabs
-    warnRouterStartPosition(init.arguments?.[0], ctx.warnings)
+    warnRouterStartPosition(config, ctx.warnings)
 
     return decl
   }
@@ -5144,11 +5460,16 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   const recognized =
     calleeName === undefined ? undefined : activeRegistries().calls.calls.get(calleeName)
   if (recognized !== undefined && calleeName !== undefined) {
+    const reported = ctx.warnings.length
     const spec = recognized.recognizer(
       { callee: calleeName, argCount: init.arguments?.length ?? 0 },
       parseContextFor(name, init, ctx),
     )
-    if (spec === null) return null
+    if (spec === null) {
+      failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
+
+      return null
+    }
     if (spec !== undefined) return declFromSpec(recognized.owner, name, spec, init, ctx)
   }
   // Phase 4 — `const scheme = useColorScheme()` from `@pyreon/hooks`
@@ -5259,6 +5580,13 @@ function declFromSpec(
   call: AnyNode,
   ctx: ParseCtx,
 ): DeclIR | null {
+  const decl = declOfSpec(owner, name, spec, call, ctx)
+  if (decl !== null) ctx.pluginDecls.set(call, decl)
+
+  return decl
+}
+
+function declOfSpec(owner: string, name: string, spec: DeclVerdict, call: AnyNode, ctx: ParseCtx): DeclIR | null {
   if ('alias' in spec) {
     if (
       !spec.alias ||
@@ -5280,11 +5608,10 @@ function declFromSpec(
     }
   if (!('signal' in spec)) return stampExtDecl(activeRegistries().calls, owner, name, spec)
   const { initial: initialArg, persistKey } = spec.signal
-  const initial: ExprIR = initialArg
-    ? parseExpr(initialArg as AnyNode, ctx)
-    : { kind: 'literal', value: 0 }
   const hasGeneric = ((call.typeArguments?.params as AnyNode[] | undefined)?.length ?? 0) > 0
-  const type = hasGeneric ? parseGenericTypeArg(call, ctx) : inferTypeFromInitial(initial)
+  const declared: TypeIR = hasGeneric ? parseGenericTypeArg(call, ctx) : { kind: 'unknown' }
+  const initial: ExprIR = initialArg ? parseInitialOf(declared, initialArg as AnyNode, ctx) : { kind: 'literal', value: 0 }
+  const type = hasGeneric ? declared : inferTypeFromInitial(initial)
 
   return persistKey === undefined
     ? { kind: 'signal', name, type, initial }
@@ -5305,14 +5632,204 @@ function tryPluginDeclCall(name: string, init: AnyNode, ctx: ParseCtx): DeclIR |
     args: ((init.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
   }
   for (const { owner, recognize } of recognizers) {
+    const reported = ctx.warnings.length
     const verdict = runPluginHook(owner, hook, () =>
       recognize(site, parseContextFor(name, init, ctx)),
     )
     if (verdict === undefined) continue
+    if (verdict === null) failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
+
     return verdict === null ? null : declFromSpec(owner, name, verdict, init, ctx)
   }
 
   return undefined
+}
+
+/**
+ * A declaration a plugin claimed without declaring (`null`: it cannot lower, and said why) declares NOTHING natively, so a
+ * read of it that reaches the emit names nothing and fails to build — with only a warning, the emit was broken (#5162:
+ * `const list = useQuery(…)` declined, the view still read `list`). Recorded here when the component reads the name
+ * (a reference bound by this declaration, not a nested binding of the same name, nor a plugin's substitution); the
+ * refusal is raised for a target whose emit of the component still reads it (`recordDeclinedReads`, refusals.ts) — a read the
+ * emit drops anyway (`void r`) leaves the drop a warning, as before.
+ */
+function failIfDeclinedIsRead(name: string, init: AnyNode, ctx: ParseCtx, reasons: readonly string[]): void {
+  const program = ctx.programAst
+  const at = init.start
+  if (program === undefined || typeof at !== 'number' || ctx.pluginAliases.has(name)) return
+  const owner = ((program.body as AnyNode[] | undefined) ?? []).find((n) => typeof n.start === 'number' && typeof n.end === 'number' && n.start <= at && at < n.end)
+  if (owner === undefined) return
+  const reads = referencesOf(program, name).filter((r) => r.level === 'function' && r.start >= (owner.start as number) && r.start < (owner.end as number))
+  if (reads.length === 0) return
+  const fn = (owner.type === 'ExportNamedDeclaration' || owner.type === 'ExportDefaultDeclaration' ? owner.declaration : owner) as AnyNode | undefined
+  const where = typeof fn?.id?.name === 'string' ? `in ${fn.id.name as string}` : 'here'
+  ;(ctx.declinedReads ??= []).push({
+    name,
+    message: `\`${name}\` is read ${where}, but its declaration \`const ${name} = …\` does not lower to iOS/Android, so nothing declares \`${name}\` natively and every read of it would fail to build. ${reasons.length === 0 ? 'The plugin that claims the call gave no reason; keep this component off the native build, or declare it another way.' : 'Fix the cause below (or keep this component off the native build):'}`,
+    reasons,
+  })
+}
+
+/**
+ * A plain (non-`use*`) helper that cannot be emitted as written, recorded as a refusal on its NAME: raised for a target
+ * whose emit calls it, from this file or one that imports it, and otherwise the helper is left out of that
+ * target's emit with a warning (`raiseReachedRefusals`).
+ *
+ * - It calls a hook the native build lowers. A hook lowers only in a component or in a `use*` hook (inlined where it is
+ *   called), so the helper would be emitted calling a name nothing declares natively.
+ * - It calls a function a plugin lowers only as a DECLARATION (`const r = rx.filter()`, `createMachine(…)`) and that no
+ *   expression-position recognizer lowered: in a plain function it is emitted as written, a call nothing declares.
+ */
+function recordHelperRefusal(name: string, fn: AnyNode, helper: DeclIR | undefined, ctx: ParseCtx): void {
+  const message = helperCallsAHook(name, fn) ?? (helper === undefined ? undefined : helperCallsAPluginDeclaration(name, helper, ctx))
+  if (message !== undefined) ctx.refusals.push({ names: [name], message, reasons: [] })
+}
+
+const useName = (name: string): string => `use${name.charAt(0).toUpperCase()}${name.slice(1)}`
+
+function helperCallsAHook(name: string, fn: AnyNode): string | undefined {
+  const registries = activeRegistries()
+  const hooks = new Set([...registries.serviceTables.hooks, ...registries.calls.names].filter((h) => /^use[A-Z0-9]/.test(h)))
+  let hook: string | undefined
+  const visit = (n: unknown): void => {
+    if (hook !== undefined || n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const node = n as AnyNode
+    if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && hooks.has(node.callee.name as string)) {
+      hook = node.callee.name as string
+      return
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'parent') visit(v)
+  }
+  visit(fn.body)
+
+  return hook === undefined
+    ? undefined
+    : `\`${hook}(…)\` is called in \`${name}\`, a plain function: native code lowers a hook only in a component or in a \`use*\` hook (inlined where it is called), so \`${name}\` would call a name nothing declares natively. Rename it \`${useName(name)}\` and call it in the component, or call \`${hook}\` in the component and pass its value in.`
+}
+
+/** The first plugin-declaration import (`pluginDeclarationImports`) the helper's finished IR still reads, as a refusal message. */
+function helperCallsAPluginDeclaration(name: string, helper: DeclIR, ctx: ParseCtx): string | undefined {
+  const imports = pluginDeclarationImports(ctx)
+  if (imports.size === 0) return undefined
+  const read = freeReadsOf(helper, new Set(imports.keys()))
+  const local = [...imports.keys()].find((l) => read.has(l))
+  if (local === undefined) return undefined
+
+  return `\`${local}\` (from ${imports.get(local)!}) is called in \`${name}\`, a plain function: it lowers only as a declaration in a component or in a \`use*\` hook (\`const x = ${local}…\`), and in a plain function it would be emitted as written, a call nothing declares natively. Declare it in the component and pass its value in, or rename \`${name}\` to \`${useName(name)}\` and call it in the component.`
+}
+
+/**
+ * The value imports a plugin lowers only as a declaration, by local name → package: a callee the package's plugin
+ * claims by name (`createMachine` from `@pyreon/machine`), or any import of a package whose plugin claims declarations
+ * by shape (`rx` from `@pyreon/rx`). A function a plugin also lowers in expression position is left out.
+ */
+function pluginDeclarationImports(ctx: ParseCtx): Map<string, string> {
+  const registries = activeRegistries()
+  const byShape = new Set([...registries.calls.declCalls, ...registries.calls.declConstructs].map((r) => r.owner))
+  const out = new Map<string, string>()
+  for (const node of (ctx.programAst?.body as AnyNode[] | undefined) ?? []) {
+    if (node.type !== 'ImportDeclaration' || node.importKind === 'type' || typeof node.source?.value !== 'string') continue
+    const pkg = node.source.value as string
+    for (const sp of (node.specifiers as AnyNode[] | undefined) ?? []) {
+      const local = sp.local?.name as string | undefined
+      if (local !== undefined && sp.importKind !== 'type' && claimsAsDeclaration(sp, pkg, byShape)) out.set(local, pkg)
+    }
+  }
+
+  return out
+}
+
+/** Whether a plugin lowers import specifier `sp` of `pkg` only as a declaration (`pluginDeclarationImports`). */
+function claimsAsDeclaration(sp: AnyNode, pkg: string, byShape: ReadonlySet<string>): boolean {
+  const registries = activeRegistries()
+  if (registries.exprs.functions.has(sp.local.name as string)) return false
+  if (byShape.has(pkg)) return true
+  const imported = sp.type === 'ImportSpecifier' ? ((sp.imported?.name ?? sp.imported?.value) as string) : undefined
+
+  return imported !== undefined && registries.calls.calls.get(imported)?.owner === pkg
+}
+
+/**
+ * The component's declined declarations it reads (`failIfDeclinedIsRead`), as refusals scoped to it: raised for a target
+ * only when that target's emit of the component still reads one (`raiseReachedRefusals`).
+ */
+function recordDeclinedReads(component: string, ctx: ParseCtx): void {
+  const pending = ctx.declinedReads
+  ctx.declinedReads = undefined
+  for (const p of pending ?? []) ctx.refusals.push({ names: [p.name], component, message: p.message, reasons: p.reasons })
+}
+
+const NO_TAGS: ReadonlySet<string> = new Set()
+
+/**
+ * The names an IR node reads itself: an identifier's, a JSX element's tag (a component is read through `<Panel />`), and
+ * the functions a router calls, which it holds by name (`RouteGuardIR`, `beforeEach`, `afterEach`).
+ */
+function namesReadBy(node: Record<string, unknown>): readonly unknown[] {
+  if (node.kind === 'identifier' || node.kind === 'fn') return [node.name]
+  if (node.kind === 'jsx-element') return [node.tag]
+  if (node.kind === 'router') return [node.beforeEach, node.afterEach].flatMap((hooks) => hooks ?? [])
+
+  return []
+}
+
+/** The scope a child under `key` is read in: a loop's iterable and a range's bounds outside the binding the node introduces. */
+function childScope(key: string, node: Record<string, unknown>, outer: ReadonlySet<string>, inner: ReadonlySet<string>): ReadonlySet<string> {
+  if (key === 'iterable' || key === 'from' || key === 'to' || key === 'step') return outer
+
+  return key === 'catchBody' ? withBound(outer, [node.catchParam]) : inner
+}
+
+/**
+ * The names among `names` that `ir` reads as the OUTER binding: a closure parameter, loop item, catch binding or local of
+ * the same name shadows it in its own scope. A `jsx-element` whose tag is in `notEmitted` (an escape hatch the target
+ * renders as nothing) is not read.
+ */
+export function freeReadsOf(ir: unknown, names: ReadonlySet<string>, notEmitted: ReadonlySet<string> = NO_TAGS): Set<string> {
+  const found = new Set<string>()
+  const visit = (n: unknown, shadow: ReadonlySet<string>): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      visitList(n, shadow)
+      return
+    }
+    const node = n as Record<string, unknown>
+    // An escape hatch this target's emit renders as nothing (`<Web>`, the other platform's): nothing in it is read.
+    if (node.kind === 'jsx-element' && notEmitted.has(node.tag as string)) return
+    for (const read of namesReadBy(node)) if (typeof read === 'string' && names.has(read) && !shadow.has(read)) found.add(read)
+    const inner = withBound(shadow, boundBy(node))
+    for (const [k, v] of Object.entries(node)) visit(v, childScope(k, node, shadow, inner))
+  }
+  // A local declared in a statement list shadows the name for the statements after it.
+  const visitList = (list: readonly unknown[], shadow: ReadonlySet<string>): void => {
+    let scope = shadow
+    for (const item of list) {
+      visit(item, scope)
+      const s = item as { kind?: unknown; name?: unknown } | null
+      if (s !== null && typeof s === 'object' && s.kind === 'let' && typeof s.name === 'string') scope = withBound(scope, [s.name])
+    }
+  }
+  visit(ir, new Set())
+
+  return found
+}
+
+/** The names a node binds for its own subtree: closure / function parameters and a loop's item. */
+function boundBy(node: Record<string, unknown>): unknown[] {
+  const params = Array.isArray(node.params) ? node.params.map((p) => (typeof p === 'string' ? p : (p as { name?: unknown } | null)?.name)) : []
+  const item = node.kind === 'for-of' || node.kind === 'for-range' ? [node.item] : []
+
+  return [...params, ...item]
+}
+
+function withBound(shadow: ReadonlySet<string>, names: readonly unknown[]): ReadonlySet<string> {
+  const add = names.filter((x): x is string => typeof x === 'string' && !shadow.has(x))
+
+  return add.length === 0 ? shadow : new Set([...shadow, ...add])
 }
 
 /**
@@ -5332,47 +5849,554 @@ function tryPluginConstruct(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   const recognized = activeRegistries().calls.calls.get(calleeName)
   if (recognized === undefined) return null
   const name = node.id.name as string
+  const reported = ctx.warnings.length
   const spec = recognized.recognizer(
     { callee: calleeName, argCount: init.arguments?.length ?? 0, construct: true },
     parseContextFor(name, init, ctx),
   )
+  if (spec === null) failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
 
   return spec === undefined || spec === null
     ? null
     : declFromSpec(recognized.owner, name, spec, init, ctx)
 }
 
-/**
- * Phase C5 — extract the `routes: [...]` array from the first arg of a
- * `createRouter({...})` call. Returns null when the shape is anything
- * other than the canonical literal-config form, so the caller falls
- * back to the C4 bare-instance emit (back-compat).
- *
- * Recognised shape:
- *   createRouter({
- *     routes: [
- *       { path: '/', component: Home },
- *       { path: '/users/:id', component: User },
- *     ]
- *   })
- *
- * Bail conditions (return null):
- *   - first arg missing or not an ObjectExpression
- *   - `routes` property missing or not an ArrayExpression
- *   - any array element not an ObjectExpression
- *   - any element missing `path` (string literal) or `component` (expr)
- *
- * Bail is conservative — uncertain shapes drop ALL routes, keeping the
- * scaffold emit. The compiler never emits a partial route table.
- */
-function tryExtractRoutes(arg: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | null {
-  if (!arg || arg.type !== 'ObjectExpression') return null
-  const props = arg.properties as AnyNode[] | undefined
-  if (!props) return null
-  const routesProp = props.find((p) => p?.type === 'Property' && staticPropKey(p) === 'routes')
-  if (!routesProp) return null
+/** Where a guard is written, for its error: the field, and its route (absent for a router option). */
+interface GuardSite {
+  field: string
+  route?: string | undefined
+  node: AnyNode
+}
 
-  return parseRouteArray(routesProp.value, ctx)
+/** The fields that decide nothing: a hook run after the navigation, or on the way out. */
+const HOOK_FIELDS: ReadonlySet<string> = new Set(['afterEach', 'beforeLeave'])
+
+/**
+ * The ONE outcome for a guard that is not lowered, whatever its shape and whichever pass finds out: the compile stops.
+ * A guard decides who may see a page, so an app must not build without it; `pyreon-native build` and `check` exit 2 and
+ * the editor shows the error. A field that decides nothing (`HOOK_FIELDS`) is warned about and left out.
+ */
+const guardSiteName = (site: GuardSite): string =>
+  `${site.route === undefined ? 'router' : `route "${site.route}"`} \`${site.field}\``
+
+function rejectGuard(site: GuardSite, why: string, ctx: ParseCtx): undefined {
+  if (!HOOK_FIELDS.has(site.field)) {
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(site.node, ctx)}: ${guardSiteName(site)} cannot be lowered to iOS/Android: ${why}`,
+    )
+  }
+  ctx.warnings.push(`[pyreon-native] ${guardSiteName(site)}: ${why} It does not run on iOS/Android.`)
+
+  return undefined
+}
+
+const GUARD_FIELDS = '`beforeEnter`, `beforeEach`, `middleware` or `redirect`'
+
+/**
+ * An object literal's fields by name, where any field may be a guard. A spread, a computed key or a getter hides which
+ * fields it brings, so it is refused like a guard that cannot be lowered. A repeated key's last value wins, as in JS.
+ */
+function guardedFields(obj: AnyNode, where: string, ctx: ParseCtx): Map<string, AnyNode> {
+  const fields = new Map<string, AnyNode>()
+  const hidden = (node: AnyNode, what: string): never => {
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: ${where} cannot be lowered to iOS/Android: ${what} may carry ${GUARD_FIELDS}, and the native router is built at compile time. Write the fields out in the object literal.`,
+    )
+  }
+  for (const p of (obj.properties as AnyNode[] | undefined) ?? []) {
+    if (p.type !== 'Property') hidden(p, 'a spread')
+    if (hasDynamicKey(p)) hidden(p, `the computed key \`${dynamicKeyText(p, ctx)}\``)
+    if (p.kind === 'get' || p.kind === 'set') hidden(p, 'an accessor')
+    fields.set(staticPropKey(p)!, p.value as AnyNode)
+  }
+
+  return fields
+}
+
+/** `createRouter`'s options by name. A bare array is its `routes`, as on the web. */
+function routerOptions(config: AnyNode | undefined, ctx: ParseCtx): Map<string, AnyNode> {
+  if (isNullishLiteral(config)) return new Map()
+  if (config!.type === 'ArrayExpression') return new Map([['routes', config!]])
+  if (config!.type !== 'ObjectExpression') {
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(config!, ctx)}: \`createRouter(${sourceOf(config!, ctx)})\` cannot be lowered to iOS/Android: the native router is built at compile time, and these options may carry guards the compiler cannot see. Pass an object literal: \`createRouter({ routes: [{ path: '/', component: Home }] })\`.`,
+    )
+  }
+
+  return guardedFields(config!, 'a `createRouter` config', ctx)
+}
+
+/** A node's source, shortened for a message. */
+function sourceOf(node: AnyNode, ctx: ParseCtx): string {
+  const text = ctx.source.slice(node.start as number, node.end as number).replace(/\s+/g, ' ')
+
+  return text.length > 60 ? `${text.slice(0, 57)}...` : text
+}
+
+function refuseMiddleware(site: GuardSite, ctx: ParseCtx): void {
+  if (isNullishLiteral(unwrapTypeLayers(site.node))) return
+  const node = unwrapTypeLayers(site.node)!
+  if (node.type === 'ArrayExpression' && (node.elements as unknown[]).length === 0) return
+  rejectGuard(site, 'route middleware has no native form. Write the check as a guard: `beforeEnter: () => isAllowed()`.', ctx)
+}
+
+const guardKey = (field: string, route: string | undefined, name = ''): string => `${field} ${route ?? ''} ${name}`
+
+/** The names of a `beforeEach: [guard, (to) => …]` / `afterEach: […]` option. */
+function parseGlobalGuards(value: AnyNode | undefined, field: 'beforeEach' | 'afterEach', ctx: ParseCtx): string[] {
+  const node = unwrapTypeLayers(value)
+  if (isNullishLiteral(node)) return []
+  if (node!.type !== 'ArrayExpression') {
+    rejectGuard({ field, node: node! }, `\`${sourceOf(node!, ctx)}\` is not an array literal, and the native router is built at compile time. Write \`${field}: [guard]\` with each function named in the array.`, ctx)
+
+    return []
+  }
+
+  return parseGuards(node!, { field, node: node! }, ctx).flatMap((g) => (g.kind === 'fn' ? [g.name] : []))
+}
+
+/** A guard field's value: one guard or an array of them. `undefined` / `null` / `[]` is no guard, as on the web. */
+function parseGuards(value: AnyNode, site: GuardSite, ctx: ParseCtx): RouteGuardIR[] {
+  const node = unwrapTypeLayers(value)
+  if (isNullishLiteral(node)) return []
+  const items = node!.type === 'ArrayExpression' ? (node!.elements as (AnyNode | null)[]) : [node!]
+
+  return items.flatMap((item) => {
+    ctx.guardNodes.set(guardKey(site.field, site.route), item ?? node!)
+    const guard = parseGuard(unwrapTypeLayers(item ?? undefined), { ...site, node: item ?? node! }, ctx)
+
+    return guard === undefined ? [] : [guard]
+  })
+}
+
+function parseGuard(node: AnyNode | undefined, site: GuardSite, ctx: ParseCtx): RouteGuardIR | undefined {
+  if (node?.type === 'Identifier' && !isNullishLiteral(node)) {
+    ctx.guardNodes.set(guardKey(site.field, site.route, node.name as string), node)
+
+    return { kind: 'fn', name: node.name as string }
+  }
+  if (node?.type !== 'ArrowFunctionExpression' && node?.type !== 'FunctionExpression') {
+    return rejectGuard(
+      site,
+      `\`${node === undefined ? 'an empty array slot' : sourceOf(node, ctx)}\` is not a function the compiler can read. Use an inline function, or a function declared in this file, by its name.`,
+      ctx,
+    )
+  }
+  const body = returnedExpression(node.body as AnyNode)
+  // An expression that reads no parameter is evaluated where the route renders, so it may read the component's own
+  // names (`isAuthed` from a hook). Every other guard is a file-level function.
+  if (site.route !== undefined && node.type === 'ArrowFunctionExpression' && body !== undefined) {
+    const params = new Set<string>()
+    for (const p of (node.params as AnyNode[] | undefined) ?? []) bindingNames(p, params)
+    if (![...freeNames(body)].some((n) => params.has(n))) {
+      if (node.async === true && containsNode(body, (n) => n.type === 'AwaitExpression')) return rejectGuard(site, ASYNC_GUARD, ctx)
+      const mark = ctx.warnings.length
+      const expr = parseExpr(body, ctx)
+      if (ctx.warnings.length > mark) return rejectGuard(site, unloweredPart(ctx.warnings.splice(mark)), ctx)
+      if (returnsString(expr)) return rejectGuard(site, GUARD_NOT_BOOLEAN, ctx)
+
+      return { kind: 'expr', expr }
+    }
+  }
+  const name = guardHelper(node, site, ctx)
+
+  return name === undefined ? undefined : { kind: 'fn', name }
+}
+
+/** The expression a function returns when that is all it does: `() => x` and `() => { return x }`. */
+function returnedExpression(body: AnyNode): AnyNode | undefined {
+  if (body.type !== 'BlockStatement') return body
+  const statements = body.body as AnyNode[]
+  const only = statements.length === 1 ? statements[0]! : undefined
+
+  return only?.type === 'ReturnStatement' ? ((only.argument as AnyNode | null) ?? undefined) : undefined
+}
+
+const ASYNC_GUARD = 'an async guard has no native lowering (native guards answer synchronously). Load the state first, and read it here.'
+
+/** Why a guard whose body lowered only in part is refused: each thing the parser would have warned about. */
+function unloweredPart(warnings: readonly string[]): string {
+  return `part of it has no native lowering. ${warnings.join(' ')}`
+}
+
+function containsNode(root: unknown, matches: (node: AnyNode) => boolean): boolean {
+  if (!root || typeof root !== 'object') return false
+  if (Array.isArray(root)) return root.some((n) => containsNode(n, matches))
+  const node = root as AnyNode
+
+  return (typeof node.type === 'string' && matches(node)) || Object.values(node).some((v) => containsNode(v, matches))
+}
+
+/** Whether a node names a package's export with this role, under whatever local name it is imported. */
+function hasRole(node: AnyNode | undefined, role: ExportRole, ctx: ParseCtx): boolean {
+  const binding = node?.type === 'Identifier' ? ctx.moduleBindings.get(node.name as string) : undefined
+
+  return binding?.kind === 'import' && activeRegistries().exportRoles.get(binding.module)?.get(binding.name) === role
+}
+
+/**
+ * The package of `createRouter` says which of its functions leave a page. Without its plugin, or with one of an older
+ * version that does not say, the compiler cannot read the guards of the app, so it stops.
+ */
+function refuseUnknownRouter(program: AnyNode, ctx: ParseCtx): void {
+  if ([...activeRegistries().exportRoles.values()].some((roles) => [...roles.values()].includes('router'))) return
+  for (const node of program.body as AnyNode[]) {
+    if (node.type !== 'ImportDeclaration' || node.importKind === 'type') continue
+    const isRouter = (s: AnyNode): boolean => s.importKind !== 'type' && (s.imported?.name ?? s.imported?.value) === 'createRouter'
+    if (!((node.specifiers as AnyNode[] | undefined) ?? []).some(isRouter)) continue
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: \`createRouter(…)\` cannot be lowered to iOS/Android: no loaded native plugin says what the router's functions do, so the compiler cannot read the app's guards. Declare the router's package in the app's package.json dependencies, at the version of the compiler, or pass its plugin to createCompiler({ plugins }).`,
+    )
+  }
+}
+
+/** What `<Web>` holds: it is left out of the native app. */
+function webOnlyNodes(program: AnyNode): ReadonlySet<AnyNode> {
+  const web = new Set<AnyNode>()
+  containsNode(program, (n) => {
+    if (n.type === 'JSXElement' && n.openingElement?.name?.name === 'Web') containsNode(n, (inner) => !web.add(inner))
+
+    return false
+  })
+
+  return web
+}
+
+/**
+ * Every `createRouter(…)` that no component's declarations hold: at module level, returned by a helper, inline in JSX.
+ * Emitted as written it names a function no native router has, and its routes and guards would be in no table.
+ */
+function refuseUnreadRouters(program: AnyNode, ctx: ParseCtx): void {
+  const web = webOnlyNodes(program)
+  containsNode(program, (n) => {
+    if (n.type !== 'CallExpression' || !hasRole(n.callee, 'router', ctx) || ctx.loweredRouters.has(n) || web.has(n)) return false
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(n, ctx)}: this \`${sourceOf(n.callee, ctx)}(…)\` cannot be lowered to iOS/Android: a native router belongs to the component that renders it, and the guards of this one would not run. Create it there: \`function App() { const router = createRouter({ … }); return <RouterProvider router={router}>…</RouterProvider> }\`.`,
+    )
+  })
+}
+
+/** `redirect(…)`, which leaves a loader or a guard by throwing. */
+function isRedirectCall(node: AnyNode | undefined, ctx: ParseCtx): boolean {
+  return node?.type === 'CallExpression' && hasRole(node.callee, 'redirect', ctx)
+}
+
+const GUARD_INSTEAD = "Guard the route instead (`beforeEnter: () => isAllowed()`), and navigate with `router.replace('/login')` where the state changes."
+
+/** What to do about something the search cannot tell, by what it is. */
+const ADVICE: Readonly<Record<Unknown['kind'], string>> = {
+  given: GUARD_INSTEAD,
+  opened: GUARD_INSTEAD,
+  file: 'Correct the import or the file, so the compiler can read it.',
+  package: "If it only reports, call it in `onMount`. If it decides who sees the page, write that as the route's guard (`beforeEnter: () => isAllowed()`).",
+}
+
+/** A warning for every call that gives a package an error that was caught. */
+function warnOfReports({ reports = [] }: Answer, what: string, node: AnyNode, ctx: ParseCtx): void {
+  for (const text of new Set(reports.map((call) => `\`${textOf(call)}(…)\` of '${call.module}' (${placeOf(call)})`))) {
+    ctx.warnings.push(`[${locOf(node, ctx)}] ${what} reports an error with ${text}. The compiler cannot read that package, so the error is not reported on iOS/Android.`)
+  }
+}
+
+/** Dropped, a `throw redirect(…)` lets the code after it run and the page it protects render. */
+function refuseThrownRedirect(node: AnyNode, ctx: ParseCtx): never {
+  throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: \`throw redirect(…)\` cannot be lowered to iOS/Android. ${GUARD_INSTEAD}`)
+}
+
+/** The exits of the router. */
+const pageExit = (node: AnyNode, file: RouteSource): string | undefined => exportWithRole(node, ['redirect', 'not-found'], file)
+
+/** `onPress={…}`: it runs when the user acts, not while the page renders. */
+const isEventHandler = (node: AnyNode): boolean => node.type === 'JSXAttribute' && /^on[A-Z]/.test((node.name as { name?: unknown } | undefined)?.name as string)
+
+/** Where the search of a whole file gives up: its statements are searched one by one then, which says the same. */
+const QUICK_STEPS = 20_000
+
+/**
+ * A component body has no statements natively. One that is left out and could send the user away, itself or in what it
+ * calls, would render the page it protects; so would an accessor in what it returns. `ends` says what does that.
+ */
+function refuseDroppedExit(statement: AnyNode, ends: Finds, ctx: ParseCtx): void {
+  // One search of the whole file answers for most files: nothing in them can leave a page.
+  if (ctx.leavesPages === undefined) {
+    const whole = reachedFrom(ctx.programAst!, ctx, { ends: endsPage, ignoresPromises: true, wholeFile: true, whether: true, atMost: QUICK_STEPS, isPossible: canBeHeld(endsPage) }, endsPage)
+    ctx.leavesPages = whole.isCut === true || isAnswered(whole) || (whole.reports ?? []).length > 0
+  }
+  if (!ctx.leavesPages) return
+  const answer = reachedFrom(statement, ctx, { ends, ignoresPromises: true, skip: isEventHandler, isPossible: canBeHeld(ends) }, ends)
+  const { found, unknown } = answer
+  const at = `${ctx.filename ?? 'input.tsx'}:${locOf(statement, ctx)}`
+  if (found !== undefined) {
+    const thrown = plainValue(found.node.type === 'ThrowStatement' ? (found.node.argument as AnyNode) : undefined)
+    // In what lowers, only a `throw` of something else than an error is left out.
+    const orThrow = ends === endsPage ? '' : ' Or throw an `Error` with a message, which lowers.'
+    const exit = pageExit(thrown?.type === 'CallExpression' ? (thrown.callee as AnyNode) : found.node, found.file)
+    throw new Error(
+      `[Pyreon] ${at}: \`${exit === undefined ? 'throw' : `${exit}()`}\` in a component's body (${placeOf(found)}) cannot be lowered to iOS/Android: the page would render. ${GUARD_INSTEAD}${exit === undefined ? ' If it is about something else than who sees the page, return what the page shows then. A context has no native form: where it checks for a provider, pass the value as a prop or keep it in a store.' + orThrow : ''}`,
+    )
+  }
+  // What a value that lowers cannot tell, it does natively as on the web.
+  if (ends === losesThrow) return
+  if (unknown !== undefined) throw new Error(`[Pyreon] ${at}: this statement of a component's body cannot be lowered to iOS/Android: ${unknown.why} (${placeOf(unknown)}), so it may leave the page, and natively the page would render. ${ADVICE[unknown.kind]}`)
+  warnOfReports(answer, "this statement of a component's body", statement, ctx)
+}
+
+/**
+ * A statement that is left out and returns, or that navigates in what it runs: on the web the user sees something else
+ * than what the native page would show.
+ */
+function refuseLostWay(statement: AnyNode, ctx: ParseCtx): void {
+  if (statement.type === 'VariableDeclarator') return
+  const at = `${ctx.filename ?? 'input.tsx'}:${locOf(statement, ctx)}: this statement of a component's body`
+  let returned: AnyNode | undefined
+  walkFree(statement, () => {}, (node) => {
+    if (node.type === 'ReturnStatement') returned ??= node
+
+    return !isFunctionNode(node)
+  })
+  if (returned !== undefined) {
+    throw new Error(
+      `[Pyreon] ${at} returns (${placeOf({ node: returned, file: ownSource(ctx) })}) and cannot be lowered to iOS/Android: the page would show what comes after it. Return what the page shows from the \`if\` itself (\`if (!isReady()) return <Text>…</Text>\`), or choose it in what the component returns: \`isReady() ? <Page /> : <Text>…</Text>\`.`,
+    )
+  }
+  if (!isHeld(navigates, ownSource(ctx))) return
+  const { found } = reachedFrom(statement, ctx, { skip: (node, file) => isEventHandler(node) || (isEventCall(node) && !navigates(node, file)) }, navigates)
+  if (found === undefined) return
+  throw new Error(
+    `[Pyreon] ${at} navigates (${placeOf(found)}) and cannot be lowered to iOS/Android: the page would stay open. Guard the route instead (\`beforeEnter: () => isAllowed()\`), or navigate in an inline function of \`onMount\` or \`effect\`: \`effect(() => { if (!isAllowed()) router.replace('/login') })\`.`,
+  )
+}
+
+/** The members of a router, and of the browser's location, that open another page. */
+const NAVIGATES = /^(?:push|replace|back|forward|go|navigate|assign)$/
+
+/** Whether `node` opens another page: through the router, `useNavigate()` or the browser's location. */
+const navigates: Finds = (node, file) => {
+  if (node.type === 'AssignmentExpression') {
+    const to = plainValue(node.left as AnyNode)!
+
+    return isLocation(to, file) || (to.type === 'MemberExpression' && isLocation(to.object as AnyNode, file))
+  }
+  if (node.type !== 'CallExpression') return false
+  const callee = plainValue(node.callee as AnyNode)!
+  if (callee.type !== 'MemberExpression') return madeByRole(callee, ['navigate'], file)
+  const name = readName(callee) ?? ''
+  if (!NAVIGATES.test(name)) return false
+  const object = callee.object as AnyNode
+  if (isRouter(object, file) || isLocation(object, file)) return true
+  const [to, ...more] = node.arguments as AnyNode[]
+
+  // An object that the source does not say: a router where it is given a path. `text.replace(a, b)` takes two.
+  return to !== undefined && more.length === 0 && (name === 'replace' || isPath(to)) && valueOf(object, file) === undefined && !isListParameter(object, file)
+}
+
+/** `(paths: string[]) => paths.push('/a')` */
+function isListParameter(node: AnyNode, file: RouteSource): boolean {
+  const own = node.type === 'Identifier' ? declaredAt(node.name as string, node, file) : undefined
+  if (own?.parameter !== true) return false
+  const param = ((own.node.params as AnyNode[] | undefined) ?? []).map(plainParameter).find((p) => p?.name === node.name)
+  const type = (param?.typeAnnotation as AnyNode | undefined)?.typeAnnotation as AnyNode | undefined
+
+  return type?.type === 'TSArrayType' || (type?.type === 'TSTypeReference' && ((type.typeName as AnyNode).name as string | undefined)?.endsWith('Array') === true)
+}
+
+/** `'/login'` */
+const isPath = (node: AnyNode): boolean => node.type === 'Literal' && typeof node.value === 'string' && node.value.startsWith('/')
+
+/** `location` of the browser, or `window.location`. */
+function isLocation(node: AnyNode, file: RouteSource): boolean {
+  const at = plainValue(node)
+  const root = at?.type === 'MemberExpression' && readName(at) === 'location' ? plainValue(at.object as AnyNode) : at
+  if (root?.type !== 'Identifier' || !(root === at ? /^location$/ : /^(?:window|globalThis|self|document)$/).test(root.name as string)) return false
+
+  return declaredAt(root.name as string, root, file) === undefined && !file.imported.has(root.name as string)
+}
+
+/** `on('close', f)`: what is given together with the name of an event runs when that happens, not while the page opens. */
+const isEventCall = (node: AnyNode): boolean => {
+  const args = node.type === 'CallExpression' ? (node.arguments as AnyNode[]) : []
+  const name = args.findIndex((arg) => arg.type === 'Literal' && typeof arg.value === 'string')
+
+  return name !== -1 && args.length > name + 1
+}
+
+/** A function that some file of the app sets or passes on is one of its own: it can do that only where a file does. */
+const canBeHeld =
+  (finds: Finds): NonNullable<ReachOptions['isPossible']> =>
+  ({ kind }, file) =>
+    (kind !== 'given' && kind !== 'opened') || !appOf(file).complete || isHeld(finds, file)
+
+const leavesPage: Finds = (node, file) => pageExit(node, file) !== undefined
+
+/** A `throw` that is left out where the function it is in lowers: the code after it runs. */
+const losesThrow: Finds = (node, file) => node.type === 'ThrowStatement' && !throwLowers(node.argument as AnyNode, file)
+
+/** What does not end a native page that shows it. A `throw` that lowers does. */
+const leavesNoThrow: Finds = (node, file) => leavesPage(node, file) || losesThrow(node, file)
+
+/** What a page does not render after: an exit of the router, and an error. */
+const endsPage: Finds = (node, file) => node.type === 'ThrowStatement' || leavesPage(node, file)
+
+const isAnswered = ({ found, unknown }: Answer): boolean => found !== undefined || unknown !== undefined
+
+/** The first node `finds` accepts in what `root` runs, here or in another file of the app (`route-reach.ts`). */
+const reachedFrom = (root: AnyNode, ctx: ParseCtx, options: ReachOptions, finds: Finds): Answer => findReached(root, ownSource(ctx), options, finds)
+
+/** The file that is compiled, as the search reads it. */
+const ownSource = (ctx: ParseCtx): RouteSource => (ctx.routeSource ??= routeSource(ctx.filename, ctx.source, ctx.programAst!, ctx.resolution))
+
+/** A route's functions besides its guards, each with what a native page does without its answer. */
+const EXIT_FIELDS: ReadonlyMap<string, string> = new Map([
+  ['loader', 'a native page opens whatever its loader does'],
+  ['serverLoader', 'no server runs beside a native app, so the page opens without it'],
+  ['validateSearch', 'it does not run on iOS/Android, so the page opens with the query as it is in the URL'],
+])
+
+/** Fields of a route that change what it shows and have no native form, each with what to do about it. */
+const LEFT_OUT_FIELDS: ReadonlyMap<string, string> = new Map([
+  ['serverLoader', 'no server runs beside a native app. Fetch the data in the page instead.'],
+  ['validateSearch', 'the page reads the query as it is in the URL. Check the values where the page reads them.'],
+  ['alias', 'only `path` opens the route. Write a second route for the other path.'],
+])
+
+/** What ends a loader without a result; `undefined` for any other node. */
+function loaderExit(node: AnyNode, file: RouteSource): string | undefined {
+  const router = pageExit(node, file)
+  if (router !== undefined) return `${router}()`
+  if (node.type === 'ThrowStatement') return 'throw'
+
+  return node.type === 'MemberExpression' && node.object?.name === 'Promise' && readName(node) === 'reject' ? 'Promise.reject()' : undefined
+}
+
+const endsLoader: Finds = (node, file) => loaderExit(node, file) !== undefined
+
+/**
+ * A route function that can end without a result decides who sees the page, and natively it decides nothing. So it is
+ * refused, wherever the exit is written: in the function, in one it calls, in another file.
+ */
+function refuseLoaderExit(value: AnyNode, site: GuardSite, natively: string, ctx: ParseCtx): void {
+  const answer = reachedFrom(value, ctx, { ends: endsLoader, isPossible: canBeHeld(endsLoader) }, endsLoader)
+  const { found, unknown } = answer
+  const refuse = (why: string, advice: string): never => {
+    throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(site.node, ctx)}: ${guardSiteName(site)} cannot be lowered to iOS/Android: ${why}, and ${natively}. ${advice}`)
+  }
+  if (found !== undefined) refuse(`it can end with \`${loaderExit(found.node, found.file)}\` (${placeOf(found)}) instead of a result`, `${GUARD_INSTEAD} Return what went wrong as data where the page should show it.`)
+  if (unknown !== undefined) refuse(`${unknown.why} (${placeOf(unknown)}), so it may end without a result`, ADVICE[unknown.kind])
+  const whole = site.field.toLowerCase().endsWith('loader') ? packageOf(value, ctx.routeSource!) : undefined
+  if (whole !== undefined) refuse(`it is a function of the package '${whole}', which the compiler cannot read, so it may end without a result`, `${GUARD_INSTEAD} Write the loader as a function of the app that returns the data.`)
+  warnOfReports(answer, guardSiteName(site), site.node, ctx)
+  const asked = [...new Set((answer.asked ?? []).map((call) => `\`${textOf(call)}(…)\` of '${call.module}'`))]
+  if (asked.length > 0) ctx.warnings.push(`[${locOf(site.node, ctx)}] ${guardSiteName(site)} calls ${asked.join(', ')}, which the compiler cannot read, and ${natively}. If the call decides who sees the page, guard the route: \`beforeEnter: () => isAllowed()\`.`)
+  warnOfMissed(answer, site, natively, ctx)
+}
+
+/** A warning for every function that a route calls and no file sets: a file outside the app can. */
+function warnOfMissed({ missed = [] }: Answer, site: GuardSite, natively: string, ctx: ParseCtx): void {
+  const { missing } = appOf(ownSource(ctx))
+  const lost = missing.length === 0 ? '' : ` These imports were not found: ${missing.slice(0, 3).join(', ')}.`
+  for (const text of new Set(missed.map((call) => `\`${textOf(call).split('\n')[0]!.slice(0, 60)}(…)\` (${placeOf(call)})`))) {
+    ctx.warnings.push(`[${locOf(site.node, ctx)}] ${guardSiteName(site)} calls ${text}, a function that is set from outside, and no file the compiler reads sets it.${lost} If it decides who sees the page, ${natively}: guard the route (\`beforeEnter: () => isAllowed()\`).`)
+  }
+}
+
+const GUARDS_IN_CONFIG = 'A native router takes its guards when it is created. Declare them in the config: `createRouter({ routes: [ … ], beforeEach: [guard] })`.'
+
+const isRouterCall = (node: AnyNode | undefined, ctx: ParseCtx): boolean =>
+  node?.type === 'CallExpression' && (hasRole(node.callee, 'router', ctx) || hasRole(node.callee, 'router-handle', ctx))
+
+/** A file that cannot be read can add a guard where the app has a router, a package where it is given one. */
+const canAddGuard: NonNullable<ReachOptions['isPossible']> = ({ kind, file: at, given }, file) => {
+  if (kind === 'given' || kind === 'opened') return (kind === 'given' && !appOf(file).complete) || isHeld(addsGuard, file)
+  if (kind === 'package') return given?.some((arg) => isRouter(arg, at)) === true
+
+  return appOf(file).files.some((one) => [...factsOf(one).modules].some((module) => [...(activeRegistries().exportRoles.get(module)?.values() ?? [])].includes('router')))
+}
+
+const isRouter = (node: AnyNode, file: RouteSource): boolean => madeByRole(node, ['router', 'router-handle'], file)
+
+/** Whether `node` is what a call of a package's export with one of `roles` answers. */
+const madeByRole = (node: AnyNode, roles: readonly ExportRole[], file: RouteSource): boolean =>
+  valueOf(node, file)?.some((it) => it.node.type === 'CallExpression' && exportWithRole(it.node.callee as AnyNode, roles, it.file) !== undefined) === true
+
+/** What the search for an added guard can end at; without any of it in the app there is nothing to search for. */
+const addsOrHidesGuard: Finds = (node, file) =>
+  addsGuard(node) || importsUnknown(node) || ((node.type === 'CallExpression' || node.type === 'NewExpression') && (node.arguments as AnyNode[]).some((arg) => isRouter(arg, file)))
+
+/** `x.beforeEach`, `x['beforeEach']` and `{ beforeEach } = x`: a guard added to a router that exists. */
+const addsGuard = (node: AnyNode): boolean =>
+  node.type === 'MemberExpression'
+    ? readName(node) === 'beforeEach'
+    : node.type === 'ObjectPattern' && ((node.properties as AnyNode[] | undefined) ?? []).some((p) => p.type === 'Property' && staticPropKey(p) === 'beforeEach')
+
+/**
+ * Guards added after the router is created: `router.beforeEach(guard)`, however the router is named, and a function that
+ * does it for the router it is given or finds itself (`useRouter()`, `getActiveRouter()`). Native routers take their
+ * guards from the config only, so this is refused.
+ */
+function refuseImperativeGuards(program: AnyNode, ctx: ParseCtx): void {
+  const isOwnImport = (b: ReturnType<ModuleParseContext['binding']>): boolean => b?.kind === 'import' && !b.module.startsWith('@pyreon/')
+  if (!/\b(?:beforeEach|createRouter|useRouter|getActiveRouter)\b/.test(ctx.source) && ![...ctx.moduleBindings.values()].some(isOwnImport)) return
+  const web = webOnlyNodes(program)
+  const refuse = (node: AnyNode, why: string): never => {
+    throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: router \`beforeEach\` cannot be lowered to iOS/Android: ${why} ${GUARDS_IN_CONFIG}`)
+  }
+  const refuseAdded = (node: AnyNode, what: string, { found, unknown }: Answer): never => {
+    if (found !== undefined) return refuse(node, `${what} adds a guard to the router (${placeOf(found)}).`)
+    if (unknown!.kind !== 'file') return refuse(node, `${what} may add a guard to the router: ${unknown!.why} (${placeOf(unknown!)}).`)
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: ${unknown!.why} (${placeOf(unknown!)}). What it runs can decide who sees a page, so the app is not compiled to iOS/Android without it. ${ADVICE.file}`,
+    )
+  }
+  containsNode(program, (n) => !web.has(n) && addsGuard(n) && refuse(n, 'it adds a guard to a router that exists.'))
+  const routers = new Set<string>()
+  const holdsRouter = (value: AnyNode | undefined): boolean => {
+    const node = unwrapTypeLayers(value)
+    if (node?.type === 'Identifier') return routers.has(node.name as string)
+    if (node?.type === 'ObjectExpression') return (node.properties as AnyNode[]).some((p) => holdsRouter(p.type === 'SpreadElement' ? p.argument : p.value))
+    if (node?.type === 'ArrayExpression') return (node.elements as (AnyNode | null)[]).some((e) => holdsRouter(e ?? undefined))
+
+    return isRouterCall(node, ctx)
+  }
+  // An alias can be declared from an alias, so the pass repeats until nothing is new.
+  for (let known = -1; known !== routers.size; ) {
+    known = routers.size
+    containsNode(program, (n) => {
+      if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && holdsRouter(n.init)) routers.add(n.id.name as string)
+
+      return false
+    })
+  }
+  // Code of another file can find the router itself, wherever this file runs it or hands it on.
+  const own = ownSource(ctx)
+  const { complete, broken, missing } = appOf(own)
+  const canBeAdded = !complete || broken.length > 0 || missing.length > 0 || isHeld(addsOrHidesGuard, own)
+  const added = canBeAdded ? reachedFrom(program, ctx, { skip: (n) => web.has(n), wholeFile: true, isPossible: canAddGuard }, addsGuard) : {}
+  const isCallHere = (n: AnyNode): boolean => (n.type === 'CallExpression' || n.type === 'NewExpression') && !web.has(n)
+  const addsGuardIn = (n: AnyNode): Answer => (isCallHere(n) ? reachedFrom(n, ctx, { isPossible: canAddGuard }, addsGuard) : {})
+  containsNode(program, (n) => {
+    if (!isCallHere(n)) return false
+    const callee = unwrapTypeLayers(n.callee)!
+    const root = rootIdentifier(callee)
+    const binding = root === undefined ? undefined : ctx.moduleBindings.get(root)
+    const given = ((n.arguments as AnyNode[] | undefined) ?? []).some((arg) => holdsRouter(arg.type === 'SpreadElement' ? arg.argument : arg))
+    const guard = isAnswered(added) ? addsGuardIn(n) : {}
+    // The call inside it that does so is the one to name (`onMount(() => { install() })`).
+    if (isAnswered(guard) && !containsNode(Object.values(n), (inner) => isAnswered(addsGuardIn(inner)))) refuseAdded(n, `\`${sourceOf(callee, ctx)}\``, guard)
+    if (given && binding?.kind === 'import' && isOwnImport(binding) && ctx.resolution !== undefined && !ctx.resolution.index.isAppImport(ctx.filename ?? '', binding.module)) {
+      refuse(n, `the router is given to \`${sourceOf(callee, ctx)}\` from '${binding.module}', which the compiler cannot read, so it may add a guard.`)
+    }
+
+    return false
+  })
+  if (isAnswered(added)) refuseAdded(program, 'code this file uses', added)
+}
+
+/** The variable a callee starts from: `a` in `a`, `a.b` and `a.b.c`. */
+function rootIdentifier(node: AnyNode): string | undefined {
+  let at = unwrapTypeLayers(node)
+  while (at?.type === 'MemberExpression') at = unwrapTypeLayers(at.object)
+
+  return at?.type === 'Identifier' ? (at.name as string) : undefined
 }
 
 /** `Number.<name>` spellings that are the same function as the global `<name>` for a numeric argument. */
@@ -5392,77 +6416,42 @@ function dateIsShadowed(ctx: ParseCtx): boolean {
 /** Globals an inline guard may read without capturing anything from the component. */
 const GUARD_GLOBALS = new Set([
   'Math', 'Number', 'String', 'Boolean', 'JSON', 'Array', 'Object', 'Date', 'undefined', 'NaN', 'Infinity',
-  'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'console',
+  'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'console', 'Map', 'Set',
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError',
 ])
 
 /**
- * An inline `beforeEach` / `afterEach` guard, as a synthesized file-level helper. Returns its name, or `undefined` after
- * a named warning when it cannot be one. A file-level function sees only its parameters and the module's own bindings,
- * so an arrow that reads a local of the component creating the router (`isAuthed` from a hook) stays a warning:
- * lowering it would read nothing, or the wrong thing. The parameter shape is settled later, with the named guards, in
- * `lowerRouterGuards`.
+ * A guard function, as a synthesized file-level helper. Returns its name, or `undefined` when it is a hook that cannot
+ * be one (`rejectGuard`). A file-level function sees only its parameters and the module's own bindings, so a guard
+ * that reads a local of the component creating the router (`isAuthed` from a hook) is refused: lowering it would read
+ * nothing, or a module's binding of the same name. The parameter shape is settled later, with the named guards, in `lowerRouterGuards`.
  */
-function inlineGuardHelper(fn: AnyNode, key: string, ctx: ParseCtx): string | undefined {
-  const warn = (why: string): undefined => {
-    ctx.warnings.push(
-      `[pyreon-native] router \`${key}\`: an inline guard is not lowered to native — ${why} ` +
-        `It is dropped, so the navigation is NOT gated on iOS/Android.`,
-    )
-
-    return undefined
-  }
-  if (fn.async === true) return warn('an async guard has no native lowering (native guards answer synchronously).')
+function guardHelper(fn: AnyNode, site: GuardSite, ctx: ParseCtx): string | undefined {
+  if (fn.async === true) return rejectGuard(site, ASYNC_GUARD, ctx)
+  if (fn.generator === true) return rejectGuard(site, 'a generator is not a guard.', ctx)
   const params = (fn.params as AnyNode[] | undefined) ?? []
   if (params.some((p) => p?.type !== 'Identifier')) {
-    return warn('its parameters must be plain names (`(to) => …`, `(to, from) => …`).')
+    return rejectGuard(site, 'the parameters of an inline guard must be plain names (`(to) => …`, `(to, from) => …`).', ctx)
   }
-  const allowed = new Set<string>([...params.map((p) => p.name as string), ...ctx.moduleBindings.keys(), ...GUARD_GLOBALS])
-  const captured = [...freeIdentifiers(fn.body)].filter((n) => !allowed.has(n))
+  if (containsNode(fn.body, (n) => n.type === 'ThisExpression')) return rejectGuard(site, 'a native guard has no `this`.', ctx)
+  const around = declarationsAround(ctx.programAst!, fn)
+  const captured = [...freeNames(fn)].filter((n) => around.has(n) || (!ctx.moduleBindings.has(n) && !GUARD_GLOBALS.has(n)))
   if (captured.length > 0) {
-    return warn(
-      `it reads ${captured.map((n) => `\`${n}\``).join(', ')}, which is not a parameter or a module-level name, and a ` +
-        `native guard runs outside the component. Move that state to module level, or name the guard function.`,
+    return rejectGuard(
+      site,
+      `an inline guard reads ${captured.map((n) => `\`${n}\``).join(', ')}, which ${captured.some((n) => around.has(n)) ? 'the component declares' : 'is not a parameter or a module-level name'}, and a ` +
+        `native guard runs outside the component. Move that state to module level or a store` +
+        (site.route === undefined ? '.' : `, or write a single expression that does not read the route (\`beforeEnter: () => isAllowed()\`).`),
+      ctx,
     )
   }
   // Numbered within THIS file (never a module-level counter: the name would then depend on how many files the
   // process compiled before, and the same source would emit differently run to run).
   const name = `__pyreonGuard${ctx.helperFns.filter((h) => h.name.startsWith('__pyreonGuard')).length}`
+  ctx.guardNodes.set(guardKey(site.field, site.route, name), fn)
   ctx.helperFns.push(tryFunctionDecl(name, fn, ctx))
 
   return name
-}
-
-/** The identifiers a function body reads from outside itself (property names and its own declarations excluded). */
-function freeIdentifiers(body: AnyNode): Set<string> {
-  const read = new Set<string>()
-  const declared = new Set<string>()
-  const visit = (node: unknown, parentKey?: string, parent?: AnyNode): void => {
-    if (!node || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      for (const n of node) visit(n, parentKey, parent)
-      return
-    }
-    const n = node as AnyNode
-    if (n.type === 'Identifier') {
-      const isProp =
-        (parent?.type === 'MemberExpression' && parentKey === 'property' && parent.computed !== true) ||
-        (parent?.type === 'Property' && parentKey === 'key' && parent.computed !== true)
-      if (!isProp) read.add(n.name as string)
-      return
-    }
-    if (n.type === 'VariableDeclarator') bindingNames(n.id, declared)
-    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') {
-      for (const p of (n.params as AnyNode[] | undefined) ?? []) bindingNames(p, declared)
-    }
-    for (const k of Object.keys(n)) {
-      if (k === 'type' || k === 'loc' || k === 'range' || k === 'span' || k === 'start' || k === 'end') continue
-      visit(n[k], k, n)
-    }
-  }
-  visit(body)
-  for (const d of declared) read.delete(d)
-
-  return read
 }
 
 /** Every name a binding pattern declares (`a`, `{ b, c: d }`, `[e, ...f]`, `g = 1`). */
@@ -5477,56 +6466,151 @@ function bindingNames(pattern: AnyNode | undefined, out: Set<string>): void {
   else if (pattern.type === 'AssignmentPattern') bindingNames(pattern.left, out)
 }
 
+type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
+
+/** Read a node with `read`, remembering on it what of it did not lower (`followGuard` looks there). */
+function recordingLosses<T>(ctx: ParseCtx, read: () => T): T {
+  const mark = ctx.warnings.length
+  const node = read()
+  if (typeof node === 'object' && node !== null) recordUnlowered(node, ctx.warnings.slice(mark))
+
+  return node
+}
+
+function forEachRoute(routes: readonly RouteIR[], visit: (route: RouteIR) => void): void {
+  for (const route of routes) {
+    visit(route)
+    if (route.children !== undefined) forEachRoute(route.children, visit)
+  }
+}
+
+/** Every guard and hook of a router, with the site its errors name. `lower` replaces one, or leaves it out. */
+function mapRouterGuards(
+  decl: Extract<DeclIR, { kind: 'router' }>,
+  ctx: ParseCtx,
+  lower: (guard: RouteGuardIR, site: GuardSite) => RouteGuardIR | undefined,
+): void {
+  const siteOf = (field: string, route: string | undefined, guard: RouteGuardIR): GuardSite => ({
+    field,
+    route,
+    node: (guard.kind === 'fn' ? ctx.guardNodes.get(guardKey(field, route, guard.name)) : undefined) ?? ctx.guardNodes.get(guardKey(field, route))!,
+  })
+  const mapAll = (guards: readonly RouteGuardIR[], field: string, route?: string): RouteGuardIR[] =>
+    guards.flatMap((g) => lower(g, siteOf(field, route, g)) ?? [])
+  const zeroArg = new Set<string>()
+  for (const field of ['beforeEach', 'afterEach'] as const) {
+    if (decl[field] === undefined) continue
+    const names = mapAll(decl[field].map((name): RouteGuardIR => ({ kind: 'fn', name })), field).flatMap((g) => {
+      if (g.kind !== 'fn') return []
+      if (g.zeroArg === true) zeroArg.add(g.name)
+
+      return [g.name]
+    })
+    if (names.length > 0) decl[field] = names
+    else delete decl[field]
+  }
+  if (zeroArg.size > 0) decl.zeroArgGuards = [...zeroArg]
+  forEachRoute(decl.routes ?? [], (route) => {
+    if (route.guards !== undefined) route.guards = mapAll(route.guards, 'beforeEnter', route.path)
+  })
+}
+
 /**
  * The guards of every router, shaped for native. A web guard is `(to, from) => boolean | …` over route OBJECTS; the
  * native routers call it with the target PATH. So `to.path` reads the path, an unused `from` is dropped (the native
- * call passes one argument), and a `beforeEach` guard answers a boolean. Another member of `to` (`params`, `query`,
- * `meta`), a read of `from`, or a returned redirect has no native counterpart: that guard is warned and dropped —
- * never kept half-lowered. Named and inline guards go through the same pass, because they are the same thing.
+ * call passes one argument), and a guard answers a boolean. Another member of `to` (`params`, `query`, `meta`), a read
+ * of `from`, or a returned redirect has no native counterpart, and that guard is refused — never kept half-lowered.
+ * Named and inline guards, on a route and on the router, go through the same pass, because they are the same thing.
  */
-function lowerRouterGuards(
-  components: readonly { name: string; decls: DeclIR[] }[],
-  helperFns: Extract<DeclIR, { kind: 'function' }>[],
-  warnings: string[],
-): Set<Extract<DeclIR, { kind: 'function' }>> {
-  const guardsToCheck = new Set<Extract<DeclIR, { kind: 'function' }>>()
+function lowerRouterGuards(components: readonly ComponentIR[], ctx: ParseCtx): Map<FunctionDecl, { site: GuardSite; declared: boolean }> {
+  const toCheck = new Map<FunctionDecl, { site: GuardSite; declared: boolean }>()
   for (const component of components) {
     for (const decl of component.decls) {
       if (decl.kind !== 'router') continue
-      for (const key of ['beforeEach', 'afterEach'] as const) {
-        const names = decl[key]
-        if (names === undefined) continue
-        const kept = names.filter((name) => {
-          const fn = helperFns.find((h) => h.name === name)
-          // A parameterless function that RETURNS a value (`function allowAll() { return true }`) is indistinguishable
-          // from a component here, so it was emitted as a View and handed to the router, which did not compile. Name it.
-          if (fn === undefined && components.some((c) => c.name === name)) {
-            warnings.push(
-              `[pyreon-native] router \`${key}\`: guard \`${name}\` takes no parameter and returns a value, so PMTC reads it as a component. Give it the target parameter (\`function ${name}(to) { … }\`). It is dropped, so the navigation is NOT gated on iOS/Android.`,
-            )
+      mapRouterGuards(decl, ctx, (guard, site) => {
+        if (guard.kind === 'expr') return guard
+        const fn = guardFunction(guard.name, site, component, components, ctx)
+        if (fn === undefined) return undefined
+        // A hook of another file or of the component is passed on as it is written.
+        if (fn === 'as written') return guard
+        const declared = fn.returnType.kind === 'boolean'
+        if (!lowerGuardFn(fn, site, ctx)) {
+          // A hook left out leaves nothing behind: its synthesized helper existed only to be this hook, and emitted
+          // half-lowered it would not compile. A named function is the author's own and stays.
+          if (fn.name.startsWith('__pyreonGuard')) ctx.helperFns.splice(ctx.helperFns.indexOf(fn), 1)
 
-            return false
-          }
-          if (fn === undefined || lowerGuardFn(fn, key, warnings, guardsToCheck)) return true
-          // A dropped INLINE guard leaves nothing behind: its synthesized helper existed only to be this guard, and
-          // emitted half-lowered it would not compile. A named function is the author's own and stays.
-          if (name.startsWith('__pyreonGuard')) helperFns.splice(helperFns.indexOf(fn), 1)
-
-          return false
-        })
-        if (kept.length > 0) decl[key] = kept
-        else delete decl[key]
-        for (const name of kept) {
-          const fn = helperFns.find((h) => h.name === name)
-          if (fn !== undefined && fn.params.length === 0 && !(decl.zeroArgGuards ?? []).includes(name)) {
-            decl.zeroArgGuards = [...(decl.zeroArgGuards ?? []), name]
-          }
+          return undefined
         }
-      }
+        if (!HOOK_FIELDS.has(site.field) && !toCheck.has(fn)) toCheck.set(fn, { site, declared })
+
+        return { kind: 'fn', name: fn.name, ...(fn.params.length === 0 ? { zeroArg: true } : {}) }
+      })
     }
   }
 
-  return guardsToCheck
+  return toCheck
+}
+
+/** Why a guard cannot read `name` of this file: a statement that native leaves out gives it another value. */
+function writtenLater(name: string, ctx: ParseCtx): string | undefined {
+  const statement = writtenAtLoad(name, ownSource(ctx))
+
+  return statement === undefined
+    ? undefined
+    : `\`${name}\`, which it reads, gets another value from a statement of the module (${placeOf(statement)}), and that does not run on iOS/Android. Give it the value where it is declared.`
+}
+
+/** The file-level function a guard name stands for. */
+function guardFunction(
+  name: string,
+  site: GuardSite,
+  component: ComponentIR,
+  components: readonly ComponentIR[],
+  ctx: ParseCtx,
+): FunctionDecl | 'as written' | undefined {
+  const isHook = HOOK_FIELDS.has(site.field)
+  const inline = site.route === undefined ? `\`${site.field}: [() => ${name}()]\`` : `\`${site.field}: () => ${name}()\``
+  if (component.decls.some((d) => 'name' in d && d.name === name) || declarationsAround(ctx.programAst!, site.node).has(name)) {
+    if (isHook) return 'as written'
+
+    return rejectGuard(
+      site,
+      `\`${name}\` belongs to the component \`${component.name}\`, and a native guard runs outside it. Declare it at module level` +
+        (site.route === undefined ? '.' : `, or call it in an inline arrow: ${inline}.`),
+      ctx,
+    )
+  }
+  const helper = ctx.helperFns.find((h) => h.name === name)
+  if (helper !== undefined) return helper
+  if (components.some((c) => c.name === name)) {
+    return rejectGuard(site, `\`${name}\` is read as a component or a hook. Give it a guard's name and shape (\`function canEnter(to) { … }\`).`, ctx)
+  }
+  const binding = ctx.moduleBindings.get(name)
+  if (binding?.kind === 'import') {
+    if (isHook) return 'as written'
+
+    const withPath = site.route === undefined ? `\`${site.field}: [(to): boolean => ${name}(to.path)]\`` : `\`${site.field}: (to): boolean => ${name}(to.path)\``
+
+    return rejectGuard(site, `\`${name}\` is imported from \`${binding.module}\`, and a native guard receives the target path, not the route object. Call it in an inline guard: ${inline}, or ${withPath} with a function that takes the path.`, ctx)
+  }
+  const written = isHook ? undefined : writtenLater(name, ctx)
+  if (written !== undefined) return rejectGuard(site, written, ctx)
+  // A module-level `const guard = () => …` / `= function () { … }` is a closure natively, so its guard is a function of
+  // its own.
+  for (const node of (ctx.programAst?.body as AnyNode[] | undefined) ?? []) {
+    for (const d of topLevelDeclarators(node as AstNode) as readonly AnyNode[]) {
+      const init = d.id?.name === name ? unwrapTypeLayers(d.init as AnyNode | undefined) : undefined
+      if (init?.type !== 'ArrowFunctionExpression' && init?.type !== 'FunctionExpression') continue
+      const mark = ctx.warnings.length
+      const helperName = guardHelper(init, site, ctx)
+      ctx.warnings.length = isHook ? ctx.warnings.length : mark
+
+      return helperName === undefined ? undefined : ctx.helperFns.find((h) => h.name === helperName)
+    }
+  }
+  if (isHook) return 'as written'
+
+  return rejectGuard(site, `\`${name}\` is not a function this file declares in a form the compiler lowers. Declare it at module level: \`function ${name}(to: { path: string }): boolean { … }\`.`, ctx)
 }
 
 /** Whether a returned expression can evaluate to a string literal — through `? :` branches and `&&` / `||` / `??`. */
@@ -5539,24 +6623,17 @@ function returnsString(e: unknown): boolean {
   return false
 }
 
-function lowerGuardFn(
-  fn: Extract<DeclIR, { kind: 'function' }>,
-  key: string,
-  warnings: string[],
-  guardsToCheck?: Set<Extract<DeclIR, { kind: 'function' }>>,
-): boolean {
+function lowerGuardFn(fn: FunctionDecl, site: GuardSite, ctx: ParseCtx): boolean {
   const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
-  const drop = (why: string): false => {
-    warnings.push(
-      `[pyreon-native] router \`${key}\`: ${label} ${why} It is dropped, so the navigation is NOT gated on iOS/Android.`,
-    )
-
-    return false
-  }
+  const drop = (why: string): false => rejectGuard(site, `${label} ${why}`, ctx) ?? false
+  if (fn.async === true) return drop('is async; a native guard answers synchronously. Load the state first, and read it here.')
   const to = fn.params[0]?.name
   const from = fn.params[1]?.name
   if (fn.params.length > 2) return drop('takes more than (to, from).')
+  // `(to: string)` is a guard written for native alone; every other parameter is the web's route object.
+  const takesPath = fn.params[0]?.type.kind === 'string'
   const otherMembers = new Set<string>()
+  let readsRoute = false
   let readsFrom = false
   let redirects = false
   const visit = (node: unknown): void => {
@@ -5579,7 +6656,7 @@ function lowerGuardFn(
         return
       }
       if (obj === to) otherMembers.add(String(n.property))
-    }
+    } else if (n.kind === 'identifier' && to !== undefined && n.name === to) readsRoute = true
     if (n.kind === 'identifier' && from !== undefined && n.name === from) readsFrom = true
     if (n.kind === 'return' && n.expr !== undefined && returnsString(n.expr)) redirects = true
     for (const v of Object.values(n)) visit(v)
@@ -5590,10 +6667,11 @@ function lowerGuardFn(
       `reads ${[...otherMembers].map((m) => `\`${to}.${m}\``).join(', ')}; a native guard receives only the target path (\`${to}.path\`).`,
     )
   }
+  if (readsRoute && !takesPath) return drop(`reads \`${to}\` itself; a native guard receives only the target path (\`${to}.path\`).`)
   if (readsFrom) return drop(`reads \`${from}\`; a native guard receives only the target.`)
   if (fn.params.length === 2) fn.params.length = 1
   if (fn.params[0] !== undefined) fn.params[0].type = { kind: 'string' }
-  if (key === 'beforeEach') {
+  if (!HOOK_FIELDS.has(site.field)) {
     // A web guard may also return a redirect path (or nothing). Native answers allow/block only, so anything the body
     // can return that is not a boolean is refused by name rather than emitted into a `-> Bool` it cannot fit. Returning
     // nothing ALLOWS on the web (a bare `return`, `return undefined`, or falling off the end), so those return `true`.
@@ -5601,13 +6679,28 @@ function lowerGuardFn(
     // returning `pathFor()` returns whatever that helper does.
     if (redirects) return drop(GUARD_NOT_BOOLEAN)
     fn.returnType = { kind: 'boolean' }
-    guardsToCheck?.add(fn)
-  }
+  } else if (fn.returnType.kind === 'unknown') runForEffect(fn.body)
 
   return true
 }
 
-const GUARD_NOT_BOOLEAN = 'can return something other than true / false (a redirect path?); a native guard answers allow or block.'
+const GUARD_NOT_BOOLEAN =
+  'can return something other than true / false; a native guard answers allow or block. Return a boolean, and navigate with `router.replace(…)` where the state changes.'
+
+/** Nobody reads what a hook returns: `(to) => track(to.path)` runs the call, whatever its type. */
+function runForEffect(body: StatementIR[]): void {
+  const visit = (list: StatementIR[]): void => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!
+      if (s.kind === 'return' && s.expr !== undefined) {
+        const last = list === body && i === body.length - 1
+        list.splice(i, 1, { kind: 'expr', expr: s.expr }, ...(last ? [] : [{ kind: 'return' as const }]))
+      }
+      for (const child of childStatementLists(s)) visit(child)
+    }
+  }
+  visit(body)
+}
 
 /** A guard's bare `return` / `return undefined` returns `true`, and so does a body that can end without returning. */
 function allowWhenNothingIsReturned(body: StatementIR[]): void {
@@ -5626,51 +6719,110 @@ function allowWhenNothingIsReturned(body: StatementIR[]): void {
 }
 
 /**
- * The second half of a `beforeEach` guard's lowering, run once every helper's return type is inferred: each return
- * must be a boolean. `inferReturnType` sees through calls to other helpers now, so `return pathFor()` (a path) is
- * refused like `return '/login'` — before, a return the inference could not type was accepted and declared `Bool`.
+ * The second half of a guard function's lowering, run once every helper's return type is inferred: each return must be
+ * a boolean. `inferReturnType` sees through calls to other helpers now, so `return pathFor()` (a path) is refused like
+ * `return '/login'`. A result the compiler cannot type (a call into another file) is left to the native build, which
+ * accepts nothing but a boolean from a function declared to return one; without the author's own `: boolean` it is named.
  */
-function checkGuardReturns(
-  components: readonly { decls: DeclIR[] }[],
-  helperFns: Extract<DeclIR, { kind: 'function' }>[],
-  guards: ReadonlySet<Extract<DeclIR, { kind: 'function' }>>,
-  warnings: string[],
-  inferCtx: ReturnType<typeof buildInferenceCtx>,
-): void {
-  for (const fn of guards) {
-    if (!helperFns.includes(fn)) continue
+function checkGuardReturns(guards: ReadonlyMap<FunctionDecl, { site: GuardSite; declared: boolean }>, ctx: ParseCtx, inferCtx: InferenceCtx): void {
+  for (const [fn, { site, declared }] of guards) {
     const allowing = structuredClone(fn.body)
     carryIrSideTables(fn.body, allowing)
     allowWhenNothingIsReturned(allowing)
-    if (inferReturnType(fn.params, allowing, inferCtx).kind === 'boolean') {
-      fn.body = allowing
+    const result = inferReturnType(fn.params, allowing, inferCtx).kind
+    const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
+    if (result !== 'boolean' && result !== 'unknown') {
+      rejectGuard(site, `${label} ${GUARD_NOT_BOOLEAN}`, ctx)
       continue
     }
-    // Not a guard natively: the function keeps its own body and the type it returns, or is dropped when that has none.
-    const own = inferReturnType(fn.params, fn.body, inferCtx)
-    if (own.kind === 'unknown') helperFns.splice(helperFns.indexOf(fn), 1)
-    else fn.returnType = own
-    const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
-    warnings.push(
-      `[pyreon-native] router \`beforeEach\`: ${label} ${GUARD_NOT_BOOLEAN} It is dropped, so the navigation is NOT gated on iOS/Android.`,
-    )
-    if (fn.name.startsWith('__pyreonGuard') && helperFns.includes(fn)) helperFns.splice(helperFns.indexOf(fn), 1)
-    for (const c of components) {
-      for (const d of c.decls) {
-        if (d.kind !== 'router' || d.beforeEach === undefined) continue
-        d.beforeEach = d.beforeEach.filter((n) => n !== fn.name)
-        if (d.beforeEach.length === 0) delete d.beforeEach
-        if (d.zeroArgGuards !== undefined) d.zeroArgGuards = d.zeroArgGuards.filter((n) => n !== fn.name || (d.afterEach ?? []).includes(n))
-      }
+    if (result === 'unknown' && !declared) {
+      ctx.warnings.push(
+        `[pyreon-native] ${guardSiteName(site)}: the compiler cannot tell what ${label} returns, and the native build fails if it is not a boolean. If it is a boolean, annotate it: \`(to): boolean => …\`; otherwise return a comparison.`,
+      )
     }
+    fn.body = allowing
   }
 }
 
+/** A function at file level names nothing a component declares. */
+const NO_LOCALS: ReadonlyMap<string, object> = new Map()
+
+/** What a guard cannot run although it lowers: a `JSON.parse` no position gave a type, and anything that waits. */
+function lostToAGuard(node: object): string | undefined {
+  if ((node as { kind?: unknown }).kind !== 'await') return untypedJsonParse(node)
+
+  return 'It waits (`await`), and a native guard answers synchronously. Load the state first, and read it here.'
+}
+
 /**
- * Global-guards helper — the guard names on a `beforeEach: [fn1, (to) => …]` / `afterEach: [fn1]` field of the
- * createRouter config. A named reference is kept as is; an inline function is synthesized into a file-level helper
- * (see `inlineGuardHelper`) and its generated name kept. Anything else is warned and dropped.
+ * The third: every declaration a guard reaches lowers completely, or the guard is refused with what the parser said
+ * about it (`guard-reach.ts`). Names it reads from other files are returned for `compiler.ts`, which holds those files
+ * to the same rule. `roots` are the names a guard in another file reads from this one.
  */
+function checkGuardBodies(
+  file: Pick<ParseResult, 'components' | 'moduleDecls' | 'moduleItems' | 'enums' | 'structs'>,
+  roots: readonly GuardRead[],
+  ctx: ParseCtx,
+  componentCtx: (c: ComponentIR) => InferenceCtx,
+): GuardReads | undefined {
+  const reads = new Map<string, { from: string; words: Set<string> }>()
+  const spelled = new Set<string>()
+  const items = new Map(file.moduleItems.map((item) => [item.name, item]))
+  const fileDecls = new Map<string, object>([...file.moduleDecls, ...ctx.helperFns].map((d) => [d.name, d]))
+  const declared = new Set([...fileDecls.keys(), ...items.keys(), ...[...file.enums, ...file.structs].map((t) => t.name)])
+  const follow = (root: unknown, local: ReadonlyMap<string, object>, refuse: (why: string) => void, from?: GuardRead): void => {
+    const { lost, names, words } = followGuard(root, { local, decls: fileDecls, items }, lostToAGuard, from?.words)
+    if (lost !== undefined) {
+      const own = lost.name === undefined || lost.name === from?.name || lost.name.startsWith('__pyreonGuard')
+      refuse(own ? unloweredPart(lost.warnings) : `\`${lost.name}\`, which it runs, does not lower completely. ${lost.warnings.join(' ')}`)
+    }
+    for (const word of words) spelled.add(word)
+    for (const name of names) {
+      const written = declared.has(name) ? writtenLater(name, ctx) : undefined
+      if (written !== undefined) refuse(written)
+      const binding = fileDecls.has(name) ? undefined : ctx.moduleBindings.get(name)
+      if (binding?.kind === 'import') reads.set(name, { from: binding.module, words: new Set([...(reads.get(name)?.words ?? []), ...words]) })
+      else if (binding !== undefined && !declared.has(name)) {
+        refuse(`\`${name}\`, which it reads, has no native form. Declare it as a function (\`function ${name}(…) { … }\`) or a constant the compiler lowers.`)
+      }
+    }
+  }
+  for (const root of roots) {
+    const refuse = (why: string): never => {
+      throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}: \`${root.name}\`, which a route guard reads, cannot be lowered to iOS/Android: ${why}`)
+    }
+    if (!declared.has(root.name)) refuse('it has no native form. Declare it as a function or a constant the compiler lowers.')
+    follow({ kind: 'identifier', name: root.name }, NO_LOCALS, refuse, root)
+  }
+  for (const component of file.components) {
+    const local = new Map<string, object>()
+    for (const d of component.decls) if (d.kind !== 'router' && 'name' in d) local.set(d.name, d)
+    for (const decl of component.decls) {
+      if (decl.kind !== 'router') continue
+      mapRouterGuards(decl, ctx, (guard, site) => {
+        if (HOOK_FIELDS.has(site.field)) return guard
+        if (guard.kind === 'expr' && notBoolean(guard.expr, componentCtx(component))) return rejectGuard(site, GUARD_NOT_BOOLEAN, ctx)
+        const refuse = (why: string): unknown => rejectGuard(site, why, ctx)
+        if (guard.kind === 'fn') follow({ kind: 'identifier', name: guard.name }, NO_LOCALS, refuse)
+        else follow(guard.expr, local, refuse)
+
+        return guard
+      })
+    }
+  }
+
+  return spelled.size === 0 ? undefined : { imports: [...reads].map(([name, { from, words }]) => ({ name, from, words: [...words].sort() })), words: spelled }
+}
+
+/** Whether an expression's value is known to be something other than a boolean, in any of its branches. */
+function notBoolean(e: ExprIR, inferCtx: InferenceCtx): boolean {
+  if (e.kind === 'ternary') return notBoolean(e.then, inferCtx) || notBoolean(e.otherwise, inferCtx)
+  if (e.kind === 'logical') return notBoolean(e.left, inferCtx) || notBoolean(e.right, inferCtx)
+  const type = inferType(e, inferCtx)
+
+  return type.kind !== 'boolean' && type.kind !== 'unknown'
+}
+
 /**
  * The array literal inside `tabs: routerTabs([...])`, or undefined (with a
  * warning naming the fix) for any other shape. A bare array is the pre-0.54
@@ -5760,131 +6912,67 @@ function warnRouterStartPosition(arg: AnyNode | undefined, warnings: string[]): 
   )
 }
 
-function tryExtractGuardRefArray(
-  arg: AnyNode | undefined,
-  key: string,
-  warnings?: string[],
-  ctx?: ParseCtx,
-): string[] {
-  if (!arg || arg.type !== 'ObjectExpression') return []
-  const props = arg.properties as AnyNode[] | undefined
-  if (!props) return []
-  const prop = props.find((p) => p?.type === 'Property' && staticPropKey(p) === key)
-  if (!prop) return []
-  const value = prop.value as AnyNode | undefined
-  if (!value || value.type !== 'ArrayExpression') return []
-  const out: string[] = []
-  for (const el of (value.elements as AnyNode[] | undefined) ?? []) {
-    if (el?.type === 'Identifier' && typeof el.name === 'string') {
-      out.push(el.name as string)
-      continue
-    }
-    // An inline guard becomes a synthesized file-level helper, referenced by name like any other — the emitters and
-    // runtimes see exactly the shape a named guard has. Warned and dropped (inside) when it cannot be one.
-    if (ctx && (el?.type === 'ArrowFunctionExpression' || el?.type === 'FunctionExpression')) {
-      const name = inlineGuardHelper(el, key, ctx)
-      if (name !== undefined) out.push(name)
-      continue
-    }
-    // Anything else (a member access, a call) is NOT lowered. Dropping it
-    // SILENTLY is the wrong failure mode — an inline `beforeEach: [(to) =>
-    // isAuthed()]` would leave the navigation ungated on native with no signal,
-    // a security foot-gun. Warn by name so the author extracts it to a named
-    // function (`beforeEach: [authGuard]`, which DOES lower) instead of shipping
-    // an unguarded route. This upholds the compiler's invariant: outside the
-    // lowered subset the failure mode is a named warning, never a silent drop.
-    if (warnings && el) {
-      const shape =
-        el.type === 'ArrowFunctionExpression' || el.type === 'FunctionExpression'
-          ? 'an inline function'
-          : el.type === 'MemberExpression'
-            ? 'a member expression'
-            : `a ${String(el.type)}`
-      warnings.push(
-        `[pyreon-native] router \`${key}\`: ${shape} guard is not lowered to native — ` +
-          `global router guards accept a NAMED function reference (\`${key}: [authGuard]\`). ` +
-          `It is dropped, so the navigation is NOT gated on iOS/Android. ` +
-          `Use a named function or an inline arrow.`,
-      )
-    }
-  }
-
-  return out
-}
-
 /**
  * Parse a literal array of route-config objects into RouteIR[]. Shared by
  * the top-level `routes:` extraction and the nested `children:` recursion
- * (Phase 3 nested routes). Conservative: any non-literal / wrong-shape
- * element bails the WHOLE array to null (the compiler never emits a partial
- * route table) — same discipline as the original tryExtractRoutes.
+ * (Phase 3 nested routes). A route the compiler cannot read may carry a
+ * guard, so it is refused (`guardedFields`); one it can read but cannot render
+ * (no static `path`, nothing to show) bails the WHOLE array to null with a
+ * warning — the compiler never emits a partial route table.
  */
-function parseRouteArray(arr: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | null {
-  if (!arr || arr.type !== 'ArrayExpression') return null
+function parseRouteArray(arr: AnyNode, ctx: ParseCtx): RouteIR[] | null {
+  const unreadable = (node: AnyNode, what: string): never => {
+    throw new Error(
+      `[Pyreon] ${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: ${what} cannot be lowered to iOS/Android: the native router is built at compile time, and what the compiler cannot read may carry a guard. Write each route as an inline \`{ path, component }\` object in an array literal.`,
+    )
+  }
+  if (arr.type !== 'ArrayExpression') unreadable(arr, `the route list \`${sourceOf(arr, ctx)}\``)
   const out: RouteIR[] = []
-  for (const el of (arr.elements as AnyNode[] | undefined) ?? []) {
-    if (!el || el.type !== 'ObjectExpression') {
-      ctx.warnings.push(
-        `A \`createRouter\` route is not an object literal (${el ? el.type : 'a hole'}) — the native router table is built at compile time, and the compiler never emits a partial one, so this router has NO routes on iOS/Android. Write each route as an inline \`{ path, component }\` object.`,
-      )
-
-      return null
-    }
-    const elProps = el.properties as AnyNode[] | undefined
-    if (!elProps) return null
-    let path: string | undefined
+  for (const item of (arr.elements as (AnyNode | null)[] | undefined) ?? []) {
+    const el = unwrapTypeLayers(item ?? undefined)
+    if (el?.type !== 'ObjectExpression') unreadable(item ?? arr, item === null ? 'an empty slot in a route list' : `the route \`${sourceOf(item!, ctx)}\``)
+    const fields = guardedFields(el!, 'a `createRouter` route', ctx)
+    // A shared constant (`path: ADMIN_PATH`) is as static as an inline literal, and is the ordinary way to
+    // write a path that a guard or a `navigate()` call also names.
+    const pathNode = unwrapTypeLayers(fields.get('path'))
+    const path = staticStringArg(pathNode, ctx) ?? undefined
+    const unresolvedPath = path === undefined && pathNode !== undefined ? sourceOf(pathNode, ctx) : undefined
     let component: ExprIR | undefined
     let redirect: string | undefined
-    let guard: ExprIR | undefined
+    let guards: RouteGuardIR[] = []
     let children: RouteIR[] | undefined
     let loader: ExprIR | undefined
     let loaderUsesParams = false
-    let unresolvedPath: string | undefined
-    for (const p of elProps) {
-      if (p?.type !== 'Property') continue
-      // A computed key could be `path` / `component` / a guard — unknowable,
-      // and the compiler never emits a partial route table: bail, by name.
-      if (hasDynamicKey(p)) {
-        warnDynamicKey(p, 'createRouter route', ctx)
-        return null
-      }
-      const key = staticPropKey(p)
-      if (key === 'path') {
-        // A shared constant (`path: ADMIN_PATH`) is as static as an inline literal, and is the ordinary way to
-        // write a path that a guard or a `navigate()` call also names.
-        const resolved = staticStringArg(p.value, ctx)
-        if (resolved !== null) path = resolved
-        else if (p.value) unresolvedPath = ctx.source.slice(p.value.start as number, p.value.end as number)
-      } else if (key === 'component') {
-        component = parseExpr(p.value, ctx)
+    for (const [key, value] of fields) {
+      const site: GuardSite = { field: key, route: path ?? unresolvedPath ?? '(no path)', node: value }
+      const natively = EXIT_FIELDS.get(key)
+      if (natively !== undefined) refuseLoaderExit(value, site, natively, ctx)
+      if (key === 'component') {
+        component = parseExpr(value, ctx)
       } else if (key === 'redirect') {
-        // Phase 3 — only a literal redirect target is captured. Function
-        // redirects / `throw redirect()` are a later arc; they leave
-        // `redirect` undefined here so the route still needs a component.
-        const resolved = staticStringArg(p.value, ctx)
-        if (resolved !== null) redirect = resolved
-      } else if (key === 'beforeEnter') {
-        // Phase 3 — boolean guard. Only an arrow with an EXPRESSION body
-        // (`() => isAuthed()`) is captured; the body becomes the inline
-        // dispatch condition. Block-body / async / throw-redirect guards
-        // leave `guard` undefined → the route emits unguarded.
-        const v = p.value
-        if (v?.type === 'ArrowFunctionExpression' && v.body && v.body.type !== 'BlockStatement') {
-          guard = parseExpr(v.body, ctx)
-        } else if (v?.type === 'ArrowFunctionExpression' && v.body?.type === 'BlockStatement') {
-          // Round-3 audit fix: a block-body arrow guard silently emits
-          // an UNGUARDED route. Path is captured at this point (we're
-          // inside the `path === '…'` branch's sibling), so name it in
-          // the warning so the path forward is obvious.
-          ctx.warnings.push(
-            `Per-route \`beforeEnter\` guard for ${path !== undefined ? `route "${path}"` : 'a route'} is a block-body arrow — only expression-body arrows (\`() => isAuthed()\`) are extracted; this route emits UNGUARDED. Use the expression-body form or move the logic into a named function called from an expression-body arrow (\`() => checkAccess()\`).`,
+        const target = unwrapTypeLayers(value)
+        if (isNullishLiteral(target)) continue
+        const resolved = staticStringArg(target, ctx)
+        if (resolved === null) {
+          rejectGuard(
+            site,
+            `\`${sourceOf(target!, ctx)}\` is not a path known at compile time, and a native redirect is resolved there. Use a string literal or a module-level \`const X = '/path'\`; where the target depends on state, guard the route with \`beforeEnter\`.`,
+            ctx,
           )
         }
+        redirect = resolved!
+      } else if (key === 'beforeEnter') {
+        guards = parseGuards(value, site, ctx)
+      } else if (key === 'middleware') {
+        refuseMiddleware(site, ctx)
+      } else if (key === 'beforeLeave') {
+        if (!isNullishLiteral(unwrapTypeLayers(value))) rejectGuard(site, 'a native router has no hook for leaving a route.', ctx)
       } else if (key === 'children') {
-        // Phase 3 nested routes — recurse into the child array. A non-literal
-        // / wrong-shape children array yields null → treated as no children
+        // Phase 3 nested routes — recurse into the child array. One with a route
+        // the compiler cannot render yields null → treated as no children
         // (the parent still needs its own component to render something).
-        const parsed = parseRouteArray(p.value, ctx)
+        const list = unwrapTypeLayers(value)
+        const parsed = isNullishLiteral(list) ? null : parseRouteArray(list!, ctx)
         if (parsed !== null && parsed.length > 0) children = parsed
       } else if (key === 'loader') {
         // Phase 3 — per-route data loader. EXPRESSION-body arrows only; the
@@ -5899,7 +6987,12 @@ function parseRouteArray(arr: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | n
         // used for anything OTHER than `ctx.params` (e.g. `ctx.request`) has
         // no value source — both leave `loader` undefined + warn (the route
         // renders with no loader; `useLoaderData()` returns nil).
-        const v = p.value
+        const v = unwrapTypeLayers(value)
+        if (v !== undefined && !isNullishLiteral(v) && v.type !== 'ArrowFunctionExpression') {
+          ctx.warnings.push(
+            `Route \`loader\` for ${path !== undefined ? `route "${path}"` : 'a route'} is not an inline arrow, so this route emits with NO loader. Call the function from one: \`loader: () => load()\`.`,
+          )
+        }
         if (v?.type === 'ArrowFunctionExpression') {
           const paramCount = Array.isArray(v.params) ? v.params.length : 0
           const ctxName =
@@ -5931,6 +7024,9 @@ function parseRouteArray(arr: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | n
           }
         }
       }
+      else if (LEFT_OUT_FIELDS.has(key) && !isNullishLiteral(unwrapTypeLayers(value))) {
+        ctx.warnings.push(`[pyreon-native] ${guardSiteName(site)} has no native form and is left out on iOS/Android: ${LEFT_OUT_FIELDS.get(key)}`)
+      }
       // Other RouteRecord fields (name, meta, etc.) are intentionally
       // ignored — the rest extends when a real app needs it.
     }
@@ -5958,7 +7054,7 @@ function parseRouteArray(arr: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | n
     const route: RouteIR = { path }
     if (component !== undefined) route.component = component
     if (redirect !== undefined) route.redirect = redirect
-    if (guard !== undefined) route.guard = guard
+    if (guards.length > 0) route.guards = guards
     if (children !== undefined) route.children = children
     if (loader !== undefined) route.loader = loader
     if (loaderUsesParams) route.loaderUsesParams = true
@@ -5968,19 +7064,17 @@ function parseRouteArray(arr: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | n
   return out
 }
 
-/**
- * Parse `const fn = (params) => { body }` into a `function` DeclIR.
- * Handles both arrow body forms:
- *   - BlockStatement: multi-statement → StatementIR[] verbatim
- *   - Expression body: wraps in `[{ kind: 'return', expr }]`
- */
-function withoutPluginAliases<T>(bindings: readonly AnyNode[], ctx: ParseCtx, run: () => T): T {
-  const saved = ctx.pluginAliases
-  ctx.pluginAliases = new Map(saved)
+/** `run` with every name that `bindings` declare hidden: in there it is that declaration, not the part of a service or store it names outside. */
+function withoutAliases<T>(bindings: readonly AnyNode[], ctx: ParseCtx, run: () => T): T {
+  const { pluginAliases, hookFieldAliases } = ctx
+  ctx.pluginAliases = new Map(pluginAliases)
+  ctx.hookFieldAliases = new Map(hookFieldAliases)
   const hide = (node: AnyNode | undefined): void => {
     if (!node) return
-    if (node.type === 'Identifier') ctx.pluginAliases.delete(node.name as string)
-    else if (node.type === 'AssignmentPattern') hide(node.left as AnyNode)
+    if (node.type === 'Identifier') {
+      ctx.pluginAliases.delete(node.name as string)
+      ctx.hookFieldAliases.delete(node.name as string)
+    } else if (node.type === 'AssignmentPattern') hide(node.left as AnyNode)
     else if (node.type === 'RestElement') hide(node.argument as AnyNode)
     else if (node.type === 'ArrayPattern')
       for (const element of node.elements as AnyNode[]) hide(element)
@@ -5992,18 +7086,23 @@ function withoutPluginAliases<T>(bindings: readonly AnyNode[], ctx: ParseCtx, ru
   try {
     return run()
   } finally {
-    ctx.pluginAliases = saved
+    ctx.pluginAliases = pluginAliases
+    ctx.hookFieldAliases = hookFieldAliases
   }
 }
 
+/**
+ * Parse `const fn = (params) => { body }` into a `function` DeclIR.
+ * Handles both arrow body forms:
+ *   - BlockStatement: multi-statement → StatementIR[] verbatim
+ *   - Expression body: wraps in `[{ kind: 'return', expr }]`
+ */
 function tryFunctionDecl(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
 ): Extract<DeclIR, { kind: 'function' }> {
-  return withoutPluginAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () =>
-    tryFunctionDeclBody(name, arrow, ctx),
-  )
+  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx)))
 }
 
 function tryFunctionDeclBody(
@@ -6106,19 +7205,7 @@ function tryFunctionDeclBody(
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
   if (body.type === 'BlockStatement') {
-    const outerParams = ctx.blockParams
-    const outerCollections = ctx.blockCollectionParams
-    const outerArrays = ctx.blockArrayParams
-    ctx.blockParams = new Set(params.map((p) => p.name))
-    ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
-    ctx.blockArrayParams = new Set(params.filter((p) => p.type.kind === 'array').map((p) => p.name))
-    try {
-      stmts = parseStatementBlock(body, ctx)
-    } finally {
-      ctx.blockParams = outerParams
-      ctx.blockCollectionParams = outerCollections
-      ctx.blockArrayParams = outerArrays
-    }
+    stmts = parseBlockWithParams(body, params, ctx)
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
     // `{ return expr }` for uniformity. The emitter pattern-matches
@@ -6144,6 +7231,22 @@ function tryFunctionDeclBody(
 /** A top-level `{}` that becomes a value: it has no native lowering (see its push site in `parseExpr`). */
 const EMPTY_OBJECT_LITERAL_WARNING =
   'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.'
+
+/**
+ * The value a binding of type `type` starts with. `{}` for a record (`const r: Record<string, V> = {}`,
+ * `signal<Record<string, V>>({})`) is an empty MAP on both targets, typed by the binding, not the Void value the
+ * EMPTY-object warning is about, so that warning does not apply to it (#5022).
+ */
+function parseInitialOf(type: TypeIR, node: AnyNode, ctx: ParseCtx): ExprIR {
+  const mark = ctx.warnings.length
+  const init = parseExpr(node, ctx)
+  if (unwrapOptionalType(type).kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
+    const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
+    if (at !== -1) ctx.warnings.splice(at, 1)
+  }
+
+  return init
+}
 
 /**
  * An un-annotated `let u = undefined` (or `= null`) has no type of its own: Swift's bare `nil` needs a contextual
@@ -6186,13 +7289,14 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
 
   ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 0) + 1
   try {
-    return withoutPluginAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
+    return withoutAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
   } finally {
     ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 1) - 1
   }
 }
 
-function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
+/** `scope`: the block the statements stand in, when `block` holds one of them only. */
+function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block): StatementIR[] {
   const out: StatementIR[] = []
   for (const stmt of (block.body as AnyNode[] | undefined) ?? []) {
     // Multi-declarator (`const a = 1, b = 2`) → split into N single-decl
@@ -6211,12 +7315,18 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
       // leaving every later read of `b` undeclared.
       for (const d of stmt.declarations as AnyNode[]) {
         out.push(
-          ...parseStatementBlock(
+          ...parseStatementBlockBody(
             { type: 'BlockStatement', body: [{ ...stmt, declarations: [d] }] },
             ctx,
+            scope,
           ),
         )
       }
+      continue
+    }
+    const copies = stmt.type === 'VariableDeclaration' ? bindParts((stmt.declarations as AnyNode[])[0]!, stmt.kind as string, scope, ctx) : undefined
+    if (copies !== undefined) {
+      out.push(...copies)
       continue
     }
     // Body-local object destructure — `const { x, y } = <expr>` inside a
@@ -6346,7 +7456,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
     const parsed = parseStatement(stmt, ctx)
     if (parsed) {
       out.push(parsed)
-      if (parsed.kind === 'let' && typeof stmt.start === 'number') statementLines.set(parsed, lineOfOffset(ctx.source, stmt.start as number))
+      if (parsed.kind === 'let' && typeof stmt.start === 'number') statementOffsets.set(parsed, stmt.start as number)
     }
   }
   splitAbsenceGuards(out)
@@ -6368,18 +7478,27 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
       `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
-  for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
-          params: ctx.blockParams ?? new Set(),
-          handles: ctx.referenceHandles ?? new Set(),
-          collections: new Set([...(ctx.collectionBindings ?? []), ...(ctx.blockCollectionParams ?? [])]),
-          arrays: new Set([...(ctx.arrayBindings ?? []), ...(ctx.blockArrayParams ?? [])]),
-        }) : []) {
+  const verdict = bodyLevel
+    ? aliasedValueLocalWarnings(out, {
+        params: ctx.blockParams ?? new Set(),
+        handles: ctx.referenceHandles ?? new Set(),
+        collections: unshadowed(ctx.collectionBindings, ctx.blockParams, ctx.blockCollectionParams),
+        arrays: unshadowed(ctx.arrayBindings, ctx.blockParams, ctx.blockArrayParams),
+        collectionFields: ctx.blockCollectionFields,
+        freshCollectionCalls: unshadowed(ctx.freshCollectionFunctions, ctx.blockParams, undefined),
+        handedOnCollections: ctx.handedOnCollections,
+      })
+    : { warnings: [], errors: [] }
+  // A `Map` / `Set` write the check could not prove reaches the only copy stops the compile: on iOS it would change a
+  // copy with no sign of it (#5340, until reference semantics, #5305).
+  if (verdict.errors.length > 0) throw new Error(verdict.errors.map((e) => `[Pyreon] ${ctx.filename ?? 'input.tsx'}: ${e}`).join('\n'))
+  for (const w of verdict.warnings) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
   applyDestructureAbsenceToLets(out, (s, m) => {
-    const line = statementLines.get(s)
-    const where = line === undefined ? '' : `${ctx.filename ?? 'input.tsx'}:${line}: `
+    const offset = statementOffsets.get(s)
+    const where = offset === undefined ? '' : `${ctx.filename ?? 'input.tsx'}:${writtenLocation(ctx.source, offset).split(':')[0]}: `
     const message = `${where}${m}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   })
@@ -6387,31 +7506,20 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   return out
 }
 
-/** The source line of each parsed `let`, for warnings that name where a binding is declared. */
-const statementLines = new WeakMap<StatementIR, number>()
-
-/** Line starts per source text (computed once per text), for offset → 1-based line. */
-const lineStartCache = new Map<string, number[]>()
-
-function lineOfOffset(source: string, offset: number): number {
-  let starts = lineStartCache.get(source)
-  if (starts === undefined) {
-    starts = [0]
-    for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) starts.push(i + 1)
-    // One entry is enough: parses are sequential, and the text of the previous file is not needed again.
-    lineStartCache.clear()
-    lineStartCache.set(source, starts)
-  }
-  let lo = 0
-  let hi = starts.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    if (starts[mid]! <= offset) lo = mid
-    else hi = mid - 1
-  }
-
-  return lo + 1
+/**
+ * The file's bindings of one kind a body sees, plus its own parameters of that kind. A parameter of the same name
+ * shadows the file's binding (#5178): it is that kind only when its own type says so.
+ */
+function unshadowed(
+  file: ReadonlySet<string> | undefined,
+  params: ReadonlySet<string> | undefined,
+  ofKind: ReadonlySet<string> | undefined,
+): ReadonlySet<string> {
+  return new Set([...[...(file ?? [])].filter((n) => params?.has(n) !== true), ...(ofKind ?? [])])
 }
+
+/** The source offset of each parsed `let`, for warnings that name where a binding is declared. */
+const statementOffsets = new WeakMap<StatementIR, number>()
 
 /**
  * Kotlin's List has no `add` — a local ARRAY literal that later receives a
@@ -6805,7 +7913,7 @@ function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       ? ((head.declarations as AnyNode[] | undefined) ?? []).map((decl) => decl.id as AnyNode)
       : []
 
-  return withoutPluginAliases(bindings, ctx, () => parseStatementBody(node, ctx))
+  return withoutAliases(bindings, ctx, () => parseStatementBody(node, ctx))
 }
 
 function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
@@ -6854,14 +7962,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         return { kind: 'declare', name: declName, declaredType }
       }
       if (declaredType === undefined) return { kind: 'let', name: declName, expr: parseExpr(d.init, ctx) }
-      const mark = ctx.warnings.length
-      const init = parseExpr(d.init, ctx)
-      // `const r: Record<string, V> = {}` is an empty MAP on both targets (the annotation types it), not the Void
-      // value the EMPTY-object warning is about, so that warning does not apply to it (#5022).
-      if (declaredType.kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
-        const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
-        if (at !== -1) ctx.warnings.splice(at, 1)
-      }
+      const init = parseInitialOf(declaredType, d.init as AnyNode, ctx)
 
       return { kind: 'let', name: declName, expr: typeJsonParse(init, declaredType), declaredType }
     }
@@ -6905,6 +8006,8 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         const op = inner.operator as string
         const SUPPORTED = ['=', '+=', '-=', '*=', '/=', '%=']
         if (SUPPORTED.includes(op)) {
+          warnAssignedParameter(inner.left, ctx)
+
           return {
             kind: 'assign',
             target: parseExpr(inner.left, ctx),
@@ -7026,13 +8129,15 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       // `case` labels share the following body (label grouping → Swift
       // `case "a", "b":` / Kotlin `"a", "b" ->`). A trailing `break` per
       // case is stripped — Swift/Kotlin don't fall through, so JS
-      // fall-through beyond label-grouping is NOT modeled (the common
-      // break-terminated shape is what real code writes).
+      // fall-through beyond label-grouping is NOT modeled, and NAMED
+      // (`runsPastEnd`): the common break-terminated shape is what real
+      // code writes.
       const discriminant = parseExpr(node.discriminant, ctx)
       const cases: { tests: ExprIR[]; body: StatementIR[] }[] = []
       let pendingTests: ExprIR[] = []
       let pendingDefault = false
-      for (const sc of (node.cases as AnyNode[] | undefined) ?? []) {
+      const written = (node.cases as AnyNode[] | undefined) ?? []
+      for (const [at, sc] of written.entries()) {
         const isDefault = sc.test === null || sc.test === undefined
         if (isDefault) pendingDefault = true
         else pendingTests.push(parseExpr(sc.test, ctx))
@@ -7050,12 +8155,22 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
           if (st.type === 'BlockStatement') flat.push(...((st.body as AnyNode[] | undefined) ?? []))
           else flat.push(st)
         }
-        // strip a case-level `break` (no fall-through on either target)
-        const kept = flat.filter((st) => !(st.type === 'BreakStatement' && !st.label))
+        if (at < written.length - 1 && runsPastEnd(flat)) {
+          ctx.warnings.push(
+            `\`case ${isDefault ? 'default' : sourceOf(sc.test, ctx)}\` can run on into the next case, and a native \`switch\` / \`when\` ends each case where the next begins. End it with \`break\` or \`return\`, and repeat what both cases do.`,
+          )
+        }
+        // A case-level `break` ends the case (no fall-through on either target); nothing after it runs.
+        const end = flat.findIndex((st) => st.type === 'BreakStatement' && !st.label)
+        const kept = end === -1 ? flat : flat.slice(0, end)
         const body = parseStatementBlock({ type: 'BlockStatement', body: kept }, ctx)
         cases.push({ tests: pendingDefault ? [] : pendingTests, body })
         pendingTests = []
         pendingDefault = false
+      }
+      // Labels at the end with no statements do nothing; left out, their values would take the `default`.
+      if (pendingTests.length > 0 && !pendingDefault && cases.some((c) => c.tests.length === 0)) {
+        ctx.warnings.push('The last `case` of a `switch` has no statements, and natively its value would run the `default`. Give it a `break`, and write `default` last.')
       }
 
       return { kind: 'switch', discriminant, cases }
@@ -7068,6 +8183,21 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       ctx.warnings.push(`Unsupported statement: ${node.type}.`)
       return null
   }
+}
+
+/** Whether control can reach the end of a statement list: no statement of it always returns, throws, breaks or continues. */
+function runsPastEnd(statements: readonly AnyNode[]): boolean {
+  const ends = (s: AnyNode | null | undefined): boolean => {
+    if (!s) return false
+    if (s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BreakStatement' || s.type === 'ContinueStatement') return true
+    if (s.type === 'BlockStatement') return !runsPastEnd(s.body as AnyNode[])
+    if (s.type === 'IfStatement') return ends(s.consequent) && ends(s.alternate)
+    if (s.type === 'TryStatement') return ends(s.finalizer) || (ends(s.block) && (!s.handler || ends(s.handler.body)))
+
+    return false
+  }
+
+  return !statements.some(ends)
 }
 
 /** Parse a loop/branch body that may be a `BlockStatement` or a single statement. */
@@ -7097,6 +8227,18 @@ function errorConstructionMessage(arg: AnyNode): AnyNode | null | undefined {
   return args[0] ?? null
 }
 
+/** The message of a `throw` that lowers, `null` for one without; `undefined` for a value with no native shape. */
+function thrownMessage(arg: AnyNode): AnyNode | null | undefined {
+  const fromCtor = errorConstructionMessage(arg)
+  if (fromCtor !== undefined) return fromCtor
+
+  return (arg.type === 'Literal' && typeof arg.value === 'string') || arg.type === 'TemplateLiteral' ? arg : undefined
+}
+
+/** Whether `throw arg` lowers: a message, or a rethrow of what a `catch` around it binds. */
+const throwLowers = (arg: AnyNode, file: RouteSource): boolean =>
+  thrownMessage(arg) !== undefined || (arg.type === 'Identifier' && declaredAt(arg.name as string, arg, file)?.node.type === 'CatchClause')
+
 /**
  * `throw new Error(message)` / `throw 'message'` / a rethrow of the enclosing `catch` binding. Anything else — an
  * arbitrary object, an error value held in some other variable — has no portable native shape and is NAMED rather
@@ -7104,16 +8246,11 @@ function errorConstructionMessage(arg: AnyNode): AnyNode | null | undefined {
  */
 function parseThrow(arg: AnyNode | undefined, ctx: ParseCtx): StatementIR | null {
   if (arg === undefined) return null
+  if (isRedirectCall(unwrapTypeLayers(arg), ctx)) refuseThrownRedirect(arg, ctx)
   if (arg.type === 'Identifier' && _catchParams.includes(arg.name as string)) {
     return { kind: 'throw', rethrow: arg.name as string }
   }
-  const fromCtor = errorConstructionMessage(arg)
-  const msgNode =
-    fromCtor !== undefined
-      ? fromCtor
-      : (arg.type === 'Literal' && typeof arg.value === 'string') || arg.type === 'TemplateLiteral'
-        ? arg
-        : undefined
+  const msgNode = thrownMessage(arg)
   if (msgNode === undefined) {
     ctx.warnings.push(
       `\`throw\` lowers to native for \`throw new Error(message)\` (any \`…Error\` constructor), a string, or rethrowing the enclosing \`catch\` binding — this one throws some other value, so it was dropped and the code after it would keep running. Throw an \`Error\` with a message instead.`,
@@ -7130,7 +8267,7 @@ function parseThrow(arg: AnyNode | undefined, ctx: ParseCtx): StatementIR | null
     // A non-string message is stringified, as `new Error(x)` does.
     message: isText ? parsed : { kind: 'call', callee: { kind: 'identifier', name: 'String' }, args: [parsed] },
     // `throw 'plain'` throws the string itself, which describes itself without the `Error: ` prefix.
-    ...(fromCtor === undefined ? { raw: true } : {}),
+    ...(msgNode === arg ? { raw: true } : {}),
   }
 }
 
@@ -7149,7 +8286,7 @@ function parseTry(node: AnyNode, ctx: ParseCtx): StatementIR | null {
     const paramName = param?.type === 'Identifier' ? (param.name as string) : undefined
     if (paramName !== undefined) _catchParams.push(paramName)
     try {
-      const catchBody = parseLoopBody(handler.body as AnyNode, ctx)
+      const catchBody = withoutAliases(param ? [param] : [], ctx, () => parseLoopBody(handler.body as AnyNode, ctx))
       out.catchBody = paramName !== undefined ? rewriteCaughtMessage(catchBody, paramName) : catchBody
     } finally {
       if (paramName !== undefined) _catchParams.splice(_catchParams.lastIndexOf(paramName), 1)
@@ -7230,6 +8367,45 @@ const TS_UTILITY_TYPE_SET: ReadonlySet<string> = new Set(TS_UTILITY_TYPE_NAMES)
  *  sites is ONE thing to fix, and ten identical lines bury the other findings. */
 function warnOnce(ctx: ParseCtx, message: string): void {
   if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
+}
+
+/** A function body parsed with its parameters in scope for the ownership check (names, collections, arrays, fields). */
+function parseBlockWithParams(body: AnyNode, params: readonly { name: string; type: TypeIR }[], ctx: ParseCtx): StatementIR[] {
+  const outer = [ctx.blockParams, ctx.blockCollectionParams, ctx.blockArrayParams, ctx.blockCollectionFields] as const
+  ctx.blockParams = new Set(params.map((p) => p.name))
+  ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
+  ctx.blockArrayParams = new Set(params.filter((p) => p.type.kind === 'array').map((p) => p.name))
+  ctx.blockCollectionFields = collectionFieldPaths(params, ctx)
+  try {
+    return parseStatementBlock(body, ctx)
+  } finally {
+    ;[ctx.blockParams, ctx.blockCollectionParams, ctx.blockArrayParams, ctx.blockCollectionFields] = outer
+  }
+}
+
+/** `b.m`, `b.inner.s`: each field path of a parameter whose declared type is a `Map` / `Set` (three levels deep). */
+function collectionFieldPaths(params: readonly { name: string; type: TypeIR }[], ctx: ParseCtx): ReadonlySet<string> {
+  const out = new Set<string>()
+  const walk = (prefix: string, t: TypeIR, depth: number): void => {
+    const shape = depth < 3 ? resolveObjectShape(stripNullish(t), ctx) : undefined
+    for (const f of shape?.fields ?? []) {
+      const ft = stripNullish(f.type)
+      if (isCollectionType(ft)) out.add(`${prefix}.${f.name}`)
+      else walk(`${prefix}.${f.name}`, ft, depth + 1)
+    }
+  }
+  for (const p of params) walk(p.name, p.type, 0)
+
+  return out
+}
+
+/** The collection TypeIR a `Map` / `Set` type reference names, or undefined (another name, or the file's own type). */
+function collectionTypeOf(name: string, args: readonly TypeIR[], ctx: ParseCtx): TypeIR | undefined {
+  if (ctx.objectTypeAliases.has(name)) return undefined
+  if ((name === 'Map' || name === 'ReadonlyMap') && args.length === 2) return { kind: 'map', key: args[0]!, value: args[1]! }
+  if ((name === 'Set' || name === 'ReadonlySet') && args.length === 1) return { kind: 'set', element: args[0]! }
+
+  return undefined
 }
 
 /**
@@ -7407,11 +8583,11 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       return { kind: 'undefined' }
     case 'TSAnyKeyword':
     case 'TSUnknownKeyword':
-    case 'TSVoidKeyword':
     case 'TSNeverKeyword':
-      // Top/bottom types — degrade to `unknown` IR (emits as `Any` /
-      // `Any?` per target). Phase 1 may refine the void/never cases.
+      // Top/bottom types — degrade to `unknown` IR (emits as `Any` / `Any?` per target).
       return { kind: 'unknown' }
+    case 'TSVoidKeyword':
+      return { kind: 'unknown', isVoid: true }
     case 'TSArrayType':
       return { kind: 'array', element: parseTypeAnnotation(node.elementType, ctx) }
     case 'TSParenthesizedType':
@@ -7430,6 +8606,8 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       // "Unknown type annotation" warning.) `keyof` / `unique` have no native
       // form and stay warned — by name, so the fix is nameable.
       if (node.operator === 'readonly') return parseTypeAnnotation(node.typeAnnotation, ctx)
+      const key = constantReadType(node, ctx.moduleStaticExprs)
+      if (key !== undefined) return key
       ctx.warnings.push(
         `\`${node.operator}\` types have no native form in PMTC — spell the concrete type (a string-literal union for \`keyof\`).`,
       )
@@ -7558,6 +8736,10 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       // `ReadonlyArray<T>` is the long spelling of `readonly T[]` — the same
       // runtime array, lowered as one (see the TSTypeOperator case).
       if (name === 'ReadonlyArray' && args.length === 1) return { kind: 'array', element: args[0]! }
+      // `Map<K, V>` / `Set<T>` (and their read-only spellings) are the collection types every other position already
+      // lowers to (`PyreonMap` / `MutableMap`), unless the file declares its own type of that name (#5169).
+      const collection = collectionTypeOf(name, args, ctx)
+      if (collection !== undefined) return collection
       // A `Date` is its epoch milliseconds natively (date-lowering.ts); the mark keeps a `Date` FIELD crossing JSON as
       // its ISO string (date-json.ts).
       if (name === 'Date' && args.length === 0) return { kind: 'number', float: true, date: true }
@@ -7582,6 +8764,8 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       if (args.length === 0) {
         const fn = ctx.fnTypeAliases.get(name)
         if (fn !== undefined) return fn
+        const plain = plainAliasType(name, ctx)
+        if (plain !== undefined) return plain
       }
 
       return { kind: 'typeRef', name, args }
@@ -7623,33 +8807,100 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
 
       return { kind: 'unknown' }
     }
-    default:
+    default: {
+      const read = constantReadType(node, ctx.moduleStaticExprs) ?? memberReadType(node, ctx)
+      if (read !== undefined) return read
       ctx.warnings.push(`Unknown type annotation: ${node.type}.`)
+
       return { kind: 'unknown' }
+    }
+  }
+}
+
+/** `Todo['id']` over an object type this file declares: the type of that field. */
+function memberReadType(node: AnyNode, ctx: ParseCtx): TypeIR | undefined {
+  if (node.type !== 'TSIndexedAccessType' || node.objectType?.type !== 'TSTypeReference') return undefined
+  const fields = ctx.objectTypeAliases.get(node.objectType.typeName?.name as string)?.fields
+
+  return fields?.find((f) => f.name === node.indexType?.literal?.value)?.type
+}
+
+/** Alias body → whether it is a plain type: one a reference can be read as, with no declaration of its own. */
+function isPlainAliasBody(body: AnyNode | undefined): boolean {
+  switch (body?.type) {
+    case 'TSParenthesizedType':
+      return isPlainAliasBody(body.typeAnnotation as AnyNode | undefined)
+    case 'TSStringKeyword':
+    case 'TSNumberKeyword':
+    case 'TSBooleanKeyword':
+    case 'TSLiteralType':
+    case 'TSArrayType':
+    case 'TSTypeOperator':
+    case 'TSTypeQuery':
+    case 'TSIndexedAccessType':
+    case 'TSTypeReference':
+    case 'TSFunctionType':
+      return true
+    case 'TSUnionType': {
+      const present = (body.types as AnyNode[]).filter((t) => t.type !== 'TSNullKeyword' && t.type !== 'TSUndefinedKeyword')
+
+      return present.length === 1 ? isPlainAliasBody(present[0]) : present.every((t) => t.type === 'TSLiteralType' || t.type.endsWith('Keyword'))
+    }
+    default:
+      return false
+  }
+}
+
+/** `type Int = number`, `type Double = number`: the documented way to pick a native number type. The name IS the type. */
+const NATIVE_SCALARS: ReadonlySet<string> = new Set(['Int', 'Long', 'Double', 'Float', 'Bool', 'Boolean', 'String'])
+
+/** See `ParseCtx.plainAliases`. An alias with type parameters keeps its name (it is not one type). */
+function collectPlainAliases(body: AnyNode[]): Map<string, AnyNode> {
+  const out = new Map<string, AnyNode>()
+  for (const node of body) {
+    const alias = node.type === 'ExportNamedDeclaration' ? (node.declaration as AnyNode | undefined) : node
+    if (alias?.type !== 'TSTypeAliasDeclaration' || alias.typeParameters?.params?.length > 0) continue
+    const type = alias.typeAnnotation as AnyNode | undefined
+    const name = alias.id.name as string
+    if (type !== undefined && isPlainAliasBody(type) && !NATIVE_SCALARS.has(name)) out.set(name, type)
+  }
+
+  return out
+}
+
+/**
+ * The type a reference to the plain alias `name` is read as, or undefined when it keeps its name: an enum, an alias of
+ * an object type (it names a struct), one that reads itself (`type Json = string | Json[]`).
+ */
+function plainAliasType(name: string, ctx: ParseCtx): TypeIR | undefined {
+  const body = ctx.plainAliases?.get(name)
+  if (body === undefined || ctx.enumTypeNames.has(name)) return undefined
+  const { plainAliases, warnings } = ctx
+  const own: string[] = []
+  // Without itself, so a self reference inside the body ends as the bare name.
+  ctx.plainAliases = new Map([...plainAliases!].filter(([n]) => n !== name))
+  ctx.warnings = own
+  try {
+    const type = parseTypeAnnotation(body, ctx)
+
+    return type.kind === 'object' ? undefined : type
+  } finally {
+    ctx.plainAliases = plainAliases!
+    ctx.warnings = warnings
+    // One alias is read at every use of it; what is wrong with its body is said once.
+    for (const w of own) if (!warnings.includes(w)) warnings.push(w)
   }
 }
 
 /**
- * Source location ("line:col", 1-based) of an oxc node, derived from its
- * byte offset into the parse source. oxc AST nodes carry `.start`/`.end` but
- * no `.loc`, so we scan newlines up to the offset. Used to point every
+ * Source location ("line:col", 1-based) of an oxc node in the file as it is
+ * written: the parsed text can have renamed or copied parts in it. oxc AST
+ * nodes carry `.start`/`.end` but no `.loc`. Used to point every
  * "unsupported construct" diagnostic at the EXACT site instead of a bare
  * node-type name. Returns "?:?" when the offset is absent.
  */
 function locOf(node: AnyNode, ctx: ParseCtx): string {
-  const off = typeof node?.start === 'number' ? node.start : -1
-  if (off < 0) return '?:?'
-  let line = 1
-  let lastNl = -1
-  const n = Math.min(off, ctx.source.length)
-  for (let i = 0; i < n; i++) {
-    if (ctx.source.charCodeAt(i) === 10) {
-      line++
-      lastNl = i
-    }
-  }
-
-  return `${line}:${off - lastNl}`
+  return typeof node?.start === 'number' ? writtenLocation(ctx.source, node.start) : '?:?'
 }
 
 /**
@@ -7763,7 +9014,31 @@ function unsupportedExpr(
   return fallback
 }
 
+/**
+ * Whether the call `callee()` at `node` reads a value that stays the same within one expression: a signal, a computed,
+ * or a field that a library's declaration reads by a call (`q.error()`).
+ */
+function readsOneValue(callee: ExprIR, node: AnyNode, ctx: ParseCtx): boolean {
+  const owner = callee.kind === 'member' ? callee.object : callee
+  if (owner.kind !== 'identifier' || ctx.programAst === undefined) return false
+  const near = declarationsAround(ctx.programAst, node).get(owner.name)
+  const declared = near === undefined ? declarationsOf(ctx.programAst.body as AnyNode[]).get(owner.name) : near.node
+  const init = declared?.init as AnyNode | null | undefined
+  const decl = init && ctx.pluginDecls.get(init)
+  if (callee.kind === 'member') return decl?.kind === 'ext' && pluginCallReadType(decl, callee.property) !== undefined
+  const made = init?.callee as AnyNode | undefined
+
+  return decl?.kind === 'signal' || decl?.kind === 'computed' || (made?.type === 'Identifier' && (made.name === 'signal' || made.name === 'computed'))
+}
+
 function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
+  const expr = parseExprBody(node, ctx)
+  recordSourceOffset(expr, node.start)
+
+  return expr
+}
+
+function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
   switch (node.type) {
     case 'Literal':
     case 'NumericLiteral':
@@ -7832,11 +9107,13 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // are ever in this map, so no previously-compiling code can change.
       {
         const fieldAlias = ctx.hookFieldAliases.get(node.name as string)
-        if (fieldAlias !== undefined) return destructureAccess(fieldAlias.object, fieldAlias.path)
+        if (fieldAlias !== undefined) return recordWrittenName(destructureAccess(fieldAlias.object, fieldAlias.path), node.name as string)
       }
 
       return { kind: 'identifier', name: node.name as string }
     case 'CallExpression': {
+      const frozen = frozenLiteral(node)
+      if (frozen !== undefined) return parseExpr(frozen, ctx)
       // `Date.parse` / `Date.UTC` and the Date methods (`d.getFullYear()`, `d.toISOString()`, …) — see date-lowering.ts.
       {
         const date = lowerDateNode(node, (n) => parseExpr(n, ctx), dateIsShadowed(ctx))
@@ -7904,6 +9181,10 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       const callee =
         irName === undefined ? parsedCallee : { kind: 'identifier' as const, name: irName }
       const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
+      const [each] = args
+      if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {
+        args[0] = { ...each, stmts: withoutReturnedValues(each.stmts) }
+      }
       // `node.optional` is set for the `f?.()` link of an optional chain
       // (oxc wraps the chain in a ChainExpression; each call carries its own
       // optional flag). Threaded to the emit → Swift `f?(args)` / Kotlin
@@ -7962,12 +9243,11 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       }
       const compOp = compMap[op]
       if (compOp) {
-        return {
-          kind: 'comparison',
-          op: compOp,
-          left: parseExpr(node.left, ctx),
-          right: parseExpr(node.right, ctx),
-        }
+        const cmp: Extract<ExprIR, { kind: 'comparison' }> = { kind: 'comparison', op: compOp, left: parseExpr(node.left, ctx), right: parseExpr(node.right, ctx) }
+        // `===` / `!==` tell `null` from `undefined`; `==` / `!=` do not (nil-only.ts).
+        if (op === '===' || op === '!==') cmp.strict = true
+
+        return cmp
       }
       // `e instanceof Error` on a `catch` binding — the idiomatic narrowing TypeScript requires (the binding is
       // `unknown`). Natively every caught value IS an error (only an `Error` or a string can be thrown, both lowered to
@@ -8026,20 +9306,21 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // these as prefix unary verbatim. Other unary operators (`typeof`,
       // `void`, `delete`) don't have idiomatic native equivalents —
       // warn + degrade. `++` / `--` are UpdateExpression, not Unary.
-      const known: ('!' | '-' | '+' | '~')[] = ['!', '-', '+', '~']
+      // `typeof x` is the word for x's static type (typeof-lowering.ts); the emitters name a type they cannot say.
+      const known: ('!' | '-' | '+' | '~' | 'typeof')[] = ['!', '-', '+', '~', 'typeof']
       const op = node.operator as string
       if (!(known as readonly string[]).includes(op)) {
         return unsupportedExpr(
           ctx,
           node,
           `Unary operator \`${op}\``,
-          'only `!`, `-`, `+` and `~` are supported on native.',
+          'only `!`, `-`, `+`, `~` and `typeof` are supported on native.',
         )
       }
 
       return {
         kind: 'unary',
-        op: op as '!' | '-' | '+' | '~',
+        op: op as '!' | '-' | '+' | '~' | 'typeof',
         argument: parseExpr(node.argument, ctx),
       }
     }
@@ -8059,12 +9340,10 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         )
       }
 
-      return {
-        kind: 'logical',
-        op: op as '&&' | '||' | '??',
-        left: parseExpr(node.left, ctx),
-        right: parseExpr(node.right, ctx),
-      }
+      const left = parseExpr(node.left, ctx)
+      const right = parseExpr(node.right, ctx)
+
+      return (op === '??' ? undefined : eitherNilTest(op as '&&' | '||', left, right, (callee) => readsOneValue(callee, node, ctx))) ?? { kind: 'logical', op: op as '&&' | '||' | '??', left, right }
     }
     case 'SpreadElement': {
       // Array spread: `[...todos(), newTodo]`. Inside an ArrayExpression's
@@ -8102,10 +9381,25 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         )
       }
 
+      warnAssignedParameter(node.argument, ctx)
+
       return { kind: 'update', op, argument: parseExpr(node.argument, ctx), ...(node.prefix === true ? { prefix: true as const } : {}) }
     }
+    case 'FunctionExpression': {
+      // `function (x) { … }` and method shorthand (`{ purchase(p) { … } }`, a Property with `method: true` whose value
+      // is a FunctionExpression) are a closure whenever the body does not depend on what an arrow lacks: its own
+      // `this`, `arguments`, its own name (recursion) or a generator. Lowered as the block-bodied arrow it then is.
+      if (node.generator !== true && !functionNeedsOwnBinding(node)) {
+        return parseExpr({ ...node, type: 'ArrowFunctionExpression', expression: false, id: null }, ctx)
+      }
+      ctx.warnings.push(
+        `[${locOf(node, ctx)}] A \`function\` expression that uses its own \`this\`, \`arguments\` or name, or is a generator, is not supported in native (PMTC): a native closure has none of them. Use an arrow function, and pass what it needs as parameters.`,
+      )
+
+      return { kind: 'literal', value: '' }
+    }
     case 'ArrowFunctionExpression': {
-      return withoutPluginAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
+      return withoutAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
         // A DESTRUCTURED callback param (`.map(([k, v]) => k)` /
         // `.map(({ id }) => id)`) has no lowering — the filter below keeps
         // only identifier params, so pre-fix the body referenced UNBOUND
@@ -8312,6 +9606,17 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       const fields: { name: string; value: ExprIR; afterSpreads?: number }[] = []
       const spreads: ExprIR[] = []
       for (const p of properties) {
+        // A getter or setter is a Property whose value is a FunctionExpression, like a method. Natively the field is a
+        // stored value, so the function became the field itself (`total: { … }` in a number field). Named instead.
+        if (p.type === 'Property' && (p.kind === 'get' || p.kind === 'set')) {
+          const key = staticPropKey(p) ?? '[…]'
+          ctx.warnings.push(
+            p.kind === 'get'
+              ? `[${locOf(p, ctx)}] A getter in an object literal (\`get ${key}() { … }\`) is not supported in native (PMTC): a native field holds a value and runs no code when it is read, so the field was left out. Write the value (\`${key}: …\`), or a function its readers call (\`${key}: () => …\`).`
+              : `[${locOf(p, ctx)}] A setter in an object literal (\`set ${key}(v) { … }\`) is not supported in native (PMTC): assigning a native field runs no code, so the setter was left out. Write a function its writers call (\`set${key.charAt(0).toUpperCase()}${key.slice(1)}: (v) => { … }\`).`,
+          )
+          continue
+        }
         // A COMPUTED key (`{ [k]: v }`) has `computed: true`; its `key` is the
         // key EXPRESSION, not a static name. Pre-fix the `p.key?.name` check
         // below matched an identifier-keyed computed prop (`{ [k]: 1 }` where
@@ -9102,9 +10407,182 @@ export function destructureBindings(pattern: AnyNode): Map<string, DestructureSt
   return walk(pattern, []) && out.size > 0 ? out : undefined
 }
 
+/**
+ * What `node` reads natively when it names a part of a store, a service or a module's instance: `cart.store`,
+ * `useCart().store.add`, `auth.signOut`, or another name for one. Each of them is one native object that stands under the
+ * name in `pluginAliases`, a service and an instance under their own. `isTaken`: a pattern reads the parts, so `node` may
+ * be the service itself (`const { signOut } = auth`).
+ */
+function partRead(node: AnyNode | undefined, ctx: ParseCtx, isTaken: boolean): ExprIR | undefined {
+  const fields: string[] = []
+  let at = unwrapTypeLayers(node)
+  for (; at?.type === 'MemberExpression' && at.computed !== true && at.optional !== true; at = unwrapTypeLayers(at.object)) fields.unshift(at.property.name as string)
+  const isHookCall = at?.type === 'CallExpression' && at.callee?.type === 'Identifier' && at.arguments.length === 0
+  const read = at?.type === 'Identifier' ? ctx.pluginAliases.get(at.name as string) : isHookCall ? ctx.aliasFactories.get(at!.callee.name as string)?.alias : undefined
+  if (read === undefined) return undefined
+  const isPart = isStoreRead(read, ctx) || (read.kind === 'identifier' ? isTaken || fields.length > 0 : fields.length === 0 && isServiceRead(read, ctx))
+  if (!isPart) return undefined
+
+  return fields.reduce<ExprIR>((object, property) => ({ kind: 'member', object, property }), structuredClone(read))
+}
+
+/** What `e` reads its members off: `cart` for `cart.store.total`. */
+function rootOf(e: ExprIR): ExprIR {
+  let root = e
+  while (root.kind === 'member') root = root.object
+
+  return root
+}
+
+/** Whether `e` is read off a service or an instance, which stand under their own name. */
+function isServiceRead(e: ExprIR, ctx: ParseCtx): boolean {
+  const root = rootOf(e)
+  if (root.kind !== 'identifier') return false
+  const own = ctx.pluginAliases.get(root.name)
+
+  return own?.kind === 'identifier' && own.name === root.name
+}
+
+/** Whether `e` starts at the call of a store hook. */
+function isStoreRead(e: ExprIR, ctx: ParseCtx): boolean {
+  const root = rootOf(e)
+
+  return root.kind === 'call' && root.callee.kind === 'identifier' && ctx.aliasFactories.has(root.callee.name)
+}
+
+/** The names of a `let` or `var` that the scope writes again. */
+const writtenAgain = (names: readonly string[], kind: string, scope: AnyNode | readonly AnyNode[]): ReadonlySet<string> =>
+  new Set(kind === 'const' ? [] : names.filter((name) => astReassignsIdent(scope as AnyNode, name)))
+
+/**
+ * `const add = cart.store.add`, `const { store } = useCart()`, `const out = auth.signOut`: names for parts of a store or
+ * a service (`partRead`). A part is read where its name is used, so an action keeps its call and a state its value.
+ *
+ * `scope` is where the names are declared. A `let` that is written again is a variable of its own. A part of a service may
+ * be a plain value, and then the name is declared: in a handler, which copies it there on the web, unless it is called;
+ * in the component when it is tested and never called, because Kotlin keeps `if (user !== null)` for a `val` and not for
+ * a read of the service. A function above the name can only read the part.
+ *
+ * Gives the copies that are left to declare, or undefined when `declarator` names no part and is declared as any other.
+ */
+function bindParts(declarator: AnyNode, kind: string, scope: AnyNode | readonly AnyNode[], ctx: ParseCtx): Extract<StatementIR, { kind: 'let' }>[] | undefined {
+  const id = declarator.id as AnyNode
+  const read = partRead(declarator.init as AnyNode | undefined, ctx, id.type === 'ObjectPattern')
+  if (read === undefined) return undefined
+  const bindings = id.type === 'Identifier' ? new Map([[id.name as string, []]]) : id.type === 'ObjectPattern' ? destructureBindings(id) : undefined
+  if (bindings === undefined || [...bindings.values()].some((path) => !path.every((step) => 'field' in step))) return undefined
+  const names = [...bindings.keys()]
+  // `let { copied, text } = clip` with `text` written again: that one is a variable of its own, the others stay parts.
+  const changed = writtenAgain(names, kind, scope)
+  if (changed.size > 0 && (Array.isArray(scope) || changed.size === names.length)) return undefined
+  const above = Array.isArray(scope) ? scope.slice(0, scope.findIndex((stmt) => stmt.type === 'VariableDeclaration' && stmt.declarations.includes(declarator))) : undefined
+  const isPart = (name: string): boolean =>
+    isStoreRead(read, ctx) ||
+    usesName(scope, name, declarator, 'call') ||
+    (above !== undefined && (!usesName(scope, name, declarator, 'test') || usesName(above, name, declarator, 'any')))
+  if (id.type === 'Identifier' && !isPart(id.name as string)) return undefined
+  const copies: Extract<StatementIR, { kind: 'let' }>[] = []
+  for (const [name, path] of bindings) {
+    const part = readPath(structuredClone(read), path)
+    if (changed.has(name)) copies.push({ kind: 'let', name, expr: part, mutable: true })
+    else if (isPart(name)) ctx.pluginAliases.set(name, part)
+    else if (usesName(scope, name, declarator, 'any')) copies.push({ kind: 'let', name, expr: part })
+  }
+
+  return copies
+}
+
+/** Each variable that the statements declare, with its `const`, `let` or `var`. */
+const declarators = (statements: readonly AnyNode[]): [declarator: AnyNode, kind: string][] =>
+  statements.flatMap((node) => (node.type === 'VariableDeclaration' ? (node.declarations as AnyNode[]).map((d): [AnyNode, string] => [d, node.kind as string]) : []))
+
+/** Puts what `body` creates with a hook under its own name, so that a name for a part of it holds above it too. */
+function nameServices(body: readonly AnyNode[], ctx: ParseCtx): void {
+  for (const [{ id, init }, kind] of declarators(body)) {
+    const callee = init?.type === 'CallExpression' ? init.callee : undefined
+    if (kind !== 'const' || id.type !== 'Identifier' || callee?.type !== 'Identifier' || !nativeLoweredHooks().has(callee.name as string)) continue
+    ctx.pluginAliases.set(id.name as string, { kind: 'identifier', name: id.name as string })
+  }
+}
+
+/** Where a value stands that is tested or read from: what Kotlin and Swift narrow. */
+const TESTED: Readonly<Record<string, readonly string[]>> = {
+  BinaryExpression: ['left', 'right'],
+  ConditionalExpression: ['test'],
+  IfStatement: ['test'],
+  LogicalExpression: ['left'],
+  MemberExpression: ['object'],
+  SwitchStatement: ['discriminant'],
+  UnaryExpression: ['argument'],
+  WhileStatement: ['test'],
+}
+
+/** The names that `node` binds for what is inside it: parameters, the declarations of a block, the head of a loop, a caught error. */
+function namesBoundBy(node: AnyNode): ReadonlySet<string> {
+  const names = new Set<string>()
+  const declared = (stmt: AnyNode | null | undefined): void => {
+    if (stmt?.type === 'VariableDeclaration') for (const d of stmt.declarations as AnyNode[]) collectPatternNames(d.id, names)
+    else if (stmt?.type === 'FunctionDeclaration') collectPatternNames(stmt.id, names)
+  }
+  if (node.type === 'BlockStatement') for (const stmt of node.body as AnyNode[]) declared(stmt)
+  else if (node.type === 'ForStatement') declared(node.init as AnyNode | null)
+  else if (node.type === 'ForOfStatement' || node.type === 'ForInStatement') declared(node.left as AnyNode)
+  else if (node.type === 'CatchClause' && node.param) collectPatternNames(node.param, names)
+  else if (Array.isArray(node.params)) for (const param of node.params as AnyNode[]) collectPatternNames(param, names)
+
+  return names
+}
+
+/** The parts of `node` where a name means a variable: `row.name` and `{ name: 1 }` name a field. */
+function partsWithNames(node: AnyNode): unknown[] {
+  if (node.computed !== true && node.type === 'MemberExpression') return [node.object]
+  if (node.computed !== true && node.type === 'Property') return [node.value]
+
+  return Object.values(node)
+}
+
+/**
+ * Whether the `name` that `declarator` declares in `scope` is called (`name()`), tested or read from (`TESTED`), or
+ * stands there in any way. An inner declaration of the same name is another one; what is done with a name for it
+ * (`const first = name`) is done with it, looked for in the block that declares it.
+ */
+function usesName(scope: AnyNode | readonly AnyNode[], name: string, declarator: AnyNode, how: 'call' | 'test' | 'any'): boolean {
+  const isIt = (node: AnyNode | null | undefined): boolean => {
+    const read = unwrapTypeLayers(node ?? undefined)
+    return read?.type === 'Identifier' && read.name === name
+  }
+  const visit = (value: unknown, around: readonly AnyNode[]): boolean => {
+    if (value === null || typeof value !== 'object' || value === declarator) return false
+    if (Array.isArray(value)) return value.some((item) => visit(item, around))
+    const node = value as AnyNode
+    const bound = namesBoundBy(node)
+    if (bound.has(name)) return false
+    if (how === 'any' ? isIt(node) : how === 'call' ? node.type === 'CallExpression' && isIt(node.callee) : TESTED[node.type]?.some((key) => isIt(node[key]))) return true
+    const isNameForIt = how !== 'any' && node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isIt(node.init) && (node.start as number) > (declarator.start as number)
+    const block = bound.size > 0 ? (Object.values(node) as AnyNode[]) : around
+
+    return (isNameForIt && usesName(around, node.id.name as string, node, how)) || partsWithNames(node).some((part) => visit(part, block))
+  }
+  const statements = (Array.isArray(scope) ? scope : (scope as AnyNode).body) as readonly AnyNode[]
+
+  return visit(statements, statements)
+}
+
+/** The constants of the file that hold what a call gave (`const cart = model(…).create()`). */
+const moduleInstances = (program: AnyNode): string[] =>
+  (program.body as AnyNode[]).flatMap((node) => {
+    const declaration = node.type === 'ExportNamedDeclaration' ? (node.declaration as AnyNode | null) : node
+    if (declaration?.type !== 'VariableDeclaration' || declaration.kind !== 'const') return []
+
+    return (declaration.declarations as AnyNode[]).flatMap((d) => (d.id?.type === 'Identifier' && unwrapTypeLayers(d.init as AnyNode | undefined)?.type === 'CallExpression' ? [d.id.name as string] : []))
+  })
+
 /** The IR for reading a destructured binding: its container followed by each step. */
-function destructureAccess(container: string, path: readonly DestructureStep[]): ExprIR {
-  let e: ExprIR = { kind: 'identifier', name: container }
+const destructureAccess = (container: string, path: readonly DestructureStep[]): ExprIR => readPath({ kind: 'identifier', name: container }, path)
+
+/** `from` with each step read off it. */
+function readPath(from: ExprIR, path: readonly DestructureStep[]): ExprIR {
+  let e = from
   for (const step of path) {
     if ('field' in step) e = { kind: 'member', object: e, property: step.field }
     else if ('index' in step)
@@ -9113,4 +10591,36 @@ function destructureAccess(container: string, path: readonly DestructureStep[]):
   }
 
   return e
+}
+
+/** Whether a `function` expression reads its own `this`, `arguments` or name, which an arrow would not give it. */
+function functionNeedsOwnBinding(fn: AnyNode): boolean {
+  const ownName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
+  let found = false
+  const visit = (n: unknown, nested: boolean): void => {
+    if (found || n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c, nested)
+      return
+    }
+    const node = n as AnyNode
+    // A nested `function` has its own `this` / `arguments`; an arrow shares them.
+    const inner = node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration'
+    if (!nested && (node.type === 'ThisExpression' || (node.type === 'Identifier' && node.name === 'arguments'))) {
+      found = true
+      return
+    }
+    if (ownName !== undefined && node.type === 'Identifier' && node.name === ownName) {
+      found = true
+      return
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'parent' || k === 'loc' || k === 'range') continue
+      visit(v, nested || inner)
+    }
+  }
+  visit(fn.params, false)
+  visit(fn.body, false)
+
+  return found
 }

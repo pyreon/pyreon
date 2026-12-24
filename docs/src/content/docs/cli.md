@@ -630,6 +630,7 @@ Codemods only make changes that keep behaviour the same, and skip `node_modules`
 | `router-tabs-function` | 0.54.0 | Wraps the `tabs` option of `createRouter` in `routerTabs(...)`. |
 | `form-use-form-fields` | 0.55.0 | Rewrites the removed `useForm({ fields: [field(…)] })` shape to `useForm({ initialValues, validators })` when the field definitions are inline or declared in the same file. |
 | `internal-exports-subpath` | 0.55.0 | Moves imports of the `_` internals and the compat plumbing that left the public entries to their new `./internal` and `@pyreon/core/compat` subpaths (same bindings). |
+| `native-compiler-validators` | 0.60.0 | Moves imports of the Swift and Kotlin validators (`validateSwift…`, `validateKotlin…`, `is…Available`) from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings). |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 

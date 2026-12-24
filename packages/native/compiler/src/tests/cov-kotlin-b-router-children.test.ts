@@ -42,15 +42,15 @@ export function App() {
 describe('the nested route dispatcher on Kotlin', () => {
   it('a beforeEnter becomes an if/else whose deny branch is the WILDCARD route, not a hardcoded string', () => {
     expect(dispatch(ROUTES)).toContain(
-      'PyreonRouter.matchPath(currentPath, "/shell/admin") != null -> if (isAdmin) Shell { Admin() } else Missing()',
+      'PyreonRouter.matchPath(__pyreonPath, "/shell/admin") != null -> if (isAdmin) Shell { Admin() } else Missing()',
     )
   })
 
   it('a PATTERN route binds params once and passes the typed param struct', () => {
     const d = dispatch(ROUTES)
-    expect(d).toContain('PyreonRouter.matchPath(currentPath, "/item/:id") != null -> {')
-    expect(d).toContain('val params = PyreonRouter.matchPath(currentPath, "/item/:id") ?: emptyMap()')
-    expect(d).toContain('Item(params = ItemParam(id = params["id"] ?: ""))')
+    expect(d).toContain('PyreonRouter.matchPath(__pyreonPath, "/item/:id") != null -> {')
+    expect(d).toContain('val __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/item/:id") ?: emptyMap()')
+    expect(d).toContain('Item(params = ItemParam(id = __pyreonParams["id"] ?: ""))')
   })
 
   it('a wildcard route also supplies the `else` branch', () => {
@@ -67,9 +67,9 @@ describe('the nested route dispatcher on Kotlin', () => {
     // `isLeafLayout` wins over the params invocation: a layout takes a content
     // lambda, not a params struct, so binding `params` here would be dead.
     const d = dispatch(ROUTES.replace(`path: '/shell'`, `path: '/shell/:tab'`))
-    expect(d).toContain('PyreonRouter.matchPath(currentPath, "/shell/:tab") != null -> {')
+    expect(d).toContain('PyreonRouter.matchPath(__pyreonPath, "/shell/:tab") != null -> {')
     expect(d).toContain('Shell {}')
-    expect(d.join('\n')).not.toContain('val params = PyreonRouter.matchPath(currentPath, "/shell/:tab")')
+    expect(d.join('\n')).not.toContain('val __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/shell/:tab")')
   })
 })
 
@@ -216,7 +216,7 @@ export function App() {
   ] })
   return <RouterProvider router={router}><RouterView /></RouterProvider>
 }`)
-    expect(d).toContain('else -> Text(text = "Pyreon Router: no route for ${currentPath}")')
+    expect(d).toContain('else -> Text(text = "Pyreon Router: no route for ${__pyreonPath}")')
   })
 
   it('a route component reached through a NAMESPACE object still receives the raw params map', () => {
@@ -235,7 +235,7 @@ export function App() {
   ] })
   return <RouterProvider router={router}><RouterView /></RouterProvider>
 }`)
-    expect(d).toContain('pages.Item(params = params)')
+    expect(d).toContain('pages.Item(params = __pyreonParams)')
   })
 
   it('a spread whose SOURCE itself carries a spread, and a spread on a non-user component, are both named', () => {
@@ -306,12 +306,11 @@ export function App() {
   return <RouterProvider router={router}><RouterView /></RouterProvider>
 }`
 
-  it('a literal→literal redirect becomes an alias branch; a PATTERN source is skipped', () => {
+  it('a redirect becomes an alias branch, and one from a PATTERN comes after every fixed path', () => {
     const d = dispatch(FLAT)
-    expect(d).toContain('PyreonRouter.matchPath(currentPath, "/old") != null -> Home()')
-    // `/gone/:id` carries a param the alias cannot rewrite at compile time, so
-    // it emits no branch — the `else` handles it as a no-match.
-    expect(d.join('\n')).not.toContain('/gone/:id')
-    expect(d).toContain('else -> Text(text = "Pyreon Router: no route for ${currentPath}")')
+    expect(d).toContain('PyreonRouter.matchPath(__pyreonPath, "/old") != null -> Home()')
+    const at = (path: string) => d.findIndex((l) => l.includes(`matchPath(__pyreonPath, "${path}")`))
+    expect(at('/gone/:id')).toBeGreaterThan(at('/old'))
+    expect(d).toContain('else -> Text(text = "Pyreon Router: no route for ${__pyreonPath}")')
   })
 })

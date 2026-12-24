@@ -1,0 +1,10 @@
+---
+'@pyreon/native-compiler': patch
+---
+
+Native: `Map` / `Set` locals and annotations build and are judged by the ownership check.
+
+- A `Map<K, V>` / `Set<T>` (or `ReadonlyMap` / `ReadonlySet`) type annotation lowers to `PyreonMap` / `PyreonSet` on Swift and `MutableMap` / `MutableSet` on Kotlin in every position (a file-scope binding, a parameter, a field, a return type), where it was emitted as written and failed to build (#5169). A file-scope `Map` / `Set` is a Swift `var`, so `set` / `add` on it builds.
+- The ownership check now knows a local holds a `Map` / `Set` from a helper with no return type, a ternary, a field of a typed parameter and a destructured field (#5172). Only a write the check PROVES reaches the only copy makes the local a Swift `var` (#5340): a collection created in the function, a ternary of such values, or a call of a file function that returns a new `Map` / `Set` on every path. A module `Map` / `Set` written itself is proven while the file never hands it on as a value. Every other `Map` / `Set` write is a compile error that names it, instead of a build that changes a copy on iOS. That covers a parameter, a module binding held by a local, a helper that returns a parameter or a module binding, a field, an element, a ternary that may pick a shared value, and a collection handed on earlier. Reference semantics are #5305. A `Map` / `Set` written through a field of a fresh literal local makes that local a Swift `var`. An optional `Map` / `Set` receiver lowers `?.size`, `?.has(k)` and `?.get(k)` to optional reads (they did not build on Swift). A callback that takes the collection itself as an argument is named.
+- The collection a `forEach` callback is handed (`m.forEach((v, k, all) => all.set(…))`) is the receiver itself, so its write is named; a parameter shadows the file's array or collection of the same name (#5178).
+- An object literal in an optional position (`f({ items: [1] })` where `f(o: O | undefined)`) is built as that type, not as another interface with the same fields (#5198).

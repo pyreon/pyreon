@@ -12,6 +12,9 @@
  * agrees with what the native build will see: the hook must be a store
  * `defineStore` declares in `from`, and `token` one of its string signals or
  * computeds. Each failure is a named "does NOT compile" warning on the module.
+ *
+ * A module the compiler refuses never reaches a plugin, and one whose store
+ * cannot be read is refused. `namingNativeAuth` runs the check beside the refusal.
  */
 import type { ResolvedNativeAuth } from '../core/config'
 
@@ -64,16 +67,50 @@ export interface NativeAuthCheck {
 
 /** The native-compiler plugin that checks `nativeAuth` in every module that sends its token. */
 export function nativeAuthCheck(auth: ResolvedNativeAuth): NativeAuthCheck {
-  const read = `${auth.store}().store.${auth.token}()`
-
   return {
     name: '@pyreon/lathe:native-auth',
     apiVersion: 2,
     transformIR(module, context) {
       // Only a module that sends the token: the literal `bearer(() => …)` Lathe writes.
-      if (!context.source.includes(`bearer(() => ${read})`)) return
+      if (!context.source.includes(tokenRead(auth))) return
       for (const problem of nativeAuthProblems(auth, module.moduleItems ?? [])) context.warn(problem)
     },
+  }
+}
+
+/** The token read of `auth`, as Lathe writes it into every native module. */
+const tokenRead = (auth: ResolvedNativeAuth): string => `bearer(() => ${auth.store}().store.${auth.token}())`
+
+/** The compiler's refusal of a module, with what is wrong with `nativeAuth`. */
+export class RefusedModule extends Error {
+  constructor(
+    refusal: Error,
+    readonly problems: readonly string[],
+  ) {
+    super(refusal.message, { cause: refusal })
+  }
+}
+
+type Transform = (
+  source: string,
+  options: { target: 'swift' | 'kotlin'; filename?: string; moduleIndex?: unknown },
+) => { code: string; warnings: string[] }
+
+/**
+ * `transform`, a compiler with `nativeAuthCheck`, whose refusal of a module also carries what that check says. The
+ * compiler names the import it cannot read; the check names the option of the config to correct. It sees the store in
+ * a module that only imports it, which the compiler has nothing to refuse in.
+ */
+export function namingNativeAuth(transform: Transform, auth: ResolvedNativeAuth): Transform {
+  return (source, options) => {
+    try {
+      return transform(source, options)
+    } catch (refusal) {
+      if (!(refusal instanceof Error) || !source.includes(tokenRead(auth))) throw refusal
+      const imported = source.split('\n').filter((line) => line.startsWith('import ') && line.includes(auth.store))
+
+      throw new RefusedModule(refusal, transform(`${imported.join('\n')}\n// ${tokenRead(auth)}\n`, options).warnings)
+    }
   }
 }
 
