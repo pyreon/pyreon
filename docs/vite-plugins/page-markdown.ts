@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
+import type { RobotsRule } from '@pyreon/zero/seo'
 import type { Plugin } from 'vite'
 import { fillVersions, releases } from './released-version'
 
@@ -11,6 +12,16 @@ import { fillVersions, releases } from './released-version'
  * `index.md` is not a page: `/docs` is the docs home.
  */
 const CONTENT = resolve(import.meta.dirname, '../src/content/docs')
+
+/**
+ * The site's robots.txt: everything is open, and the search engines leave out the Markdown, a second copy of each page.
+ * GitHub Pages sends no headers of ours, so a canonical or noindex header is not possible. The engines are named, because a
+ * rule for everybody would also stop the assistants that "Ask your AI" sends to these addresses.
+ */
+export const ROBOTS: RobotsRule[] = [
+  { userAgent: '*', allow: ['/'] },
+  ...['Googlebot', 'Bingbot', 'Yandex'].map((userAgent) => ({ userAgent, allow: ['/'], disallow: ['/docs/*.md$'] })),
+]
 
 const slugs = (): string[] =>
   readdirSync(CONTENT, { recursive: true, encoding: 'utf8' })

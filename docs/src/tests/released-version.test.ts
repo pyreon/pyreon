@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import pageMarkdown from '../../vite-plugins/page-markdown'
+import pageMarkdown, { ROBOTS } from '../../vite-plugins/page-markdown'
 import releasedVersion, { fillVersions, releases, releasesIn } from '../../vite-plugins/released-version'
 
 const REPO = resolve(import.meta.dirname, '../../..')
@@ -88,6 +88,23 @@ describe('the Markdown of a page', () => {
     for (const [name, text] of files) expect(text, name).not.toContain('{{@')
     expect(files.get('docs/upgrading-to-v1.md')).toContain(`upgrade --to ${RELEASES[0]} --exact`)
     expect(files.get('docs/guides/forms.md')).toBe(readFileSync(join(DOCS, 'guides/forms.md'), 'utf8'))
+  })
+
+  it('is left out by the search engines and open to everybody else', () => {
+    // The longest pattern that matches wins, `*` is any text and `$` the end (RFC 9309).
+    const isOpen = (agent: string, path: string): boolean => {
+      const rule = ROBOTS.find((r) => r.userAgent === agent) ?? ROBOTS.find((r) => r.userAgent === '*')!
+      const longest = (patterns: string[] = []): number =>
+        Math.max(-1, ...patterns.filter((p) => new RegExp(`^${p.replace(/[.?+]/g, '\\$&').replaceAll('*', '.*')}`).test(path)).map((p) => p.length))
+
+      return longest(rule.allow) >= longest(rule.disallow)
+    }
+    for (const engine of ['Googlebot', 'Bingbot', 'Yandex']) {
+      expect(isOpen(engine, '/docs/form.md')).toBe(false)
+      expect(isOpen(engine, '/docs/guides/forms.md')).toBe(false)
+      for (const page of ['/', '/docs/form', '/docs/form/', '/blog/a-post', '/llms.txt']) expect(isOpen(engine, page), `${engine} ${page}`).toBe(true)
+    }
+    for (const assistant of ['Claude-User', 'ChatGPT-User']) expect(isOpen(assistant, '/docs/form.md')).toBe(true)
   })
 
   it('is written once, by the build for the browser', () => {
