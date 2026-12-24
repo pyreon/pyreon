@@ -17,7 +17,7 @@ npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # does it
 npm update                                                  # or bun install, pnpm install, yarn install
 ```
 
-Run it **before** you install the new packages, because it reads the types of the old ones.
+Run it **before** you install the new packages, because it reads the types of the old ones. The version has to be named; if a newer 0.60 is out when you read this, `npm view @pyreon/core version` prints it.
 
 ## One name for one thing
 
