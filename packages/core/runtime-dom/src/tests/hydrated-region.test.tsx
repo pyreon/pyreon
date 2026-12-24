@@ -86,7 +86,7 @@ it('the pinned HTML that Chromium hydrates is what the server writes', async () 
   }
 })
 
-describe.each(writings)('%s', (_name, compile) => {
+describe.each(writings)('%s', (name, compile) => {
   it.each<[string, string, string[]]>([
     ['one element becomes several', '{C ? <><b>b</b><i>i</i></> : <b>b</b>}', ['b']],
     ['several become one', '{C ? <b>b</b> : <><b>b</b><i>i</i></>}', ['b']],
@@ -127,21 +127,21 @@ describe.each(writings)('%s', (_name, compile) => {
     }
   })
 
-  it.each([
+  // The last column: with `h()` the white space of the server stays. It shows nothing.
+  it.each<[string, string, string, true?]>([
     ['in front of', '<p>old<b>x</b></p>', '<p><b>x</b></p>'],
     ['behind', '<p><b>x</b>old</p>', '<p><b>x</b></p>'],
     ['between', '<p><b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
     ['in front of and between', '<p>a<b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
-    ['with white space in front of', "<p>{' '}<b>x</b>{v()}</p>", '<p><b>x</b></p>'],
-    ['with white space behind', "<p>{v()}<b>x</b>{' '}</p>", '<p><b>x</b></p>'],
-  ])('only the server has a text, %s the elements', async (_where, server, browser) => {
+    ['with white space in front of', "<p>{' '}<b>x</b>{v()}</p>", '<p><b>x</b></p>', true],
+    ['with white space behind', "<p>{v()}<b>x</b>{' '}</p>", '<p><b>x</b></p>', true],
+  ])('only the server has a text, %s the elements', async (_where, server, browser, leavesSpace) => {
     for (const place of [
       `{C ? ${browser} : ${server}}`,
       `<section><For each={[1, 2, 3]} by={(x) => x}>{(x) => (x === 2 && !C ? ${server} : ${browser})}</For></section>`,
     ]) {
       const r = await hydrate(compile, between(place, "const v = () => 'old'"))
-      // With `h()` a white space of the server stays. It shows nothing.
-      expect(r.page().replaceAll('> <', '><')).toBe(r.fresh())
+      expect(leavesSpace && name === 'h()' ? r.page().replace('> <', '><') : r.page()).toBe(r.fresh())
       expect(r.reports.length).toBeGreaterThan(0)
       expect(r.kept()).toEqual(expect.arrayContaining(NEIGHBOURS))
       expect(r.end()).toBe('')
