@@ -86,6 +86,35 @@ describe('use-form in production mode (dev-gate false side)', () => {
     unmount()
   })
 
+  it('what development prints is on the form all the same, and nothing is printed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const broken = new Error('no schema')
+    const onBlur = useForm({
+      initialValues: { email: '' },
+      schema: () => {
+        throw broken
+      },
+      onSubmit: () => {},
+    })
+    expect(await onBlur.trigger('email')).toBe(false)
+    expect(onBlur.error()).toBe(broken)
+
+    const orphan = useForm({ initialValues: { email: '' }, schema: () => ({ emial: 'Required' }), onSubmit: () => {} })
+    expect(await orphan.validate()).toBe(false)
+    expect(orphan.error().message).toContain('matching no field: emial — Required')
+
+    const answer = Promise.withResolvers<void>()
+    const late = useForm({ initialValues: { email: '' }, onSubmit: () => answer.promise })
+    const submitted = late.handleSubmit()
+    await vi.waitFor(() => expect(late.pending()).toBe(true))
+    late.reset()
+    answer.reject(new Error('refused'))
+    await submitted
+    expect(late.error()).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
   it('process.env.NODE_ENV is production for this suite', () => {
     expect(process.env.NODE_ENV).toBe('production')
   })
