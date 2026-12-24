@@ -47,14 +47,14 @@ Install one or more `@pyreon/*` packages **and print exactly how to wire each on
 ```bash
 pyreon add query                    # installs @pyreon/query (bare name → @pyreon/query)
 pyreon add query toast i18n         # several at once
-pyreon add query@0.60.1             # a version of your choice
+pyreon add query@0.60.0             # a version of your choice
 pyreon add @pyreon/form --dry-run   # show the plan + recipe without installing
 pyreon add query --json             # machine-readable plan
 ```
 
-Installs the version your other `@pyreon/*` packages are on, not the newest one: they are released together and need each other in exactly one version. It reads the installed `@pyreon/core` (or, with pnpm, another installed `@pyreon/*` package), before the first install, while there is no lockfile, the range in `package.json`, and prints which one it took. A project without a `@pyreon/*` package gets the newest. Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
+Installs the version your other `@pyreon/*` packages are on, not the newest one: they are released together and need each other in exactly one version. It reads the installed `@pyreon/*` packages that the `package.json` of your app names, `@pyreon/core` first, or else another installed one. Before the first install, while there is no lockfile, it reads the range in `package.json`. It prints which one it took. A project without a `@pyreon/*` package gets the newest. Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
 
-When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
+When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.0`) is not stopped.
 
 Takes the package manager from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock`/`bun.lockb` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm), walking up from the current directory. Curated recipes exist for the flagship packages (query, toast, i18n, permissions, form, store, router, head) plus the dev-tool packages whose "usage" is a command rather than JSX (loom, atlas, config); any other `@pyreon/*` package still installs with a generic docs pointer.
 
