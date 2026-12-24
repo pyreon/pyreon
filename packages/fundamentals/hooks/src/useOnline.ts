@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -14,6 +15,10 @@ import { onHookCleanup } from './lifecycle'
  * ```
  */
 export function useOnline(): () => boolean {
+  return _lasting(useOnline, null, makeOnline)
+}
+
+function makeOnline(): () => boolean {
   const online = signal(isClient ? navigator.onLine : true)
 
   if (isClient) {

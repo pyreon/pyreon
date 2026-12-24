@@ -75,7 +75,7 @@ render(<Counter />, document.getElementById('app')!)
 
 You can also import from `@pyreon/preact-compat` and its `/hooks` and `/signals` directly, which is the same code. The examples below do that.
 
-Pyreon's own hooks work in these components too, once for each run of the body: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
+Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
 ## TypeScript
 
@@ -266,11 +266,32 @@ A Pyreon component in a Preact app, for example `<RouterView>` or `<For>`, gets 
 
 ## Pyreon's own hooks in a component
 
-`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work next to the hooks of Preact. In a component that uses a hook of Preact they belong to one run of its body. When the body runs again, the hooks of the new run start as soon as its content is on the page, and what the last run set up ends just before that.
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work next to the hooks of Preact. The body of a component that uses a hook of Preact runs again when its state changes, and calls them all again. There are two kinds.
 
-`onMount()` runs again after every run of the body. To load data once, use `useEffect(..., [])`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them**, as the hooks of Preact do. A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, a connection stays open, and a focus trap keeps its place under the dialog that was opened after it. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order, as in Preact: do not call one of them in an `if`.
+
+```tsx
+const [text, setText] = useState('')
+const save = useDebouncedCallback((value: string) => api.save(id, value), 300)
+
+return <input value={text} onInput={(event) => { setText(event.currentTarget.value); save(event.currentTarget.value) }} />
+```
+
+**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** The hooks of the new run start as soon as its content is on the page, after the refs, and what the last run set up ends just before that. Only an `effect()` starts in the body itself, before the one of the last run ends. So for a moment there are two of them. An effect that sets something and puts it back, such as a class on `document.body`, belongs in `useEffect()`, and so does one that sends something: if it reads the signal that the body reads too, both run for the same change.
+
+`onMount()` runs again after every run of the body. To load data once, use `useEffect(..., [])`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`. `useFetch()` with a URL asks once for each request. With a promise, as in `useFetch(getUser())`, the body itself asks again in every run: use `useQuery()` there.
+
+`useDebouncedValue()` and `usePrevious()` compare the content of plain objects, lists and dates. A function, a `Map`, a `Set` or an object of a class that the body makes is another one in every run, so the body would run again and again: make it in `useCallback()` or `useMemo()`.
 
 So a `signal()` or a `useForm()` made in such a body starts over with each run. Keep state that has to last in `useState()`, or mark the component with [`nativeCompat()`](/docs/native-compat). A marked component runs once, as in Pyreon, and cannot use the hooks of Preact.
+
+What `useState()`, `useReducer()` or `useMemo()` makes in its function lasts as long as the component, with the effects, listeners and mount hooks it has set up:
+
+```tsx
+const [uploader] = useState(() => createUploader({ transport: xhrTransport({ url: '/api/upload' }) }))
+```
+
+Not so in the body itself, also when a ref holds the object: `ref.current ??= createUploader(…)` makes it in one run, and it ends with that run.
 
 ## Module Structure
 

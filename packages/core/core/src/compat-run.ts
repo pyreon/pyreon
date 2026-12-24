@@ -3,6 +3,7 @@ import {
   effectScope,
   getContextOwner,
   getCurrentScope,
+  runUntracked,
   setContextOwner,
   setCurrentScope,
 } from '@pyreon/reactivity'
@@ -15,13 +16,14 @@ import {
   _swapPendingOwner,
 } from '@pyreon/reactivity/internal'
 import { _layerName } from './app-component'
+import { _endParts, _lendParts, _nextParts, type Part, type PartsHolder, _showParts } from './compat-parts'
 import { _runHooked, _takeHooks, dispatchToErrorBoundary } from './component'
 import { h } from './h'
 import { _peekCurrentHooks, EMPTY_HOOKS, PENDING_HOOKS, setCurrentHooks } from './lifecycle'
 import type { LifecycleHooks, VNodeChild } from './types'
 
 /** What a layer keeps for one component, from its first run to its end. */
-interface Instance {
+interface Instance extends PartsHolder {
   unmounted: boolean
   unmountCallbacks: (() => void)[]
   /** Made by the first `_instanceScope()`. */
@@ -89,9 +91,54 @@ export function _compatRuns(instance: Instance, component: Function, body: () =>
   }
 }
 
+/** What starts with the content: a mount hook of Pyreon. */
+type Start = NonNullable<LifecycleHooks['mount']>[number]
+
+/** Make a part of a hook of Pyreon. The hooks it has registered itself start with the content of this run, and end with the part. */
+function outlive<T>(starts: Start[], make: () => T): { value: T; scope: EffectScope } {
+  const scope = effectScope()
+  scope._parent = getContextOwner()
+  const run = <R>(fn: () => R): R => runUntracked(() => scope.runInScope(fn))
+  let value!: T
+  let failed = null as CompatRun['failed']
+  const hooks = _hooksOfRun(() => {
+    try {
+      value = run(make)
+    } catch (error) {
+      failed = { error }
+    }
+  })
+  const { mount, unmount, update } = hooks ?? EMPTY_HOOKS
+  if (unmount) scope.add(() => _disposeAll(unmount))
+  if (failed) {
+    scope.dispose()
+    throw failed.error
+  }
+  for (const fn of update ?? []) scope.addUpdateHook(fn)
+  for (const fn of mount ?? []) {
+    starts.push(() => {
+      const end = run(fn)
+      if (typeof end === 'function') scope.add(end)
+    })
+  }
+
+  return { value, scope }
+}
+
+/** The content of a run with `parts` is about to be mounted. The last ones end with the component. */
+function showParts(instance: Instance, parts: Part[]): void {
+  if (!instance.parts) {
+    instance.parts = []
+    instance.unmountCallbacks.push(() => _endParts([...instance.parts!, ...(instance.nextParts ?? [])]))
+  }
+  _nextParts(instance, parts)
+}
+
 function startRun(instance: Instance, component: Function, body: () => VNodeChild): CompatRun {
   // On a server the request owns the effects, and `provide()` ends with the component around this.
   const scope = _requestOwner() ? null : effectScope()
+  const starts: Start[] = []
+  const parts = scope && _lendParts(instance, scope, (make) => outlive(starts, make))
   const outerRun = _runScope
   const outerScope = _currentScope()
   const outerOwner = getContextOwner()
@@ -129,6 +176,7 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
     if (process.env.NODE_ENV !== 'production') _devOwner!.late = outerLate!
   }
   const drop = (): void => {
+    if (parts) _endParts(parts, instance.parts)
     scope?.dispose()
     if (hooks.unmount) _disposeAll(hooks.unmount)
   }
@@ -140,7 +188,10 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
     failed,
     show() {
       const Shown = (): VNodeChild => {
-        if (hooks !== EMPTY_HOOKS) setCurrentHooks({ ...hooks, update: null })
+        if (parts?.length || instance.parts?.length) {
+          showParts(instance, parts!)
+          setCurrentHooks({ ...hooks, update: null, mount: [() => _showParts(instance), ...starts.splice(0), ...(hooks.mount ?? [])] })
+        } else if (hooks !== EMPTY_HOOKS) setCurrentHooks({ ...hooks, update: null })
         // It has called `provide()`
         if (owner !== outerOwner) setContextOwner(owner)
         if (scope && !scope._isDroppable()) _currentScope()?.add(scope.dispose.bind(scope))

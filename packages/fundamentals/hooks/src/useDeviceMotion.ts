@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
@@ -45,6 +46,10 @@ export type DeviceMotionControls = {
  * ```
  */
 export function useDeviceMotion(): DeviceMotionControls {
+  return _lasting(useDeviceMotion, null, makeDeviceMotion)
+}
+
+function makeDeviceMotion(): DeviceMotionControls {
   const active = signal(false)
   const acceleration = signal<Vec3>(ZERO)
   const rotation = signal<Vec3>(ZERO)

@@ -1,7 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
-import { _holdsUntil } from '@pyreon/reactivity/internal'
+import { batch, effect, isClient, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _holdsUntil, _lasting } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -75,6 +75,11 @@ export interface UseSubscriptionResult {
  * ```
  */
 export function useSubscription(options: UseSubscriptionOptions): UseSubscriptionResult {
+  return _lasting(useSubscription, options, makeSubscription)
+}
+
+function makeSubscription(now: () => UseSubscriptionOptions): UseSubscriptionResult {
+  const options = runUntracked(now)
   const queryClient = useQueryClient()
   const status = signal<SubscriptionStatus>('disconnected')
 
@@ -89,12 +94,15 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   const maxDelay = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY
 
   function getUrl(): string {
-    return typeof options.url === 'function' ? options.url() : options.url
+    const { url } = now()
+
+    return typeof url === 'function' ? url() : url
   }
 
   function isEnabled(): boolean {
-    if (options.enabled === undefined) return true
-    return typeof options.enabled === 'function' ? options.enabled() : options.enabled
+    const { enabled = true } = now()
+
+    return typeof enabled === 'function' ? enabled() : enabled
   }
 
   // Cancel any pending reconnect timer. Called before (re)connecting and
@@ -140,7 +148,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
     status.set('connecting')
 
     try {
-      ws = options.protocols ? new WebSocket(getUrl(), options.protocols) : new WebSocket(getUrl())
+      ws = now().protocols ? new WebSocket(getUrl(), now().protocols) : new WebSocket(getUrl())
     } catch {
       status.set('error')
       scheduleReconnect()
@@ -152,12 +160,12 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
         status.set('connected')
         reconnectAttempts = 0
       })
-      options.onOpen?.(event)
+      now().onOpen?.(event)
     }
 
     ws.onmessage = (event) => {
       try {
-        options.onMessage(event, queryClient)
+        now().onMessage(event, queryClient)
       } catch (err) {
         // A throwing handler must not take the socket down — but swallowing it
         // silently hides real bugs (a JSON.parse on a malformed frame, a bad
@@ -171,7 +179,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
 
     ws.onclose = (event) => {
       status.set('disconnected')
-      options.onClose?.(event)
+      now().onClose?.(event)
 
       if (!intentionalClose && reconnectEnabled) {
         scheduleReconnect()
@@ -180,7 +188,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
 
     ws.onerror = (event) => {
       status.set('error')
-      options.onError?.(event)
+      now().onError?.(event)
     }
   }
 
@@ -241,11 +249,16 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   // Track reactive URL and enabled state — reconnect when either changes.
   // Respect intentionalClose: if user explicitly called close(), don't
   // auto-reconnect just because a dependency signal changed.
+  let last = options
+  let url: string | undefined
+  let enabled: boolean | undefined
   effect(() => {
-    if (typeof options.url === 'function') options.url()
-    if (typeof options.enabled === 'function') options.enabled()
-
-    if (intentionalClose) return
+    const next = { options: now(), url: getUrl(), enabled: isEnabled() }
+    // The next run of a React component brings other options, often for the same connection.
+    const same = next.options !== last && next.url === url && next.enabled === enabled
+    last = next.options
+    ;({ url, enabled } = next)
+    if (same || intentionalClose) return
     reconnectAttempts = 0
     connect()
   })

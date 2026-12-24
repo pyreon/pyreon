@@ -28,7 +28,7 @@ import {
   PASSIVE,
 } from './compat-instance'
 import { rootKids } from './compat-kind'
-import { endRun } from './compat-run'
+import { endRun, keep, type Keeper } from './compat-run'
 import type {
   ComponentType,
   DependencyList,
@@ -287,8 +287,11 @@ export function useReducer<S, A>(
   const x = requireInstance()
   const i = getHookIndex()
   if (x.hooks.length <= i) {
+    const made = init as ((arg: S) => S) | undefined
     const created: StateEntry<S, A> = {
-      value: init ? init(initialArg) : initialArg,
+      // A plain value of `useState` sets up nothing.
+      value:
+        made && (made !== firstState || typeof initialArg === 'function') ? keep(x, {}, () => made(initialArg)) : initialArg,
       reducer,
       // Made once: its identity never changes.
       dispatch: (action) => {
@@ -360,21 +363,33 @@ export function useImperativeHandle<T>(ref: CompatRef<T>, init: () => T, deps?: 
 
 // ─── Memoization and refs ────────────────────────────────────────────────────
 
+interface MemoEntry<T> extends Keeper {
+  value: T
+  deps: DependencyList | undefined
+}
+
+/** The value of the last call, until `deps` change. */
+function useKept<T>(make: (x: CompatInstance, entry: Keeper) => T, deps: DependencyList | undefined): T {
+  const x = requireInstance()
+  const i = getHookIndex()
+  const entry = (x.hooks[i] ?? {}) as MemoEntry<T>
+  if (!x.hooks[i] || depsChanged(entry.deps, deps)) {
+    entry.value = make(x, entry)
+    entry.deps = deps
+    x.hooks[i] = entry
+  }
+
+  return entry.value
+}
+
 /** `useMemo`: the value of the last call, until `deps` change. */
 export function useMemo<T>(fn: () => T, deps?: DependencyList): T {
-  const { hooks } = requireInstance()
-  const i = getHookIndex()
-  const entry = hooks[i] as { value: T; deps: DependencyList | undefined } | undefined
-  if (entry && !depsChanged(entry.deps, deps)) return entry.value
-  const value = fn()
-  hooks[i] = { value, deps }
-
-  return value
+  return useKept((x, entry) => keep(x, entry, fn), deps)
 }
 
 /** `useCallback`: the function of the last call, until `deps` change. */
 export function useCallback<T extends (...args: never[]) => unknown>(fn: T, deps?: DependencyList): T {
-  return useMemo(() => fn, deps)
+  return useKept(() => fn, deps)
 }
 
 /** `useRef`: the same `{ current }` in every render. */
@@ -383,7 +398,7 @@ export function useRef<T>(initial: T | null): { current: T | null }
 export function useRef<T = undefined>(): { current: T | undefined }
 export function useRef<T>(initial?: T): { current: T | undefined } {
   // `useRef()` starts at `undefined`: `if (ref.current === undefined) …` depends on it.
-  return useMemo(() => ({ current: initial }), [])
+  return useKept(() => ({ current: initial }), [])
 }
 
 /**
@@ -395,14 +410,14 @@ export function useEffectEvent<A extends unknown[], R>(fn: (...args: A) => R): (
   const latest = useRef(fn)
   latest.current = fn
 
-  return useMemo(() => (...args: A) => latest.current(...args), [])
+  return useKept(() => (...args: A) => latest.current(...args), [])
 }
 
 let ids = 0
 
 /** `useId`: a string that is this hook's own, the same in every render. */
 export function useId(): string {
-  return useMemo(() => `:r${(ids++).toString(36)}:`, [])
+  return useKept(() => `:r${(ids++).toString(36)}:`, [])
 }
 
 type Named = { displayName?: string; name?: string }

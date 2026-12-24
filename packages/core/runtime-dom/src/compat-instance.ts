@@ -20,6 +20,7 @@ import {
   _hooksOfRun,
   _hostVNode,
   _takeRunHooks,
+  type LastingPart,
   shallowEqualProps,
 } from '@pyreon/core/compat'
 import {
@@ -51,7 +52,7 @@ import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
-import { endRun, run, startHooks } from './compat-run'
+import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
 import { clearContent } from './portal-targets'
@@ -190,6 +191,13 @@ export class CompatInstance {
   effects: CompatEffect[] = []
   /** What has to end with it: effects, subscriptions. */
   ends: Cleanup[] = []
+  /** @internal What the values it keeps have set up. It ends last: the cleanup of an effect may still use such a value. */
+  keeps: Cleanup[] | null = null
+  /** @internal The hooks of Pyreon that such a value has registered, until the content is in place. */
+  begins: Cleanup[] | null = null
+  /** @internal The parts of Pyreon's hooks that last over the runs, and those of a run whose content is not in place yet. */
+  parts: LastingPart[] = []
+  nextParts: LastingPart[] | null = null
   dead = false
   /** The states that asked for a render since the last one. */
   asked: CompatState[] = []
@@ -314,9 +322,9 @@ function rerender(x: CompatInstance, [parent, anchor]: Place): void {
   })
 }
 
-/** The subtree is in place: its effects come after its children's. */
+/** The subtree is in place: its effects come after its children's, and after the refs. Pyreon's hooks are the first of them. */
 function settle(x: CompatInstance): void {
-  startHooks(x)
+  if (x.starts !== undefined) layout(() => runWithContextOwner(x.slot.o, () => startHooks(x)), x)
   for (const e of x.effects) queues[e.when].push(e)
   x.effects = []
 }
@@ -338,6 +346,8 @@ export function compatComponent(render: Render, given = false): ComponentFn {
       x.stops?.()
       x.wait?.()
       _disposeAll(x.ends)
+      _disposeAll(x.keeps ?? [])
+      endHooks(x)
     }
     // The scope ends before the subtree: a parent's cleanups run before its children's.
     // The server has none, and nothing to end.
@@ -735,9 +745,9 @@ function attach(s: Slot): void {
   queues[LAYOUT].push(e)
 }
 
-/** Once the DOM of the pass is in place, for the renderer itself. */
-function layout(fn: () => void): void {
-  queues[LAYOUT].push({ when: LAYOUT, owner: null, fn })
+/** Once the DOM of the pass is in place, for the renderer itself, or for a component that is still there. */
+function layout(fn: () => void, owner: CompatInstance | null = null): void {
+  queues[LAYOUT].push({ when: LAYOUT, owner, fn })
 }
 
 function detach(s: Slot): void {

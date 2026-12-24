@@ -235,8 +235,8 @@ describe('a component written for Pyreon, mounted by the framework', () => {
     n.set(1)
     await wait()
     expect(box.textContent).toBe('ann two 1')
-    // An effect of an earlier run ended with it.
-    expect(log).toEqual(['effect 1', 'end', 'effect 2', 'end', 'effect 3'])
+    // The effect of a run ends when the next run is there.
+    expect(log).toEqual(['effect 1', 'effect 2', 'end', 'effect 3', 'end'])
     end()
   })
 

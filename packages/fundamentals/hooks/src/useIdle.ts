@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** Activity events that reset the idle timer by default. */
 const DEFAULT_EVENTS: readonly string[] = [
@@ -38,28 +39,30 @@ export interface UseIdleOptions {
  * ```
  */
 export function useIdle({ timeoutMs = 60_000, events = DEFAULT_EVENTS, initialState = false }: UseIdleOptions = {}): () => boolean {
-  const idle = signal(initialState)
+  return _lasting(useIdle, null, () => {
+    const idle = signal(initialState)
 
-  onMount(() => {
-    // Initialized straight away, so `clearTimeout(timer)` is always valid (no
-    // `| undefined` guard needed) and the idle countdown starts on mount.
-    let timer = setTimeout(() => idle.set(true), timeoutMs)
+    onMount(() => {
+      // Initialized straight away, so `clearTimeout(timer)` is always valid (no
+      // `| undefined` guard needed) and the idle countdown starts on mount.
+      let timer = setTimeout(() => idle.set(true), timeoutMs)
 
-    const onActivity = () => {
-      idle.set(false) // no-op notify when already active (Object.is gate)
-      clearTimeout(timer)
-      timer = setTimeout(() => idle.set(true), timeoutMs)
-    }
+      const onActivity = () => {
+        idle.set(false) // no-op notify when already active (Object.is gate)
+        clearTimeout(timer)
+        timer = setTimeout(() => idle.set(true), timeoutMs)
+      }
 
-    for (const e of events) document.addEventListener(e, onActivity, { passive: true })
+      for (const e of events) document.addEventListener(e, onActivity, { passive: true })
 
-    return () => {
-      clearTimeout(timer)
-      for (const e of events) document.removeEventListener(e, onActivity)
-    }
+      return () => {
+        clearTimeout(timer)
+        for (const e of events) document.removeEventListener(e, onActivity)
+      }
+    })
+
+    return idle
   })
-
-  return idle
 }
 
 export default useIdle

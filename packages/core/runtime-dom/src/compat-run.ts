@@ -3,24 +3,152 @@
  * up belongs to the run: an effect, and Pyreon's own hooks (`onMount`, `onUnmount`, and `useHead` or `useQuery`, which are made
  * of them).
  */
-import type { LifecycleHooks, Props, VNode, VNodeChild } from '@pyreon/core'
-import { _compatProps, _devCountStart } from '@pyreon/core/compat'
+import { type LifecycleHooks, onMount, type Props, type VNode, type VNodeChild } from '@pyreon/core'
+import { _compatProps, _devCountStart, _endParts, _hooksOfRun, _lendParts, type LastingPart, _nextParts, _showParts } from '@pyreon/core/compat'
 import { _peekCurrentHooks } from '@pyreon/core/internal'
-import { effectScope, runUntracked } from '@pyreon/reactivity'
+import { EffectScope, effectScope, getContextOwner, runUntracked } from '@pyreon/reactivity'
 import {
   _captureRun,
   _currentScope,
-  _disposeAll,
+  _dropRun,
   _effectOwned,
   _releaseRun,
   _requestOwner,
+  _t,
   type RunCapture,
 } from '@pyreon/reactivity/internal'
 import { ANSWER, type CompatInstance } from './compat-instance'
-import { runMountHooks, runUnmountHooks } from './mount'
+import { noop, runMountHooks, runUnmountHooks } from './mount'
 
-/** One run of a component the framework mounted: what its body made, and the props it read. */
-interface OwnRun extends RunCapture {
+type Thrown = { err: unknown } | undefined
+
+/**
+ * What a body sets up: an effect, the cleanup of a listener, of an upload, of a stored value. It belongs to one run, or to a
+ * value the layer keeps. The scope of the mount would hold it until the component goes, next to what every later run sets up.
+ *
+ * A computed goes to the scope around the body, as if this one were not there: it has no work to end, and a component can
+ * hold on to one that an earlier run made (`useRef(computed(…))`).
+ */
+class BodyScope extends EffectScope {
+  private readonly _around = _currentScope()
+
+  constructor() {
+    super()
+    this._parent = getContextOwner()
+  }
+
+  override add(e: { dispose(): void } | (() => void), isComputed?: boolean): void {
+    if (isComputed) this._around?.add(e, true)
+    else super.add(e)
+  }
+
+  /** Run a body, or a part of one. What it reads is still read by the effect around it, but what it makes belongs here. */
+  run<T>(body: () => T): T {
+    // An effect goes to the scope that is current when it is made: this one, or that of a store which the body makes first.
+    const inner = _t.n
+    _t.n = null
+    try {
+      return this.runInScope(body)
+    } finally {
+      _t.n = inner
+    }
+  }
+
+  /** `onUpdate()` follows the effects that were set up next to it. */
+  takeUpdates(hooks: LifecycleHooks | null): void {
+    for (const fn of hooks?.update ?? []) this.addUpdateHook(fn)
+  }
+}
+
+/** Make a value that outlives the run. What it sets up on the way ends with the scope it comes with. */
+function outlive<T>(x: CompatInstance, make: () => T): { value: T; scope: BodyScope } {
+  const scope = new BodyScope()
+  let value!: T
+  let error: Thrown
+  const hooks = _hooksOfRun(() => {
+    try {
+      value = scope.run(make)
+    } catch (err) {
+      error = { err }
+    }
+  })
+  if (error) {
+    scope.dispose()
+    runUnmountHooks(hooks && hooks.unmount, nameOf(x))
+    throw (error as { err: unknown }).err
+  }
+  scope.takeUpdates(hooks)
+  if (hooks?.mount || hooks?.unmount) startLater(x, scope, hooks)
+
+  return { value, scope }
+}
+
+/** What holds a value that the layer keeps between the runs. */
+export interface Keeper {
+  scope?: EffectScope
+}
+
+/**
+ * The first state, a memo, the object of a class. What it sets up on the way (an effect, a form, a query) ends with the
+ * component, or when `keeper` gets another value and the content with that one is in place.
+ */
+export function keep<T>(x: CompatInstance, keeper: Keeper, make: () => T): T {
+  if (_requestOwner()) return make()
+  const { value, scope } = outlive(x, make)
+  const { scope: last } = keeper
+  if (last) {
+    const { stops } = x
+    x.stops = () => {
+      stops?.()
+      last.dispose()
+    }
+  } else if (scope._isDroppable()) return value
+  else (x.keeps ??= []).push(() => keeper.scope?.dispose())
+  keeper.scope = scope
+
+  return value
+}
+
+/** The run is on the page, with its parts of Pyreon's hooks. What outlives the run starts. */
+function startParts(x: CompatInstance): void {
+  const { begins } = x
+  x.begins = null
+  _showParts(x)
+  begins?.forEach((start) => start())
+}
+
+/** The hooks of Pyreon that a kept value has registered: they start with the content, and end with `scope`. */
+function startLater(x: CompatInstance, scope: EffectScope, hooks: LifecycleHooks): void {
+  let ended = false
+  let stop = (): void => runUnmountHooks(hooks.unmount, nameOf(x))
+  scope.add(() => {
+    ended = true
+    stop()
+  })
+  ;(x.begins ??= []).push(() => {
+    if (ended) return
+    stop = noop
+    stop = begin(x, hooks)
+    // One of them has taken the component off the page.
+    if (ended) stop()
+  })
+}
+
+/** Start hooks of Pyreon. Gives back how to end them. */
+function begin(x: CompatInstance, { mount, unmount }: LifecycleHooks): () => void {
+  const name = nameOf(x)
+  const scope = effectScope()
+  const ends = mount && runMountHooks(mount, scope, name)
+
+  return () => {
+    scope.dispose()
+    runUnmountHooks(unmount, name)
+    runUnmountHooks(ends, name)
+  }
+}
+
+/** One run of a component the framework mounted: the props it read. */
+interface OwnRun {
   props: Props
   read: Map<PropertyKey, unknown>
   /** The body is over: a prop read from now on is read by what it returned. */
@@ -48,8 +176,6 @@ function countSignals(own: OwnRun, body: () => VNodeChild): VNodeChild {
 
 function ownRun(props: Props): OwnRun {
   const own: OwnRun = {
-    inner: null,
-    cleanups: null,
     read: new Map(),
     over: false,
     signals: 0,
@@ -99,65 +225,96 @@ function follow(x: CompatInstance, own: OwnRun): { dispose(): void } {
   )
 }
 
-/** End what a run has set up, though a signal it read still asks for the next one. */
-function endMade(made: RunCapture): void {
-  const ends = [...(made.inner ?? []), ...(made.cleanups ?? [])]
-  made.inner = made.cleanups = null
-  runUntracked(() => _disposeAll(ends))
+/** What came of a run: what it threw, the effect that asks for the next one, and what the body made. A server has no such two. */
+interface Ran {
+  error: Thrown
+  reads?: { dispose(): void }
+  scope?: BodyScope
+  parts?: LastingPart[]
+}
+
+/** Run `render`. A Pyreon signal it reads asks for another render. A run that is not shown (it threw, or waits) leaves nothing. */
+function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
+  let error: Thrown
+  const failed = (err: unknown): void => {
+    if (!x.waits) error = { err }
+  }
+  if (_requestOwner()) {
+    const made: RunCapture = { inner: null, cleanups: null }
+    try {
+      x.out = _captureRun(render, made)
+      _releaseRun(made)
+    } catch (err) {
+      failed(err)
+      _dropRun(made)
+    }
+
+    return { error }
+  }
+  const scope = new BodyScope()
+  const parts = _lendParts(x, scope, (make) => outlive(x, make))
+  let ran = false
+  const reads = runUntracked(() =>
+    _effectOwned(() => {
+      if (ran) return x.scheduleRerender()
+      ran = true
+      try {
+        x.out = scope.run(render)
+        scope.takeUpdates(_peekCurrentHooks())
+      } catch (err) {
+        failed(err)
+        runUntracked(() => scope.dispose())
+      }
+    }),
+  )
+
+  return { error, reads, scope, parts }
 }
 
 /**
- * Run `render`; a Pyreon signal it reads asks for another render. Gives back what it threw. What the body made is in `made` and
- * belongs to the effect of this run, so the next run ends it. A run that is not shown (it threw, or waits) ends it here.
+ * The next run, when it is shown, ends what this one made. Not the effect that asks for it: until then this run is on the page,
+ * and for longer when the next one throws or waits.
  */
-function tracked(x: CompatInstance, render: () => VNodeChild, made: RunCapture): { err: unknown } | undefined {
-  let error: { err: unknown } | undefined
-  let ran = false
-  const body = (): void => {
-    if (ran) return x.scheduleRerender()
-    ran = true
-    try {
-      x.out = _captureRun(render, made)
-    } catch (err) {
-      if (!x.waits) error = { err }
-      endMade(made)
+function hold(x: CompatInstance, { error, reads, scope, parts }: Ran): Thrown {
+  if (reads) {
+    // One that is not shown leaves the parts of the run on the page as they are.
+    if (error || x.waits || x.kept) _endParts(parts!, x.parts)
+    else _nextParts(x, parts!)
+    x.track = {
+      dispose() {
+        reads.dispose()
+        scope!.dispose()
+      },
     }
-    if (!x.given) _releaseRun(made)
   }
-  if (_requestOwner()) body()
-  else x.track = runUntracked(() => _effectOwned(body))
 
   return error
 }
 
 /** The run of a component the framework mounted: it gets its props live, and may be written for Pyreon. */
-function runGiven(x: CompatInstance): { err: unknown } | undefined {
+function runGiven(x: CompatInstance): Thrown {
   const own = ownRun(x.props)
   const frame = _peekCurrentHooks()
-  const scope = _currentScope()
-  const registered = scope?._effects?.length
+  const around = _currentScope()
+  const registered = around?._effects?.length
   const render = (): VNodeChild => x.render(x, own.props)
-  const error = tracked(x, process.env.NODE_ENV === 'production' ? render : () => countSignals(own, render), own)
+  const ran = tracked(x, process.env.NODE_ENV === 'production' ? render : () => countSignals(own, render))
   own.over = true
-  // On the server the request owns it.
-  if (error || !x.given || !x.track) {
-    _releaseRun(own)
-
-    return error
-  }
+  const { error, reads, scope, parts } = ran
+  if (error || !x.given || !reads) return hold(x, ran)
   // It used no hook of the layer, so no signal runs its body again. If the body set
   // something up (an effect, a form, a query), it runs once, as Pyreon's own do: a second
   // run would lose that. What it made lives until it goes or its parent renders it anew.
-  x.track.dispose()
-  const made = [...(own.inner ?? []), ...(own.cleanups ?? [])]
-  const setUp = made.length || frame !== _peekCurrentHooks() || registered !== scope?._effects?.length
-  x.track = setUp ? { dispose: () => _disposeAll(made) } : follow(x, own)
+  reads.dispose()
+  const setUp = scope!._effects || frame !== _peekCurrentHooks() || registered !== around?._effects?.length
+  // Its hooks stay with the mount.
+  if (parts!.length) onMount(() => startParts(x))
 
-  return undefined
+  return hold(x, { ...ran, reads: setUp ? reads : follow(x, own) })
 }
 
 /** Run the body: `x.out` is what it gave. Gives back what it threw. */
-export function run(x: CompatInstance): { err: unknown } | undefined {
+export function run(x: CompatInstance): Thrown {
   const { track, wait } = x
   x.wait = undefined
   x.effects = []
@@ -166,9 +323,7 @@ export function run(x: CompatInstance): { err: unknown } | undefined {
   x.kept = x.waits = false
   // A copy per render, as the original has: closures keep the props they saw.
   // Below a Pyreon component `props` has live getters: this read is tracked.
-  const error = x.given
-    ? runGiven(x)
-    : tracked(x, () => x.render(x, { ...x.props }), { inner: null, cleanups: null })
+  const error = x.given ? runGiven(x) : hold(x, tracked(x, () => x.render(x, { ...x.props })))
   // After the body: when that one waits as well, the fallback stays.
   wait?.()
   if (x.kept && track) {
@@ -204,26 +359,32 @@ export function endRun(x: CompatInstance, hooks: LifecycleHooks | null, failed =
     for (const effect of x.effects) effect.deps = undefined
     x.effects = []
     runUnmountHooks(hooks && hooks.unmount, nameOf(x))
-  } else if (!x.kept) x.starts = hooks
+  } else if (!x.kept) {
+    // A layout effect of a child can ask for this run (`flushSync`) before the hooks of the one before it start: they only end.
+    runUnmountHooks(x.starts?.unmount ?? null, nameOf(x))
+    x.starts = hooks
+  }
 }
 
-/** The subtree is in place: what the hooks of Pyreon set up in the last run ends, then those of this run start. */
+/** The component goes. A run whose content came in the same pass has not started its hooks: they only end. */
+export function endHooks(x: CompatInstance): void {
+  const { starts } = x
+  x.starts = undefined
+  runUnmountHooks(starts?.unmount ?? null, nameOf(x))
+  _endParts([...x.parts, ...(x.nextParts ?? [])])
+}
+
+/** The subtree is in place: what the hooks of Pyreon set up in the last run ends, then those of kept values and of this run start. */
 export function startHooks(x: CompatInstance): void {
   const { starts, stops } = x
   if (starts === undefined) return
   x.starts = undefined
   x.stops = null
   stops?.()
+  startParts(x)
   if (!starts) return
-  const name = nameOf(x)
-  const scope = effectScope()
   if (process.env.NODE_ENV !== 'production' && starts.mount && x.type) _devCountStart(x, x.type)
-  const ends = starts.mount && runMountHooks(starts.mount, scope, name)
-  const stop = (): void => {
-    scope.dispose()
-    runUnmountHooks(starts.unmount, name)
-    runUnmountHooks(ends, name)
-  }
+  const stop = begin(x, starts)
   // A hook can take its own component off the page.
   if (x.dead) stop()
   else x.stops = stop

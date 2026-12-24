@@ -3,7 +3,7 @@
  * that fails leaves behind. The layers' own tests drive it through their entry functions; these pin the rule on its own.
  */
 import { effect, effectScope, getCurrentScope, setCurrentScope, setErrorHandler, signal } from '@pyreon/reactivity'
-import { _setRequestOwnerReader } from '@pyreon/reactivity/internal'
+import { _lasting, _setRequestOwnerReader } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _setAppComponent } from '../app-component'
 import {
@@ -61,6 +61,50 @@ function thrownBy(run: () => unknown): unknown {
 
 afterEach(() => {
   setCurrentScope(null)
+})
+
+describe('the part of a hook that lasts over the runs', () => {
+  it('outlives the content of its run, and ends at once when the run that made it is not shown', () => {
+    const log: string[] = []
+    const instance = newInstance()
+    let asked = ['a']
+    const usePart = (name: string): string =>
+      _lasting(name, null, () => {
+        onMount(() => {
+          log.push(`${name} starts`)
+
+          return () => void log.push(`${name} stops`)
+        })
+        onUnmount(() => log.push(`${name} ends`))
+
+        return name
+      })
+    const run = _compatRuns(instance, function Page() {}, () => asked.map(usePart).join(' '))
+    const steps = (): string[] => log.splice(0)
+
+    let page = mount(run().show())
+    expect(steps()).toEqual(['a starts'])
+    asked = ['a', 'b']
+    run().drop()
+    expect(steps()).toEqual(['b ends'])
+    page.end()
+    page = mount(run().show())
+    expect([page.content, steps()]).toEqual(['a b', ['b starts']])
+    asked = ['b']
+    page.end()
+    page = mount(run().show())
+    expect(steps()).toEqual(['a ends', 'a stops'])
+    asked = []
+    page.end()
+    page = mount(run().show())
+    expect(steps()).toEqual(['b ends', 'b stops'])
+    asked = ['a']
+    page.end()
+    page = mount(run().show())
+    page.end()
+    for (const end of instance.unmountCallbacks) end()
+    expect(steps()).toEqual(['a starts', 'a ends', 'a stops'])
+  })
 })
 
 describe('a run of the body', () => {

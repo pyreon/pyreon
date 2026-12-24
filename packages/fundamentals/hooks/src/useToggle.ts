@@ -1,4 +1,5 @@
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseToggleResult {
   value: () => boolean
@@ -11,6 +12,10 @@ export interface UseToggleResult {
  * Simple boolean toggle.
  */
 export function useToggle(initial = false): UseToggleResult {
+  return _lasting(useToggle, null, () => makeToggle(initial))
+}
+
+function makeToggle(initial: boolean): UseToggleResult {
   const value = signal(initial)
 
   return {

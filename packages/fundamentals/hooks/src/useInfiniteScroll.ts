@@ -1,4 +1,5 @@
-import { type Effect, effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { type Effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _effectOwned, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 export interface UseInfiniteScrollOptions {
@@ -48,8 +49,12 @@ export function useInfiniteScroll(
   onLoadMore: () => void | Promise<void>,
   options?: UseInfiniteScrollOptions,
 ): UseInfiniteScrollResult {
-  const threshold = options?.threshold ?? 100
-  const direction = options?.direction ?? 'down'
+  return _lasting(useInfiniteScroll, { onLoadMore, options }, makeInfiniteScroll)
+}
+
+function makeInfiniteScroll(
+  now: () => { onLoadMore: () => void | Promise<void>; options: UseInfiniteScrollOptions | undefined },
+): UseInfiniteScrollResult {
   const triggered = signal(false)
   let observer: IntersectionObserver | null = null
   let sentinel: HTMLDivElement | null = null
@@ -80,6 +85,7 @@ export function useInfiniteScroll(
 
     if (entry.isIntersecting) {
       if (inFlight) return
+      const { onLoadMore, options } = now()
       if (options?.pending?.()) return
       if (options?.hasMore && !options.hasMore()) return
       const result = onLoadMore()
@@ -107,6 +113,7 @@ export function useInfiniteScroll(
     if (isServer || typeof IntersectionObserver === 'undefined') return
     cleanup()
     containerEl = el
+    const { threshold = 100, direction = 'down' } = runUntracked(now).options ?? {}
 
     // Create an invisible sentinel element at the scroll boundary
     sentinel = document.createElement('div')
@@ -130,16 +137,16 @@ export function useInfiniteScroll(
     observer.observe(sentinel)
 
     // A synchronous `onLoadMore` that drives a `pending` signal finishes when
-    // that signal returns to false — re-check then, for the same stall.
-    const loading = options?.pending
-    if (loading) {
-      let was = runUntracked(loading)
-      loadingWatch = effect(() => {
-        const now = loading()
-        if (was && !now) runUntracked(recheck)
-        was = now
-      })
-    }
+    // that signal returns to false — re-check then, for the same stall. It
+    // ends with the container, not with the run of a body that attaches it.
+    let was = false
+    loadingWatch = runUntracked(() =>
+      _effectOwned(() => {
+        const is = now().options?.pending?.() ?? false
+        if (was && !is) runUntracked(recheck)
+        was = is
+      }),
+    )
   }
 
   const cleanup = () => {

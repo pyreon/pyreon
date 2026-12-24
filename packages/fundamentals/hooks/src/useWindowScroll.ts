@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface ScrollPosition {
   x: number
@@ -30,6 +31,10 @@ export interface UseWindowScrollResult {
  * ```
  */
 export function useWindowScroll(): UseWindowScrollResult {
+  return _lasting(useWindowScroll, null, makeWindowScroll)
+}
+
+function makeWindowScroll(): UseWindowScrollResult {
   const position = signal<ScrollPosition>({
     x: isClient ? window.scrollX : 0,
     y: isClient ? window.scrollY : 0,

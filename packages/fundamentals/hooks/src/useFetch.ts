@@ -1,4 +1,5 @@
 import { batch, isClient, signal, type Signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -80,6 +81,13 @@ export function useFetch<T>(
   source: string | PromiseLike<T>,
   init?: UseFetchInit,
 ): UseFetchResult<T> {
+  // A promise belongs to the run that asked for it. A request lasts, and another one is another request.
+  return typeof source === 'string'
+    ? _lasting(`useFetch ${init?.method} ${source} ${init?.body}`, null, () => makeFetch<T>(source, init))
+    : makeFetch<T>(source, init)
+}
+
+function makeFetch<T>(source: string | PromiseLike<T>, init: UseFetchInit | undefined): UseFetchResult<T> {
   const data = signal<T | undefined>(undefined)
   const error = signal<unknown>(undefined)
   // Starts TRUE on every target — including the server, where the request

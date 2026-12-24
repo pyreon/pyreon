@@ -1,5 +1,6 @@
 import { onMount, onUnmount, useContext } from '@pyreon/core'
 import { effect, isClient } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import type { HeadEntry, HeadTag, UseHeadInput } from './context'
 import { HeadContext } from './context'
 import { syncDom } from './dom'
@@ -170,20 +171,21 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   if (!ctx) return // no HeadProvider — silently no-op
 
   const id = Symbol()
+  const place = _lasting(useHead, input, () => ({}))
 
   if (typeof input === 'function') {
     if (isClient) {
       // CSR: reactive — re-register whenever signals change
       effect(() => {
-        ctx.add(id, buildEntry(input()))
+        ctx.add(id, buildEntry(input()), place)
         syncDom(ctx)
       })
     } else {
       // SSR: evaluate once synchronously (no effects on server)
-      ctx.add(id, buildEntry(input()))
+      ctx.add(id, buildEntry(input()), place)
     }
   } else {
-    ctx.add(id, buildEntry(input))
+    ctx.add(id, buildEntry(input), place)
     // The mount hook of an async component never runs: `HeadProvider` has to know that there is something to write.
     if (ctx.waits) syncDom(ctx)
     onMount(() => {
@@ -192,7 +194,7 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   }
 
   onUnmount(() => {
-    ctx.remove(id)
+    ctx.remove(id, place)
     syncDom(ctx)
   })
 }

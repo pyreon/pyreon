@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isServer, watch } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * Where focus should land when the trap ACTIVATES.
@@ -454,94 +455,96 @@ export function useFocusTrap(
     opts = { enabled: options }
   }
 
-  const rawActive = opts.enabled
-  const isActive: () => boolean =
-    rawActive === undefined
-      ? () => true
-      : typeof rawActive === 'function'
-        ? rawActive
-        : () => rawActive
+  // The place in the stack and the element that had the focus last as long as the component.
+  _lasting(useFocusTrap, { getEl, opts }, (now) => {
+    // Frame push/removal + DOM access live inside `onMount` so their
+    // browser-only references are co-located with their browser-only
+    // registration.
+    onMount(() => {
+      const isActive = (): boolean => {
+        const { enabled = true } = now().opts
 
-  // Frame push/removal + DOM access live inside `onMount` so their
-  // browser-only references are co-located with their browser-only
-  // registration.
-  onMount(() => {
-    const frame: TrapFrame = { getEl, isActive }
-    let pushed = false
-    let focusRun = 0
+        return typeof enabled === 'function' ? enabled() : enabled
+      }
+      const element = (): HTMLElement | null => now().getEl()
+      const frame: TrapFrame = { getEl: element, isActive }
+      let pushed = false
+      let focusRun = 0
 
-    const attach = () => {
-      if (pushed) return
-      pushFrame(frame)
-      pushed = true
-    }
-    const detach = () => {
-      if (!pushed) return
-      removeFrame(frame)
-      pushed = false
-      focusRun++
-    }
+      const attach = () => {
+        if (pushed) return
+        pushFrame(frame)
+        pushed = true
+      }
+      const detach = () => {
+        if (!pushed) return
+        removeFrame(frame)
+        pushed = false
+        focusRun++
+      }
 
-    // Initial focus waits one microtask (#4355). The write that activates the
-    // trap often also reveals its content (`hidden={!open()}`, a `<Show>`), and
-    // whether that content's binding runs before or after this watcher depends
-    // only on which subscribed first: content mounted after the trap runs
-    // second, so a synchronous `focus()` would hit a still-hidden target and be
-    // a no-op. A microtask runs after the whole synchronous flush. `focusRun`
-    // drops a pending focus when the trap deactivates or unmounts first.
-    //
-    // When focus is already INSIDE the container, initial focus would steal it
-    // from wherever the user is working — unless that focused element is what
-    // activated the trap. A menu button inside the header it traps
-    // (pyreon.dev's nav) is focused by its own click; a trap that re-arms
-    // after `saving()` clears while the user types in a field must leave the
-    // field alone. So, with focus inside:
-    // - `initialFocus: true` ("somewhere sensible") never moves it;
-    // - a NAMED target (selector, element, getter) moves it only on the first
-    //   activation, or when the activation ran inside a user event (click,
-    //   key) dispatched at the focused element — the trigger — and never when
-    //   focus is already inside that target.
-    // Focus outside the container always moves in.
-    let activatedBefore = false
-    const applyInitialFocus = () => {
-      const run = ++focusRun
-      const first = !activatedBefore
-      activatedBefore = true
-      const byFocusedTrigger = activatedByFocusedElement()
-      queueMicrotask(() => {
-        if (run !== focusRun || !pushed) return
-        const el = getEl()
-        if (!el) return
-        const current = document.activeElement
-        const inside = el.contains(current)
-        if (inside && (opts.initialFocus === true || !(first || byFocusedTrigger))) return
-        const target = resolveInitialFocus(el, opts.initialFocus)
-        if (!target || target.contains(current)) return
-        target.focus?.()
-      })
-    }
+      // Initial focus waits one microtask (#4355). The write that activates the
+      // trap often also reveals its content (`hidden={!open()}`, a `<Show>`), and
+      // whether that content's binding runs before or after this watcher depends
+      // only on which subscribed first: content mounted after the trap runs
+      // second, so a synchronous `focus()` would hit a still-hidden target and be
+      // a no-op. A microtask runs after the whole synchronous flush. `focusRun`
+      // drops a pending focus when the trap deactivates or unmounts first.
+      //
+      // When focus is already INSIDE the container, initial focus would steal it
+      // from wherever the user is working — unless that focused element is what
+      // activated the trap. A menu button inside the header it traps
+      // (pyreon.dev's nav) is focused by its own click; a trap that re-arms
+      // after `saving()` clears while the user types in a field must leave the
+      // field alone. So, with focus inside:
+      // - `initialFocus: true` ("somewhere sensible") never moves it;
+      // - a NAMED target (selector, element, getter) moves it only on the first
+      //   activation, or when the activation ran inside a user event (click,
+      //   key) dispatched at the focused element — the trigger — and never when
+      //   focus is already inside that target.
+      // Focus outside the container always moves in.
+      let activatedBefore = false
+      const applyInitialFocus = () => {
+        const run = ++focusRun
+        const first = !activatedBefore
+        activatedBefore = true
+        const byFocusedTrigger = activatedByFocusedElement()
+        queueMicrotask(() => {
+          if (run !== focusRun || !pushed) return
+          const el = element()
+          const { initialFocus } = now().opts
+          if (!el) return
+          const current = document.activeElement
+          const inside = el.contains(current)
+          if (inside && (initialFocus === true || !(first || byFocusedTrigger))) return
+          const target = resolveInitialFocus(el, initialFocus)
+          if (!target || target.contains(current)) return
+          target.focus?.()
+        })
+      }
 
-    // Arm / disarm on the reactive `enabled` state. `immediate` runs the current
-    // state at mount, so a trap that mounts already-active is armed straight
-    // away (matching the pre-0.x always-on behavior for the default case).
-    const stop = watch(
-      isActive,
-      (active) => {
-        if (active) {
-          attach()
-          applyInitialFocus()
-        } else {
-          detach()
-        }
-      },
-      { immediate: true },
-    )
+      // Arm / disarm on the reactive `enabled` state. `immediate` runs the current
+      // state at mount, so a trap that mounts already-active is armed straight
+      // away (matching the pre-0.x always-on behavior for the default case).
+      const stop = watch(
+        isActive,
+        (active, was) => {
+          if (active === was) return
+          if (active) {
+            attach()
+            applyInitialFocus()
+          } else {
+            detach()
+          }
+        },
+        { immediate: true },
+      )
 
-    return () => {
-      stop()
-      detach()
-    }
-  })
+      return () => {
+        stop()
+        detach()
+      }
+    })  })
 }
 
 export default useFocusTrap

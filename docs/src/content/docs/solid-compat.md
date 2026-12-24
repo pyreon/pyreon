@@ -80,7 +80,7 @@ You can also import from `@pyreon/solid-compat` directly, which is the same code
 
 **With TypeScript**, set `"jsxImportSource": "@pyreon/solid-compat"` in `tsconfig.json`, and add a `src/compat.d.ts` that gives the imports of `solid-js` the types of this package, see [Compat layers](/docs/typescript#compat-layers). A new project made with `--compat solid` has both.
 
-Pyreon's own hooks work in these components too, once for each run of the body: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
+Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
 ## What to change
 
@@ -136,7 +136,13 @@ Real reconciliation, which updates children in place, is planned.
 
 ## Pyreon's own hooks in a component
 
-`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. They belong to one run of its body. When the state of the component changes, the body runs again: what the last run set up ends, and the new run sets it up anew.
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. When the state of the component changes, its body runs again and calls them all again. There are two kinds.
+
+**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them.** A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, and a connection stays open. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order: do not call one of them in an `if`.
+
+Read what such a hook gives in a function: `{() => size().width}`. The body runs again for the component's own state only, so `{size().width}` keeps the first value.
+
+**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** What the last run set up ends, and the new run sets it up anew.
 
 `onMount()` runs again after every run of the body. To load data once, use `onMount()` of `solid-js`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
 

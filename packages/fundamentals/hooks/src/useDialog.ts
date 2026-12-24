@@ -1,4 +1,5 @@
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 export interface UseDialogResult {
@@ -38,6 +39,10 @@ export interface UseDialogResult {
  * ```
  */
 export function useDialog(options?: { onClose?: () => void }): UseDialogResult {
+  return _lasting(useDialog, options?.onClose, makeDialog)
+}
+
+function makeDialog(onClose: () => (() => void) | undefined): UseDialogResult {
   const open = signal(false)
   let dialogEl: HTMLDialogElement | null = null
   let closeHandler: (() => void) | null = null
@@ -81,7 +86,7 @@ export function useDialog(options?: { onClose?: () => void }): UseDialogResult {
 
     closeHandler = () => {
       open.set(false)
-      options?.onClose?.()
+      onClose()?.()
     }
     el.addEventListener('close', closeHandler)
   }

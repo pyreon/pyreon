@@ -1,4 +1,5 @@
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -92,6 +93,10 @@ function deferOnce(run: () => void): Cancel {
  * ```
  */
 export function useBackgroundTasks(): UseBackgroundTasksResult {
+  return _lasting(useBackgroundTasks, null, makeBackgroundTasks)
+}
+
+function makeBackgroundTasks(): UseBackgroundTasksResult {
   const runs = signal(0)
   const lastRun = signal('')
   const scheduled = signal<ReadonlySet<string>>(new Set())

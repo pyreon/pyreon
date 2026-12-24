@@ -1,4 +1,5 @@
 import { batch, isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
@@ -56,6 +57,10 @@ export interface UseBluetoothResult {
  * ```
  */
 export function useBluetooth(): UseBluetoothResult {
+  return _lasting(useBluetooth, null, makeBluetooth)
+}
+
+function makeBluetooth(): UseBluetoothResult {
   const scanning = signal(false)
   const devices = signal<BluetoothDevice[]>([])
   const error = signal('')

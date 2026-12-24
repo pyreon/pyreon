@@ -58,6 +58,7 @@
 //   - `signInSucceeded` / `beginSignIn` / `signOut` all clear `error`.
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * The four auth states, as their cross-target RENDERED spellings — Swift
@@ -112,6 +113,10 @@ export interface UseAuthResult<User> {
  * `useAuth` story. See the header for the exact native mirror contract.
  */
 export function useAuth<User = unknown>(): UseAuthResult<User> {
+  return _lasting(useAuth, null, () => makeAuth<User>())
+}
+
+function makeAuth<User>(): UseAuthResult<User> {
   const status = signal<UseAuthStatus>('signedOut')
   const user = signal<User | null>(null)
   const error = signal<string | undefined>(undefined)

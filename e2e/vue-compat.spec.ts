@@ -60,7 +60,11 @@ test.describe('vue-compat — real-app smoke', () => {
         if (text.includes('favicon')) return
         errors.push(text)
       }
+      // An effect that asks for itself again and again.
+      if (msg.type() === 'warning' && msg.text().includes('MAX_PASSES')) errors.push(msg.text())
     })
+    // The demos had their first run in `beforeEach`, before anybody listened.
+    await page.reload()
 
     const demos = page.locator('section.demo')
     const count = await demos.count()

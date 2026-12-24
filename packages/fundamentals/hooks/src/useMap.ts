@@ -27,6 +27,7 @@
 // so adding one on web only would be a field that exists on exactly one target.
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** One map marker. Mirrors the native `PyreonMapMarker`. */
 export interface PyreonMapMarker {
@@ -73,6 +74,10 @@ export interface UseMapOptions {
 const DEFAULT_CAMERA: PyreonMapCamera = { latitude: 0, longitude: 0, zoom: 1 }
 
 export function useMap(options: UseMapOptions = {}): UseMapResult {
+  return _lasting(useMap, null, () => makeMap(options))
+}
+
+function makeMap(options: UseMapOptions): UseMapResult {
   const camera = signal<PyreonMapCamera>(options.camera ?? DEFAULT_CAMERA)
   const markers = signal<PyreonMapMarker[]>(options.markers ?? [])
   const selectedMarkerId = signal<string | null>(null)

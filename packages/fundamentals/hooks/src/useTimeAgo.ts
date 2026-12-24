@@ -1,5 +1,6 @@
 import { useLocaleSource } from '@pyreon/core'
 import { effect, isServer, signal, untrack } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 type TimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year'
@@ -111,12 +112,21 @@ export function useTimeAgo(
   date: Date | number | (() => Date | number),
   options?: UseTimeAgoOptions,
 ): () => string {
+  return _lasting(useTimeAgo, { date, options }, makeTimeAgo)
+}
+
+function makeTimeAgo(
+  now: () => { date: Date | number | (() => Date | number); options: UseTimeAgoOptions | undefined },
+): () => string {
   // Captured at setup, like any context: a timer has no component scope to read it from.
-  const locale = options?.formatter ? undefined : useLocaleSource()?.locale
-  const formatter =
-    options?.formatter ??
-    ((value: number, unit: TimeUnit, isPast: boolean) => defaultText(locale?.() ?? 'en', value, unit, isPast))
-  const resolveDate = typeof date === 'function' ? date : () => date
+  const locale = untrack(now).options?.formatter ? undefined : useLocaleSource()?.locale
+  const formatter = (value: number, unit: TimeUnit, isPast: boolean): string =>
+    now().options?.formatter?.(value, unit, isPast) ?? defaultText(locale?.() ?? 'en', value, unit, isPast)
+  const resolveDate = (): Date | number => {
+    const { date } = now()
+
+    return typeof date === 'function' ? date() : date
+  }
 
   const result = signal('')
 
@@ -141,7 +151,7 @@ export function useTimeAgo(
     if (timer !== undefined) clearTimeout(timer)
     const target = typeof d === 'number' ? d : d.getTime()
     const diffSeconds = Math.floor(Math.abs(Date.now() - target) / 1000)
-    const interval = options?.intervalMs ?? getRefreshInterval(diffSeconds)
+    const interval = now().options?.intervalMs ?? getRefreshInterval(diffSeconds)
     timer = setTimeout(tick, interval)
   }
 
