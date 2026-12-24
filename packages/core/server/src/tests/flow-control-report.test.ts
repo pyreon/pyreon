@@ -31,7 +31,7 @@ afterEach(() => {
 })
 
 /** Places of a component that can throw. `isTaken`: a boundary above gets it. */
-const PLACES: [place: string, isTaken: boolean, make: (run: () => never) => ComponentFn][] = [
+const PLACES: [place: string, isTaken: boolean, make: (run: () => never) => () => VNodeChild | Promise<VNodeChild>][] = [
   ['the setup', true, (run) => () => run()],
   ['the setup of an async component', true, (run) => async () => run()],
   ['an async component, after its await', true, (run) => async () => {
@@ -95,7 +95,7 @@ describe.each(STARTS)('registerErrorHandler, %s', (_start, start) => {
   }
 
   describe.each(PLACES)('%s', (_place, isTaken, make) => {
-    const bare: Page = (run) => h(make(run), null)
+    const bare: Page = (run) => h(make(run) as ComponentFn, null)
 
     it.each(CALLS)('%s that nothing takes is printed and not reported', async (_call, run) => {
       expect(await visit(bare, run)).toBe('')

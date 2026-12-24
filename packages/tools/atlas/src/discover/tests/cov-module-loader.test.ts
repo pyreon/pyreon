@@ -8,9 +8,10 @@
  * here is that the project's own pipeline ran — and that the workspace
  * resolution tiers answer for the two callers that need them.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { withSilent } from '@pyreon/reactivity'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createModuleLoader, loadRuntime, missingRuntimeMessage } from '../load'
 import { buildPackageMap, workspaceResolvePlugin } from '../workspace-packages'
@@ -123,15 +124,17 @@ describe('mounting with the runtime of a loader', () => {
   it('names a notFound() that nothing takes: the boundary and the page share one core', async () => {
     const root = tempDir()
     const file = write(root, 'src/Page.ts', "import { notFound } from '@pyreon/router'\nexport const Page = () => notFound()\n")
-    const core = join(import.meta.dirname, '../../../../../core')
-    const packages = buildPackageMap(['core', 'reactivity', 'router', 'runtime-dom'].map((name) => join(core, name)))
+    // The framework as an install has it.
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(join(import.meta.dirname, '../../../node_modules/@pyreon'), join(root, 'node_modules/@pyreon'))
     // Before the framework loads: it looks once whether there is a document.
     const dom = await ensureDom()
     if (!dom.ok) throw new Error(dom.reason)
     try {
-      const loader = await loaderFor(root, packages)
-      const { Page } = await loader.load(file)
-      const runtime = await loadRuntime(loader)
+      const loader = await loaderFor(root)
+      // Vitest holds the framework from `src/`, the project brings the one from `lib/`.
+      const { Page } = await withSilent(() => loader.load(file))
+      const runtime = await withSilent(() => loadRuntime(loader))
       const mounted = mountScenario(dom.env, runtime!, Page as ComponentRef, {})
       mounted.dispose()
       expect(mounted.errors).toEqual(['Not Found'])

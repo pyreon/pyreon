@@ -3,7 +3,7 @@
  * as for every other component. The same when it is mounted (first render in the browser, client navigation) and when
  * it hydrates what the server sent.
  */
-import type { ComponentFn, ErrorContext, VNodeChild } from '@pyreon/core'
+import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
 import {
   createContext,
   createRef,
@@ -379,10 +379,10 @@ describe('an async component that fails is reported like one that is not async',
   async function run(show: (Bad: ComponentFn) => VNodeChild, Bad: ComponentFn, hydrate = false) {
     if (hydrate) {
       const Good = (async () => h('p', null, 'page')) as unknown as ComponentFn
-      host.innerHTML = await renderToString(show(Good))
+      host.innerHTML = await renderToString(show(Good) as VNode)
       expect(host.textContent).toBe('page')
     }
-    const reports: Partial<ErrorContext>[] = []
+    const reports: Record<string, unknown>[] = []
     const stopReports = registerErrorHandler(({ component, phase, error, props }) => {
       reports.push({ component, phase, error, props })
     })
