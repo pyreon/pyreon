@@ -1,10 +1,15 @@
 import type { VNodeChild } from '@pyreon/core'
 import { For } from '@pyreon/core'
 import { clampSize, display, font, gradient, leading, stat, text, weight } from '../theme'
+import { barChartOf } from './bar-chart'
+import { BarList } from './bars'
 import { el, pair, tone, txt } from './bases'
 import { GlowCard } from './cards'
+import { keepRanges } from './keep-ranges'
 import { AnimatedSvg } from './media'
 import { renderInline } from './type'
+
+export { keepRanges }
 
 /**
  * The stat block: a gradient numeral with what it measures, the raw figures,
@@ -96,27 +101,6 @@ const Detail = txt
     hero: { fontSize: text.caveat.size, letterSpacing: text.caveat.tracking, textWrap: 'balance' },
   }))
 
-/** A numeric range ("2.5–8.7×") stays on one line: a wrapped caption never breaks it at the dash. */
-const NoBreak = txt.config({ name: 'StatNoBreak' }).attrs({ tag: 'span' }).theme(() => ({ whiteSpace: 'nowrap' }))
-
-const RANGE = /(\d[\d.,]*\s?–\s?\d[\d.,]*\s?[×%]?)/
-
-/** `renderInline`, with every numeric range in its text kept on one line. */
-export function keepRanges(source: string): VNodeChild[] {
-  const out: VNodeChild[] = []
-  for (const c of renderInline(source)) {
-    if (typeof c !== 'string') {
-      out.push(c)
-      continue
-    }
-    // split() with a capture group: the ranges sit at the odd indices.
-    c.split(RANGE).forEach((part, i) => {
-      if (part !== '') out.push(i % 2 === 1 ? <NoBreak>{part}</NoBreak> : part)
-    })
-  }
-  return out
-}
-
 const ChartSlot = el
   .config({ name: 'StatChart' })
   .attrs({ block: true })
@@ -162,6 +146,7 @@ export type NumeralSize = 'default' | 'long' | 'strip' | 'card' | 'inline'
 
 export function StatBody(props: StatProps & { size: StatSize; numeral: NumeralSize }) {
   const chart = props.chart
+  const bars = chart && barChartOf(chart.svg)
   const note = props.note && !(chart && chartCarriesNote(chart.svg, props.note)) ? props.note : undefined
   return (
     <>
@@ -181,7 +166,7 @@ export function StatBody(props: StatProps & { size: StatSize; numeral: NumeralSi
       {props.extra ?? null}
       {chart ? (
         <ChartSlot aria-hidden="true">
-          <AnimatedSvg file={chart.file} markup={chart.svg} decorative />
+          {bars ? <BarList chart={bars} /> : <AnimatedSvg file={chart.file} markup={chart.svg} decorative />}
         </ChartSlot>
       ) : null}
     </>
