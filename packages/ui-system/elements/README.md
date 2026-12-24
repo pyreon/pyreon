@@ -115,7 +115,7 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
     { id: 1, name: 'Alice' },
     { id: 2, name: 'Bob' },
   ]}
-  itemKey="id"
+  by="id"
   itemProps={(item, { first, last, odd, even, index }) => ({
     highlighted: first,
     separator: !last,
@@ -137,12 +137,12 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | `data` | `Array<string \| number \| object>` | Source data |
 | `component` | `ComponentFn` | Renders per item |
 | `valueName` | `string` | Prop name for scalar values (default `'children'`) |
-| `itemKey` | `string \| (item) => Key` | Key extractor |
+| `by` | `string \| (item) => Key` | Key extractor |
 | `itemProps` | `object \| (item, meta) => object` | Extra props injected per item |
 | `wrapComponent` | `ComponentFn` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 
-Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `itemKey` and `itemProps` callbacks.
+Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `by` and `itemProps` callbacks.
 
 ## `Iterator` — lower-level data iterator
 
@@ -196,9 +196,9 @@ const o = useOverlay({
 Built-in behaviour:
 - **Viewport-edge flipping** — automatically flips align when the content would overflow.
 - **Position-on-open** — content is anchored to the trigger the moment it opens (no scroll/resize needed).
-- **Throttled positioning** — scroll + resize listeners throttled (default `throttleDelay` 200ms).
+- **Throttled positioning** — scroll + resize listeners throttled (default `throttleMs` 200ms).
 - **ESC + click-outside** — opt-in via `closeOnEsc` / `closeOn: 'clickOutsideContent'`.
-- **Hover delay + reachable content** — `hoverDelay` debounces open/close for `openOn: 'hover'`, and the tooltip/dropdown STAYS OPEN while the pointer is over its content (the content-hover listeners re-bind as the content mounts).
+- **Hover delay + reachable content** — `hoverDelayMs` debounces open/close for `openOn: 'hover'`, and the tooltip/dropdown STAYS OPEN while the pointer is over its content (the content-hover listeners re-bind as the content mounts).
 - **Focus management** — focus returns to the opener on close (all types); `type: 'modal'` also focuses into the content on open and traps Tab / Shift+Tab (the WAI-ARIA dialog pattern).
 - **Modal overflow lock** — `type: 'modal'` ref-counts `document.body` overflow so nested modals don't double-lock.
 
@@ -207,18 +207,17 @@ Built-in behaviour:
 ## `Portal` — render into a different DOM location
 
 ```tsx
-<Portal target={document.body} tag="div" data-modal-id="settings">
+<Portal tag="section">
   <Modal />
 </Portal>
 ```
 
-Creates a per-instance wrapper element (default `<div>`, configurable via `tag`) INSIDE `target` (default `document.body`). Multiple portals share `target` without intermingling children — each gets its own wrapper.
+Creates a per-instance wrapper element (default `<div>`, configurable via `tag`) INSIDE `DOMLocation` (default `document.body`). Multiple portals share `DOMLocation` without intermingling children — each gets its own wrapper. The wrapper takes no other props: put classes, `data-*` and `aria-*` on your own element inside it. The server renders nothing for a Portal.
 
 | Prop | Default | Notes |
 |---|---|---|
-| `target` | `document.body` | Destination element (`HTMLElement \| (() => HTMLElement) \| null`) |
+| `DOMLocation` | `document.body` | Destination element (`HTMLElement`) |
 | `tag` | `'div'` | Wrapper HTML tag |
-| Any data-/aria- attrs | — | Forwarded to the wrapper |
 
 ## `Util` — utility wrapper for non-layout primitives
 
@@ -237,7 +236,7 @@ Applies to `tag`, `direction`, `alignX`, `alignY`, `gap`, `block`, `equalCols`, 
 ## Gotchas
 
 - **Wrapper drops the children slot for void tags** (`<hr>`, `<input>`, `<img>`, `<br>`, etc.) so `{undefined}` JSX slots don't trip runtime-dom's "void element cannot have children" warning. If you author a custom wrapper that forwards `children`, branch on `getShouldBeEmpty(tag)` first.
-- **`<Portal>` creates a per-instance wrapper INSIDE `target`** — `document.body.firstChild` is not your modal; query via `document.body.querySelector('[data-modal-id]').parentElement`.
+- **`<Portal>` creates a per-instance wrapper INSIDE `DOMLocation`** — `document.body.firstChild` is not your modal, and the wrapper takes no attributes; give an element of your own content an `id` or `data-*` and query for that.
 - **`equalBeforeAfter` uses `ResizeObserver`** and falls back to a one-shot measurement when the API is unavailable (SSR, older runtimes). For async content (font swaps, lazy images) you want `equalBeforeAfter`, not `equalCols`.
 - **Element's `direction` accepts `'inline' | 'rows' | 'reverseInline' | 'reverseRows'`** — `'row'` is invalid (caught by TS).
 - **`Iterator` ships 4 overloads with a `LooseProps` fallback** so `<Iterator {...wrapperProps} />` forwarding patterns typecheck. The trade-off: mixed-shape arrays (`[1, {id:1}, null]`) bind to the fallback rather than failing at the type level. Runtime still picks the right mode based on which props are populated.

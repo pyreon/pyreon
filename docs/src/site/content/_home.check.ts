@@ -8,11 +8,11 @@ export const checked = {
  "reference": "reference/Landing v5.html (section order kept; copy rewritten; three sections added: the code you delete, three platforms, AI)",
  "meta": {
   "title": "Pyreon: your component runs once",
-  "description": "A signal-based TypeScript framework. Components run once, only the DOM node that changed updates. A quarter of React's JavaScript for the same app. Full stack on the web, with iOS and Android from the same .tsx (experimental).",
+  "description": "A signal-based TypeScript framework. Components run once, only the DOM node that changed updates. Less than a third of React's JavaScript for the same app. Full stack on the web, with iOS and Android from the same .tsx (experimental).",
   "share": {
    "template": "home",
    "title": "Your component runs once. Ever.",
-   "sub": "About a quarter of React's JavaScript. 2.7× faster at 10,000 rows.",
+   "sub": "Less than a third of React's JavaScript. 2.7× faster at 10,000 rows.",
    "caveat": "synthetic · author-run · M3 Max · pyreon.dev/benchmarks"
   }
  },
@@ -115,9 +115,9 @@ export const checked = {
    "title": "Same app. Less code shipped, less work done.",
    "items": [
     {
-     "stat": "3.8×",
+     "stat": "3.2×",
      "label": "less JavaScript than React 19 for the same app",
-     "detail": "18.5 KB vs 69.6 KB gzip",
+     "detail": "21.7 KB vs 69.6 KB gzip",
      "condition": "same app, gzip -9",
      "source": "record §7 bundle"
     },
@@ -132,11 +132,11 @@ export const checked = {
      "stat": "6.5×",
      "label": "faster server rendering than React 19",
      "detail": "1,000 rows: 109.9 µs vs 714.4 µs; 5.7× at 10 rows",
-     "condition": "compiled SSR, one run",
+     "condition": "compiled SSR, one run, bun",
      "source": "record §5 bench:ssr"
     }
    ],
-   "caveat": "synthetic · author-run · M3 Max · rows 2026-11-26, bundle 2026-11-24, SSR 2026-11-05",
+   "caveat": "synthetic · author-run · M3 Max · rows 2026-11-26, bundle 2026-12-24, SSR 2026-11-05",
    "link": {
     "label": "Every result, including where we lose",
     "href": "/benchmarks"
@@ -264,7 +264,7 @@ export const checked = {
      "stat": "8.7×",
      "label": "faster charts than ECharts 6",
      "rival": "mount 100,000 points; 2.5–8.7× on four operations",
-     "condition": "one run",
+     "condition": "one run, 2026-11-05",
      "href": "/products/charts#benchmarks"
     },
     {
@@ -778,8 +778,8 @@ export const checked = {
  ],
  "sources": [
   {
-   "claim": "3.8× less JavaScript (18.5 vs 69.6 KB)",
-   "path": "BENCHMARKS.md 2026-11-24 §7; facts.md 'Losses' bundle line"
+   "claim": "3.2× less JavaScript (21.7 vs 69.6 KB)",
+   "path": "BENCHMARKS.md 2026-12-24 §7; facts.md 'Losses' bundle line"
   },
   {
    "claim": "2.7× / 3.9× at create 10,000",

@@ -49,7 +49,7 @@ bun run dev
 |---|---|---|---|
 | `app` | SSR streaming | no | Counter, posts, layout, admin route group — the full-featured starter. |
 | `blog` | SSG (static) | yes | TSX posts in `src/content/posts/`, an RSS feed, SEO-ready. Static-first — `node`/`bun` adapters are excluded. |
-| `dashboard` | SSR streaming | yes | SaaS shape: marketing landing → auth-gated `/app/*` (overview, users, invoices, settings) → invoice export demo using `@pyreon/document-primitives` (the same component tree renders in browser AND exports to PDF / email). Server-required — `static` is excluded. Preselects both backend integrations. |
+| `dashboard` | SSR streaming | yes | SaaS shape: marketing landing → auth-gated `/app/*` (overview, users, invoices, settings) → invoice export demo using `@pyreon/document-primitives` (the same component tree renders in browser AND exports to PDF / email). Server-required — `static` is excluded. Runs without any account: users, sessions and data are kept in memory. |
 | `monorepo` | SSR streaming | no | Bun workspaces shell — `apps/web/` (a full `app`-shaped project) + `packages/ui/` + `packages/types/`, with a root `package.json` proxying `dev`/`build`/`preview` to the web app. |
 
 Force a template: `--template app | blog | dashboard | monorepo`.
@@ -94,14 +94,14 @@ npm create @pyreon/zero@latest my-app -- --preset standard --with-i18n --no-form
 
 ## Backend integrations
 
-Two scaffolders that write **plain files into your project** — no Pyreon-side wrapper packages, no version coupling.
+Two scaffolders that write **plain files into your project** — no Pyreon-side wrapper packages, no version coupling. Each one needs an account and its keys, so you choose them: no template adds one by default, also with `--yes`.
 
 | Integration | Files written | Replaces |
 |---|---|---|
-| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
-| `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
+| `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
+| `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
-The `dashboard` template preselects both. Copy the generated `.env.example` to `.env.local` and fill it in. Only the dev server loads that file; for a deployed app, set the variables on your host.
+Copy the generated `.env.example` to `.env.local` and fill it in. Only the dev server loads that file; for a deployed app, set the variables on your host. Until the keys are set, the sign-in page and `sendEmail()` say which ones are missing, and nobody can sign in.
 
 **Supabase**: a client belongs to one visitor. `supabaseFor(request)` builds one that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. Enable row-level security on your tables; the dashboard's `src/lib/db.ts` has the schema and starting policies.
 

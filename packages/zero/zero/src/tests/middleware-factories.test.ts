@@ -25,8 +25,11 @@ import { webVitalsEndpoint } from '../web-vitals'
 
 const PACKAGE = resolve(import.meta.dirname, '../..')
 
-/** These may refuse or redirect a request for a page. `compose` and `oncePerRequest` do what their arguments do. */
-const MAY_REFUSE = ['compose', 'createRouteMiddlewareDispatcher', 'oncePerRequest', 'rateLimitMiddleware', 'requireUser']
+/**
+ * These may refuse or redirect a request for a page. `compose` and `oncePerRequest` do what their arguments do;
+ * `revalidateHandler` answers every request it gets, because it is the handler of an API route.
+ */
+const MAY_REFUSE = ['compose', 'createRouteMiddlewareDispatcher', 'oncePerRequest', 'rateLimitMiddleware', 'requireUser', 'revalidateHandler']
 
 /** The declared type of each function and variable of a module: of what it returns, for a function. */
 function declaredTypes(source: string, program: Program): Map<string, string> {

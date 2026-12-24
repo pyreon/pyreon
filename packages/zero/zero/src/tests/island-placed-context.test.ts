@@ -35,8 +35,8 @@ async function build(ssrTemplate: boolean): Promise<core.ComponentFn<{ v: string
   }>
 }
 
-async function readAll(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function readAll(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

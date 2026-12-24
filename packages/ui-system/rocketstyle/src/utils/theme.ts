@@ -1,4 +1,4 @@
-import { sheet } from '@pyreon/styler'
+import { type CSSResult, type Interpolation, sheet } from '@pyreon/styler'
 import { config, isEmpty, merge, resolveCssVariables } from '@pyreon/ui-core'
 import type { ThemeModeCallback } from '../types/theme'
 import { removeNullableValues } from './collection'
@@ -9,13 +9,39 @@ import { isMultiKey } from './dimensions'
 // --------------------------------------------------------
 const MODE_CALLBACK_BRAND = Symbol.for('pyreon.themeModeCallback')
 
+// Dev only: which of the two warnings were given.
+const _warnedModes = { pair: false, maps: false }
+
+const warnMode = (problem: 'pair' | 'maps'): void => {
+  if (process.env.NODE_ENV !== 'production' && !_warnedModes[problem]) {
+    _warnedModes[problem] = true
+    console.warn(
+      problem === 'pair'
+        ? '[Pyreon] mode(light, dark) is inside a string or a function, where its value is not known yet. ' +
+            "Put the whole value in it: `border: mode('1px solid black', '1px solid white')`."
+        : '[Pyreon] mode(light, dark) has a map, a list or a template on a side, and a CSS variable can only hold one value. ' +
+            "Call mode() for each value inside: `color: { xs: mode('black', 'white'), md: mode('red', 'blue') }`.",
+    )
+  }
+}
+
 /** Creates a mode-switching function that returns the light or dark value based on the active mode. */
 export const themeModeCallback: ThemeModeCallback = (light, dark) => {
-  const fn = (mode: string) => {
+  const fn = (mode: unknown) => {
+    if (process.env.NODE_ENV !== 'production' && typeof mode === 'object') warnMode('pair')
     if (!mode || mode === 'light') return light
     return dark
   }
   ;(fn as unknown as Record<string, unknown>).__brand = MODE_CALLBACK_BRAND
+  if (process.env.NODE_ENV !== 'production') {
+    // A template string writes the source of the function into the CSS.
+    fn.toString = () => {
+      warnMode('pair')
+
+      return Function.prototype.toString.call(fn)
+    }
+  }
+
   return fn
 }
 
@@ -64,6 +90,9 @@ const varThemeModeCallback = ((light: unknown, dark: unknown) => {
   const { prefix, attribute } = resolveCssVariables()
 
   if (process.env.NODE_ENV !== 'production') {
+    if ([light, dark].some((side) => side && typeof side === 'object')) {
+      warnMode('maps')
+    }
     if (typeof light === 'number' || typeof dark === 'number') {
       // oxlint-disable-next-line no-console
       console.warn(
@@ -92,6 +121,23 @@ const varThemeModeCallback = ((light: unknown, dark: unknown) => {
 
   return `var(${varName})`
 }) as unknown as ThemeModeCallback
+
+const inversedVarModeCallback = ((light: unknown, dark: unknown) =>
+  varThemeModeCallback(dark, light)) as ThemeModeCallback
+
+/**
+ * The `mode` every theme callback receives (`.theme()`, dimensions, params,
+ * transforms): classic branded callbacks, or — under cssVariables — the
+ * var-pair factory that makes resolved themes mode-free. An `inversed`
+ * definition flips the mode it resolves for in the classic form; a mode-free
+ * theme has none to flip, so its pairs swap sides instead.
+ */
+const modeFactory = (inversed?: boolean): ThemeModeCallback =>
+  !resolveCssVariables().enabled
+    ? themeModeCallback
+    : inversed
+      ? inversedVarModeCallback
+      : varThemeModeCallback
 
 // --------------------------------------------------------
 // CSS-variables mode — mode-pair registry (for non-CSS consumers)
@@ -141,8 +187,9 @@ export function __resetModePairRegistryForTesting(): void {
 // a later responsive value wins from its FIRST defined breakpoint up, and the
 // earlier value applies below it. A single value still replaces everything.
 
-const isObj = (v: unknown): v is Record<string, any> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
+// A plain object, or a module namespace (`import * as colors`), which has no constructor.
+export const isObj = (v: unknown): v is Record<string, any> =>
+  v !== null && typeof v === 'object' && (v.constructor ?? Object) === Object
 
 // A breakpoint map: a plain object whose keys are all breakpoint names and
 // whose values are leaves. The leaf check keeps a dimension map whose VALUE
@@ -222,12 +269,12 @@ export const getParamsTheme = (
   values: Record<string, unknown>,
   appTheme: Record<string, any>,
   mode: 'light' | 'dark',
-  cssVars: boolean,
+  inversed?: boolean,
 ): Record<string, any> => {
-  const modeFactory = cssVars ? varThemeModeCallback : themeModeCallback
+  const factory = modeFactory(inversed)
   const order = breakpointOrder(appTheme)
   const keys = Object.keys(values)
-  const map = (key: string, v: unknown) => mappers[key]!(v, appTheme, modeFactory)
+  const map = (key: string, v: unknown) => mappers[key]!(v, appTheme, factory)
   const out: Record<string, any> = {}
 
   if (order.length === 0 || keys.every((k) => !Array.isArray(values[k]) && !isObj(values[k]))) {
@@ -243,7 +290,7 @@ export const getParamsTheme = (
     })
   }
 
-  return cssVars ? out : getThemeByMode(out, mode)
+  return resolveCssVariables().enabled ? out : getThemeByMode(out, mode)
 }
 
 // --------------------------------------------------------
@@ -255,19 +302,17 @@ type OptionFunc = (...arg: any) => Record<string, unknown>
 type GetThemeFromChain = (
   options: OptionFunc[] | undefined | null,
   theme: Record<string, any>,
+  inversed?: boolean,
 ) => ReturnType<OptionFunc>
 
-export const getThemeFromChain: GetThemeFromChain = (options, theme) => {
+export const getThemeFromChain: GetThemeFromChain = (options, theme, inversed) => {
   const result = {}
   if (!options || isEmpty(options)) return result
 
-  // One factory pick covers every consumer (base themes AND dimension
-  // themes route through here): classic branded callbacks, or — under
-  // cssVariables — the var-pair factory that makes resolved themes mode-free.
-  const modeFactory = resolveCssVariables().enabled ? varThemeModeCallback : themeModeCallback
+  const factory = modeFactory(inversed)
 
   return options.reduce(
-    (acc, item) => mergeTheme(acc, item(theme, modeFactory, config.css), theme),
+    (acc, item) => mergeTheme(acc, item(theme, factory, config.css), theme),
     result,
   )
 }
@@ -277,14 +322,16 @@ export const getThemeFromChain: GetThemeFromChain = (options, theme) => {
 // --------------------------------------------------------
 /**
  * Computes the theme object for each dimension by evaluating its
- * chained callbacks against the global theme, then strips nullable values.
+ * chained callbacks against the global theme, then strips nullable values
+ * (`withEmpty` keeps them: names that are defined without styles).
  */
 type GetDimensionThemes = (
   theme: Record<string, any>,
   options: Record<string, any>,
+  withEmpty?: boolean,
 ) => Record<string, any>
 
-export const getDimensionThemes: GetDimensionThemes = (theme, options) => {
+export const getDimensionThemes: GetDimensionThemes = (theme, options, withEmpty) => {
   const dims = options.dimensions
   if (isEmpty(dims)) return {}
 
@@ -295,7 +342,8 @@ export const getDimensionThemes: GetDimensionThemes = (theme, options) => {
     const helper = options[key]
 
     if (Array.isArray(helper) && helper.length > 0) {
-      result[dimension] = removeNullableValues(getThemeFromChain(helper, theme))
+      const values = getThemeFromChain(helper, theme, options.inversed)
+      result[dimension] = withEmpty ? values : removeNullableValues(values)
     }
   }
 
@@ -340,13 +388,27 @@ export type GetTheme = (params: {
   /** The `.params()` slice; merged after the single-value dimensions, before the first multi-value one. */
   params?: Record<string, any> | undefined
   multiKeys?: Partial<Record<string, true>> | undefined
+  /** The mode a transform's `mode(light, dark)` pairs resolve to. */
+  mode?: 'light' | 'dark'
+  /** The definition's `.config({ inversed })`. */
+  inversed?: boolean | undefined
 }) => Record<string, unknown>
 
 // Shared empty object for pseudo-state defaults — allocated once, reused by
 // every getTheme call. Frozen to prevent accidental mutation.
 const EMPTY_PSEUDO: Record<string, never> = Object.freeze({}) as Record<string, never>
 
-export const getTheme: GetTheme = ({ rocketstate, themes, baseTheme, transformKeys, appTheme, params, multiKeys }) => {
+export const getTheme: GetTheme = ({
+  rocketstate,
+  themes,
+  baseTheme,
+  transformKeys,
+  appTheme,
+  params,
+  multiKeys,
+  mode = 'light',
+  inversed,
+}) => {
   // Spread baseTheme into result — this is unavoidable (we must not mutate
   // the cached baseTheme). But we merge dimension slices in-place onto
   // finalTheme instead of creating a new {} target each merge() call.
@@ -397,13 +459,12 @@ export const getTheme: GetTheme = ({ rocketstate, themes, baseTheme, transformKe
 
   if (pendingParams) mergeTheme(finalTheme, pendingParams, appTheme)
 
-  // Apply transform dimension values last with the fully accumulated theme
+  // Apply transform dimension values last with the fully accumulated theme.
+  // Their result was not part of the per-mode walk over the slices, so its
+  // `mode()` pairs resolve here (a CSS-variables pair is a string already).
   for (let i = 0; i < deferredTransforms.length; i++) {
-    mergeTheme(
-      finalTheme,
-      deferredTransforms[i]!(finalTheme, appTheme ?? {}, themeModeCallback, config.css),
-      appTheme,
-    )
+    const slice = deferredTransforms[i]!(finalTheme, appTheme ?? {}, modeFactory(inversed), config.css)
+    mergeTheme(finalTheme, getThemeByMode(slice, mode), appTheme)
   }
 
   // Ensure pseudo-state keys always exist as objects so .styles() can
@@ -446,13 +507,27 @@ export const getThemeByMode: GetThemeByMode = (object, mode) => {
   return acc
 }
 
+const isTemplate = (v: unknown): v is CSSResult =>
+  v !== null && typeof v === 'object' && 'strings' in v && 'values' in v
+
 // An ARRAY (a mobile-first responsive value) stays an array: walked as an
 // object it came out as `{ 0: …, 1: … }`, which unistyle reads as a
 // breakpoint map without breakpoint keys, so the value was silently dropped.
 const resolveByMode = (value: unknown, mode: 'light' | 'dark'): unknown => {
   if (Array.isArray(value)) return value.map((item) => resolveByMode(item, mode))
-  if (typeof value === 'object' && value !== null) return getThemeByMode(value as Record<string, any>, mode)
-  if (isModeCallback(value)) return (value as (m: string) => unknown)(mode)
+  if (isObj(value)) return getThemeByMode(value, mode)
+  // The value of a pair can have pairs in it.
+  if (isModeCallback(value)) return resolveByMode((value as (m: string) => unknown)(mode), mode)
+  if (isTemplate(value)) {
+    // A function in a template gets the props and can return a pair as well.
+    const values = value.values.map((item) =>
+      typeof item === 'function' && !isModeCallback(item)
+        ? (props: Record<string, unknown>) => resolveByMode(item(props), mode) as Interpolation
+        : (resolveByMode(item, mode) as Interpolation),
+    )
+
+    return values.every((item, i) => item === value.values[i]) ? value : config.css(value.strings, ...values)
+  }
 
   return value
 }

@@ -1,5 +1,5 @@
 import { breakCodeFences, markdownLinkDestination, sanitizeHref, sanitizeImageSrc } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -7,7 +7,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUn
  * Can be posted via Teams Webhooks, Bot Framework, or Power Automate.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -128,7 +128,7 @@ function nodeToElements(node: DocNode): AdaptiveElement[] {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       // Adaptive Cards have native Table support (schema 1.5+)

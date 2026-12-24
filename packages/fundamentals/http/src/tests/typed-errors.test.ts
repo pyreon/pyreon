@@ -153,13 +153,13 @@ describe('reading an error body is covered by the request signal', () => {
 
   it('the timeout covers a hung error body and surfaces as TimeoutError', async () => {
     const { TimeoutError } = await import('../errors')
-    const api = createHttp({ transport: hangingError, timeout: 30 })
+    const api = createHttp({ transport: hangingError, timeoutMs: 30 })
     await expect(api.get('/x')).rejects.toBeInstanceOf(TimeoutError)
   })
 
   it("the caller's abort covers a hung error body and surfaces as AbortError", async () => {
     const { AbortError } = await import('../errors')
-    const api = createHttp({ transport: hangingError, timeout: false })
+    const api = createHttp({ transport: hangingError, timeoutMs: false })
     const controller = new AbortController()
     const pending = api.get('/x', { signal: controller.signal })
     await new Promise((r) => setTimeout(r, 5))
@@ -168,12 +168,12 @@ describe('reading an error body is covered by the request signal', () => {
   })
 
   it('reads a normal (non-hanging) error body with NO signal at all (timeout disabled)', async () => {
-    // `timeout: false` and no per-request `signal` leaves `link.signal`
+    // `timeoutMs: false` and no per-request `signal` leaves `link.signal`
     // `undefined` — the no-signal shape `readCloneUnderSignal` falls back
     // to a bare `clone.text()` for.
     const api = createHttp({
       use: [createMock([{ path: '/x', status: 500, json: { reason: 'boom' } }]).middleware],
-      timeout: false,
+      timeoutMs: false,
     })
     const err = await rejection(api.get('/x'))
     expect(err.body).toEqual({ reason: 'boom' })
@@ -192,7 +192,7 @@ describe('reading an error body is covered by the request signal', () => {
       })
       return toHttpResponse(new Response(body, { status: 500 }), request)
     }
-    const api = createHttp({ transport: erroring, timeout: 5000 })
+    const api = createHttp({ transport: erroring, timeoutMs: 5000 })
     const err = await rejection(api.get('/x'))
     expect(err.body).toBeUndefined()
   })

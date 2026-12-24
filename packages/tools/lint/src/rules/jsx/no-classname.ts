@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan } from '../../utils/ast'
+import { getJSXAttribute, getSpan } from '../../utils/ast'
+import { renameAttributeFix } from '../../utils/fix'
 
 export const noClassName: Rule = {
   meta: {
@@ -11,14 +12,13 @@ export const noClassName: Rule = {
   },
   create(context) {
     const callbacks: VisitorCallbacks = {
-      JSXAttribute(node: any) {
-        if (node.name?.type !== 'JSXIdentifier') return
-        if (node.name.name !== 'className') return
-        const nameSpan = getSpan(node.name)
+      JSXOpeningElement(node: any) {
+        const attribute = getJSXAttribute(node, 'className')
+        if (!attribute) return
         context.report({
           message: 'Use `class` instead of `className` — Pyreon uses standard HTML attributes.',
-          span: getSpan(node),
-          fix: { span: nameSpan, replacement: 'class' },
+          span: getSpan(attribute),
+          ...renameAttributeFix(node, attribute, 'class'),
         })
       },
     }

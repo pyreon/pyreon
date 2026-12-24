@@ -16,6 +16,7 @@
  * Bare calls (no surrounding request context) must KEEP their fresh
  * isolated stack — two sibling renders can't see each other's frames.
  */
+import type { ComponentFn, VNode } from '@pyreon/core'
 import { createContext, h, provide, useContext } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
@@ -23,8 +24,8 @@ import { renderToStream, renderToString, runWithRequestContext } from '../index'
 const Ctx = createContext<string>('default')
 const Reader = () => h('span', null, useContext(Ctx))
 
-async function drain(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function drain(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -46,7 +47,7 @@ describe('request-context inheritance', () => {
   it('renderToStream sees request-level provide() frames', async () => {
     const html = await runWithRequestContext(async () => {
       provide(Ctx, 'streamed-request')
-      return drain(renderToStream(h(Reader, null)) as unknown as ReadableStream<string>)
+      return drain(renderToStream(h(Reader, null)))
     })
     expect(html).toContain('<span>streamed-request</span>')
   })
@@ -64,6 +65,31 @@ describe('request-context inheritance', () => {
     })
     expect(first).toBe('<span>persistent</span>')
     expect(second).toBe('<span>persistent</span>')
+  })
+
+  it.each<[string, (root: VNode) => Promise<string>]>([
+    ['renderToString', renderToString],
+    ['renderToStream', (root) => drain(renderToStream(root))],
+  ])('two renders at once in one request keep their own providers: %s', async (_name, render) => {
+    // The first to finish trims its frames; on one shared stack that cut the other's.
+    const After = (async (props: { ms: number }) => {
+      await new Promise((r) => setTimeout(r, props.ms))
+
+      return h(Reader, null)
+    }) as unknown as ComponentFn<{ ms: number }>
+    const Own = (props: { value: string; ms: number }) => {
+      provide(Ctx, props.value)
+
+      return h(After, { ms: props.ms })
+    }
+    const both = await runWithRequestContext(async () => {
+      provide(Ctx, 'request')
+      const renders = [render(h(Own, { value: 'first', ms: 5 })), render(h(Own, { value: 'second', ms: 15 }))]
+      const out = await Promise.all(renders)
+
+      return [...out, await render(h(Reader, null))]
+    })
+    expect(both.map((html) => /<span>(\w+)<\/span>/.exec(html)?.[1])).toEqual(['first', 'second', 'request'])
   })
 
   it('bare renders stay ISOLATED from each other (no surrounding request)', async () => {

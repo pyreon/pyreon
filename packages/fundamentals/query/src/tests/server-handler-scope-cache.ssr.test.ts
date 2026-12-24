@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { type ComponentFn, h } from '@pyreon/core'
 import { createRouter, RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
-import { createHandler, holdUntilBodyEnds, keepCacheFront, remoteAddress, renderPage, useRequestLocals } from '@pyreon/server'
+import { createHandler, holdUntilBodyEnds, remoteAddress, renderPage, useRequestLocals, wrapServer } from '@pyreon/server'
 import { onResponse } from '@pyreon/server/internal'
 import { createISRHandler, createServer, getContext } from '@pyreon/zero/server'
 import { sessionMiddleware } from '@pyreon/zero/session'
@@ -247,7 +247,7 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
     expect(p(await anon.text())).toBe('<p>Hi guest</p>')
   })
 
-  it('createISRHandler around a handler with no cache front (a plain function): the mark set during the render decides, a rebuilding responseFilter cannot override it', async () => {
+  it('createISRHandler around a plain function that calls the handler: what the render says decides, a rebuilding responseFilter cannot override it', async () => {
     const inner = createHandler({ App, routes, middleware: [auth] })
     const isr = createISRHandler((req: Request) => inner(req), {
       revalidate: 60,
@@ -257,7 +257,8 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
     expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
     const anon = await isr(new Request('http://x/q'))
-    expect(anon.headers.get('x-isr-cache')).toBe('MISS')
+    // Its middleware ran behind the cache, which cannot run it for the next visitor: not stored either.
+    expect(anon.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(p(await anon.text())).toBe('<p>Hi guest</p>')
   })
 
@@ -336,7 +337,6 @@ describe('ISR keeps the security headers middleware sets on every HIT (#5067 rev
   const EXPECTED = "DENY | frame-ancestors 'none' | max-age=63072000 | public, max-age=60"
 
   it.each([
-    ['createISRHandler(createServer(...)) (the documented revalidateTag setup)', () => createISRHandler(createServer({ routes, middleware: [appHeaders] }), { revalidate: 60 })],
     ['createISRHandler(createHandler(...))', () => createISRHandler(createHandler({ App, routes, middleware: [appHeaders] }), { revalidate: 60 })],
     ["createServer mode: 'isr' (gate in front)", () => isrServer([appHeaders])],
   ])('%s: MISS and HIT', async (_label, make) => {
@@ -350,20 +350,22 @@ describe('ISR keeps the security headers middleware sets on every HIT (#5067 rev
   })
 })
 
-describe('an outer createISRHandler runs the wrapped entry’s middleware in front of its cache (#5072, probe A5)', () => {
+describe('a page cache runs the server’s middleware in front of itself (#5072, probe A5)', () => {
   const tagged: Middleware = (ctx) => {
     const user = email(ctx.req)
     if (user) ctx.locals.user = user
     ctx.headers.set('x-req-for', user ?? 'anon')
   }
   const shapes: [string, (middleware: Middleware[]) => (req: Request) => Promise<Response>][] = [
-    ['createISRHandler(createServer(...))', (middleware) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware }), { revalidate: 60 })],
     ['createISRHandler(createHandler(...))', (middleware) => createISRHandler(createHandler({ App, routes, middleware }), { revalidate: 60 })],
     ["createServer mode: 'isr'", (middleware) => isrServer(middleware)],
-    ['createISRHandler(createISRHandler(createHandler(...))) (nested)', (middleware) => createISRHandler(createISRHandler(createHandler({ App, routes, middleware }), { revalidate: 60 }), { revalidate: 60 })],
-    ['createISRHandler(keepCacheFront(wrapper, createServer(...)))', (middleware) => {
-      const server = createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware })
-      return createISRHandler(keepCacheFront((req: Request) => server(req), server), { revalidate: 60 })
+    ["wrapServer(createServer mode: 'isr')", (middleware) => {
+      const server = isrServer(middleware)
+      return wrapServer(server, (req) => server(req))
+    }],
+    ['createISRHandler(wrapServer(createHandler(...)))', (middleware) => {
+      const handler = createHandler({ App, routes, middleware })
+      return createISRHandler(wrapServer(handler, (req) => handler(req)), { revalidate: 60 })
     }],
   ]
 
@@ -388,12 +390,9 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     ])
   })
 
-  it.each([
-    ['createServer mode: \'isr\' + sharedCache', (middleware: Middleware[]) => createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60, sharedCache: {} } }, middleware })],
-    ['createISRHandler(createServer(...), { sharedCache })', (middleware: Middleware[]) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware }), { revalidate: 60, sharedCache: {} })],
-  ])('%s (opt-in): anonymous visitors get a shared page, a signed-in one never does', async (_label, make) => {
+  it('createServer mode: \'isr\' + sharedCache (opt-in): anonymous visitors get a shared page, a signed-in one never does', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const isr = make([tagged])
+    const isr = createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60, sharedCache: {} } }, middleware: [tagged] })
     const seen: string[] = []
     for (const who of ['alice@x', null, null, 'bob@x', null]) {
       const res = await isr(new Request('http://x/q', who ? { headers: { 'x-forwarded-email': who } } : {}))
@@ -421,7 +420,7 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     expect([denied.status, await denied.text(), runs]).toEqual([401, 'denied', 4])
   })
 
-  it.each(shapes.filter(([label]) => !label.includes('keepCacheFront')))('%s: the SAME Request handled twice (a retrying wrapper) runs the middleware both times', async (_label, make) => {
+  it.each(shapes)('%s: the SAME Request handled twice (a retrying wrapper) runs the middleware both times', async (_label, make) => {
     let runs = 0
     const counted: Middleware = (ctx) => {
       runs++
@@ -446,22 +445,19 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     ])
   })
 
-  it('a wrapper that hides the front: dev warns once with the fix (keepCacheFront), and middleware runs only on a MISS', async () => {
+  it('a function that hides the middleware: it runs for every visitor, and no page is stored', async () => {
     let runs = 0
     const inner = createHandler({ App, routes, middleware: [() => void runs++] })
-    const isr = createISRHandler((req: Request) => inner(req), { revalidate: 60 })
-    for (let i = 0; i < 3; i++) await (await isr(new Request('http://x/q'))).text()
-    expect(runs).toBe(1)
-    const said = warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))
-    expect(said).toHaveLength(1)
-    expect(String(said[0]?.[0])).toContain('[Pyreon] createISRHandler cached a handler whose middleware ran AFTER the cache lookup')
-  })
-
-  it('a wrapper that hides zero’s createServer: the warning is said exactly once', async () => {
     const server = createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware: [tagged] })
-    const isr = createISRHandler((req: Request) => server(req), { revalidate: 60 })
-    await (await isr(new Request('http://x/q'))).text()
-    expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))).toHaveLength(1)
+    const hidden = [(req: Request) => inner(req), (req: Request) => server(req)].map((fn) => createISRHandler(fn, { revalidate: 60 }))
+    for (const isr of hidden) {
+      for (let i = 0; i < 3; i++) {
+        const res = await isr(new Request('http://x/q'))
+        expect(res.headers.get('x-isr-cache')).toBe('BYPASS')
+        await res.text()
+      }
+    }
+    expect(runs).toBe(3)
   })
 
   it('the response hooks middleware registers run on a HIT too, and once on a MISS', async () => {

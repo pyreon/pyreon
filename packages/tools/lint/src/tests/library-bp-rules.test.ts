@@ -78,12 +78,12 @@ describe('pyreon/query-options-as-function (query, dep-gated)', () => {
     expect(diagIds(result)).toContain('pyreon/query-options-as-function')
   })
 
-  it('FIRES on useInfiniteQuery({ ... }) and useSuspenseQuery({ ... })', () => {
+  it('FIRES on useInfiniteQuery({ ... }) and useQueries({ ... })', () => {
     const result = lint(
-      `import { useInfiniteQuery, useSuspenseQuery } from '@pyreon/query'
+      `import { useInfiniteQuery, useQueries } from '@pyreon/query'
        function C() {
          useInfiniteQuery({ queryKey: ['a'] })
-         useSuspenseQuery({ queryKey: ['b'] })
+         useQueries({ queryKey: ['b'] })
        }`,
       join(queryDir, 'src', 'B.tsx'),
     )

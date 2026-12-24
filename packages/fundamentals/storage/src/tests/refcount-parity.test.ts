@@ -169,11 +169,11 @@ describe.each(BACKENDS)('$name — the binding is released with its owner scope'
     const b = s2.runInScope(open)
     expect(a).toBe(b)
 
-    s1.stop()
+    s1.dispose()
     expect(getEntry(backend, 'k'), 'disposing one consumer destroyed the shared entry').toBeDefined()
     expect(open(), 'the survivor no longer resolves to the shared signal').toBe(b)
 
-    s2.stop()
+    s2.dispose()
     // `open()` above ran outside any scope, so it holds the entry for the page.
     expect(getEntry(backend, 'k')).toBeDefined()
   })
@@ -184,9 +184,9 @@ describe.each(BACKENDS)('$name — the binding is released with its owner scope'
     const a = s1.runInScope(open)
     s2.runInScope(open)
     a.remove() // must not change when the entry goes away
-    s1.stop()
+    s1.dispose()
     expect(getEntry(backend, 'k')).toBeDefined()
-    s2.stop()
+    s2.dispose()
     expect(getEntry(backend, 'k'), 'the entry outlived its last consumer').toBeUndefined()
   })
 
@@ -194,7 +194,7 @@ describe.each(BACKENDS)('$name — the binding is released with its owner scope'
     open()
     const s = effectScope()
     s.runInScope(open)
-    s.stop()
+    s.dispose()
     expect(getEntry(backend, 'k')).toBeDefined()
   })
 
@@ -203,7 +203,7 @@ describe.each(BACKENDS)('$name — the binding is released with its owner scope'
     s.runInScope(open)
     _resetRegistry() // e.g. test teardown; the next call mints a fresh entry
     const fresh = open()
-    s.stop()
+    s.dispose()
     expect(getEntry(backend, 'k')?.signal).toBe(fresh)
   })
 })

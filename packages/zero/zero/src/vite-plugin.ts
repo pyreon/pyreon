@@ -10,58 +10,53 @@ import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
-import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
+import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
-import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
+import { fileURLToPath } from 'node:url'
+import type { ConfigEnv, Plugin, Rollup, ViteDevServer } from 'vite'
 import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
-import { isRelativeBase, resolveConfig } from './config'
+import { stripBase } from './base-path'
+import { isRelativeBase, resolveConfig, viteRouteBase } from './config'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
-import { isRoutePath } from './route-path'
 import { staticPreviewPlugin } from './static-preview'
+import { routeServerExportsPlugin } from './route-server-exports'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
 import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
+import { hasServer } from './has-server'
+import { type PipelineParts, zeroServerParts } from './server-parts'
+import { resetSsgOutcome } from './ssg-outcome'
+import { writtenOutput } from './written-output'
+import { setZeroPluginConfig } from './zero-plugin-config'
+import { hostHeadersPlugin } from './host-headers-plugin'
+import { matchesProxyContext } from './proxy-context'
+import { _missingRequestHeaders, resolveSecurity } from './security-headers'
+import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
 
 /**
- * Scan node_modules/@pyreon/ to discover all installed Pyreon packages.
- * Returns package names to exclude from Vite's dep optimizer.
+ * `@pyreon/runtime-server` and `@pyreon/server`, with their subpaths. The server
+ * entry and dev import them, and an app rarely lists them, so they are looked up
+ * from the app and then from zero. Every import goes the same way, through the
+ * `exports` of the package: an entry and a subpath of it that come from different
+ * files (`lib` and `src`) are two copies in one server, with a state of their own.
  */
-function scanPyreonPackages(root: string): string[] {
-  const pyreonDir = join(root, 'node_modules', '@pyreon')
-  if (!existsSync(pyreonDir)) return []
+const SERVER_PACKAGE = /^@pyreon\/(?:runtime-server|server)(?:\/|$)/
 
-  try {
-    return readdirSync(pyreonDir)
-      .filter((name) => !name.startsWith('.'))
-      .map((name) => `@pyreon/${name}`)
-  } catch {
-    return []
-  }
+async function resolveServerPackage(ctx: Pick<Rollup.PluginContext, 'resolve'>, id: string, root: string) {
+  const fromApp = await ctx.resolve(id, join(root, 'index.html'), { skipSelf: true })
+
+  return fromApp ?? ctx.resolve(id, fileURLToPath(import.meta.url), { skipSelf: true })
 }
 
-/**
- * Resolve a package that isn't at the app's top-level `node_modules` but is
- * nested under another `@pyreon/*` package. Used to alias `@pyreon/runtime-server`
- * to the copy under `node_modules/@pyreon/zero/node_modules/@pyreon/runtime-server`
- * so `ssrLoadModule` works without requiring the app to declare it as a
- * direct dep.
- */
-function resolveNestedPackage(root: string, name: string): string | undefined {
-  const direct = join(root, 'node_modules', name)
-  if (existsSync(direct)) return direct
-  const nested = join(root, 'node_modules', '@pyreon', 'zero', 'node_modules', name)
-  if (existsSync(nested)) return nested
-
-  return undefined
-}
 import {
 	DEV_OVERLAY_RESOLVED_ID,
 	DEV_OVERLAY_SCRIPT_SRC,
@@ -102,9 +97,9 @@ import { perfAdvisorPlugin } from "./perf-advisor-plugin";
 import { seoPlugin } from "./seo";
 import { ssgPlugin } from "./ssg-plugin";
 import { ssrPlugin } from "./ssr-plugin";
-import { themeScript } from "./theme";
+import { colorModeScript } from "./color-mode";
 import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
-import { serializeServerConfig } from "./server-config";
+import { mergeServerConfig, serializeServerConfig } from "./server-config";
 import { isUnsupportedMethod, requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
@@ -156,28 +151,6 @@ const VIRTUAL_API_ROUTES_ID = "virtual:zero/api-routes";
 const RESOLVED_VIRTUAL_API_ROUTES_ID = `\0${VIRTUAL_API_ROUTES_ID}`;
 
 /**
- * Per-plugin-instance storage for the user-supplied ZeroConfig. Lets
- * downstream consumers (e.g. `@pyreon/zero-cli`'s `build` command, which
- * loads the user's `vite.config.ts` and inspects its plugin list)
- * recover the original config without us attaching internal state to
- * the public Plugin object via an underscore-prefixed property.
- *
- * Exported via `getZeroPluginConfig(plugin)` so the WeakMap itself
- * stays an implementation detail — callers can't enumerate or mutate
- * the table, only read by Plugin identity.
- */
-const zeroPluginConfigMap = new WeakMap<Plugin, ZeroConfig>();
-
-/**
- * Retrieve the `ZeroConfig` that was passed to `zeroPlugin(userConfig)`
- * when the plugin was created. Returns `undefined` if the argument
- * isn't a recognized pyreon-zero main plugin instance.
- */
-export function getZeroPluginConfig(plugin: Plugin): ZeroConfig | undefined {
-	return zeroPluginConfigMap.get(plugin);
-}
-
-/**
  * Detects `--port` / `--port=N` / `-p N` / `-p=N` in `process.argv`.
  * Used by the plugin's `config()` hook to decide whether to apply the
  * default port — when the CLI was invoked with `--port`, the plugin
@@ -215,43 +188,6 @@ export function assertSupportedBase(assetBase: string | undefined, mode: string 
 		`[Pyreon] A relative base (\`${assetBase || "''"}\`) is not supported with zero mode "${mode}": its pages are written at every depth (about/index.html), where relative asset URLs resolve under the page and 404. ` +
 			"Use an absolute path for a sub-path deploy (`zero({ base: '/docs/' })` or `vite build --base /docs/`), a full URL for assets on a CDN (`base: 'https://cdn.example.com/app/'`), or mode: 'spa' for a single relative index.html.",
 	);
-}
-
-/**
- * PZ-11 — does `url` fall under one of the configured `server.proxy`
- * context keys? Mirrors Vite's own `doesProxyContextMatchUrl` semantics
- * exactly (vite/src/node/server/middlewares/proxy.ts): a context starting
- * with `^` is a RegExp tested against the URL; any other context is a
- * plain prefix match. Vite matches on `req.url` — the FULL url INCLUDING
- * the query string — so callers must pass `req.url`, not a stripped
- * pathname, or the guard and the downstream proxy middleware could
- * disagree on ownership.
- *
- * The one deliberate divergence: an invalid `^…` RegExp is treated as
- * non-matching instead of throwing — a throw here would 500 the request
- * from INSIDE zero's middleware, pointing the stack at the wrong owner
- * (the config error is the user's proxy key, which Vite's own middleware
- * will surface on its first matching request).
- *
- * @internal exported for testing
- */
-export function matchesProxyContext(
-	url: string,
-	contexts: readonly string[],
-): boolean {
-	for (const context of contexts) {
-		if (context[0] === "^") {
-			try {
-				if (new RegExp(context).test(url)) return true;
-			} catch {
-				// Invalid RegExp context — see JSDoc.
-			}
-		} else if (url.startsWith(context)) {
-			return true;
-		}
-	}
-
-	return false;
 }
 
 /**
@@ -402,6 +338,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				// hasServerLoader marker (the .server.ts sibling is
 				// structurally unreachable from the client bundle).
 				serverLoaders: ssr,
+				asksServer: hasServer(config),
 				// A lazy route's `hmrId` is the absolute path of its file.
 				// Dev needs it in the browser (HMR) and every server graph
 				// needs it (modulepreload lookup); a production client
@@ -410,14 +347,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			});
 			// Register the i18n config in BOTH graphs so `useLocale()` can
 			// derive the locale from the URL in production SSR, SSG and on
-			// the client — not only under the dev middleware's ALS store.
+			// the client — not only under the dev middleware's ALS store —
+			// and the app-root provider of the routed locale, which writes
+			// `<html lang dir>` (imported only here, so an app without i18n
+			// never bundles it).
 			return config.i18n
-				? `${routeModule}\nimport { _registerI18nConfig as __zeroRegisterI18n } from "@pyreon/zero/internal";\n__zeroRegisterI18n(${JSON.stringify(config.i18n)});\n`
+				? `${routeModule}\nimport { _registerI18nConfig as __zeroRegisterI18n, _LocaleRoot as __zeroLocaleRoot } from "@pyreon/zero/internal";\n__zeroRegisterI18n(${JSON.stringify(config.i18n)}, __zeroLocaleRoot);\n`
 				: routeModule;
 		} catch (err) {
 			// A [Pyreon] diagnostic (invalid route file, loader + server
 			// loader conflict, …) names the fix — surface it instead of
-			// silently serving an app with no routes.
+			// silently serving an app with no routes. The next request reads the
+			// folder again, also when it comes before the watcher's event.
+			invalidateRouteScanCache(routesDir);
 			if (err instanceof Error && err.message.startsWith("[Pyreon]")) throw err;
 			return `export const routes = []`;
 		}
@@ -544,11 +486,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			},
 		},
 
+		// An external package is loaded by Node, from `lib`, next to the copy that
+		// Vite serves. `ssr.external` is in these options by now.
+		configEnvironment(_name, options) {
+			const external = options.resolve?.external;
+			if (Array.isArray(external)) options.resolve!.external = external.filter((id) => !SERVER_PACKAGE.test(id));
+		},
+
 		resolveId(id) {
 			if (id === DEV_OVERLAY_VIRTUAL_ID) return DEV_OVERLAY_RESOLVED_ID;
 			if (id === VIRTUAL_ROUTES_ID) return RESOLVED_VIRTUAL_ROUTES_ID;
 			if (id === VIRTUAL_MIDDLEWARE_ID) return RESOLVED_VIRTUAL_MIDDLEWARE_ID;
 			if (id === VIRTUAL_API_ROUTES_ID) return RESOLVED_VIRTUAL_API_ROUTES_ID;
+			if (SERVER_PACKAGE.test(id)) return resolveServerPackage(this, id, root);
 		},
 
 		async load(id, loadOptions) {
@@ -613,25 +563,30 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			//
 			// Registered FIRST so endpoints don't get SSR'd or 404'd. Runs the
 			// production request pipeline — see `dispatchDevPipeline`.
+			const plan = resolveSecurity(config);
 			server.middlewares.use((req, res, next) => {
-				const pathname = req.url?.split("?")[0] ?? "/";
-				if (pathname.startsWith("/@") || pathname.startsWith("/__"))
+				const path = devPath(server, req.url);
+				const proxyOwned = proxyContexts.length > 0 && matchesProxyContext(req.url ?? "/", proxyContexts);
+				// A file Vite sends has the headers a host sends with it after the
+				// deploy; a page gets those of its request from the pipeline.
+				const addFileHeaders = () => {
+					if (isAppAnswer(path, req, proxyOwned)) addConfigHeaders(plan, req, res);
+				};
+				if (isDevServerPath(path, req)) {
+					addFileHeaders();
 					return next();
+				}
 				// Skip files (extension-bearing) — let Vite's static pipeline serve.
 				// NOT under `/api`: API routes live only there (top-level `api/`
 				// dir), and a dotted path is a legitimate API URL
 				// (`/api/users/jane.doe`, `/api/export.csv`, `/api/v1.2/x`) that
 				// production dispatches — skipping it in dev returned Vite's 404.
-				if (!isApiPathname(pathname) && /\.\w+$/.test(pathname)) return next();
+				if (!isApiPathname(path) && /\.\w+$/.test(path)) {
+					addFileHeaders();
+					return next();
+				}
 
-				dispatchDevPipeline(
-					server,
-					root,
-					config,
-					req,
-					res,
-					proxyContexts.length > 0 && matchesProxyContext(req.url ?? "/", proxyContexts),
-				).then(
+				dispatchDevPipeline(server, root, config, req, res, proxyOwned).then(
 					(handled) => {
 						if (!handled) next();
 					},
@@ -679,9 +634,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					if (!accept.includes("text/html") && !accept.includes("*/*"))
 						return next();
 					const pathname = req.url?.split("?")[0] ?? "/";
-					if (pathname.startsWith("/@") || pathname.startsWith("/__"))
-						return next();
-					if (/\.\w+$/.test(pathname)) return next();
+					const path = devPath(server, req.url);
+					if (isDevServerPath(path, req)) return next();
+					if (/\.\w+$/.test(path)) return next();
 					// PZ-11 — honor vite `server.proxy`. This catch-all accepts
 					// `Accept: */*` (fetch's default!), so without this guard a
 					// proxied `GET /api/backend/x` from client code was swallowed
@@ -741,7 +696,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						inDevHandlerScope(req, () => renderSsr(server, root, url, pathname, webReq, pageLocals)).then(
 							(result) => {
 								if (result === null) return next();
-								finishDevPage(req, res);
+								finishDevPage(req, res, result.kind === "html" && result.noStore);
 								if (result.kind === "guardNotFound") return endGuardNotFound(res);
 								if (result.kind === "redirect") {
 									// Loader-thrown `redirect()` — real HTTP redirect, same
@@ -749,7 +704,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 									// Location). renderSsr surfaces it as data now that the
 									// shared renderPage catches the throw internally.
 									res.statusCode = result.status;
-									res.setHeader("Location", result.to);
+									res.setHeader("Location", safeRedirectLocation(result.to, devRouteBase(server)));
 									sendCookies();
 									res.end();
 
@@ -764,7 +719,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								const info = getRedirectInfo(err);
 								if (info) {
 									res.statusCode = info.status;
-									res.setHeader("Location", safeRedirectLocation(info.url));
+									res.setHeader("Location", safeRedirectLocation(info.url, devRouteBase(server)));
 									sendCookies();
 									res.end();
 
@@ -799,7 +754,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					// `api/*.tsx` file scans as a page route — so only skip when
 					// no page route matches; a matching page keeps dev SSR
 					// (production parity, where the SSR handler has no /api skip).
-					if (pathname.startsWith("/api/")) {
+					if (path.startsWith("/api/")) {
 						pageRouteMatches(server, pathname).then(
 							(matches) => {
 								if (matches) render();
@@ -826,11 +781,11 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					return next();
 
 				const pathname = req.url?.split("?")[0] ?? "/";
+				const path = devPath(server, req.url);
 
 				// Skip static assets, Vite internal requests, and file-like paths (with extensions)
-				if (pathname.startsWith("/@") || pathname.startsWith("/__"))
-					return next();
-				if (/\.\w+$/.test(pathname)) return next();
+				if (isDevServerPath(path, req)) return next();
+				if (/\.\w+$/.test(path)) return next();
 				// W24 from chat audit — skip `/api/*` paths so user plugins that
 				// register their own dev API middleware (via `configureServer`)
 				// aren't shadowed by this 404 handler when their middleware is
@@ -839,7 +794,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				// `src/routes/api/*` paths; anything else under `/api/*` falls
 				// through to user middleware OR to Vite's terminal 404 — both
 				// of which are correct outcomes.
-				if (pathname.startsWith("/api/")) return next();
+				if (path.startsWith("/api/")) return next();
 				// PZ-11 — honor vite `server.proxy` (see the SSR middleware
 				// above): NON-/api proxy prefixes (`/graphql`, `/backend`, …)
 				// were swallowed by this 404 handler in ALL modes — the W24
@@ -850,6 +805,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					matchesProxyContext(req.url ?? "/", proxyContexts)
 				)
 					return next();
+				// The start page without the last slash (`/app`): Vite has only a hint for it.
+				if (`${pathname}/` === server.config.base) {
+					res.writeHead(302, { Location: server.config.base + (req.url ?? "").slice(pathname.length) });
+
+					return void res.end();
+				}
 
 				handle404(
 					server,
@@ -916,10 +877,10 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				}
 			});
 
-			// Watch routes directory for changes
-			server.watcher.add(`${routesDir}/**/*.{tsx,jsx,ts,js}`);
-
-			// Invalidate virtual modules when route files change
+			// Invalidate virtual modules when route files change. Vite watches the
+			// whole root already. Never add a path that does not exist, such as a
+			// pattern: Vite reads it as a name, and without macOS's file events
+			// (Linux, polling) no event of the folder above it arrives any more.
 			server.watcher.on("all", (event, path) => {
 				// Any change under the routes dir (content edits change the
 				// detected exports too) drops the memoized scan.
@@ -977,7 +938,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// The "bun" export condition points to TS source — esbuild's
 			// dep optimizer would compile them with the wrong JSX runtime.
 			const cwd = viteUserConfig.root ?? process.cwd()
-			const pyreonExclude = scanPyreonPackages(cwd)
+			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(cwd)
 
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
@@ -1000,6 +961,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								routesDeclareLoadersSync(
 									`${isAbsolute(cwd) ? cwd : join(process.cwd(), cwd)}/src/routes`,
 									{ existsSync, readdirSync, readFileSync, statSync },
+									hasServer(config),
 								),
 							),
 						}
@@ -1011,49 +973,17 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// browser as `undefined`.
 			assertPublicEnv(config.env, publicEnvVars, configEnv?.command)
 
-			// `@pyreon/runtime-server` and `@pyreon/server` are only imported by
-			// zero's dev SSR middleware and the production server entry — apps
-			// rarely list them as direct deps. Resolve each to the copy nested
-			// under zero so `ssrLoadModule("@pyreon/runtime-server")` and
-			// `ssrLoadModule("@pyreon/server")` (the shared `renderPage`
-			// pipeline) work uniformly.
-			const runtimeServerAlias = resolveNestedPackage(
-				cwd,
-				"@pyreon/runtime-server",
-			)
-			const serverPkgAlias = resolveNestedPackage(cwd, "@pyreon/server")
-			// ARRAY form with an EXACT-match RegExp for `@pyreon/server`: a plain
-			// string alias does PREFIX matching (rollup-alias semantics), which
-			// rewrote `@pyreon/server/client` — imported by zero's own client-safe
-			// index — to `<nested-dir>/client`, bypassing the package's exports
-			// map and failing import-analysis with "Does the file exist?" (caught
-			// by the zero-hmr e2e; the main-entry alias must never swallow
-			// subpath imports). `@pyreon/runtime-server` is anchored the same way:
-			// it now has a `./internal` subpath, which a prefix alias would
-			// rewrite to `<nested-dir>/internal`.
-			const pyreonServerAliases = [
-				...(runtimeServerAlias
-					? [{ find: /^@pyreon\/runtime-server$/, replacement: runtimeServerAlias }]
-					: []),
-				...(serverPkgAlias
-					? [{ find: /^@pyreon\/server$/, replacement: serverPkgAlias }]
-					: []),
-			]
-			const hasServerAliases = pyreonServerAliases.length > 0
-
 			return {
 				resolve: {
 					conditions: ['bun'],
-					...(hasServerAliases ? { alias: pyreonServerAliases } : {}),
 				},
 				// Vite's SSR module graph has its own resolver that defaults to the
 				// "node" condition — which would pick the built `lib/index.js` for
 				// every `@pyreon/*` package and bypass workspace source edits. Mirror
-				// the client-side "bun" condition + alias so dev SSR uses `src/`.
+				// the client-side "bun" condition so dev SSR uses `src/`.
 				ssr: {
 					resolve: {
 						conditions: ['bun'],
-						...(hasServerAliases ? { alias: pyreonServerAliases } : {}),
 					},
 				},
 				optimizeDeps: {
@@ -1104,6 +1034,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				define: {
 					__ZERO_MODE__: JSON.stringify(config.mode),
 					__ZERO_BASE__: JSON.stringify(config.base),
+					// Islands-only pages load no routes module, which registers
+					// this config everywhere else (island-locale.ts reads it).
+					__ZERO_I18N__: JSON.stringify(config.i18n ?? false),
 					// Public env snapshot — inlined into client + SSR bundles so
 					// `publicEnv()` works in the browser. Only ZERO_PUBLIC_* vars.
 					__ZERO_PUBLIC_ENV__: JSON.stringify(publicEnvVars),
@@ -1123,7 +1056,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// (which loads vite.config.ts and inspects the plugin list) can
 	// recover it via `getZeroPluginConfig(plugin)` without us hanging a
 	// `_`-prefixed property off the public Plugin object.
-	zeroPluginConfigMap.set(mainPlugin, userConfig);
+	setZeroPluginConfig(mainPlugin, userConfig, hasServer(config));
 	// Its dev middleware runs the production request pipeline
 	// (`createRequestPipeline`, which `createServer` runs too) and the page
 	// render: nothing there is dev-only.
@@ -1142,7 +1075,11 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// `configureServer` middleware). Each one internally no-ops when
 	// the mode doesn't match (defense-in-depth) but we omit them from
 	// the chain entirely for clarity — one less closeBundle to call.
-	const plugins: Plugin[] = [mainPlugin, clientFlagsPlugin(userConfig, config.mode ?? "ssr")];
+	const plugins: Plugin[] = [
+		mainPlugin,
+		clientFlagsPlugin(userConfig, config.mode ?? "ssr"),
+		routeServerExportsPlugin(),
+	];
 	// Opt-in build perf advisor. Pushed BEFORE ssgPlugin so its closeBundle
 	// reads `dist/.vite/manifest.json` before the SSG plugin deletes it; in
 	// any mode where ssgPlugin joins the chain (ssg/ssr/isr) it defers
@@ -1215,9 +1152,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		if (detected) plugins.push(faviconPlugin({ source: detected, autoDetected: true }));
 	}
 
-	// Pre-paint theme script injection (`zero({ theme: true })`) — the manual
-	// `<script>{themeScript}</script>` head step, automated.
-	if (userConfig.theme) plugins.push(themeScriptInjectPlugin());
+	// Pre-paint theme script injection (`zero({ colorMode: true })`) — the manual
+	// `<script>{colorModeScript}</script>` head step, automated.
+	if (userConfig.colorMode) plugins.push(themeScriptInjectPlugin());
+
+	// `zero({ security })` for what no adapter writes: a SPA build, `vite preview`.
+	plugins.push(hostHeadersPlugin(config));
 
 	// End-of-build summary (default ON, `buildSummary: false` opts out) —
 	// appended LAST so its closeBundle runs after every zero post-step
@@ -1257,6 +1197,7 @@ function buildSummaryPlugin(context: string): Plugin {
 	let isServerBuild = false;
 	let startedAt = 0;
 	let resolvedOnce = false;
+	const output = writtenOutput();
 	// The summary is info-level output: suppressed under `logLevel` warn /
 	// error / silent, like Vite's own build report.
 	// oxlint-disable-next-line no-console
@@ -1284,13 +1225,18 @@ function buildSummaryPlugin(context: string): Plugin {
 			// First build only — inner sub-builds re-fire this on the reused
 			// instance and would clobber the wall-clock start (same reuse as
 			// configResolved above).
-			if (startedAt === 0) startedAt = performance.now();
+			if (startedAt !== 0) return;
+			startedAt = performance.now();
+			// An earlier build in this process prerendered its own pages. Not in
+			// an inner server build, which runs after this build's prerender.
+			if (!innerBuildFlagSet()) resetSsgOutcome();
 		},
+		writeBundle: output.written,
 		closeBundle: {
 			sequential: true,
 			order: "post",
 			handler() {
-				if (isServerBuild || innerBuildFlagSet()) return;
+				if (isServerBuild || innerBuildFlagSet() || !output.take()) return;
 				try {
 					const dist = isAbsolute(outDir) ? outDir : join(root, outDir);
 					const stats = collectBuildStats(dist, assetsDir);
@@ -1353,10 +1299,10 @@ export function injectClientEntry(html: string, entryClient: string | false | un
 }
 
 /**
- * Injects zero's pre-paint `themeScript` into every page `<head>` (prepend,
+ * Injects zero's pre-paint `colorModeScript` into every page `<head>` (prepend,
  * so it runs before stylesheets paint — that's the whole FOUC-prevention
- * point). Content is the same `themeScript` string users previously pasted
- * manually, so `themeScriptCspHash` covers the injected tag under a strict
+ * point). Content is the same `colorModeScript` string users previously pasted
+ * manually, so `colorModeScriptCspHash` covers the injected tag under a strict
  * CSP unchanged.
  */
 function themeScriptInjectPlugin(): Plugin {
@@ -1368,7 +1314,7 @@ function themeScriptInjectPlugin(): Plugin {
 				return [
 					{
 						tag: "script",
-						children: themeScript,
+						children: colorModeScript,
 						injectTo: "head-prepend" as const,
 					},
 				];
@@ -1477,15 +1423,22 @@ function inDevHandlerScope<T>(req: IncomingMessage, fn: () => Promise<T>): Promi
 
 /**
  * The page response's exit, production's `scope.finish` on dev's Node
- * response: a request the render marked per-visitor grants no shared cache
- * permission, then the scope is released. Call before the status line and
- * headers are written.
+ * response: a session used while the page rendered (after the pipeline's
+ * headers were applied to `res`) makes it private, a request the render marked
+ * per-visitor grants no shared cache permission, then the scope is released.
+ * Call before the status line and headers are written.
  */
-function finishDevPage(req: IncomingMessage, res: ServerResponse): void {
+function finishDevPage(req: IncomingMessage, res: ServerResponse, noStore = false): void {
 	const scope = devHandlerScope(req);
-	if (scope === undefined) return;
-	if (scope.perVisitor) privateDevHeaders(res, "locals", false);
-	scope.release();
+	const headers = scope?.run(_requestUsedSession) ? devPipelineCtx(req)?.headers : undefined;
+	for (const name of ["cache-control", "vary"]) {
+		const value = headers?.get(name);
+		if (value) res.setHeader(name, value);
+	}
+	// After the session's headers, which would replace it. Then the visitor's mark on top, as in production.
+	if (noStore) noStoreDevPage(res);
+	if (scope?.perVisitor) privateDevHeaders(res, "locals", false);
+	scope?.release();
 }
 
 /** The pipeline context the dev pipeline ran for this request, if any. */
@@ -1514,6 +1467,11 @@ function devPageVisitor(req: IncomingMessage, res: ServerResponse, webReq: Reque
 
 let warnedEntryLoad = false;
 
+const unknownEntryWarning = (entry: string): string =>
+	`[Pyreon] zero dev: the default export of ${entry} is not a server of createServer, so its middleware is NOT applied in dev. ` +
+	"Export what createServer({ … }) from @pyreon/zero/server returns. To keep a function of yours around it, export " +
+	"wrapServer(server, yourFunction) from @pyreon/server.";
+
 /**
  * The server entry's own `createServer({ middleware, actions })` — loaded
  * through Vite so dev applies the same security headers / auth the
@@ -1524,28 +1482,17 @@ async function loadEntryPipelineOptions(
 	server: ViteDevServer,
 	root: string,
 	config: ZeroConfig,
-): Promise<
-	| {
-			middleware?: import("@pyreon/server").Middleware[];
-			actions?: unknown;
-			serverIslands?: import("./server-island-token").ServerIslandSignatureOptions;
-	  }
-	| undefined
-> {
+): Promise<PipelineParts | undefined> {
 	// An edit can turn the entry into a file that is not used: `warnOnce` says so.
 	const entry = findServerEntry(root, config, (text) => server.config.logger.warnOnce(text));
 	if (!entry) return undefined;
 	const file = join(root, entry);
 	try {
 		const mod = await ssrLoadModuleQuiet(server, file);
-		const handler = mod.default as Record<symbol, unknown> | undefined;
-		return handler?.[Symbol.for("pyreon.zero.pipelineOptions")] as
-			| {
-					middleware?: import("@pyreon/server").Middleware[];
-					actions?: unknown;
-					serverIslands?: import("./server-island-token").ServerIslandSignatureOptions;
-			  }
-			| undefined;
+		const pipeline = zeroServerParts(mod.default)?.pipeline;
+		if (!pipeline) server.config.logger.warnOnce(unknownEntryWarning(entry));
+
+		return pipeline;
 	} catch (err) {
 		if (!warnedEntryLoad) {
 			warnedEntryLoad = true;
@@ -1647,12 +1594,15 @@ async function dispatchDevPipeline(
 	res: ServerResponse,
 	proxyOwned: boolean,
 ): Promise<boolean> {
-	const [routesMod, mwMod, apiMod, pipelineMod, entryOptions] = await Promise.all([
+	// The entry first, as in production: an API route may import the server from
+	// it (to purge a page), and the entry imports the API routes. Started from
+	// the API routes, that cycle runs the entry before `apiRoutes` exists.
+	const entryOptions = await loadEntryPipelineOptions(server, root, config);
+	const [routesMod, mwMod, apiMod, pipelineMod] = await Promise.all([
 		ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_MIDDLEWARE_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_API_ROUTES_ID),
 		ssrLoadModuleQuiet(server, "@pyreon/zero/pipeline"),
-		loadEntryPipelineOptions(server, root, config),
 	]);
 	const { createRequestPipeline, pageMethodResponse, readCarriedActionState, runRequestPipeline } =
 		pipelineMod as unknown as typeof import("./pipeline");
@@ -1668,21 +1618,21 @@ async function dispatchDevPipeline(
 		// Production's config is the SERIALIZED one (code-valued options like
 		// `zero({ middleware })` are dropped with a build warning) — dev uses
 		// the same value so it cannot run middleware production never will.
-		config: serializeServerConfig(config).value,
+		config: mergeServerConfig(serializeServerConfig(config).value, entryOptions?.config),
 		routeMiddleware: (mwMod.routeMiddleware ?? []) as RouteMiddlewareEntry[],
 		apiRoutes: (apiMod.apiRoutes ?? []) as ApiRouteEntry[],
 		...(entryOptions?.middleware ? { middleware: entryOptions.middleware } : {}),
-		...(entryOptions?.actions !== undefined
-			? { actions: entryOptions.actions as import("./actions").CreateActionMiddlewareOptions | false }
-			: {}),
+		...(entryOptions?.actions !== undefined ? { actions: entryOptions.actions } : {}),
 		...(entryOptions?.serverIslands ? { serverIslands: entryOptions.serverIslands } : {}),
 		proxied: proxyOwned,
 	});
 
 	const webReq = toWebRequest(req);
 	if (typeof webReq === "number") {
+		addConfigHeaders(resolveSecurity(config), req, res);
 		res.statusCode = webReq;
 		res.end(STATUS_CODES[webReq]);
+
 		return true;
 	}
 	const url = new URL(webReq.url);
@@ -1707,7 +1657,7 @@ async function dispatchDevPipeline(
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
-		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+		devPath(server, url.pathname).startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
 	// Response hooks (a logger, compression) see every dev response, as
 	// production's `createServer` applies them: a pipeline answer here, a
 	// failure here, and whatever answers a request that falls through (the
@@ -1747,15 +1697,23 @@ async function dispatchDevPipeline(
 	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
 	keepDevHandlerScope(req, res, scope);
-	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
-	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
-	const cookies = ctx.headers.getSetCookie();
-	ctx.headers.forEach((v, k) => {
-		if (k !== "content-type" && k !== "set-cookie") res.setHeader(k, v);
-	});
-	if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+	setPageHeaders(res, ctx.headers);
+	const isOfApp = isAppAnswer(devPath(server, url.pathname), req, proxyOwned);
+	addWhenAnswered(res, (own) => (isOfApp ? _missingRequestHeaders(webReq, own) : []));
 
 	return false;
+}
+
+/**
+ * Headers a middleware set for the PAGE (CSP, cookies) apply to whatever
+ * answers next: the dev SSR render or Vite's SPA shell.
+ */
+function setPageHeaders(res: ServerResponse, set: Headers): void {
+	set.forEach((v, k) => {
+		if (k !== "content-type" && k !== "set-cookie") res.setHeader(k, v);
+	});
+	const cookies = set.getSetCookie();
+	if (cookies.length > 0) res.setHeader("set-cookie", cookies);
 }
 
 /**
@@ -1785,18 +1743,20 @@ function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unkno
 	if (localsMarkPage(locals)) privateDevHeaders(res, "locals", false);
 }
 
+/** A page nobody may store: a guard decided it, or an `<ErrorBoundary>` rendered its fallback in it. */
+const isForNobody = (page: { denied: boolean; showedFallback: boolean }): boolean => page.denied || page.showedFallback;
+
 /**
- * A dev page an `<ErrorBoundary>` rendered its fallback in: production's
- * exit (`scope.finish`) answers it `Cache-Control: no-store` with every
- * shared-cache header removed (#5185); dev's Node response gets the same.
+ * A dev page nobody may store (`isForNobody`). Production answers it
+ * `Cache-Control: no-store` with every shared-cache header removed (#5185);
+ * dev's Node response gets the same.
  */
 function noStoreDevPage(res: ServerResponse): void {
 	privateDevHeaders(res, null, true);
 }
 
-/** A rendered dev page, with the cookies the render set and production's no-store rule. */
-function sendDevPage(res: ServerResponse, result: { html: string; status: number; showedFallback: boolean }, sendCookies: () => void): void {
-	if (result.showedFallback) noStoreDevPage(res);
+/** A rendered dev page, with the cookies the render set. */
+function sendDevPage(res: ServerResponse, result: { html: string; status: number }, sendCookies: () => void): void {
 	res.statusCode = result.status;
 	sendCookies();
 	res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -1842,8 +1802,8 @@ async function renderDevActionPage(
 	);
 	const headers = new Headers(state?.headers);
 	const perVisitor = state !== undefined && localsMarkPage(state.locals);
-	const showedFallback = result !== null && result.kind === "html" && result.showedFallback;
-	if (perVisitor || showedFallback) _privateHeaders(headers, perVisitor ? "locals" : null, showedFallback);
+	const noStore = result !== null && result.kind === "html" && result.noStore;
+	if (perVisitor || noStore) _privateHeaders(headers, perVisitor ? "locals" : null, noStore);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
 	if (result.kind === "guardNotFound") {
 		return new Response("Not Found", {
@@ -1852,7 +1812,7 @@ async function renderDevActionPage(
 		});
 	}
 	if (result.kind === "redirect") {
-		headers.set("Location", result.to);
+		headers.set("Location", safeRedirectLocation(result.to, devRouteBase(server)));
 		return new Response(null, { status: result.status, headers });
 	}
 	headers.set("Content-Type", "text/html; charset=utf-8");
@@ -1875,7 +1835,7 @@ async function islandsOnlyPageRoute(
 		"@pyreon/router",
 	)) as unknown as typeof import("@pyreon/router");
 	const resolved = router.resolveRoute(
-		withoutRouteBase(pathname, devRouteBase(server)),
+		stripBase(pathname, { base: devRouteBase(server) }),
 		mod.routes as import("@pyreon/router").RouteRecord[],
 	);
 
@@ -1883,7 +1843,8 @@ async function islandsOnlyPageRoute(
 }
 
 /**
- * Does `pathname` match any PAGE route pattern in the routes tree?
+ * Does `pathname` (with or without the base) match any PAGE route pattern in
+ * the routes tree?
  * Shared by the dev SSR middleware's `/api/*` carve-out (PZ-11 — a page
  * route under `/api/` must keep dev SSR) and `handle404`'s "is this
  * actually a 404?" pre-check, so the two can never drift.
@@ -1894,8 +1855,10 @@ async function pageRouteMatches(
 ): Promise<boolean> {
 	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
 	const routes = mod.routes as Array<{ path?: string; children?: unknown[] }>;
+	const path = stripBase(pathname, { base: devRouteBase(server) });
+
 	return flattenRoutePatterns(routes).some((pattern) =>
-		matchPattern(pattern, pathname),
+		matchPattern(pattern, path),
 	);
 }
 
@@ -1941,7 +1904,7 @@ async function handle404(
 	res: import("http").ServerResponse,
 	root: string,
 	originalUrl: string,
-	req?: IncomingMessage,
+	req: IncomingMessage,
 ): Promise<boolean> {
 	if (await pageRouteMatches(server, pathname)) {
 		return false; // Route matches — not a 404
@@ -1958,15 +1921,12 @@ async function handle404(
 	// `next(err)` if renderSsr rejects in a way we can't recover from.
 	try {
 		// Inside the pipeline's handler scope when it left one open (#5135).
-		const result = req === undefined
-			? await renderSsr(server, root, originalUrl, pathname)
-			: await inDevHandlerScope(req, () => renderSsr(server, root, originalUrl, pathname));
+		const result = await inDevHandlerScope(req, () => renderSsr(server, root, originalUrl, pathname));
 		// A loader-thrown redirect on the 404 path is nonsensical (skipLoaders
 		// isn't set here, but the not-found probe rarely has loaders) — treat
 		// anything that isn't rendered HTML as "fall through to the bare page".
 		if (result !== null && result.kind === "html") {
-			if (req !== undefined) finishDevPage(req, res);
-			if (result.showedFallback) noStoreDevPage(res);
+			finishDevPage(req, res, result.noStore);
 			res.statusCode = result.status;
 			res.setHeader("Content-Type", "text/html; charset=utf-8");
 			res.setHeader("Content-Length", Buffer.byteLength(result.html));
@@ -2013,25 +1973,39 @@ const devSsrErrorContext = new WeakMap<
  *   6. Inject everything into the user's transformed index.html (so Vite
  *      still gets a chance to inject its HMR client + JSX runtime prelude)
  */
-/** `pathname` with the route base removed when it is under it (else unchanged). */
-function withoutRouteBase(pathname: string, routeBase: string): string {
-	const base = routeBase.replace(/\/+$/, "");
-	if (!base) return pathname;
-	if (pathname === base) return "/";
+/**
+ * The path a dev middleware compares with `/@…`, `/__…` and `/api/…`. Zero's
+ * middlewares run before Vite takes its base off the URL, so it can stand in
+ * front: `/app/@vite/client`.
+ */
+function devPath(server: ViteDevServer, url: string | undefined): string {
+	return stripBase(url?.split("?")[0] ?? "/", server.config);
+}
 
-	return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
+/**
+ * Whether the dev server answers for `path` (see `devPath`) itself: with a
+ * module (`/@vite/client`, `/@id/…`, `/@fs/…`) or a tool (`/__inspect/`).
+ * Anything else with `/@` is a plugin's module (`/@react-refresh`) or a page
+ * (`/@ada` of `[handle].tsx`), and only a page is asked for with `text/html`.
+ */
+function isDevServerPath(path: string, req: IncomingMessage): boolean {
+	if (/^\/(?:@(?:vite|id|fs)\/|__)/.test(path)) return true;
+
+	return path.startsWith("/@") && !(req.headers.accept ?? "").includes("text/html");
+}
+
+/**
+ * Whether the app answers for `path`, as it does after the deploy: nothing
+ * `server.proxy` forwards, and nothing of the dev server, whose tools are often
+ * shown in a frame. `/@fs/` is a file of the app outside the root.
+ */
+function isAppAnswer(path: string, req: IncomingMessage, proxyOwned: boolean): boolean {
+	return !proxyOwned && (!isDevServerPath(path, req) || path.startsWith("/@fs/"));
 }
 
 /** The route base the dev server renders under (`__ZERO_BASE__`). */
 function devRouteBase(server: ViteDevServer): string {
-	const raw = server.config.define?.__ZERO_BASE__;
-	if (typeof raw !== "string") return "/";
-	try {
-		const value: unknown = JSON.parse(raw);
-		return typeof value === "string" && isRoutePath(value) ? value : "/";
-	} catch {
-		return "/";
-	}
+	return viteRouteBase(server.config);
 }
 
 async function renderSsr(
@@ -2042,7 +2016,7 @@ async function renderSsr(
 	req?: Request,
 	locals?: Record<string, unknown>,
 ): Promise<
-	| { kind: "html"; html: string; status: number; showedFallback: boolean }
+	| { kind: "html"; html: string; status: number; noStore: boolean }
 	| { kind: "redirect"; to: string; status: number }
 	| { kind: "guardNotFound" }
 	| null
@@ -2094,18 +2068,18 @@ async function renderSsr(
 		"@pyreon/zero/app",
 	)) as unknown as typeof import("./app");
 	// The router's URL carries the QUERY, exactly as the production handler's
-	// (`url.pathname + url.search`): loaders, `useSearchParams` and a <Form>'s
+	// (`url.pathname + url.search`): loaders, `useSearch` and a <Form>'s
 	// query-preserving action all read it. Pathname-only here made dev render
 	// every page as if its query were empty — an SSR/hydration mismatch.
 	// The ROUTE base, from the same define the client and the SSG entry read
 	// (set in `configResolved`). zero's SSR middleware is registered BEFORE
 	// Vite's base middleware, so `pathname` normally still carries the base;
-	// `withoutRouteBase` below accepts it with or without. Without the base here
+	// `stripBase` below accepts it with or without. Without the base here
 	// every dev-rendered link dropped it (`<a href="/about">` under
 	// `--base /blog/`), every page rendered the loading fallback, and the
 	// hydrated client, which does have it, disagreed with the server HTML.
 	const routeBase = devRouteBase(server);
-	const appPath = withoutRouteBase(pathname, routeBase) + (req ? new URL(req.url).search : "");
+	const appPath = stripBase(pathname, { base: routeBase }) + (req ? new URL(req.url).search : "");
 	const { App, router: routerInst } = appMod.createApp({
 		routes: routes as import("@pyreon/router").RouteRecord[],
 		routerMode: "history",
@@ -2113,6 +2087,9 @@ async function renderSsr(
 		// so it is at exactly the path `renderPage` preloads.
 		url: routeBase.replace(/\/+$/, "") + appPath,
 		...(routeBase !== "/" ? { base: routeBase } : {}),
+		// As the production handler: a guard's `notFound()` renders the app's
+		// not-found page (#5114), in one run of the navigation's steps.
+		guardNotFound: guardNotFoundPages(),
 	});
 
 	// M1.2 — Unmatched URLs no longer bail to a static 404 page here; the
@@ -2162,9 +2139,18 @@ async function renderSsr(
 		throw err;
 	}
 
-	if (result.kind === "unmatched") return null;
-	// A guard's or route middleware's `notFound()` (caught in renderPage's
-	// preload step): the production handler's bare 404.
+	// A page its `search` refuses: production's not-found page, which here says
+	// why (`appPath` has a route, so nobody would look for a missing one).
+	const notFound = result.kind === "unmatched" || (result.kind === "html" && result.status === 404);
+	const problem = notFound ? await searchProblem(server, appPath, routes as import("@pyreon/router").RouteRecord[]) : undefined;
+	if (result.kind === "unmatched") {
+		if (problem === undefined) return null;
+
+		return { kind: "html", html: withDevNote(await render404Page(undefined), problem), status: 404, noStore: false };
+	}
+	// A guard's or route middleware's `notFound()` the app has no not-found
+	// page for (caught in renderPage's preload step): the production
+	// handler's bare 404.
 	if (result.kind === "guardNotFound") return { kind: "guardNotFound" };
 	if (result.kind === "redirect") {
 		// Surface the loader-thrown `redirect()` AS DATA — the dev middleware
@@ -2180,7 +2166,28 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 
-	return { kind: "html", html, status: result.status, showedFallback: result.showedFallback };
+	return {
+		kind: "html",
+		html: problem === undefined ? html : withDevNote(html, problem),
+		status: result.status,
+		noStore: isForNobody(result),
+	};
+}
+
+/** Why the route at `path` refuses its query, read with the router the page was rendered with. */
+async function searchProblem(server: ViteDevServer, path: string, routes: import("@pyreon/router").RouteRecord[]): Promise<string | undefined> {
+	const router = (await ssrLoadModuleQuiet(server, "@pyreon/router/internal")) as unknown as typeof import("@pyreon/router/internal");
+
+	return router._searchProblem(path, routes);
+}
+
+/** Development: `html` with `note` at its end, outside the app. */
+function withDevNote(html: string, note: string): string {
+	const text = note.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+	const tag = `<pre data-pyreon-dev-note style="white-space:pre-wrap;margin:1rem;padding:1rem;border:1px solid">${text}</pre>`;
+	const end = html.lastIndexOf("</body>");
+
+	return end === -1 ? html + tag : html.slice(0, end) + tag + html.slice(end);
 }
 
 /**

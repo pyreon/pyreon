@@ -55,7 +55,7 @@ function observer(): { use: HttpMiddleware; seen: Seen[] } {
 describe('abort reason — timeout vs cancellation, seen from a middleware', () => {
   it('a timeout aborts the signal with the TimeoutError the caller receives', async () => {
     const { use, seen } = observer()
-    const http = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [use], transport: hang })
+    const http = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [use], transport: hang })
 
     const error = await http.get('/slow').json().catch((e: unknown) => e)
 
@@ -75,13 +75,13 @@ describe('abort reason — timeout vs cancellation, seen from a middleware', () 
         throw error
       }
     }
-    const http = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [map], transport: hang })
+    const http = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [map], transport: hang })
     await expect(http.get('/slow')).rejects.toBeInstanceOf(NoAnswer)
   })
 
   it("a caller's cancellation passes the caller's reason through unchanged", async () => {
     const { use, seen } = observer()
-    const http = createHttp({ baseUrl: 'http://example.test', timeout: 5000, use: [use], transport: hang })
+    const http = createHttp({ baseUrl: 'http://example.test', timeoutMs: 5000, use: [use], transport: hang })
     const controller = new AbortController()
     const reason = { why: 'navigated away' }
 
@@ -110,7 +110,7 @@ describe('abort reason — the fetch transport', () => {
     const { use, seen } = observer()
     const http = createHttp({
       baseUrl: 'http://example.test',
-      timeout: 20,
+      timeoutMs: 20,
       use: [use],
       transport: createFetchTransport(hangingFetch),
     })
@@ -148,7 +148,7 @@ describe('abort reason — the fetch transport', () => {
     const error = await http.get('/slow', { signal }).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(TimeoutError)
-    expect((error as TimeoutError).timeout).toBeUndefined()
+    expect((error as TimeoutError).timeoutMs).toBeUndefined()
     expect((error as TimeoutError).cause).toBe(signal.reason)
     expect((error as TimeoutError).message).toMatch(/^\[Pyreon\] GET http:\/\/example\.test\/slow timed out/)
     expect(seen[0]?.error).toBe(error)
@@ -196,7 +196,7 @@ describe('abort reason — the fetch transport', () => {
     }) as typeof fetch
     const http = createHttp({
       baseUrl: 'http://example.test',
-      timeout: 20,
+      timeoutMs: 20,
       transport: createFetchTransport(errorBodyFetch),
     })
 
@@ -215,7 +215,7 @@ describe('abort reason — retry', () => {
     }
     const http = createHttp({
       baseUrl: 'http://example.test',
-      timeout: 30,
+      timeoutMs: 30,
       use: [retry({ limit: 3, backoff: () => 10_000 })],
       transport: flaky,
     })
@@ -233,7 +233,7 @@ describe('abort reason — retry', () => {
     }
     const http = createHttp({
       baseUrl: 'http://example.test',
-      timeout: 20,
+      timeoutMs: 20,
       use: [retry({ limit: 3, backoff: () => 1 })],
       transport: counting,
     })
@@ -316,7 +316,7 @@ describe('the timeout covers the whole call — the contract the native runtimes
       })
     const http = createHttp({
       baseUrl: 'https://a.dev',
-      timeout: 1000,
+      timeoutMs: 1000,
       use: [retry({ limit: 5, backoff: () => 200 })],
       transport: slow,
     })
@@ -344,7 +344,7 @@ describe('the timeout covers the whole call — the contract the native runtimes
       })
     const http = createHttp({
       baseUrl: 'https://a.dev',
-      timeout: 2000,
+      timeoutMs: 2000,
       use: [retry({ limit: 5, backoff: () => 750 })],
       transport,
     })
@@ -359,12 +359,12 @@ describe('the timeout covers the whole call — the contract the native runtimes
   })
 
   it('names the request the way PyreonHttpTimeoutError does', async () => {
-    const http = createHttp({ baseUrl: 'https://u:p@a.dev', timeout: 25, transport: hang })
+    const http = createHttp({ baseUrl: 'https://u:p@a.dev', timeoutMs: 25, transport: hang })
     const error = (await http.get('/x', { query: { token: 's' } }).catch((e: unknown) => e)) as TimeoutError
     expect(error).toBeInstanceOf(TimeoutError)
     expect(error.name).toBe('TimeoutError')
     expect(error.message).toBe(
-      '[Pyreon] GET https://a.dev/x timed out after 25ms. Pass `timeout` to raise it, or `timeout: false` to disable.',
+      '[Pyreon] GET https://a.dev/x timed out after 25ms. Pass `timeoutMs` to raise it, or `timeoutMs: false` to disable.',
     )
     expect(String(error)).toBe(`TimeoutError: ${error.message}`)
   })
@@ -379,7 +379,7 @@ describe('abort reason — a mapper and retry(), in either order', () => {
       let attempts = 0
       const http = createHttp({
         baseUrl: 'http://example.test',
-        timeout: 20,
+        timeoutMs: 20,
         use: [...use],
         transport: (req) => {
           attempts++
@@ -423,7 +423,7 @@ describe('abort reason — dedupe', () => {
       shared = req
       return hang(req)
     }
-    const http = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [use, dedupe()], transport: capture })
+    const http = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [use, dedupe()], transport: capture })
 
     const error = await http.get('/x').catch((e: unknown) => e)
 
@@ -443,14 +443,14 @@ describe('abort reason — dedupe', () => {
   })
 
   it('a mapper ABOVE dedupe() maps a timeout; one below it never sees the caller leave', async () => {
-    const above = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [mapErrors, dedupe()], transport: hang })
+    const above = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [mapErrors, dedupe()], transport: hang })
     const mapped = await above.get('/x').catch((e: unknown) => e)
     expect(mapped).toBeInstanceOf(AppError)
     expect((mapped as AppError).kind).toBe('timeout')
 
     // dedupe() settles each caller itself, on that caller's own signal: the
     // shared request below it did not fail, so a mapper there has nothing to map.
-    const below = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [dedupe(), mapErrors], transport: hang })
+    const below = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [dedupe(), mapErrors], transport: hang })
     expect(await below.get('/x').catch((e: unknown) => e)).toBeInstanceOf(TimeoutError)
   })
 })
@@ -458,8 +458,8 @@ describe('abort reason — dedupe', () => {
 describe('abort reason — mock delay', () => {
   it("a delayed mock rejects with the signal's reason", async () => {
     const { use, seen } = observer()
-    const mock = createMock([{ path: '/slow', delay: 5000, json: {} }])
-    const http = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [use, mock.middleware] })
+    const mock = createMock([{ path: '/slow', delayMs: 5000, json: {} }])
+    const http = createHttp({ baseUrl: 'http://example.test', timeoutMs: 20, use: [use, mock.middleware] })
 
     const error = await http.get('/slow').catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TimeoutError)
@@ -467,7 +467,7 @@ describe('abort reason — mock delay', () => {
   })
 
   it("a delayed mock ended by the caller's own timeout signal rejects with a TimeoutError", async () => {
-    const mock = createMock([{ path: '/slow', delay: 5000, json: {} }])
+    const mock = createMock([{ path: '/slow', delayMs: 5000, json: {} }])
     const http = createHttp({ baseUrl: 'http://example.test', use: [mock.middleware] })
     const controller = new AbortController()
     const promise = http.get('/slow', { signal: controller.signal }).catch((e: unknown) => e)

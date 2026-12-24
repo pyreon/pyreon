@@ -19,9 +19,9 @@
  */
 export type { CreateAppOptions } from './app'
 export { createApp } from './app'
-export type { CreateServerOptions } from './entry-server'
+export type { CreateServerOptions, ZeroServer } from './entry-server'
 export { createServer } from './entry-server'
-export type { ISRCacheEntry, ISRStore } from './isr'
+export type { ISRCacheEntry, ISRHandler, ISRStore, PagePurges } from './isr'
 export { createISRHandler, createMemoryStore } from './isr'
 export { compose, getContext } from './middleware'
 export { render404Page } from './not-found'

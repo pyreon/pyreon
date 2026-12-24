@@ -69,7 +69,7 @@ function Readers() {
           items={[
             { label: <>reads isFetching() · {() => String(user.isFetching())}</>, value: () => runs.fetching() },
             { label: <>reads data() · {() => user.data()?.name ?? 'undefined'}</>, value: () => runs.data() },
-            { label: <>reads error() · {() => user.error()?.message ?? 'null'}</>, value: () => runs.error() },
+            { label: <>reads error() · {() => user.error()?.message ?? 'undefined'}</>, value: () => runs.error() },
           ]}
         />
       </DemoPanel>

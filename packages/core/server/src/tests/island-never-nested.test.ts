@@ -16,6 +16,7 @@
  * the same switch `island.ts` reads (as in `island-in-hydrated-page.test.ts`).
  */
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
+import { allowSecondCopyOfRegistered } from '@pyreon/reactivity'
 
 type CoreH = typeof import('@pyreon/core').h
 type Island = typeof import('../island').island
@@ -32,13 +33,15 @@ async function onServer(mode: 'string' | 'stream', page: (h: CoreH, island: Isla
     isClient: false,
   }))
   try {
+    // In production a process holds one renderer, and each case loads it anew.
+    allowSecondCopyOfRegistered({ rebind: true })
     const { h } = await import('@pyreon/core')
     const { island } = await import('../island')
     const { renderToStream, renderToString } = await import('@pyreon/runtime-server')
     const root = h('main', null, page(h, island))
     if (mode === 'string') return await renderToString(root)
 
-    return await new Response(renderToStream(root).pipeThrough(new TextEncoderStream())).text()
+    return await new Response(renderToStream(root)).text()
   } finally {
     vi.doUnmock('@pyreon/reactivity')
     vi.resetModules()

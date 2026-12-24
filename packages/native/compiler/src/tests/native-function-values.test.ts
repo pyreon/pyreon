@@ -10,6 +10,8 @@ type FvBox = { col: FvCol; more: Record<string, (n: number) => string> }
 type FvDeep = { box: FvBox }
 function fvA(n: number): string { return 'a' + n }
 function fvB(n: number): string { return 'b' + n }
+function fvHalf(): number { return 0.5 }
+function fvTwo(): number { return 4 * fvHalf() }
 `
 
 const CELLS: Readonly<Record<string, string>> = {
@@ -19,6 +21,13 @@ const CELLS: Readonly<Record<string, string>> = {
   c_field_branch: `export function c_field_branch(): string { const on = fvA(1) === 'a1'; const c: FvCol = { id: 'x', f: on ? fvB : fvA }; return c.f(1) }`,
   c_field_override: `export function c_field_override(): string { const c: FvCol = { id: 'x', f: fvA }; const d = { ...c, f: fvB }; return c.f(1) + d.f(1) }`,
   c_list: `export function c_list(): string { const fs = [fvA, fvB]; return fs.map((f) => f(2)).join(',') }`,
+  // The functions of a list are called by the name of a loop variable or a callback parameter.
+  c_list_answers: `export function c_list_answers(): string { const fs = [fvHalf, fvTwo]; return fs.map((f) => f()).join(';') + fs.map((f) => 'v' + f()).join(';') }`,
+  c_list_loop: `export function c_list_loop(): string { let out = ''; for (const f of [fvHalf, fvTwo]) out += ',' + f()\n  return out }`,
+  c_list_index: `export function c_list_index(): string { const fs = [fvHalf, fvTwo]; const f = fs[1]; const g = fs[2]; return (f === undefined ? 'none' : 'v' + f()) + (g === undefined ? 'none' : 'v' + g()) }`,
+  c_list_find: `export function c_list_find(): string { const f = [fvHalf, fvTwo].find((g) => g() > 1); return f === undefined ? 'none' : 'v' + f() + [fvHalf, fvTwo].filter((g) => g() > 1).length }`,
+  c_list_reduce: `export function c_list_reduce(): string { return [fvHalf, fvTwo].reduce((text, f) => text + ',' + f(), '') }`,
+  c_list_of_the_file: `const fvJobs = [fvHalf, fvTwo]\nexport function c_list_of_the_file(): string { let out = ''; for (const f of fvJobs) out += ',' + f()\n  return out + fvJobs.map((f) => f()).join(';') }`,
   c_list_of_objects: `const fvCols: FvCol[] = [{ id: 'x', f: fvA }, { id: 'y', f: fvB }]\nexport function c_list_of_objects(): string { return fvCols.map((c) => c.id + c.f(3)).join(',') }`,
   c_map: `export function c_map(): string { const m: Record<string, (n: number) => string> = { a: fvA }; const f = m['a']; return f === undefined ? 'none' : f(4) }`,
   c_nested: `export function c_nested(): string { const d: FvDeep = { box: { col: { id: 'x', f: fvA }, more: { b: fvB } } }; return d.box.col.f(5) }`,

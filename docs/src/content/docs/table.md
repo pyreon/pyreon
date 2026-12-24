@@ -261,7 +261,7 @@ const columns = columnHelper.columns([
 ])
 ```
 
-`columnHelper.columns([...])` keeps the value type of each column. A plain array works too.
+`columnHelper.columns([...])` keeps the value type of each column. In a plain array, columns made with `accessor` are a type error.
 
 ### Custom Cell Renderers
 
@@ -1237,9 +1237,69 @@ const Summary = () => (
 
 `initialState` sets the state at the start, for example `initialState: { sorting: [{ id: 'name', desc: false }] }`. The table changes it from there.
 
+### State the page owns: `controlled()`
+
+`controlled()` hands parts of the table's state to writable signals. A click on a header
+writes the signal, a write to the signal sorts the table, and the same signals can feed a
+form, a query and the address bar:
+
+```tsx
+import { useQuery } from '@pyreon/query'
+import { controlled, useTable } from '@pyreon/table'
+import { useUrlState } from '@pyreon/url-state'
+
+const { q, status, sort, page } = useUrlState(search, { resets: 'page' })
+
+const orders = useQuery(() => ({
+  queryKey: ['orders', q(), status(), sort(), page()],
+  queryFn: () => listOrders({ q: q(), status: status(), sort: sort(), page: page() }),
+}))
+
+const state = controlled({ sorting: sort, pagination: { page, size: 20 }, columnFilters: { status }, globalFilter: q })
+const table = useTable(() => ({
+  ...state,
+  features,
+  columns,
+  data: orders.data()?.rows ?? [],
+  // The server sorts, filters and cuts the pages:
+  rowCount: orders.data()?.total ?? 0,
+  manualSorting: true,
+  manualFiltering: true,
+  manualPagination: true,
+}))
+```
+
+Call it once in the component, not inside the options function. Every part takes any
+`Signal<T>`, in the table's own shape or in the shape an address has:
+
+| Part | The table's shape | Or |
+| --- | --- | --- |
+| `sorting` | `Signal<SortingState>` | `Signal<string>`: `'-date,name'` is date descending, then name |
+| `pagination` | `Signal<PaginationState>` | `{ page, size }`: the page counts from 1, `size` is a number or a signal |
+| `columnFilters` | `Signal<ColumnFiltersState>` | one signal per column: `{ status, customer }`. `undefined`, `null`, `''` and `[]` filter nothing |
+| `globalFilter` | `Signal<string>` | |
+| `rowSelection` | `Signal<RowSelectionState>` | `Signal<string[]>`: the ids of the selected rows |
+
+Parts you leave out stay with the table. With `pagination`, new data keeps the page
+(`autoResetPageIndex: false`), so a link to page 3 opens on page 3; a filter resets the page
+with `resets: 'page'` of the URL cells, or with your own write.
+
+With the sorting as text, a click on a header turns the direction and does not take the
+sorting away (`enableSortingRemoval: false`): taken away, the signal would have its default
+again, and with the default `'-date'` that is the same sorting. When the default is no
+sorting at all, switch the third click on again after the spread:
+
+```tsx
+const sort = useUrlState('sort', '')
+const state = controlled({ sorting: sort })
+const table = useTable(() => ({ ...state, enableSortingRemoval: true, features, columns, data: data() }))
+```
+
+`resets` and the `search` schema are part of [URL state](/docs/url-state).
+
 ### State Change Callbacks
 
-Usually the table keeps its own state. Keep a part in your own signal when something else needs to read or write it, for example the URL or a query as in the example above. Give the table the value in `state` and take the changes in the callback:
+`controlled()` does this for the five parts above. For another part, or to see every change before it happens, give the table the value in `state` and take the changes in the callback:
 
 ```ts
 import { functionalUpdate } from '@pyreon/table'
@@ -1457,6 +1517,12 @@ const table = constructTable({ features, columns, data: people() })
 
 Each table needs its own `pyreonReactivity()`. `flexRenderCell` works with such a table too, but every cell runs again after each change.
 
+### `controlled(cells)`
+
+Hand slices of the table's state to signals of the page. `cells` takes `sorting`, `pagination`, `columnFilters`, `globalFilter` and `rowSelection`; see [State the page owns](#state-the-page-owns-controlled).
+
+- **Returns** `ControlledOptions` — spread it into the options of `useTable`. Call it once in the component, outside the options function.
+
 ### `createTableState(options)`
 
 Sorts, filters, pages through and selects the rows of a list. It does not use TanStack Table and has no columns with renderers: you write the rows with `<For>`.
@@ -1583,7 +1649,7 @@ These two names belong to [`createTableState`](#createtablestateoptions). For th
 The TanStack-backed `useTable` (row models, faceting, sizing) is web only. On iOS and Android
 (PMTC), `createTableState({ data, columns, pageSize })` lowers to the native
 `PyreonTableState` port — sort, filter, paginate and select over `<For each={t.rows()}>` —
-for scalar columns using the default `row[id]` accessor.
+for scalar columns. A column's `accessor` and the table's `rowId` and `filterFn` lower too, each as an inline arrow with an expression body that reads only its own parameters and module-scope values. An option that cannot lower is refused by name, and the table is not lowered.
 
 <BenchCallout id="table" />
 

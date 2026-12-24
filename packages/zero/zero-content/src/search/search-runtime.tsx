@@ -1,7 +1,7 @@
 import { signal, computed } from '@pyreon/reactivity'
 import { onMount, onUnmount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import MiniSearch, { type SearchResult } from 'minisearch'
 
 // ─── Runtime search ────────────────────────────────────────────────────────
@@ -249,18 +249,18 @@ async function fetchSearchIndex(
  * default `catalogUrl` is `/search-index.json`, prefixed with the
  * configured `base` for subpath deploys.
  *
- * Calls for the same `catalogUrl` and `fetchFn` share one load and its
+ * Calls for the same `catalogUrl` and `fetch` share one load and its
  * result. A failed load rejects for the calls that share it and is not
  * kept: the next call loads again.
  */
 export async function loadSearchIndex(
   catalogUrl?: string,
-  fetchFn?: typeof fetch,
+  options: { fetch?: typeof fetch | undefined } = {},
 ): Promise<MiniSearch> {
-  const index = cachedIndex(catalogUrl, fetchFn)
+  const index = cachedIndex(catalogUrl, options.fetch)
   if (index.load) return index.load
 
-  const load = fetchSearchIndex(index.catalogUrl, fetchFn ?? globalThis.fetch)
+  const load = fetchSearchIndex(index.catalogUrl, options.fetch ?? globalThis.fetch)
   index.load = load
   load.catch(() => {
     index.load = null
@@ -316,7 +316,7 @@ export interface UseSearchOptions {
    */
   minQueryLength?: number
   /** Override the fetch impl (testing). */
-  fetchFn?: typeof fetch
+  fetch?: typeof fetch
 }
 
 /**
@@ -332,7 +332,7 @@ export function useSearch(
   const _results = signal<SearchResult[]>([])
   const status = signal<SearchStatus>('idle')
 
-  const { catalogUrl, fetchFn } = options
+  const { catalogUrl, fetch: fetchFn } = options
   const debounceMs = options.debounceMs ?? 150
   const maxResults = options.maxResults ?? 8
   const minQueryLength = Math.max(1, options.minQueryLength ?? 2)
@@ -358,7 +358,7 @@ export function useSearch(
     }
 
     status.set('searching')
-    loadSearchIndex(catalogUrl, fetchFn).then(
+    loadSearchIndex(catalogUrl, { fetch: fetchFn }).then(
       (ms) => {
         if (run !== latestRun) return
         _results.set(ms.search(q).slice(0, maxResults))
@@ -394,7 +394,7 @@ export function useSearch(
       }
       // Load before the first query. Nobody searched yet, so a failure is not
       // shown: the first search loads again and reports its own outcome.
-      loadSearchIndex(catalogUrl, fetchFn).catch(() => undefined)
+      loadSearchIndex(catalogUrl, { fetch: fetchFn }).catch(() => undefined)
     })
 
     return () => {
@@ -596,11 +596,11 @@ export function Search(props: SearchProps): VNodeChild {
                   <li class="pyreon-search__result">
                     {/* PR-D audit M20 — was a raw `<a href>` which
                         triggered a full page reload on every click.
-                        `RouterLink` does SPA navigation, and we
+                        `Link` does SPA navigation, and we
                         close the overlay BEFORE the navigation push
                         so the surrounding `<dialog>` doesn't flicker
                         across the route change. */}
-                    <RouterLink
+                    <Link
                       to={resultDeepLink(
                         String(r.url ?? '#'),
                         r.anchors as SearchAnchor[] | undefined,
@@ -616,7 +616,7 @@ export function Search(props: SearchProps): VNodeChild {
                           {String(r.description)}
                         </span>
                       )}
-                    </RouterLink>
+                    </Link>
                   </li>
                 ))
               }

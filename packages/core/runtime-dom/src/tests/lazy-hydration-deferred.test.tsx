@@ -252,8 +252,8 @@ describe('hydrating a still-loading lazy keeps the server DOM', () => {
   })
 
   it('a streamed boundary is kept and adopted the same way', async () => {
-    async function read(st: ReadableStream<string>): Promise<string> {
-      const r = st.getReader()
+    async function read(st: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+      const r = st.pipeThrough(new TextDecoderStream()).getReader()
       let out = ''
       for (;;) {
         const { value, done } = await r.read()

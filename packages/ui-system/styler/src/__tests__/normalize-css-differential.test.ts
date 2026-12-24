@@ -2,8 +2,9 @@
 // original per-char implementation on every input. `normalizeOld` is a verbatim
 // copy of the pre-rewrite body — the rewrite is only an allocation optimization,
 // so any divergence is a bug. This is the load-bearing proof for the rewrite.
-// The one intended difference is not in these inputs: `//` and `/*` in a string
-// or an unquoted `url(…)` are text (see `resolve.test.ts`).
+// The intended differences are not in these inputs (see `resolve.test.ts`): `//`,
+// `/*` and `;` in a string or an unquoted `url(…)` are text, and every needed `;`
+// of a value in braces (`name: {…};`) stays.
 import { describe, expect, it } from 'vitest'
 import { normalizeCSS } from '../resolve'
 
@@ -75,11 +76,15 @@ describe('normalizeCSS — differential fuzz vs original', () => {
 
   it('is byte-identical to the original on 20000 random inputs', () => {
     const rng = makeRng(0xC0FFEE)
-    for (let n = 0; n < 20000; n++) {
+    let compared = 0
+    while (compared < 20000) {
       const parts = 1 + Math.floor(rng() * 14)
       let str = ''
       for (let k = 0; k < parts; k++) str += ALPHABET[Math.floor(rng() * ALPHABET.length)]
-      expect(normalizeCSS(str)).toBe(normalizeOld(str))
+      const old = normalizeOld(str)
+      if (/: ?\{/.test(old)) continue // a value in braces
+      compared++
+      expect(normalizeCSS(str)).toBe(old)
     }
   })
 })

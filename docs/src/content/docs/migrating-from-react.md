@@ -227,8 +227,6 @@ You do not have to rewrite everything at once. With [`@pyreon/react-compat`](/do
    export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
    ```
 
-   Where a file has `import React from 'react'`, write `import * as React from 'react'`: the default import does not load ([#5553](https://github.com/pyreon/pyreon/issues/5553)).
-
 2. Move state into signals, in files of their own. A React component that reads `likes()` renders again when the signal changes, so old and new components can share it.
 
    ```ts title="src/likes.ts"
@@ -241,7 +239,6 @@ You do not have to rewrite everything at once. With [`@pyreon/react-compat`](/do
 
    ```tsx title="src/LikeButton.tsx"
    /** @jsxImportSource @pyreon/core */
-   import type { FC } from 'react'
    import { nativeCompat } from '@pyreon/core'
    import { likes } from './likes'
 
@@ -249,14 +246,12 @@ You do not have to rewrite everything at once. With [`@pyreon/react-compat`](/do
      <button onClick={() => likes.update((n) => n + 1)}>
        {() => props.label}: {() => likes()}
      </button>
-   )) as FC<{ label: string }>
+   ))
    ```
 
-   The first line and `as FC<…>` are for TypeScript: inside this file it checks the JSX as Pyreon JSX, and your React components can use the result like any other component.
+   The first line is for TypeScript: inside this file it checks the JSX as Pyreon JSX. Your React components can use the result like any other component.
 
-   A React component that renders again builds its children anew, and state inside them starts over. State that has to last belongs in a file as in step 2.
-
-4. When nothing imports from `react` any more, remove `compat` from `vite.config.ts`. Then `{likes()}` works as on the rest of this page, and `nativeCompat`, the first line and `as FC<…>` can go.
+4. When nothing imports from `react` any more, remove `compat` from `vite.config.ts`. Then `{likes()}` works as on the rest of this page, and `nativeCompat` and the first line can go.
 
 A library that needs the inside of React, such as a component library with its own renderer, does not run on the compat layer. [React compat](/docs/react-compat#third-party-react-libraries) lists the libraries that were tried.
 

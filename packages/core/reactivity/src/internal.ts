@@ -22,12 +22,13 @@ export {
   _closeOwnerFrame,
   _effectOwned,
   _enterCleanupFrame,
+  _errorHandler,
   _exitCleanupFrame,
+  _hasOwner,
   _noopDispose,
   _leaveOwnerFrame,
   _of,
   _openOwnerFrame,
-  _errorHandler,
   _ownEnd,
   _recordOwned,
   _releaseRun,
@@ -50,6 +51,7 @@ export {
   _rdScopeNodes,
 } from './reactive-devtools'
 export { _rdTargetBindings, type TargetBinding } from './binding-targets'
+export { _isRefused, _location, _onPopstate, _writeHistory } from './history-write'
 export {
   _captureOwners,
   _bound,
@@ -57,8 +59,10 @@ export {
   _claimContextOwner,
   _currentScope,
   _devOwner,
+  _disposeAll,
   _hasRequestOwnerReader,
   _onRequestOwnerReader,
+  _ownerScope,
   _ownRequestSource,
   _requestOwner,
   _setRequestOwnerReader,
@@ -81,8 +85,50 @@ export {
   _suspendSubscriber,
   type SoleSubscriberToken,
 } from './signal'
-export { _resetSentinel } from './singleton-sentinel'
+// `_keepServerGlobal`, `_registerServerCopy`, `_setServerGlobal`: server only, no browser bundle has them.
+export { _keepServerGlobal, _registerServerCopy, _resetSentinel, _setServerGlobal } from './singleton-sentinel'
 export { _frameReads, _replayReads, _sampleReads, _t, runVerify as _runVerify } from './tracking'
-// The browser side of the server-to-browser state channel (store; query
-// next). See ./transfer.
-export { _consumeTransfer, TRANSFER_GLOBAL, type TransferEntry } from './transfer'
+// What the router and url-state share about the address. See ./address.
+export {
+  _address,
+  _checkSearch,
+  _isUnsafeKey,
+  _MAX_PARAM,
+  _readSearch,
+  _requiredSearchKeys,
+  _searchText,
+  type AddressEdit,
+  type AddressHost,
+  type AddressLookup,
+  type InferSearch,
+  type SearchReader,
+  type SearchSchema,
+} from './address'
+// How a package joins `resetScope()`. See ./reset-registry and ./reset-kit.
+export { _resetBeforeStart, _resetUser } from './reset'
+export {
+  _claimUserData,
+  _cookieMark,
+  _dropUserNote,
+  _localStorage,
+  _noteName,
+  _removeUserKey,
+  _userStamp,
+  type UserDataEntry,
+} from './reset-disk'
+export type { Flight, HeldInstance, HeldMutationCache, HeldQueryCache, HeldRouter, ResetKit } from './reset-kit'
+export { _forUser, _held, _holds, _holdsInstance, _holdsUntil, _resetState, type Holder, type HolderKind, type OwnHolder, type WithUsers } from './reset-registry'
+export { _followSignOuts, _isUsed, _loadAgain, _loadWhenBack, _NO_USERS } from './reset-tabs'
+// The server-to-browser state channel (store, query). See ./transfer.
+export {
+  _consumeTransfer,
+  _deliverTransfer,
+  _provideTransfer,
+  _transferProducers,
+  TRANSFER_GLOBAL,
+  TRANSFER_SSR,
+  type TransferEntry,
+  type TransferPage,
+  type TransferPart,
+  type TransferProducer,
+} from './transfer'

@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { resolveRoute } from '@pyreon/router'
 import type { ClientStartPreload, Middleware, ServerErrorHandler } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
@@ -9,21 +8,24 @@ import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApp } from './app'
 import { checkCacheOptions, checkMiddleware, type ConfigCode } from './config-code'
-import { _createISRHandler } from './isr'
+import { normalizedBase, stripBase } from './base-path'
+import { _createISRHandler, _purgesOf, type PagePurges } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
-import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
+import { createRequestPipeline, matchPattern } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
-import { registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
-import { _tagAppMiddleware, _tagRouteRevalidate, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
+import { pageWindow } from './route-revalidate'
+import type { PipelineParts, ZeroServerParts } from './server-parts'
+import { withPageCacheControl } from './page-cache-control'
+import { warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
 
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
+import { mergeServerConfig } from './server-config'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
-import type { CacheFront } from '@pyreon/server/internal'
-import { _canonicalBase, _setCacheFront, hasRouteGate } from '@pyreon/server/internal'
+import { _canonicalBase, _withServerParts } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -36,6 +38,7 @@ import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 type _AssertExhaustive<T extends never> = T
 
 export { matchPattern, routingPathname } from './pipeline'
+export { mergeServerConfig } from './server-config'
 
 // ─── Server entry factory ───────────────────────────────────────────────────
 
@@ -140,21 +143,6 @@ declare const __ZERO_CLIENT_PRELOAD__: ClientStartPreload | undefined
  */
 declare const __ZERO_CONFIG_CODE__: ConfigCode | undefined
 
-/** Built config first, then the entry's own `config` wins key by key. */
-export function mergeServerConfig(
-  built: ZeroConfig | undefined,
-  own: ZeroConfig | undefined,
-): ZeroConfig {
-  if (!built) return own ?? {}
-  if (!own) return built
-  const merged: ZeroConfig = { ...built, ...own }
-  if (built.isr || own.isr)
-    merged.isr = { ...built.isr, ...own.isr } as NonNullable<ZeroConfig['isr']>
-  if (built.ssr || own.ssr) merged.ssr = { ...built.ssr, ...own.ssr }
-
-  return merged
-}
-
 /**
  * Read the production SSR template — the built client `index.html` (with its
  * hashed entry script), so SSR responses hydrate. Returns `undefined` when
@@ -236,8 +224,24 @@ function resolveServerTemplate(options: CreateServerOptions): {
   return { resolvedTemplate, resolvedClientEntry, clientPreload }
 }
 
+/** What {@link createServer} returns: a request handler with the purges of the pages it keeps. */
+export interface ZeroServer extends PagePurges {
+  (req: Request): Promise<Response>
+}
+
+/** The purges of a server that keeps no page. */
+const NO_PAGES: PagePurges = {
+  revalidateNow: async () => ({ dropped: false }),
+  revalidateTag: async () => ({ dropped: 0 }),
+  revalidateAll: async () => {},
+}
+
 /**
- * Create the SSR request handler for production.
+ * Create the SSR request handler for production. It has ONE page cache, for
+ * `mode: 'isr'` and for every page with `renderMode = 'isr'`, set with
+ * `config.isr`; `revalidateNow`, `revalidateTag` and `revalidateAll` purge it.
+ * To put a function of your own around the server, use `wrapServer` from
+ * `@pyreon/server`.
  *
  * @example
  * import { routes } from "virtual:zero/routes"
@@ -246,12 +250,10 @@ function resolveServerTemplate(options: CreateServerOptions): {
  *
  * export default createServer({ routes, routeMiddleware, apiRoutes })
  */
-// The return type is annotated on purpose: the handler carries an internal
-// symbol-keyed tag (`PipelineTaggedHandler`), and leaving it inferred made
+// The return type is annotated with an exported type: an inferred one made
 // `export default createServer(...)` in a declaration-emitting app fail with
-// TS2883 ("cannot be named without a reference to PipelineTaggedHandler").
-// The tag is read by symbol at runtime (vite-plugin.ts), never by type.
-export function createServer(options: CreateServerOptions): (req: Request) => Promise<Response> {
+// TS2883 ("cannot be named without a reference to …").
+export function createServer(options: CreateServerOptions): ZeroServer {
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkMiddleware(__ZERO_CONFIG_CODE__, options)
   const merged = mergeServerConfig(
     typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
@@ -284,12 +286,15 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   const appMiddleware = [...(config.middleware ?? []), ...(options.middleware ?? [])]
   warnSharedCacheWithAppMiddleware(config.isr?.sharedCache !== undefined, appMiddleware)
   const notFound = legacyNotFoundMiddleware(options)
-  const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError)
+  const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError, {
+    routes: options.routes,
+    base: normalizedBase(config),
+  })
 
   const { App } = createApp({
     routes: options.routes,
     routerMode: 'history',
-    // Forward zero's `base` to createRouter so RouterLinks render
+    // Forward zero's `base` to createRouter so Links render
     // correctly prefixed hrefs during SSR — must match the value
     // the client-side `startClient` reads from `__ZERO_BASE__` so
     // hydration doesn't mismatch.
@@ -354,36 +359,33 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // private by default, shared only with `isr.sharedCache`
   // (`page-cache-control.ts`). Outside og:image injection, inside the
   // handler scope's per-visitor exit.
-  const handler = withPageCacheControl(withRouteOgMeta(
-    wirePerRouteModes(
-      config.mode ?? 'ssr',
-      baseHandler,
-      config,
-      options.routes,
-      resolvedTemplate,
-      // Phase 4 — per-route ISR needs a BUFFERED handler: the SWR cache
-      // stores complete bodies, and `mode: 'ssr'` now defaults to
-      // streaming. Built lazily — only when a route actually declares
-      // 'isr' inside a streaming app.
-      () =>
-        createHandler({
-          App,
-          routes: options.routes,
-          middleware: [gate.pageMiddleware],
-          mode: 'string',
-          ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
-          ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
-          ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-          ...(options.onError ? { onError: options.onError } : {}),
-        ...(clientPreload ? { clientPreload } : {}),
-        }),
-      isEndpoint,
-      gate,
-      clientPreload,
-    ),
+  const pages = wirePerRouteModes(
+    config.mode ?? 'ssr',
+    baseHandler,
+    config,
     options.routes,
-    config.routeOg,
-  ), isEndpoint)
+    resolvedTemplate,
+    // Phase 4 — per-route ISR needs a BUFFERED handler: the SWR cache
+    // stores complete bodies, and `mode: 'ssr'` now defaults to
+    // streaming. Built lazily — only when a route actually declares
+    // 'isr' inside a streaming app.
+    () =>
+      createHandler({
+        App,
+        routes: options.routes,
+        middleware: [gate.pageMiddleware],
+        mode: 'string',
+        ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
+        ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
+        ...(config.base && config.base !== '/' ? { base: config.base } : {}),
+        ...(options.onError ? { onError: options.onError } : {}),
+        ...(clientPreload ? { clientPreload } : {}),
+      }),
+    isEndpoint,
+    gate,
+    clientPreload,
+  )
+  const handler = withPageCacheControl(withRouteOgMeta(pages, options.routes, config.routeOg), isEndpoint)
 
   // M1.2 — Runtime SSR 404 routes through the router (PR L5).
   // When a URL doesn't match any leaf, @pyreon/router's resolveRoute
@@ -413,14 +415,10 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // and every response leaves through its exit (the per-visitor header rule).
   // The page render opens its own scope; the inner `createHandler`s join this
   // one for the same Request.
-  // This entry's cache front: an outer `createISRHandler(createServer(...))`
-  // runs the middleware in front of its cache through it (#5072).
-  const front = _tagRouteRevalidate(
-    _tagAppMiddleware(serverCacheFront(gate, isEndpoint, handler), appMiddleware),
-    routeRevalidate(options.routes, config),
-  )
+  const purges = pages.purges ?? NO_PAGES
+  const parts: ZeroServerParts = { pipeline: pipelineParts(options), purges }
 
-  return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
+  return _withServerParts(Object.assign(_withHandlerScope(withResponseHooks(handler)), purges), parts)
 }
 
 /**
@@ -444,62 +442,32 @@ function legacyNotFoundMiddleware(options: CreateServerOptions): Middleware | un
   }
 }
 
-/**
- * `createServer`'s cache front (#5072): the gate, for page requests.
- * Endpoints and non-GET/HEAD requests skip the outer cache and go straight to
- * `handler`, which runs their middleware through `createHandler`, as
- * `mode: 'isr'` routes them around its own cache.
- */
-function serverCacheFront(gate: PipelineGate, isEndpoint: (pathname: string) => boolean, handler: RequestHandler): CacheFront {
+/** The options that zero's dev server runs too. */
+function pipelineParts({ config, middleware = [], actions, serverIslands }: CreateServerOptions): PipelineParts {
+  const { security, compression } = config ?? {}
+  const all = [...(config?.middleware ?? []), ...middleware]
+
   return {
-    wrap: (cached) => {
-      const fronted = gate.wrap(cached)
-
-      return (req) => {
-        if ((req.method !== 'GET' && req.method !== 'HEAD') || isEndpoint(new URL(req.url).pathname)) return handler(req)
-        // The outer cache may answer without calling this server (a HIT):
-        // the page cache decision is registered here too.
-        registerPageCacheDecision(req, isEndpoint)
-
-        return fronted(req)
-      }
+    config: {
+      ...(security !== undefined ? { security } : {}),
+      ...(compression !== undefined ? { compression } : {}),
     },
-    middlewareHeaders: (req) => gate.middlewareHeaders(req),
+    ...(all.length > 0 ? { middleware: all } : {}),
+    ...(actions !== undefined ? { actions } : {}),
+    ...(serverIslands ? { serverIslands } : {}),
   }
-}
-
-/**
- * The server entry's own pipeline inputs, readable by zero's dev middleware
- * (which loads `src/entry-server.ts` through Vite and runs the SAME
- * `createRequestPipeline` in front of its dev renderer). Without it the
- * entry's `middleware` — CSP / security headers, auth — only ran in
- * production.
- * @internal
- */
-export const PIPELINE_OPTIONS: unique symbol = Symbol.for('pyreon.zero.pipelineOptions') as never
-
-export type PipelineTaggedHandler = ((req: Request) => Promise<Response>) & {
-  [PIPELINE_OPTIONS]?: Pick<CreateServerOptions, 'middleware' | 'actions' | 'serverIslands'>
-}
-
-function withPipelineOptions(
-  handler: (req: Request) => Promise<Response>,
-  options: CreateServerOptions,
-): PipelineTaggedHandler {
-  const tagged = handler as PipelineTaggedHandler
-  const middleware = [...(options.config?.middleware ?? []), ...(options.middleware ?? [])]
-  tagged[PIPELINE_OPTIONS] = {
-    ...(middleware.length > 0 ? { middleware } : {}),
-    ...(options.actions !== undefined ? { actions: options.actions } : {}),
-    ...(options.serverIslands ? { serverIslands: options.serverIslands } : {}),
-  }
-
-  return tagged
 }
 
 // ─── Render-mode dispatcher (PR-S5) ─────────────────────────────────────────
 
 type RequestHandler = (req: Request) => Promise<Response>
+
+/** A handler for every page of the app, with the purges of its cache when it has one. */
+type PagesHandler = RequestHandler & { purges?: PagePurges }
+
+/** `handler`, which asks `cache` for some of the pages. */
+const withPurgesOf = (cache: PagesHandler | null, handler: RequestHandler): PagesHandler =>
+  cache?.purges ? Object.assign(handler, { purges: cache.purges }) : handler
 
 /**
  * Wrap the base SSR handler with the runtime layer for the configured
@@ -508,7 +476,7 @@ type RequestHandler = (req: Request) => Promise<Response>
  *
  * Modes:
  * - `'ssr'` — pass-through (base handler renders per request).
- * - `'isr'` — wrap with `createISRHandler` (stale-while-revalidate LRU
+ * - `'isr'` — the page cache in front (stale-while-revalidate LRU
  *   cache, default `revalidate: 60` seconds, override via `config.isr`).
  * - `'ssg'` — pass-through at runtime; dist HTML served by the host. The
  *   handler is only invoked when an SSG'd app falls back to dynamic
@@ -550,7 +518,7 @@ export function wirePerRouteModes(
   isEndpoint?: (pathname: string) => boolean,
   gate?: PipelineGate,
   clientPreload?: ClientStartPreload,
-): RequestHandler {
+): PagesHandler {
   const entries = collectRouteModes(routes, appMode, config.routeRules)
   const divergent = entries.some((e) => e.declared && e.mode !== appMode)
   if (!divergent) return wireRenderMode(appMode, baseHandler, config, isEndpoint, { ...(gate ? { gate } : {}), routes })
@@ -592,26 +560,18 @@ export function wirePerRouteModes(
     ? gate.wrap(async () => spaShellResponse())
     : async () => spaShellResponse()
 
-  const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
-
-  return async (req: Request) => {
+  return withPurgesOf(isrHandler, async (req: Request) => {
     const url = new URL(req.url)
     if (isEndpoint?.(url.pathname)) return baseHandler(req)
     // Route patterns carry no base, so resolve on the base-stripped path —
     // matching the un-stripped one resolved nothing under a `base`, and
     // every declared per-route mode silently fell back to the app mode.
-    let routePath = url.pathname
-    if (basePrefix) {
-      if (routePath === basePrefix) routePath = '/'
-      else if (routePath.startsWith(`${basePrefix}/`))
-        routePath = routePath.slice(basePrefix.length)
-    }
-    const mode = resolveRenderModeForPath(routes, routePath, appMode, config.routeRules)
+    const mode = resolveRenderModeForPath(routes, stripBase(url.pathname, config), appMode, config.routeRules)
     if (mode === 'spa' && spaShell !== undefined && req.method === 'GET') return serveSpaShell(req)
     if (mode === 'isr' && isrHandler) return isrHandler(req)
 
     return baseHandler(req)
-  }
+  })
 }
 
 export function wireRenderMode(
@@ -620,14 +580,14 @@ export function wireRenderMode(
   config: ZeroConfig,
   isEndpoint?: (pathname: string) => boolean,
   wiring: { gate?: PipelineGate; routes?: RouteRecord[] } = {},
-): RequestHandler {
+): PagesHandler {
   const { gate, routes } = wiring
   switch (mode) {
     case 'isr': {
       const isr = serverCache(baseHandler, config, routes, gate)
       if (!isEndpoint) return isr
 
-      return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
+      return withPurgesOf(isr, (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req)))
     }
     case 'ssr':
     case 'ssg':
@@ -645,62 +605,19 @@ export function wireRenderMode(
 }
 
 /**
- * A route's own revalidation window: the `revalidate` literal of the deepest
- * matched record that declares one (`meta.revalidate`, inlined by the route
- * generator from `export const revalidate = N`), else `undefined` (the app's
- * `isr.revalidate` applies). Resolved on the base-stripped path, like the
- * render mode. A path behind a route guard gets `0`: rendered for every
- * request, whatever a store still holds for it.
- */
-function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | false | undefined) | undefined {
-  // No record declares one or has a guard: no per-request route resolution.
-  const declares = (records: RouteRecord[]): boolean =>
-    records.some(
-      (r) =>
-        hasRouteGate(r) ||
-        isRouteRevalidate((r as { meta?: { revalidate?: unknown } }).meta?.revalidate) ||
-        declares(((r as { children?: RouteRecord[] }).children ?? []) as RouteRecord[]),
-    )
-  if (!declares(routes)) return undefined
-  const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
-
-  return (url) => {
-    let path = url.pathname
-    if (basePrefix) {
-      if (path === basePrefix) path = '/'
-      else if (path.startsWith(`${basePrefix}/`)) path = path.slice(basePrefix.length)
-    }
-    const matched = resolveRoute(path, routes)?.matched ?? []
-    if (matched.some(hasRouteGate)) return 0
-    for (let i = matched.length - 1; i >= 0; i--) {
-      const value = (matched[i] as { meta?: { revalidate?: unknown } }).meta?.revalidate
-      if (isRouteRevalidate(value)) return value
-    }
-
-    return undefined
-  }
-}
-
-/** A route's `revalidate`: seconds (`0` = never cached) or `false` (cached until explicitly revalidated). */
-function isRouteRevalidate(value: unknown): value is number | false {
-  return value === false || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
-}
-
-/**
- * `createServer`'s own ISR cache, for `mode: 'isr'` and per-route ISR: the
+ * The page cache of `createServer`, for `mode: 'isr'` and per-route ISR: the
  * middleware chain runs in FRONT of it when a gate is supplied (`isr-gate.ts`).
- * Without `config.isr` a page is cached for 60 seconds.
  */
 function serverCache(
   render: RequestHandler,
   config: ZeroConfig,
   routes: RouteRecord[] | undefined,
   gate: PipelineGate | undefined,
-): RequestHandler {
+): PagesHandler {
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkCacheOptions(__ZERO_CONFIG_CODE__, config.isr, 'createServer')
-  const cache = _createISRHandler(render, config.isr ?? { revalidate: 60 }, gate, routes && routeRevalidate(routes, config))
+  const cache = _createISRHandler(render, config.isr ?? {}, gate, routes && pageWindow(routes, config))
 
-  return gate ? gate.wrap(cache) : cache
+  return Object.assign(gate ? gate.wrap(cache) : cache, { purges: _purgesOf(cache) })
 }
 
 /** Walk the route tree looking for any record with a `notFoundComponent`. */

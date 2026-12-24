@@ -3,15 +3,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   AuthError,
+  beginAuthorization,
   createAttemptLimiter,
   createAuth,
   createFlowBinding,
   createGuard,
   createJwksCache,
+  discover,
+  exchangeCode,
   generateTotpSecret,
   memoryFlowStore,
+  parseCallback,
   passkeyChallenge,
   readFlowBinding,
+  refreshTokens,
+  sessionCookie,
   signSession,
   totp,
   verifyAssertion,
@@ -230,7 +236,7 @@ describe('a callback is matched to its flow before any request to the provider',
     const pending = back.auth.handleCallback(`/cb?code=c&state=${start.state()}`)
     await back.auth.signOut()
     await pending
-    expect([back.auth.status(), back.auth.error()]).toEqual(['signedOut', null])
+    expect([back.auth.status(), back.auth.error()]).toEqual(['signedOut', undefined])
     offline(false)
     await back.auth.handleCallback(`/cb?code=c&state=${start.state()}`)
     expect(back.auth.error()?.code).toBe('unknown_flow')
@@ -315,22 +321,22 @@ describe('numeric options are checked when they are set', () => {
   it('createJwksCache and createAuth: the key-set times, at construction', async () => {
     for (const v of BAD) {
       for (const jwks of [{ maxAgeMs: v }, { minRefreshMs: v }]) {
-        expect(await code(() => createJwksCache(meta, undefined, jwks))).toBe('invalid_option')
+        expect(await code(() => createJwksCache(meta, jwks))).toBe('invalid_option')
         const auth = () => createAuth({ metadata: meta, client: { clientId: 'a', redirectUri: 'https://app.example/n' }, flows: memoryFlowStore(), binding: 'b', redirect: () => {}, jwks })
         expect(await code(auth)).toBe('invalid_option')
       }
     }
-    expect(await code(() => createJwksCache(meta, undefined, { maxAgeMs: Infinity, minRefreshMs: 0 }))).toBe('ok')
+    expect(await code(() => createJwksCache(meta, { maxAgeMs: Infinity, minRefreshMs: 0 }))).toBe('ok')
   })
 
   it('sessions: maxAge when signing, now when signing and verifying', async () => {
     for (const v of [Number.NaN, Infinity, -1]) {
       expect(await code(() => signSession({ sub: 'a' }, { secrets, maxAge: v })), `maxAge ${v}`).toBe('invalid_option')
-      expect(await code(() => signSession({ sub: 'a' }, { secrets }, v)), `now ${v}`).toBe('invalid_option')
+      expect(await code(() => signSession({ sub: 'a' }, { secrets, now: v })), `now ${v}`).toBe('invalid_option')
     }
     const value = await signSession({ sub: 'a' }, { secrets, maxAge: 0 })
     expect(await verifySession(value, { secrets })).toBeNull()
-    expect(await code(() => verifySession(value, { secrets }, Number.NaN))).toBe('invalid_option')
+    expect(await code(() => verifySession(value, { secrets, now: Number.NaN }))).toBe('invalid_option')
   })
 
   it('verifyTotp: window, now, lastUsedStep', async () => {
@@ -410,3 +416,39 @@ async function idToken(claims: Record<string, unknown>, typ?: unknown): Promise<
 
   return { token: `${input}.${base64url(signature)}`, keys: [{ kty, crv, x, y, kid: 'k' } as Jwk] }
 }
+
+describe('the options of a call are one object', () => {
+  const provider: OidcMetadata = {
+    issuer: 'https://id.example.com',
+    authorization_endpoint: 'https://id.example.com/authorize',
+    token_endpoint: 'https://id.example.com/token',
+    jwks_uri: 'https://id.example.com/jwks',
+  }
+  const client = { clientId: 'app', redirectUri: 'https://app.example.com/callback' }
+  const flow: PendingFlow = { state: 's', nonce: 'n', codeVerifier: 'v', issuer: provider.issuer, clientId: 'app', redirectUri: client.redirectUri, binding: 'b', createdAt: 0 }
+
+  it.each<[string, (options: never) => unknown]>([
+    ['discover', (o) => discover(provider.issuer, o)],
+    ['createJwksCache', (o) => createJwksCache(provider, o)],
+    ['exchangeCode', (o) => exchangeCode(provider, client, flow, 'code', o)],
+    ['refreshTokens', (o) => refreshTokens(provider, client, 'token', o)],
+    ['beginAuthorization', (o) => beginAuthorization(provider, client, 'b', o)],
+    ['parseCallback', (o) => parseCallback('https://app.example.com/callback?code=c&state=s', flow, provider, 'b', o)],
+    ['sessionCookie', (o) => sessionCookie('sid', 'value', o)],
+  ])('%s refuses a function, a number and null in their place, and sends nothing', async (_name, run) => {
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('sent'))
+
+    try {
+      for (const value of [() => Promise.reject(new Error('called')), 3600, null]) {
+        expect(await code(() => run(value as never)), String(value)).toBe('invalid_option')
+      }
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      send.mockRestore()
+    }
+  })
+
+  it('names the shape that is expected', () => {
+    expect(() => sessionCookie('sid', 'value', 3600 as never)).toThrow('the options must be an object: { maxAge }, got number')
+  })
+})

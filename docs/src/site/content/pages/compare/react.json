@@ -5,15 +5,15 @@
   "rivalMeasured": "react / react-dom 19.3.1",
   "hook": {
     "eyebrow": "Pyreon vs React",
-    "title": "React ships 3.8× more JavaScript for the same app.",
+    "title": "React ships 3.2× more JavaScript for the same app.",
     "lede": "Keep JSX, function components and TypeScript. Lose the re-render: a Pyreon component runs once, and a signal updates only the DOM node that reads it, so there is nothing to memoise and no dependency array to get wrong."
   },
   "proof": [
     {
-      "stat": "3.8×",
-      "label": "less JavaScript: 18.5 KB against React's 69.6 KB for the same keyed-table app (gzip)",
-      "condition": "2026-11-24 refresh, sizes are deterministic",
-      "source": "BENCHMARKS.md 2026-11-24 §7"
+      "stat": "3.2×",
+      "label": "less JavaScript: 21.7 KB against React's 69.6 KB for the same keyed-table app (gzip)",
+      "condition": "2026-12-24, Pyreon 0.60.0, sizes are deterministic",
+      "source": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "stat": "2.7×",
@@ -24,7 +24,7 @@
     {
       "stat": "6.5×",
       "label": "faster server rendering at 1,000 rows: 109.9 µs against 714.4 µs per render",
-      "condition": "compiled SSR, one run (overnight)",
+      "condition": "compiled SSR, one run under Bun, 2026-11-05",
       "source": "00-brief/BENCHMARKS-2026-11-05.md §5, line 243"
     }
   ],
@@ -34,10 +34,10 @@
     "rows": [
       {
         "topic": "Bundle, same keyed-table app (gzip)",
-        "pyreon": "18.5 KB",
+        "pyreon": "21.7 KB",
         "rival": "69.6 KB",
         "verdict": "pyreon",
-        "source": "BENCHMARKS.md 2026-11-24 §7"
+        "source": "BENCHMARKS.md 2026-12-24 §7"
       },
       {
         "topic": "Create 10,000 rows",
@@ -77,7 +77,7 @@
       {
         "topic": "Server rendering, 10 / 100 / 1,000 rows",
         "pyreon": "1.80 / 11.64 / 109.9 µs",
-        "rival": "10.30 / 76.52 / 714.4 µs (5.7–6.6× slower, one run)",
+        "rival": "10.30 / 76.52 / 714.4 µs (5.7–6.6× slower, one run under Bun, 2026-11-05)",
         "verdict": "pyreon",
         "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
       },
@@ -193,8 +193,8 @@
   },
   "sources": [
     {
-      "claim": "Bundle 18.5 KB vs React 69.6 KB, same keyed-table app, gzip -9",
-      "path": "BENCHMARKS.md 2026-11-24 §7"
+      "claim": "Bundle 21.7 KB vs React 69.6 KB, same keyed-table app, gzip -9",
+      "path": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "claim": "Create 10,000 rows 74.33 vs 198.63 ms; swap 480 µs vs 5.89 ms; remove 5.78 vs 6.08 ms (run 1 table)",
@@ -233,8 +233,8 @@
       "path": "packages/tools/react-compat/README.md (Key differences)"
     },
     {
-      "claim": "Libraries using React internals (zustand/react useStore, @xyflow/react, heavier react-aria hooks) do not run on react-compat",
-      "path": "packages/tools/react-compat/README.md (Third-party React hook library compatibility)"
+      "claim": "Libraries that read React internals or bring their own renderer do not run on react-compat",
+      "path": "docs/src/content/docs/react-compat.md (Third-Party React Libraries)"
     },
     {
       "claim": "Pyreon Search sample typechecks, compiles and filters in happy-dom",

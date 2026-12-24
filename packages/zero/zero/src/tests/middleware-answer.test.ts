@@ -50,6 +50,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   _resetActions()
 })
 
@@ -59,44 +60,44 @@ const paths: [what: string, url: string, init?: RequestInit][] = [
   ['a data request', '/_pyreon/data?path=/orders'],
   ['an API route', '/api/orders'],
   ['an action', '/_zero/actions/action_orders', { method: 'POST', body: 'null', headers: { 'content-type': 'application/json' } }],
-  ['a page form post', '/orders?_action=action_orders', { method: 'POST', body: new URLSearchParams() }],
+  ['a page form post', '/orders?_action=action_orders', { method: 'POST', body: new URLSearchParams(), headers: { origin: 'http://a.test' } }],
 ]
 
-/** Refused: what a package such as undici exports has the standard's tag. */
+/** What a package such as undici exports has the standard's tag. */
 const packageResponse = { [Symbol.toStringTag]: 'Response', status: 401 }
-const wrong: [type: string, value: unknown][] = [['a Response that is not the global one', packageResponse]]
 
-/** Continues, with one line in the log per middleware. */
-const noAnswer: [type: string, value: unknown][] = [
+/** Refused, with one line in the log per middleware. */
+const wrong: [type: string, value: unknown][] = [
+  ['a Response that is not the global one', packageResponse],
   ['false', false],
   ['a string', '/login?private-value'],
-  ['an object with a `redirect`', { redirect: '/private-value' }],
+  ['an object', { redirect: '/private-value' }],
+  ['an object', { status: 403, email: 'private-value' }],
+  ['an Error', new Error('private-value')],
+  ['an array', [new Response('private-value')]],
 ]
 
 const send = (options: Partial<CreateServerOptions>, url: string, init?: RequestInit): Promise<Response> =>
   createServer({ routes, apiRoutes, ...options })(new Request(`http://a.test${url}`, init))
 
 describe.each(paths)('in front of %s', (_what, url, init) => {
-  it.each(wrong)('app middleware returning %s refuses the request', async (type, value) => {
-    const res = await send({ middleware: [returning(value)] }, url, init)
-    expect(res.status).toBe(500)
-    expect(await res.text()).not.toMatch(/the (page|data|api|action)/)
+  it.each(wrong)('app middleware returning %s refuses every request, with one line and nothing of it for the visitor', async (type, value) => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const server = createServer({ routes, apiRoutes, middleware: [returning(value)] })
+    for (let i = 0; i < 2; i++) {
+      const res = await server(new Request(`http://a.test${url}`, init))
+      expect([res.status, await res.text()]).toEqual([500, 'Internal Server Error'])
+    }
     expect([renders, api.mock.calls.length, action.mock.calls.length]).toEqual([0, 0, 0])
-    expect(error).toHaveBeenCalledTimes(1)
-    const line = error.mock.calls[0]!.join(' ')
-    expect(line).toContain(`[Pyreon] Middleware "gate" returned ${type}, so the request was refused`)
-    expect(line).not.toMatch(/private-value|orders|none/)
+    const lines = error.mock.calls.map((c) => c.join(' '))
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^\\[Pyreon\\] Middleware "gate" returned ${type}, .*so the request was refused with a 500\\.`))])
+    expect(lines[0]).not.toMatch(/private-value|orders|none/)
   })
 
-  it.each(noAnswer)('app middleware returning %s continues, with one line for all requests', async (type, value) => {
+  it.each([undefined, null])('app middleware returning %s continues', async (value) => {
     const plain = await send({ middleware: [] }, url, init)
-    const server = createServer({ routes, apiRoutes, middleware: [returning(value)] })
-    for (let i = 0; i < 2; i++) expect((await server(new Request(`http://a.test${url}`, init))).status).toBe(plain.status)
-    expect(error).not.toHaveBeenCalled()
-    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([
-      expect.stringContaining(`[Pyreon] Middleware "gate" returned ${type}, which is not an answer`),
-    ])
-    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/private-value|orders|none/)
+    expect((await send({ middleware: [returning(value)] }, url, init)).status).toBe(plain.status)
+    expect([error.mock.calls, warn.mock.calls]).toEqual([[], []])
   })
 })
 
@@ -110,15 +111,36 @@ describe('route middleware', () => {
       expect(res.status).toBe(500)
       expect(await res.text()).not.toMatch(/the (page|data)/)
       expect(error.mock.calls.map((c) => c.join(' '))).toEqual([
-        expect.stringContaining(`[Pyreon] Middleware "middleware" of route "/orders" returned ${type}, so`),
+        expect.stringContaining(`[Pyreon] Middleware "middleware" of route "/orders" returned ${type}, `),
       ])
     }
   })
 
-  it.each([...noAnswer, ['an object', { id: 1 }]])('returning %s continues with the NEXT route middleware', async (type, value) => {
-    const res = await send(guarded(returning(value), returning(new Response('next', { status: 401 }))), '/orders')
-    expect([res.status, await res.text()]).toEqual([401, 'next'])
-    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringContaining(`"gate" of route "/orders" returned ${type}, which`)])
+  it('inside compose is named by its route, once for each route', async () => {
+    const gate = () => compose(returning(false))
+    const server = createServer({
+      routes: ['/a', '/b'].map((path) => ({ path, component: () => null })),
+      routeMiddleware: [
+        { pattern: '/a', middleware: [gate()] },
+        // Built for every request.
+        { pattern: '/b', middleware: [(ctx) => gate()(ctx)] },
+      ],
+    })
+    for (let i = 0; i < 30; i++) for (const path of ['/a', '/b']) expect((await server(new Request(`http://a.test${path}`))).status).toBe(500)
+    expect(error.mock.calls.map((c) => c.join(' '))).toEqual(
+      ['/a', '/b'].map((path) => expect.stringContaining(`[Pyreon] Middleware "gate" of route "${path}" returned false, which`)),
+    )
+  })
+
+  it('returning nothing continues with the NEXT route middleware, and no other value does', async () => {
+    const next = vi.fn(() => new Response('next', { status: 401 }))
+    for (const value of [undefined, null]) {
+      const res = await send(guarded(returning(value), next), '/orders')
+      expect([res.status, await res.text()]).toEqual([401, 'next'])
+    }
+    expect(next).toHaveBeenCalledTimes(2)
+    for (const [, value] of wrong) expect((await send(guarded(returning(value), next), '/orders')).status).toBe(500)
+    expect(next).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -130,14 +152,14 @@ describe('the ISR cache', () => {
     return [res.status, res.headers.get('x-isr-cache'), /render \d+/.exec(await res.text())?.[0]]
   }
 
-  it('never stores a refused request, and never answers one from the cache', async () => {
-    let value: unknown = packageResponse
+  it.each(wrong)('never stores a request refused for %s, and never answers one from the cache', async (_type, refused) => {
+    let value: unknown = refused
     const server = isr([(() => value) as unknown as Middleware])
     expect(await get(server)).toEqual([500, null, undefined])
     value = undefined
     expect(await get(server)).toEqual([200, 'MISS', 'render 1'])
     expect(await get(server)).toEqual([200, 'HIT', 'render 1'])
-    value = packageResponse
+    value = refused
     expect(await get(server)).toEqual([500, null, undefined])
   })
 
@@ -163,15 +185,16 @@ describe('an API route handler', () => {
     const res = await send({ apiRoutes: [{ pattern: '/api/orders/:id', module: { GET: handler } }] }, '/api/orders/visitor-id')
     expect(res.status).toBe(500)
     expect(error.mock.calls.map((c) => c.join(' '))).toEqual([
-      expect.stringContaining(`[Pyreon] The GET handler of API route "/api/orders/:id" returned ${type}, so`),
+      expect.stringContaining(`[Pyreon] The GET handler of API route "/api/orders/:id" returned ${type}, `),
     ])
     await expect(createTestApiServer([{ pattern: '/x', module: { GET: handler } }]).request('/x')).rejects.toThrow('The GET handler of API route "/x"')
   })
 })
 
 describe('onLimit of rateLimitMiddleware', () => {
+  const DEFAULT = [429, '{"error":"Too many requests"}']
   const over = async (onLimit: () => unknown): Promise<Response> => {
-    const server = createServer({ routes, middleware: [rateLimitMiddleware({ max: 1, keyFn: () => 'k', onLimit: onLimit as () => Response })] })
+    const server = createServer({ routes, middleware: [rateLimitMiddleware({ max: 1, key: () => 'k', onLimit: onLimit as () => Response })] })
     await server(new Request('http://a.test/orders'))
     return server(new Request('http://a.test/orders'))
   }
@@ -181,34 +204,44 @@ describe('onLimit of rateLimitMiddleware', () => {
     ['async', async (v: unknown) => v],
     // oxlint-disable-next-line unicorn/no-thenable
     ['a promise of another library', (v: unknown) => ({ then: (done: (v: unknown) => void) => done(v) })],
-  ] as const)('is read as a middleware is, and named (%s)', async (_kind, give) => {
-    expect(await (await over(() => give(new Response('slow down', { status: 429 })))).text()).toBe('slow down')
+  ] as const)('gives its Response, and the default 429 when it returns none (%s)', async (_kind, give) => {
+    const read = async (value: unknown) => {
+      const res = await over(() => give(value))
+
+      return [res.status, await res.text()]
+    }
+    expect(await read(new Response('slow down', { status: 420 }))).toEqual([420, 'slow down'])
+    for (const nothing of [undefined, null]) expect(await read(nothing)).toEqual(DEFAULT)
     expect([error.mock.calls, warn.mock.calls]).toEqual([[], []])
-    expect((await over(() => give('Too many'))).status).toBe(200)
-    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringMatching(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a string, which/)])
-    expect((await over(() => give(packageResponse))).status).toBe(500)
-    expect(error.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a Response that is not the global one, so/)
+    for (const [type, value] of wrong) {
+      error.mockClear()
+      expect([type, ...(await read(value))]).toEqual([type, ...DEFAULT])
+      const line = `[Pyreon] The \`onLimit\` of a rateLimitMiddleware returned ${type}, so the request got the default 429.`
+      expect(error.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringContaining(line)])
+      expect(error.mock.calls.join(' ')).not.toContain('private-value')
+    }
+    expect(renders).toBe(3 + wrong.length)
   })
 
   it('gives its Response at once, for an app that calls the middleware itself', () => {
     const answer = new Response('slow down', { status: 429 })
-    expect(rateLimitMiddleware({ max: 0, keyFn: () => 'k', onLimit: () => answer })(createTestContext('/orders'))).toBe(answer)
+    expect(rateLimitMiddleware({ max: 0, key: () => 'k', onLimit: () => answer })(createTestContext('/orders'))).toBe(answer)
   })
 })
 
 describe('helpers that run a middleware', () => {
-  it('compose stops at a refusal and continues past any other value', async () => {
+  it('compose stops at a refusal and continues past nothing', async () => {
     const last = vi.fn(() => new Response('last'))
-    await expect(compose(returning(packageResponse, 'inner'), last)(createTestContext('/'))).rejects.toThrow('Middleware "inner" returned a Response')
-    expect(last).not.toHaveBeenCalled()
-    for (const value of [{ id: 1 }, false, '/login', { redirect: '/login' }]) {
-      expect(await compose(returning(value), last)(createTestContext('/'))).toBeInstanceOf(Response)
+    for (const [type, value] of wrong) {
+      await expect(compose(returning(value, 'inner'), last)(createTestContext('/'))).rejects.toThrow(`Middleware "inner" returned ${type}`)
     }
+    expect(last).not.toHaveBeenCalled()
+    for (const value of [undefined, null]) expect(await compose(returning(value), last)(createTestContext('/'))).toBeInstanceOf(Response)
   })
 
   it('testMiddleware rejects as the server refuses', async () => {
-    await expect(testMiddleware(returning(packageResponse), '/')).rejects.toThrow('Middleware "gate" returned a Response')
-    for (const value of [undefined, false, '/login']) expect((await testMiddleware(returning(value), '/')).response).toBeUndefined()
+    for (const [type, value] of wrong) await expect(testMiddleware(returning(value), '/')).rejects.toThrow(`Middleware "gate" returned ${type}`)
+    for (const value of [undefined, null]) expect((await testMiddleware(returning(value), '/')).response).toBeUndefined()
   })
 
   it.each(wrong)("the dev server's pipeline rejects for %s, which dev answers with its error page", async (_type, value) => {

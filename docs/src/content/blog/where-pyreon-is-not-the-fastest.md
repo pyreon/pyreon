@@ -52,7 +52,7 @@ Two ground rules first. **We wrote and judge every one of these benchmarks**, so
 | 5 | chart line mounts, row-object input | uPlot 1.17–1.20× (10k), Chart.js 1.16–1.20× (1M) | partly a quality default |
 | 6 | hydrating a 1,000-row keyed table | tie on the walk; Vue 1.01× on the total in one run | marginal |
 | 7 | signal creation; deep chains; V8 fan-out | Preact ~5×; 1.42–1.43× (V8); 1.03–1.04× | creation: yes, an API choice |
-| 8 | bundle, same app | 18.5 KB vs Solid 7.7 KB | partly |
+| 8 | bundle, same app | 21.7 KB vs Solid 7.7 KB | partly |
 | 9 | router at 10 routes; six validate cells | Hono 1.91×; zod compiled mode, arktype, typia | mixed |
 | 10 | store setup and smaller fundamentals rows | Zustand 28.9× on setup | yes, by design |
 
@@ -153,9 +153,9 @@ On a 320-component app page, the shape most real pages look like, Pyreon hydrate
 
 ## 8. Bundle size
 
-The same keyed-table app, gzip -9, measured on 2026-11-24: Solid 7.7 KB, Preact 10.1 KB, Svelte 16.1 KB, **Pyreon 18.5 KB**, Vue 27.7 KB, React 69.6 KB. We are 2.41× Solid. The README's "~6 kB core + runtime-dom" is a real figure, but the same-app number is the fair comparison, so it is the one we lead with.
+The same keyed-table app, gzip -9, measured on 2026-12-24 with Pyreon 0.60.0: Solid 7.7 KB, Preact 10.1 KB, Svelte 18.4 KB, **Pyreon 21.7 KB**, Vue 27.7 KB, React 69.6 KB. We are 2.84× Solid.
 
-The figure has grown: 16.6 KB on 2026-10-20, 17.2 KB on 2026-11-05, 18.5 KB now. Our bundle-budget history attributes most of the first step to compact `<For>` server-render keys for hydration (#3946) and a named-accessor correctness fix (#4088), both deliberate trades; the record does not attribute the second. We have not published a per-feature breakdown of the 18.5 KB, so we cannot yet tell you how much of the gap to Solid is fixed cost.
+The figure has grown: 16.6 KB on 2026-10-20, 17.2 KB on 2026-11-05, 18.5 KB on 2026-11-24, 19.7 KB in 0.59.1 and 21.7 KB in 0.60.0. Our bundle-budget history attributes most of the first step to compact `<For>` server-render keys for hydration (#3946) and a named-accessor correctness fix (#4088), both deliberate trades; the record does not attribute the later ones. We have not published a per-feature breakdown of the 21.7 KB, so we cannot yet tell you how much of the gap to Solid is fixed cost.
 
 ## 9. Router and validation
 

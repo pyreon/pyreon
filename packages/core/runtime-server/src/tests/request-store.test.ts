@@ -7,7 +7,8 @@ import { expect, test } from 'vitest'
  * none of them hands the result to application code.
  */
 const RENDERER = [
-  '_setRequestOwnerReader', // the scope, for the computeds themselves
+  '_setRequestOwnerReader', // whose values the computeds have here
+  '_setRequestOwnerReader', // whether the reader of one is where it is evaluated
   'setActiveScopeReader', // whether a creation place answers in this request
   'setSnapshotCapture', // the creation place of a computed; its `lookupContext` notes the read
   '_setRequestOwnerReader', // what the callbacks of a request hold of it
@@ -19,8 +20,7 @@ const RENDERER = [
   'attachLoaderRequest', // the frame a loader belongs to; `ctx.request` reads
   'openRequest',
   'withStylerSSRScope',
-  // The setup that runs now, for the creation place of its computeds.
-  'renderComponent',
+  // The setup that runs after a wait, for the creation place of its computeds.
   'streamComponentNode',
   // Steps of the render: held shells, buffers, error reports.
   'asyncPart',

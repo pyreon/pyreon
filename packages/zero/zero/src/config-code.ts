@@ -4,10 +4,9 @@
  * vite.config.ts is not part of the server, so a function in it never runs
  * there. The build passes the NAMES of those options to the server bundle
  * (`__ZERO_CONFIG_CODE__`), and there `createServer` compares its middleware
- * and every ISR cache its options with them. When an app is less protected
- * without one that exists in vite.config.ts only (middleware that may refuse a
- * request or sets security headers, `isr.cacheKey`, `isr.responseFilter`), the
- * server does not start. The others give a warning.
+ * and every ISR cache its options with them. When one exists in vite.config.ts
+ * only, the server does not start. A list of middleware that the app is no less
+ * protected without (a logger) gives a warning.
  */
 import type { Middleware } from '@pyreon/server'
 import { listMiddleware, serializeServerConfig } from './server-config'
@@ -55,18 +54,15 @@ export interface EntryCode {
 }
 
 export interface CodeVerdict {
-  /** A rule the entry does not have: no server without it. */
+  /** What the entry does not have: no server without it. */
   refuse: string[]
   /** Has no effect, and the app is no less protected without it. */
   warn: string[]
   /** The entry has middleware that may be the same; only its author knows. */
   elsewhere: boolean
-  /** Rules the source does not say anything about; the server compares when it starts. */
+  /** What the source does not say anything about; the server compares when it starts. */
   unknown: string[]
 }
-
-/** Without one of these, a cache would share pages the app meant to keep apart. */
-const CACHE_RULES: readonly string[] = ['isr.cacheKey', 'isr.responseFilter']
 
 /** The generated entry: `createServer({ routes, routeMiddleware, apiRoutes })`. */
 export const GENERATED_ENTRY: EntryCode = { middleware: 'none', configMiddleware: 'none', isr: [] }
@@ -100,11 +96,8 @@ export function judgeConfigCode(code: ConfigCode, entry: EntryCode): CodeVerdict
   const verdict: CodeVerdict = { refuse: [], warn: [], elsewhere: false, unknown: [] }
   for (const option of code.options) {
     if (option === 'middleware') judgeMiddleware(code, entry, verdict)
-    else if (entry.isr === 'unknown') {
-      if (CACHE_RULES.includes(option)) verdict.unknown.push(option)
-    } else if (!entry.isr.includes(option.slice('isr.'.length))) {
-      verdict[CACHE_RULES.includes(option) ? 'refuse' : 'warn'].push(option)
-    }
+    else if (entry.isr === 'unknown') verdict.unknown.push(option)
+    else if (!entry.isr.includes(option.slice('isr.'.length))) verdict.refuse.push(option)
   }
 
   return verdict
@@ -136,14 +129,14 @@ const NEW_FILE = [
   '  apiRoutes,',
 ]
 
-/** The lines to add for `options`. `isr` needs its `revalidate` in every config. */
+/** The lines to add for `options`. */
 function linesFor(options: readonly string[], place: Place): string[] {
   const isr = isrNames(options).map((name) => `${name}: …`)
   const comment = '// the functions of zero({ … })'
   if (place === 'createISRHandler') return [`export default createISRHandler(handler, { …, ${isr.join(', ')} }) ${comment}`]
   const code = [
     ...(options.includes('middleware') ? ['middleware: […]'] : []),
-    ...(isr.length > 0 ? [`isr: { ${['revalidate: …', ...isr].join(', ')} }`] : []),
+    ...(isr.length > 0 ? [`isr: { ${isr.join(', ')} }`] : []),
   ]
 
   return [
@@ -171,20 +164,20 @@ export type Warn = (text: string) => void
 // oxlint-disable-next-line no-console
 export const consoleWarn: Warn = (text) => console.warn(text)
 
-/** Where a missing rule is printed and does not stop anything: how, and what else to say. */
+/** Where a missing function is printed and does not stop anything: how, and what else to say. */
 export interface GoesOn {
   warn: Warn
   more: string
 }
 
-/** Throw for a missing rule (or print it, when it `goesOn`), and print what has no effect. */
+/** Throw for a missing function (or print it, when it `goesOn`), and print what has no effect. */
 export function reportConfigCode(verdict: CodeVerdict, place: Place, entry?: string, goesOn?: GoesOn): void {
   if (verdict.refuse.length > 0) {
     const text = `${configCodeProblem(verdict.refuse, place, entry)}\nIf your server already does this in another way, only remove it from zero({ … }).`
     if (!goesOn) throw new Error(text)
     goesOn.warn(`${text}\n${goesOn.more}`)
   }
-  if (verdict.warn.length > 0) (goesOn?.warn ?? consoleWarn)(`${configCodeProblem(verdict.warn, place, entry)}\nThis will be an error in 0.60.`)
+  if (verdict.warn.length > 0) (goesOn?.warn ?? consoleWarn)(configCodeProblem(verdict.warn, place, entry))
 }
 
 /** Only `createServer` has this text in a server bundle; `entry-source.ts` looks for it there. */

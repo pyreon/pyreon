@@ -1,23 +1,19 @@
 /**
- * `@pyreon/testing/query` — test helpers for `@pyreon/query`.
+ * `@pyreon/testing/query` — a query client around the tree under test:
  *
- *   renderWithQueryClient(<Todos/>)  // fresh, isolated, retry-off client
+ *   render(<Todos/>, { wrap: [withQueryClient()] })
  *
  * Follows the TanStack Query testing convention: each test gets its OWN
  * `QueryClient` with `retry: false` (a failing query fails NOW instead of
  * retry-looping past the test timeout) and `gcTime: Infinity` (no
- * garbage-collect timers keeping the test process alive). Returns the render
- * result plus the `client` and a bound `setQueryData` passthrough for
- * seeding/patching cache state.
+ * garbage-collect timers keeping the test process alive).
  *
  * Requires the optional peer `@pyreon/query`.
  */
-import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { QueryClientConfig } from '@pyreon/query'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
-import type { RenderOptions, RenderResult } from '@pyreon/testing'
-import { render } from '@pyreon/testing'
+import type { Wrapper } from '@pyreon/testing'
 
 /**
  * A `QueryClient` tuned for tests: `retry: false` (queries AND mutations) +
@@ -47,40 +43,21 @@ export function createTestQueryClient(config: QueryClientConfig = {}): QueryClie
   })
 }
 
-export interface RenderWithQueryClientOptions extends RenderOptions {
-  /** Bring your own client — e.g. one pre-seeded via `setQueryData`. Default: a fresh `createTestQueryClient()`. */
-  client?: QueryClient
-  /** Compose an OUTER wrapper around the provider tree. */
-  wrapper?: (children: VNodeChild) => VNodeChild
-}
-
-export type RenderWithQueryClientResult = RenderResult & {
-  /** The client the tree is running against. */
+export interface WithQueryClient extends Wrapper {
+  /** The client the tree runs against: seed it before, patch or read it after. */
   client: QueryClient
-  /** Bound passthrough — seed or patch cache entries mid-test. */
-  setQueryData: QueryClient['setQueryData']
 }
 
 /**
- * Render `ui` under a `<QueryClientProvider>` with an isolated test client.
+ * `<QueryClientProvider>` with a client of its own for this test, or with yours.
  *
  * @example
- *   const { client, setQueryData, findByText } = renderWithQueryClient(<Todos />)
- *   setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
- *   await findByText('write tests')
+ *   const query = withQueryClient()
+ *   query.client.setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
+ *   render(<Todos />, { wrap: [query] })
  */
-export function renderWithQueryClient(
-  ui: VNodeChild,
-  options: RenderWithQueryClientOptions = {},
-): RenderWithQueryClientResult {
-  const { client = createTestQueryClient(), wrapper, ...renderOptions } = options
+export function withQueryClient(client: QueryClient = createTestQueryClient()): WithQueryClient {
+  const wrap: Wrapper = (children) => h(QueryClientProvider, { client }, children)
 
-  const tree = h(QueryClientProvider, { client }, ui)
-  const result = render(wrapper ? wrapper(tree) : tree, renderOptions)
-
-  return {
-    ...result,
-    client,
-    setQueryData: client.setQueryData.bind(client),
-  }
+  return Object.assign(wrap, { client })
 }

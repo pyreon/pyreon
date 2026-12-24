@@ -1,5 +1,4 @@
-import { computed } from '@pyreon/reactivity'
-import type { ReadableSignal } from './types'
+import { computed, type ReadonlySignal } from '@pyreon/reactivity'
 import { isSignal } from './types'
 
 
@@ -23,29 +22,29 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * ```
  */
 export function pipe<A, B>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
 ): ReturnType<typeof computed<B>>
 export function pipe<A, B, C>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
 ): ReturnType<typeof computed<C>>
 export function pipe<A, B, C, D>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
   f3: (c: C) => D,
 ): ReturnType<typeof computed<D>>
 export function pipe<A, B, C, D, E>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
   f3: (c: C) => D,
   f4: (d: D) => E,
 ): ReturnType<typeof computed<E>>
 export function pipe<A, B, C, D, E, F>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
   f3: (c: C) => D,
@@ -53,7 +52,7 @@ export function pipe<A, B, C, D, E, F>(
   f5: (e: E) => F,
 ): ReturnType<typeof computed<F>>
 export function pipe<A, B, C, D, E, F, G>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
   f3: (c: C) => D,
@@ -62,7 +61,7 @@ export function pipe<A, B, C, D, E, F, G>(
   f6: (f: F) => G,
 ): ReturnType<typeof computed<G>>
 export function pipe<A, B, C, D, E, F, G, H>(
-  source: ReadableSignal<A>,
+  source: ReadonlySignal<A>,
   f1: (a: A) => B,
   f2: (b: B) => C,
   f3: (c: C) => D,
@@ -118,7 +117,7 @@ export function pipe(source: any, ...fns: Array<(v: any) => any>): any {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('rx.pipe')
   if (isSignal(source)) {
     return computed(() => {
-      let val = (source as ReadableSignal<any>)()
+      let val = (source as ReadonlySignal<any>)()
       for (const fn of fns) val = fn(val)
       return val
     })

@@ -3,7 +3,7 @@ import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
 import { _t, runUntracked } from './tracking'
-/** Run the disposers of a stopping scope or an effect; one that throws is reported and never stops the rest. */
+/** @internal Run the disposers of something that ends; one that throws is reported and never stops the rest. */
 export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
   for (const e of effects) {
     try {
@@ -19,7 +19,8 @@ export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
   // (one 16 B object per binding, kept for the binding's lifetime).
-  private _effects: ({ dispose(): void } | (() => void))[] | null = null
+  /** @internal Compat instances read its length: did a body register something? */
+  _effects: ({ dispose(): void } | (() => void))[] | null = null
   private _active = true
   private _updateHooks: (() => void)[] | null = null
   private _updatePending = false
@@ -88,13 +89,14 @@ export class EffectScope {
   /** Register an effect/computed to be disposed when this scope stops. */
   add(e: { dispose(): void } | (() => void)): void {
     if (!this._active) {
-      if (process.env.NODE_ENV !== 'production' && _stoppedAddHook !== null) _stoppedAddHook(this)
+      // A plain function is a cleanup, not a node: nothing is lost by running it.
+      if (process.env.NODE_ENV !== 'production' && typeof e !== 'function') _stoppedAddHook?.(this)
       // A stopped scope never disposes anything again, so dropping the
       // registration left it live with no owner — e.g. an effect whose FIRST
       // run stopped its own scope (registration happens after that run).
       // Release it now instead.
-      if (typeof e === 'function') e()
-      else e.dispose()
+      _disposeAll([e])
+
       return
     }
     // `[e]`, not `[]` + push: V8's first push reserves 16 slots, which a
@@ -113,7 +115,7 @@ export class EffectScope {
     const prev = _sc.s
     _sc.s = this
     // `onCleanup()` called in `fn` (outside any effect it creates) belongs to
-    // THIS scope and runs on `stop()` — the same ownership rule as effects. It
+    // THIS scope and runs on `dispose()` — the same ownership rule as effects. It
     // must not inherit an enclosing effect run's window (a store first created
     // inside a component would otherwise hand its cleanups to that component)
     // nor vanish when no window is open (onCleanup inside onMount).
@@ -136,7 +138,7 @@ export class EffectScope {
   /** Register a callback to run after any reactive update in this scope. */
   addUpdateHook(fn: () => void): void {
     // Mirror `add()`'s behavior: silently no-op when scope is stopped.
-    // Without this, hooks pushed after `stop()` would leak into a freshly-
+    // Without this, hooks pushed after `dispose()` would leak into a freshly-
     // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
     // checks `_active` first), giving the caller no feedback that the
     // registration was futile.
@@ -166,7 +168,7 @@ export class EffectScope {
   }
 
   /** Dispose all tracked effects. */
-  stop(): void {
+  dispose(): void {
     if (!this._active) return
     const effects = this._effects
     if (effects) {
@@ -545,7 +547,7 @@ export function _captureOwners(): <T>(mount: () => T) => T {
  * scope.runInScope(() => {
  *   const ws = new WebSocket(url)
  *   onScopeDispose(() => ws.close())
- *   // ws.close() runs when scope.stop() is called
+ *   // ws.close() runs when scope.dispose() is called
  * })
  */
 export function onScopeDispose(fn: () => void): void {

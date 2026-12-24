@@ -104,6 +104,7 @@ import {
 import {
   ICON_MAP,
   isCanonicalPrimitive,
+  refuseOwnComponentTag,
   FIELD_KEYBOARD_SWIFT,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_SWIFT,
@@ -3438,8 +3439,8 @@ function swiftTextPart(sub: ExprIR, emitted: string): string {
 }
 
 /**
- * The parts of a text `+`, left to right. Swift solves a chain of `+` as one expression, and with a closure in one part
- * (or many calls) its type checker gives up: "unable to type-check this expression in reasonable time" (Swift 6.1).
+ * The parts of a text `+`, left to right. Swift solves a chain of `+` as one expression, and with a closure or a `??` in
+ * one part (or many calls) its type checker gives up: "unable to type-check this expression in reasonable time" (Swift 6.1).
  * Such a chain is one call, whose arguments are solved one by one.
  */
 function swiftTextChain(e: BinaryIR, indent: number): string {
@@ -3452,7 +3453,7 @@ function swiftTextChain(e: BinaryIR, indent: number): string {
   parts.unshift(first)
   const texts = parts.map((part) => swiftTextPart(part, emitSwiftExpr(part, indent)))
   const computed = texts.filter((text, i) => parts[i]!.kind !== 'literal' && text.includes('('))
-  const heavy = computed.some((text) => text.includes('{') || text.includes('.joined('))
+  const heavy = computed.some((text) => text.includes('{') || text.includes('.joined(') || text.includes(' ?? '))
 
   return computed.length > (heavy ? 1 : 6) ? `pyreonText(${texts.join(', ')})` : texts.join(' + ')
 }
@@ -8513,6 +8514,8 @@ const swiftHostState: HostStateSlot = {
 const _swiftLayout = new LayoutScopeTracker()
 
 function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  refuseOwnComponentTag(e.tag, isAppComponentSwift, 'swift')
+
   return _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent))
 }
 
@@ -8652,14 +8655,8 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // Lowercase DOM tags a plugin gives meaning inside its own renderers (a flow's `<path>` / `<svg>`).
   const intrinsic = lowerPluginIntrinsic(e, 'swift', () => swiftEmitContext(indent))
   if (intrinsic !== undefined) return intrinsic
-  // `<RouterLink>` from @pyreon/router is the SAME concept as `<Link>` and
-  // carries the same `to` prop, but it had no dispatch entry — so it fell
-  // through to the unknown-tag path and emitted `RouterLink(to:)` verbatim, a
-  // type that exists on neither target. Zero warnings, and the coverage gate
-  // called the package crossing because the gate only counts warnings; it
-  // never compiled the emit. Same class as the kinetic factory, reached by a
-  // different route (a missing mapping rather than a missing decline).
-  if (tag === 'Link' || tag === 'RouterLink') return emitSwiftLink(e, indent)
+  // One lowering for both web links: `Link` of @pyreon/primitives and of @pyreon/router.
+  if (tag === 'Link') return emitSwiftLink(e, indent)
   if (tag === 'RouterProvider') return emitSwiftRouterProvider(e, indent)
   if (tag === 'RouterView') return emitSwiftRouterView(e, indent)
   // 9 other canonical primitives (Layer, Scroll, Spacer, Heading,

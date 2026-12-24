@@ -42,6 +42,7 @@ import {
 } from './hydration-debug'
 import { _at, _call, _intoNs, devBuiltIn, readChildNs } from './child-ns'
 import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
+import { clearContent, contentEnd, isPortalStart } from './portal-targets'
 import { _bindEvent } from './props'
 import { _findTpl, _tplCache, type CachedTemplate } from './template-cache'
 import { bindForeign, setRootClass } from './template-foreign'
@@ -104,7 +105,12 @@ function _isMountableTextValue(v: unknown): boolean {
  * test setup (`vitest.setup.ts`), never bent around here.
  */
 function _replaceText(node: Element, text: string | number): void {
-  node.textContent = text as string
+  const stop = _freshBind ? null : contentEnd(node)
+  if (stop) {
+    // An adopted element with a live Portal in it: write only its own content.
+    clearContent(node)
+    stop.before(text as string)
+  } else node.textContent = text as string
 }
 
 /**
@@ -704,6 +710,8 @@ const TPL_BEHIND = 8
  * `<title>`, …), so its namespace is that of the parent it goes into (#5285).
  */
 const TPL_PLACED = 64
+/** `_tpl` flag, for the warning in development: such a tag that is HTML. */
+const TPL_SHOWN_IN_HTML = 128
 let _tplAdoptConsumed = false
 let _tplAdoptAllowPlan = false
 
@@ -895,14 +903,7 @@ export function _mountChild(
  * mis-declared hole costing an adoption rather than correctness.
  */
 function sweepHoles(holes: Map<Element, ChildNode | null>): void {
-  for (const cursor of holes.values()) {
-    let n: ChildNode | null = cursor
-    while (n !== null) {
-      const nx: ChildNode | null = n.nextSibling
-      n.remove()
-      n = nx
-    }
-  }
+  for (const [el, cursor] of holes) clearContent(el, cursor)
 }
 
 /**
@@ -933,6 +934,9 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  *   its parent's: `_intoNs` says which parent is being mounted into. The same
  *   component is HTML under a `<div>` and SVG under an `<svg>`, as the HTML
  *   parser builds the server's markup.
+ * - `TPL_SHOWN_IN_HTML` (128): the same tags, kept in a variable that this component shows
+ *   in HTML only. It is HTML. Only the development build reads this bit, to warn
+ *   when the element goes into an `<svg>` after all.
  *
  * The compiler decides the foreign root at build time from the tag (its tables
  * are every SVG and MathML element name that is not also an HTML one),
@@ -994,7 +998,7 @@ export function _tpl(
   // CSR path always has.
   const item =
     _hydrationActive && !takesTarget(tpl, flags) ? deferTpl(tpl, html, bind) : buildTpl(tpl, html, bind)
-  if (process.env.NODE_ENV !== 'production' && placed) devBuiltIn(item, (flags >> 1) & 3)
+  if (process.env.NODE_ENV !== 'production' && (placed || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, (flags >> 1) & 3)
 
   return item
 }
@@ -1236,8 +1240,8 @@ function deferTpl(
  *
  * Dual-emit (RFC decision 1): both the light- and dark-resolved class
  * strings are baked in; `isDark` is the app's live mode accessor (the
- * compiler threads it from the configured provider, e.g. `useMode` from
- * `@pyreon/ui-core`). A whole-theme/mode swap re-runs only this binding —
+ * compiler emits a read of `@pyreon/ui-core`'s context, the one rocketstyle
+ * reads; light without a provider). A whole-theme/mode swap re-runs only this binding —
  * no remount — preserving Pyreon's reactive mode-switch contract. The
  * resolved CSS rules are injected once at module-eval via the styler's
  * idempotent `injectRules()` (emitted alongside this call), so the
@@ -1377,7 +1381,7 @@ export function _rsCollapseH(
  *   "<button>Save</button>",
  *   ["btn-primary-light", "btn-primary-dark", "btn-secondary-light", "btn-secondary-dark"],
  *   () => cond ? 0 : 1,
- *   () => __pyrMode() === "dark"
+ *   () => __pyrCtx(__pyrUi)().mode === "dark"
  * )
  * ```
  *
@@ -1458,7 +1462,7 @@ export function _rsCollapseDyn(
  *   "<button>Save</button>",
  *   ["pri-L", "pri-D", "sec-L", "sec-D"],
  *   () => cond ? 0 : 1,
- *   () => __pyrMode() === "dark",
+ *   () => __pyrCtx(__pyrUi)().mode === "dark",
  *   { onClick: go }
  * )
  * ```
@@ -1668,9 +1672,10 @@ function sweepParkedTexts(prev: Node[] | null, done: boolean): void {
       // Sole slot: every other child of the element is server content.
       const el = text.parentNode as Element
       if (process.env.NODE_ENV !== 'production') {
-        for (const n of el.childNodes) if (n !== text) server += (n as Element | CharacterData).textContent
+        for (let n = el.firstChild; n !== null && !isPortalStart(n); n = n.nextSibling) if (n !== text) server += n.textContent
       }
-      el.replaceChildren(text)
+      clearContent(el)
+      el.insertBefore(text, el.firstChild)
     } else {
       if (process.env.NODE_ENV !== 'production') server = _serverTextOfRange(open)
       clearSlotRange(open)

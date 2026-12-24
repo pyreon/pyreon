@@ -89,7 +89,7 @@ export default function SubmitPage() {
         <p class="submit-hint">{() => t('submit.hint')}</p>
       </header>
 
-      <form onSubmit={(e: Event) => form.handleSubmit(e)} class="submit-form">
+      <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)} class="submit-form">
         <div class="form-row">
           <label {...form.labelProps('title')}>{t('submit.title')}</label>
           <input

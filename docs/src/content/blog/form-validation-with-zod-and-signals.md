@@ -142,7 +142,7 @@ export function SignupForm() {
   }
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <label {...form.labelProps('email')}>Email</label>
       <input type="email" {...form.register('email')} />
       <span {...form.errorProps('email')}>{form.fields.email.error()}</span>

@@ -251,7 +251,7 @@ const FIELD_TYPES: Readonly<Record<string, TypeIR>> = {
   isAuthenticated: { kind: 'boolean' },
   subject: NULLABLE_STRING,
   accessToken: NULLABLE_STRING,
-  error: NULLABLE_STRING,
+  error: { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] },
   expiresAt: { kind: 'union', branches: [{ kind: 'number', float: true }, { kind: 'null' }] },
 }
 /** Of those, the ones that are Compose state on Android (`isAuthenticated` is a plain getter). */
@@ -305,9 +305,20 @@ function signOutCall(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitConte
   return swift ? `${name}.signOut(endProviderSession: ${end})` : `${name}.signOut(endProviderSession = ${end})`
 }
 
+/** `auth.pending()` has no native lowering yet: name it, and what to write instead. */
+function namePending(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext): void {
+  const read = site.kind === 'call' ? site.expr.callee : site.expr
+  if (read.kind !== 'member' || read.object.kind !== 'identifier' || read.property !== 'pending') return
+
+  const name = site.receiver.name
+  // A host may read the same attribute more than once.
+  ctx.warnOnce(`useOidc: ${name}.pending() is not available on iOS and Android yet. Write \`${name}.status() === 'signingIn'\`, which reads the same on every target.`)
+}
+
 const oidcReceiver: ReceiverLowering = {
   swift: {
     expr(site, ctx) {
+      namePending(site, ctx)
       const field = fieldOf(site)
       if (field !== undefined) return `${ctx.ident(site.receiver.name)}.${field}`
       return signOutCall(site, ctx, true)
@@ -315,6 +326,7 @@ const oidcReceiver: ReceiverLowering = {
   },
   kotlin: {
     expr(site, ctx) {
+      namePending(site, ctx)
       const field = fieldOf(site)
       if (field !== undefined) {
         return `${ctx.ident(site.receiver.name)}.${ctx.ident(field)}${KOTLIN_STATE.has(field) ? '.value' : ''}`

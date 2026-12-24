@@ -86,7 +86,7 @@ Zod 3.24+, Valibot 1.0+, ArkType 2.0+ and other Standard Schema libraries work t
 ## Arrays, watching, server errors
 
 - **Arrays** — `useFieldArray()` gives `append` / `prepend` / `insert` / `remove` / `update` / `move` / `swap` / `replace`. Always render with `<For each={items()} by={(i) => i.key}>` — `.key` is a stable monotonic number, not the index.
-- **Watching** — `useWatch(form, 'name')` for one field; `useFormState(form, selector?)` for `isValid` / `isDirty` / `isSubmitting` / `errors`, narrowed by a selector so a submit button doesn't re-render on unrelated changes.
+- **Watching** — `useWatch(form, 'name')` for one field; `useFormState(form, selector?)` for `isValid` / `isDirty` / `pending` / `errors`, narrowed by a selector so a submit button doesn't re-render on unrelated changes.
 - **Server errors** — `form.setFieldError(name, msg)` / `form.setErrors({...})` display immediately (they don't touch `touched`).
 
 ## Common pitfalls

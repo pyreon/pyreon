@@ -51,7 +51,7 @@ describe('the own ref of an animated element', () => {
     const items = signal(['a', 'b'])
     const stop = render(TransitionGroup, {
       items: () => items(),
-      keyFn: (item: string) => item,
+      by: (item: string) => item,
       render: (item: string) => h('li', { ref: (el: Element | null) => seen.push(`${item} ${el === null ? 'null' : el.tagName}`) } as Props, item),
     })
     expect(seen).toEqual(['a LI', 'b LI'])

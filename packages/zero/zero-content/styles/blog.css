@@ -31,10 +31,10 @@
 .pyreon-blog-cta,
 .pyreon-blog-newsletter,
 .pyreon-blog-status {
-  --_muted: var(--pyreon-blog-muted, color-mix(in srgb, currentColor 62%, transparent));
-  --_border: var(--pyreon-blog-border, color-mix(in srgb, currentColor 14%, transparent));
-  --_accent: var(--pyreon-blog-accent, currentColor);
-  --_radius: var(--pyreon-blog-radius, 0.75rem);
+  --_muted: var(--pyreon-blog-muted, var(--pyreon-muted, color-mix(in srgb, currentColor 62%, transparent)));
+  --_border: var(--pyreon-blog-border, var(--pyreon-border, color-mix(in srgb, currentColor 14%, transparent)));
+  --_accent: var(--pyreon-blog-accent, var(--pyreon-accent, currentColor));
+  --_radius: var(--pyreon-blog-radius, var(--pyreon-radius, 0.75rem));
 }
 
 .pyreon-blog,

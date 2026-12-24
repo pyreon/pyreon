@@ -1,19 +1,15 @@
 import type { VNode } from '@pyreon/core'
 import { renderToStream } from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 
-/** The HTML of a streamed page once its swap scripts ran. */
+/** The HTML of a streamed page once its own swap scripts ran. */
 export async function streamedPage(root: VNode): Promise<string> {
-  const page = document.createElement('div')
   let html = ''
-  const reader = renderToStream(root).getReader()
+  const reader = renderToStream(root).pipeThrough(new TextDecoderStream()).getReader()
   for (let part = await reader.read(); !part.done; part = await reader.read()) html += part.value
-  page.innerHTML = html
-  for (const [, slot, content] of html.matchAll(/__NS\("(.+?)","(.+?)"\)/g)) {
-    const template = page.querySelector<HTMLTemplateElement>(`#${content}`)!
-    page.querySelector(`#${slot}`)!.replaceWith(template.content.cloneNode(true))
-    template.remove()
-  }
+  const page = loadStreamed(html)
   for (const script of page.querySelectorAll('script')) script.remove()
+  page.remove()
 
   return page.innerHTML
 }

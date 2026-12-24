@@ -28,6 +28,7 @@
       "import": "./lib/client.js",
       "types": "./lib/types/client.d.ts"
     },
+    "./islands-registry": "./types/islands-registry.d.ts",
     "./paths": {
       "bun": "./src/paths.ts",
       "import": "./lib/paths.js",
@@ -37,11 +38,17 @@
       "bun": "./src/internal.ts",
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
+    },
+    "./internal-shared": {
+      "bun": "./src/internal-shared.ts",
+      "import": "./lib/internal-shared.js",
+      "types": "./lib/types/internal-shared.d.ts"
     }
   },
   "files": [
     "lib",
     "!lib/analysis",
+    "types",
     "src",
     "README.md",
     "LICENSE"
@@ -62,7 +69,7 @@
   },
   "dependencies": {
     "@pyreon/head": "workspace:^",
-    "@pyreon/router": "workspace:^",
+    "@pyreon/router": "workspace:*",
     "@pyreon/runtime-server": "workspace:*"
   },
   "devDependencies": {

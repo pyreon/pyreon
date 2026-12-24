@@ -34,7 +34,7 @@ The compiler transforms JSX expression containers and props so the runtime recei
 
 ### Static hoisting
 
-Fully static JSX subtrees are hoisted to module-level constants, so they're created once at module initialization:
+Fully static DOM elements and fragments are hoisted to module-level constants, so they're created once at module initialization:
 
 ```tsx
 // Before
@@ -74,6 +74,7 @@ The main entry is lean and **does not load the TypeScript compiler API**. Everyt
 | `@pyreon/compiler/audits` | `pyreon doctor` audits (test-environment / islands / SSG / content) and the project scanner `generateContext` | yes |
 | `@pyreon/compiler/validate` | `@pyreon/validate` analyzer + emitters (`analyzeValidate`, `emitValidator`, `emitSchemaSource`) | yes |
 | `@pyreon/compiler/diagnose`, `/plain`, `/fs-route-convention` | browser-safe / pre-pass subpaths | no |
+| `@pyreon/compiler/build-output` | which folders the Pyreon tools skip as build output (`isBuildOutput`) | no |
 
 ## Reactive transform — Quick start
 
@@ -180,6 +181,8 @@ The transform emits calls to symbols exported by `@pyreon/runtime-dom` and `@pyr
 | `_applyProps(…)` | `@pyreon/runtime-dom`   | Spread props on a template element |
 | `_rp(thunk)`     | `@pyreon/core`          | Brand a reactive prop wrapper |
 | `_liveSpread(vnode)` | `@pyreon/runtime-dom` | An element with a call in a spread, `<input {...getProps()} />` |
+| `_customSpread(vnode)` | `@pyreon/runtime-dom` | The same for a custom element, `<x-el {...getProps()} />` |
+| `_afterContent(write)` | `@pyreon/runtime-dom` | A live attribute of a custom element, `<x-el state={state()}>`: written once the element's content is in place |
 | `_lateNode(() => vnode)` | `@pyreon/runtime-dom` | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted |
 | `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` and `<input {...source} />` |
 

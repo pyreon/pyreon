@@ -32,7 +32,7 @@ import { pipe } from './pipe'
 import { search } from './search'
 import { debounce, throttle } from './timing'
 
-export type { KeyOf, ReadableSignal } from './types'
+export type { KeyOf } from './types'
 
 /**
  * Signal-aware reactive transforms.

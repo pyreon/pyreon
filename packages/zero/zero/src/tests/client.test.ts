@@ -29,7 +29,7 @@ const routerStub = {
   // `_currentPath` is the router's internal base-stripped path+search signal.
   // startClient uses this when present (W13 from #960) to preserve query
   // strings on SPA cold-start without double-prepending the base prefix.
-  _currentPath: currentPathMock,
+  _currentPath: Object.assign(currentPathMock, { peek: () => '/users/42' }),
   // The SSR path pre-resolves the matched chain before mounting. Without
   // this the stub throws and `startClient` never mounts at all — which is
   // how the missing guard for an absent `preloadComponents` was found.
@@ -56,10 +56,11 @@ vi.mock('@pyreon/router', async () => {
   }
 })
 
-vi.mock('@pyreon/runtime-dom', () => ({
-  hydrateRoot: vi.fn(() => () => {}),
-  mount: vi.fn(() => () => {}),
-}))
+vi.mock('@pyreon/runtime-dom', async () => {
+  const actual = await vi.importActual<typeof import('@pyreon/runtime-dom')>('@pyreon/runtime-dom')
+
+  return { hydrateRoot: vi.fn(() => () => {}), mount: vi.fn(actual.mount) }
+})
 
 const route: RouteRecord = {
   path: '/users/:id',

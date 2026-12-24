@@ -179,9 +179,9 @@ A spec's `title`, `summary`, `description`, `enum`, parameter names, `pattern` a
 
 ---
 
-### Island declaration scanners treating documentation text as executable calls
+### An `island()` call read as text
 
-Both registry discovery and auto-naming validate regex candidates against parsed bare `island()` callee positions. Strings, comments and regex examples must remain inert; real calls inside template interpolations remain discoverable. A diagnostic example must never inject a nonexistent dynamic import that prevents the entire hydration registry from loading. Reference: `packages/tools/vite-plugin/src/ast-rewrite.ts:islandCallOffsets`; controls `islands-registry.test.ts` and `island-auto-name.test.ts`.
+The server writes an island's name into the page and the browser looks its loader up under that name, so the name in the call and the name in the registry have to come from ONE reading of the call. A regular expression missed what a formatter or TypeScript adds (a comma behind the last argument, a type argument, `as const`, a comment with `name:`), and a plain `.ts` file was read for the registry only. Such an island either stops with "island() has no name" or stays on the page without ever becoming interactive. Read the call from the syntax tree, once, for both users, and give each file the path that Vite uses as its id (links followed, forward slashes), because the name contains it. Examples in strings, comments and regular expressions must stay inert. Reference: `packages/tools/vite-plugin/src/island-calls.ts`; `island-calls.test.ts` builds every form with Vite and compares the names in the running app.
 
 ---
 

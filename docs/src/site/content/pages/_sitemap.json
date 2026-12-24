@@ -605,7 +605,7 @@
         {
           "route": "/compare/react",
           "title": "Pyreon vs React",
-          "purpose": "React ships 4× more JavaScript for the same app.",
+          "purpose": "React ships 3.2× more JavaScript for the same app.",
           "audience": "developer, tech lead",
           "primaryCta": "npm create @pyreon/zero@latest",
           "content": "content/_compare.json#pages[id=react]",
@@ -641,7 +641,7 @@
         {
           "route": "/compare/vue",
           "title": "Pyreon vs Vue",
-          "purpose": "Vue's reactivity without `.value`. In 1.6× less JavaScript.",
+          "purpose": "Vue's reactivity without `.value`. In 1.3× less JavaScript.",
           "audience": "developer, tech lead",
           "primaryCta": "npm create @pyreon/zero@latest",
           "content": "content/_compare.json#pages[id=vue]",

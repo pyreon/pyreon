@@ -5,6 +5,12 @@ import { onHookCleanup } from './lifecycle'
 /** Where to listen: an `EventTarget`, or a getter resolved at mount (a ref). */
 export type EventListenerTarget = EventTarget | (() => EventTarget | null | undefined)
 
+/** Options for {@link useEventListener}: those of `addEventListener`, and where to listen. */
+export interface UseEventListenerOptions extends AddEventListenerOptions {
+  /** Where to listen (default `window`). */
+  target?: EventListenerTarget | undefined
+}
+
 /**
  * Attach an event listener with automatic cleanup on unmount.
  * Works with Window, Document, HTMLElement, or any EventTarget.
@@ -26,21 +32,22 @@ export type EventListenerTarget = EventTarget | (() => EventTarget | null | unde
  *
  * // On a specific element (a ref getter, resolved at mount):
  * const button = elementRef<HTMLButtonElement>()
- * useEventListener("click", handler, {}, button)
+ * useEventListener("click", handler, { target: button })
  * ```
  */
 export function useEventListener<K extends keyof WindowEventMap>(
   event: K,
   handler: (e: WindowEventMap[K]) => void,
-  options?: boolean | AddEventListenerOptions,
-  target?: EventListenerTarget,
+  options: boolean | UseEventListenerOptions = {},
 ): void {
   if (!isClient) return
 
+  // A boolean is `capture`, as for `addEventListener`.
+  const { target, ...listener } = typeof options === 'boolean' ? { capture: options, target: undefined } : options
   let bound: EventTarget | null = null
   const bind = (el: EventTarget): void => {
     bound = el
-    el.addEventListener(event, handler as EventListener, options)
+    el.addEventListener(event, handler as EventListener, listener)
   }
   const resolve = (): EventTarget | null | undefined =>
     typeof target === 'function' ? target() : target
@@ -59,7 +66,7 @@ export function useEventListener<K extends keyof WindowEventMap>(
         } else if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] useEventListener("${String(event)}"): the target resolved to null after mount, so no listener was attached. ` +
-              'Pass the ref the element is actually bound to, or omit the target to listen on window.',
+              'Pass the ref the element is actually bound to, or omit `target` to listen on window.',
           )
         }
         return undefined
@@ -68,7 +75,7 @@ export function useEventListener<K extends keyof WindowEventMap>(
   }
 
   onHookCleanup(() => {
-    bound?.removeEventListener(event, handler as EventListener, options)
+    bound?.removeEventListener(event, handler as EventListener, listener)
     bound = null
   })
 }

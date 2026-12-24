@@ -5,7 +5,7 @@ import {
   stringifyLoaderData,
 } from '../loader'
 import { preloadRoute } from '../server-loaders'
-import { createRouter, setActiveRouter, useIsActive, useSearchParams } from '../router'
+import { createRouter, setActiveRouter, useIsActive } from '../router'
 import { lazy } from '../types'
 import type { RouteRecord, RouterInstance } from '../types'
 
@@ -405,7 +405,7 @@ describe('useIsActive — edge cases', () => {
   test('exact match for root path', () => {
     const router = createRouter({ routes: [{ path: '/', component: Home }], url: '/' })
     setActiveRouter(router as RouterInstance)
-    const isActive = useIsActive('/', true)
+    const isActive = useIsActive('/', { exact: true })
     expect(isActive()).toBe(true)
   })
 
@@ -444,7 +444,7 @@ describe('useIsActive — edge cases', () => {
     ]
     const router = createRouter({ routes, url: '/admin/users' })
     setActiveRouter(router as RouterInstance)
-    const isActive = useIsActive('/admin', true)
+    const isActive = useIsActive('/admin', { exact: true })
     expect(isActive()).toBe(false)
   })
 
@@ -464,7 +464,7 @@ describe('useIsActive — edge cases', () => {
     const routes: RouteRecord[] = [{ path: '/user/:id', component: User }]
     const router = createRouter({ routes, url: '/user/42' })
     setActiveRouter(router as RouterInstance)
-    const isActive = useIsActive('/user/:id', true)
+    const isActive = useIsActive('/user/:id', { exact: true })
     expect(isActive()).toBe(true)
   })
 
@@ -486,7 +486,7 @@ describe('useIsActive — edge cases', () => {
     const routes: RouteRecord[] = [{ path: '/a/b/c', component: Home }]
     const router = createRouter({ routes, url: '/a/b/c' })
     setActiveRouter(router as RouterInstance)
-    const isActive = useIsActive('/a/b', true)
+    const isActive = useIsActive('/a/b', { exact: true })
     expect(isActive()).toBe(false)
   })
 
@@ -496,50 +496,6 @@ describe('useIsActive — edge cases', () => {
     setActiveRouter(router as RouterInstance)
     const isActive = useIsActive('/a/b/c')
     expect(isActive()).toBe(false)
-  })
-})
-
-// ─── useSearchParams — edge cases ────────────────────────────────────────────
-
-describe('useSearchParams — edge cases', () => {
-  beforeEach(() => {
-    setActiveRouter(null)
-  })
-
-  test('throws when no router installed', () => {
-    expect(() => useSearchParams()).toThrow('[Pyreon] No router installed')
-  })
-
-  test('returns query params from current route', () => {
-    const routes: RouteRecord[] = [{ path: '/search', component: Home }]
-    const router = createRouter({ routes, url: '/search?q=hello&page=1' })
-    setActiveRouter(router as RouterInstance)
-    const [get] = useSearchParams()
-    expect(get().q).toBe('hello')
-    expect(get().page).toBe('1')
-  })
-
-  test('merges defaults with route query', () => {
-    const routes: RouteRecord[] = [{ path: '/search', component: Home }]
-    const router = createRouter({ routes, url: '/search?q=hello' })
-    setActiveRouter(router as RouterInstance)
-    const [get] = useSearchParams({ q: '', page: '1', sort: 'name' })
-    expect(get().q).toBe('hello') // from URL, overrides default
-    expect(get().page).toBe('1') // from default
-    expect(get().sort).toBe('name') // from default
-  })
-
-  test('set navigates with merged query', async () => {
-    const routes: RouteRecord[] = [{ path: '/search', component: Home }]
-    const router = createRouter({ routes, url: '/search?q=hello' })
-    setActiveRouter(router as RouterInstance)
-    const [, set] = useSearchParams({ q: '', page: '1' })
-
-    await set({ page: '2' })
-    // Router should navigate — check that the route updated
-    const route = router.currentRoute()
-    expect(route.query.page).toBe('2')
-    expect(route.query.q).toBe('hello')
   })
 })
 
@@ -634,7 +590,7 @@ describe('router — onError handler', () => {
 // ─── Router — destroy ────────────────────────────────────────────────────────
 
 describe('router — destroy', () => {
-  test('destroy clears guards, hooks, caches, and blockers', () => {
+  test('destroy clears caches and blockers', () => {
     const routes: RouteRecord[] = [{ path: '/', component: Home }]
     const router = createRouter({ routes, url: '/' }) as RouterInstance
     router.beforeEach(() => true)
@@ -1145,7 +1101,6 @@ describe('router — _loaderCache LRU cap', () => {
 describe('router — _loaderInflight aborted-signal dedup', () => {
   test('back-to-back navigation re-executes loader with fresh signal when previous was aborted', async () => {
     let invocations = 0
-    let resolveLoader1: ((data: unknown) => void) | null = null
 
     const Page = () => null
     const routes: RouteRecord[] = [
@@ -1157,12 +1112,11 @@ describe('router — _loaderInflight aborted-signal dedup', () => {
           invocations++
           const myInvocation = invocations
           // Wire signal-abort → reject so the nav actually fails on abort.
-          // The first invocation hangs until manually resolved; later
-          // invocations resolve immediately.
+          // The first invocation hangs until then; later invocations
+          // resolve immediately.
           if (myInvocation === 1) {
             return new Promise((_resolve, reject) => {
               signal?.addEventListener('abort', () => reject(new Error('aborted')))
-              resolveLoader1 = _resolve
             })
           }
           return `data-${myInvocation}`
@@ -1172,17 +1126,14 @@ describe('router — _loaderInflight aborted-signal dedup', () => {
     const router = createRouter({ routes, url: '/' }) as RouterInstance
 
     // Nav 1 → /data. Loader invocation #1 starts, hangs.
+    // (A navigation that a newer one follows sooner than that starts none.)
     const nav1 = router.push('/data').catch(() => {})
-    await new Promise<void>((r) => queueMicrotask(() => r()))
+    await vi.waitFor(() => expect(invocations).toBe(1))
 
     // Nav 2 → /data. router.push aborts ac1 first, then calls executeLoader.
     // Pre-fix: dedup returns nav-1's promise (whose signal is now aborted).
     // Post-fix: dedup skipped (signal.aborted=true), fresh loader runs.
     const nav2 = router.push('/data')
-
-    // Resolve nav-1's hung promise (won't actually deliver — already aborted)
-    const r1 = resolveLoader1 as ((d: unknown) => void) | null
-    if (r1) r1('data-1')
 
     await nav2
     await nav1
@@ -1200,7 +1151,7 @@ describe('router.preload — resolves lazy components for SSR (0.30.0 empty-page
   // so the page renders blank inside the layout (status 200, template shell).
   // `router.preload` resolves lazy COMPONENTS into the cache (and runs
   // loaders); the SSR handler calls it before render. `prefetchLoaderData`
-  // (loaders-only, the RouterLink-prefetch path) does NOT — the handler used
+  // (loaders-only, the Link-prefetch path) does NOT — the handler used
   // to call THAT, which is why `mode: 'ssr'`/`'isr'` shipped empty pages while
   // SSG (already on `preload`) rendered. These lock the `preload` contract the
   // handler now depends on. Bisect: drop the component-resolution loop in

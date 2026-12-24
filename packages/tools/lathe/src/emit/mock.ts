@@ -86,7 +86,7 @@ export function emitMocks(
       "  body?: string | ReadableStream<Uint8Array> | ((call: { headers: Record<string, string> }) => string | ReadableStream<Uint8Array>) | undefined",
     );
     f.line("  /** Simulated latency, in ms. */");
-    f.line("  delay?: number | undefined");
+    f.line("  delayMs?: number | undefined");
     f.line("  /** Reject with this instead of answering. */");
     f.line("  error?: unknown");
     f.line("}");
@@ -197,7 +197,7 @@ export function emitMocks(
     '```ts',
     ops[0]
       ? `const restore = mockOperation(${q(ops[0].id)}, ${pyreon ? "{ status: 500, json: { message: 'down' } }" : "{ error: new Error('down') }"})`
-      : "const restore = mockOperation('someOperation', { delay: 200 })",
+      : "const restore = mockOperation('someOperation', { delayMs: 200 })",
     'afterEach(resetMocks)',
     '```',
   )
@@ -338,7 +338,7 @@ export function emitMocks(
       "    mockCalls.push({ method: req.method, url, headers: req.headers })",
     );
     f.line(
-      "    if (route.delay) await new Promise((resolve) => setTimeout(resolve, route.delay))",
+      "    if (route.delayMs) await new Promise((resolve) => setTimeout(resolve, route.delayMs))",
     );
     f.line("    if (route.error !== undefined) throw route.error");
     f.line(
@@ -445,7 +445,7 @@ function streamFixture(
         ? STREAM_EVENTS.map(() => "{}")
         : STREAM_EVENTS.map((i) =>
             indentAfterFirst(
-              sampleValue(stream.event, doc, 0, undefined, i),
+              sampleValue(stream.event, doc, i),
               6,
             ),
           );

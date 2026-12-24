@@ -5,7 +5,7 @@ description: "Testing-Library-compatible test kit for Pyreon — render/cleanup/
 
 > **Generated** from `testing`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [testing](/docs/guides/testing).
 
-The official test kit for Pyreon — a thin adapter over `@testing-library/dom` (the shared foundation under React/Vue/Solid/Svelte Testing Library), so the whole Testing-Library API you already know works verbatim, PLUS Pyreon-native additions. Pyreon-native: `render` (mounts a Pyreon VNode via `@pyreon/runtime-dom`), `cleanup`, `renderHook`, and REACTIVE-GRAPH matchers (`expectSignal` / `expectEffect` / `expectGarbageCollected` / `expectNoReactiveLeak`) that read Pyreon's fine-grained reactive graph to assert things no DOM-only testing library can express (fire counts, effect re-runs, retained-node leaks). Re-exported verbatim from `@testing-library/dom`: `screen`, `fireEvent`, `waitFor`, `within`, every `getBy*`/`queryBy*`/`findBy*` query, `prettyDOM`, `configure`, etc. — with the ecosystem's battle-tested ARIA + accessible-name edge-case handling. PLUS library-specific helper SUBPATHS (each gated on its optional peer, so the main entry stays dependency-light): `@pyreon/testing/form` (`renderForm`/`fillForm`/`submitForm`/`expectForm`), `/ui` (`renderWithTheme`/`expectComputedStyle`), `/router` (`renderWithRouter`/`expectRouter`), `/store` (`installStoreReset`/`withFreshStore`), `/i18n` (`renderWithI18n`), `/toast` (`expectToast`/`findToast`/`clearToasts`), `/query` (`renderWithQueryClient`/`createTestQueryClient`). Every render harness takes a `wrapper` option — compose providers (theme+router+query) instead of a mega renderApp. Distinct from the PRIVATE framework-internal `@pyreon/test-utils`.
+The official test kit for Pyreon — a thin adapter over `@testing-library/dom` (the shared foundation under React/Vue/Solid/Svelte Testing Library), so the whole Testing-Library API you already know works verbatim, PLUS Pyreon-native additions. Pyreon-native: `render` (mounts a Pyreon VNode via `@pyreon/runtime-dom`), `cleanup`, `renderHook`, and REACTIVE-GRAPH matchers (`expectSignal` / `expectEffect` / `expectGarbageCollected` / `expectNoReactiveLeak`) that read Pyreon's fine-grained reactive graph to assert things no DOM-only testing library can express (fire counts, effect re-runs, retained-node leaks). Re-exported verbatim from `@testing-library/dom`: `screen`, `fireEvent`, `waitFor`, `within`, every `getBy*`/`queryBy*`/`findBy*` query, `prettyDOM`, `configure`, etc. — with the ecosystem's battle-tested ARIA + accessible-name edge-case handling. PLUS library-specific helper SUBPATHS (each gated on its optional peer, so the main entry stays dependency-light): `@pyreon/testing/form` (`renderForm`/`fillForm`/`submitForm`/`expectForm`), `/ui` (`withTheme`/`expectComputedStyle`), `/router` (`withRouter`/`expectRouter`), `/i18n` (`withI18n`), `/toast` (`expectToast`/`findToast`), `/query` (`withQueryClient`/`createTestQueryClient`). The `withX()` helpers go into one list, `render(ui, { wrap: [app, query, theme] })`, first one outermost. The `@pyreon/testing/vitest` setup file unmounts everything and runs `resetScope('test')` after each test, so no test starts with the state another one left. Distinct from the PRIVATE framework-internal `@pyreon/test-utils`.
 
 > **Peer dependencies:** `@pyreon/runtime-dom`, `@pyreon/reactivity` — install alongside this package.
 
@@ -19,20 +19,19 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 
 ## Features
 
-- render(ui, options?) — mount a Pyreon component, query-bound (Testing-Library API)
+- render(ui, &#123; wrap &#125;) — mount a Pyreon component, query-bound (Testing-Library API), with its providers in one list
 - cleanup() — unmount all rendered trees (auto-wired via @pyreon/testing/vitest)
 - renderHook(hook, options?) — test a hook in isolation (runs once, Pyreon semantics)
 - Full @testing-library/dom surface re-exported verbatim (screen/fireEvent/waitFor/within/queries)
 - expectSignal / expectEffect — reactive-graph fire-count + re-run matchers
 - expectGarbageCollected / expectNoReactiveLeak — GC + reactive-leak matchers (need --expose-gc)
-- jest-dom matchers + auto afterEach(cleanup) via the @pyreon/testing/vitest setup entry
+- jest-dom matchers + cleanup() and resetScope('test') after each test via the @pyreon/testing/vitest setup entry
 - /form — renderForm (headless useForm harness), fillForm/submitForm (rendered forms, by label), expectForm fluent assertions
-- /ui — renderWithTheme (PyreonUI wrap + reactive setMode), expectComputedStyle (normalized computed-style assertion)
-- /router — renderWithRouter (initial route SETTLED: lazy components + loaders pre-resolved), navigate() that settles, expectRouter
-- /store — installStoreReset (afterEach resetAllStores) + withFreshStore (scoped fresh singleton)
-- /i18n — renderWithI18n (I18nProvider wrap + reactive setLocale + bound t())
-- /toast — expectToast/findToast/getToasts/clearToasts (store-level, works headless or with a mounted &lt;Toaster&gt;)
-- /query — renderWithQueryClient + createTestQueryClient (fresh isolated client, retry off, gcTime Infinity)
+- /ui — withTheme (PyreonUI + reactive setMode), expectComputedStyle (normalized computed-style assertion)
+- /router — withRouter (initial route SETTLED: lazy components + loaders pre-resolved), navigate() that settles, expectRouter
+- /i18n — withI18n (I18nProvider + reactive setLocale + bound t())
+- /toast — expectToast/findToast/getToasts (store-level, works headless or with a mounted &lt;Toaster&gt;)
+- /query — withQueryClient + createTestQueryClient (fresh isolated client, retry off, gcTime Infinity)
 
 ## Complete example
 
@@ -89,25 +88,23 @@ test('effect re-runs only when its dep changes', () => {
 | [`fillForm`](#fillform-function) | function | Fill a REAL rendered form by ACCESSIBLE LABEL: keys are `getByLabelText` matchers (register()'s `labelProps()` wires the… |
 | [`submitForm`](#submitform-function) | function | Submit a REAL rendered form: locates the `<form>` element (scope itself, a descendant, or an ancestor via `closest`) and… |
 | [`expectForm`](#expectform-function) | function | Fluent assertions over a `FormState` (the package's `expectSignal` convention — no `expect.extend`). |
-| [`renderWithTheme`](#renderwiththeme-function) | function | Render `ui` wrapped in `<PyreonUI theme mode>` so rocketstyle / styler / ui-components resolve a real theme. |
+| [`withTheme`](#withtheme-function) | function | `<PyreonUI theme mode>` around the tree under test, for the `wrap` list of `render()`, so rocketstyle / styler /… |
 | [`expectComputedStyle`](#expectcomputedstyle-function) | function | Computed-style assertion with VALUE NORMALIZATION on both sides: each value round-trips through `getComputedStyle` on a… |
-| [`renderWithRouter`](#renderwithrouter-function) | function | ASYNC render harness for `@pyreon/router`. |
+| [`withRouter`](#withrouter-function) | function | `<RouterProvider>` around the tree under test, with a router that has SETTLED at `route` (default `'/'`): lazy route… |
 | [`expectRouter`](#expectrouter-function) | function | Fluent current-route assertion. |
-| [`installStoreReset`](#installstorereset-function) | function | Registers `afterEach(resetAllStores)` for the current test file (or suite-wide from a vitest `setupFiles` module): every… |
-| [`withFreshStore`](#withfreshstore-function) | function | Scoped isolation for ONE store: disposes any pre-existing instance with the same id, hands `fn` a GUARANTEED-FRESH… |
-| [`renderWithI18n`](#renderwithi18n-function) | function | Render `ui` under `<I18nProvider>` — pass `locale` + `messages` (any `createI18n` option flows through) or a pre-built… |
+| [`withI18n`](#withi18n-function) | function | `<I18nProvider>` around the tree under test, for the `wrap` list of `render()`: pass what `createI18n` takes (`locale` +… |
 | [`expectToast`](#expecttoast-function) | function | Toast assertions against the STORE (`toast()` works headless, so these work with OR without a mounted `<Toaster>` — no… |
-| [`renderWithQueryClient`](#renderwithqueryclient-function) | function | Render `ui` under `<QueryClientProvider>` with a FRESH ISOLATED test client per call (the TanStack testing convention):… |
+| [`withQueryClient`](#withqueryclient-function) | function | `<QueryClientProvider>` around the tree under test, for the `wrap` list of `render()`, with a FRESH ISOLATED client per… |
 
 ## API
 
 ### `render` `function`
 
 ```ts
-render(ui: VNodeChild, options?: { container?: HTMLElement; baseElement?: HTMLElement }) => RenderResult
+render(ui: VNodeChild, options?: { wrap?: Wrapper[]; container?: HTMLElement; baseElement?: HTMLElement }) => RenderResult
 ```
 
-Mount a Pyreon VNode into an isolated container (a fresh `<div>` appended to `baseElement`, default `document.body`) via `mount()` from `@pyreon/runtime-dom`, and return a Testing-Library-bound result: the full query set spread in, plus `container`, `baseElement`, `unmount()`, and `debug()` (returns `container.innerHTML`). Synchronous. Registers the result so `cleanup()` can tear it down.
+Mount a Pyreon VNode into an isolated container (a fresh `<div>` appended to `baseElement`, default `document.body`) via `mount()` from `@pyreon/runtime-dom`, and return a Testing-Library-bound result: the full query set spread in, plus `container`, `baseElement`, `unmount()`, and `debug()` (returns `container.innerHTML`). `wrap` lists what goes around `ui`, the first one outermost: what `withRouter()`, `withQueryClient()`, `withI18n()` and `withTheme()` return, or a function of your own, `(children) => <Providers>{children}</Providers>`. Synchronous. Registers the result so `cleanup()` can tear it down.
 
 **Example**
 
@@ -115,6 +112,11 @@ Mount a Pyreon VNode into an isolated container (a fresh `<div>` appended to `ba
 const { getByText, unmount, container } = render(<Greeting name="Ada" />)
 expect(getByText('Hello, Ada')).toBeInTheDocument()
 unmount()
+
+// With its providers:
+const app = await withRouter({ routes, route: '/cart' })
+render(<Shell />, { wrap: [app, withQueryClient(), withTheme({ theme })] })
+await app.navigate('/checkout')
 ```
 
 **Common mistakes**
@@ -123,7 +125,7 @@ unmount()
 - Expecting queries to be scoped to the container — the bound queries resolve from `baseElement` (`document.body`), NOT `container`. This is intentional (matches @testing-library/react) so Portal / Overlay / Modal content rendered OUTSIDE the container is still findable; for container-only assertions use `within(result.container)`.
 - Awaiting it — `render` is synchronous; there is no promise to await (use `waitFor` for async DOM updates).
 
-**See also:** `cleanup` · `renderHook`
+**See also:** `cleanup` · `renderHook` · `withRouter` · `withQueryClient` · `withTheme` · `withI18n`
 
 ---
 
@@ -144,7 +146,7 @@ afterEach(cleanup)
 
 **Common mistakes**
 
-- Assuming it runs automatically — it is NOT auto-registered by the main entry. Auto `afterEach(cleanup)` fires ONLY when you add `@pyreon/testing/vitest` to your vitest `setupFiles` (that entry also extends `expect` with jest-dom matchers); otherwise call `cleanup()` yourself.
+- Assuming it runs automatically — it is NOT auto-registered by the main entry. It runs after each test ONLY when you add `@pyreon/testing/vitest` to your vitest `setupFiles` (that entry also resets every package and extends `expect` with jest-dom matchers); otherwise call `cleanup()` yourself.
 - Awaiting it — `cleanup` is synchronous.
 
 **See also:** `render`
@@ -154,10 +156,10 @@ afterEach(cleanup)
 ### `renderHook` `function`
 
 ```ts
-renderHook<Result, Props = undefined>(hook: (props: () => Props) => Result, options?: { initialProps?: Props }) => { result: { readonly current: Result }; rerender: (props: Props) => void; unmount: () => void }
+renderHook<Result, Props = undefined>(hook: (props: () => Props) => Result, options?: { initialProps?: Props; wrap?: Wrapper[] }) => { result: { readonly current: Result }; rerender: (props: Props) => void; unmount: () => void }
 ```
 
-Test a hook in isolation. Mounts a probe component that invokes `hook(() => props())` ONCE, capturing the return into `result.current` (a live getter). `rerender(next)` updates the backing props signal; `unmount()` tears down. Synchronous.
+Test a hook in isolation. Mounts a probe component that invokes `hook(() => props())` ONCE, capturing the return into `result.current` (a live getter). `rerender(next)` updates the backing props signal; `unmount()` tears down. `wrap` goes around the hook as in `render()`. Synchronous.
 
 **Example**
 
@@ -423,26 +425,27 @@ expectForm(form).toHaveValues({ email: 'ada@lovelace.dev' })
 
 ---
 
-### `renderWithTheme` `function`
+### `withTheme` `function`
 
 ```ts
-renderWithTheme(ui: VNodeChild, options?: { theme?; mode?: 'light' | 'dark' | 'system'; wrapper?; container?; baseElement? }) => RenderResult & { setMode(mode): void; mode(): ThemeModeInput } (from '@pyreon/testing/ui')
+withTheme(options?: { theme?; mode?: 'light' | 'dark' | 'system' }) => Wrapper & { setMode(mode): void; mode(): ColorModeInput } (from '@pyreon/testing/ui')
 ```
 
-Render `ui` wrapped in `<PyreonUI theme mode>` so rocketstyle / styler / ui-components resolve a real theme. `mode` is backed by an internal signal passed as a getter — `setMode('dark')` flips REACTIVELY (components re-style in place, no remount). `wrapper` composes an OUTER provider (router, query) around the tree. Import from `@pyreon/testing/ui` (optional peer `@pyreon/ui-core`).
+`<PyreonUI theme mode>` around the tree under test, for the `wrap` list of `render()`, so rocketstyle / styler / ui-components resolve a real theme. `setMode('dark')` flips the mode reactively: components re-style in place, no remount. Import from `@pyreon/testing/ui` (optional peer `@pyreon/ui-core`).
 
 **Example**
 
 ```tsx
-const { getByRole, setMode } = renderWithTheme(<Button state="primary">Go</Button>, { theme })
-setMode('dark') // reactive re-style — same element, new classes
+const ui = withTheme({ theme })
+const { getByRole } = render(<Button state="primary">Go</Button>, { wrap: [ui] })
+ui.setMode('dark') // same element, new classes
 ```
 
 **Common mistakes**
 
 - Omitting `theme` at the root — PyreonUI falls back to `{}`, so styled components see theme fields as `undefined` (no crash, wrong styles). Pass a real theme for style assertions.
 - Expecting `setMode` to remount — it flips a signal; element identity is preserved (assert on the SAME node).
-- Nesting a second PyreonUI in `ui` with its own mode — the inner provider wins for its subtree; `setMode` only drives the harness-level provider.
+- Nesting a second PyreonUI in `ui` with its own mode — the inner provider wins for its subtree; `setMode` only drives the one from `withTheme`.
 
 **See also:** `expectComputedStyle` · `render`
 
@@ -468,37 +471,38 @@ expectComputedStyle(button, { color: 'red', fontWeight: 700 })
 - Expecting RELATIVE units to match — computed serialization resolves `em`/`rem` against the PROBE's body-level context, not your element's. Use absolute expectations (`px`, numeric weights, color functions).
 - jest-dom overlap: `toHaveStyle` exists for inline-style-ish checks; this helper is specifically for COMPUTED values with cross-format color normalization.
 
-**See also:** `renderWithTheme`
+**See also:** `withTheme`
 
 ---
 
-### `renderWithRouter` `function`
+### `withRouter` `function`
 
 ```ts
-renderWithRouter(ui: VNodeChild | null, options: { routes?: RouteRecord[]; route?: string; mode?: 'memory' | 'hash' | 'history'; router?: Router; wrapper?; container?; baseElement? }) => Promise<RenderResult & { router: Router; navigate(path): Promise<NavigationResult> }> (from '@pyreon/testing/router')
+withRouter(options: { routes?: RouteRecord[]; route?: string; mode?: 'memory' | 'hash' | 'history'; router?: Router }) => Promise<Wrapper & { router: Router; navigate(path): Promise<NavigationResult> }> (from '@pyreon/testing/router')
 ```
 
-ASYNC render harness for `@pyreon/router`. Creates a router pinned to `route` (default `'/'`) — in `'memory'` mode by default, so the router keeps its own entry stack and never reads or writes the page URL (no navigation leaks between tests through `location`; pass `mode: 'hash' | 'history'` to test code that reads the URL) — then `await preloadRoute(router, route)` — the SSR-handler contract: lazy route components resolved into the cache AND the matched chain's loaders run — so the FIRST render shows final content (`useLoaderData()` populated, no loading fallbacks). With a pre-built `router`, `route` defaults to the URL that router is at, and another one throws. Mounts `ui` inside `<RouterProvider>` (pass `null` for a bare `<RouterView/>`); `unmount()` destroys the router. `navigate(path)` = `router.push` — resolves with `NavigationResult` AFTER guards + loaders + DOM commit.
+`<RouterProvider>` around the tree under test, with a router that has SETTLED at `route` (default `'/'`): lazy route components are loaded and the matched chain's loaders have run, so the first render shows final content (`useLoaderData()` populated, no loading fallbacks). That is why it is async. The router is in `'memory'` mode by default: it keeps its own entry stack and never reads or writes the page URL, so no navigation leaks between tests through `location`; pass `mode: 'hash' | 'history'` to test code that reads the URL. With your own `router`, `route` defaults to the URL that router is at, and another one throws. `render(null, …)` mounts the routes alone (a bare `<RouterView/>`); the router is destroyed with the tree. `navigate(path)` = `router.push`: resolves with a `NavigationResult` AFTER guards + loaders + DOM commit.
 
 **Example**
 
 ```tsx
-const { router, navigate, getByText } = await renderWithRouter(null, {
+const app = await withRouter({
   routes: [{ path: '/posts/:id', component: Post, loader: fetchPost }],
   route: '/posts/1',
 })
-expectRouter(router).toBeAt('/posts/:id')
-await navigate('/posts/2')
+render(null, { wrap: [app] })
+expectRouter(app.router).toBeAt('/posts/:id')
+await app.navigate('/posts/2')
 ```
 
 **Common mistakes**
 
-- Not awaiting `renderWithRouter` itself — it is ASYNC (initial lazy components + loaders resolve before mount); an un-awaited call hands you a Promise, not a render result.
+- Not awaiting `withRouter` — it is ASYNC (the lazy components and loaders of the first route run before the mount); without `await` the `wrap` list holds a Promise.
 - Not awaiting `navigate()` — assertions race the guards/loaders pipeline; the promise resolves only after the DOM committed.
 - Ignoring the `NavigationResult` — `'cancelled'` (guard/blocker refused) and `'superseded'` (a newer navigation won) resolve WITHOUT an error; assert the result when the test depends on the navigation landing.
 - Passing both `routes` and `router` — `router` wins and `routes` is ignored; a pre-built router must already carry its route table.
 - Asserting `window.location` after `navigate()` with the default mode — the default is `'memory'`, which never touches the page URL; assert `router.currentRoute()` / `expectRouter`, or pass `mode: 'hash'` or `'history'` when the code under test reads the URL.
-- Reusing one router across tests — RouterProvider `destroy()`s it on unmount; create per test (the default path does).
+- Reusing one router across tests — RouterProvider `destroy()`s it on unmount; call `withRouter` per test.
 
 **See also:** `expectRouter` · `render`
 
@@ -524,87 +528,34 @@ expectRouter(router).notToBeAt('/login')
 - Asserting mid-navigation — `currentRoute` only flips after the navigation COMMITS; `await navigate(...)` first.
 - Query strings — `toBeAt` compares the resolved `path` (no search params); assert query state via `router.currentRoute().query`.
 
-**See also:** `renderWithRouter`
+**See also:** `withRouter`
 
 ---
 
-### `installStoreReset` `function`
+### `withI18n` `function`
 
 ```ts
-installStoreReset() => void (from '@pyreon/testing/store')
+withI18n(options: I18nOptions | { i18n: I18nInstance }) => Wrapper & { i18n: I18nInstance; t: I18nInstance['t']; setLocale(locale): void } (from '@pyreon/testing/i18n')
 ```
 
-Registers `afterEach(resetAllStores)` for the current test file (or suite-wide from a vitest `setupFiles` module): every `defineStore` singleton is DISPOSED (effectScope stopped, plugin cleanups run) + dropped between tests, so neither state NOR setup-scope effects leak across tests. Composes `@pyreon/store`'s own `resetAllStores` (which disposes since the same PR that shipped this helper). Import from `@pyreon/testing/store` (optional peers `@pyreon/store` + `vitest`).
+`<I18nProvider>` around the tree under test, for the `wrap` list of `render()`: pass what `createI18n` takes (`locale` + `messages`), or your own instance as `{ i18n }`. It carries the instance, a bound `t()` for assertions, and `setLocale()`: a locale change is reactive (translated text patches in place, no remount). Import from `@pyreon/testing/i18n` (optional peer `@pyreon/i18n`).
 
 **Example**
 
 ```tsx
-import { installStoreReset } from '@pyreon/testing/store'
-installStoreReset() // top of the test file
-test('a', () => { useCart().store.add(item) })
-test('b', () => { /* fresh cart here */ })
-```
-
-**Common mistakes**
-
-- Calling it INSIDE a `test()` — `afterEach` must be registered at file/describe scope (vitest collection phase), not during a test run.
-- Expecting references captured in test A to work in test B — the reset DISPOSES the old instance; re-call `useStore()` per test (it rebuilds from setup).
-- Using it for per-component state — `defineStore` is app-global by design; per-tree state should be `signal()` + context, which needs no reset.
-
-**See also:** `withFreshStore`
-
----
-
-### `withFreshStore` `function`
-
-```ts
-withFreshStore<TStore extends { id: string }, TReturn>(useStore: () => TStore, fn: (store: TStore) => TReturn) => TReturn (from '@pyreon/testing/store')
-```
-
-Scoped isolation for ONE store: disposes any pre-existing instance with the same id, hands `fn` a GUARANTEED-FRESH instance, and disposes it afterwards — even when `fn` throws, and (async-aware) after a returned promise settles. Other stores are untouched (unlike `resetAllStores`). Returns `fn`'s result.
-
-**Example**
-
-```tsx
-await withFreshStore(useCart, async (cart) => {
-  cart.store.items.set([item])
-  expect(cart.state.items).toHaveLength(1)
-}) // cart disposed — next useCart() rebuilds
-```
-
-**Common mistakes**
-
-- Holding the `store` reference after the callback — it is DISPOSED on exit; a later `useStore()` returns a NEW instance.
-- Forgetting to await the async form — disposal is chained onto the promise; an un-awaited call can leak the fresh instance into the next assertion.
-- Assuming other stores are reset too — only the one id is touched; use `installStoreReset()` / `resetAllStores()` for registry-wide isolation.
-
-**See also:** `installStoreReset`
-
----
-
-### `renderWithI18n` `function`
-
-```ts
-renderWithI18n(ui: VNodeChild, options: { locale?; messages?; fallbackLocale?; i18n?: I18nInstance; wrapper?; container?; baseElement? }) => RenderResult & { i18n: I18nInstance; t: I18nInstance['t']; setLocale(locale): void } (from '@pyreon/testing/i18n')
-```
-
-Render `ui` under `<I18nProvider>` — pass `locale` + `messages` (any `createI18n` option flows through) or a pre-built `i18n` instance. Returns the instance, a bound `t()` for assertions, and `setLocale()` — locale flips are reactive (translated text patches in place, no remount). Import from `@pyreon/testing/i18n` (optional peer `@pyreon/i18n`).
-
-**Example**
-
-```tsx
-const { getByText, setLocale, t } = renderWithI18n(<Nav />, {
+const i18n = withI18n({
   locale: 'en',
   messages: { en: { home: 'Home' }, cs: { home: 'Domů' } },
 })
-setLocale('cs')
-getByText(t('home')) // 'Domů'
+const { getByText } = render(<Nav />, { wrap: [i18n] })
+i18n.setLocale('cs')
+getByText(i18n.t('home')) // 'Domů'
 ```
 
 **Common mistakes**
 
-- Passing neither `locale` nor `i18n` — throws an actionable error; the provider needs an instance.
-- Async `loader`-based namespaces — `renderWithI18n` does not await `loadNamespace`; `await i18n.loadNamespace(...)` yourself (or use static `messages`, the test-friendly path).
+- Passing neither `locale` nor `i18n` — throws; the provider needs an instance.
+- Async `loader`-based namespaces — `withI18n` does not await `loadNamespace`; `await i18n.i18n.loadNamespace(...)` yourself (or use static `messages`, the test-friendly path).
 - Asserting via a stale string after `setLocale` — assert through the bound `t()` (it reads the CURRENT locale) or re-query the DOM.
 
 **See also:** `render`
@@ -614,10 +565,10 @@ getByText(t('home')) // 'Domů'
 ### `expectToast` `function`
 
 ```ts
-expectToast(match?: string | RegExp, options?: { type?: ToastType; includeExiting?: boolean }) => Toast — plus findToast(match?, options?) => Promise<Toast>, getToasts(options?) => Toast[], clearToasts() => void (from '@pyreon/testing/toast')
+expectToast(match?: string | RegExp, options?: { type?: ToastType; includeExiting?: boolean }) => Toast — plus findToast(match?, options?) => Promise<Toast>, getToasts(options?) => Toast[] (from '@pyreon/testing/toast')
 ```
 
-Toast assertions against the STORE (`toast()` works headless, so these work with OR without a mounted `<Toaster>` — no portal traversal). `expectToast` asserts a matching toast exists NOW (substring or RegExp against string `message`/`description`, optional `type` filter; soft-dismissed `exiting` toasts excluded unless `includeExiting`) and returns it; failure lists the current toasts. `findToast` is the `waitFor`-wrapped async form for toasts raised by async flows. `clearToasts()` hard-resets the store incl. auto-dismiss timers — call it in `afterEach`.
+Toast assertions against the STORE (`toast()` works headless, so these work with OR without a mounted `<Toaster>` — no portal traversal). `expectToast` asserts a matching toast exists NOW (substring or RegExp against string `message`/`description`, optional `type` filter; soft-dismissed `exiting` toasts excluded unless `includeExiting`) and returns it; failure lists the current toasts. `findToast` is the `waitFor`-wrapped async form for toasts raised by async flows. `resetScope('test')` empties the store with its timers; the `@pyreon/testing/vitest` setup file runs it after each test.
 
 **Example**
 
@@ -625,12 +576,11 @@ Toast assertions against the STORE (`toast()` works headless, so these work with
 saveProfile() // raises toast.success('Profile saved')
 expectToast(/saved/i, { type: 'success' })
 await findToast(/synced/)   // async producer
-afterEach(clearToasts)
 ```
 
 **Common mistakes**
 
-- Forgetting `clearToasts()` between tests — the store is module-level; leftover toasts + auto-dismiss timers bleed across tests.
+- Running without the `@pyreon/testing/vitest` setup file and without `afterEach(() => resetScope('test'))` — the store is module-level; leftover toasts and their timers reach the next test.
 - String/RegExp matching a VNODE message — only STRING `message`/`description` are matched (VNodes are labelled `<VNode message>` in the failure listing); assert VNode toasts via DOM queries (`screen.getByText` — the Toaster host is in `document.body`, which `render()`-bound queries cover).
 - Using `expectToast` for a toast raised asynchronously — it asserts NOW; use `await findToast(...)`.
 - A soft-dismissed toast 'still existing' — `toast.dismiss()` flips it to `exiting` (still in the store for the leave animation); matchers exclude it by default, `{ includeExiting: true }` opts in.
@@ -639,27 +589,28 @@ afterEach(clearToasts)
 
 ---
 
-### `renderWithQueryClient` `function`
+### `withQueryClient` `function`
 
 ```ts
-renderWithQueryClient(ui: VNodeChild, options?: { client?: QueryClient; wrapper?; container?; baseElement? }) => RenderResult & { client: QueryClient; setQueryData: QueryClient['setQueryData'] } — plus createTestQueryClient(config?) => QueryClient (from '@pyreon/testing/query')
+withQueryClient(client?: QueryClient) => Wrapper & { client: QueryClient } — plus createTestQueryClient(config?) => QueryClient (from '@pyreon/testing/query')
 ```
 
-Render `ui` under `<QueryClientProvider>` with a FRESH ISOLATED test client per call (the TanStack testing convention): `retry: false` for queries AND mutations (failures fail NOW instead of retry-looping past the test timeout) + `gcTime: Infinity` (no GC timers keeping the process alive). `setQueryData` is a bound passthrough for seeding/patching cache state. `createTestQueryClient(config)` builds the same client standalone — your `defaultOptions` merge OVER the test defaults. Import from `@pyreon/testing/query` (optional peer `@pyreon/query`).
+`<QueryClientProvider>` around the tree under test, for the `wrap` list of `render()`, with a FRESH ISOLATED client per call (the TanStack testing convention): `retry: false` for queries AND mutations (failures fail NOW instead of retry-looping past the test timeout) + `gcTime: Infinity` (no GC timers keeping the process alive). Seed and read through its `client`. `createTestQueryClient(config)` builds the same client with your `defaultOptions` merged OVER the test defaults. Import from `@pyreon/testing/query` (optional peer `@pyreon/query`).
 
 **Example**
 
 ```tsx
-const { setQueryData, findByText } = renderWithQueryClient(<Todos />)
-setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
+const query = withQueryClient()
+query.client.setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
+const { findByText } = render(<Todos />, { wrap: [query] })
 await findByText('write tests')
 ```
 
 **Common mistakes**
 
-- Sharing one client across tests — cache state (and error state) bleeds; take the default fresh-client path, or create per test.
-- Expecting retries — the test client sets `retry: false`; a test that EXERCISES retry behavior must override `defaultOptions.queries.retry` explicitly.
-- Seeding AFTER the component mounted with `staleTime: 0` and asserting no refetch — `setQueryData` marks data fresh at write time, but an already-mounted observer may have a fetch in flight; seed BEFORE render (create the client via `createTestQueryClient`, seed, pass as `client`) for deterministic first paint.
+- Sharing one client across tests — cache state (and error state) bleeds; call `withQueryClient()` per test.
+- Expecting retries — the test client sets `retry: false`; a test that EXERCISES retry behavior passes `createTestQueryClient({ defaultOptions: { queries: { retry: 2 } } })`.
+- Seeding AFTER `render()` with `staleTime: 0` and asserting no refetch — an already-mounted observer may have a fetch in flight; seed `client` before the render.
 
 **See also:** `render`
 
@@ -667,7 +618,7 @@ await findByText('write tests')
 
 ## Package-level notes
 
-> **Auto-cleanup needs the /vitest setup entry:** The main `@pyreon/testing` entry does NOT auto-register `afterEach(cleanup)`. Add `@pyreon/testing/vitest` to your vitest `setupFiles` to wire auto-cleanup AND extend `expect` with jest-dom matchers; otherwise call `cleanup()` manually in `afterEach`.
+> **Auto-cleanup needs the /vitest setup entry:** The main `@pyreon/testing` entry registers nothing. Add `@pyreon/testing/vitest` to your vitest `setupFiles`: after each test it runs `cleanup()` and `resetScope('test')`, which empties the state of every loaded Pyreon package (stores, query clients, toasts, permissions, storage) and of what the app added with `registerReset()`, and it extends `expect` with jest-dom matchers. Otherwise call both yourself in `afterEach`.
 
 > **An unhandled error of the page fails the run:** With `@pyreon/testing/vitest` in your `setupFiles`, an error in a binding, a listener or an effect that no error handler takes fails the test run, in happy-dom as in a browser. Vitest names the test that was running but does not mark it as failed, and it counts nothing while the test has its own `error` listener on `window`. A test that expects such an error collects it with `setErrorHandler()`.
 
@@ -677,6 +628,6 @@ await findByText('write tests')
 
 > **GC matchers require --expose-gc:** `expectGarbageCollected` / `expectNoReactiveLeak` need `globalThis.gc`. Pass `execArgv: ["--expose-gc"]` to your vitest pool; without it both throw an actionable error (never a false pass). Both are async — always `await` them.
 
-> **Library helpers live on subpaths, gated on optional peers:** The `/form` `/ui` `/router` `/store` `/i18n` `/toast` `/query` helpers are NOT re-exported from the main entry — each subpath statically imports its library, which is an OPTIONAL peer. Import `@pyreon/testing/form` only when `@pyreon/form` is installed; the main entry stays dependency-light. Compose providers via each harness's `wrapper` option (theme+router+query together) — there is deliberately no mega `renderApp`.
+> **Library helpers live on subpaths, gated on optional peers:** The `/form` `/ui` `/router` `/i18n` `/toast` `/query` helpers are NOT re-exported from the main entry — each subpath statically imports its library, which is an OPTIONAL peer. Import `@pyreon/testing/form` only when `@pyreon/form` is installed; the main entry stays dependency-light. Compose providers in one list: `render(ui, { wrap: [app, query, theme] })`.
 
 > **Distinct from @pyreon/test-utils:** `@pyreon/testing` is the PUBLIC test kit. `@pyreon/test-utils` is a PRIVATE framework-internal package (initTestConfig, accessInternal, mountReactive, …) — not for app tests.

@@ -15,17 +15,15 @@
 // one with a straightforward browser equivalent.
 //
 // The returned SHAPE is what makes it shared code, and it is not arbitrary:
-// PMTC reads `geo.latitude` / `geo.start()` as members on the native
+// PMTC reads `geo.latitude()` / `geo.start()` as members on the native
 // container, so the web object exposes exactly those names. The precedent is
 // `useOnline`, where the compiler maps the web-idiomatic read onto the native
 // container field — verified by emitting both shapes and checking the Swift
 // and Kotlin output reads the right field.
 //
-// Reactive fields are GETTERS over signals, so `<Text>{geo.latitude}</Text>`
-// tracks on web the same way the `@Observable` / `MutableState` container does
-// on native. Returning bare signals instead would force `geo.latitude()` on
-// web and diverge from the native member read — the shape mismatch that made
-// `@pyreon/form` non-shared.
+// Reactive fields are ACCESSORS: `<Text>{geo.latitude()}</Text>` tracks on web,
+// and the compiler drops the call where it reads the `@Observable` /
+// `MutableState` field of the native container.
 //
 // HONEST SCOPE: the reactive READS are shared on all three targets, but
 // `start()` is web + iOS only. Kotlin's `PyreonGeolocation.start` takes a host
@@ -34,7 +32,7 @@
 // and is tracked for `usePush` / `usePayments` too; this file does not paper
 // over it.
 //
-// `latitude` is `number | null`, matching the native `Double?`. Rendering a
+// `latitude()` is `number | null`, matching the native `Double?`. Rendering a
 // null reads as empty on all three targets (the native emit wraps the optional
 // interpolation; a raw one would print `Optional(37.3349)` on Swift).
 
@@ -62,15 +60,15 @@ export interface UseGeolocationOptions {
  */
 export interface UseGeolocationResult {
   /** Latest latitude in degrees, or `null` before the first fix. */
-  readonly latitude: number | null
+  latitude: () => number | null
   /** Latest longitude in degrees, or `null` before the first fix. */
-  readonly longitude: number | null
+  longitude: () => number | null
   /** Horizontal accuracy in metres for the latest fix, or `null`. */
-  readonly accuracy: number | null
-  /** Last error message, or `null`. Permission denial lands here. */
-  readonly error: string | null
+  accuracy: () => number | null
+  /** Last error message, or `undefined`. Permission denial lands here. */
+  error: () => string | undefined
   /** True between `start()` and `stop()`. */
-  readonly isTracking: boolean
+  isTracking: () => boolean
   /**
    * Begin watching position. Idempotent.
    *
@@ -99,7 +97,7 @@ export interface UseGeolocationResult {
  * const geo = useGeolocation()
  * return (
  *   <Stack>
- *     <Text>{geo.latitude}</Text>
+ *     <Text>{geo.latitude()}</Text>
  *     <Button onPress={() => geo.start()}>Locate</Button>
  *   </Stack>
  * )
@@ -109,7 +107,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
   const latitude = signal<number | null>(null)
   const longitude = signal<number | null>(null)
   const accuracy = signal<number | null>(null)
-  const error = signal<string | null>(null)
+  const error = signal<string | undefined>(undefined)
   const tracking = signal(false)
 
   let watchId: number | undefined
@@ -152,7 +150,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
     }
     batch(() => {
       tracking.set(true)
-      error.set(null)
+      error.set(undefined)
     })
     watchId = navigator.geolocation.watchPosition(
       (pos) => {
@@ -164,7 +162,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
           latitude.set(pos.coords.latitude)
           longitude.set(pos.coords.longitude)
           accuracy.set(pos.coords.accuracy)
-          error.set(null)
+          error.set(undefined)
         })
       },
       (err) => {
@@ -198,21 +196,11 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
   onHookCleanup(stop)
 
   return {
-    get latitude() {
-      return latitude()
-    },
-    get longitude() {
-      return longitude()
-    },
-    get accuracy() {
-      return accuracy()
-    },
-    get error() {
-      return error()
-    },
-    get isTracking() {
-      return tracking()
-    },
+    latitude,
+    longitude,
+    accuracy,
+    error,
+    isTracking: tracking,
     start,
     stop,
   }

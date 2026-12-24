@@ -42,6 +42,36 @@
       "import": "./src/built-lib.ts",
       "types": "./src/built-lib.ts"
     },
+    "./follows": {
+      "bun": "./src/follows.ts",
+      "import": "./src/follows.ts",
+      "types": "./src/follows.ts"
+    },
+    "./app-code": {
+      "bun": "./src/app-code.ts",
+      "import": "./src/app-code.ts",
+      "types": "./src/app-code.ts"
+    },
+    "./server": {
+      "bun": "./src/server/index.ts",
+      "import": "./src/server/index.ts",
+      "types": "./src/server/index.ts"
+    },
+    "./load-streamed": {
+      "bun": "./src/load-streamed.ts",
+      "import": "./src/load-streamed.ts",
+      "types": "./src/load-streamed.ts"
+    },
+    "./render-counter": {
+      "bun": "./src/render-counter.ts",
+      "import": "./src/render-counter.ts",
+      "types": "./src/render-counter.ts"
+    },
+    "./reported-errors": {
+      "bun": "./src/reported-errors.ts",
+      "import": "./src/reported-errors.ts",
+      "types": "./src/reported-errors.ts"
+    },
     "./regex-steps": {
       "bun": "./src/regex-steps.ts",
       "import": "./src/regex-steps.ts",
@@ -51,6 +81,16 @@
       "bun": "./src/cookie-names.ts",
       "import": "./src/cookie-names.ts",
       "types": "./src/cookie-names.ts"
+    },
+    "./provider-cases": {
+      "bun": "./src/provider-cases.ts",
+      "import": "./src/provider-cases.ts",
+      "types": "./src/provider-cases.ts"
+    },
+    "./compat": {
+      "bun": "./src/compat/index.ts",
+      "import": "./src/compat/index.ts",
+      "types": "./src/compat/index.ts"
     },
     "./globals": {
       "types": "./src/globals.d.ts"
@@ -63,13 +103,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@pyreon/compiler": "workspace:^",
     "@pyreon/core": "workspace:^",
+    "@pyreon/reactivity": "workspace:^",
     "@pyreon/rocketstyle": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^",
-    "@pyreon/ui-core": "workspace:^"
+    "@pyreon/runtime-server": "workspace:^",
+    "@pyreon/ui-core": "workspace:^",
+    "esbuild": "^0.28.2",
+    "vite": "^8.4.0"
   },
   "devDependencies": {
-    "@pyreon/reactivity": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser": "^5.1.0",

@@ -1,6 +1,8 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { DENO_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { EDGE_INIT_FILE, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
+import { writeSecurityHeadersFile } from './host-headers'
+import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
 import { stageClientThenServer } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
@@ -47,6 +49,7 @@ export function denoAdapter(): Adapter {
       if (options.kind === 'ssg') {
         // SSG output is complete static HTML — serve it with any static host
         // (`deno run -A jsr:@std/http/file-server dist`).
+        await writeSecurityHeadersFile({ dir: options.outDir, config: options.config, assetsDir: options.assetsDir, dialect: 'portable' })
         return
       }
       await validateBuildInputs(options)
@@ -83,7 +86,7 @@ import { fileURLToPath } from "node:url"
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 ${cacheControlRuntime(assetPrefix)}
 ${REQUEST_RUNTIME}
-${STATIC_PATH_RUNTIME}
+${securityRuntime(options.config)}${SECURED_ANSWERS_RUNTIME}${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(
   fileURLToPath(new URL("./${DENO_ADAPTER_OUTPUT.clientDir}", import.meta.url)),
   Deno.realPath,
@@ -123,11 +126,12 @@ const PORT = Number(Deno.env.get("PORT") || ${port})
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(Deno.env.get("ORIGIN"))
 
-// One failing request answers 500 and is logged, whatever failed.
-Deno.serve({ port: PORT }, (request) => respond(request).catch((err) => {
+// One failing request answers 500 and is logged, whatever failed. The answers
+// built here carry the security headers, that one included.
+Deno.serve({ port: PORT }, __pyreonSecured((request) => respond(request).catch((err) => {
   console.error("[Pyreon SSR] request failed:", err)
   return new Response("Internal Server Error", { status: 500 })
-}))
+}), FIXED_ORIGIN))
 
 async function respond(request) {
   if (__pyreonUnsupportedMethod(request.method)) {
@@ -151,7 +155,7 @@ async function respond(request) {
     const hit = await serveStatic(url.pathname)
     if (hit) return hit
   }
-  return __pyreonSendable(await handler(request))
+  return __pyreonFromApp(__pyreonSendable(await handler(request)))
 }
 
 ${SENDABLE_RESPONSE_RUNTIME}${
@@ -179,10 +183,10 @@ if (typeof Deno.cron !== "function") {
     async revalidate(_path: string): Promise<AdapterRevalidateResult> {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
-          '[Pyreon] denoAdapter.revalidate() is a no-op — Deno has no platform-driven ISR. Use mode: "isr" for runtime LRU caching.',
+          '[Pyreon] denoAdapter.revalidate() is a no-op — a Deno server has no host to ask. Export the server from src/entry-server.ts and call its `revalidateNow(path)`, from an API route with `revalidateHandler`.',
         )
       }
-      return { regenerated: false }
+      return { accepted: false }
     },
   }
 }

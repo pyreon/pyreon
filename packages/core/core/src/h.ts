@@ -15,8 +15,14 @@ import { VNODE_MARK } from './vnode-mark'
  * `TypeError: Cannot convert a Symbol value to a string`.
  * `Symbol.for()` keys by string in a global registry shared across all
  * bundle evaluations — same identity everywhere.
+ *
+ * The call signature in its type exists for TypeScript only, which accepts a
+ * value as a JSX tag (`<Fragment key={id}>`) only when it can read the props
+ * from one; `key` comes from `JSX.IntrinsicAttributes`. The type is written out
+ * with public names: a library that exports an object with `Fragment` in it gets
+ * a declaration file only when TypeScript can name every part.
  */
-export const Fragment: symbol = Symbol.for('Pyreon.Fragment')
+export const Fragment = Symbol.for('Pyreon.Fragment') as symbol & ComponentFn<{ children?: VNodeChild }>
 
 /**
  * Hyperscript function — the compiled output of JSX.

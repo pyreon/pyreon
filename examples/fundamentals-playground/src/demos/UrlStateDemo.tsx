@@ -1,26 +1,11 @@
-import { onMount } from '@pyreon/core'
-import { state as plainState } from '@pyreon/core/plain'
-import { batchUrlUpdates, useUrlState } from '@pyreon/url-state'
+import { useUrlState } from '@pyreon/url-state'
 
-/**
- * `useUrlState` reads the browser URL and falls back to its defaults on the
- * server, which has no query string for it. A deep link (`/url-state?page=5`)
- * would therefore hydrate against server HTML that carries the defaults, so the
- * URL-driven body renders after mount instead.
- */
 export function UrlStateDemo() {
-  let ready = plainState(false)
-  onMount(() => {
-    ready = true
-  })
-  return <>{() => (ready ? <UrlStateBody /> : <h2>URL State</h2>)}</>
-}
-
-function UrlStateBody() {
   // Schema mode — multiple URL params from a single call. Returns
   // `{ [K]: UrlStateSignal<T[K]> }` — each field is its OWN reactive
   // signal. Numbers/booleans/arrays auto-coerced via inferred serializers,
-  // uses `replaceState` (no history spam), SSR-safe.
+  // uses `replaceState` (no history spam). The server renders the parameters of
+  // the request, so a deep link (`/url-state?page=5`) hydrates in place.
   const state = useUrlState({
     page: 1,
     q: '',
@@ -151,13 +136,11 @@ function UrlStateBody() {
         <button
           data-testid="url-state-reset"
           onClick={() => {
-            // Atomic multi-param update — one history entry, not four.
-            batchUrlUpdates(() => {
-              state.page.set(1)
-              state.q.set('')
-              state.showCompleted.set(false)
-              state.tags.set([])
-            })
+            // All writes of one tick are one navigation.
+            state.page.reset()
+            state.q.reset()
+            state.showCompleted.reset()
+            state.tags.reset()
           }}
         >
           Clear all params

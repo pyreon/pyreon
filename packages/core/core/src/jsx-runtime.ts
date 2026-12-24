@@ -19,6 +19,9 @@ import type { ClassValue } from './style'
 import type { ComponentFn, Props, VNode, VNodeChild } from './types'
 
 export { Fragment }
+// TypeScript names the return type of a component by this path when it writes
+// declarations and nothing in the project imports `@pyreon/core` itself.
+export type { VNode }
 
 export function jsx(
   type: string | ComponentFn | symbol,
@@ -240,7 +243,20 @@ export type AriaRole =
   | 'treeitem'
   // oxlint-disable-next-line typescript/no-empty-object-type -- `(string & {})` keeps the union OPEN (any string) while preserving literal autocomplete; the standard "string-literal-union with autocomplete" idiom.
   | (string & {})
-export type CSSProperties = { [K in keyof CSSStyleDeclaration]?: string | number }
+
+/** Names with a prefix that TypeScript's list of styles does not have. */
+type PrefixedStyle =
+  | `Webkit${'AppRegion' | 'BackdropFilter' | 'BoxDecorationBreak' | 'BoxReflect' | 'ClipPath' | 'FontSmoothing' | 'Hyphens' | 'InitialLetter' | 'LineBreak' | 'OverflowScrolling' | 'PrintColorAdjust' | 'TapHighlightColor' | 'TextDecoration' | 'TextDecorationColor' | 'TextDecorationLine' | 'TextDecorationStyle' | 'TextEmphasis' | 'TextSecurity' | 'TextUnderlinePosition' | 'TouchCallout' | 'UserDrag' | 'UserModify' | 'WritingMode'}`
+  | `Moz${'Animation' | 'Appearance' | 'BackfaceVisibility' | 'BoxShadow' | 'BoxSizing' | 'FontFeatureSettings' | 'Hyphens' | 'OsxFontSmoothing' | 'TabSize' | 'TextSizeAdjust' | 'Transform' | 'TransformOrigin' | 'Transition' | 'UserSelect'}`
+  | `ms${'Flex' | 'FlexAlign' | 'FlexDirection' | 'FlexPack' | 'FlexWrap' | 'GridColumn' | 'GridColumns' | 'GridRow' | 'GridRows' | 'HighContrastAdjust' | 'Hyphens' | 'OverflowStyle' | 'TextSizeAdjust' | 'TouchAction' | 'Transform' | 'TransformOrigin' | 'Transition' | 'UserSelect'}`
+
+/** A style is written with a dash for each capital, so the browser's `webkitLineClamp` has to start with one. */
+type StyleName<K> = K extends `webkit${infer Name}` ? `Webkit${Name}` : K
+
+export type CSSProperties = {
+  [K in keyof CSSStyleDeclaration as StyleName<K>]?: string | number
+} & { [K in PrefixedStyle]?: string | number }
+
 export type StyleValue = string | CSSProperties
 
 /** Event with typed currentTarget — used in element-specific event handlers. */
@@ -495,14 +511,50 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   onAnimationStart?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
   onAnimationEnd?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
   onAnimationIteration?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
-  onToggle?: ((e: TargetedEvent<E>) => void) | undefined
+  onToggle?: ((e: TargetedEvent<E, ToggleEvent>) => void) | undefined
   onLoad?: ((e: TargetedEvent<E>) => void) | undefined
-  onError?: ((e: TargetedEvent<E> | string) => void) | undefined
+  onError?: ((e: TargetedEvent<E>) => void) | undefined
   onAbort?: ((e: TargetedEvent<E>) => void) | undefined
   onSelect?: ((e: TargetedEvent<E>) => void) | undefined
   onCopy?: ((e: TargetedEvent<E, ClipboardEvent>) => void) | undefined
   onCut?: ((e: TargetedEvent<E, ClipboardEvent>) => void) | undefined
   onPaste?: ((e: TargetedEvent<E, ClipboardEvent>) => void) | undefined
+  onAuxClick?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
+  onDrag?: ((e: TargetedEvent<E, DragEvent>) => void) | undefined
+  onTouchCancel?: ((e: TargetedEvent<E, TouchEvent>) => void) | undefined
+  onGotPointerCapture?: ((e: TargetedEvent<E, PointerEvent>) => void) | undefined
+  onLostPointerCapture?: ((e: TargetedEvent<E, PointerEvent>) => void) | undefined
+  onScrollEnd?: ((e: TargetedEvent<E>) => void) | undefined
+  // A `<details>`, a popover or a `<dialog>` that is about to open or close; `onToggle` runs after it.
+  onBeforeToggle?: ((e: TargetedEvent<E, ToggleEvent>) => void) | undefined
+  // Text that an input method (Chinese, Japanese, an accent) puts together over several keys
+  onCompositionStart?: ((e: TargetedEvent<E, CompositionEvent>) => void) | undefined
+  onCompositionUpdate?: ((e: TargetedEvent<E, CompositionEvent>) => void) | undefined
+  onCompositionEnd?: ((e: TargetedEvent<E, CompositionEvent>) => void) | undefined
+  onTransitionRun?: ((e: TargetedEvent<E, TransitionEvent>) => void) | undefined
+  onTransitionStart?: ((e: TargetedEvent<E, TransitionEvent>) => void) | undefined
+  onTransitionCancel?: ((e: TargetedEvent<E, TransitionEvent>) => void) | undefined
+  // `<video>` and `<audio>`
+  onPlay?: ((e: TargetedEvent<E>) => void) | undefined
+  onPlaying?: ((e: TargetedEvent<E>) => void) | undefined
+  onPause?: ((e: TargetedEvent<E>) => void) | undefined
+  onEnded?: ((e: TargetedEvent<E>) => void) | undefined
+  onWaiting?: ((e: TargetedEvent<E>) => void) | undefined
+  onTimeUpdate?: ((e: TargetedEvent<E>) => void) | undefined
+  onDurationChange?: ((e: TargetedEvent<E>) => void) | undefined
+  onRateChange?: ((e: TargetedEvent<E>) => void) | undefined
+  onVolumeChange?: ((e: TargetedEvent<E>) => void) | undefined
+  onSeeking?: ((e: TargetedEvent<E>) => void) | undefined
+  onSeeked?: ((e: TargetedEvent<E>) => void) | undefined
+  onLoadStart?: ((e: TargetedEvent<E>) => void) | undefined
+  onLoadedMetadata?: ((e: TargetedEvent<E>) => void) | undefined
+  onLoadedData?: ((e: TargetedEvent<E>) => void) | undefined
+  onCanPlay?: ((e: TargetedEvent<E>) => void) | undefined
+  onCanPlayThrough?: ((e: TargetedEvent<E>) => void) | undefined
+  onProgress?: ((e: TargetedEvent<E>) => void) | undefined
+  onSuspend?: ((e: TargetedEvent<E>) => void) | undefined
+  onStalled?: ((e: TargetedEvent<E>) => void) | undefined
+  onEmptied?: ((e: TargetedEvent<E>) => void) | undefined
   // data-* and aria-* catch-all (typed attributes above catch typos)
   [key: `data-${string}`]: unknown
   [key: `aria-${string}`]: unknown
@@ -537,7 +589,7 @@ export interface InputAttributes extends PyreonHTMLAttributes<HTMLInputElement> 
   maxLength?: InputAttributes['maxlength']
   pattern?: string | undefined
   multiple?: boolean | undefined
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   accept?: string | undefined
   autocomplete?: string | undefined
   /** Same as `autocomplete`. */
@@ -596,7 +648,7 @@ export interface ButtonAttributes extends PyreonHTMLAttributes<HTMLButtonElement
   type?: 'button' | 'submit' | 'reset' | undefined
   disabled?: boolean | (() => boolean) | undefined
   name?: string | undefined
-  value?: string | undefined
+  value?: string | number | undefined
   form?: string | undefined
   formaction?: string | undefined
   /** Same as `formaction`. */
@@ -622,8 +674,8 @@ export interface ButtonAttributes extends PyreonHTMLAttributes<HTMLButtonElement
 }
 
 export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaElement> {
-  value?: string | (() => string) | undefined
-  defaultValue?: string | undefined
+  value?: string | number | (() => string | number) | undefined
+  defaultValue?: string | number | undefined
   placeholder?: string | (() => string) | undefined
   disabled?: boolean | (() => boolean) | undefined
   // `readOnly` is paired with `disabled` semantically — both accept a
@@ -642,10 +694,10 @@ export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaEle
   maxlength?: number | undefined
   /** Same as `maxlength`. */
   maxLength?: TextareaAttributes['maxlength']
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   autoFocus?: boolean | undefined
   form?: string | undefined
-  wrap?: 'hard' | 'soft' | undefined
+  wrap?: 'hard' | 'soft' | 'off' | undefined
   autocomplete?: string | undefined
   /** Same as `autocomplete`. */
   autoComplete?: TextareaAttributes['autocomplete']
@@ -657,11 +709,11 @@ export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaEle
 
 export interface SelectAttributes extends PyreonHTMLAttributes<HTMLSelectElement> {
   /** The choice. A plain value is the one it starts with, a signal moves it; the user can change both. */
-  value?: string | string[] | (() => string | string[]) | undefined
+  value?: string | number | readonly string[] | (() => string | number | readonly string[]) | undefined
   disabled?: boolean | (() => boolean) | undefined
   required?: boolean | (() => boolean) | undefined
   multiple?: boolean | undefined
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   size?: number | undefined
   form?: string | undefined
   autoFocus?: boolean | undefined
@@ -724,7 +776,7 @@ export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
   alt?: string | (() => string) | undefined
   width?: number | string | (() => number | string) | undefined
   height?: number | string | (() => number | string) | undefined
-  loading?: 'lazy' | 'eager' | undefined
+  loading?: 'lazy' | 'eager' | (() => 'lazy' | 'eager') | undefined
   decoding?: 'auto' | 'async' | 'sync' | undefined
   crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
   /** Same as `crossorigin`. */
@@ -736,7 +788,7 @@ export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
   /** Same as `srcset`. */
   srcSet?: ImgAttributes['srcset']
   sizes?: string | (() => string) | undefined
-  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  fetchpriority?: 'high' | 'low' | 'auto' | (() => 'high' | 'low' | 'auto' | undefined) | undefined
   /** Same as `fetchpriority`. */
   fetchPriority?: ImgAttributes['fetchpriority']
   ismap?: boolean | undefined
@@ -1341,9 +1393,13 @@ declare global {
     /**
      * Valid JSX tag types — intrinsic strings + component functions.
      * Components may return VNode, null, strings, functions (reactive getters), etc.
+     * An async component returns a promise of one of these: the server waits for it,
+     * and the client shows it when it settles.
      * (TS 5.1+ feature)
      */
-    type ElementType = keyof IntrinsicElements | ((props: any) => import('./types').VNodeChild)
+    type ElementType =
+      | keyof IntrinsicElements
+      | ((props: any) => import('./types').VNodeChild | Promise<import('./types').VNodeChild>)
 
     /** Props that can be passed to any JSX element (intrinsic or component) */
     interface IntrinsicAttributes {

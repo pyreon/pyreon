@@ -269,13 +269,13 @@ Prefer a class when there is a known set of looks. The CSS then stays in one pla
 The generated app already has both themes and a button in the header that switches between them. A new visitor gets the theme of their device, and the choice they make is remembered.
 
 - For a colour that differs between the themes, add a variable to both blocks at the top of `global.css`.
-- For a picture or a chart that needs the theme in code, read `resolvedTheme()`. It is `'light'` or `'dark'`, and it changes with the switch.
-- To follow the device again, call `setTheme('system')`.
+- For a picture or a chart that needs the theme in code, read `resolvedColorMode()`. It is `'light'` or `'dark'`, and it changes with the switch.
+- To follow the device again, call `setColorMode('system')`.
 
 ```tsx
-import { resolvedTheme } from '@pyreon/zero/theme'
+import { resolvedColorMode } from '@pyreon/zero/color-mode'
 
-export const Logo = () => <img src={resolvedTheme() === 'dark' ? '/logo-dark.svg' : '/logo-light.svg'} alt="Acme" />
+export const Logo = () => <img src={resolvedColorMode() === 'dark' ? '/logo-dark.svg' : '/logo-light.svg'} alt="Acme" />
 ```
 
 ## Styles for one component

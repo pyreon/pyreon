@@ -15,7 +15,7 @@ export default function Settings() {
       <ul style="list-style: none; display: grid; gap: 1rem; padding: 0;">
         <li>
           <Link
-            href="/app/settings/account"
+            to="/app/settings/account"
             class="btn btn-secondary"
             style="width: 100%; justify-content: space-between;"
           >
@@ -24,7 +24,7 @@ export default function Settings() {
         </li>
         <li>
           <Link
-            href="/app/settings/billing"
+            to="/app/settings/billing"
             class="btn btn-secondary"
             style="width: 100%; justify-content: space-between;"
           >

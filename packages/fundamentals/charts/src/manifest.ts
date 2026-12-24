@@ -274,7 +274,20 @@ const dark = signal(true) // <PyreonUI mode> sets the mode in a UI-system app
         'Reading `useChartTheme()` once at setup — it returns an ACCESSOR; call it inside the effect that draws so a mode flip repaints',
         'Building a full `ChartTheme` by hand from four fields — the type has thirteen required tokens now; start from `chartThemes.light` / `.dark` and spread overrides, or pass a `Partial` to `theme`',
       ],
-      seeAlso: ['PlotChart', 'Arc'],
+      seeAlso: ['provideChartTheme', 'PlotChart', 'Arc'],
+    },
+    {
+      name: 'provideChartTheme',
+      kind: 'function',
+      signature: '(options: { theme?: Partial<ChartTheme> | (() => Partial<ChartTheme> | undefined); light?: Partial<ChartTheme>; dark?: Partial<ChartTheme> }) => void',
+      summary:
+        'The function form of `<ChartThemeProvider>`: called in the body of a component, it layers the options over the chart theme of every chart below. In source that is also compiled for iOS and Android use the component.',
+      example: `function Dashboard(props: { children?: VNodeChild }) {
+  provideChartTheme({ theme: { palette: palettes.okabeIto }, dark: { background: '#0b1020' } })
+
+  return <section>{props.children}</section>
+}`,
+      seeAlso: ['ChartThemeProvider', 'useChartTheme'],
     },
     {
       name: 'BoxplotChart',

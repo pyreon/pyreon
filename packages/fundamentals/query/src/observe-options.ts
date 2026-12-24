@@ -1,4 +1,5 @@
 import { effect, untrack } from '@pyreon/reactivity'
+import { _noteHook } from './client'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -16,7 +17,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * The construction is `untrack`ed: only the builder's own reads are the
  * options' dependencies, not whatever the observer's constructor touches.
  */
-export function observeOptions<TOptions, TObserver>(
+export function observeOptions<TOptions, TObserver extends object>(
   read: () => TOptions,
   create: (options: TOptions) => TObserver,
   update: (observer: TObserver, options: TOptions) => void,
@@ -25,8 +26,12 @@ export function observeOptions<TOptions, TObserver>(
   effect(() => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.setOptions')
     const options = read()
-    if (observer === undefined) observer = untrack(() => create(options))
-    else update(observer, options)
+    if (observer === undefined) {
+      observer = untrack(() => create(options))
+      _noteHook(observer)
+    } else {
+      update(observer, options)
+    }
   })
   return observer as TObserver
 }

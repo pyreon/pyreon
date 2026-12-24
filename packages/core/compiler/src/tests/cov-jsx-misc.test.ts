@@ -192,7 +192,7 @@ describe('jsx.ts — the collapse option`s module-source overrides', () => {
   const base = {
     candidates: new Set(['Button']),
     sites: new Map([[key, SITE]]),
-    mode: { name: 'useMode', source: '@pyreon/ui-core' },
+    modeContext: { name: 'context', source: '@pyreon/ui-core' },
   }
 
   it('threads a custom `runtimeDomSource` / `stylerSource` through BOTH backends', () => {

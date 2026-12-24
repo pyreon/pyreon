@@ -36,7 +36,7 @@ yarn add @pyreon/store
 ## Quick Start
 
 ```ts
-import { defineStore, signal, computed, defineSchemaStore } from '@pyreon/store'
+import { defineStore, signal, computed } from '@pyreon/store'
 
 const useCounter = defineStore('counter', () => {
   const count = signal(0)
@@ -64,7 +64,7 @@ console.log(store.doubled()) // 2
 Use `defineStore` to create a store with a unique ID and a setup function. The setup function runs once (on first use) and returns an object of signals, computed values, and actions.
 
 ```ts
-import { defineStore, signal, computed, defineSchemaStore } from '@pyreon/store'
+import { defineStore, signal, computed } from '@pyreon/store'
 
 const useCounter = defineStore('counter', () => {
   // State — reactive signals
@@ -176,27 +176,27 @@ Lifecycle is yours: call `useDoc(id).dispose()` (or ``resetStore(`doc:${id}`)``)
 
 ### Using in Components
 
-Call the store hook inside a component's setup function. Destructure `store` to access your signals and actions, and use the framework methods (`patch`, `reset`, etc.) as needed:
+Call the store hook in a component. `store` has your signals and actions. `patch`, `reset` and the other methods stand next to it:
 
 ```tsx
-import { defineComponent } from '@pyreon/core'
+import { useCounter } from './stores/counter'
 
-const Counter = defineComponent(() => {
+export function Counter() {
   const { store, reset } = useCounter()
 
-  return () => (
+  return (
     <div>
       <p>Count: {store.count()}</p>
       <p>Doubled: {store.doubled()}</p>
-      <div>
-        <button onClick={store.increment}>+</button>
-        <button onClick={store.decrement}>-</button>
-        <button onClick={reset}>Reset</button>
-      </div>
+      <button onClick={() => store.increment()}>+</button>
+      <button onClick={() => store.decrement()}>-</button>
+      <button onClick={() => reset()}>Reset</button>
     </div>
   )
-})
+}
 ```
+
+Every component that calls `useCounter()` gets the same store, so all of them show the same count.
 
 <Example file="./examples/store/store-color-channels" title="Per-field writes — store.r.set() recolors the swatch" />
 
@@ -227,101 +227,90 @@ import type { Signal } from '@pyreon/store'
 
 ### Authentication Store
 
+The server keeps the session in an `HttpOnly` cookie, and the store holds only what the page shows: who is signed in.
+
 ```ts
-import { defineStore, signal, computed, defineSchemaStore } from '@pyreon/store'
-import { useStorage } from '@pyreon/storage'
+import { resetScope } from '@pyreon/reactivity'
+import { computed, defineStore, signal } from '@pyreon/store'
 
 interface User {
   id: string
   email: string
   name: string
-  avatar?: string
 }
 
-const useAuth = defineStore('auth', () => {
-  const user = signal<User | null>(null)
-  // Persisted — useStorage returns a real Signal backed by localStorage, so
-  // the token survives reloads with zero manual setItem/getItem plumbing
-  // (see the Persistence section below).
-  const token = useStorage<string | null>('auth_token', null)
-  const loading = signal(false)
-  const error = signal<string | null>(null)
+const useAuth = defineStore(
+  'auth',
+  () => {
+    const user = signal<User | null>(null)
+    const loading = signal(false)
+    const error = signal<string | null>(null)
 
-  // Computed
-  const isAuthenticated = computed(() => user() !== null && token() !== null)
-  const displayName = computed(() => user()?.name ?? 'Guest')
+    const isAuthenticated = computed(() => user() !== null)
+    const displayName = computed(() => user()?.name ?? 'Guest')
 
-  // Actions
-  async function login(email: string, password: string) {
-    loading.set(true)
-    error.set(null)
+    async function login(email: string, password: string) {
+      loading.set(true)
+      error.set(null)
 
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      })
+      try {
+        // The answer carries the session as a cookie:
+        // Set-Cookie: session=…; HttpOnly; Secure; SameSite=Lax
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        })
+        if (!response.ok) throw new Error('Wrong email or password')
 
-      if (!response.ok) {
-        throw new Error('Invalid credentials')
+        user.set(await response.json())
+      } catch (e) {
+        error.set(e instanceof Error ? e.message : 'Login failed')
+      } finally {
+        loading.set(false)
       }
-
-      const data = await response.json()
-      token.set(data.token) // persisted automatically — token is a StorageSignal
-      user.set(data.user)
-    } catch (e) {
-      error.set(e instanceof Error ? e.message : 'Login failed')
-    } finally {
-      loading.set(false)
     }
-  }
 
-  function logout() {
-    user.set(null)
-    token.remove() // clears the signal AND the persisted localStorage entry
-  }
-
-  // The token is already restored from localStorage at store creation —
-  // this only re-validates it against the server and loads the user.
-  async function restoreSession() {
-    const savedToken = token()
-    if (!savedToken) return
-
-    loading.set(true)
-    try {
-      const response = await fetch('/api/auth/me', {
-        headers: { Authorization: `Bearer ${savedToken}` },
-      })
-      if (response.ok) {
-        const data = await response.json()
-        user.set(data.user)
-      } else {
-        token.remove() // stale token — drop it
+    async function logout() {
+      error.set(null)
+      try {
+        // Only the server can end the session: the page cannot delete the cookie.
+        const response = await fetch('/api/auth/logout', { method: 'POST' })
+        if (!response.ok) throw new Error('Sign-out failed')
+      } catch (e) {
+        error.set(e instanceof Error ? e.message : 'Sign-out failed')
+        return
       }
-    } finally {
-      loading.set(false)
+      // Everything of the user goes, in this store and in every other one.
+      await resetScope('user')
     }
-  }
 
-  return {
-    user,
-    token,
-    loading,
-    error,
-    isAuthenticated,
-    displayName,
-    login,
-    logout,
-    restoreSession,
-  }
-})
+    // Call this once in the browser, for example in `onMount` of the root
+    // layout. The browser sends the cookie along.
+    async function restoreSession() {
+      try {
+        const response = await fetch('/api/auth/me')
+        user.set(response.ok ? await response.json() : null)
+      } catch {
+        // No connection: keep what the store has.
+      }
+    }
+
+    return { user, loading, error, isAuthenticated, displayName, login, logout, restoreSession }
+  },
+  { ssr: false },
+)
 ```
+
+Two choices to copy:
+
+- **There is no token in the store.** The session is in an `HttpOnly` cookie, which no script can read. Do not copy it into a signal or into `localStorage`.
+- **`ssr: false` keeps the store out of the data that the server writes into the page.** What a component renders on the server is still in the HTML. See [Keeping a store out of the page](#keeping-a-store-out-of-the-page-ssr-false).
 
 ### Shopping Cart Store
 
 ```ts
-import { defineStore, signal, computed, batch, defineSchemaStore } from '@pyreon/store'
+import { defineStore, signal, computed, batch } from '@pyreon/store'
 
 interface CartItem {
   productId: string
@@ -418,7 +407,7 @@ const useCart = defineStore('cart', () => {
 ### Theme Store
 
 ```ts
-import { defineStore, signal, computed, effect, defineSchemaStore } from '@pyreon/store'
+import { defineStore, signal, computed, effect } from '@pyreon/store'
 import { useStorage } from '@pyreon/storage'
 
 type Theme = 'light' | 'dark' | 'system'
@@ -468,7 +457,7 @@ const useTheme = defineStore('theme', () => {
 There is no persist middleware — none is needed. `@pyreon/storage`'s `useStorage()` returns a `StorageSignal` (a real `Signal` plus a persistence side-effect), so **returning one from `setup` gives you a persisted store field** with everything a store field has: it's classified as state, `patch` / `reset` / `subscribe` / `dehydrateStores` all flow through it, and cross-tab sync plus optional debounced writes (`writeDebounceMs`) come from `@pyreon/storage` for free. You persist exactly the fields you wrap — the composition IS the selection (no `partialize` config):
 
 ```ts
-import { computed, defineStore, signal, defineSchemaStore } from '@pyreon/store'
+import { computed, defineStore, signal } from '@pyreon/store'
 import { useStorage } from '@pyreon/storage'
 
 const useCart = defineStore('cart', () => {
@@ -486,15 +475,15 @@ Other backends compose identically: `useSessionStorage`, `useCookie`, `useIndexe
 Two caveats worth knowing:
 
 - **`reset()` restores the setup-time snapshot** — for a persisted field that's the value read from storage at store creation, not your declared default. To clear the persisted value itself, call `field.remove()` (resets the signal to the default AND deletes the storage entry).
-- **Shape migrations are yours** — there is no `version`/`migrate` option. If the persisted shape evolves across releases, validate/normalize the raw value in setup (or use a `defineSchemaStore` store and normalize through an action).
+- **When the shape of a saved value changes,** pass `version` and `migrate` to `useStorage` for that field. See [Versioned migration](/docs/storage#versioned-migration-version-migrate).
 
 ## Schema-driven Stores
 
-For state that needs runtime validation, `defineStore` accepts a **schema-driven** config that derives signals + types from a validation library (zod, valibot, arktype, or any Standard Schema-compliant library). Every `set` and `patch` is validated through the schema; types are inferred end-to-end with zero manual annotations.
+For state that needs runtime validation, `defineSchemaStore` takes a **schema-driven** config that derives signals + types from a validation library (zod, valibot, arktype, or any Standard Schema-compliant library). Every `set` and `patch` is validated through the schema; types are inferred end-to-end with zero manual annotations.
 
 ```ts
 import { zodSchema } from '@pyreon/validation'
-import { defineStore, computed, defineSchemaStore } from '@pyreon/store'
+import { computed, defineSchemaStore } from '@pyreon/store'
 import { z } from 'zod'
 
 const UserSchema = zodSchema(z.object({
@@ -652,7 +641,7 @@ defineSchemaStore('user', {
 ### Limitations
 
 - **Top-level fields only get signals.** Nested objects (e.g. `prefs: { theme: 'light' }`) remain as values inside the parent signal. To update `prefs.theme` without spreading the parent, use `deepPatch({ prefs: { theme: 'dark' } })` — recursive signal-ization is intentionally not supported (it would require library-specific schema introspection).
-- **Reserved StoreApi keys.** A schema field named `set` collides with the `StoreApi` method — defineStore throws at construction with a clear message. Rename the field.
+- **Reserved StoreApi keys.** A schema field cannot be called `set`, because the store has a method with that name. `defineSchemaStore` throws; rename the field.
 
 ## Composing Stores
 
@@ -692,23 +681,18 @@ Because stores are singletons, calling `useUser()` inside `useNotifications` is 
 // Base layer: API client store
 const useApi = defineStore('api', () => {
   const baseUrl = signal('/api')
-  const authToken = signal<string | null>(null)
 
+  // The browser sends the session cookie along to your own origin.
   async function request<T>(path: string, options?: RequestInit): Promise<T> {
-    const token = authToken()
     const response = await fetch(`${baseUrl()}${path}`, {
       ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...options?.headers,
-      },
+      headers: { 'Content-Type': 'application/json', ...options?.headers },
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     return response.json()
   }
 
-  return { baseUrl, authToken, request }
+  return { baseUrl, request }
 })
 
 // Domain layer: uses API store
@@ -806,7 +790,8 @@ const useTodos = defineStore('todos-optimistic', () => {
     items.set(previous.map((t) => (t.id === id ? { ...t, done: !t.done } : t)))
 
     try {
-      await fetch(`/api/todos/${id}/toggle`, { method: 'POST' })
+      const response = await fetch(`/api/todos/${id}/toggle`, { method: 'POST' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
     } catch {
       // Revert on failure
       items.set(previous)
@@ -1264,11 +1249,24 @@ import { resetAllStores } from '@pyreon/store'
 resetAllStores()
 ```
 
+### At sign-out
+
+A store belongs to the signed-in user. `resetScope('user')` (from `@pyreon/reactivity`) ends them all, and the next `useX()` runs its setup again. So call `useX()` where you use it: a store kept in a variable stays the old, emptied one, and a write to it is dropped. Mark a store that every user of the browser shares:
+
+```ts
+// @check
+import { defineStore, signal } from '@pyreon/store'
+
+const useSidebar = defineStore('sidebar', () => ({ open: signal(true) }), { perUser: false })
+```
+
+See [Signing out](/docs/guides/signing-out).
+
 ## Testing Stores
 
 ### Basic Test Setup
 
-Use `resetAllStores()` in `afterEach` to ensure test isolation:
+The `@pyreon/testing/vitest` setup file ends every store after each test, together with the state of the other packages ([Testing](/docs/guides/testing#nothing-is-left-for-the-next-test)). Without it, use `resetAllStores()` in `afterEach`:
 
 ```ts
 import { describe, test, expect, afterEach } from 'vitest'
@@ -1380,7 +1378,7 @@ describe('useNotifications (depends on useUser)', () => {
 For advanced isolation scenarios, you can swap the registry provider in tests:
 
 ```ts
-import { setStoreRegistryProvider, resetAllStores } from '@pyreon/store'
+import { setStoreRegistryProvider } from '@pyreon/store'
 
 describe('isolated registry tests', () => {
   afterEach(() => {
@@ -1470,13 +1468,13 @@ An older `@pyreon/store` (from before this channel) with a current `@pyreon/serv
 
 ### Keeping a store out of the page — `ssr: false`
 
-A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
+Set `ssr: false` on a store whose data should not be written into the page, for example who is signed in:
 
 ```ts
-const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
+const useSession = defineStore('session', () => ({ user: signal<User | null>(null) }), { ssr: false })
 
 // Schema stores take the same flag in their config:
-const useSecrets = defineSchemaStore('secrets', { schema: Secrets, initial, ssr: false })
+const useAccount = defineSchemaStore('account', { schema: Account, initial, ssr: false })
 ```
 
 An `ssr: false` store is never serialized, and on the client it ignores any incoming server snapshot, so it always starts from its own `setup()` values. `dehydrateStores(filter)` remains available for an app-wide filter.

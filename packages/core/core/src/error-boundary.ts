@@ -175,8 +175,8 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // taken those errors too. Only an error of the fallback itself goes outside.
   let isShown = false
 
-  const handler = (err: unknown): boolean => {
-    if ((isShown && error.peek() !== null) || !rules.accepts(err)) return outer ? outer(err) : false
+  const handler = (err: unknown, isReported?: boolean): boolean => {
+    if ((isShown && error.peek() !== null) || !rules.accepts(err)) return outer ? outer(err, isReported) : false
     // Synchronous signal write. The handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
     // effect run (the run that mounted the throwing child), or later from a
@@ -184,7 +184,7 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
     // the boundary's run, and that run swaps to the fallback subtree.
     // The first error is the fallback's. A thrown `undefined` shows none, so a later error takes its place.
     if (error.peek() == null) error.set(err)
-    reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
+    if (!isReported) reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
   }
@@ -206,7 +206,8 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
       try {
         return props.fallback(err, reset) as VNodeChildAtom
       } catch (fallbackErr) {
-        if (outer?.(fallbackErr)) return null
+        // The one that it shows is reported
+        if (outer?.(fallbackErr, fallbackErr === err)) return null
         throw fallbackErr
       }
     }

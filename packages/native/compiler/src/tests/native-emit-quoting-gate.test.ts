@@ -127,10 +127,6 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['(\\`JSON.stringify(value)\\`)', DIAGNOSTIC],
   ],
   'native/compiler/src/verbatim-call-warning.ts': [['`JSON.stringify(x)` and a typed', DIAGNOSTIC]],
-  'ui-system/rocketstyle/src/native-plugin/parse-rocketstyle.ts': [
-    ['value ${JSON.stringify(valueName)} — it becomes', DIAGNOSTIC],
-    ['property ${JSON.stringify(propName)} — not a CSS', DIAGNOSTIC],
-  ],
   'fundamentals/dnd/src/native-plugin/drag-drop.ts': [['JSON.stringify(source) !== JSON.stringify(type)', STRUCTURAL]],
   'fundamentals/flow/src/native-plugin/lowering.ts': [['return [JSON.stringify(type), type]', STRUCTURAL]],
   'fundamentals/flow/src/native-plugin/webview-host.generated.ts': [

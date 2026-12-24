@@ -37,13 +37,13 @@ describe('gen-docs — runtime-dom snapshot', () => {
       // CSS: .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
       //      .fade-enter-from, .fade-leave-to { opacity: 0 }
 
-      // TransitionGroup — drives the list itself via items / keyFn / render (not <For> children)
+      // TransitionGroup — drives the list itself via items / by / render (not <For> children)
       const items = signal([1, 2, 3])
       const ListExample = () => (
         <TransitionGroup
           name="list"
           items={() => items()}
-          keyFn={(i) => i}
+          by={(i) => i}
           render={(i) => <div>{i}</div>}
         />
       )

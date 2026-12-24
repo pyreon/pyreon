@@ -14,6 +14,6 @@ export function Urls(props: { id: string }) {
   const noUrl = useFetch<User>()
   const untyped = useFetch('/api/untyped')
   const endpoint = useFetch<User>(getUser({ params: { id: '1' } }))
-  const { data, isPending } = useFetch<User>('/api/destructured')
+  const { data, pending: isPending } = useFetch<User>('/api/destructured')
   return <Stack><Text>{String(fromConst.data()) + String(dynamic.data()) + String(noUrl.data()) + String(untyped.data()) + String(endpoint.data()) + String(data) + String(isPending)}</Text></Stack>
 }

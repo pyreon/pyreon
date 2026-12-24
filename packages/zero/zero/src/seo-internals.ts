@@ -6,21 +6,27 @@
 // not public API; their unit tests reach them through
 // `@pyreon/zero/internal-server`.
 
+import { isFullUrl } from './join-base'
 import type { I18nRoutingConfig } from './i18n-routing'
 import type { SitemapEntry, TrailingSlash } from './seo'
 
 /**
  * Build a `<loc>` URL from an origin + path, applying the trailing-slash
  * policy. `'preserve'` reproduces the prior `${origin}${path === '/' ? ''
- * : path}` form exactly (root → bare origin; others verbatim).
+ * : path}` form exactly (root → bare origin; others verbatim). A full URL
+ * stays as it is.
  *
  * @internal — exported for unit testing.
  */
 export function formatLoc(origin: string, path: string, mode: TrailingSlash): string {
+  if (isFullUrl(path)) return path
   if (path === '/') {
     // Root: 'always' adds the slash; 'never'/'preserve' keep the bare
-    // origin (`https://x.com` ≡ `https://x.com/` to every crawler).
-    return mode === 'always' ? `${origin}/` : origin
+    // origin (`https://x.com` ≡ `https://x.com/` to every crawler). Under a
+    // base they are two URLs, and the start page's own one is `/app/`.
+    const underBase = /^[a-z]+:\/\/[^/]+\/./i.test(origin)
+
+    return mode === 'always' || (mode === 'preserve' && underBase) ? `${origin}/` : origin
   }
   let p = path
   if (mode === 'always' && !p.endsWith('/')) {
@@ -61,7 +67,7 @@ export function isExcluded(path: string, exclude: readonly (string | RegExp)[]):
   })
 }
 
-function stripTrailingSlash(path: string): string {
+export function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
 }
 
@@ -166,17 +172,17 @@ export function stripLocalePrefix(
  * Resolve the i18n config to feed `generateSitemap` for hreflang
  * emission. Priority order:
  *   1. Explicit user config — `hreflang: I18nRoutingConfig` (object)
- *   2. Auto-detect from SSG manifest — `hreflang: true` + `manifestI18n`
- *      present (only happens in SSG mode where the manifest exists)
+ *   2. Auto-detect from the SSG plugin — `hreflang: true` + `prerenderedI18n`
+ *      present (only when the build prerendered pages)
  *   3. Nothing — emit plain sitemap without xhtml:link siblings
  *
  * @internal — exported for unit testing.
  */
 export function resolveHreflangI18n(
   hreflang: boolean | I18nRoutingConfig | undefined,
-  manifestI18n: I18nRoutingConfig | undefined,
+  prerenderedI18n: I18nRoutingConfig | undefined,
 ): I18nRoutingConfig | undefined {
   if (hreflang == null || hreflang === false) return undefined
-  if (hreflang === true) return manifestI18n
+  if (hreflang === true) return prerenderedI18n
   return hreflang
 }

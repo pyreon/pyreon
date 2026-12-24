@@ -106,11 +106,12 @@ describe('adapters route public files to the static layer', () => {
     await vercelAdapter({ runtime: 'edge' }).build(ssr(outDir))
     const config = JSON.parse(
       await readFile(join(outDir, VERCEL_ADAPTER_OUTPUT.outputDir, 'config.json'), 'utf-8'),
-    ) as { routes: { src?: string; dest?: string }[] }
-    // Vercel anchors `src`; resolve the FIRST route that matches, like the platform does.
+    ) as { routes: { src?: string; dest?: string; continue?: boolean }[] }
+    // Vercel anchors `src`; resolve the FIRST route that matches, like the platform does
+    // (a `continue` route, the security headers, adds to the answer and lets the next one match).
     const destFor = (path: string) => {
       for (const r of config.routes) {
-        const m = r.src === undefined ? null : new RegExp(`^${r.src}$`).exec(path)
+        const m = r.src === undefined || r.continue === true ? null : new RegExp(`^${r.src}$`).exec(path)
         if (m) return r.dest?.replace(/\$(\d+)/g, (_, i: string) => m[Number(i)] ?? '')
       }
       return undefined
@@ -130,7 +131,7 @@ describe('adapters route public files to the static layer', () => {
     expect(routes.exclude.some((p) => p.includes('entry-server') || p.startsWith('/_'))).toBe(false)
     const worker = await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8')
     expect(worker).toContain(`const STATIC_FILES = new Set(${JSON.stringify(PUBLIC)})`)
-    expect(worker).toContain('return env.ASSETS.fetch(request)')
+    expect(worker).toContain('return secured(await env.ASSETS.fetch(request), new URL(request.url))')
   })
 
   it('cloudflare: stays within the 100-rule _routes.json limit, leaving the overflow to the worker', async () => {

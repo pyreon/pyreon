@@ -12,6 +12,8 @@ import { createFormActionMiddleware } from '../form-actions-server'
 
 function ctx(url: string, init: RequestInit = {}): MiddlewareContext {
   const req = new Request(url, { method: 'POST', ...init })
+  // A browser names the page's origin on every post.
+  if (!req.headers.has('origin')) req.headers.set('origin', 'http://h')
   return { req, url: new URL(url), locals: {}, headers: new Headers() } as unknown as MiddlewareContext
 }
 
@@ -100,7 +102,7 @@ describe('createFormActionMiddleware', () => {
     const { mw, render } = middleware('', vi.fn(async () => new Response('missing', { status: 404 })))
     const res = (await mw(ctx('http://h/p?x=1&_action=action_ok', { body: new FormData() }))) as Response
     expect(res.status).toBe(404)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     const getReq = render.mock.calls[0]![0] as Request
     expect(getReq.method).toBe('GET')
     expect(new URL(getReq.url).search).toBe('?x=1')

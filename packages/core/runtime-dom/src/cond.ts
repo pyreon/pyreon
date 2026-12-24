@@ -7,6 +7,7 @@ import { _at, _call, _inParent } from './child-ns'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
 import { _slotHydrator, type SlotHydrator } from './parked-text'
+import { contentEnd } from './portal-targets'
 import { isMidSlotText } from './slot-brands'
 import { _tpl, serverSlot } from './template'
 
@@ -211,7 +212,7 @@ export function _cond(
       adopt = false
       // (The slot hydrator mounts untracked itself: no wrapper here.)
       cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
-      if (!open) parent.appendChild(placeholder)
+      if (!open) parent.insertBefore(placeholder, contentEnd(parent))
     } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
     key = k
     // Unmounted while the arm was built or mounted: nobody else will end it.

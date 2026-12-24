@@ -78,7 +78,6 @@ export {
   parseReactive,
   parseReactiveAsync,
   type ParseResult,
-  type ReactiveSource,
   watchValid,
 } from './reactive'
 export {

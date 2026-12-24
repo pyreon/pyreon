@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { type ComponentFn, createContext, h, provide, useContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
-import { runWithRequestContext } from '@pyreon/runtime-server'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _currentRequest } from '@pyreon/runtime-server/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { defineStore } from '../index'
@@ -143,6 +144,51 @@ describe('a subscriber runs in its own request', () => {
     })
     expect(actions.store.count.peek()).toBe(0)
     expect(seen).toEqual(['action in nobody', 'patch in nobody', 'then anna'])
+    await anna.end()
+  })
+
+  it('two pages open in one request: a listener refuses the action or the patch of each, also one that the other page gave', async () => {
+    const Page = createContext('no page')
+    const seen: string[] = []
+    const refuse = (what: string) => () => {
+      seen.push(`${what} in ${who()}, ${useContext(Page)}`)
+      throw new Error(`${what} refused`)
+    }
+    /** A page that stays open until `end()`; `run` runs a function in a component of it. */
+    const open = (name: string) => {
+      let end!: () => void
+      let run!: <T>(fn: () => T) => T
+      const wait = new Promise<null>((resolve) => (end = () => resolve(null)))
+      const Open = () => {
+        provide(Page, name)
+        run = AsyncLocalStorage.snapshot()
+
+        return h((() => wait) as unknown as ComponentFn, null)
+      }
+      const html = renderToString(h(Open, null))
+
+      return { run, end: () => (end(), html) }
+    }
+    const [startup, given] = [startupStore(), startupStore()]
+    startup.onAction(refuse('action'))
+    startup.subscribe(refuse('patch'))
+    const anna = await visit('anna')
+    const [page, mail] = anna.run(() => [open('page'), open('mail')])
+    page!.run(() => given.onAction(refuse('action of the page')))
+    mail!.run(() => given.subscribe(refuse('patch of the mail')))
+    for (const { run } of [page!, mail!]) {
+      expect(() => run(() => startup.store.add())).toThrow('action refused')
+      expect(() => run(() => startup.patch({ count: startup.store.count.peek() + 1 }))).toThrow('patch refused')
+      expect(() => run(() => given.store.add())).toThrow('action of the page refused')
+      expect(() => run(() => given.patch({ count: given.store.count.peek() + 1 }))).toThrow('patch of the mail refused')
+      expect(seen.splice(0)).toEqual([
+        'action in nobody, no page',
+        'patch in nobody, no page',
+        'action of the page in anna, page',
+        'patch of the mail in anna, mail',
+      ])
+    }
+    await Promise.all([page!.end(), mail!.end()])
     await anna.end()
   })
 

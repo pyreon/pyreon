@@ -89,6 +89,37 @@ describe('applyFileFixes — splits diagnostics by outcome', () => {
     expect(fr.diagnostics).toEqual([])
   })
 
+  // The removal used to eat a part of what was inserted at the same offset.
+  it('defers a fix that touches another one, whichever comes first', () => {
+    const insert = diag({ span: { start: 3, end: 3 }, replacement: ' + 1' })
+    const remove = diag({ span: { start: 3, end: 7 }, replacement: '' })
+    for (const diagnostics of [[insert, remove], [remove, insert]]) {
+      const fr = fileResult([...diagnostics])
+      expect(applyFileFixes(fr, 'abc - 2')).toBe('abc + 1 - 2')
+      expect(fr.fixed).toEqual([insert])
+      expect(fr.diagnostics).toEqual([remove])
+    }
+  })
+
+  it('puts an insertion before the range that the same fix replaces', () => {
+    const edits = [
+      { span: { start: 3, end: 3 }, replacement: ' + 1' },
+      { span: { start: 3, end: 7 }, replacement: ' - 3' },
+    ]
+    expect(applyFixes('abc - 2', [diag(edits)])).toBe('abc + 1 - 3')
+    expect(applyFixes('abc - 2', [diag([...edits].reverse())])).toBe('abc + 1 - 3')
+  })
+
+  it('writes nothing when the result does not parse, and says so', () => {
+    const broken = diag({ span: { start: 6, end: 7 }, replacement: '(' })
+    const fr = fileResult([broken])
+    expect(applyFileFixes(fr, 'const a = 1')).toBeUndefined()
+    expect(fr.fixed).toBeUndefined()
+    expect(fr.fixedSource).toBeUndefined()
+    expect(fr.diagnostics).toEqual([broken, expect.objectContaining({ ruleId: 'pyreon-lint/broken-fix', severity: 'error' })])
+    expect(fr.diagnostics[1]?.message).toContain(broken.ruleId)
+  })
+
   it('returns undefined and leaves the result alone when nothing is fixable', () => {
     const plain = diag(undefined)
     const fr = fileResult([plain])

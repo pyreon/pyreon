@@ -71,7 +71,7 @@ const CASES: { name: string; src: string; flag: string | null }[] = [
   { name: 'an <svg> root opens SVG content by itself', src: 'export const E = () => <svg viewBox="0 0 1 1"><g><path /></g></svg>', flag: null },
   { name: 'HTML root', src: 'export const E = () => <div class="a"><span>{t()}</span></div>', flag: null },
   { name: 'HTML-shared <a> stays HTML', src: 'export const E = () => <a href="x"><span /></a>', flag: null },
-  { name: 'HTML-shared <title> stays HTML', src: 'export const E = () => <title>T<span /></title>', flag: null },
+  { name: 'HTML-shared <title> stays HTML', src: 'export const E = () => <title>T</title>', flag: null },
   { name: 'HTML root as a component child', src: 'export const E = () => <Show when={x}><div class="a"><span /></div></Show>', flag: '1' },
   // #4453: the root list must be complete — a missing SVG name parses as inert HTML.
   ...['feDropShadow', 'feFuncA', 'feDistantLight', 'mpath', 'switch', 'view', 'animateColor'].map((tag) => ({

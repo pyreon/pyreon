@@ -17,6 +17,7 @@
     "noEmit": true,
     "emitDeclarationOnly": false
   },
-  "include": ["src/index.ts", "src/tests/**/*.types.test.ts"],
-  "exclude": ["src/image-types.ts", "src/font-types.ts"]
+  // The `follows` sweeps too: their `Samples<Props>` make a new prop without a sample a type error.
+  "include": ["src/index.ts", "src/tests/**/*.types.test.ts", "src/tests/*follows.test.ts"],
+  "exclude": []
 }

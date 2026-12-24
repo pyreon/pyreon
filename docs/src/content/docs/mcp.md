@@ -240,7 +240,7 @@ Look up any Pyreon API by `package` and `symbol`. Returns the canonical TypeScri
 | Param     | Type     | Description                                                                       |
 | --------- | -------- | --------------------------------------------------------------------------------- |
 | `package` | `string` | Package name — accepts the short form (`"flow"`) or the scoped form (`"@pyreon/flow"`) |
-| `symbol`  | `string` | Top-level export name (e.g. `"createFlow"`, `"signal"`, `"useTypedSearchParams"`) |
+| `symbol`  | `string` | Top-level export name (e.g. `"createFlow"`, `"signal"`, `"useSearch"`) |
 
 **Example calls:**
 
@@ -249,7 +249,7 @@ Look up any Pyreon API by `package` and `symbol`. Returns the canonical TypeScri
 ```
 
 ```json
-{ "package": "@pyreon/router", "symbol": "useTypedSearchParams" }
+{ "package": "@pyreon/router", "symbol": "useSearch" }
 ```
 
 **Response includes:** the TypeScript signature, a usage example, behavior notes, and a common-mistakes list. If the symbol isn't found, the tool returns up to 5 fuzzy-matched suggestions.
@@ -398,7 +398,7 @@ Convert React code to idiomatic Pyreon in one pass. Reports per-edit changes so 
 | `onChange` on a text `<input>` / `<textarea>` | `onInput` |
 | `createRoot(el).render(app)` | `mount(app, el)` |
 | `<Fragment>` | `<>` |
-| `Link` / `NavLink` / `Outlet` | `RouterLink` / `RouterView` |
+| `Link` / `NavLink` / `Outlet` | `Link` / `RouterView` |
 | React imports | Pyreon imports |
 
 `dangerouslySetInnerHTML` is left as is: Pyreon supports it with React's raw semantics, while `innerHTML` is the sanitized path. Anything the tool cannot convert safely is left in place, keeps its React import, and is listed under **Remaining issues** with the reason. Examples are a state read at setup level, `useId`, `Context.Provider`, or a `forwardRef` with destructured props. The list also includes whatever `validate` still finds in the output.
@@ -776,9 +776,9 @@ This tool only checks **file existence**, not the self-expiring-exemption logic 
 
 ### get_pattern
 
-Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` — the exact same markdown files the docs website renders, so the assistant and the human read identical text. The patterns are markdown files keyed by slug — **17 ship today**:
+Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` — the exact same markdown files the docs website renders, so the assistant and the human read identical text. Each pattern is a markdown file, and its file name is the name you ask for:
 
-`controllable-state`, `data-fetching`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `imperative-toasts`, `islands`, `keyed-lists`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`.
+`calendar`, `command`, `controllable-state`, `data-fetching`, `dates-and-times`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `formatting`, `imperative-toasts`, `islands`, `keyed-lists`, `money`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `schedule`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`, `upload`.
 
 Drop a new `docs/src/content/docs/patterns/<slug>.md` file to add one — it's discovered at runtime on the next call in a monorepo checkout, no code change needed. (The published `bunx @pyreon/mcp` case reads a bundled snapshot instead — see [Troubleshooting](#troubleshooting) below.) Omit `name` to receive the catalog of available slugs.
 
@@ -798,7 +798,7 @@ When a pattern isn't found, the tool returns up to 5 fuzzy-matched suggestions p
 
 :::warning{title="Common mistakes"}
 - **Pattern slugs are kebab-case** — `controllable-state`, not `ControllableState`. A wrong-case name 404s.
-- **It covers the 18 foundational shapes.** Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.
+- **It covers common tasks.** Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.
 - **Patterns ≠ anti-patterns.** `get_pattern` returns "how to do X correctly"; `get_anti_patterns` returns "what to avoid". They're complementary.
 :::
 

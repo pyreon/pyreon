@@ -15,7 +15,7 @@ The request/response layer beneath @pyreon/query. It owns how a request is made 
 
 universal web/node HTTP client (WHATWG fetch); the imperative client (api.get/post, custom middleware functions) stays web — native networking is the PyreonFetch/PyreonHttp runtime layer, which applies the lowerable middleware, plus the co-located PyreonStream runtime for SSE / NDJSON
 
-**What crosses natively:** same-file endpoint calls resolve to PyreonFetch/PyreonQuery — `useFetch<T>(getUser({ params: { id: '1' } }))` lowers to a native fetch of the templated URL from `createHttp({ baseUrl })` + `api.endpoint('GET /users/:id')`, and `useQuery<T>(() => getUser.query({ params: { id: '1' } }))` lowers to a cached PyreonQuery (a runtime path param is encoded at request time and keys the cache, so a changed value re-fetches; `useFetch` needs literal params because it is one-shot; a computed baseUrl stays web); `useStream` over `openEventStream` / `openNdjsonStream` with a same-file endpoint lowers to the native PyreonStream runtime (`native/{swift,kotlin}/PyreonStream`), byte-parity with this module's parser proven by execution. A call can carry RUNTIME data: a `json` body (serialized by the web-identical `JSON.stringify` lowering), header values and query values (serialized at request time by `PyreonURL.query`, byte-parity with `buildQuery` proven by execution). An endpoint AWAITED in an async event handler — `await signIn({ json: { email: email() } })` — lowers to `PyreonHttp.call`, which rejects a non-2xx and ends the handler there (reported, never an Android crash); an un-awaited call is sent fire-and-forget. Every lowered endpoint request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired call) runs through the client's `throwHttpErrors` check as the OUTERMOST middleware layer, so a non-2xx rejects with the web's `HttpError` — `error.message` is `[Pyreon] <METHOD> <url> — HTTP <status>` with the URL redacted (no query, fragment or userinfo), named `ClientError` / `ServerError` — and an answer without JSON (204 / 205 / 304 / empty) is `undefined` as `.json()` makes it: `useFetch` settles with no data, a mutation succeeds with none, a `useQuery` fails with TanStack's `<queryHash> data is undefined` (a literal `keyScope` on the client or endpoint is part of that hash). A client with `use: [...]` middleware now lowers for awaited calls and mutations too. Reading the awaited VALUE is refused by name (no decode type) and pointed at `useMutation<T>(ep.mutation())`. Uploads lower too: a `multipart` body becomes the native `PyreonMultipartBody` (byte-parity with this module's `encodeMultipart` + `FormData` proven by execution), a file from `@pyreon/hooks`' `fileFromUri` streams from disk as a part or as the raw `body`, and a `form` body is encoded by this module's own `encodeForm` at compile time, or by `PyreonURL.query` at request time when a value is runtime. A LITERAL `createHttp({ use: [...] })` array crosses too: `bearer(() => useSession().store.token())`, `retry({ limit, methods, statuses, network, respectRetryAfter, maxDelay })` and `logger({ production })` lower to the native `PyreonHttpMiddleware` onion that both `useFetch` and `useQuery` apply (same order, same backoff, same header case, parity with these middleware proven by execution), and `forwardHeaders` is the browser no-op; `refresh`, `dedupe`, a custom function, a `backoff`/`log` callback or a token reading a file-scope signal keep that client's calls web BY NAME, and `useStream` refuses a middleware client by name
+**What crosses natively:** same-file endpoint calls resolve to PyreonFetch/PyreonQuery — `useFetch<T>(getUser({ params: { id: '1' } }))` lowers to a native fetch of the templated URL from `createHttp({ baseUrl })` + `api.endpoint('GET /users/:id')`, and `useQuery<T>(() => getUser.query({ params: { id: '1' } }))` lowers to a cached PyreonQuery (a runtime path param is encoded at request time and keys the cache, so a changed value re-fetches; `useFetch` needs literal params because it is one-shot; a computed baseUrl stays web); `useStream` over `openEventStream` / `openNdjsonStream` with a same-file endpoint lowers to the native PyreonStream runtime (`native/{swift,kotlin}/PyreonStream`), byte-parity with this module's parser proven by execution. A call can carry RUNTIME data: a `json` body (serialized by the web-identical `JSON.stringify` lowering), header values and query values (serialized at request time by `PyreonURL.query`, byte-parity with `buildQuery` proven by execution). An endpoint AWAITED in an async event handler — `await signIn({ json: { email: email() } })` — lowers to `PyreonHttp.call`, which rejects a non-2xx and ends the handler there (reported, never an Android crash); an un-awaited call is sent fire-and-forget. Every lowered endpoint request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired call) runs through the client's `throwHttpErrors` check as the OUTERMOST middleware layer, so a non-2xx rejects with the web's `HttpError` — `error.message` is `[Pyreon] <METHOD> <url> — HTTP <status>` with the URL redacted (no query, fragment or userinfo), named `ClientError` / `ServerError` — and an answer without JSON (204 / 205 / 304 / empty) is `undefined` as `.json()` makes it: `useFetch` settles with no data, a mutation succeeds with none, a `useQuery` fails with TanStack's `<queryHash> data is undefined` (a literal `keyScope` on the client or endpoint is part of that hash). A client with `use: [...]` middleware now lowers for awaited calls and mutations too. Reading the awaited VALUE is refused by name (no decode type) and pointed at `useMutation<T>(ep.mutation())`. Uploads lower too: a `multipart` body becomes the native `PyreonMultipartBody` (byte-parity with this module's `encodeMultipart` + `FormData` proven by execution), a file from `@pyreon/hooks`' `fileFromUri` streams from disk as a part or as the raw `body`, and a `form` body is encoded by this module's own `encodeForm` at compile time, or by `PyreonURL.query` at request time when a value is runtime. A LITERAL `createHttp({ use: [...] })` array crosses too: `bearer(() => useSession().store.token())`, `retry({ limit, methods, statuses, network, respectRetryAfter, maxDelayMs })` and `logger({ production })` lower to the native `PyreonHttpMiddleware` onion that both `useFetch` and `useQuery` apply (same order, same backoff, same header case, parity with these middleware proven by execution), and `forwardHeaders` is the browser no-op; `refresh`, `dedupe`, a custom function, a `backoff`/`log` callback or a token reading a file-scope signal keep that client's calls web BY NAME, and `useStream` refuses a middleware client by name
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 
@@ -30,6 +30,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Every common body encoding: `json`, `form` (application/x-www-form-urlencoded with OpenAPI `style`/`explode` per field — Stripe/Twilio), `multipart` (files as `Blob`/`File`), raw `body`, plus `cookies` and header records whose `undefined` values are omitted
 - Per-request SSR context via AsyncLocalStorage, so concurrent renders never cross cookies
 - Network-free mocking: middleware short-circuits, so tests need no MSW and no global fetch patch
+- resetScope('user') ends every request in flight with an AbortError, retries and token refreshes included
 
 ## Complete example
 
@@ -67,6 +68,7 @@ console.log(user.name)
 | [`HttpMiddleware`](#httpmiddleware-type) | type | Onion middleware, chosen over axios-style interceptor arrays because it is the only shape that expresses what people… |
 | [`retry`](#retry-function) | function | Replay a failed request. |
 | [`standardSchema`](#standardschema-constant) | constant | The resolver that enables schema objects in `.json(schema)` and `endpoint({ response })`. |
+| [`carryFieldIssues`](#carryfieldissues-function) | function | From `@pyreon/http/schema`. |
 | [`runWithRequest`](#runwithrequest-function) | function | Establish the per-request SSR context, from `@pyreon/http/server`. |
 | [`openEventStream`](#openeventstream-function) | function | Server-Sent Events over any transport, from `@pyreon/http/stream`. |
 | [`losslessJson`](#losslessjson-constant) | constant | A JSON codec from `@pyreon/http/json` that keeps 64-bit integers exact. |
@@ -93,7 +95,7 @@ Create an HTTP client. Every option has a working default: a 30s timeout (becaus
 ```tsx
 import { createHttp } from '@pyreon/http'
 
-const api = createHttp({ baseUrl: '/api', timeout: 10_000 })
+const api = createHttp({ baseUrl: '/api', timeoutMs: 10_000 })
 const user = await api.get('/users/:id', { params: { id: '1' } }).json()
 ```
 
@@ -221,7 +223,7 @@ const logger: HttpMiddleware = async (request, next) => {
 (options?: RetryOptions) => HttpMiddleware
 ```
 
-Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and `Retry-After` support. Replays only transport failures (see `createFetchTransport`): any other error, such as a fetcher's own `Error('name_taken')` after a 409, is an answer and is never replayed. Never replays a cancellation or a timeout (the client's `timeout`, or the caller's own `AbortSignal.timeout()`): the timeout covers the whole call, retries and backoff included. It stops the moment the signal aborts — mid-backoff it reports the timeout or the cancellation rather than the failure it was waiting out. Only the failure the abort itself caused is re-labelled; an error a middleware BELOW retry mapped it to (`AppError('timeout')`) is rethrown unchanged, without a replay. On iOS/Android the native `retry` never replays a timeout either, and the native deadline covers the whole call as on the web: attempts and backoff waits count against it, the attempt in flight is cancelled when it passes, and the call fails with the TimeoutError (`PyreonHttpTimeoutError`).
+Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and `Retry-After` support. Replays only transport failures (see `createFetchTransport`): any other error, such as a fetcher's own `Error('name_taken')` after a 409, is an answer and is never replayed. Never replays a cancellation or a timeout (the client's `timeoutMs`, or the caller's own `AbortSignal.timeout()`): the timeout covers the whole call, retries and backoff included. It stops the moment the signal aborts — mid-backoff it reports the timeout or the cancellation rather than the failure it was waiting out. Only the failure the abort itself caused is re-labelled; an error a middleware BELOW retry mapped it to (`AppError('timeout')`) is rethrown unchanged, without a replay. On iOS/Android the native `retry` never replays a timeout either, and the native deadline covers the whole call as on the web: attempts and backoff waits count against it, the attempt in flight is cancelled when it passes, and the call fails with the TimeoutError (`PyreonHttpTimeoutError`).
 
 **Example**
 
@@ -261,6 +263,32 @@ const api = createHttp({ schema: standardSchema })
 
 ---
 
+### `carryFieldIssues` `function`
+
+```ts
+() => void
+```
+
+From `@pyreon/http/schema`. Makes `ClientError` a field-issue carrier (`@pyreon/validation`'s `Symbol.for('pyreon.fieldIssues')` protocol): from this call on, a 400 or 422 whose body is `{ issues: [...] }` carries those issues and `fieldIssuesOf(err)` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing).
+
+**Example**
+
+```tsx
+import { createHttp } from '@pyreon/http'
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+const api = createHttp({ baseUrl: '/api' })
+```
+
+**Common mistakes**
+
+- Expecting a 422 `{ issues }` to reach the form without calling it: before the call a `ClientError` is not a carrier and `fieldIssuesOf(err)` is `undefined`
+
+**See also:** `standardSchema`
+
+---
+
 ### `runWithRequest` `function`
 
 ```ts
@@ -274,8 +302,9 @@ Establish the per-request SSR context, from `@pyreon/http/server`. Inside it a r
 ```tsx
 import { runWithRequest } from '@pyreon/http/server'
 
-export const middleware = (ctx: { req: Request }) =>
-  runWithRequest(ctx.req, () => api.get('/users').json())
+// An API route: src/routes/api/users.ts
+export const GET = (ctx: { request: Request }) =>
+  runWithRequest(ctx.request, async () => Response.json(await api.get('/users').json()))
 ```
 
 **Common mistakes**
@@ -351,7 +380,7 @@ await api.post('/orders', { json: { id: 9007199254740993n } })
 class RequestError extends Error { readonly request: HttpRequest | undefined }  — subclasses: HttpError (+ ClientError/ServerError), TimeoutError, AbortError, NetworkError, ParseError, ResponseValidationError
 ```
 
-The common base of every error this package throws — `catch (e) { if (e instanceof RequestError) … }` covers the whole family in one check, without listing members. Every message is `[Pyreon]`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: `HttpError` (and its `ClientError`/`ServerError` refinements for 4xx/5xx) is a non-2xx response — thrown by default because `@pyreon/query` needs a rejected promise to enter its error state; `TimeoutError` is the request exceeding its deadline — the client's `timeout` aborts the request signal with that same `TimeoutError` object, so a middleware sees it as `req.signal.reason` and as the transport's rejection, and can map it before the caller does; a timeout on the caller's own signal (`AbortSignal.timeout(ms)`: any abort reason named `TimeoutError`) settles as a `TimeoutError` too, with `timeout: undefined` and the reason as `cause`, never as a silent `AbortError`; any other `abort(reason)` keeps `reason` on the signal and settles as an `AbortError`; `NetworkError` is the transport failing before any response arrived (DNS, offline, CORS); `ParseError` is a body that did not decode as the requested type; `ResponseValidationError` is a body that decoded but failed schema validation (its `.value` carries the raw, unvalidated body for reporting). `AbortError` is the odd one out — see its own mistake below.
+The common base of every error this package throws — `catch (e) { if (e instanceof RequestError) … }` covers the whole family in one check, without listing members. Every message is `[Pyreon]`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: `HttpError` (and its `ClientError`/`ServerError` refinements for 4xx/5xx) is a non-2xx response — thrown by default because `@pyreon/query` needs a rejected promise to enter its error state; `TimeoutError` is the request exceeding its deadline — the client's `timeoutMs` aborts the request signal with that same `TimeoutError` object, so a middleware sees it as `req.signal.reason` and as the transport's rejection, and can map it before the caller does; a timeout on the caller's own signal (`AbortSignal.timeout(ms)`: any abort reason named `TimeoutError`) settles as a `TimeoutError` too, with `timeoutMs: undefined` and the reason as `cause`, never as a silent `AbortError`; any other `abort(reason)` keeps `reason` on the signal and settles as an `AbortError`; `NetworkError` is the transport failing before any response arrived (DNS, offline, CORS); `ParseError` is a body that did not decode as the requested type; `ResponseValidationError` is a body that decoded but failed schema validation (its `.value` carries the raw, unvalidated body for reporting). `AbortError` is the odd one out — see its own mistake below.
 
 **Example**
 
@@ -533,6 +562,8 @@ await api.get('/users/1').json()
 
 ## Package-level notes
 
+> **After `carryFieldIssues()`, a 400 / 422 body `{ issues }` carries field issues:** Opt-in, so an app that never routes server issues onto fields ships none of it in the main entry: call `carryFieldIssues()` from `@pyreon/http/schema` once at startup. From then on a `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
+
 > **Retry is OFF by default:** Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.
 
 > **Schema objects need a resolver:** The core never imports a validation library. Pass `schema: standardSchema` from `@pyreon/http/schema` to enable `.json(mySchema)`. Without it, only plain `(raw) => T` parse functions work — which is what keeps the core at zero dependencies.
@@ -540,3 +571,5 @@ await api.get('/users/1').json()
 > **`validate: "off"` is unsafe for transforming schemas:** A coercing schema (`z.coerce.number()`, a `.transform()`) does real work, so skipping it changes the VALUE and the declared type then lies. Prefer `validate: "warn"`, which logs and passes the raw body through.
 
 > **baseUrl is a PREFIX, not a WHATWG base:** `'https://api.com/v1' + '/users'` is `…/v1/users`, never `…/users`. The WHATWG rule (a leading slash discards the base path) makes the same path behave differently under a relative vs absolute base — an environment-dependent surprise that only shows up in production.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) aborts every request in flight, on every client: the promise rejects with an `AbortError`, and nothing is retried. That includes writes, whose effect on the server may have happened already. Send the sign-out request first and await it. The body of a `raw` response you read yourself is not covered: pass `resetSignal()`. `refresh({ refresh: async (signal) => … })` hands your token request a signal that ends with the others: pass it to `fetch`, so a token that arrives after the sign-out is not stored.

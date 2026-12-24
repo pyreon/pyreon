@@ -72,7 +72,7 @@ const USAGES: ReadonlyArray<readonly [string, string, string]> = [
   [
     'useFormState',
     '@pyreon/form',
-    "const fm = useForm({ initialValues: { a: '' } }); const ok = useFormState(fm, (s) => s.isValid && !s.isSubmitting && s.isDirty)",
+    "const fm = useForm({ initialValues: { a: '' } }); const ok = useFormState(fm, (s) => s.isValid && !s.pending && s.isDirty)",
   ],
   ['useWatch', '@pyreon/form', "const fm = useForm({ initialValues: { a: '' } }); const a = useWatch(fm, 'a')"],
   ['useFlow', '@pyreon/flow', 'const flow = useFlow<Resp>({ nodes: [], edges: [] })'],
@@ -158,7 +158,7 @@ const USAGES: ReadonlyArray<readonly [string, string, string]> = [
     // That second shape lowers to a non-async `func` with `await` inside on
     // BOTH targets — a PRE-EXISTING compiler gap, reproduced identically with
     // useImagePicker, so it is not camera-specific and not fixed here.
-    'const cam = useCamera(); const ok = cam.isAvailable()',
+    'const cam = useCamera(); const ok = cam.supported()',
   ],
   [
     'useSpeech',

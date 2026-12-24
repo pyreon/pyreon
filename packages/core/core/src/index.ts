@@ -21,6 +21,8 @@ export { useControllableState, type UseControllableState } from './controllable-
 export { lockScroll } from './scroll-lock'
 export { ColorModeProvider, provideColorMode, systemColorMode, useColorMode, useProvidedColorMode } from './color-mode'
 export type { ColorMode, ColorModeInput, ColorModeProviderProps } from './color-mode'
+export { provideLocaleSource, useLocaleSource } from './locale'
+export type { LocaleSource } from './locale'
 export type { Context, ReactiveContext } from './context'
 export {
   createContext,
@@ -69,7 +71,7 @@ export type { PreloadableLazyComponent } from './lazy'
 export { onErrorCaptured, onMount, onUnmount, onUpdate } from './lifecycle'
 export { mapArray } from './map-array'
 export type { PortalProps } from './portal'
-export { Portal, PortalSymbol } from './portal'
+export { Portal } from './portal'
 // Compiler ABI: `_fuse`, `_slot`, `_pk`, `_pp`, `_rp`, `_rpd` and
 // `_wrapSpread` are imported by code `@pyreon/compiler` emits, so they stay on
 // this entry and are additive-only within a major (see the stability page,
@@ -93,7 +95,7 @@ export type { ElementRef, Ref, RefCallback, RefProp } from './ref'
 export { createRef, elementRef } from './ref'
 export type { Directive, DirectiveEntry } from './directive'
 export { use } from './directive'
-export type { AsyncLike, AsyncProps } from './async'
+export type { AsyncAccessors, AsyncLike, AsyncProps, AsyncSources } from './async'
 export { Async } from './async'
 export { escapeJsonForScript } from './script-json'
 export type { MatchProps, ShowProps, SwitchProps } from './show'
@@ -104,6 +106,8 @@ export type { LazyComponent } from './suspense'
 export { Suspense } from './suspense'
 export type { SuspenseBoundary } from './suspense-context'
 export { SuspenseBoundaryContext } from './suspense-context'
+export type { UserScopeProps } from './user-scope'
+export { UserScope } from './user-scope'
 export {
   isElementEventHandlerAttr,
   isEventHandlerAttr,

@@ -1,4 +1,5 @@
-import { _errorHandler, _of } from './effect'
+import { _errorHandler, _of, type ErrorListener } from './effect'
+import type { WithUsers } from './reset-registry'
 import { _t } from './tracking'
 
 // Batch multiple signal updates into a single notification pass.
@@ -63,6 +64,19 @@ interface BatchState {
    * 2: and that is older than the flush. 8: built something new.
    */
   p: number
+  // What `resetScope()` puts here (./reset-broken); an app without it carries none of that, and a build without users
+  // does not ask for it either (`WithUsers` in ./reset-registry).
+  /** Hears every error first, and says whether it takes it. The other two only in a browser. */
+  h: ErrorListener | null
+  /** Handles a computed that threw (`evalThrew` in ./computed). Says whether its last value is dropped. */
+  t: ((c: LazyTarget, err: unknown) => boolean) | null
+  /**
+   * Told of an effect or a listener that is over, or that runs without being queued (what is queued has `_vg`): it may be
+   * one that threw. There only while something has.
+   */
+  w: ((run: (() => unknown) | null, other?: (() => unknown) | null) => void) | null
+  /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
+  e: boolean
 }
 export const _b: BatchState = {
   d: 0,
@@ -76,6 +90,10 @@ export const _b: BatchState = {
   a: null,
   s: 0,
   p: 0,
+  h: null,
+  t: null,
+  w: null,
+  e: false,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -86,7 +104,7 @@ interface QueuedRefresh {
   /** @internal tier-1 membership flag — 1 = queued, 0/undefined = idle. Created lazily on first enqueue. */
   _rq?: 0 | 1
 }
-const recomputeQueue: QueuedRefresh[] = []
+export const recomputeQueue: QueuedRefresh[] = []
 
 // Effect-queue intrusive fields. `effect()` creates them up front (see the
 // comment there: lazily created, V8 dispatched queued runs measurably slower);
@@ -187,18 +205,20 @@ interface LazySource {
  * inline across modules under isolated transpilation).
  */
 export type Stale = 0 | 1 | 2 | 3 | 4
-interface LazyTarget extends LazySource {
+export interface LazyTarget extends LazySource {
   _dirty: Stale
   _disposed: boolean
   _d1: (() => void) | null
   _d: Set<() => void> | null
 }
-interface LazyNotify {
+export interface LazyNotify {
   (): void
   /** @internal true on every computed notify (lazy AND eager). */
   _rc?: boolean
   /** @internal back-ref to the lazy computed read fn (the field carrier). */
   _c?: LazyTarget
+  /** @internal the same for one with `equals`, which the dirty walk must call. */
+  _e?: LazyTarget
 }
 
 /**
@@ -210,9 +230,11 @@ interface LazyNotify {
  * dirty cascade can walk chains without calling the closure. The inlined walk
  * body MUST stay in lock-step with `computedLazy`'s recompute.
  */
-export function _markRecompute(fn: () => void, target?: LazyTarget): void {
+export function _markRecompute(fn: () => void, target?: LazyTarget, eager?: boolean): void {
   ;(fn as LazyNotify)._rc = true
-  if (target !== undefined) (fn as LazyNotify)._c = target
+  if (target === undefined) return
+  if (!eager) (fn as LazyNotify)._c = target
+  else if ((globalThis as WithUsers).__PYREON_USERS__ !== false) (fn as LazyNotify)._e = target
 }
 
 /**
@@ -435,12 +457,19 @@ export function attempt(run: QueuedEffect): void {
   try {
     run()
   } catch (err) {
-    // `_dropRunner` marks what has this field: a reader called directly was never queued.
-    run._eq ??= EQ.Idle
-    failed.push(() => {
-      if (run._eq !== EQ.Gone) _errorHandler(err)
-    })
+    readerFailed(run, err)
   }
+}
+
+/** Not in `attempt`: V8 inlines that into the flush by its size, and with this in it a `renderEffect` took 8 % more instructions. */
+function readerFailed(run: QueuedEffect, err: unknown): void {
+  // `_dropRunner` marks what has this field: a reader called directly was never queued.
+  run._eq ??= EQ.Idle
+  // The pass it threw in. It may run well in a later one of the same update.
+  const pass = (globalThis as WithUsers).__PYREON_USERS__ === false ? undefined : (run._vg ?? 0)
+  failed.push(() => {
+    if (run._eq !== EQ.Gone) _errorHandler(err, run, pass)
+  })
 }
 
 /** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */
@@ -559,6 +588,13 @@ export const _openBatch: () => void = openInlineBatch
 
 /** @internal Pair of {@link _openBatch}. */
 export const _closeBatch: () => void = closeInlineBatch
+
+/**
+ * @internal Whether this is called from inside an update: an open batch (an event
+ * handler), a run, or a mount that an effect started. What a write made here changes
+ * on the page changes when that work ends.
+ */
+export const _isInUpdate = (): boolean => _b.d !== 0 || _b.o !== null
 
 /**
  * Empty a drain queue, skipping the store when it is already empty.

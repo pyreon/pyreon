@@ -23,7 +23,7 @@ import { onHookCleanup } from './lifecycle'
  * - `cancel(name)` — unschedule; a no-op for an unknown name.
  * - `isScheduled(name)` — reactive: true from `schedule*` until a one-off task
  *   ran or the task was cancelled.
- * - `runs` — how many task runs completed in this session; `lastRun` — the
+ * - `runs()` — how many task runs completed in this session; `lastRun()` — the
  *   name of the most recent one (`''` before any).
  *
  * A task's handler is synchronous (`() => void`): it may write signals and
@@ -35,9 +35,9 @@ import { onHookCleanup } from './lifecycle'
  */
 export interface UseBackgroundTasksResult {
   /** Completed task runs in this session. */
-  readonly runs: number
+  runs: () => number
   /** The name of the most recent completed run (`''` before any). */
-  readonly lastRun: string
+  lastRun: () => string
   /** Is `name` scheduled (and, for a one-off task, not yet run)? Reactive. */
   isScheduled(name: string): boolean
   /** Run `run` once, as soon as the platform allows. Replaces a task of the same name. */
@@ -88,7 +88,7 @@ function deferOnce(run: () => void): Cancel {
  * const synced = signal(0)
  *
  * <Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
- * <Text>Runs: {bg.runs}</Text>
+ * <Text>Runs: {bg.runs()}</Text>
  * ```
  */
 export function useBackgroundTasks(): UseBackgroundTasksResult {
@@ -124,12 +124,8 @@ export function useBackgroundTasks(): UseBackgroundTasksResult {
   })
 
   return {
-    get runs() {
-      return runs()
-    },
-    get lastRun() {
-      return lastRun()
-    },
+    runs,
+    lastRun,
     isScheduled(name) {
       return scheduled().has(name)
     },

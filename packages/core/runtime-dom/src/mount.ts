@@ -3,7 +3,6 @@ import type {
   ForProps,
   LifecycleHooks,
   NativeItem,
-  PortalProps,
   RefProp,
   VNode,
   VNodeChild,
@@ -14,7 +13,6 @@ import {
   Fragment,
   makeReactiveProps,
   mergeProps,
-  PortalSymbol,
   reportError,
   SuspenseBoundaryContext,
   useContext,
@@ -23,6 +21,7 @@ import {
   dispatchToErrorBoundary,
   propagateError,
   _childText,
+  _hostVNode,
   _isStructuralChild,
   _isVNodeLike,
   _isNativeItem, NATIVE_MARK,
@@ -30,6 +29,8 @@ import {
   _devMarkOwnerAlias,
   _runHooked,
   _takeHooks,
+  PortalSymbol,
+  type PortalVNodeProps,
 } from '@pyreon/core/internal'
 import {
   batch,
@@ -69,7 +70,9 @@ import {
 import { _at, _call, _enter, _inParent, _into, _rootAt, childNsOfForeign, MATHML_NS, NS_HTML, NS_MATHML, NS_SVG, readChildNs, SVG_NS, warnPlaced } from './child-ns'
 import { _take } from './late'
 import { setupDelegation } from './delegate'
+import type { LiveFragment } from './live-fragment'
 import { guardTeardown, releaseRef } from './teardown'
+import { portalHost } from './portal-targets'
 import { _adoptParkedText, _parkedPending } from './parked-text'
 import { _adoptingCompiledBind, reportFirstText } from './hydration-debug'
 import { textChanged, textValue, type TextValue } from './text-value'
@@ -290,7 +293,7 @@ export function mountChild(
   // VNode — element, component, fragment, For, Portal
   const vnode = child as VNode
 
-  if (vnode.type === Fragment) return mountChildren(vnode.children ?? [], parent, anchor)
+  if (vnode.type === Fragment) return mountFragment(vnode, parent, anchor)
 
   if (vnode.type === (ForSymbol as unknown as string)) {
     // The compiler wraps `<For each={signal}>` in `_rp(() => signal())`, so
@@ -326,53 +329,7 @@ export function mountChild(
     return _ownEnd(mark, cleanup)
   }
 
-  if (vnode.type === (PortalSymbol as unknown as string)) {
-    const { target, children } = vnode.props as unknown as PortalProps
-    if (process.env.NODE_ENV !== 'production' && !target) {
-      console.warn('[Pyreon] <Portal> received a falsy `target`. Provide a valid DOM element.')
-      return noop
-    }
-    if (process.env.NODE_ENV !== 'production' && !(target instanceof Node)) {
-      console.warn(
-        `[Pyreon] <Portal> target must be a DOM node. Received ${typeof target}. ` +
-          'Use document.getElementById() or a ref to get the target element.',
-      )
-    }
-    // Portal content lives OUTSIDE the app's mount container, so delegated events
-    // bubbling from it never reach the app root's listener — every delegated
-    // handler inside a portal was silently dead. Make the Portal own its
-    // delegation root. Safe when the target is an ANCESTOR of the app root
-    // (document.body): the per-dispatch DELEGATED_ELEMENTS invoked-set makes an
-    // outer root skip elements an inner one already handled. Idempotent.
-    setupDelegation(target)
-    // Portal content mounts into `target` (e.g. document.body) — a LIVE parent
-    // NOT removed as a unit, so mountChild's cleanup does not remove the DOM.
-    // Without an explicit remover a portaled modal / toast / tooltip LEAKS into
-    // the target forever once its owner unmounts. Bracket the content with
-    // comment markers and remove everything between them on dispose; mounting
-    // before `portalEnd` keeps reactive content inside the bracket.
-    const portalStart = document.createComment('portal')
-    const portalEnd = document.createComment('/portal')
-    target.appendChild(portalStart)
-    target.appendChild(portalEnd)
-    let disposePortal: Cleanup = noop
-    const end = (): void => {
-      disposePortal()
-      let node: ChildNode | null = portalStart.nextSibling
-      while (node && node !== portalEnd) {
-        const next = node.nextSibling
-        node.remove()
-        node = next
-      }
-      portalStart.remove()
-      portalEnd.remove()
-    }
-    // Before the content too: what a failed build leaves in the target, nobody else removes.
-    _ownEnd(mark, end)
-    disposePortal = mountRoot(children, target, portalEnd)
-
-    return _ownEnd(mark, end)
-  }
+  if (vnode.type === (PortalSymbol as unknown as string)) return mountPortal(vnode)
 
   if (typeof vnode.type === 'function') {
     return _ownEnd(mark, mountComponent(vnode as VNode & { type: ComponentFn }, parent, anchor))
@@ -386,7 +343,7 @@ export function mountChild(
     return noop
   }
 
-  return mountElement(vnode, parent, anchor)
+  return mountElement(_hostVNode(vnode), parent, anchor)
 }
 
 function invalidTypeMessage(type: unknown): string {
@@ -395,6 +352,20 @@ function invalidTypeMessage(type: unknown): string {
     `received ${typeof type} (${String(type)}). ` +
     `This usually means you passed an object or class instead of a component function.`
   )
+}
+
+/** A `<Portal>` brings its own mount function, so an app without one does not bundle it. */
+function mountPortal(vnode: VNode): Cleanup {
+  const { _mount } = vnode.props as Partial<PortalVNodeProps>
+  if (_mount) return _mount(vnode.props as unknown as PortalVNodeProps, mountRoot, setupDelegation, portalHost)
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(
+      '[Pyreon] A vnode of the Portal type was built by hand, so it renders nothing. Use `<Portal>` or `Portal({ target, children })` ' +
+        'from `@pyreon/core`.',
+    )
+  }
+
+  return noop
 }
 
 // ─── Element ─────────────────────────────────────────────────────────────────
@@ -723,7 +694,7 @@ function mountComponent(
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     _abortOwnerFrame(ownerFrame)
-    scope.stop()
+    scope.dispose()
     reportError({
       component: componentName,
       phase: 'setup',
@@ -731,7 +702,7 @@ function mountComponent(
       timestamp: Date.now(),
       props: vnode.props as Record<string, unknown>,
     })
-    const handled = dispatchToErrorBoundary(err)
+    const handled = dispatchToErrorBoundary(err, true)
     if (!handled) {
       console.error(`[Pyreon] <${componentName}> threw during setup:`, err)
     }
@@ -789,7 +760,7 @@ function mountComponent(
     // Below a `<Suspense>` (at any depth), an async component suspends the
     // boundary until it settles — the same contract `lazy()` follows. Resolved
     // with the component's own scope as owner, so the NEAREST boundary answers.
-    useContext(SuspenseBoundaryContext)?.register(output)
+    useContext(SuspenseBoundaryContext)?.register(output, scope)
     // The owner the resolved subtree mounts under: this scope if the setup
     // provided before its first await, the parent's otherwise. `null` once
     // unmounted: a promise that never settles must not keep the page it was on.
@@ -802,7 +773,7 @@ function mountComponent(
         const owners = underOwners
         // The placeholder's LIVE parent, not the one captured at setup: while
         // another load keeps an enclosing `<Suspense>` pending, its content
-        // (placeholder included) sits in an off-screen fragment.
+        // (placeholder included) sits in an off-screen element.
         const liveParent = placeholder.parentNode
         if (owners === null || liveParent === null) return
         try {
@@ -873,7 +844,7 @@ function mountComponent(
       underOwners = null
       resolvedCleanup()
       if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder)
-      scope.stop()
+      scope.dispose()
     }
   }
 
@@ -899,16 +870,13 @@ function mountComponent(
       if (boundary !== null) {
         const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild)
         const inner = subtreeCleanup
-        subtreeCleanup = () => {
-          inner()
-          detach()
-        }
+        subtreeCleanup = () => detach(inner)
       }
     }
   } catch (err) {
     if (process.env.NODE_ENV !== 'production') _mountingStack!.pop()
     _abortOwnerFrame(ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
@@ -952,23 +920,7 @@ function mountComponent(
   // Fire onMount hooks inline — effects created inside are tracked by the scope.
   // Lazy-allocate mountCleanups only when an onMount callback returns a cleanup fn.
   let mountCleanups: Cleanup[] | null = null
-  if (hooks.mount) {
-    for (const fn of hooks.mount) {
-      try {
-        let cleanup: (() => void) | undefined
-        scope.runInScope(() => {
-          cleanup = fn() as (() => void) | undefined
-        })
-        if (cleanup) {
-          if (mountCleanups === null) mountCleanups = []
-          mountCleanups.push(cleanup)
-        }
-      } catch (err) {
-        console.error(`[Pyreon] Error in onMount hook of <${componentName}>:`, err)
-        reportError({ component: componentName, phase: 'mount', error: err, timestamp: Date.now() })
-      }
-    }
-  }
+  if (hooks.mount) mountCleanups = runMountHooks(hooks.mount, scope, componentName)
 
   // Subtree fully mounted (incl. onMount) — restore the parent owner so this
   // component's siblings resolve their own context, not this component's.
@@ -997,11 +949,33 @@ function mountComponent(
 
   return () => {
     if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
     runUnmountHooks(hooks.unmount, componentName)
     runUnmountHooks(mountCleanups, componentName)
   }
+}
+
+/** Run a component's `onMount` hooks in its scope. Gives back the cleanups they returned, or `null`. One that throws never stops the others. */
+export function runMountHooks(fns: NonNullable<LifecycleHooks['mount']>, scope: EffectScope, componentName: string): Cleanup[] | null {
+  let cleanups: Cleanup[] | null = null
+  for (const fn of fns) {
+    try {
+      let cleanup: (() => void) | undefined
+      scope.runInScope(() => {
+        cleanup = fn() as (() => void) | undefined
+      })
+      if (cleanup) {
+        if (cleanups === null) cleanups = []
+        cleanups.push(cleanup)
+      }
+    } catch (err) {
+      console.error(`[Pyreon] Error in onMount hook of <${componentName}>:`, err)
+      reportError({ component: componentName, phase: 'mount', error: err, timestamp: Date.now() })
+    }
+  }
+
+  return cleanups
 }
 
 /**
@@ -1069,7 +1043,7 @@ export function devSetupOwner(parentOwner: EffectScope | null, compId: string): 
 function leanUnmount(scope: EffectScope, subtreeCleanup: Cleanup, compId: string | undefined): Cleanup {
   return () => {
     if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
   }
 }
@@ -1579,6 +1553,10 @@ function mountAccessorChild(
     core?.dispose()
     if (text !== null) detachNode(text)
   }
+}
+
+function mountFragment(vnode: VNode & Partial<LiveFragment>, parent: Node, anchor: Node | null): Cleanup {
+  return vnode._mount ? vnode._mount(parent, anchor) : mountChildren(vnode.children ?? [], parent, anchor)
 }
 
 function mountChildren(children: VNodeChild[], parent: Node, anchor: Node | null): Cleanup {

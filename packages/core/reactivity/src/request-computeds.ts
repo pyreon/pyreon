@@ -55,9 +55,9 @@ export interface RequestComputeds {
 
 /** @internal How the renderer knows its requests. */
 export interface RequestHost {
-  /** The owner scope of the current request, without counting as a read of it. */
+  /** The scope that owns the values of the current request, without counting as a read of it. */
   current(): EffectScope | null
-  /** Run `fn` inside `request`, or outside every request (`null`). */
+  /** Run `fn` inside `request`, or outside every request (`null`): right away where the reader is there already. */
   runIn<T>(request: EffectScope | null, fn: () => T): T
 }
 
@@ -242,10 +242,7 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       // Only a source marks a computed again, so one with sources had a value.
       const hadValue = read._deps.length > 0
       const home = requestOf.get(read)
-      const run =
-        home === undefined || home === (host.current() ?? noRequest)
-          ? fn
-          : () => host.runIn(home === noRequest ? null : (home as EffectScope), fn)
+      const run = home === undefined ? fn : () => host.runIn(home === noRequest ? null : (home as EffectScope), fn)
       let next = undefined as T
       let error: { thrown: unknown } | undefined
       try {

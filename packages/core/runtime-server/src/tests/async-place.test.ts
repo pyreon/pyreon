@@ -38,7 +38,7 @@ const RANGE = '<b>x</b><!--$pae-->'
 
 async function streamed(page: VNode): Promise<string> {
   let html = ''
-  const reader = renderToStream(page).getReader()
+  const reader = renderToStream(page).pipeThrough(new TextDecoderStream()).getReader()
   for (let part = await reader.read(); !part.done; part = await reader.read()) html += part.value
 
   return html
@@ -205,15 +205,13 @@ describe('the number of an async component', () => {
   it('starts again behind <Suspense>', async () => {
     const page = h('p', null, nothing, h(Suspense, { fallback: 'wait' }, 'a'), async)
     expect(await renderToString(page)).toBe(`<p><!--$-->a<!--/$--><!--$pas-->${RANGE}</p>`)
-    expect(await streamed(page)).toContain('wait</div><!--$pas-->')
+    expect(await streamed(page)).toContain('wait<!--/$--><!--$pas-->')
   })
 
   it('starts again in the content of <Suspense>', async () => {
     const page = h('p', null, nothing, h(Suspense, { fallback: 'wait' }, h(Kids, null, async)))
     expect(await renderToString(page)).toBe(`<p><!--$--><!--$pas1-->${RANGE}<!--/$--></p>`)
-    expect(await streamed(page)).toContain(
-      `<template id="pyreon-t-0"><!--$--><!--$pas1-->${RANGE}<!--/$--></template>`,
-    )
+    expect(await streamed(page)).toContain(`<template id="pyreon-t-0"><!--$pas1-->${RANGE}</template>`)
   })
 
   // What the compiler writes for the server: the holes of a template are rendered
@@ -234,6 +232,19 @@ describe('the number of an async component', () => {
       () =>
         _ssrDeferred(() => _ssr(['<p>', '<i></i>', '</p>'], _ssrNode(nothing), _ssrNode(async))),
       `<p><i></i><!--$pas-->${RANGE}</p>`,
+    ],
+    [
+      'with an element between that goes out as one string',
+      () =>
+        _ssrDeferred(() =>
+          _ssr(
+            ['<p>', '<svg>', '</svg>', '</p>'],
+            _ssrNode(nothing),
+            _ssrNode(nothing, 's'),
+            _ssrNode(async),
+          ),
+        ),
+      `<p><svg></svg><!--$pas-->${RANGE}</p>`,
     ],
     [
       'with an empty text between',

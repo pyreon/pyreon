@@ -28,6 +28,14 @@ describe('toKebabCase', () => {
     expect(toKebabCase('MSTransform')).toBe('-m-s-transform')
   })
 
+  test('gives the names of a vendor their first dash', () => {
+    expect(toKebabCase('WebkitLineClamp')).toBe('-webkit-line-clamp')
+    expect(toKebabCase('MozAppearance')).toBe('-moz-appearance')
+    // The one that is written in lower case, as in the DOM and in React.
+    expect(toKebabCase('msOverflowStyle')).toBe('-ms-overflow-style')
+    expect(toKebabCase('msimilar')).toBe('msimilar')
+  })
+
   test('handles leading lowercase with single word', () => {
     expect(toKebabCase('opacity')).toBe('opacity')
   })
@@ -47,6 +55,7 @@ describe('normalizeStyleValue', () => {
     expect(normalizeStyleValue('flexGrow', 1)).toBe('1')
     expect(normalizeStyleValue('fontWeight', 700)).toBe('700')
     expect(normalizeStyleValue('lineHeight', 1.5)).toBe('1.5')
+    expect(normalizeStyleValue('WebkitLineClamp', 2)).toBe('2')
     expect(normalizeStyleValue('order', 3)).toBe('3')
     expect(normalizeStyleValue('columns', 2)).toBe('2')
     expect(normalizeStyleValue('flex', 1)).toBe('1')

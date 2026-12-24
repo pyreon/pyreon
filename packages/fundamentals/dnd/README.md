@@ -4,7 +4,7 @@
 
 Signal-driven drag and drop over `@atlaskit/pragmatic-drag-and-drop`.
 
-A small Pyreon-native wrapper over Atlassian's `pragmatic-drag-and-drop` (the same library Trello / Jira ship with). pdnd handles the native-event lifecycle, hit-testing, and edge detection; `@pyreon/dnd` adapts every state field into a Pyreon signal (`isDragging` / `isOver` / `activeId` / `overEdge` / `dragData`) so consumers compose with `effect` / `computed` / JSX without re-bridging. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering, native-file drop with MIME / count filtering, and a global drag monitor for overlays / analytics.
+A small Pyreon-native wrapper over Atlassian's `pragmatic-drag-and-drop` (the same library Trello / Jira ship with). pdnd handles the native-event lifecycle and hit-testing, @pyreon/dnd computes the closest edge itself; `@pyreon/dnd` adapts every state field into a Pyreon signal (`isDragging` / `isOver` / `activeId` / `overEdge` / `dragData`) so consumers compose with `effect` / `computed` / JSX without re-bridging. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering, native-file drop with MIME / count filtering, and a global drag monitor for overlays / analytics.
 
 ## Install
 
@@ -33,7 +33,7 @@ function Card(props: { card: { id: string; title: string } }) {
 function DropZone() {
   const { ref, isOver } = useDroppable({
     canDrop: (data) => data.type === 'card',
-    onDrop: (data, { edge }) => acceptCard(data.id as string, edge),
+    onDrop: (data, { edge }) => console.log('dropped', data.id, edge),
   })
 
   return (
@@ -229,7 +229,7 @@ const { ref: dropRef, isOver, overEdge } = useDroppable({
 
 The payload crosses as JSON, so the two hooks share no type: a draggable carries the object literal it was written with, and a droppable decodes it into the type its `onDrop` / `canDrop` source parameter is **annotated** with (`(src: Card) => …` — required, and reported when missing). Honest limits, each reported by name at the declaration: SwiftUI reports no drag start / end / cancel callback, so `onDragStart` / `onDragEnd` do not lower and `isDragging` clears on the next drop (not on a cancelled drag); `onDragEnter` cannot receive the source (read `isOver()`); `canDrop` runs when the drop lands, not while hovering; `preview`, `handle`, `element` and `sticky` are not used natively. `useDragMonitor` and `useFileDrop` have no native lowering.
 
-The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

@@ -25,8 +25,11 @@ export interface ValidateOptions {
   readonly augment?: readonly StubAugmentation[] | undefined
 }
 
-/** Whether Swift text uses the `@Observable` macro; a comment that names it does not. */
-export const usesObservable = (text: string): boolean => /@Observable\b/.test(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))
+/**
+ * Whether Swift text uses the `@Observable` macro: an attribute at the start of a line. Comments are not cut out for it, since
+ * `/*` stands in strings too (`"image/*"`).
+ */
+export const usesObservable = (text: string): boolean => /^[ \t]*(?:@\w+(?:\([^)\n]*\))?[ \t]+)*@Observable\b/m.test(text)
 
 /**
  * The import that a Swift file with this text needs for `@Observable`, or `''`. Imports count per file, and macOS finds the

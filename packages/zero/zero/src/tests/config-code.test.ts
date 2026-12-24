@@ -7,18 +7,19 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createHandler } from '@pyreon/server'
+import { createHandler, wrapServer } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { securityHeaders, varyEncoding } from '../cache'
 import { compressionMiddleware } from '../compression'
 import { type ConfigCode, configCode, configCodeProblem, CREATE_SERVER_ONLY, type EntryCode, GENERATED_ENTRY, ISR_HANDLER_ONLY, judgeConfigCode } from '../config-code'
 import { corsMiddleware } from '../cors'
 import { cspMiddleware } from '../csp'
-import { createServer, PIPELINE_OPTIONS, type PipelineTaggedHandler } from '../entry-server'
+import { createServer } from '../entry-server'
 import { checkEntry, checkOtherBuild, findServerEntry, readEntrySource, reportBundle, warnInDev } from '../entry-source'
-import { createISRHandler } from '../isr'
+import { createISRHandler, createMemoryStore } from '../isr'
 import { loggerMiddleware } from '../logger'
 import { serializeServerConfig } from '../server-config'
+import { zeroServerParts } from '../server-parts'
 import type { ZeroConfig } from '../types'
 
 const deny = () => new Response('denied', { status: 401 })
@@ -94,9 +95,9 @@ describe('judgeConfigCode', () => {
       'the other cache options',
       isr('store', 'revalidateRequest', 'tagsForRequest'),
       entry({ isr: ['store'] }),
-      { ...nothing, warn: ['isr.revalidateRequest', 'isr.tagsForRequest'] },
+      { ...nothing, refuse: ['isr.revalidateRequest', 'isr.tagsForRequest'] },
     ],
-    ['cache options the source does not say', isr('cacheKey', 'store'), entry({ isr: 'unknown' }), { ...nothing, unknown: ['isr.cacheKey'] }],
+    ['cache options the source does not say', isr('cacheKey', 'store'), entry({ isr: 'unknown' }), { ...nothing, unknown: ['isr.cacheKey', 'isr.store'] }],
   ])('%s', (_name, code, own, expected) => {
     expect(judgeConfigCode(code, own)).toEqual(expected)
   })
@@ -125,12 +126,12 @@ describe('the server compares when it starts', () => {
   it('refuses without security headers, and warns without a logger', () => {
     expect(start({ mode: 'ssr', middleware: [securityHeaders()] }, { middleware: [loggerMiddleware()] })).toThrow('zero({ middleware })')
     expect(start({ mode: 'ssr', middleware: [loggerMiddleware()] }, {})).not.toThrow()
-    expect(warnings()).toEqual([expect.stringMatching(/zero\(\{ middleware \}\)[^]*config: \{ middleware: \[…\] \}[^]*an error in 0\.60/)])
+    expect(warnings()).toEqual([expect.stringMatching(/zero\(\{ middleware \}\)[^]*config: \{ middleware: \[…\] \}/)])
   })
 
   it('refuses without a cache rule, and names only what is missing', () => {
     expect(start(keyed, {})).toThrow('zero({ isr: { responseFilter, cacheKey } })')
-    expect(start(keyed, { config: { isr: { revalidate: 60, cacheKey } } })).toThrow('  config: { isr: { revalidate: …, responseFilter: … } },')
+    expect(start(keyed, { config: { isr: { revalidate: 60, cacheKey } } })).toThrow('  config: { isr: { responseFilter: … } },')
     expect(start(keyed, { config: { isr: { revalidate: 60, cacheKey, responseFilter: undefined } } })).toThrow('zero({ isr: { responseFilter } })')
   })
 
@@ -141,14 +142,12 @@ describe('the server compares when it starts', () => {
     // A route with a cache of its own in an SSR app.
     const routes = [{ path: '/a', component: () => null, meta: { renderMode: 'isr' as const } }]
     expect(() => createServer({ routes })).toThrow('Pass it to createServer')
-    // A cache around the server, zero's or the one below it.
+    // A cache around the server of the package below zero.
     const plain = createHandler({ App: () => null, routes: [] })
-    expect(() => createISRHandler(plain, { revalidate: 60 })).toThrow('Pass it to createISRHandler')
-    const server = createServer({ routes: [] })
-    expect(() => createISRHandler(server, { revalidate: 60 })).toThrow(
-      /createISRHandler\(handler, \{ …, responseFilter: …, cacheKey: … \}\)[^]*If your server already does this in another way/,
+    expect(() => createISRHandler(plain, { revalidate: 60 })).toThrow(
+      /Pass it to createISRHandler[^]*createISRHandler\(handler, \{ …, responseFilter: …, cacheKey: … \}\)[^]*If your server already does this in another way/,
     )
-    expect(() => createISRHandler(server, { revalidate: 60, cacheKey, responseFilter: () => true })).not.toThrow()
+    expect(() => createISRHandler(plain, { revalidate: 60, cacheKey, responseFilter: () => true })).not.toThrow()
     expect(warnings().filter((text) => text.includes('vite.config'))).toEqual([])
   })
 
@@ -170,8 +169,9 @@ describe('the server compares when it starts', () => {
 
   it('hands `zero dev` the middleware of both, in the order production runs them', () => {
     const first = () => undefined
-    const server = createServer({ routes: [], config: { middleware: [first] }, middleware: [deny] }) as PipelineTaggedHandler
-    expect(server[PIPELINE_OPTIONS]?.middleware).toEqual([first, deny])
+    const server = createServer({ routes: [], config: { middleware: [first] }, middleware: [deny] })
+    expect(zeroServerParts(server)?.pipeline?.middleware).toEqual([first, deny])
+    expect(zeroServerParts(wrapServer(server, (req) => server(req)))?.pipeline?.middleware).toEqual([first, deny])
   })
 
   it('warns when the entry has middleware of its own', () => {
@@ -179,9 +179,16 @@ describe('the server compares when it starts', () => {
     expect(warnings()).toEqual([expect.stringMatching(/zero\(\{ middleware \}\) in vite\.config\.ts does not reach .* remove it from zero/)])
   })
 
-  it('warns about an option that is not a rule', () => {
-    expect(start({ mode: 'isr', isr: { revalidate: 60, tagsForRequest: () => ['a'] } }, {})).not.toThrow()
-    expect(warnings().filter((text) => text.includes('vite.config'))).toEqual([expect.stringMatching(/isr: \{ tagsForRequest \}[^]*an error in 0\.60/)])
+  it.each(['store', 'tagsForRequest', 'revalidateRequest'] as const)('refuses without isr.%s, and says where it belongs', (name) => {
+    const own = { store: createMemoryStore(), tagsForRequest: () => ['a'], revalidateRequest: (req: Request) => req }
+    const config: ZeroConfig = { mode: 'isr', isr: { revalidate: 60, [name]: own[name] } }
+    expect(start(config, {})).toThrow(
+      new RegExp(`zero\\(\\{ isr: \\{ ${name} \\} \\}\\) in vite\\.config\\.ts does not reach the server[^]*createServer in src/entry-server\\.ts[^]*  config: \\{ isr: \\{ ${name}: … \\} \\},`),
+    )
+    expect(start(config, { config: { isr: { revalidate: 60, [name]: own[name] } } })).not.toThrow()
+    // No cache in this server.
+    expect(start({ ...config, mode: 'ssr' }, {})).not.toThrow()
+    expect(warnings().filter((text) => text.includes('vite.config'))).toEqual([])
   })
 })
 
@@ -271,8 +278,8 @@ describe('readEntrySource', () => {
     }
   })
 
-  it('the create-zero template sets headers only', () => {
-    expect(readEntrySource(TEMPLATE)).toEqual({ ...GENERATED_ENTRY, middleware: 'headers' })
+  it('the create-zero template lists no middleware: the zero config sets the headers', () => {
+    expect(readEntrySource(TEMPLATE)).toEqual(GENERATED_ENTRY)
   })
 
   it('an entry without createServer, with two, or one that does not parse, says nothing', () => {
@@ -394,19 +401,18 @@ describe('the server entry of an app', () => {
     }
   })
 
-  it('is one file: .ts comes first with a warning, and .tsx beside .js is an error in an app with a server', () => {
-    write('entry-server.js', SERVER)
-    write('entry-server.ts', TEMPLATE)
-    expect(find()).toEqual(['src/entry-server.ts', [expect.stringMatching(/uses src\/entry-server\.ts and not src\/entry-server\.js.*an error in 0\.60/)]])
+  it('is one file: a second server is an error in an app with a server, and a warning without one', () => {
+    const FILES = ['entry-server.ts', 'entry-server.tsx', 'entry-server.js']
+    for (const names of [FILES.slice(0, 2), [FILES[0]!, FILES[2]!], FILES.slice(1), FILES]) {
+      const files = names.map((name) => write(name, SERVER))
+      const text = `This app has ${files.length} server entries: ${files.join(', ')}. Only one can be the server: keep one and remove the rest.`
+      for (const mode of ['ssr', 'isr', undefined] as const) expect(() => find(mode ? { mode } : {}), text).toThrow(text)
+      for (const mode of ['ssg', 'spa'] as const) expect(find({ mode })).toEqual([files[0], [`[Pyreon] ${text}`]])
+      for (const file of files) rmSync(join(root, file))
+    }
+    write('entry-server.ts', SERVER)
     write('entry-server.js', 'export const render = () => null')
     expect(find()).toEqual(['src/entry-server.ts', []])
-
-    rmSync(join(root, 'src/entry-server.ts'))
-    write('entry-server.js', SERVER)
-    write('entry-server.tsx', SERVER)
-    const both = '2 server entries: src/entry-server.tsx and src/entry-server.js'
-    for (const mode of ['ssr', 'isr'] as const) expect(() => find({ mode })).toThrow(both)
-    for (const mode of ['ssg', 'spa'] as const) expect(find({ mode })).toEqual(['src/entry-server.tsx', [expect.stringContaining(both)]])
   })
 
   it('stops the build when there is none, with the whole file to create', () => {
@@ -457,7 +463,7 @@ describe('the server entry of an app', () => {
     const line = (what: string) =>
       `[Pyreon] The build cannot tell from src/entry-server.ts whether ${what} of zero({ … }). The server compares when it starts, and does not start without it.`
     const middleware = line('createServer gets the middleware')
-    const rules = line('the ISR cache gets the `cacheKey` and `responseFilter`')
+    const rules = line('the ISR cache gets the `cacheKey`, `responseFilter`')
 
     it('createServer compares its middleware, and the options of its cache when it has one', async () => {
       expect(await report([CREATE_SERVER_ONLY])).toEqual([middleware])
@@ -481,6 +487,11 @@ describe('the server entry of an app', () => {
 
   it('needs the cache options when createServer has a cache', () => {
     expect(() => checkEntry(keyed, root, undefined, true)).toThrow('zero({ isr: { cacheKey } })')
+    const tagged: ZeroConfig = { isr: { revalidate: 60, store: createMemoryStore(), tagsForRequest: () => [], revalidateRequest: (req) => req } }
+    expect(() => checkEntry(tagged, root, undefined, true)).toThrow(/zero\(\{ isr: \{ store, revalidateRequest, tagsForRequest \} \}\)[^]*Create src\/entry-server\.ts/)
+    const own = write('entry-server.ts', `${FROM_ZERO}\nexport default createServer({ routes, config: { isr: { store } } })`)
+    expect(() => checkEntry(tagged, root, own, true)).toThrow(/zero\(\{ isr: \{ revalidateRequest, tagsForRequest \} \}\)[^]*Pass it to createServer in src\/entry-server\.ts/)
+    rmSync(join(root, own))
     expect(warnings()).toEqual([])
     expect(checkEntry(keyed, root, undefined, false)?.code).toEqual({ options: ['isr.cacheKey'], middleware: 'none' })
     // An entry may have a cache around its server.
@@ -497,7 +508,7 @@ describe('the server entry of an app', () => {
     }
     expect(await dev(guarded)).toEqual([expect.stringMatching(/zero\(\{ middleware \}\)[^]*Create src\/entry-server\.ts[^]*The build stops until this is done\./)])
     expect(await dev({ mode: 'ssg', middleware: [deny] })).toEqual([expect.stringContaining("`mode: 'ssg'` writes static files")])
-    expect(await dev({ ...keyed, mode: 'isr' })).toEqual([expect.stringContaining('config: { isr: { revalidate: …, cacheKey: … } }')])
+    expect(await dev({ ...keyed, mode: 'isr' })).toEqual([expect.stringContaining('config: { isr: { cacheKey: … } }')])
     // A route with a cache in an SSR app.
     expect(await dev({ ...keyed, mode: 'ssr' })).toEqual([expect.stringContaining('no ISR cache')])
     mkdirSync(join(root, 'src/routes'))
@@ -510,8 +521,8 @@ describe('the server entry of an app', () => {
 
   it('the lines it prints are an entry the build reads back as complete', () => {
     const lines = configCodeProblem(['middleware', 'isr.cacheKey'], 'new file').split('\n').filter((line) => line.startsWith('  ')).join('\n')
-    const written = lines.replace('[…]', '[guard]').replace('revalidate: …', 'revalidate: 60').replace('cacheKey: …', 'cacheKey: byHost')
-    expect(readEntrySource(written)).toEqual({ middleware: 'none', configMiddleware: 'decides', isr: ['revalidate', 'cacheKey'] })
+    const written = lines.replace('[…]', '[guard]').replace('cacheKey: …', 'cacheKey: byHost')
+    expect(readEntrySource(written)).toEqual({ middleware: 'none', configMiddleware: 'decides', isr: ['cacheKey'] })
   })
 })
 

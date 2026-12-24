@@ -3,7 +3,7 @@ import { type ComponentFn, h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _currentRequest } from '@pyreon/runtime-server/internal'
 import { expect, test } from 'vitest'
-import { ref, watch, watchEffect } from '../index'
+import { ref, watch, watchEffect, watchSyncEffect } from '../index'
 import { jsx } from '../jsx-runtime'
 
 const tick = (ms = 2) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -33,13 +33,26 @@ async function twoPages(watch: (report: () => void) => void, write: () => void) 
   return seen
 }
 
-test('watch', async () => {
+test('a watcher that follows on a server runs in its own page', async () => {
   const count = ref(0)
-  const seen = await twoPages((report) => void watch(count, report), () => count.value++)
+  const seen = await twoPages((report) => void watch(count, report, { flush: 'sync' }), () => count.value++)
   expect(seen).toEqual({ '/anna': ['/anna'], '/ben': ['/ben'] })
 })
 
-test('watchEffect', async () => {
+test('watchSyncEffect', async () => {
+  const count = ref(0)
+  const seen = await twoPages(
+    (report) =>
+      void watchSyncEffect(() => {
+        void count.value
+        report()
+      }),
+    () => count.value++,
+  )
+  expect(seen).toEqual({ '/anna': ['/anna', '/anna'], '/ben': ['/ben', '/ben'] })
+})
+
+test('watchEffect runs once on a server, in its own page', async () => {
   const count = ref(0)
   const seen = await twoPages(
     (report) =>
@@ -49,5 +62,11 @@ test('watchEffect', async () => {
       }),
     () => count.value++,
   )
-  expect(seen).toEqual({ '/anna': ['/anna', '/anna'], '/ben': ['/ben', '/ben'] })
+  expect(seen).toEqual({ '/anna': ['/anna'], '/ben': ['/ben'] })
+})
+
+test('any other watcher does not start on a server', async () => {
+  const count = ref(0)
+  const seen = await twoPages((report) => void watch(count, report), () => count.value++)
+  expect(seen).toEqual({ '/anna': [], '/ben': [] })
 })

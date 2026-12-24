@@ -472,4 +472,6 @@ export default /* @__PURE__ */ Object.assign(Component, {
   displayName: name,
   pkgName: PKG_NAME,
   PYREON__COMPONENT: name,
+  // `class` and `ref` go to the same tag as they are (see `passesClass` in the styler).
+  passesClass: true,
 })

@@ -10,97 +10,55 @@ import type { VNodeChild } from '@pyreon/core'
  * import. `REACT_DOM_SURFACE` in the tests locks the list.
  */
 import { safeAttrText } from '@pyreon/core/internal'
-import { batch, isServer } from '@pyreon/reactivity'
+import { isServer } from '@pyreon/reactivity'
 import { hydrateRoot as pyreonHydrateRoot, mount } from '@pyreon/runtime-dom'
+import { endRootOf, hydrateInto, renderInto, type Root, rootOf } from '@pyreon/runtime-dom/compat'
 
-export { createPortal, flushSync, version } from './index'
+export { createPortal, version } from './index'
+export { flushSync, unstable_batchedUpdates } from '@pyreon/runtime-dom/compat'
 
-/** React's `unstable_batchedUpdates` — Pyreon's `batch()` (one flush for the writes inside `fn`). */
-export function unstable_batchedUpdates<A, R>(fn: (a: A) => R, a?: A): R {
-  let out!: R
-  batch(() => {
-    out = fn(a as A)
-  })
-  return out
-}
-
-/** The object `createRoot` / `hydrateRoot` return. */
-export interface Root {
-  render: (element: VNodeChild) => void
-  unmount: () => void
-}
+export type { Root }
 
 /**
- * Drop-in for React 18's `createRoot(container).render(element)`.
+ * Drop-in for React 18's `createRoot(container).render(element)`. A later
+ * `render` updates the tree in place.
  *
  * @example
  * import { createRoot } from "@pyreon/react-compat/dom"
  * createRoot(document.getElementById("app")!).render(<App />)
  */
 export function createRoot(container: Element): Root {
-  let cleanup: (() => void) | null = null
-  return {
-    render(element: VNodeChild) {
-      if (cleanup) cleanup()
-      cleanup = mount(element, container as HTMLElement)
-    },
-    unmount() {
-      if (cleanup) {
-        cleanup()
-        cleanup = null
-      }
-    },
-  }
+  return rootOf((view) => mount(view, container as HTMLElement))
 }
 
 /**
  * React 18's `hydrateRoot(container, initialChildren)` — adopts the server
- * markup in `container` and returns a root. A later `root.render(next)`
- * replaces the hydrated tree (Pyreon re-mounts; there is no reconciler).
+ * markup in `container` and returns a root.
  */
 export function hydrateRoot(
   container: Element,
   initialChildren: VNodeChild,
   _options?: unknown,
 ): Root {
-  let cleanup: (() => void) | null = pyreonHydrateRoot(container, initialChildren)
-  return {
-    render(element: VNodeChild) {
-      if (cleanup) cleanup()
-      cleanup = mount(element, container as HTMLElement)
-    },
-    unmount() {
-      if (cleanup) {
-        cleanup()
-        cleanup = null
-      }
-    },
-  }
+  return rootOf((view) => pyreonHydrateRoot(container, view), { view: initialChildren })
 }
 
-// Legacy (React 17) root API. Keyed WEAKLY by container: an entry lives as long
-// as the container element, and `unmountComponentAtNode` / a re-render remove it.
-const legacyRoots = new WeakMap<Element, () => void>()
-
-/** React 17's `render(element, container)`. Rendering into the same container again replaces the tree. */
+/**
+ * React 17's `render(element, container)`: done when it returns. Rendering into
+ * the same container again updates the tree.
+ */
 export function render(element: VNodeChild, container: Element): void {
-  legacyRoots.get(container)?.()
-  legacyRoots.set(container, mount(element, container as HTMLElement))
+  renderInto(container, element, () => createRoot(container))
 }
 
 /** React 17's `hydrate(element, container)`. */
 export function hydrate(element: VNodeChild, container: Element): void {
-  legacyRoots.get(container)?.()
-  legacyRoots.set(container, pyreonHydrateRoot(container, element))
+  hydrateInto(container, element, () => hydrateRoot(container, element))
 }
 
 /** React 17's `unmountComponentAtNode(container)` — `true` if a tree rendered by `render` / `hydrate` was removed. */
 export function unmountComponentAtNode(container: Element): boolean {
-  const cleanup = legacyRoots.get(container)
-  if (!cleanup) return false
-  legacyRoots.delete(container)
-  cleanup()
-  return true
+  return endRootOf(container)
 }
 
 /** Removed in React 19; Pyreon has no component instances to resolve. */
@@ -113,6 +71,9 @@ export function findDOMNode(_instance: unknown): never {
 }
 
 // ─── Form-action status (React 19) ───────────────────────────────────────────
+
+/** The name `useActionState` had before React 19. */
+export { useActionState as useFormState } from './index'
 
 /** Not provided: Pyreon has no `<form action={fn}>` runtime to report on. */
 export function useFormStatus(): never {
@@ -242,3 +203,6 @@ export function preinitModule(href: string, options: HintOptions = {}): void {
     { crossOrigin: options.crossOrigin, integrity: options.integrity, nonce: options.nonce },
   )
 }
+
+// `import ReactDOM from 'react-dom'` and `'react-dom/client'`: the default import is the module itself.
+export * as default from './dom'

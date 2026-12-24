@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import * as QueryCore from '@tanstack/query-core'
@@ -6,14 +7,12 @@ import {
   dehydrate,
   HydrationBoundary,
   QueryClientProvider,
-  QuerySuspense,
   skipToken,
   useMutation,
   useMutationState,
   usePrefetchInfiniteQuery,
   usePrefetchQuery,
   useQuery,
-  useSuspenseQueries,
 } from '../index'
 
 // ─── Helpers (mirror query.test.tsx) ────────────────────────────────────────
@@ -135,13 +134,13 @@ describe('skipToken', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery<string>(() => ({
             queryKey: ['skip-token-test'],
             queryFn: skipToken,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -175,7 +174,7 @@ describe('HydrationBoundary', () => {
     const unmount = mount(
       <QueryClientProvider client={clientClient}>
         <HydrationBoundary state={state}>
-          {() => {
+          {h(() => {
             query = useQuery(() => ({
               queryKey: ['hb-user'],
               queryFn: async () => {
@@ -185,7 +184,7 @@ describe('HydrationBoundary', () => {
               staleTime: Infinity,
             }))
             return null
-          }}
+          }, null)}
         </HydrationBoundary>
       </QueryClientProvider>,
       el,
@@ -206,10 +205,10 @@ describe('HydrationBoundary', () => {
     const unmount = mount(
       <QueryClientProvider client={client}>
         <HydrationBoundary>
-          {() => {
+          {h(() => {
             ran = true
             return null
-          }}
+          }, null)}
         </HydrationBoundary>
       </QueryClientProvider>,
       el,
@@ -254,14 +253,14 @@ describe('useMutationState', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           pending = useMutationState<string>(() => ({
             filters: { status: 'pending' },
             select: (m) => m.state.variables as string,
           }))
           mut = useMutation<string, Error, string>({ mutationFn: () => promise })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -290,11 +289,11 @@ describe('useMutationState', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           all = useMutationState()
           mut = useMutation<string, Error, void>({ mutationFn: async () => 'done' })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -320,13 +319,13 @@ describe('usePrefetchQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           usePrefetchQuery(() => ({
             queryKey: ['pf-new'],
             queryFn: async () => 'fetched',
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -346,7 +345,7 @@ describe('usePrefetchQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           usePrefetchQuery(() => ({
             queryKey: ['pf-cached'],
             queryFn: async () => {
@@ -355,7 +354,7 @@ describe('usePrefetchQuery', () => {
             },
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -375,7 +374,7 @@ describe('usePrefetchInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           usePrefetchInfiniteQuery(() => ({
             queryKey: ['pfi'],
             queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`p${pageParam}`),
@@ -383,7 +382,7 @@ describe('usePrefetchInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -404,7 +403,7 @@ describe('usePrefetchInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           usePrefetchInfiniteQuery(() => ({
             queryKey: ['pfi-cached'],
             queryFn: () => {
@@ -415,7 +414,7 @@ describe('usePrefetchInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -424,131 +423,6 @@ describe('usePrefetchInfiniteQuery', () => {
     expect(calls).toBe(0)
     const data = client.getQueryData(['pfi-cached']) as { pages: string[] } | undefined
     expect(data?.pages).toEqual(['existing'])
-    unmount()
-    el.remove()
-  })
-})
-
-// ─── useSuspenseQueries ──────────────────────────────────────────────────────
-
-describe('useSuspenseQueries', () => {
-  it('aggregates queries; children render only when ALL succeed', async () => {
-    const client = makeClient()
-    const d1 = deferred<string>()
-    const d2 = deferred<string>()
-    let agg: ReturnType<typeof useSuspenseQueries<string>> | undefined
-    let childrenData: string[] | null = null
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          agg = useSuspenseQueries<string>(() => [
-            { queryKey: ['sqs-a'], queryFn: () => d1.promise },
-            { queryKey: ['sqs-b'], queryFn: () => d2.promise },
-          ])
-          return (
-            <QuerySuspense query={agg} fallback="loading">
-              {() => {
-                childrenData = agg!.data()
-                return null
-              }}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await tick()
-    expect(agg!.isPending()).toBe(true)
-    expect(childrenData).toBeNull()
-
-    d1.resolve('A')
-    await d1.promise
-    await tick()
-    // One still pending → gate stays closed.
-    expect(agg!.isPending()).toBe(true)
-    expect(childrenData).toBeNull()
-
-    d2.resolve('B')
-    await d2.promise
-    await tick()
-    expect(agg!.isPending()).toBe(false)
-    expect(agg!.isError()).toBe(false)
-    expect(agg!.data()).toEqual(['A', 'B'])
-    expect(childrenData).toEqual(['A', 'B'])
-    unmount()
-    el.remove()
-  })
-
-  it('isError + error aggregate when a query fails', async () => {
-    const client = makeClient()
-    const d1 = deferred<string>()
-    const d2 = deferred<string>()
-    let agg: ReturnType<typeof useSuspenseQueries<string>> | undefined
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          agg = useSuspenseQueries<string>(() => [
-            { queryKey: ['sqs-err-a'], queryFn: () => d1.promise },
-            { queryKey: ['sqs-err-b'], queryFn: () => d2.promise },
-          ])
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    d1.resolve('ok')
-    d2.reject(new Error('boom'))
-    await d1.promise
-    await d2.promise.catch(() => {
-      /* expected */
-    })
-    await tick()
-
-    expect(agg!.isError()).toBe(true)
-    expect((agg!.error() as Error).message).toBe('boom')
-    unmount()
-    el.remove()
-  })
-
-  it('reactively re-evaluates when the queries signal changes', async () => {
-    const { signal } = await import('@pyreon/reactivity')
-    const client = makeClient()
-    const ids = signal([1])
-    let agg: ReturnType<typeof useSuspenseQueries<string>> | undefined
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          agg = useSuspenseQueries<string>(() =>
-            ids().map((id) => ({
-              queryKey: ['sqs-reactive', id],
-              queryFn: async () => `item-${id}`,
-            })),
-          )
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await tick(20)
-    expect(agg!.results()).toHaveLength(1)
-    expect(agg!.data()).toEqual(['item-1'])
-
-    ids.set([1, 2])
-    await tick(20)
-    expect(agg!.results()).toHaveLength(2)
-    expect(agg!.data()).toEqual(['item-1', 'item-2'])
     unmount()
     el.remove()
   })

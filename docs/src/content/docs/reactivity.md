@@ -527,7 +527,7 @@ effect(() => {
 
 ### Error Handling
 
-Unhandled errors inside effects are caught and reported via a configurable error handler:
+Errors in effects, computeds, bindings and `subscribe()` listeners go to one error handler, which you can set:
 
 ```ts
 import { setErrorHandler } from '@pyreon/reactivity'
@@ -542,13 +542,13 @@ Without a handler of yours, an error is reported like any uncaught error of the 
 One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
 
 - An error inside `effect()` goes to the error handler at once.
-- An error inside `computed()`, a DOM binding, a `renderEffect()` or a `subscribe()` listener goes to the error handler when the update is over. Code that reads the failed `computed()` gets its last value.
+- An error inside `computed()`, a DOM binding, a `renderEffect()` or a `subscribe()` listener goes to the error handler when the update is over. Code that reads the failed `computed()` gets its last value. After a [`resetScope()`](#signing-out-resetscope) that value could be the old user's, so the first time it is `undefined`.
 - The code inside a `batch()` is not a reader. If it throws, the caller of `batch()` gets that error, after the readers have run.
 - An error in the first run of a binding is thrown where the binding is made, so a component that cannot render fails in its mount.
 
 To look at the errors in a test, collect them: `setErrorHandler((err) => errors.push(err))`.
 
-Only an error of something that the same update removed is dropped: of a DOM binding that is not on the page any more, or of a `computed()` that nothing but removed content was reading. An error of an `effect()` is always reported.
+Only an error of something that the same update removed is dropped: of a DOM binding that is not on the page any more, or of a `computed()` that nothing reads any more, directly or through other computeds. Such a `computed()` runs again when it is next read, and reports what it throws then. That holds for one with an `equals` option too, which runs at the write: while nothing reads it, its error comes with the next read. An error of an `effect()` is always reported.
 
 ### Order: a condition runs before its content
 
@@ -617,7 +617,7 @@ const message = computed(() => (id() in users ? '' : `No user ${id()}`))
 
 ### renderEffect
 
-A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration, error handler overhead, and `onUpdate` notification. Returns a dispose function directly (not an Effect object, saving one allocation):
+A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration and `onUpdate` notification. An error in a later run goes to the error handler, as in `effect()`. Returns a dispose function directly (not an Effect object, saving one allocation):
 
 ```ts
 import { renderEffect } from '@pyreon/reactivity'
@@ -722,7 +722,7 @@ nextTick().then(() => {
 
 ## Watch
 
-Watch a reactive source and run a callback whenever it changes. More explicit than `effect` -- you specify exactly what to watch and get both old and new values. The callback also supports returning a cleanup function.
+Watch a reactive source and run a callback whenever it changes. To load data that follows a signal, use [`useQuery`](/docs/query) or [`createResource`](/docs/guides/data-fetching) instead. More explicit than `effect` -- you specify exactly what to watch and get both old and new values. The callback also supports returning a cleanup function.
 
 Only `source` is tracked. The callback runs untracked, so a signal it reads does not make it fire again; put every trigger in `source`. Effects the callback creates and `onCleanup` calls it makes belong to that run and are disposed before the next change and when the watcher stops.
 
@@ -733,10 +733,9 @@ const userId = signal(1)
 
 const stop = watch(
   () => userId(),
-  async (newId, oldId) => {
+  (newId, oldId) => {
     console.log(`Changed from ${oldId} to ${newId}`)
-    const data = await fetch(`/api/user/${newId}`)
-    setUser(await data.json())
+    localStorage.setItem('last-user', String(newId))
   },
 )
 
@@ -835,7 +834,7 @@ A lightweight reactive cell -- a class-based alternative to `signal()`. Cells us
 Use cells when you need reactive state with manual subscriptions rather than automatic tracking. They are ideal for keyed list reconcilers and internal framework plumbing.
 
 ```ts
-import { cell, Cell } from '@pyreon/reactivity'
+import { cell } from '@pyreon/reactivity'
 
 const count = cell(0)
 
@@ -890,7 +889,7 @@ c.listen(fn2) // promotes to Set({ fn1, fn2 })
 
 ## createStore
 
-A deep reactive Proxy store. Wraps a plain object or array in a Proxy that creates a fine-grained signal for every property. Direct mutations trigger only the signals for the mutated properties -- not the entire tree.
+A deep reactive Proxy store. Wraps a plain object or array in a Proxy that creates a fine-grained signal for every property. Direct mutations trigger only the signals for the mutated properties -- not the entire tree. Web only. On iOS and Android, keep the object in a signal and set a new one: `user.set({ ...user(), age: 4 })`.
 
 ```ts
 import { createStore, isStore } from '@pyreon/reactivity'
@@ -1169,7 +1168,7 @@ const user = createResource(
 
 // Reactive signals:
 user.data() // the fetched user (undefined while loading)
-user.loading() // true while in flight
+user.pending() // true while in flight
 user.error() // last error, or undefined
 
 // Manual refetch with current source value:
@@ -1183,7 +1182,7 @@ interface Resource<T> {
   /** The latest resolved value (undefined while loading or on error). */
   data: Signal<T | undefined>
   /** True while a fetch is in flight. */
-  loading: Signal<boolean>
+  pending: Signal<boolean>
   /** The last error thrown by the fetcher, or undefined. */
   error: Signal<unknown>
   /** Re-run the fetcher with the current source value. */
@@ -1197,7 +1196,7 @@ function createResource<T, P>(source: () => P, fetcher: (param: P) => Promise<T>
 
 ```tsx
 import { signal, createResource } from '@pyreon/reactivity'
-import { Show, Switch, Match } from '@pyreon/core'
+import { Switch, Match } from '@pyreon/core'
 
 function UserProfile() {
   const userId = signal(1)
@@ -1214,7 +1213,7 @@ function UserProfile() {
   return (
     <div>
       <Switch>
-        <Match when={user.loading}>
+        <Match when={user.pending}>
           <div class="skeleton">Loading...</div>
         </Match>
         <Match when={() => user.error() !== undefined}>
@@ -1408,7 +1407,7 @@ effect(() => console.log(doubled()))
 setCurrentScope(null)
 
 // Dispose everything at once
-scope.stop()
+scope.dispose()
 // All effects and computeds are cleaned up
 ```
 
@@ -1425,7 +1424,7 @@ class EffectScope {
   /** Called by effects after non-initial re-runs to schedule update hooks. */
   notifyEffectRan(): void
   /** Dispose all tracked effects and hooks. */
-  stop(): void
+  dispose(): void
 }
 ```
 
@@ -1457,14 +1456,14 @@ scope.runInScope(() => {
 })
 
 // Later — when the scope tears down, the WebSocket closes automatically:
-scope.stop()
+scope.dispose()
 ```
 
 Equivalent to `getCurrentScope()?.add({ dispose: fn })` but reads more naturally at the call site. Calling `onScopeDispose` outside an active scope emits a dev-mode warning and is a no-op in production.
 
 ### Component Lifecycle Integration
 
-Internally, each Pyreon component gets its own `EffectScope`. When the component unmounts, `scope.stop()` disposes all effects and computeds created during setup:
+Internally, each Pyreon component gets its own `EffectScope`. When the component unmounts, `scope.dispose()` disposes all effects and computeds created during setup:
 
 ```tsx
 function MyComponent() {
@@ -1499,7 +1498,7 @@ function startTracking() {
       position.set({ x: e.clientX, y: e.clientY })
     }
     window.addEventListener('mousemove', onMove)
-    // Register cleanup so `scope.stop()` removes the listener too.
+    // Register cleanup so `scope.dispose()` removes the listener too.
     // Without this, the listener leaks past `stopTracking()` even though
     // the effect inside the scope is disposed.
     onCleanup(() => window.removeEventListener('mousemove', onMove))
@@ -1507,7 +1506,7 @@ function startTracking() {
 }
 
 function stopTracking() {
-  scope.stop() // all effects disposed + listeners removed via onCleanup
+  scope.dispose() // all effects disposed + listeners removed via onCleanup
 }
 ```
 
@@ -1536,7 +1535,7 @@ scope.runInScope(() => {
 Run a function without registering any reactive dependencies. Useful inside effects when you need to read a signal without subscribing to it. `untrack` is a shorter alias for `runUntracked` -- both are identical.
 
 ```ts
-import { runUntracked, untrack, signal, effect } from '@pyreon/reactivity'
+import { runUntracked, signal, effect } from '@pyreon/reactivity'
 
 const a = signal(1)
 const b = signal(2)
@@ -1583,6 +1582,31 @@ const storage = isServer ? new Map<string, string>() : window.localStorage
 ```
 
 `defineCrossModuleState(key, init)` returns one state object per JS heap: the first module instance to call it with a given key runs `init`, and every later caller (including a duplicated copy of the same package) gets the identical object via `Symbol.for(key)`. `init` must return a mutable object.
+
+## Signing Out: `resetScope`
+
+`resetScope('user')` clears everything that belongs to the signed-in user, in every loaded Pyreon package. `registerReset(fn)` adds state of your own, and `resetSignal()` is an `AbortSignal` that ends a request you make yourself.
+
+```ts
+// @check
+import { registerReset, resetScope, resetSignal, signal } from '@pyreon/reactivity'
+
+export const recentDocs = signal<string[]>([])
+registerReset(() => recentDocs.set([]))
+
+export const loadRecent = () => fetch('/api/recent', { signal: resetSignal() })
+
+export async function signOut() {
+  const res = await fetch('/api/session', { method: 'DELETE' })
+  if (!res.ok) throw new Error('Signing out failed. Try again.')
+  await resetScope('user')
+  location.assign('/login')
+}
+```
+
+Work in flight ends at the call, and everything is cleared one task later: await it before you store anything for the next user. When a reset fails, the others still run, the promise rejects, and the page is loaded again as a document, which leaves behind what could not be cleared. Whatever throws on the page because nobody is signed in counts as well: it goes on showing the old user.
+
+An app that never calls it, and uses no package that holds state, carries none of its code. The whole story, with other tabs, the server and tests: [Signing out](/docs/guides/signing-out).
 
 ## Type Helpers
 
@@ -1702,7 +1726,7 @@ effect(() => {
 ### Reactive API Layer
 
 ```ts
-import { signal, createResource, batch } from '@pyreon/reactivity'
+import { signal, batch } from '@pyreon/reactivity'
 
 function createApi<T>(baseUrl: string) {
   const items = signal<T[]>([])
@@ -1987,6 +2011,14 @@ The **dependency graph** is the causal structure; the **fire timeline** only say
 
 <APICard name="nextTick" type="function" signature={"nextTick(): Promise<void>"} description="Returns a promise that resolves after the current microtask flush." />
 
+### Signing out and tests
+
+<APICard name="resetScope" type="function" signature={"resetScope(scope: 'user' | 'test', options?: { tabs?: boolean }): Promise<void>"} description="Clears everything that belongs to the signed-in user, in every loaded Pyreon package; 'test' clears it all between tests." />
+
+<APICard name="registerReset" type="function" signature={"registerReset(fn: (scope) => void | Promise<void>, options?: { scope?: 'user' | 'test' }): () => void"} description="Adds state of your own to resetScope. Returns the function that unregisters it." />
+
+<APICard name="resetSignal" type="function" signature={"resetSignal(): AbortSignal"} description="Aborted by the next resetScope. Pass it to a request you make yourself." />
+
 ### Stores
 
 <APICard name="createStore" type="function" signature={"createStore<T extends object>(initial: T): T"} description="Creates a deep reactive proxy store with automatic nested tracking." />
@@ -2015,7 +2047,7 @@ The **dependency graph** is the causal structure; the **fire timeline** only say
 
 ### Debug Utilities
 
-<APICard name="setErrorHandler" type="function" signature={"setErrorHandler(handler: (error: unknown) => void): void"} description="Sets the global error handler for uncaught errors in effects." />
+<APICard name="setErrorHandler" type="function" signature={"setErrorHandler(handler: (error: unknown) => void): void"} description="Sets the global error handler for uncaught errors in effects, computeds, bindings and `subscribe()` listeners." />
 
 <APICard name="onSignalUpdate" type="function" signature={"onSignalUpdate(listener: (signal: Signal<unknown>) => void): () => void"} description="Registers a listener called on every signal write. Useful for devtools." />
 
@@ -2148,6 +2180,22 @@ Writes are intercepted:
 - `wrapped.update(fn)` → custom `update` handler (or default `set(fn(peek()))`)
 
 The internal `_v` field is forwarded live via property getter, so the compiler's fast path always sees the current value.
+
+## iOS and Android
+
+These work in an app for iOS and Android: `signal`, `computed`, `effect`, `batch` and `untrack`.
+
+| Web only | On iOS and Android |
+| --- | --- |
+| `createStore`, `reconcile` | a signal with an object, and `user.set({ ...user(), age: 4 })` |
+| `watch`, `renderEffect` | `effect` |
+| `createResource` | [`useFetch`](/docs/hooks#usefetch) or [`useQuery`](/docs/query) |
+| `cell`, `Cell` | `signal` |
+| `runUntracked` | `untrack` |
+
+Also web only: `EffectScope`, `clearReactiveTrace`, `createSelector`, `defineCrossModuleState`, `describeReactiveGraph`, `effectScope`, `getCurrentScope`, `getReactiveGraph`, `getReactiveTrace`, `getUpdateCause`, `inspectSignal`, `isClient`, `isServer`, `isStore`, `linked`, `markRaw`, `nextTick`, `onCleanup`, `onScopeDispose`, `onSignalUpdate`, `registerReset`, `resetScope`, `resetSignal`, `setErrorHandler`, `shallowReactive`, `snapshot`, `why`, `wrapSignal`.
+
+Not listed: functions for developer tools, such as `activateReactiveDevtools`. They are web only too.
 
 <BenchCallout id="reactivity" />
 

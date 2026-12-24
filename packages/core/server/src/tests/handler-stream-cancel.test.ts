@@ -23,7 +23,7 @@ vi.mock('@pyreon/runtime-server', async (importOriginal) => {
     ...actual,
     renderToStream: (...args: Parameters<typeof actual.renderToStream>) => {
       const reader = actual.renderToStream(...args).getReader()
-      return new ReadableStream<string>({
+      return new ReadableStream<Uint8Array<ArrayBuffer>>({
         async pull(controller) {
           const { done, value } = await reader.read()
           if (done) controller.close()

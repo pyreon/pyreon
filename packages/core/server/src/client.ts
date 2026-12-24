@@ -26,19 +26,23 @@
  */
 
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { h } from '@pyreon/core'
-import { _IslandIds, _placeCount } from '@pyreon/core/internal'
+import { h, nativeCompat } from '@pyreon/core'
+import { _appComponent, _IslandIds, _placeCount } from '@pyreon/core/internal'
 import {
   createRouter,
+  lazyGuardNotFoundPages,
   hydrateLoaderData,
   type NavigationGuard,
+  type Router,
   type RouteRecord,
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
+import { _hydrateStored, _lifeOf, _otherQuery } from '@pyreon/router/internal'
 import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
+import { _resetState } from '@pyreon/reactivity/internal'
 import type { HydrationStrategy, PrefetchStrategy } from './island'
 
 // `island()` is client-safe — it only renders the `<pyreon-island>` marker via
@@ -96,7 +100,28 @@ export interface StartClientOptions {
    * startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry)) })
    */
   islandsOnly?: IslandsOnlyPages
+  /**
+   * Pass {@link storedPages} when pages are rendered once and answered for
+   * more than one address: written by `prerender()`, or kept by a page cache.
+   * Such a page, opened at another query, then keeps its markup: it hydrates
+   * as it was rendered and goes to its address. Without the option it is
+   * rendered afresh in the browser.
+   *
+   * @example
+   * startClient({ App, routes, storedPages })
+   */
+  storedPages?: StoredPages
 }
+
+/** What `startClient({ storedPages })` takes: {@link storedPages}. */
+export type StoredPages = (router: Router, stated: string, data: unknown, hydrate: () => () => void) => (() => void) | null
+
+/**
+ * Hydration of stored pages for `@pyreon/server`'s own {@link startClient}
+ * (`@pyreon/zero` finds out by itself). A value on purpose: an app that stores
+ * no page does not import it, and ships none of it.
+ */
+export const storedPages: StoredPages = (router, stated, data, hydrate) => _hydrateStored(router as never, stated, data, hydrate)
 
 /** What {@link islandsOnlyPages} builds for `startClient({ islandsOnly })`. */
 export interface IslandsOnlyPages {
@@ -209,15 +234,26 @@ export function startClient(options: StartClientOptions): () => void {
   }
 
   // Create client-side router (history mode to match SSR)
-  const router = createRouter({ routes, mode: 'history' })
+  // A guard's `notFound()` renders the not-found page in place (#5114).
+  // Its page selection loads on the first denial in the browser: hydrating a
+  // page the server rendered needs none of it.
+  const router = createRouter({
+    routes,
+    mode: 'history',
+    guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
+  })
   if (islandsOnly) router.beforeEach(islandsOnly.guard)
+  // `resetScope` while the route's code loads: it shows the page again itself.
+  const isAlive = _lifeOf(router)
 
   // Hydrate loader data from SSR (avoids re-fetching on initial render). Only
   // an object literal is server data: on a page whose inline script was not
   // written, markup with `id="__PYREON_LOADER_DATA__"` makes the global an
   // element (named access on Window).
   const loaderData = (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
-  if (isObjectLiteral(loaderData)) hydrateLoaderData(router as never, loaderData)
+  // The data of a page that was rendered with another query is not this address's.
+  const stated = _otherQuery()
+  const hasLoaderData = stated === null && hydrateLoaderData(router as never, loaderData)
 
   // Seed @pyreon/store stores from the SSR snapshot before mount (decoupled
   // bridge set by @pyreon/store on import). Makes cross-island shared state
@@ -231,10 +267,24 @@ export function startClient(options: StartClientOptions): () => void {
   }
 
   // Build app tree
-  const app = h(RouterProvider, { router }, h(App, null))
+  const app = h(RouterProvider, { router }, h(_appComponent(App), null))
+
+  // `load`: the page did not come with the data of this address. The router
+  // takes this for the first navigation, and handles a failure as it does for
+  // every other one.
+  const mountFresh = (load: boolean): (() => void) => {
+    const stop = mount(app, el as HTMLElement)
+    if (load) {
+      const { pathname, search, hash } = window.location
+      // The page that is open already: with a fragment it would scroll to the top.
+      router.replace(pathname + search + hash, { scroll: false }).catch(() => {})
+    }
+
+    return stop
+  }
 
   // Mount fresh when the container has no server markup.
-  if (el.childNodes.length === 0) return mount(app, el as HTMLElement)
+  if (el.childNodes.length === 0) return mountFresh(!hasLoaderData)
 
   // Hydrate once the route's components are loaded and the initial
   // navigation's guards have decided, as `@pyreon/zero`'s client does: a lazy
@@ -247,7 +297,29 @@ export function startClient(options: StartClientOptions): () => void {
   let dispose: (() => void) | null = null
   let disposed = false
   const hydrate = (): void => {
-    if (!disposed) dispose = hydrateRoot(el, app)
+    if (disposed) return
+    // The server's markup is of somebody who has signed out.
+    if (_resetState().stale) {
+      dispose = mountFresh(isAlive())
+
+      return
+    }
+    const own = (): (() => void) => hydrateRoot(el, app)
+    if (stated === null) {
+      dispose = own()
+
+      return
+    }
+    if (process.env.NODE_ENV !== 'production' && !options.storedPages) {
+      // oxlint-disable-next-line no-console
+      console.warn(
+        '[Pyreon] This page was rendered once for several addresses, and is rendered again in the browser for this one. ' +
+          "To keep its markup: `import { startClient, storedPages } from '@pyreon/server/client'` and startClient({ App, routes, storedPages }).",
+      )
+    }
+    // `null`: the markup is another page's than the address names. `mount`
+    // takes it away.
+    dispose = options.storedPages?.(router, stated, loaderData, own) ?? mountFresh(true)
   }
   router.preloadComponents(window.location.pathname + window.location.search).then(hydrate, hydrate)
 
@@ -293,7 +365,10 @@ function withRoot(loader: IslandLoader, loadRoot: () => Promise<ComponentFn>): I
       const Comp = typeof mod === 'function' ? mod : mod.default
       // The island passed as a plain child argument: the root returns it as
       // it is, so the hydrated tree has exactly the server's shape.
-      const Rooted: ComponentFn = (props) => h(Root, null, h(Content, null, h(Comp, props)))
+      // `nativeCompat`: this one is ours. A layer wraps the two it is made of, as on the server.
+      const Rooted: ComponentFn = nativeCompat((props) =>
+        h(_appComponent(Root), null, h(Content, null, h(_appComponent(Comp), props))),
+      )
 
       return _placeCount(Rooted, () => -Infinity)
     })
@@ -935,7 +1010,8 @@ async function hydrateIsland(
     // `createUniqueId()` inside the island return the id the server rendered (an island is not part of the page's
     // hydration walk, so the page counter cannot reach it). Absent on a marker the client created itself.
     const idPrefix = el.getAttribute('data-id-prefix')
-    const tree = idPrefix === null ? h(Comp, props) : h(_IslandIds, { prefix: idPrefix }, h(Comp, props))
+    const island = h(_appComponent(Comp), props)
+    const tree = idPrefix === null ? island : h(_IslandIds, { prefix: idPrefix }, island)
     // An empty marker (one the client rendered itself, or one a previous
     // instance's unmount emptied) has nothing to adopt: mount into it.
     const unmount = runWithContextOwner(owner ?? null, () =>
@@ -1092,3 +1168,6 @@ export { activateServerIslandElement, serverIsland } from './server-island'
 export { setServerIslandBase } from './fragment-base'
 export { isIslandName, isRoutePath } from './paths'
 export type { ServerIslandOptions } from './server-island'
+/** Read by components, so it is here as well as in `@pyreon/server`; in the browser it returns an empty object. */
+export { useRequestLocals } from './middleware'
+export type { RequestLocals } from './middleware'

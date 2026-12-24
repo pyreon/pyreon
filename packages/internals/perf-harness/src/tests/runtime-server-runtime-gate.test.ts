@@ -18,6 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '@pyreon/core'
+import { allowSecondCopyOfRegistered } from '@pyreon/reactivity'
 
 describe('runtime-server counters — runtime gate contract', () => {
   const originalNodeEnv = process.env.NODE_ENV
@@ -55,6 +56,8 @@ describe('runtime-server counters — runtime gate contract', () => {
 
     // Fresh module reload so __DEV__ is evaluated with the new NODE_ENV
     vi.resetModules()
+    // In production a process holds one renderer: this one takes the place of the one above.
+    allowSecondCopyOfRegistered({ rebind: true })
     const { renderToString } = await import('@pyreon/runtime-server')
 
     await renderToString(h('div', null, 'hello'))

@@ -38,7 +38,7 @@ export const nativeCompilerValidators: Codemod = {
   description:
     'Move imports of the Swift and Kotlin validators from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings).',
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p),
-  transform: createExportMoveCodemod(
+  ...createExportMoveCodemod(
     [{ from: '@pyreon/native-compiler', to: '@pyreon/native-compiler/validators', names: VALIDATOR_EXPORTS }],
     ID,
   ),

@@ -306,12 +306,12 @@ export const Use = () => real`,
       { './barrel': join(root, 'src/barrel.ts') },
     )
     expect(result).toBeDefined()
-    // Documented limitation in scanSignalExports header — not auto-called
+    // Documented limitation in `signal-exports.ts` — not auto-called
     expect(result!.code).not.toMatch(/real\(\)/)
   })
 })
 
-describe('vite-plugin — resolveImportedSignals', () => {
+describe('vite-plugin — imported signals', () => {
   it('resolves named imports through the cache (second call is a hit)', async () => {
     writeFile(
       'src/store.ts',
@@ -354,7 +354,7 @@ export const myType = signal(0)`,
     const plugin = bootstrap()
     await runBuildStart(plugin)
 
-    // `import type { X }` should NOT be processed by resolveImportedSignals
+    // `import type { X }` brings no value
     const result = await runTransform(
       plugin,
       `import type { myType } from "./types"

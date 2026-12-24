@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { resolveFileRole } from '../../utils/file-roles'
 
 /**
  * A non-public env read in a module a client file can reach.
@@ -14,6 +15,10 @@ import { getSpan } from '../../utils/ast'
  * correct and is the entire point of having secrets; a shared file doing it is
  * the leak. The role resolver already knows which is which, which is what makes
  * the rule expressible at all — the read itself looks identical in both.
+ *
+ * A `shared` file is one that nothing places on either side. `src/lib/db.ts` may
+ * well run only on the server, so the message for it says how to mark such a
+ * file. Only a `client` file is known to run in the browser.
  *
  * The fix is to move the read into a server-only module and pass the RESULT,
  * never the key, across the boundary.
@@ -62,12 +67,22 @@ function envKeyOf(node: any): string | null {
   return node.property?.type === 'Identifier' ? String(node.property.name) : null
 }
 
+const inClientFile = (key: string): string =>
+  `\`process.env.${key}\` is read from a file that also runs on the client. Nothing fails: the bundler inlines whatever the value was at build time, and it ships to every browser that loads the page. Only \`ZERO_PUBLIC_\`-prefixed values are meant to cross that line. Move the read into a server-only module and pass the RESULT across, never the key.`
+
+const inUnplacedFile = (key: string, filePath: string): string =>
+  `\`process.env.${key}\` is read in a file that client code can import, and only \`ZERO_PUBLIC_\` values are meant for the browser. If the file runs only on the server, name it \`${serverName(filePath)}\` or put it into a \`server/\` folder. Otherwise move the read into such a file and pass the result, never the value itself.`
+
+/** `src/lib/email.ts` → `email.server.ts`, the name that places a file on the server. */
+const serverName = (filePath: string): string =>
+  filePath.slice(Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1).replace(/(\.[^.]+)?$/, '.server$1')
+
 export const noSecretInSharedModule: Rule = {
   meta: {
     id: 'pyreon/no-secret-in-shared-module',
     category: 'backend',
     description:
-      'A non-public env var read from a file that also runs on the client — the bundler inlines the value, so the secret ships in the browser bundle without failing the build.',
+      'A non-public env var read in a file that client code can import, so a secret can end up in the browser bundle without failing the build. A file that runs only on the server is named `*.server.ts` or is in a `server/` folder.',
     severity: 'error',
     appliesTo: ['shared', 'client'],
     fixable: false,
@@ -79,8 +94,10 @@ export const noSecretInSharedModule: Rule = {
         if (key === null) return
         if (BENIGN.has(key)) return
         if (PUBLIC_PREFIXES.some((p) => key.startsWith(p))) return
+        const filePath = context.getFilePath()
+        const isClient = resolveFileRole(filePath, context.getSourceText()) === 'client'
         context.report({
-          message: `\`process.env.${key}\` is read from a file that also runs on the client. Nothing fails: the bundler inlines whatever the value was at build time, and it ships to every browser that loads the page. Only \`ZERO_PUBLIC_\`-prefixed values are meant to cross that line. Move the read into a server-only module and pass the RESULT across, never the key.`,
+          message: isClient ? inClientFile(key) : inUnplacedFile(key, filePath),
           span: getSpan(node),
         })
       },

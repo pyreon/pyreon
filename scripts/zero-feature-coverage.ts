@@ -68,6 +68,11 @@ export const NON_FEATURE_SECTIONS: Record<string, string> = {
 }
 
 export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
+  'Who may read the data': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'route middleware gates the page, a query-string variant, and the data endpoint',
+  },
   'Client-Safe vs Server-Only Entry Points': {
     kind: 'e2e',
     spec: 'e2e/ssr-node.spec.ts',
@@ -94,6 +99,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-node.spec.ts',
     evidence: 'is server-rendered FROM ITS LOADER',
   },
+  'What the browser gets of a route file': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'no script the browser gets has a gate in it',
+  },
   'Loader Context': {
     kind: 'e2e',
     spec: 'e2e/cpa-dash.spec.ts',
@@ -114,6 +124,12 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     example: 'app-showcase',
     mode: 'spa',
     evidence: "example: 'app-showcase'",
+  },
+  'Router loaders are compiled out when unused': {
+    kind: 'verify-modes',
+    example: 'playground',
+    mode: 'ssr',
+    evidence: "forbiddenSentinels: ['pendingMinMs', 'schema must be synchronous']",
   },
   'ISR (Incremental Static Regeneration — runtime)': {
     kind: 'e2e',
@@ -161,6 +177,16 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-showcase.spec.ts',
     evidence: 'theme toggle changes data-theme',
   },
+  'Security Headers': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'every kind of answer carries the default security headers',
+  },
+  Compression: {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'compresses pages, and sends the precompressed sibling of an asset',
+  },
   Middleware: {
     kind: 'e2e',
     spec: 'e2e/ssr-node.spec.ts',
@@ -186,10 +212,25 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-node.spec.ts',
     evidence: 'an invalid form answers 422 with per-field messages; a valid one reaches the handler',
   },
+  'Keeping what was typed after a failed post': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'typed values come back, the password never does',
+  },
+  Secrets: {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'typed values come back, the password never does',
+  },
   'Calling an action directly': {
     kind: 'e2e',
     spec: 'e2e/production-truth.shared.ts',
     evidence: 'server-action POST before the handler runs',
+  },
+  'Refreshing queries after an action': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'the query an action names is fetched again, another one is not',
   },
   Security: {
     kind: 'e2e',
@@ -301,5 +342,10 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     kind: 'e2e',
     spec: 'e2e/ssg-i18n.spec.ts',
     evidence: 'non-default-locale path /de/about renders the duplicated route',
+  },
+  "The routed locale is the app's locale": {
+    kind: 'e2e',
+    spec: 'e2e/ssg-i18n.spec.ts',
+    evidence: 'hydration keeps the prerendered locale, and a switch moves lang, translation, number and cookie',
   },
 }

@@ -16,7 +16,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { detectRouteExports, generateRouteModule, generateRouteModuleFromRoutes, invalidateRouteScanCache, parseFileRoutes } from '../fs-router'
+import { detectRouteExports, generateRouteModule, generateRouteModuleFromRoutes, parseFileRoutes } from '../fs-router'
 import { expandRoutesForLocales } from '../i18n-routing'
 
 // Temp routes live INSIDE the package so vite-node can transform them.
@@ -201,23 +201,12 @@ describe('group layouts × i18n (prefix-except-default)', () => {
   })
 })
 
-describe('two special files of one kind in one directory: a production build names both', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
-  })
-
-  /** What a build with these files prints, its client and its server pass. */
-  function buildPrints(files: Record<string, string>, locales?: string[]): string[] {
-    vi.stubEnv('NODE_ENV', 'production')
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}).mockClear()
+describe('two special files of one kind in one directory: the generator refuses them by itself', () => {
+  function generate(files: Record<string, string>, locales?: string[]): string {
     const exports = new Map(Object.entries(files).map(([file, source]) => [file, detectRouteExports(source, file)]))
     const scanned = parseFileRoutes(Object.keys(files), 'ssr', exports)
-    const routes = locales ? expandRoutesForLocales(scanned, { locales, defaultLocale: 'en' }) : scanned
-    invalidateRouteScanCache()
-    for (const serverLoaders of [false, true]) generateRouteModuleFromRoutes(routes, '/routes', { serverLoaders })
 
-    return warn.mock.calls.map(String)
+    return generateRouteModuleFromRoutes(locales ? expandRoutesForLocales(scanned, { locales, defaultLocale: 'en' }) : scanned, '/routes')
   }
 
   it.each([
@@ -225,22 +214,23 @@ describe('two special files of one kind in one directory: a production build nam
     ['_error', '_error.jsx', '_error.tsx'],
     ['_loading', '(app)/_loading.js', '(app)/_loading.ts'],
     ['_404', '_404.tsx', '_not-found.tsx'],
-  ])('%s: once per build, also with locales', (kind, one, other) => {
-    const text = `[Pyreon] Two ${kind} files in one directory: "${other}" is used instead of "${one}". Nothing in "${one}" runs.`
+  ])('%s: each file is named once, also with locales', (kind, one, other) => {
+    const alias = kind === '_404' ? ' (`_not-found` is another name for it)' : ''
+    const text = `[Pyreon] Invalid route file(s):\n  - "${one}" and "${other}": a directory has one ${kind} file${alias}, whatever the extension. `
+      + `0.59.1 used "${other}" on this machine. Keep it and delete "${one}".`
     const files = { [one]: page('one'), [other]: page('other'), 'index.ts': page('home') }
-    expect(buildPrints(files)).toEqual([text])
-    expect(buildPrints(files, ['en', 'de'])).toEqual([text])
+    expect(() => generate(files)).toThrow(new Error(text))
+    expect(() => generate(files, ['en', 'de'])).toThrow(new Error(text))
   })
 
-  it('the `middleware` of the other layout still runs, and the text says so', () => {
-    const files = { '_layout.ts': `${layout('one')}export const middleware = () => {}\n`, '_layout.tsx': layout('other'), 'index.ts': page('home') }
-    expect(buildPrints(files)).toEqual([
-      '[Pyreon] Two _layout files in one directory: "_layout.tsx" is used instead of "_layout.ts". Of "_layout.ts" only its `middleware` runs.',
-    ])
-  })
-
-  it('one file of each kind per directory prints nothing', () => {
+  it('accepts one file of each kind per directory', () => {
     const files = ['', 'admin/', '(app)/'].flatMap((dir) => ['_layout', '_error', '_loading', '_404'].map((name) => [`${dir}${name}.ts`, page(name)]))
-    expect(buildPrints(Object.fromEntries(files), ['en', 'de'])).toEqual([])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(generate(Object.fromEntries(files), ['en', 'de'])).toContain('export const routes')
+      expect(warn.mock.calls).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

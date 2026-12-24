@@ -26,7 +26,8 @@ export default defineManifest({
     'useRequestLocals() bridges middleware `ctx.locals` into the component tree',
     'Loader-data inline-script escaping — `</script>` becomes `<\\/script>`',
   ],
-  longExample: `import { createHandler, prerender, island } from '@pyreon/server'
+  longExample: `import { createHandler, prerender } from '@pyreon/server'
+import { island, useRequestLocals } from '@pyreon/server/client' // for components: the browser loads them too
 import { App } from './App'
 import routes from './routes'
 
@@ -104,21 +105,24 @@ export default createHandler({
       signature:
         'renderPage(App: ComponentFn, router: RenderablePageRouter | (() => RenderablePageRouter), path: string, options?: RenderPageOptions): Promise<RenderPageResult>',
       summary:
-        'The ONE string-mode page-render pipeline — preload (lazy components + loaders, with `redirect()` catching) → render with head collection → CSS-in-JS style collect → loader-data inline script → HTTP status (404 via the router\'s `notFoundComponent` chain). Shared by `createHandler`, zero\'s SSG prerender entry, and zero\'s dev SSR middleware so per-page concerns can never drift between them again. **Islands-only pages:** when the matched chain\'s merged meta declares `hydrate: \'islands\'` (zero\'s `export const hydrate = \'islands\'`), the head gets `ISLANDS_ONLY_MARKER` (`<meta name="pyreon-hydrate" content="islands">`), the loader-data script is left out (the loader output is in the HTML; store state is still shipped for islands that share a store), `routeModules` is empty, and `result.hydrate` is `\'islands\'` (`\'app\'` otherwise). `createHandler`\'s streaming path honours the same meta. Returns discriminated parts (`kind: "html" | "redirect" | "unmatched"`) for the caller to compose into its own template; template injection and streaming stay caller-specific by design. The router MUST be a per-request instance created AT `path` — `preloadRoute` warms caches but does not navigate; pass a function that creates it to create it inside the render\'s own request scope (its computeds then belong to the render). Always renders in a FRESH request scope: called from middleware or an API route it sees none of the caller\'s stores, query cache or context. **`collectStyles` is OPTIONAL and defaults to the CSS-in-JS collector registered on `globalThis.__PYREON_STYLER_COLLECT__`** (set by `@pyreon/styler`\'s singleton on SSR init), so a page never ships class names whose CSS was left behind — pass one explicitly only to override the engine or add reset semantics.',
-      example: `import { renderPage } from "@pyreon/server"
+        'The ONE string-mode page-render pipeline — preload (lazy components + loaders, with `redirect()` catching) → render with head collection → CSS-in-JS style collect → loader-data inline script → HTTP status (403 when a guard or route middleware refused the page, 404 when no route has the address or a loader, guard or route middleware answers `notFound()`, the status of an error page, else 200; `denied` when a guard or middleware decided it: send that page `no-store`). Shared by `createHandler`, zero\'s SSG prerender entry, and zero\'s dev SSR middleware so per-page concerns can never drift between them again. **Islands-only pages:** when the matched chain\'s merged meta declares `hydrate: \'islands\'` (zero\'s `export const hydrate = \'islands\'`), the head gets `ISLANDS_ONLY_MARKER` (`<meta name="pyreon-hydrate" content="islands">`), the loader-data script is left out (the loader output is in the HTML; store state is still shipped for islands that share a store), `routeModules` is empty, and `result.hydrate` is `\'islands\'` (`\'app\'` otherwise). `createHandler`\'s streaming path honours the same meta. Returns discriminated parts (`kind: "html" | "redirect" | "unmatched"`) for the caller to compose into its own template; template injection and streaming stay caller-specific by design. The router MUST be a per-request instance created AT `path` — `preloadRoute` warms caches but does not navigate; pass a function that creates it to create it inside the render\'s own request scope (its computeds then belong to the render). Always renders in a FRESH request scope: called from middleware or an API route it sees none of the caller\'s stores, query cache or context. **`collectStyles` is OPTIONAL and defaults to the CSS-in-JS collector registered on `globalThis.__PYREON_STYLER_COLLECT__`** (set by `@pyreon/styler`\'s singleton on SSR init), so a page never ships class names whose CSS was left behind — pass one explicitly only to override the engine or add reset semantics.',
+      example: `import { safeRedirectLocation } from "@pyreon/router"
+import { renderPage } from "@pyreon/server"
 
 const result = await renderPage(App, router, "/posts/42", {
   request: req,                  // loaders read cookies; redirect() works
   collectStyles: () => sheet.getStyleTag(),
 })
+// result.to is a path of the app: put the base in front (leave it out for an app at "/")
 if (result.kind === "redirect") {
-  return new Response(null, { status: result.status, headers: { Location: result.to } })
+  return new Response(null, { status: result.status, headers: { Location: safeRedirectLocation(result.to, "/app") } })
 }
 if (result.kind === "html") compose(template, result)`,
       mistakes: [
         'Creating the router at a DIFFERENT url than `path` — `preloadRoute` does not navigate; the render shows the router\'s creation url, not `path`',
         'Expecting `kind: "unmatched"` without setting `bailOnUnmatched: true` — by default an empty match renders through (the notFoundComponent chain is the framework\'s 404 story)',
         'Wrapping the call in your own `runWithRequestContext` AND providing locals separately — pass `locals` in options; renderPage opens the request context itself',
+        'Answering a redirect with `Response.redirect(result.to)` — `to` is a path (`/login`), and Node throws `Failed to parse URL` for it. Set the `Location` header',
         'Composing `loaderScript` into the template twice (it is already a complete `<script>` tag, not bare JSON)',
         'Passing a `collectStyles` that RESETS the sheet on a long-lived SSR server — @pyreon/styler inserts most rules once at module-eval, so a reset leaves every later page style-less; the default collector deliberately does not reset',
       ],
@@ -130,7 +134,7 @@ if (result.kind === "html") compose(template, result)`,
       signature:
         'island(loader: () => Promise<ComponentFn>, options: { name: string; hydrate?: HydrationStrategy; prefetch?: PrefetchStrategy }): ComponentFn',
       summary:
-        'Wrap a lazily-loaded component in a `<pyreon-island>` boundary with a hydration strategy. The rest of the page stays HTML-only; only the island fetches its JS bundle and hydrates. Strategies: `"load"` (immediate), `"idle"` (`requestIdleCallback`), `"visible"` (IntersectionObserver), `"interaction"` (first focus/click/pointerenter/touchstart — also `"interaction(<events>)"` for custom event lists; clicks are REPLAYED on the equivalent live element after hydration so the first click both wakes the island AND fires the action), `"media(query)"` (matchMedia), `"never"` (HTML-only, no JS, its props are not written to the page). Props passed to an island that hydrates are JSON-serialized — non-JSON values (functions, symbols, undefined, children) are stripped. Pair with `prefetch: "idle"` or `"visible"` to pre-warm the chunk BEFORE the hydration trigger fires — eliminates the blank-while-fetching flash on deferred-strategy islands. Prefetch is a no-op for `hydrate: "load"` (loader runs synchronously already) and `hydrate: "never"` (defeats the zero-JS strategy). **Lifetime:** an island ends when its marker unmounts — a router navigation, the router HMR swap, `<Show>` / `<For>`, a parent re-render, a Suspense swap: a hydrated island is unmounted (`onUnmount`, effects and `onMount` cleanups run), a trigger that has not fired is cancelled, a chunk still loading never mounts. Navigating back mounts one fresh instance.',
+        'Wrap a lazily-loaded component in a `<pyreon-island>` boundary with a hydration strategy. The rest of the page stays HTML-only; only the island fetches its JS bundle and hydrates. Strategies: `"load"` (immediate), `"idle"` (`requestIdleCallback`), `"visible"` (IntersectionObserver), `"interaction"` (first focus/click/pointerenter/touchstart — also `"interaction(<events>)"` for custom event lists; clicks are REPLAYED on the equivalent live element after hydration so the first click both wakes the island AND fires the action), `"media(query)"` (matchMedia), `"never"` (HTML-only, no JS, its props are not written to the page). Props passed to an island that hydrates are JSON-serialized — non-JSON values (functions, symbols, undefined, children) are stripped, and the server renders that island from the same props the browser gets. Pair with `prefetch: "idle"` or `"visible"` to pre-warm the chunk BEFORE the hydration trigger fires — eliminates the blank-while-fetching flash on deferred-strategy islands. Prefetch is a no-op for `hydrate: "load"` (loader runs synchronously already) and `hydrate: "never"` (defeats the zero-JS strategy). **Lifetime:** an island ends when its marker unmounts — a router navigation, the router HMR swap, `<Show>` / `<For>`, a parent re-render, a Suspense swap: a hydrated island is unmounted (`onUnmount`, effects and `onMount` cleanups run), a trigger that has not fired is cancelled, a chunk still loading never mounts. Navigating back mounts one fresh instance.',
       example: `// Visible-hydration paired with idle-prefetch — chunk arrives during
 // browser idle so by scroll-in, hydration is instant.
 const Comments = island(
@@ -147,8 +151,8 @@ const CommandPalette = island(
 // Hydration strategies: "load" | "idle" | "visible" | "interaction" | "media" | "never"
 // Prefetch strategies:  "none" (default) | "idle" | "visible"`,
       mistakes: [
-        'Passing function props (event handlers, callbacks) to an island that hydrates — silently stripped during JSON serialization, the island sees `undefined` in the browser. A `hydrate: "never"` island keeps them: only the server renders it',
-        'Passing children to an island that hydrates — stripped; it cannot render arbitrary descendant trees from props. A `hydrate: "never"` island keeps its children',
+        'Passing function props (event handlers, callbacks) to an island that hydrates — they cannot be sent to the browser, so the server renders the island without them too (dev warns with their names), and calling one while the island renders throws. Create the function inside the island. A `hydrate: "never"` island keeps them: only the server renders it',
+        'Passing children to an island that hydrates — dropped, on the server too, and dev warns; it cannot render arbitrary descendant trees from props. JSX in another prop arrives without its functions, and a component in it (`icon={<Icon />}`) becomes `null` with a dev error. A `hydrate: "never"` island keeps them all',
         'Forgetting to wire client-side hydration — under `@pyreon/vite-plugin` use `hydrateIslandsAuto(registry)` (the registry is auto-generated from `island()` calls); without a plugin use the manual `hydrateIslands({ Name: () => import("./Path") })`',
         'Using a duplicate `name` across two islands — the client-side registry collapses them, only one loader will fire',
         'Setting `prefetch: "idle"` on a `hydrate: "load"` island — load runs the loader synchronously, prefetch is redundant (silently suppressed; no `data-prefetch` attribute is emitted)',
@@ -176,7 +180,7 @@ const CommandPalette = island(
         'Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island, and data only the island needs goes in `ctx.islandLocals` (read with `useIslandLocals()`), never `ctx.locals` (which makes the page per-visitor)',
         'Two serverIsland() declarations with the same name — the endpoint serves the FIRST registration (dev-mode warns)',
       ],
-      example: `import { serverIsland } from '@pyreon/zero' // or '@pyreon/server'
+      example: `import { serverIsland } from '@pyreon/zero' // without zero: '@pyreon/server/client'
 
 const CartBadge = serverIsland(() => import('../islands/CartBadge'), {
   name: 'CartBadge',
@@ -210,13 +214,14 @@ const stop = activateServerIslands('/my-app') // subpath deploy
       kind: 'function',
       signature: 'useRequestLocals(): Readonly<RequestLocals>',
       summary:
-        'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen snapshot taken when the render started (each own enumerable key read once then; keys added later are not seen; a write throws `[Pyreon] useRequestLocals() is read-only`). Type keys by augmenting `interface RequestLocals` from `@pyreon/server`. A request whose locals hold a key set to a value (not `undefined` / `null`; framework keys excepted) is per-visitor: no shared caching of any response, never stored or served by ISR. Returns an empty record outside a request context (client render).',
+        'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen snapshot taken when the render started (each own enumerable key read once then; keys added later are not seen; a write throws `[Pyreon] useRequestLocals() is read-only`). Type keys by augmenting `interface RequestLocals` from `@pyreon/server`. A request whose locals hold a key set to a value (not `undefined` / `null`; framework keys excepted) is per-visitor: no shared caching of any response, never stored or served by ISR. Returns an empty record outside a request context (client render). A component imports it from `@pyreon/server/client`, which runs in the browser; `@pyreon/server` exports it for code only the server loads.',
       mistakes: [
         'Importing it from `@pyreon/zero` — it lives in `@pyreon/server` (zero does not re-export it)',
+        'Importing it from `@pyreon/server` in a component — that entry reaches `node:` modules, so the page does not start in the dev server; import it from `@pyreon/server/client`',
         'Calling it with a type argument `useRequestLocals<{ user }>()` — the API is non-generic; augment `RequestLocals` instead',
         'Writing to it from a component — it is read-only; middleware owns `ctx.locals`',
       ],
-      example: `import { useRequestLocals } from '@pyreon/server'
+      example: `import { useRequestLocals } from '@pyreon/server/client'
 
 declare module '@pyreon/server' {
   interface RequestLocals { user?: { name: string } }
@@ -277,24 +282,21 @@ const handler = createHandler({ App, routes, middleware: [redeemLink] })`,
       seeAlso: ['createHandler', 'useRequestLocals'],
     },
     {
-      name: 'keepCacheFront',
+      name: 'wrapServer',
       kind: 'function',
-      signature: 'keepCacheFront<H extends (req: Request) => Promise<Response>>(wrapper: H, wrapped: (req: Request) => Promise<Response>): H',
+      signature: 'wrapServer<S extends (req: Request) => Promise<Response>>(server: S, answer: (req: Request) => Promise<Response>): S',
       summary:
-        'Forward the cache front of `wrapped` (a `createHandler`, zero `createServer` or `createISRHandler` result) to `wrapper`, a function of yours that calls it. `@pyreon/zero`\'s `createISRHandler` runs the middleware of a handler with a front IN FRONT of its cache (once per request, a HIT too; a signed-in visitor never gets the shared page; a HIT carries its own request\'s middleware headers). A plain wrapper hides the front: the cache then looks up before any middleware ran, and dev warns once with a `[Pyreon]` message naming this function. Returns `wrapper`.',
+        'A server that answers with `answer`, a function of yours that calls `server`: for something that has to sit OUTSIDE the whole server, like an error tracker that wraps the handler. Works for the result of `createHandler`, zero `createServer` and `createISRHandler`. The result carries everything the server does: its middleware runs in front of a cache around it, `zero dev` finds its `middleware`, `actions` and `serverIslands`, and the purges (`revalidateNow`, …) are on it. A plain function around a server hides all of that; dev warns once with a `[Pyreon]` message. `zero dev` renders pages itself and does not call `answer`. For a request logger, or anything else a middleware can do, use `middleware`.',
       mistakes: [
-        'Wrapping a server handler in your own function before `createISRHandler` without it — middleware then runs only on a MISS',
-        'Handing `wrapped` a NEW `Request` (a clone, a rewritten URL) — the front recognises the request by identity, so the middleware runs again',
+        'Exporting `(req) => server(req)` instead — `zero dev` then runs without the middleware of the server, and a `createISRHandler` around it looks up before any middleware ran',
+        'Calling `server` with a NEW `Request` (a clone, a rewritten URL) — it lacks what the runtime attached to the first one (`remoteAddress`), and behind a `createISRHandler` the middleware runs again',
+        'Passing the function first — the first argument is the server; anything else throws when the server starts',
       ],
-      example: `import { keepCacheFront } from '@pyreon/server'
-import { createISRHandler, createServer } from '@pyreon/zero/server'
+      example: `import { wrapServer } from '@pyreon/server'
+import { createServer } from '@pyreon/zero/server'
 
-const server = createServer({ routes })
-const logged = keepCacheFront((req: Request) => {
-  console.log(req.url)
-  return server(req)
-}, server)
-export default createISRHandler(logged, { revalidate: 60 })`,
+const server = createServer({ routes, routeMiddleware, apiRoutes })
+export default wrapServer(server, (req) => tracker.wrapRequest(req, () => server(req)))`,
       seeAlso: ['createHandler'],
     },
     {
@@ -316,16 +318,14 @@ export const GET = ({ request }: { request: Request }) =>
       signature: 'currentRequest(): Request | undefined',
       summary:
         'The incoming `Request` of the server request the calling code runs in, or `undefined` outside one (the browser, a script, an SSG build, a bare `renderToString`). Request-scoped: read from the request\'s async context, never a module slot, so concurrent requests each see their own. Defined in middleware, API routes, server actions, loaders and the page render under `createHandler` and `@pyreon/zero`; a custom server passes the request to `runWithRequestContext(fn, { request })` or `renderPage`. Read during a page render it makes the response per-visitor (no shared-cache permission; ISR neither stores nor serves it), because a page built from what the visitor sent is that visitor\'s. `useCookie` (`@pyreon/storage`) reads cookies through it on the server. Server-only.',
-      example: `import { currentRequest } from '@pyreon/server'
+      example: `// src/language.ts: for middleware, API routes and actions
+import { currentRequest } from '@pyreon/server'
 
-function Greeting() {
-  const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
-  return <p>{lang}</p>
-}`,
+export const language = () => currentRequest()?.headers.get('accept-language') ?? 'en'`,
       mistakes: [
         'Copying the request (or a header) into a module variable to read later — that slot is shared by every request in flight; call `currentRequest()` where you need it',
         'Reading it in a page that should be ISR-cached — the page becomes per-visitor and is rendered for every request; keep a cached page independent of the visitor and render visitor data on the client',
-        'Importing it into client code — it is server-only (`@pyreon/server`); in the browser there is no server request',
+        'Importing it into a component — a component runs in the browser too, and `@pyreon/server` is server-only. Read a cookie with `useCookie` (`@pyreon/storage`), and what middleware put into `ctx.locals` with `useRequestLocals()` from `@pyreon/server/client`',
       ],
       seeAlso: ['createHandler', 'renderPage'],
     },
@@ -334,7 +334,7 @@ function Greeting() {
       kind: 'function',
       signature: 'remoteAddress(request: Request): string | undefined',
       summary:
-        'The client\'s socket address a runtime adapter published on the Request under `REMOTE_ADDRESS` (zero\'s node and bun adapters, `zero dev`), or `undefined`. Nothing in the request can forge it. Not in `ctx.locals` (it was before 0.56): every locals key reaches the page and makes it per-visitor.',
+        'The client\'s socket address a runtime adapter published on the Request under `REMOTE_ADDRESS` (zero\'s node and bun adapters, `zero dev`), or `undefined`. Nothing in the request can forge it. Not in `ctx.locals`: every locals key reaches the page and makes it per-visitor.',
       example: `import { remoteAddress } from '@pyreon/server'
 
 const logIp: Middleware = (ctx) => console.log(remoteAddress(ctx.req) ?? 'unknown')`,
@@ -373,8 +373,8 @@ hydrateIslands({
       summary:
         'Auto-discovered counterpart to `hydrateIslands()`. Under `@pyreon/vite-plugin` (`pyreon({ islands: true })` is the default), the plugin pre-scans your source for `island()` declarations and emits a `virtual:pyreon/islands-registry` virtual module. The user imports it into `entry-client.ts` and passes it here. Eliminates the manual `Name → loader` sync that drives the #1 author foot-gun for islands. Never-strategy islands are omitted from the auto-registry by design — their components stay out of the client bundle. `options` is forwarded to `hydrateIslands` (`root`).',
       example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 hydrateIslandsAuto(registry)`,
@@ -392,16 +392,31 @@ hydrateIslandsAuto(registry)`,
       summary:
         "Islands-only page support for `@pyreon/server`'s own `startClient` (apps without `@pyreon/zero`). Pass the result as `startClient({ App, routes, islandsOnly })`: on a page the server marked islands-only (route `meta: { hydrate: 'islands' }`, so `createHandler` wrote `<meta name=\"pyreon-hydrate\" content=\"islands\">` and no loader data), `start` runs INSTEAD of the app (no router, no tree hydration) and its return is the cleanup; on an app page a client-side navigation to an islands-only route becomes a full page load (never for the current path). A separate function so the marker check, the guard and the islands runtime enter a bundle only when the app imports it: an app that never uses the mode pays 47 B gzip in `startClient` (measured, Vite production build). Without it, a marked page starts the whole app and warns in dev. `ISLANDS_ONLY_SELECTOR` is the matching CSS selector.",
       example: `// src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from "@pyreon/server/client"
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from "virtual:pyreon/islands-registry"
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry, { root: () => import("./IslandRoot") })) })`,
       mistakes: [
         'Calling `startClient({ App, routes })` alone on an app with islands-only routes: a marked page has no loader data, so the app re-runs the loaders in the browser and hydrates a page that was meant to stay static. Pass `islandsOnly`.',
-        "`<RouterLink>` inside an island on an islands-only page: there is no router there. Use `<a href>`.",
+        "`<Link>` inside an island on an islands-only page: there is no router there. Use `<a href>`.",
       ],
       seeAlso: ['hydrateIslandsAuto', 'renderPage', 'createHandler'],
+    },
+    {
+      name: 'storedPages',
+      kind: 'constant',
+      signature: 'const storedPages: StoredPages',
+      summary:
+        "Hydration of stored pages for `@pyreon/server`'s own `startClient` (`@pyreon/zero` finds out by itself). A page written by `prerender()`, or kept by a page cache, is answered for more addresses than the one it was rendered for: a static host sends `/orders` for `/orders?page=3` too. Pass it as `startClient({ App, routes, storedPages })`: such a page keeps its markup, hydrates as it was rendered and then goes to its address. Without it the page is rendered afresh in the browser once its route has loaded, with the data of its address, and warns in dev. A value on purpose: an app that stores no page does not import it.",
+      example: `// src/entry-client.ts
+import { startClient, storedPages } from "@pyreon/server/client"
+
+startClient({ App, routes, storedPages })`,
+      mistakes: [
+        'Leaving it out in an app that writes its pages with `prerender()`: a page opened with a query (`?utm_source=mail`) shows the right content, but its markup is built again in the browser, and focus, scroll and typed text in it are lost.',
+      ],
+      seeAlso: ['prerender'],
     },
     {
       name: 'prerender',
@@ -419,7 +434,7 @@ startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAut
         'Expecting per-page errors to throw — they\\\'re collected in `result.errors`; check the array after `await`',
         'Generating thousands of paths without batching — the function processes the array sequentially; if you need parallelism, batch the `paths` array yourself',
       ],
-      seeAlso: ['createHandler'],
+      seeAlso: ['createHandler', 'storedPages'],
     },
   ],
   gotchas: [

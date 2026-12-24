@@ -5,22 +5,43 @@
  * no codemod is possible — which `scripts/check-breaking-changeset-codemod.ts`
  * enforces.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readWorkspace, type Workspace } from '../nested-packages'
+import { compareReleases } from '../version-order'
+import { upgradeCommand } from '../upgrade-command'
+import { applyCodemod, failure, leaveBroken, sameLine } from './apply'
+import { asyncOneComponent } from './async-one-component'
+import { formFieldErrorWrites } from './form-field-error-writes'
+import { formRegisterNameLast } from './form-register-name-last'
 import { formUseFormFields } from './form-use-form-fields'
 import { internalExportsSubpath } from './internal-exports-subpath'
+import { linkUnify } from './link-unify'
 import { nativeCompilerValidators } from './native-compiler-validators'
+import { routerSearch } from './router-search'
+import { oneName } from './one-name'
 import { routerServerLoaderFunctions } from './router-server-loader-functions'
 import { routerTabsFunction } from './router-tabs-function'
 import { runtimeDomRenderToMount } from './runtime-dom-render-to-mount'
-import type { Codemod } from './types'
+import { UpgradeStopped } from './stop'
+import type { ByHand, Codemod, ProjectCodemod, ProjectFile } from './types'
+import { uiCoreUseColorMode } from './ui-core-use-color-mode'
 import { urlStateDebounceMs } from './url-state-debounce-ms'
+import { urlStateOwnRouter } from './url-state-own-router'
+import { validationFieldIssueNames } from './validation-field-issue-names'
+import { zeroOnePageCache } from './zero-one-page-cache'
 import { zeroPlaceholderColor } from './zero-placeholder-color'
+import { zeroRemoveI18nRouting } from './zero-remove-i18n-routing'
 import { zeroRemoveViteOption } from './zero-remove-vite-option'
+import { zeroRevalidateHandler } from './zero-revalidate-handler'
+import { zeroSecurityDefaults } from './zero-security-defaults'
+import { zeroSwitchLocale } from './zero-switch-locale'
 
-export type { Codemod } from './types'
+export type { ByHand, Codemod, ProjectCodemod } from './types'
 
-export const CODEMODS: readonly Codemod[] = [
+export type AnyCodemod = Codemod | ProjectCodemod
+
+export const CODEMODS: readonly AnyCodemod[] = [
   zeroRemoveViteOption,
   zeroPlaceholderColor,
   urlStateDebounceMs,
@@ -29,75 +50,123 @@ export const CODEMODS: readonly Codemod[] = [
   routerTabsFunction,
   formUseFormFields,
   internalExportsSubpath,
+  validationFieldIssueNames,
+  formFieldErrorWrites,
+  zeroOnePageCache,
+  linkUnify,
+  routerSearch,
+  urlStateOwnRouter,
+  zeroRevalidateHandler,
+  zeroSwitchLocale,
+  zeroRemoveI18nRouting,
+  zeroSecurityDefaults,
+  formRegisterNameLast,
+  asyncOneComponent,
+  uiCoreUseColorMode,
   nativeCompilerValidators,
+  oneName,
 ]
 
-function versionKey(v: string): number[] {
-  return (/^(\d+)\.(\d+)\.(\d+)/.exec(v) ?? [0, 0, 0, 0]).slice(1).map(Number)
-}
-
-/** -1 / 0 / 1 for release versions (prerelease tags ignored). */
-export function compareRelease(a: string, b: string): number {
-  const ka = versionKey(a)
-  const kb = versionKey(b)
-  for (let i = 0; i < 3; i++) {
-    const d = (ka[i] ?? 0) - (kb[i] ?? 0)
-    if (d !== 0) return d < 0 ? -1 : 1
-  }
-  return 0
+/** The newest version that has a codemod in this CLI. */
+export function newestChange(all: readonly AnyCodemod[] = CODEMODS): string {
+  return all.reduce((newest, c) => (compareReleases(c.introducedIn, newest) > 0 ? c.introducedIn : newest), '0.0.0')
 }
 
 /**
  * Codemods an upgrade from `from` to `to` crosses (`from < introducedIn <= to`),
- * oldest first so later migrations see earlier ones' output.
+ * oldest first so later migrations see earlier ones' output. Those that read
+ * the project's types come last: the installed types are the ones of `from`,
+ * whatever the per-file codemods wrote.
  */
-export function selectCodemods(from: string, to: string, all: readonly Codemod[] = CODEMODS): Codemod[] {
+export function selectCodemods(from: string, to: string, all: readonly AnyCodemod[] = CODEMODS): AnyCodemod[] {
   return all
-    .filter((c) => compareRelease(from, c.introducedIn) < 0 && compareRelease(c.introducedIn, to) <= 0)
-    .sort((a, b) => compareRelease(a.introducedIn, b.introducedIn) || a.id.localeCompare(b.id))
+    .filter((c) => compareReleases(from, c.introducedIn) < 0 && compareReleases(c.introducedIn, to) <= 0)
+    .sort(
+      (a, b) =>
+        Number(isProjectWide(a)) - Number(isProjectWide(b)) ||
+        compareReleases(a.introducedIn, b.introducedIn) ||
+        a.id.localeCompare(b.id),
+    )
 }
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.vercel', '.netlify', '.wrangler', 'coverage', 'lib'])
-
-/** Project files (repo-relative, `/`-separated) a codemod could apply to. */
-export function projectFiles(root: string): string[] {
-  const out: string[] = []
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      if (SKIP_DIRS.has(name)) continue
-      const abs = join(dir, name)
-      const st = statSync(abs)
-      if (st.isDirectory()) walk(abs)
-      else if (/\.[mc]?[jt]sx?$/.test(name)) out.push(relative(root, abs).split('\\').join('/'))
-    }
-  }
-  walk(root)
-  return out.sort()
+function isProjectWide(c: AnyCodemod): c is ProjectCodemod {
+  return 'transformProject' in c
 }
+
+const isWanted = (codemods: readonly AnyCodemod[]) => (path: string): boolean => codemods.some((c) => c.matches(path))
+
+/**
+ * The files `codemods` would read, but for where they are: build output by its
+ * folder name, and files git tracks but ignores. A folder ends with `/`.
+ */
+export const unreadCode = (workspace: Workspace, codemods: readonly AnyCodemod[]): string[] => workspace.skipped(isWanted(codemods))
 
 export interface CodemodResult {
   id: string
   /** Files the codemod changed (or would change, in a dry run). */
   files: { path: string; next: string }[]
+  /** The places it leaves to the author. */
+  byHand: ({ path: string } & ByHand)[]
+  /** `Codemod.note`, when it changed or found something. */
+  note?: string
 }
 
-/** Run `codemods` over the project at `root`. Pure w.r.t. the filesystem: returns new contents. */
-export function runCodemods(root: string, codemods: readonly Codemod[]): CodemodResult[] {
-  const files = projectFiles(root)
+/**
+ * Run `codemods` over the project at `root`. Pure w.r.t. the filesystem: returns
+ * new contents. `isWritten` tells whether the caller writes them, so the lines
+ * under `byHand` are those of the files the author opens.
+ *
+ * A package below `root` has versions of its own and is left out: its code changes together with them, by a run in its
+ * folder.
+ */
+export function runCodemods(root: string, codemods: readonly AnyCodemod[], isWritten = false, workspace: Workspace = readWorkspace(root), command = upgradeCommand({ target: newestChange() })): CodemodResult[] {
+  const paths = workspace.own.filter(isWanted(codemods))
+  const onDisk = (path: string): string => readFileSync(join(root, path), 'utf-8')
   const current = new Map<string, string>()
-  const results: CodemodResult[] = []
+  const seen: { result: CodemodResult; sources: ReadonlyMap<string, string> }[] = []
   for (const cm of codemods) {
-    const changed: { path: string; next: string }[] = []
-    for (const path of files) {
-      if (!cm.matches(path)) continue
-      const source = current.get(path) ?? readFileSync(join(root, path), 'utf-8')
-      const next = cm.transform(source, path)
-      if (next !== null && next !== source) {
-        current.set(path, next)
-        changed.push({ path, next })
-      }
-    }
-    results.push({ id: cm.id, files: changed })
+    const files = paths.filter((path) => cm.matches(path)).map((path) => ({ path, source: current.get(path) ?? onDisk(path) }))
+    const found = isProjectWide(cm) ? wholeProject(cm, root, files, command) : eachFile(cm, files)
+    for (const f of found.files) current.set(f.path, f.next)
+    const hasFound = found.files.length + found.byHand.length > 0
+    seen.push({
+      result: { id: cm.id, ...found, ...(hasFound && cm.note !== undefined && { note: cm.note }) },
+      sources: new Map(files.map((f) => [f.path, f.source])),
+    })
   }
-  return results
+
+  // Every codemod read the file as the ones before it had left it; the author opens the file on disk.
+  return seen.map(({ result, sources }) => ({
+    ...result,
+    byHand: result.byHand.map((place) => {
+      const source = sources.get(place.path)
+      if (source === undefined) return place
+      const opened = (isWritten ? current.get(place.path) : undefined) ?? onDisk(place.path)
+
+      return { ...place, line: sameLine(source, place.line, opened) }
+    }),
+  }))
+}
+
+type Found = Pick<CodemodResult, 'files' | 'byHand'>
+
+function eachFile(cm: Codemod, sources: readonly ProjectFile[]): Found {
+  const files: CodemodResult['files'] = []
+  const byHand: CodemodResult['byHand'] = []
+  for (const { path, source } of sources) {
+    const applied = applyCodemod(cm, source, path)
+    if (applied.next !== null) files.push({ path, next: applied.next })
+    for (const place of applied.byHand) byHand.push({ path, ...place })
+  }
+
+  return { files, byHand }
+}
+
+/** Such a codemod changes all of the project or nothing, and raised versions would keep it from running again. */
+function wholeProject(cm: ProjectCodemod, root: string, files: readonly ProjectFile[], command: string): Found {
+  try {
+    return leaveBroken(cm, files, cm.transformProject(root, files, command))
+  } catch (err) {
+    throw new UpgradeStopped(`[Pyreon] ${cm.id}: ${failure(err)}. Nothing was changed. Please report it: https://github.com/pyreon/pyreon/issues`)
+  }
 }

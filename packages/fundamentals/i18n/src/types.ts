@@ -65,8 +65,15 @@ export type PluralRules = Record<string, (count: number) => string>
 
 /** Options for creating an i18n instance. */
 export interface I18nOptions {
-  /** The initial locale (e.g. "en"). */
-  locale: string
+  /**
+   * The locale: a tag (`'en'`), which the instance owns, or a signal the
+   * instance follows (zero's `routeLocale`, or your own): `i18n.locale` IS
+   * that signal, so a write to it switches the owner.
+   *
+   * A tag is per request on a server, so a module-level instance is safe
+   * there: `i18n.locale.set()` during a request changes that request only.
+   */
+  locale: string | Signal<string>
   /** Fallback locale used when a key is missing in the active locale. */
   fallbackLocale?: string
   /** Static messages keyed by locale. */
@@ -207,12 +214,18 @@ export interface I18nInstance<TKey extends string = string> {
   /**
    * Whether any namespace is currently being loaded.
    */
-  isLoading: Computed<boolean>
+  pending: Computed<boolean>
+
+  /**
+   * Why a namespace of the current locale (or of one it falls back to) could not be loaded, the newest failure
+   * first; `undefined` when nothing is missing. Loading that namespace again, or adding its messages, clears it.
+   */
+  error: () => unknown
 
   /**
    * Set of namespaces that have been loaded for the current locale.
    */
-  loadedNamespaces: Computed<Set<string>>
+  loadedNamespaces: () => Set<string>
 
   /**
    * Whether `t(key, values)` finds a text, in the current locale or a fallback.

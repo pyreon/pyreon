@@ -60,8 +60,8 @@
     "bench:geo": "NODE_ENV=production bun bench/geo-rivals.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/core": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "devDependencies": {

@@ -227,7 +227,7 @@ describe('a stopped owner', () => {
         ref = new WeakRef(owner)
         const [read, unread] = runWithContextOwner(owner, () => [computed(() => useContext(Lang)()), computed(() => useContext(Lang)())])
         read!()
-        owner.stop()
+        owner.dispose()
         read!.dispose()
         unread!.dispose()
         unread!() // its one late evaluation, at the place of its reader

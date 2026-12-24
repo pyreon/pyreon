@@ -18,7 +18,7 @@ export interface ChunkedTransportOptions {
   headers?: HeaderMap | ((file: TransportFile) => HeaderMap | Promise<HeaderMap>)
   withCredentials?: boolean
   /** Milliseconds a single request may take. Default none. */
-  timeout?: number
+  timeoutMs?: number
 }
 
 /** What the transport keeps between attempts (and may persist): which upload this is and which parts the server has. */
@@ -73,7 +73,7 @@ export function chunkedTransport(options: ChunkedTransportOptions): Transport {
     async upload(file, ctx) {
       const base = (typeof options.url === 'function' ? options.url(file) : options.url).replace(/\/$/, '')
       const headers = typeof options.headers === 'function' ? await options.headers(file) : (options.headers ?? {})
-      const common = { withCredentials: options.withCredentials === true, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), signal: ctx.signal }
+      const common = { withCredentials: options.withCredentials === true, ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }), signal: ctx.signal }
       const json = { ...headers, 'content-type': 'application/json' }
       let resent = false
 

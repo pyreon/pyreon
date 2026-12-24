@@ -74,7 +74,7 @@
       "types": "./lib/types/use-resource-hints.d.ts"
     },
     "./link": {
-      "bun": "./src/link.tsx",
+      "bun": "./src/link.ts",
       "import": "./lib/link.js",
       "types": "./lib/types/link.d.ts"
     },
@@ -98,31 +98,24 @@
       "import": "./lib/seo.js",
       "types": "./lib/types/seo.d.ts"
     },
-    "./theme": {
-      "bun": "./src/theme.tsx",
-      "import": "./lib/theme.js",
-      "types": "./lib/types/theme.d.ts"
+    "./color-mode": {
+      "bun": "./src/color-mode.tsx",
+      "import": "./lib/color-mode.js",
+      "types": "./lib/types/color-mode.d.ts"
     },
     "./image-plugin": {
       "bun": "./src/image-plugin.ts",
       "import": "./lib/image-plugin.js",
       "types": "./lib/types/image-plugin.d.ts"
     },
-    "./image-types": {
-      "bun": "./src/image-types.ts",
-      "import": "./lib/image-types.js",
-      "types": "./lib/types/image-types.d.ts"
-    },
+    "./islands-registry": "./types/islands-registry.d.ts",
+    "./image-types": "./types/image-types.d.ts",
     "./font-import-plugin": {
       "bun": "./src/font-import-plugin.ts",
       "import": "./lib/font-import-plugin.js",
       "types": "./lib/types/font-import-plugin.d.ts"
     },
-    "./font-types": {
-      "bun": "./src/font-types.ts",
-      "import": "./lib/font-types.js",
-      "types": "./lib/types/font-types.d.ts"
-    },
+    "./font-types": "./types/font-types.d.ts",
     "./actions": {
       "bun": "./src/actions.ts",
       "import": "./lib/actions.js",
@@ -232,6 +225,7 @@
   "files": [
     "lib",
     "!lib/analysis",
+    "types",
     "src",
     "!src/tests",
     "LICENSE",
@@ -247,7 +241,7 @@
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",
     "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",
     "vite": "^8.3.8"
@@ -263,17 +257,19 @@
     "@pyreon/compiler": "workspace:^",
     "@pyreon/head": "workspace:^",
     "@pyreon/i18n": "workspace:^",
-    "@pyreon/router": "workspace:^",
+    "@pyreon/router": "workspace:*",
     "@pyreon/runtime-server": "workspace:*",
     "@pyreon/server": "workspace:*",
     "@pyreon/sized-map": "workspace:*",
     "@pyreon/validation": "workspace:^",
-    "@pyreon/vite-plugin": "workspace:^",
+    "@pyreon/vite-plugin": "workspace:*",
     "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
     "@capsizecss/core": "^4.1.3",
     "@pyreon/ansi": "workspace:*",
+    "@pyreon/form": "workspace:*",
+    "@pyreon/format": "workspace:^",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",

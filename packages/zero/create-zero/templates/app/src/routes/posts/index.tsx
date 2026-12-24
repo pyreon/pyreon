@@ -76,9 +76,9 @@ export default function PostsIndex() {
         >
           {(post) => (
             <Link
-              href={`/posts/${post.id}`}
+              to={`/posts/${post.id}`}
               class="card post-card"
-              prefetch="hover"
+              prefetch="intent"
             >
               <span class="post-id">#{post.id}</span>
               <div>

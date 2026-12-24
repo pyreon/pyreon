@@ -110,7 +110,7 @@ describe('useOidc on a real page', () => {
     expect(location.search).toBe('?keep=1')
     expect(location.hash).toBe('#top')
     await settle(auth)
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     expect(auth.status()).toBe('signedIn')
     expect(auth.subject()).toBe('u1')
     expect(auth.claim('email')).toBe('a@example.com')

@@ -1778,7 +1778,7 @@ describe('Phase 4.1 — useFetch emit (PyreonFetch container + async harness)', 
       type Member = { name: string }
       export function Profile() {
         const user = useFetch<Member>('/api/user')
-        return <Show when={() => user.isPending}><Text>{user.error}</Text></Show>
+        return <Show when={() => user.pending}><Text>{user.error}</Text></Show>
       }
       `,
       { target: 'kotlin' },

@@ -22,7 +22,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { collectInfo, detectSkew, scanInstalledPyreon } from '../info'
-import { compareVersions } from '../upgrade'
+import { compareVersions } from '../version-order'
 
 let root: string
 

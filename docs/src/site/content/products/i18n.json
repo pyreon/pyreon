@@ -195,7 +195,7 @@
      "loadNamespace",
      "addMessages",
      "exists",
-     "isLoading",
+     "pending",
      "loadedNamespaces",
      "availableLocales"
     ]

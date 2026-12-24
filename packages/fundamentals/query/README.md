@@ -2,9 +2,9 @@
 
 > **Status: Stable.** Covered by the [semver policy](https://pyreon.dev/docs/stability-and-direction). Experimental subpaths, which may change in a minor release: `./native-plugin`.
 
-Pyreon adapter for TanStack Query — reactive queries, mutations, suspense, subscriptions, SSE.
+Pyreon adapter for TanStack Query — reactive queries, infinite and parallel queries, mutations, subscriptions, SSE.
 
-`@pyreon/query` wraps `@tanstack/query-core` with Pyreon's fine-grained signal model: every observer field (`data`, `error`, `isFetching`, …) is its own `Signal<T>`, so reading `query.data()` doesn't re-run when `isFetching` flips. Query options are passed as a **function** so reactive values (signal-driven query keys, params) trigger automatic refetches; mutation options are a plain object because mutations are imperative. Ships `useQuery` / `useMutation` / `useInfiniteQuery` / `useQueries`, Suspense variants, `useSubscription` (WebSocket) + `useSSE` (Server-Sent Events) with QueryClient cache integration, and the full `@tanstack/query-core` re-export so consumers get one import surface.
+`@pyreon/query` wraps `@tanstack/query-core` with Pyreon's fine-grained signal model: every observer field (`data`, `error`, `isFetching`, …) is its own `Signal<T>`, so reading `query.data()` doesn't re-run when `isFetching` flips. Query options are passed as a **function** so reactive values (signal-driven query keys, params) trigger automatic refetches; mutation options are a plain object because mutations are imperative. Ships `useQuery` / `useMutation` / `useInfiniteQuery` / `useQueries`, `useSubscription` (WebSocket) + `useSSE` (Server-Sent Events) with QueryClient cache integration, and the full `@tanstack/query-core` re-export so consumers get one import surface.
 
 ## Install
 
@@ -74,11 +74,12 @@ Honest read: react-query is **not** naive — its tracked-props make it field-aw
 | Reactive query key (options-as-function) | ✅ — signal read in `options()` refetches automatically (no dependency array) |
 | Fine-grained per-field signals | ✅ — the differentiator (see the benchmark above) |
 | `useQuery` / `useMutation` / `useInfiniteQuery` / `useQueries` | ✅ |
-| Suspense (`useSuspenseQuery` / `…InfiniteQuery` / `…Queries` + `<QuerySuspense>`) | ✅ |
+| Loading, error and empty states with data that is never `undefined` (`<Async>` of `@pyreon/core`) | ✅ |
 | `select`, `placeholderData`, `keepPreviousData`, `enabled`, `staleTime`, `retry`, … | ✅ — all `QueryObserverOptions` pass straight through to query-core |
 | `queryOptions` / `infiniteQueryOptions` / `mutationOptions` (declare once; tagged `queryKey` types `getQueryData`) | ✅ |
 | Optimistic updates (`onMutate` + `setQueryData`) | ✅ — inherited from query-core |
-| SSR dehydrate / hydrate (`dehydrate` / `hydrate` / `<HydrationBoundary>`) | ✅ |
+| Server-rendered data in the browser, without a second fetch | ✅ automatic with Zero / `createHandler` / `renderPage` (`transfer`, `transferKey`) |
+| SSR dehydrate / hydrate (`dehydrate` / `hydrate` / `<HydrationBoundary>`) | ✅ for a document you build yourself |
 | Persistence (`<PersistQueryClientProvider>` + `useIsRestoring`, `/persist` subpath) | ✅ |
 | Devtools (`/devtools` subpath) | ✅ |
 | `defineQueries` (named parallel queries → typed object) | ✅ Pyreon extra |
@@ -107,7 +108,7 @@ Returns `UseQueryResult<TData, TError>`:
 | ------------- | ----------------------------------------------- | -------------------------------------- |
 | `result`      | `Signal<QueryObserverResult>`                   | Full observer result (escape hatch)    |
 | `data`        | `Signal<TData \| undefined>`                    |                                        |
-| `error`       | `Signal<TError \| null>`                        |                                        |
+| `error`       | `Signal<TError \| undefined>`                   |                                        |
 | `status`      | `Signal<'pending' \| 'error' \| 'success'>`     |                                        |
 | `isPending`   | `Signal<boolean>`                               | No data yet                            |
 | `isLoading`   | `Signal<boolean>`                               | First fetch in progress                |
@@ -138,11 +139,35 @@ mutation.reset()                           // back to idle
 
 `UseMutationResult` shape mirrors `UseQueryResult` plus `mutate` / `mutateAsync` / `reset`, with status `'idle' | 'pending' | 'success' | 'error'`.
 
-## `useInfiniteQuery(() => options)` / `useSuspenseQuery` / `useSuspenseInfiniteQuery`
+### Sign-out
 
-Same shape as `useQuery`. Suspense variants narrow `data` to `Signal<TData>` (non-undefined after suspense resolves) and MUST be wrapped in `<QuerySuspense>`.
+`resetScope('user')` (from `@pyreon/reactivity`) cancels the fetches, empties the cache of every client and what is persisted of it. It ends every mutation in flight for good: no callback runs, nothing is retried, and `mutateAsync()` rejects with an `AbortError`. That includes the one that signs out, so do everything in its `mutationFn`:
 
 ```tsx
+const signOut = useMutation({
+  mutationFn: async () => {
+    await http.delete('/api/session')
+    await resetScope('user')
+    await router.replace('/login')
+  },
+})
+```
+
+A mutation that has to live on, because it navigates in `onSuccess` or its `mutateAsync()` is awaited, says so with `perUser: false`.
+
+Data every user shares stays: `useQuery(() => ({ queryKey: ['prices'], queryFn, perUser: false }))`, or `perUser: false` in `defaultOptions.queries`.
+
+## `useInfiniteQuery(() => options)`
+
+Same shape as `useQuery`, with `data().pages`, `fetchNextPage()` and `hasNextPage()`.
+
+## Loading, error and empty states
+
+`<Async>` of `@pyreon/core` shows the states of a query. The content gets the data as an accessor that is never `undefined`, is built once and updates in place:
+
+```tsx
+import { Async, For } from '@pyreon/core'
+
 interface User {
   id: number
   name: string
@@ -155,34 +180,34 @@ async function fetchUsers(): Promise<User[]> {
 }
 
 function UserList() {
-  const query = useSuspenseQuery(() => ({
-    queryKey: ['users'],
-    queryFn: fetchUsers,
-  }))
+  const users = useQuery(() => ({ queryKey: ['users'], queryFn: fetchUsers }))
 
   return (
-    <QuerySuspense
-      query={query}
-      fallback={<p>Loading…</p>}
+    <Async
+      of={users}
+      pending={<p>Loading…</p>}
       error={() => (
         <p role="alert">
-          The users could not be loaded. <button onClick={() => query.refetch()}>Try again</button>
+          The users could not be loaded. <button onClick={() => users.refetch()}>Try again</button>
         </p>
       )}
+      empty={<p>No users yet.</p>}
     >
-      {() => (
+      {(rows) => (
         <ul>
-          <For each={() => query.data()} by={(user) => user.id}>
+          <For each={rows} by={(user) => user.id}>
             {(user) => <li>{user.name}</li>}
           </For>
         </ul>
       )}
-    </QuerySuspense>
+    </Async>
   )
 }
 ```
 
-`query` takes one query or a list of them. The children render when all have data. Always pass `error`: it is what the user sees when a request fails.
+Always pass `error`: it is what the user sees when a request fails.
+
+Several queries: `<Async of={[user, posts]}>{(me, list) => …}</Async>`. A list of queries: `<Async of={useQueries(…)}>`.
 
 ## `useQueries(() => options)`
 
@@ -231,7 +256,7 @@ useMutation(createPost)
 
 ## `useSubscription(options)`
 
-Reactive WebSocket with auto-reconnect. `onMessage` receives the active `QueryClient` so pushes can directly invalidate cache. Jittered exponential backoff (default 1s doubling, capped at `maxReconnectDelay` = 30s, max 10 attempts). When attempts run out `status()` becomes `'failed'`; a browser `online` event (or `reconnect()`) starts over. A throwing `onMessage` never drops the socket and is reported in dev. `url` and `enabled` may be signals.
+Reactive WebSocket with auto-reconnect. `onMessage` receives the active `QueryClient` so pushes can directly invalidate cache. Jittered exponential backoff (default 1s doubling, capped at `maxReconnectDelayMs` = 30s, max 10 attempts). When attempts run out `status()` becomes `'failed'`; a browser `online` event (or `reconnect()`) starts over. A throwing `onMessage` never drops the socket and is reported in dev. `url` and `enabled` may be signals.
 
 ```ts
 const sub = useSubscription({
@@ -341,6 +366,8 @@ Access the nearest `QueryClient`. Throws if no provider is mounted above the cal
 
 ## SSR dehydration
 
+A page from Zero, `createHandler` or `renderPage` carries the data of the queries its components read, and the browser's client starts with it. The recipe below is only for a document you build yourself around `renderToString`:
+
 ```ts
 import { defineQueryClient, QueryClient, dehydrate, hydrate } from '@pyreon/query'
 
@@ -349,7 +376,7 @@ import { defineQueryClient, QueryClient, dehydrate, hydrate } from '@pyreon/quer
 export const getQueryClient = defineQueryClient(() => new QueryClient())
 
 // Server, inside the request (a loader, then dehydrate during the render):
-await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+await getQueryClient().query({ queryKey: ['users'], queryFn: fetchUsers, staleTime: 'static' })
 const dehydratedState = dehydrate(getQueryClient())
 
 // Browser, before mount:
@@ -376,15 +403,14 @@ type Posts = QueryData<typeof posts> // Post[] — no `undefined` (that's the da
 type PostsError = QueryError<typeof posts> // Error (DefaultError unless narrowed)
 ```
 
-Covers `useQuery` / `useSuspenseQuery` / `useInfiniteQuery` / `useSuspenseInfiniteQuery` results (infinite results derive `InfiniteData<Page>`). Tagged query-KEY inference is TanStack's own `InferDataFromTag` — deliberately not duplicated.
+Covers `useQuery` and `useInfiniteQuery` results (infinite results derive `InfiniteData<Page>`). Tagged query-KEY inference is TanStack's own `InferDataFromTag` — deliberately not duplicated.
 
 ## Gotchas
 
-- **`useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take options as a FUNCTION**, not an object. Reading signals inside is the mechanism for reactive refetches. Caught by the lint rule + MCP detector `pyreon/query-options-as-function` (auto-fixable). `useMutation` is the exception — plain object.
+- **`useQuery` / `useInfiniteQuery` / `useQueries` take options as a FUNCTION**, not an object. Reading signals inside is the mechanism for reactive refetches. Caught by the lint rule + MCP detector `pyreon/query-options-as-function` (auto-fixable). `useMutation` is the exception — plain object.
 - **Fields are independently subscribable** — `query.data()` does NOT re-run when `query.isFetching` flips, and vice versa. Read only what you need.
 - **`mutate()` swallows errors** into the `error` signal. Use `mutateAsync()` if you need try/catch.
-- **`useSuspenseQuery` / `useSuspenseInfiniteQuery` require `<QuerySuspense>`** — without it the narrowed `data: Signal<TData>` type lies (CAN be undefined during first render cycle).
-- **`<QuerySuspense>` children should be a function**: `{() => <UI />}`. Plain JSX evaluates eagerly and defeats the suspense gate.
+- **Read the accessor of `<Async>` inside the JSX**: `{(rows) => <p>{rows().length}</p>}` updates one text, while a read outside the JSX builds the content anew on every new value.
 - **`useSubscription` `onMessage` runs on every WebSocket frame** — debounce cache invalidations for high-frequency streams.
 - **`useSSE.parse` is required for typed data** — without it, `data()` is the raw `string` event payload.
 - **`useSSE.initialLastEventId` is read once at mount** — runtime changes need the reactive `url` (or `reconnect()`).
@@ -396,7 +422,7 @@ Full docs: [pyreon.dev/docs/query](https://pyreon.dev/docs/query) (or `docs/src/
 
 ## Native (iOS / Android)
 
-`useQuery` (a keyed cache with stale-while-revalidate over `PyreonQuery`), `useStream` (SSE / NDJSON over `PyreonStream`), `new QueryClient()` and the transparent `<QueryClientProvider>` lower to SwiftUI and Compose. The lowering ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`; a request that names an `@pyreon/http` endpoint is resolved by that package's plugin. `--no-plugins` builds treat the package like any unclaimed library (a "no native lowering" warning).
+`useQuery` (a keyed cache with stale-while-revalidate over `PyreonQuery`), `useStream` (SSE / NDJSON over `PyreonStream`), `new QueryClient()` and the transparent `<QueryClientProvider>` lower to SwiftUI and Compose. The lowering ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`; a request that names an `@pyreon/http` endpoint is resolved by that package's plugin. `--no-plugins` builds treat the package like any unclaimed library (a "no native lowering" warning).
 
 Natively the process-wide `PyreonQueryCache` is the query client: a query that registered its request is live until its view goes away, `invalidateQueries(root)` marks every key `root` or `root:…` stale and refetches the live ones, and `setQueryData` writes optimistically and returns the rollback. `@pyreon/feature`'s CRUD mutations settle through it, so a successful save refreshes the feature's lists and records as on the web.
 

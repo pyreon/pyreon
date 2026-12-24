@@ -20,6 +20,7 @@ import {
 import { stageClientThenServer } from '../adapters/stage'
 import { createServer } from '../entry-server'
 import { ssgPlugin } from '../ssg-plugin'
+import { endBuild } from './end-build'
 
 const emitted = new Function(
   `${REQUEST_RUNTIME}\nreturn [__pyreonRequestUrl, __pyreonUnsupportedMethod, __pyreonFixedOrigin]`,
@@ -141,6 +142,7 @@ describe('build internals never reach the deployed client', () => {
     const plugin = ssgPlugin({ mode: 'ssr' }) as unknown as {
       config: (c: object, env: object) => unknown
       configResolved: (r: object) => void
+      writeBundle: () => void
       closeBundle: () => Promise<void>
     }
     expect(plugin.config({}, { command: 'build', mode: 'production', isSsrBuild: false })).toEqual({
@@ -155,7 +157,7 @@ describe('build internals never reach the deployed client', () => {
       command: 'build',
       mode: 'production',
     })
-    await plugin.closeBundle()
+    await endBuild(plugin)
     expect(existsSync(join(root, 'dist', '.vite', 'manifest.json'))).toBe(false)
   })
 
@@ -168,6 +170,7 @@ describe('build internals never reach the deployed client', () => {
     const plugin = ssgPlugin({ mode: 'ssr' }) as unknown as {
       config: (c: object, env: object) => unknown
       configResolved: (r: object) => void
+      writeBundle: () => void
       closeBundle: () => Promise<void>
     }
     plugin.config({ build: { manifest: true } }, { command: 'build', mode: 'production', isSsrBuild: false })
@@ -180,7 +183,7 @@ describe('build internals never reach the deployed client', () => {
       command: 'build',
       mode: 'production',
     })
-    await plugin.closeBundle()
+    await endBuild(plugin)
     expect(await readFile(join(root, 'dist', '.vite', 'manifest.json'), 'utf-8')).toBe('{"user":1}')
   })
 })

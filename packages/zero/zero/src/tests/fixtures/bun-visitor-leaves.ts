@@ -21,7 +21,7 @@ const Page = () =>
     h((async () => {
       await sleep(150)
 
-      return h('p', null, '[whole]')
+      return h('p', null, '«whole»')
     }) as never, null),
   )
 
@@ -42,7 +42,7 @@ for (const mode of ['string', 'stream'] as const) {
   const visit = async (signal?: AbortSignal) => {
     const res = await fetch(`http://localhost:${running.port}/late`, signal ? { signal } : {})
 
-    return `${res.headers.get('x-isr-cache')} ${/\[(.*?)\]/.exec(await res.text())?.[1]}`
+    return `${res.headers.get('x-isr-cache')} ${/«(.*?)»/.exec(await res.text())?.[1]}`
   }
   const leaving = new AbortController()
   const first = visit(leaving.signal).catch(() => 'left')

@@ -17,6 +17,8 @@
  * as stopped for a reader in another request (a computed kept in a module
  * variable): such a reader resolves its own context, never this visitor's.
  */
+import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
+import { runWithHooks } from '@pyreon/core/internal'
 import { EffectScope, getContextOwner, runWithContextOwner } from '@pyreon/reactivity'
 import { _noteRequestRead } from '@pyreon/reactivity/internal'
 
@@ -99,8 +101,8 @@ export class FrameOwner extends EffectScope {
   }
 
   /** Holds nothing of its request any more, for a computed that the application keeps. */
-  override stop(): void {
-    super.stop()
+  override dispose(): void {
+    super.dispose()
     this.request = null
     this.top = null
     this.open = null
@@ -121,7 +123,7 @@ export class FrameOwner extends EffectScope {
 function newOwner(host: FrameHost, parent: FrameOwner | null, base: number, top: Frame | null, open: Frame[] | null) {
   const owner = new FrameOwner(host.scope, parent, base, top, open)
   // Released with the request, so a computed that outlives it retains no visitor's values.
-  host.scope.add(() => owner.stop())
+  host.scope.add(() => owner.dispose())
 
   return owner
 }
@@ -169,12 +171,12 @@ let inRender = false
  */
 export function callInRender<T>(fn: () => T): T
 export function callInRender<A, T>(fn: (arg: A) => T, arg: A): T
-export function callInRender(fn: (arg: unknown) => unknown, arg?: unknown): unknown {
+export function callInRender(fn: (arg?: unknown) => unknown, arg?: unknown): unknown {
   const outer = inRender
   inRender = true
   try {
-    // No `fn(undefined)`: a signal warns about every argument.
-    return arg === undefined ? (fn as () => unknown)() : fn(arg)
+    // The page can hand over a signal itself, and that warns about any argument.
+    return arguments.length > 1 ? fn(arg) : fn()
   } finally {
     inRender = outer
   }
@@ -200,13 +202,13 @@ export function frameHostFields(): Pick<FrameHost, 'setupBase' | 'setupOwner'> {
 }
 
 /** Run a component's setup, so that `currentFrameOwner` can tell its frames from its ancestors'. */
-export function runSetup<T>(host: FrameHost | undefined, setup: () => T): T {
-  if (host === undefined) return setup()
+export function runSetup(host: FrameHost | undefined, component: ComponentFn, props: Props): VNodeChild {
+  if (host === undefined) return runWithHooks(component, props).vnode
   const { setupBase, setupOwner, stack } = host
   host.setupBase = stack.length
   host.setupOwner = null
   try {
-    return setup()
+    return runWithHooks(component, props).vnode
   } finally {
     const own = host.setupOwner as FrameOwner | null
     if (own !== null) {

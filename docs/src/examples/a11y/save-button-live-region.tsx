@@ -17,7 +17,7 @@ export default function SaveButtonLiveRegion() {
     status.set('Saving…')
     timer = setTimeout(() => {
       status.set('Saved')
-      announce('Your changes were saved', { clearAfter: 3000 })
+      announce('Your changes were saved', { clearAfterMs: 3000 })
     }, 600)
   }
 

@@ -44,7 +44,7 @@ const ids = (items: string[]): Item[] => items.map((id) => ({ id }))
 const Group = kinetic('ul')
   .enterClass({ active: 'g-enter', from: 'g-enter-from', to: 'g-enter-to' })
   .leaveClass({ active: 'g-leave', from: 'g-leave-from', to: 'g-leave-to' })
-  .config({ timeout: 300 })
+  .config({ timeoutMs: 300 })
   .group()
 
 const rows = (root: Element) =>
@@ -266,7 +266,7 @@ describe('<TransitionGroup> — keyed presence', () => {
           {
             enter: 't-enter',
             leave: 't-leave',
-            timeout: 300,
+            timeoutMs: 300,
             ...(onAfterLeave ? { onAfterLeave } : {}),
           },
           () => items().map((item) => h('li', { key: item.id, 'data-id': item.id }, item.id)),

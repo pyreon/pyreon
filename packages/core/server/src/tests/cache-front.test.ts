@@ -9,13 +9,14 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { h } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
-import { _openHandlerScope } from '@pyreon/runtime-server/internal'
+import { _awaitRender, _openHandlerScope } from '@pyreon/runtime-server/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { _applyMiddlewareHeaders, _cacheFront, _callOnError, _headerNames, _noteFrontlessRender, _setCacheFront, keepCacheFront } from '../cache-front'
+import { _applyMiddlewareHeaders, _callOnError, _headerNames } from '../cache-front'
 import { _newLocals } from '../locals'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 import { useRequestLocals } from '../middleware'
+import { _serverParts } from '../server-parts'
 
 setFlagsFromString('--expose-gc')
 const gc = runInNewContext('gc') as () => void
@@ -26,7 +27,7 @@ const routes = [{ path: '/q', component: Page }]
 
 /** A toy cache in front of `handler`: serves `stored` when set, else renders. */
 function cacheAround(handler: (req: Request) => Promise<Response>, stored?: Response) {
-  const front = _cacheFront(handler)!
+  const front = _serverParts(handler)!.front!
   expect(front).toBeDefined()
   const cached = front.wrap(async (req) => stored?.clone() ?? handler(req))
 
@@ -89,31 +90,37 @@ describe('createHandler as a cache front', () => {
     }
   })
 
-  it('helpers: unchanged response kept as is; names; the front is read back from the handler', () => {
+  it('helpers: unchanged response kept as is; names', () => {
     const res = new Response('x')
     expect(_applyMiddlewareHeaders(res, new Headers({ 'content-type': 'text/plain' }))).toBe(res)
     expect([..._headerNames(new Headers({ a: '1', b: '2' }))]).toEqual(['a', 'b'])
-    const plain = async () => new Response('y')
-    expect(_cacheFront(plain)).toBeUndefined()
-    const front = { wrap: (c: (r: Request) => Promise<Response>) => c, middlewareHeaders: () => undefined }
-    expect(_cacheFront(_setCacheFront(plain, front))).toBe(front)
   })
 
-  it('keepCacheFront forwards a front through a wrapper; a hidden front warns once when its entry runs for a front-less ISR render', async () => {
-    const handler = createHandler({ App, routes })
-    const wrapper = keepCacheFront((req: Request) => handler(req), handler)
-    expect(_cacheFront(wrapper)).toBe(_cacheFront(handler))
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    try {
-      for (let i = 0; i < 2; i++) {
-        const req = new Request('http://x/q')
-        _noteFrontlessRender(req)
-        await (await handler(req)).text()
-      }
-      expect(warn.mock.calls.filter((c) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))).toHaveLength(1)
-    } finally {
-      warn.mockRestore()
+  it('a cache that waits for the page hears of middleware that ran behind it, and of none that ran in front', async () => {
+    const bare = createHandler({ App, routes })
+    const handler = createHandler({ App, routes, middleware: [() => undefined] })
+    const ran = async (render: (req: Request) => Promise<Response>) => {
+      const awaited = _awaitRender(new Request('http://x/q'), true, () => {})
+      await (await render(awaited.request)).text()
+      awaited.end()
+
+      return awaited.ranMiddleware
     }
+    expect(await ran(bare)).toBe(false)
+    expect(await ran(handler)).toBe(true)
+    expect(await ran((req) => handler(new Request(req)))).toBe(true)
+
+    let behind: boolean | undefined
+    const cached = async (req: Request) => {
+      const awaited = _awaitRender(req, false, () => {})
+      const res = await handler(req)
+      behind = awaited.ranMiddleware
+      awaited.end()
+
+      return res
+    }
+    await (await _serverParts(handler)!.front!.wrap(cached)(new Request('http://x/q'))).text()
+    expect(behind).toBe(false)
   })
 
   it('a Request a middleware puts in ctx.req is the one behind it, and hears when the visitor leaves', async () => {

@@ -7,11 +7,11 @@
  * outside the CLI-package allowlist. `runScan` is pure (returns data + writes
  * files); `runCli` is the thin arg-parsing + printing layer a bin invokes.
  */
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { createAtlas } from '../index'
-import type { CatalogGraph, ComponentIntelligence, Scenario } from '../core'
-import { catalogReplacer } from '../core'
+import type { CatalogGraph, CatalogGraphData, ComponentIntelligence, Scenario } from '../core'
+import { catalogReplacer, CHECK_KEYS } from '../core'
 import { focusComponents, suggestNames } from '../verify/focus'
 import { finding, plural } from '@pyreon/ansi'
 import {
@@ -26,8 +26,20 @@ import {
 import { version as atlasVersion } from '../../package.json' with { type: 'json' }
 import { diffVerdicts, failingChecks, formatDiff, newFailures, readBaselineScenarios, summarizeDiff } from '../verify/diff'
 import { buildVerifyReport } from '../verify/report'
+import { countingUnhandled, endWithScan, whileVerifying } from '../verify/request-guard'
+import {
+  type AllowRequests,
+  formatSuppressedRequests,
+  loadRequestFix,
+  type SeenRequest,
+  type SuppressedRequest,
+  suppressedRequestsOf,
+  type UnhandledError,
+  validateAllowRequests,
+} from '../verify/requests'
 import type { WorkbenchPresets } from '../ui/catalog'
 import type { AgentAsset } from '../plugins'
+import type { BrowserVerifySummary } from '../verify-browser/runner'
 import {
   aiAssetsPlugin,
   authoredScenariosPlugin,
@@ -84,6 +96,8 @@ export interface ScanOptions extends DiscoverOptions {
    * `focusError` rather than silently producing an empty, green scan.
    */
   only?: string
+  /** Where components may send requests; wins over the config's `allowRequests`. */
+  allowRequests?: AllowRequests
 }
 
 export interface ScanResult {
@@ -154,6 +168,18 @@ export interface ScanResult {
    * the catalog; this is so the scan summary shows them too.
    */
   frameworkWarnings?: readonly { message: string; scenarios: readonly string[] }[]
+  /**
+   * Requests that were closed while the project was loaded and verified, with
+   * the scenarios that tried to send them (none: a module did, while it
+   * loaded). In the catalog they are `requests-suppressed` findings.
+   */
+  suppressedRequests?: readonly SuppressedRequest[]
+  /** Modules that were not loaded, because each waits for a closed request at its top level. */
+  waitingModules?: readonly { file: string; request: string }[]
+  /** Errors that were printed while this ran, and did not end it: they followed a closed request. */
+  unhandledErrors?: readonly UnhandledError[]
+  /** `allowRequests` as this scan applied it, for the browser run that follows. */
+  allowRequests?: AllowRequests
   /**
    * The config file that was FOUND, whether or not it loaded.
    *
@@ -257,8 +283,35 @@ export function scanRoots(
   return [options.dir === undefined ? {} : { dir: options.dir }] as { dir: string }[]
 }
 
-/** Discover a project's components, build the verified catalog, emit assets. */
+/**
+ * Discover a project's components, build the verified catalog, emit assets.
+ *
+ * Requests are closed from the first project module on (see
+ * `../verify/requests`): importing a module runs its top-level code. The config
+ * is one of them, so it loads with what the command line allows.
+ */
 export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
+  const byConfig: SeenRequest[] = []
+  const scope = { allowRequests: options.allowRequests, seen: byConfig, loadingConfig: true }
+  const folders = [realFolder(options.cwd ?? '.')]
+  const { result, unhandledErrors } = await countingUnhandled(folders, () =>
+    whileVerifying(scope, () => scanProject(options, byConfig, folders)),
+  )
+
+  return unhandledErrors.length > 0 ? { ...result, unhandledErrors } : result
+}
+
+/** A folder as a stack names it. The config may name one that does not exist. */
+function realFolder(path: string): string {
+  return existsSync(path) ? realpathSync(path) : resolve(path)
+}
+
+async function scanProject(
+  options: ScanOptions,
+  byConfig: readonly SeenRequest[],
+  /** Receives the folders that are scanned: see `countingUnhandled`. */
+  folders: string[],
+): Promise<ScanResult> {
   const cwd = options.cwd ?? '.'
   const mount = options.mount !== false
   // One module pipeline for both the components and the config, so a config
@@ -352,18 +405,24 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
   const runtimeError =
     runtimeFailure !== undefined && !dualInstance ? missingRuntimeMessage(runtimeFailure) : undefined
   const canMount = mount && !dualInstance && runtimeError === undefined
+  const allowRequests = options.allowRequests ?? loaded.config.allowRequests
   // Only when the ordinary root scan finds nothing — see `autoDetectProjects`.
   const autoDetected = autoDetectProjects(cwd, options.dir ?? 'src', loaded.config.projects)
   const effectiveProjects: readonly ProjectRoot[] | undefined =
     loaded.config.projects ?? (autoDetected.length > 0 ? autoDetected : undefined)
+  const roots = scanRoots(options, effectiveProjects)
+  // They may be outside of `cwd`.
+  folders.push(...roots.map((root) => realFolder(resolve(cwd, root.dir ?? '.'))))
   let asset: AgentAsset | undefined
   // Files the rocketstyle pass could not LOAD. Collected rather than logged
   // per-file: one broken import upstream makes every file in a package throw,
   // and 67 identical lines is noise where one line naming the cause is a
   // finding. See `discoverRocketstyle`'s `onLoadError`.
   const rocketstyleLoadErrors: { file: string; message: string }[] = []
+  const requests: SeenRequest[] = []
+  const waitingModules = new Map<string, string>()
   try {
-    return await buildScan()
+    return await whileVerifying({ allowRequests, seen: requests }, buildScan)
   } finally {
     // A middleware-mode Vite server holds a watcher and an optimizer; leaving
     // it open keeps the process alive after `atlas scan` has printed its
@@ -412,7 +471,7 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
         // `project`, so the graph keys their components apart. Without that
         // stamp two roots exporting the same name would collapse in the graph's
         // map — which is exactly the bug this fans out to support.
-        ...scanRoots(options, effectiveProjects).map((root) =>
+        ...roots.map((root) =>
           fileDiscoveryPlugin({
             ...options,
             ...root,
@@ -432,8 +491,9 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
                   rocketstyle: {
                     loader,
                     theme: loaded.config.theme,
-                    onLoadError: (file: string, message: string) => {
-                      rocketstyleLoadErrors.push({ file, message })
+                    onLoadError: (file: string, message: string, request?: string) => {
+                      if (request) waitingModules.set(file, request)
+                      else rocketstyleLoadErrors.push({ file, message })
                     },
                   },
                 }
@@ -454,7 +514,7 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
         }),
         // Appended AFTER the bundle so it can carry the project's wrapper. The
         // bundle's own entry is disabled above rather than duplicated.
-        ...(canMount ? [mountPlugin({ ...loaded.config, ...(runtime ? { runtime } : {}) })] : []),
+        ...(canMount ? [mountPlugin({ ...loaded.config, allowRequests, ...(runtime ? { runtime } : {}) })] : []),
         // `--no-mount` is a choice, and the skipped checks say so rather than
         // reporting that no plugin claimed them.
         ...(mount ? [] : [mountDisabledPlugin()]),
@@ -463,7 +523,7 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
         // WITHOUT the project's providers would report a parity failure that is
         // really a missing theme.
         ...(canMount
-          ? [ssrParityPlugin({ ...loaded.config, ...(runtime ? { runtime } : {}) })]
+          ? [ssrParityPlugin({ ...loaded.config, allowRequests, ...(runtime ? { runtime } : {}) })]
           : []),
         aiAssetsPlugin({
           onAsset: (a) => {
@@ -491,7 +551,7 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
         .filter((s): s is string => Boolean(s))
         .map((s) => resolve(cwd, s)),
     )
-    const scanned = scanRoots(options, effectiveProjects).flatMap((root) =>
+    const scanned = roots.flatMap((root) =>
       listComponentFiles({
         cwd,
         ...(root.dir !== undefined ? { dir: root.dir } : {}),
@@ -540,6 +600,15 @@ export async function runScan(options: ScanOptions = {}): Promise<ScanResult> {
         return message ? { runtimeError: message } : {}
       })(),
       ...frameworkWarningsOf(scenarios),
+      ...suppressedRequestsOf(
+        scenarios.map(({ id, verify }) => ({ id, checks: verify ? CHECK_KEYS.map((key) => verify[key]) : [] })),
+        requests,
+        byConfig,
+      ),
+      ...(waitingModules.size > 0
+        ? { waitingModules: [...waitingModules].map(([file, request]) => ({ file, request })) }
+        : {}),
+      ...(allowRequests !== undefined ? { allowRequests } : {}),
       ...(dualDetail ? { dualInstanceDetail: dualDetail } : {}),
       ...(unmatched.length > 0 ? { unmatched } : {}),
       ...(rocketstyleLoadErrors.length > 0 ? { loadErrors: rocketstyleLoadErrors } : {}),
@@ -600,7 +669,8 @@ function reportRatchet(
   // whole catalog, every OTHER component read as "no longer present" — a
   // regression — and the command failed on any catalog of two or more.
   const scoped = options.scope ? baseline.filter((s) => options.scope?.has(s.component)) : baseline
-  const diff = diffVerdicts(scoped, current)
+  const requestsWereOpen = (raw as Partial<CatalogGraphData>).closesRequests !== true
+  const diff = diffVerdicts(scoped, current, { requestsWereOpen })
   const t = termFor(say === err ? 'stderr' : 'stdout')
   say(`\n${ratchetLines(t, summarizeDiff(diff), formatDiff(diff), diff.regressed).join('\n')}\n`)
   // Only a REGRESSION is a red exit. An improvement is information, and an
@@ -654,6 +724,41 @@ export function formatFrameworkWarnings(
     lines.push(`  ▲ ${w.message}`, `    in ${shown}${more}`)
   }
   return lines
+}
+
+/** On stderr: `--json` keeps stdout to one document. */
+function reportSuppressedRequests({
+  suppressedRequests = [],
+  waitingModules = [],
+}: Pick<ScanResult, 'suppressedRequests' | 'waitingModules'>): void {
+  if ('Bun' in globalThis) {
+    problem('info', 'this ran under Bun: requests made with its own object (`Bun.fetch`, `Bun.sql`, …) are neither closed nor listed.')
+  }
+  if (suppressedRequests.length > 0) {
+    err(`${noticeLines(termFor('stderr'), formatSuppressedRequests(suppressedRequests)).join('\n')}\n`)
+  }
+  for (const { file, request } of waitingModules) {
+    problem('warning', `${file} was not loaded, so nothing in it was checked: it waits for ${request} while it loads, and Atlas closed that request.`, loadRequestFix(request))
+  }
+}
+
+/** What became of the screenshots: a scenario that was not compared is never counted as unchanged. */
+function formatSnapshotTally(
+  summary: Pick<
+    BrowserVerifySummary,
+    'snapshotsCompared' | 'snapshotsRecorded' | 'snapshotsMissing' | 'snapshotsFailed'
+  >,
+): string {
+  const { snapshotsCompared, snapshotsRecorded, snapshotsMissing, snapshotsFailed } = summary
+  const parts = [`${snapshotsCompared} screenshot(s) compared`, `${snapshotsFailed} visual diff(s)`]
+  if (snapshotsRecorded > 0) parts.push(`${snapshotsRecorded} baseline(s) recorded`)
+  if (snapshotsMissing.length > 0) {
+    const shown = snapshotsMissing.slice(0, 5).join(', ')
+    const more = snapshotsMissing.length > 5 ? ` +${snapshotsMissing.length - 5} more` : ''
+    parts.push(`${snapshotsMissing.length} NOT compared, no baseline stored (${shown}${more})`)
+  }
+
+  return parts.join(', ')
 }
 
 /** Write via tmp-then-rename — a reader sees the old file or the whole new one. */
@@ -713,6 +818,11 @@ Usage: atlas <command> [dir] [options]
     --json            machine-readable summary on stdout (narration → stderr)
     --no-write        don't write atlas-catalog.json / atlas-agent-guide.md
     --dir <path>      source directory to scan (default src)
+    --allow-requests <origins>
+                      components may send requests there while they are
+                      verified: a comma-separated list of origins, or "all".
+                      By default none is sent and the component sees a lost
+                      connection. Also for verify and verify-browser
     --check           RATCHET: compare against the committed atlas-catalog.json
                       instead of rewriting it, and exit non-zero on a
                       REGRESSION. A check that stopped RUNNING counts as one —
@@ -746,8 +856,16 @@ Usage: atlas <command> [dir] [options]
                       axe-core accessibility run on each scenario's preview,
                       and a per-scenario visual snapshot vs ./atlas-snapshots.
                       Needs playwright-core (optional peer). Merges verdicts
-                      into atlas-catalog.json; exits non-zero on visual diffs
-    --update-snapshots  re-baseline: overwrite stored snapshots with current
+                      into atlas-catalog.json; exits non-zero on visual diffs,
+                      when no scenario has a stored baseline to compare with,
+                      and when there is no scenario at all. A single missing
+                      baseline is reported, not compared
+    --update-snapshots  record the current render of every scenario as its
+                      baseline, instead of comparing
+    --no-snapshots    take no screenshots (coverage and axe-core only)
+    --max-diff-pixels <n>
+                      how many pixels of a screenshot may differ from its
+                      baseline (default 0)
     --no-axe          skip the axe-core accessibility run (the a11y verdict
                       then stays the scan's static name check)
     --axe-min-impact <minor|moderate|serious|critical>
@@ -836,9 +954,11 @@ export function flagValue(args: readonly string[], flag: string): string | undef
  * flag and its value) from `dist` (the directory to scan).
  */
 const VALUE_FLAGS = new Set([
+  '--allow-requests',
   '--axe-min-impact',
   '--settle-ms',
   '--settle-timeout',
+  '--max-diff-pixels',
   '--out',
   '--title',
   '--base',
@@ -894,11 +1014,20 @@ const COMMAND_FLAGS: Record<string, { flags: readonly string[]; positionals: num
   init: { flags: ['--force', '--dry-run', '--title'], positionals: 1 },
   check: { flags: ['--cwd'], positionals: 2 },
   dev: { flags: ['--port', '--dir'], positionals: 1 },
-  scan: { flags: ['--no-mount', '--no-write', '--check', '--json', '--dir'], positionals: 1 },
+  scan: { flags: ['--no-mount', '--no-write', '--check', '--json', '--dir', '--allow-requests'], positionals: 1 },
   build: { flags: ['--out', '--title', '--base', '--dir'], positionals: 1 },
-  verify: { flags: ['--json', '--check', '--cwd', '--no-mount'], positionals: 1 },
+  verify: { flags: ['--json', '--check', '--cwd', '--no-mount', '--allow-requests'], positionals: 1 },
   'verify-browser': {
-    flags: ['--update-snapshots', '--no-axe', '--axe-min-impact', '--settle-ms', '--settle-timeout'],
+    flags: [
+      '--update-snapshots',
+      '--no-snapshots',
+      '--no-axe',
+      '--axe-min-impact',
+      '--settle-ms',
+      '--settle-timeout',
+      '--max-diff-pixels',
+      '--allow-requests',
+    ],
     positionals: 1,
   },
 }
@@ -951,6 +1080,17 @@ function sourceOf(graph: CatalogGraph, projectDir: string): (scenarioId: string)
   return (id) => byScenario.get(id)
 }
 
+/** `--allow-requests <origin,origin>` or `--allow-requests all`, as the setting it stands for. */
+function allowRequestsFlag(args: readonly string[]): { allowRequests?: AllowRequests; invalid?: string } {
+  const raw = flagValue(args, '--allow-requests')
+  if (raw === undefined) return {}
+  if (raw === 'all') return { allowRequests: true }
+  const origins = raw.split(',').map((origin) => origin.trim())
+  const invalid = validateAllowRequests(origins)
+
+  return invalid ? { invalid } : { allowRequests: origins }
+}
+
 /** `{ key: value }` only when set — `exactOptionalPropertyTypes` rejects `undefined`. */
 function optional<K extends string, V>(key: K, value: V | undefined): Record<K, V> | object {
   return value === undefined ? {} : ({ [key]: value } as Record<K, V>)
@@ -978,6 +1118,12 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     problem('error', argError, 'run `atlas --help` for usage')
     return 1
   }
+  const allowed = allowRequestsFlag(rest)
+  if (allowed.invalid) {
+    problem('error', `--allow-requests: ${allowed.invalid}`, 'or "all" to allow every request')
+    return 1
+  }
+  endWithScan(cmd === 'scan' || cmd === 'verify')
 
   if (cmd === 'scan') {
     const started = performance.now()
@@ -1011,6 +1157,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       cwd: dir ?? '.',
       ...optional('dir', scanDir),
       mount,
+      ...optional('allowRequests', allowed.allowRequests),
       ...(ratchet || rest.includes('--no-write') ? { write: false } : {}),
     })
     // Before the summary: a config that was found and could not be used
@@ -1019,6 +1166,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (result.configError) problem('error', result.configError)
     if (result.runtimeError) err(`${result.runtimeError}\n`)
     if (result.frameworkWarnings) err(`${noticeLines(et, formatFrameworkWarnings(result.frameworkWarnings)).join('\n')}\n`)
+    reportSuppressedRequests(result)
     // Before the summary, for the same reason: it explains why every scenario
     // below says `unverified`, and reading that after the counts is too late.
     if (result.dualInstance) {
@@ -1103,6 +1251,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           verified: result.verified,
           unverified: result.unverified,
           components: result.components,
+          unhandledErrors: result.unhandledErrors?.length,
           ...extra,
           elapsedMs: performance.now() - started,
         })}\n`,
@@ -1119,6 +1268,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
               ...(brokenComponents.length > 0 ? { failedToLoad: brokenComponents } : {}),
               ...(result.catalogPath ? { catalogPath: result.catalogPath, guidePath: result.guidePath } : {}),
               ...(result.configError ? { configError: result.configError } : {}),
+              ...(result.unhandledErrors ? { unhandledErrors: result.unhandledErrors } : {}),
             },
             null,
             2,
@@ -1185,6 +1335,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     const result = await runScan({
       cwd: flagValue(rest, '--cwd') ?? '.',
       mount: !rest.includes('--no-mount'),
+      ...optional('allowRequests', allowed.allowRequests),
       ...(name !== undefined ? { only: name } : {}),
       // NEVER writes. A scoped run holds one component, and writing that as
       // `atlas-catalog.json` would replace the whole catalog with a
@@ -1202,6 +1353,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       return 1
     }
 
+    reportSuppressedRequests(result)
     const report = buildVerifyReport(result.graph.scenarios())
     // Under --json the document is written by `finish`, once the exit code is
     // known, so `ok` agrees with it (under --check, inherited failures exit 0).
@@ -1235,6 +1387,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
               component: name ?? null,
               ...(result.focusNote ? { note: result.focusNote } : {}),
               ...report,
+              ...(result.unhandledErrors ? { unhandledErrors: result.unhandledErrors } : {}),
             },
             null,
             2,
@@ -1246,6 +1399,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             failed: report.failed,
             verified: report.verified,
             unverified: report.unverified,
+            unhandledErrors: result.unhandledErrors?.length,
             regressed,
             nothingVerifiedFails: true,
             elapsedMs: performance.now() - started,
@@ -1304,26 +1458,31 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       return 1
     }
     const axeImpact = impactArg as (typeof IMPACTS)[number] | undefined
-    const ms = (flag: string): number | undefined | 'bad' => {
+    const numbers: { settleMs?: number; settleTimeoutMs?: number; maxDiffPixels?: number } = {}
+    for (const [flag, option, unit] of [
+      ['--settle-ms', 'settleMs', 'milliseconds'],
+      ['--settle-timeout', 'settleTimeoutMs', 'milliseconds'],
+      ['--max-diff-pixels', 'maxDiffPixels', 'pixels'],
+    ] as const) {
       const raw = flagValue(rest, flag)
-      if (raw === undefined) return undefined
-      const n = Number(raw)
-      return Number.isFinite(n) && n >= 0 && /^\d+$/.test(raw) ? n : 'bad'
-    }
-    const settleMs = ms('--settle-ms')
-    const settleTimeoutMs = ms('--settle-timeout')
-    for (const [flag, v] of [['--settle-ms', settleMs], ['--settle-timeout', settleTimeoutMs]] as const) {
-      if (v === 'bad') {
-        problem('error', `${flag} must be a non-negative whole number of milliseconds (got "${flagValue(rest, flag)}")`)
+      if (raw === undefined) continue
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        problem('error', `${flag} must be a non-negative whole number of ${unit} (got "${raw}")`)
         return 1
       }
+      numbers[option] = Number(raw)
+    }
+    if (rest.includes('--update-snapshots') && rest.includes('--no-snapshots')) {
+      problem('error', '--update-snapshots records screenshots and --no-snapshots takes none: pass only one of them')
+      return 1
     }
     try {
       const summary = await runBrowserVerify({
         cwd: dir ?? '.',
-        ...(typeof settleMs === 'number' ? { settleMs } : {}),
-        ...(typeof settleTimeoutMs === 'number' ? { settleTimeoutMs } : {}),
+        ...numbers,
+        ...optional('allowRequests', allowed.allowRequests),
         ...(rest.includes('--update-snapshots') ? { updateSnapshots: true } : {}),
+        ...(rest.includes('--no-snapshots') ? { snapshots: false as const } : {}),
         ...(rest.includes('--no-axe')
           ? { axe: false as const }
           : axeImpact
@@ -1336,8 +1495,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
           (summary.axeChecked > 0
             ? `axe-core run on ${summary.axeChecked} (${summary.axeFailed} with violations), `
             : 'axe-core NOT run (a11y stays the static name check), ') +
-          `${summary.snapshotsCreated} baseline(s) created, ` +
-          `${summary.snapshotsFailed} visual diff(s).\n`,
+          `${formatSnapshotTally(summary)}.\n`,
       )
       if (summary.notDriven.length > 0) {
         out(
@@ -1361,6 +1519,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             '\n',
         )
       }
+      reportSuppressedRequests(summary)
       if (summary.unsettled.length > 0) {
         err(
           `[Pyreon] atlas verify-browser: ${summary.unsettled.length} scenario(s) never held still, so NO screenshot was taken (capture-unsettled): ` +
@@ -1368,8 +1527,40 @@ export async function runCli(argv: readonly string[]): Promise<number> {
             `  A preview with an endless animation cannot be baselined; make it finish, or raise --settle-timeout.\n`,
         )
       }
+      for (const { id, message, fix } of summary.snapshotFailures.slice(0, FAILURE_PRINT_LIMIT)) {
+        problem('error', `${id}: ${message}`, fix)
+      }
+      const unprinted = summary.snapshotFailures.length - FAILURE_PRINT_LIMIT
+      if (unprinted > 0) problem('info', `${unprinted} more scenario(s) with a visual diff are not listed here`)
+      if (summary.snapshotsUnused.length > 0) {
+        out(
+          `  ${summary.snapshotsUnused.length} stored baseline(s) belong to no scenario of this run ` +
+            `(renamed, removed or not loaded): ${summary.snapshotsUnused.join(', ')}\n`,
+        )
+      }
       if (summary.catalogPath) out(`  → ${summary.catalogPath}\n`)
-      return summary.snapshotsFailed > 0 || summary.unmatched.length > 0 ? 1 : 0
+      // Zero of zero is not a pass, as for `atlas verify`.
+      const nothingRun = summary.scenarios === 0
+      if (nothingRun) {
+        problem(
+          'error',
+          'atlas verify-browser: no scenario was run, so nothing was verified',
+          'check the directory, and see with `atlas scan` which components it finds there',
+        )
+      }
+      // Nothing to compare with is not "no visual change": a fresh CI machine
+      // would otherwise report that on every run.
+      const nothingCompared = summary.snapshotsMissing.length > 0 && summary.snapshotsCompared === 0
+      if (nothingCompared) {
+        problem(
+          'error',
+          'atlas verify-browser: no baseline is stored, so no screenshot was compared',
+          'record them with `atlas verify-browser --update-snapshots` and keep atlas-snapshots/ for the next run ' +
+            '(in CI: record on main, restore from the cache on pull requests), or pass --no-snapshots',
+        )
+      }
+
+      return nothingRun || summary.snapshotsFailed > 0 || nothingCompared || summary.unmatched.length > 0 ? 1 : 0
     } catch (error) {
       err(`${String((error as Error)?.message ?? error)}\n`)
       return 1

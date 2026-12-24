@@ -11,17 +11,17 @@ describe('useCrashReporter', () => {
 
   it('starts empty; recordError persists a report readable by a fresh instance', () => {
     const a = useCrashReporter()
-    expect(a.hadCrash).toBe(false)
-    expect(a.lastCrash).toBe('')
+    expect(a.hadCrash()).toBe(false)
+    expect(a.lastCrash()).toBe('')
     a.breadcrumb('opened settings')
     a.recordError('TestCrash: boom')
     // A fresh instance models a page RELOAD — start() rehydrates from storage.
     const b = useCrashReporter()
-    expect(b.hadCrash).toBe(false) // not until start()
+    expect(b.hadCrash()).toBe(false) // not until start()
     b.start()
-    expect(b.hadCrash).toBe(true)
-    expect(b.lastCrash).toContain('TestCrash: boom')
-    expect(b.lastCrash).toContain('opened settings')
+    expect(b.hadCrash()).toBe(true)
+    expect(b.lastCrash()).toContain('TestCrash: boom')
+    expect(b.lastCrash()).toContain('opened settings')
   })
 
   it('clear() removes the persisted report (a later instance sees nothing)', () => {
@@ -29,12 +29,12 @@ describe('useCrashReporter', () => {
     a.recordError('x')
     const b = useCrashReporter()
     b.start()
-    expect(b.hadCrash).toBe(true)
+    expect(b.hadCrash()).toBe(true)
     b.clear()
     expect(window.localStorage.getItem(KEY)).toBeNull()
     const c = useCrashReporter()
     c.start()
-    expect(c.hadCrash).toBe(false)
+    expect(c.hadCrash()).toBe(false)
   })
 
   it('forwards the rehydrated report AND each recordError to the wired transport', () => {

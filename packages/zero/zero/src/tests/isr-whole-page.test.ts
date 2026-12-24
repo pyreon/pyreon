@@ -11,7 +11,8 @@ import { renderToStream } from '@pyreon/runtime-server'
 import type { Middleware } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
 import { createServer } from '../entry-server'
-import { _isrRendersInProgress, createISRHandler, type ISRCacheEntry, type ISRStore } from '../isr'
+import { _isrRendersInProgress, createISRHandler, type ISRCacheEntry, type ISRHandler, type ISRStore } from '../isr'
+import type { ISRConfig } from '../types'
 
 type Handler = (req: Request) => Promise<Response>
 
@@ -30,7 +31,7 @@ const Late = () => {
     h((async () => {
       await (hangs ? new Promise(() => {}) : sleep(partTakes))
 
-      return h('p', null, '[whole]')
+      return h('p', null, '«whole»')
     }) as never, null),
   )
 }
@@ -43,8 +44,12 @@ const shared: Middleware = (ctx) => ctx.headers.set('Cache-Control', 'public, ma
 const handler = (mode: 'string' | 'stream', suspenseTimeoutMs = 1000) =>
   createHandler({ App, routes: routes(), mode, middleware: [shared], suspenseTimeoutMs })
 
-/** A function around the handler that hands on copies: it hides the handler's middleware from the cache. */
-const copies = (inner: Handler): Handler => (req) => inner(new Request(req))
+/** A function that hands on copies to a handler. Without middleware: a page behind hidden middleware is not stored at all. */
+const copies = (mode: 'string' | 'stream', suspenseTimeoutMs = 1000): Handler => {
+  const inner = createHandler({ App, routes: routes(), mode, suspenseTimeoutMs })
+
+  return (req) => inner(new Request(req))
+}
 
 function memory() {
   const held = new Map<string, ISRCacheEntry>()
@@ -60,7 +65,7 @@ async function visit(server: Handler, path: string, leaves?: number | AbortContr
   const res = await server(new Request(`http://x${path}`, { signal: leaving.signal, headers }))
   const text = (await res.text()).replace(/<!--.*?-->/g, '')
 
-  return { shown: /\[(.*?)\]/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') }
+  return { shown: /«(.*?)»/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') }
 }
 
 const times = <T>(count: number, ask: (i: number) => Promise<T>): Promise<T[]> => Promise.all(Array.from({ length: count }, (_, i) => ask(i)))
@@ -74,19 +79,23 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
-const SERVERS: Array<[string, () => Handler]> = [
-  ['createHandler, string', () => handler('string')],
-  ['createHandler, stream', () => handler('stream')],
-  ['a function with copies, string', () => copies(handler('string'))],
-  ['a function with copies, stream', () => copies(handler('stream'))],
-  ['createServer, string', () => createServer({ routes: routes(), middleware: [shared], config: { mode: 'ssr', ssr: { mode: 'string' } } })],
-  ['createServer, stream', () => createServer({ routes: routes(), middleware: [shared], config: { mode: 'ssr', ssr: { mode: 'stream' } } })],
+/** `createServer` keeps its pages itself. */
+const serverWithCache = (mode: 'string' | 'stream', isr: ISRConfig) =>
+  createServer({ routes: routes(), middleware: [shared], config: { mode: 'isr', ssr: { mode }, isr } })
+
+const SERVERS: Array<[string, (isr: ISRConfig) => ISRHandler]> = [
+  ['createHandler, string', (isr) => createISRHandler(handler('string'), isr)],
+  ['createHandler, stream', (isr) => createISRHandler(handler('stream'), isr)],
+  ['a function with copies, string', (isr) => createISRHandler(copies('string'), isr)],
+  ['a function with copies, stream', (isr) => createISRHandler(copies('stream'), isr)],
+  ['createServer, string', (isr) => serverWithCache('string', isr)],
+  ['createServer, stream', (isr) => serverWithCache('stream', isr)],
 ]
 
 describe.each(SERVERS)('visitors leave while the page renders: %s', (_name, make) => {
   it('it is rendered once, for those who wait and for those who come later', async () => {
     const { held, store } = memory()
-    const server = createISRHandler(make(), { revalidate: 60, store })
+    const server = make({ revalidate: 60, store })
     partTakes = 60
     const gone = times(5, (i) => visit(server, '/late', 5 + i * 5))
     const waiting = times(3, () => visit(server, '/late'))
@@ -99,7 +108,7 @@ describe.each(SERVERS)('visitors leave while the page renders: %s', (_name, make
   })
 
   it('it is rendered once also when everyone leaves', async () => {
-    const server = createISRHandler(make(), { revalidate: 60 })
+    const server = make({ revalidate: 60 })
     partTakes = 40
     await times(50, () => visit(server, '/late', 10))
     expect(await visit(server, '/late')).toMatchObject({ shown: 'whole', cache: 'HIT' })
@@ -108,7 +117,7 @@ describe.each(SERVERS)('visitors leave while the page renders: %s', (_name, make
 
   it('past the limit nobody renders for a visitor who left, and the next one gets a page', async () => {
     const { held, store } = memory()
-    const server = createISRHandler(make(), { revalidate: 60, store, revalidateTimeoutMs: 40 })
+    const server = make({ revalidate: 60, store, revalidateTimeoutMs: 40 })
     hangs = true
     const gone = times(20, () => visit(server, '/late', 10))
     await sleep(80)
@@ -120,9 +129,30 @@ describe.each(SERVERS)('visitors leave while the page renders: %s', (_name, make
     void gone
   })
 
+  it('past the limit a page that hangs is let go for every visitor who left, also one with a page of their own', async () => {
+    const { held, store } = memory()
+    const server = make({ revalidate: 60, store, revalidateTimeoutMs: 40 })
+    hangs = true
+    const left = AbortSignal.abort()
+    const asked = [
+      ...Array.from({ length: 5 }, () => new Request('http://x/late', { headers: { cookie: 'a=1' }, signal: AbortSignal.timeout(10) })),
+      ...Array.from({ length: 5 }, () => new Request('http://x/late?own', { headers: { cookie: 'a=1', 'accept-encoding': 'gzip' }, signal: AbortSignal.timeout(10) })),
+      new Request('http://x/late', { headers: { cookie: 'a=1' }, signal: left }),
+    ]
+    const staying = new Request('http://x/late', { headers: { cookie: 'a=1' } })
+    for (const req of [...asked, staying]) void server(req).then((res) => res.text()).catch(() => {})
+    await sleep(85)
+    // Visitors with a cookie do not share a render. How soon one ends after its
+    // visitor left is up to the renderer; past the limit all of them have.
+    expect(renders).toBeGreaterThan(1)
+    // The one who still waits keeps theirs.
+    expect(_isrRendersInProgress(server)).toBe(1)
+    expect(held.size).toBe(0)
+  })
+
   it('past the limit a page still belongs to the visitor who waits for it, until they leave', async () => {
     const { held, store } = memory()
-    const server = createISRHandler(make(), { revalidate: 60, store, revalidateTimeoutMs: 20 })
+    const server = make({ revalidate: 60, store, revalidateTimeoutMs: 20 })
     partTakes = 60
     expect(await visit(server, '/late')).toMatchObject({ shown: 'whole', cache: 'MISS' })
     expect([renders, held.size]).toEqual([1, 1])
@@ -144,7 +174,7 @@ describe('a visitor leaves', () => {
     [
       'cuts the page',
       async (req) => {
-        const page = renderToStream(h(Late, null), { signal: req.signal }).pipeThrough(new TextEncoderStream())
+        const page = renderToStream(h(Late, null), { signal: req.signal })
 
         return new Response(page, { headers: { 'content-type': 'text/html' } })
       },
@@ -156,7 +186,7 @@ describe('a visitor leaves', () => {
         await sleep(partTakes)
         req.signal.throwIfAborted()
 
-        return new Response('[whole]', { headers: { 'content-type': 'text/html' } })
+        return new Response('«whole»', { headers: { 'content-type': 'text/html' } })
       },
     ],
   ]
@@ -201,11 +231,11 @@ describe('a visitor leaves', () => {
     expect(Date.now() - start).toBeLessThan(150)
   })
 
-  it('leaves no listener on the signal of a request that ended', async () => {
+  it.each([['a page for everyone', {}], ['a page of their own', { cookie: 'a=1' }]])('leaves no listener on the signal of a request that ended: %s', async (_name, headers) => {
     const { signal } = new AbortController()
     const [add, remove] = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')]
-    const server = createISRHandler(async () => new Response('[whole]', { headers: { 'content-type': 'text/html' } }), { revalidate: 60 })
-    const req = new Request('http://x/late')
+    const server = createISRHandler(async () => new Response('«whole»', { headers: { 'content-type': 'text/html' } }), { revalidate: 60 })
+    const req = new Request('http://x/late', { headers })
     Object.defineProperty(req, 'signal', { value: signal })
     await server(req)
 
@@ -217,7 +247,7 @@ describe('a visitor leaves', () => {
 describe('a part of the page misses its timeout', () => {
   it.each([
     ['the handler', handler],
-    ['a function with copies', (...of: Parameters<typeof handler>) => copies(handler(...of))],
+    ['a function with copies', copies],
   ])('the visitor gets the page, no cache keeps it (%s)', async (_name, make) => {
     const { held, store } = memory()
     const server = createISRHandler(make('stream', 10), { revalidate: 60, store })

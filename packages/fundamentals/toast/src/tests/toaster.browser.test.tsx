@@ -15,7 +15,9 @@
  * changes). See the PR description.
  */
 import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { query, queryOptional } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { _reset, toast } from '../toast'
 import { Toaster } from '../toaster'
@@ -48,7 +50,20 @@ afterEach(() => {
 })
 
 const msgEl = () => document.querySelector('.pyreon-toast__message')
-const toastEl = () => document.querySelector('.pyreon-toast') as HTMLElement | null
+const toastEl = () => queryOptional(document, '.pyreon-toast')
+
+describe('the CSS variables', () => {
+  it('a toast follows the shared ones, and its own ones win', async () => {
+    toast('Saved!', { duration: 0 })
+    await nextFrame()
+    const colors = (): string[] => [getComputedStyle(toastEl()!).backgroundColor, getComputedStyle(toastEl()!).color]
+    expect(colors()).toEqual(['rgb(255, 255, 255)', 'rgb(26, 26, 26)'])
+    toastEl()!.parentElement!.setAttribute('style', '--pyreon-bg: rgb(1, 2, 3); --pyreon-fg: rgb(4, 5, 6)')
+    expect(colors()).toEqual(['rgb(1, 2, 3)', 'rgb(4, 5, 6)'])
+    toastEl()!.parentElement!.setAttribute('style', '--pyreon-bg: rgb(1, 2, 3); --pyreon-toast-bg: rgb(7, 8, 9)')
+    expect(colors()).toEqual(['rgb(7, 8, 9)', 'rgb(26, 26, 26)'])
+  })
+})
 
 describe('Toaster — render + a11y smoke', () => {
   it('renders the message into the DOM', async () => {
@@ -136,8 +151,7 @@ describe('Toaster — dismiss interaction', () => {
     await nextFrame()
     expect(toastEl()).not.toBeNull()
 
-    const dismissBtn = document.querySelector('.pyreon-toast__dismiss') as HTMLButtonElement
-    expect(dismissBtn).not.toBeNull()
+    const dismissBtn = query<HTMLButtonElement>(document, '.pyreon-toast__dismiss')
     dismissBtn.click()
 
     // SOFT dismiss: the row stays mounted with the --exiting class (fade +
@@ -287,12 +301,59 @@ describe('Toaster — a hidden tab suspends the auto-dismiss clock', () => {
     // still over the stack: the clock must stay suspended.
     toast('hovered and hidden', { duration: 120 })
     await nextFrame()
-    const region = document.querySelector('.pyreon-toast-container') as HTMLElement
+    const region = query(document, '.pyreon-toast-container')
     region.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
     setVisibility('hidden')
     setVisibility('visible')
 
     await wait(120 + LEAVE_WAIT)
     expect(toastEl(), 'the reveal resumed the clock under the pointer').not.toBeNull()
+  })
+})
+
+describe('Toaster — the clock after what held it is gone', () => {
+  const hover = (): void => void query(document, '.pyreon-toast-container').dispatchEvent(new MouseEvent('mouseenter'))
+  const focus = (): void => query(document, '.pyreon-toast__dismiss').focus()
+
+  it.each([['pointer', hover], ['focus', focus]] as const)('a Toaster that goes with the %s inside does not stop later toasts', async (_name, enter) => {
+    toast('read', { duration: 80 })
+    await nextFrame()
+    enter()
+    await wait(80 + LEAVE_WAIT)
+    expect(toastEl(), 'the toast was not held').not.toBeNull()
+
+    dispose()
+    dispose = mount(h(Toaster, {}), container)
+    toast('later', { duration: 80 })
+    await wait(80 + LEAVE_WAIT)
+    expect(toastEl()).toBeNull()
+  })
+})
+
+describe('Toaster — props that change', () => {
+  it('moves the stack to another corner of the window, with another distance and gap', async () => {
+    dispose()
+    const at = signal<'top-left' | 'bottom-right'>('top-left')
+    const space = signal(10)
+    const props = Object.defineProperties({}, {
+      position: { get: at, enumerable: true, configurable: true },
+      offset: { get: space, enumerable: true, configurable: true },
+      gap: { get: space, enumerable: true, configurable: true },
+    })
+    dispose = mount(h(Toaster, props), container)
+    toast('one', { duration: 0 })
+    toast('two', { duration: 0 })
+    await wait(LEAVE_WAIT)
+    const box = () => document.querySelector('.pyreon-toast-container')!.getBoundingClientRect()
+    const between = () => {
+      const [a, b] = [...document.querySelectorAll('.pyreon-toast')].map((one) => one.getBoundingClientRect()).sort((x, y) => x.top - y.top)
+
+      return Math.round(b!.top - a!.bottom)
+    }
+    expect([Math.round(box().top), Math.round(box().left), between()]).toEqual([10, 10, 10])
+    at.set('bottom-right')
+    space.set(30)
+    const { clientWidth, clientHeight } = document.documentElement
+    expect([Math.round(clientHeight - box().bottom), Math.round(clientWidth - box().right), between()]).toEqual([30, 30, 30])
   })
 })

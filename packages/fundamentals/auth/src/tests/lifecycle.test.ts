@@ -60,7 +60,7 @@ describe('createJwksCache', () => {
 
   it('fetches once and serves the cached set', async () => {
     const p = provider()
-    const c = createJwksCache(meta, p.f)
+    const c = createJwksCache(meta, { fetch: p.f })
     await c.keys('a')
     await c.keys('a')
     await c.keys()
@@ -69,7 +69,7 @@ describe('createJwksCache', () => {
 
   it('concurrent callers share one in-flight fetch', async () => {
     const p = provider()
-    const c = createJwksCache(meta, p.f)
+    const c = createJwksCache(meta, { fetch: p.f })
     await Promise.all([c.keys(), c.keys(), c.keys()])
     expect(p.calls()).toBe(1)
   })
@@ -77,7 +77,7 @@ describe('createJwksCache', () => {
   it('re-fetches on an unknown kid (rotation), but no more often than minRefresh', async () => {
     const p = provider()
     let t = 0
-    const c = createJwksCache(meta, p.f, { now: () => t, minRefreshMs: 1000 })
+    const c = createJwksCache(meta, { fetch: p.f, now: () => t, minRefreshMs: 1000 })
     await c.keys('a')
     p.rotate(['a', 'b'])
     // too soon: an attacker spraying random kids must not force a fetch per token
@@ -91,7 +91,7 @@ describe('createJwksCache', () => {
   it('re-fetches after maxAge', async () => {
     const p = provider()
     let t = 0
-    const c = createJwksCache(meta, p.f, { now: () => t, maxAgeMs: 5000 })
+    const c = createJwksCache(meta, { fetch: p.f, now: () => t, maxAgeMs: 5000 })
     await c.keys()
     t = 5001
     await c.keys()
@@ -101,7 +101,7 @@ describe('createJwksCache', () => {
   it('does not cache a failure', async () => {
     let fail = true
     const f: FetchLike = () => (fail ? json({}, 500) : json({ keys: [k('a')] }))
-    const c = createJwksCache(meta, f)
+    const c = createJwksCache(meta, { fetch: f })
     await expect(c.keys()).rejects.toMatchObject({ code: 'jwks_failed' })
     fail = false
     expect(await c.keys()).toHaveLength(1)
@@ -117,10 +117,10 @@ describe('createJwksCache', () => {
 describe('refreshTokens / endSessionUrl', () => {
   it('posts a refresh_token grant with the client id and no secret', async () => {
     let body = ''
-    const t = await refreshTokens(meta, { clientId: 'app', redirectUri: 'https://app.example/cb' }, 'rt1', (_u, init) => {
+    const t = await refreshTokens(meta, { clientId: 'app', redirectUri: 'https://app.example/cb' }, 'rt1', { fetch: (_u, init) => {
       body = String(init?.body)
       return json({ access_token: 'at2', token_type: 'Bearer' })
-    })
+    } })
     expect(t.access_token).toBe('at2')
     const p = new URLSearchParams(body)
     expect(p.get('grant_type')).toBe('refresh_token')
@@ -284,9 +284,10 @@ describe('createAuth — after sign-in', () => {
   it('signOut({ endProviderSession }) redirects to the provider with id_token_hint', async () => {
     const { auth, redirects } = await provider()
     const idToken = auth.tokens()!.id_token!
-    auth.signOut({ endProviderSession: true, postLogoutRedirectUri: 'https://app.example/' })
+    const signedOut = auth.signOut({ endProviderSession: true, postLogoutRedirectUri: 'https://app.example/' })
     expect(auth.status()).toBe('signedOut')
     expect(auth.tokens()).toBeNull()
+    await signedOut
     const u = new URL(redirects.at(-1)!)
     expect(u.pathname).toBe('/logout')
     expect(u.searchParams.get('id_token_hint')).toBe(idToken)
@@ -299,7 +300,7 @@ describe('createAuth — after sign-in', () => {
     // The local session is gone at once, before the provider answers.
     expect(auth.status()).toBe('signedOut')
     expect(auth.tokens()).toBeNull()
-    expect(await result).toEqual({ revoked: true, error: null })
+    expect(await result).toEqual({ revoked: true, error: undefined })
     expect(revocations).toEqual([
       { token: 'rt0', client_id: 'app', token_type_hint: 'refresh_token' },
       { token: 'at0', client_id: 'app', token_type_hint: 'access_token' },
@@ -317,10 +318,10 @@ describe('createAuth — after sign-in', () => {
 
   it('revokeTokens: false, or no advertised endpoint, stays local', async () => {
     const opted = await provider({ revoke: 200 })
-    expect(await opted.auth.signOut({ revokeTokens: false })).toEqual({ revoked: false, error: null })
+    expect(await opted.auth.signOut({ revokeTokens: false })).toEqual({ revoked: false, error: undefined })
     expect(opted.revocations).toHaveLength(0)
     const none = await provider()
-    expect(await none.auth.signOut()).toEqual({ revoked: false, error: null })
+    expect(await none.auth.signOut()).toEqual({ revoked: false, error: undefined })
   })
 
   it('the provider-logout redirect waits for the revocation, and a hung provider cannot hold it', async () => {
@@ -357,7 +358,7 @@ describe('createAuth — after sign-in', () => {
     await expect(revokeToken(meta, { clientId: 'app' }, 't')).rejects.toMatchObject({ code: 'no_revocation_endpoint' })
     await expect(revokeToken({ ...meta, revocation_endpoint: 'http://idp.example/revoke' }, { clientId: 'app' }, 't')).rejects.toMatchObject({ code: 'insecure_url' })
     const f: FetchLike = () => json({ ...meta, revocation_endpoint: 'http://idp.example/revoke' })
-    await expect(discover(issuer, f)).rejects.toMatchObject({ code: 'insecure_url' })
+    await expect(discover(issuer, { fetch: f })).rejects.toMatchObject({ code: 'insecure_url' })
   })
 
   it('plain signOut() stays local', async () => {
@@ -407,7 +408,7 @@ describe('signOut overtaking a token response in flight', () => {
     const cb = await s.callback()
     s.hold()
     const landing = s.auth.handleCallback(cb)
-    expect(await s.auth.signOut()).toEqual({ revoked: false, error: null }) // nothing held yet
+    expect(await s.auth.signOut()).toEqual({ revoked: false, error: undefined }) // nothing held yet
     s.release()
     await landing
     expect(s.auth.status()).toBe('signedOut')
@@ -421,7 +422,7 @@ describe('signOut overtaking a token response in flight', () => {
     s.hold()
     const refreshing = s.auth.refresh()
     await new Promise((r) => setTimeout(r, 0))
-    expect(await s.auth.signOut()).toEqual({ revoked: true, error: null }) // the tokens it held: at1 / rt1
+    expect(await s.auth.signOut()).toEqual({ revoked: true, error: undefined }) // the tokens it held: at1 / rt1
     s.release()
     await refreshing
     expect(s.auth.tokens()).toBeNull()

@@ -103,8 +103,9 @@ describe('gen-docs — table snapshot', () => {
 
   it('renders to MCP api-reference entries', () => {
     const record = renderApiReferenceEntries(manifest)
-    expect(Object.keys(record).length).toBe(5)
+    expect(Object.keys(record).length).toBe(6)
     expect(record['table/useTable']).toBeDefined()
+    expect(record['table/controlled']).toBeDefined()
     expect(record['table/flexRender']).toBeDefined()
     expect(record['table/flexRenderCell']).toBeDefined()
     expect(record['table/visibleCells']).toBeDefined()

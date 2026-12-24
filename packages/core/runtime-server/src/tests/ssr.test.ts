@@ -19,8 +19,8 @@ import {
   runWithRequestContext,
 } from '../index'
 
-async function collectStream(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const chunks: string[] = []
   while (true) {
     const { done, value } = await reader.read()
@@ -139,6 +139,48 @@ describe('renderToString — reactive props (signal snapshots)', () => {
 // SSR/stream twins FAIL LOUD (see the XSS regression suite) rather than emit
 // raw markup that would execute at initial parse. `dangerouslySetInnerHTML` is
 // raw by design and still renders as inner CONTENT (not a literal attribute).
+describe('a signal handed over as it is, without a function around it', () => {
+  const warn = vi.spyOn(console, 'warn')
+  beforeEach(() => void warn.mockReset())
+  afterAll(() => warn.mockRestore())
+
+  const text = signal('a')
+  const list = signal(['a', 'b'])
+  const raw = signal({ __html: '<b>a</b>' })
+  test.each<[string, () => VNode, string]>([
+    ['a child', () => h('p', null, text), '<p>a</p>'],
+    ['one of the children', () => h('p', null, text, h('i', null)), '<p><!--$-->a<!--/$--><i></i></p>'],
+    ['an attribute', () => h('p', { title: text }), '<p title="a"></p>'],
+    ['a class', () => h('p', { class: text }), '<p class="a"></p>'],
+    ['a value', () => h('input', { value: text }), '<input value="a" />'],
+    ['dangerouslySetInnerHTML', () => h('p', { dangerouslySetInnerHTML: raw }), '<p><b>a</b></p>'],
+    [
+      'the list of a For',
+      () => h('ul', null, h(For, { each: list, by: (x: string) => x, children: (x: string) => h('li', null, x) })),
+      '<li>a</li>',
+    ],
+  ])('%s: its value, and no warning', async (_what, view, expected) => {
+    expect(await renderToString(view())).toContain(expected)
+    expect(await collectStream(renderToStream(view()))).toContain(expected)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  test('a row of a For gets its item, also one that is undefined', async () => {
+    const rows: unknown[][] = []
+    const view = h(For, {
+      each: () => [undefined, 1],
+      by: String,
+      children: (...args: unknown[]) => {
+        rows.push(args)
+
+        return h('li', null)
+      },
+    })
+    await renderToString(view)
+    expect(rows).toEqual([[undefined], [1]])
+  })
+})
+
 describe('renderToString — innerHTML / dangerouslySetInnerHTML inner-content rendering', () => {
   test('non-empty innerHTML THROWS during SSR (cannot sanitize server-side)', async () => {
     await expect(renderToString(h('span', { innerHTML: '<em>x</em>' }))).rejects.toThrow(
@@ -201,8 +243,8 @@ describe('renderToString — components', () => {
 // ─── renderToStream ───────────────────────────────────────────────────────────
 
 describe('renderToStream', () => {
-  async function collect(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let result = ''
     while (true) {
       const { done, value } = await reader.read()
@@ -230,7 +272,7 @@ describe('renderToStream', () => {
       return h('span', null, 'done')
     }
     const stream = renderToStream(h('div', null, h(SlowChild as unknown as ComponentFn, null)))
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -349,7 +391,7 @@ describe('renderToStream — Suspense boundaries', () => {
       h('p', null, 'after'),
     )
 
-    const reader = renderToStream(vnode).getReader()
+    const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -387,8 +429,8 @@ describe('renderToStream — Suspense boundaries', () => {
 // ─── Configurable Suspense timeout (renderToStream options.suspenseTimeoutMs) ─
 
 describe('renderToStream — suspenseTimeoutMs config', () => {
-  async function collect(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     const chunks: string[] = []
     while (true) {
       const { done, value } = await reader.read()
@@ -1022,8 +1064,8 @@ describe('renderToString — component with children via h()', () => {
 // ─── renderToStream — uncovered branches ─────────────────────────────────────
 
 describe('renderToStream — additional coverage', () => {
-  async function collect(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let result = ''
     while (true) {
       const { done, value } = await reader.read()
@@ -1207,8 +1249,8 @@ describe('renderToString — escapeHtml edge cases', () => {
 })
 
 describe('renderToStream — boolean and edge-case children', () => {
-  async function collect(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let result = ''
     while (true) {
       const { done, value } = await reader.read()
@@ -1245,8 +1287,8 @@ describe('renderToStream — boolean and edge-case children', () => {
 })
 
 describe('renderToStream — Suspense edge cases', () => {
-  async function collect(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let result = ''
     while (true) {
       const { done, value } = await reader.read()
@@ -1434,11 +1476,16 @@ describe('renderToString — prop rendering edge cases', () => {
     expect(html).toContain('opacity: 0.5')
     expect(html).toContain('z-index: 10')
   })
+
+  test('renders the names of a vendor as the browser reads them', async () => {
+    const html = await renderToString(h('p', { style: { WebkitLineClamp: 2, msOverflowStyle: 'none' } }))
+    expect(html).toBe('<p style="-webkit-line-clamp: 2; -ms-overflow-style: none"></p>')
+  })
 })
 
 describe('renderToStream — error handling', () => {
-  async function collectStream(stream: ReadableStream<string>): Promise<string> {
-    const reader = stream.getReader()
+  async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let result = ''
     while (true) {
       const { done, value } = await reader.read()
@@ -1551,25 +1598,22 @@ describe('renderToStream — Suspense error fallback', () => {
   })
 })
 
-// ─── Suspense XSS — </template> escaping ─────────────────────────────────────
+// ─── Late content stays in its `<template>` ───────────────────────────────────
 
-describe('renderToStream — Suspense XSS escape', () => {
-  test('escapes </template> inside Suspense async content', async () => {
-    async function XSSChild(): Promise<ReturnType<typeof h>> {
+describe('renderToStream — raw HTML in late content', () => {
+  test('an end tag `</template>` that closes nothing closes nothing there either', async () => {
+    async function Raw(): Promise<ReturnType<typeof h>> {
       await new Promise<void>((r) => setTimeout(r, 5))
-      return h('div', { dangerouslySetInnerHTML: { __html: '</template><script>alert(1)</script>' } })
+      return h('div', { dangerouslySetInnerHTML: { __html: '<b>a</b></template><i>b</i>' } })
     }
 
     const vnode = h(Suspense, {
       fallback: h('span', null, 'loading'),
-      children: h(XSSChild as unknown as ComponentFn, null),
+      children: h(Raw as unknown as ComponentFn, null),
     })
 
     const html = await collectStream(renderToStream(vnode))
-    // The raw </template> should be escaped to <\/template in the buffered content
-    expect(html).not.toContain('</template><script>alert')
-    // The escaped version should be present instead
-    expect(html).toContain('<\\/template')
+    expect(html).toContain('<template id="pyreon-t-0"><!--$pas--><div><b>a</b></template-><i>b</i></div><!--$pae--></template>')
   })
 })
 

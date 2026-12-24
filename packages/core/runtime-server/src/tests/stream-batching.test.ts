@@ -10,7 +10,7 @@ import { _setStreamFlushBytes } from '../internal'
 
 async function chunks(v: ReturnType<typeof h>): Promise<{ out: string[]; at: number[] }> {
   const t0 = Date.now()
-  const r = renderToStream(v).getReader()
+  const r = renderToStream(v).pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   const at: number[] = []
   for (;;) {

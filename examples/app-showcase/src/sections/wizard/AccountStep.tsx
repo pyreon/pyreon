@@ -45,7 +45,7 @@ export function AccountStep() {
       <StepHeading>Create your account</StepHeading>
       <StepHint>We'll use this email to send your weekly digest.</StepHint>
 
-      <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+      <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)}>
         <FieldGroup>
           <FieldLabel for="email">Email</FieldLabel>
           <TextInput
@@ -106,7 +106,7 @@ export function AccountStep() {
           <NavBack type="button" disabled>
             ← Back
           </NavBack>
-          <NavNext type="submit" disabled={form.isSubmitting()}>
+          <NavNext type="submit" disabled={form.pending()}>
             Continue →
           </NavNext>
         </NavBar>

@@ -57,93 +57,94 @@ Call a hook in the body of a component, not in an event handler and not after an
 
 ## Find a hook
 
-A name with `()` is a function that you call. A name without `()` is a value. The note “properties” marks the hooks whose values need one more step in JSX: see [Two ways to read a value](#two-ways-to-read-a-value). `…` means that the section lists more.
+A name with `()` is a function that you call: see [Read a value](#read-a-value). `…` means that the section lists more. The last column is about an app for iOS and Android.
 
-| Hook | Use it to | You get | Note |
-| ---- | --------- | ------- | ---- |
-| **State** | | | |
-| [`useToggle`](#usetoggle) | Keep an on/off value | `value()`, `toggle()`, `setTrue()`, `setFalse()` | |
-| [`useCounter`](#usecounter) | Count up and down between limits | `count()`, `inc()`, `dec()`, `set()`, `reset()` | |
-| [`usePrevious`](#useprevious) | Know the value before the last change | A function that returns the value or `undefined` | |
-| [`useControllableState`](#usecontrollablestate) | Write an input that the parent may control or leave alone | `[get(), set()]` | |
-| **Mouse, keyboard and focus** | | | |
-| [`useHover`](#usehover) | Know if the pointer is over an element | `hovered()`, `props` to spread | |
-| [`useFocus`](#usefocus) | Know if an element has the focus | `focused()`, `props` to spread | |
-| [`useClickOutside`](#useclickoutside) | Close a menu when the user presses outside it | Nothing | |
-| [`useKeyboard`](#usekeyboard) | Run code when a key is pressed | Nothing | |
-| [`useEventListener`](#useeventlistener) | Listen to any event of the window, the document or an element | Nothing | |
-| **Dialogs and overlays** | | | |
-| [`useDialog`](#usedialog) | Open and close a `<dialog>` element | `open()`, `show()`, `showModal()`, `close()`, `toggle()`, `ref()` | |
-| [`useFocusTrap`](#usefocustrap) | Keep the focus inside an open panel | Nothing | |
-| [`useFocusReturn`](#usefocusreturn) | Give the focus back when a panel closes | Nothing | |
-| [`useInertOthers`](#useinertothers) | Disable everything outside an open panel | Nothing | |
-| [`useScrollLock`](#usescrolllock) | Stop the page from scrolling behind a panel | `lock()`, `unlock()` | |
-| **Size and layout** | | | |
-| [`useElementSize`](#useelementsize) | Follow the size of an element | A function that returns `{ width, height }` | |
-| [`useWindowResize`](#usewindowresize) | Know the window size after the user stops resizing | A function that returns `{ width, height }` | |
-| [`useMediaQuery`](#usemediaquery) | Follow a CSS media query | A function that returns `true` or `false` | |
-| [`useBreakpoint`](#usebreakpoint) | Know the name of the current breakpoint | A function that returns a name such as `'md'` | |
-| [`useSizeClass`](#usesizeclass) | Choose between a narrow and a wide layout | A function that returns `'compact'` or `'regular'` | |
-| [`useSafeArea`](#usesafearea) | Keep content clear of the notch and the home indicator | A function that returns `{ top, right, bottom, left }` | |
-| [`useScreenOrientation`](#usescreenorientation) | Know if the screen is upright or sideways | `type()`, `angle()` | |
-| **User preferences** | | | |
-| [`useColorScheme`](#usecolorscheme) | Know if the system is in light or dark mode | A function that returns `'light'` or `'dark'` | |
-| [`useReducedMotion`](#usereducedmotion) | Know if the user wants less animation | A function that returns `true` or `false` | |
-| **Scrolling** | | | |
-| [`useWindowScroll`](#usewindowscroll) | Follow the scroll position of the page, or change it | `position()`, `scrollTo()` | |
-| [`useIntersection`](#useintersection) | Know when an element comes into view | A function that returns the last observer entry or `null` | |
-| [`useInfiniteScroll`](#useinfinitescroll) | Load more items near the end of a list | `ref()`, `triggered()` | |
-| **Timers and delays** | | | |
-| [`useDebouncedValue`](#usedebouncedvalue) | Get a value after it stops changing | A function that returns the delayed value | |
-| [`useDebouncedCallback`](#usedebouncedcallback) | Run a function after the calls stop | The function, with `cancel()` and `flush()` | |
-| [`useThrottledCallback`](#usethrottledcallback) | Run a function at most once per interval | The function, with `cancel()` | |
-| [`useInterval`](#useinterval) | Repeat a function, with pause | Nothing | |
-| [`useTimeout`](#usetimeout) | Run a function once after a delay | `reset()`, `clear()` | |
-| [`useTimeAgo`](#usetimeago) | Show “5 minutes ago” and keep it current | A function that returns the text | |
-| **Page and network state** | | | |
-| [`useOnline`](#useonline) | Know if the browser is online | A function that returns `true` or `false` | |
-| [`useDocumentVisibility`](#usedocumentvisibility) | Know if the tab is visible | A function that returns `'visible'` or `'hidden'` | |
-| [`useAppState`](#useappstate) | Know if the app is in the foreground | A function that returns `'active'`, `'inactive'` or `'background'` | |
-| [`useIdle`](#useidle) | Know if the user has done nothing for a while | A function that returns `true` or `false` | |
-| **Device and browser features** | | | |
-| [`useClipboard`](#useclipboard) | Copy text and show “Copied” | `copy()`, `copied()`, `text()` | [https](#hooks-that-need-https) |
-| [`useShare`](#useshare) | Open the share dialog of the system | `text()`, `url()`, `textUrl()`, `canShare()` | [https](#hooks-that-need-https) |
-| [`useLinking`](#uselinking) | Open a web, mail, phone or text message link | `openUrl()` | |
-| [`useNotifications`](#usenotifications) | Show a notification of the system | `requestPermission()`, `notify()` | [https](#hooks-that-need-https), permission |
-| [`useGeolocation`](#usegeolocation) | Follow the position of the device | `latitude`, `longitude`, `accuracy`, `error`, `isTracking`, `start()`, `stop()` | [properties](#two-ways-to-read-a-value), [https](#hooks-that-need-https), permission |
-| [`useDeviceMotion`](#usedevicemotion) | Follow movement and rotation of the device | `acceleration()`, `rotation()`, `start()`, `stop()`, `active()`, `supported()` | [https](#hooks-that-need-https), permission on iOS |
-| [`useBluetooth`](#usebluetooth) | Find Bluetooth devices | `devices()`, `scan()`, `stopScan()`, `scanning()`, `available()`, `error()` | [https](#hooks-that-need-https) |
-| [`useAudioRecorder`](#useaudiorecorder) | Record from the microphone | `start()`, `stop()`, `recording()`, `supported()`, `error()` | [https](#hooks-that-need-https), permission |
-| [`useSpeech`](#usespeech) | Read a text aloud | `speak()`, `stop()`, `speaking()`, `supported()` | |
-| [`useWakeLock`](#usewakelock) | Keep the screen on | `request()`, `release()`, `active()`, `supported()` | [https](#hooks-that-need-https) |
-| [`useHaptics`](#usehaptics) | Give a short vibration as feedback | `impact()`, `notification()`, `selection()` | |
-| [`useBiometrics`](#usebiometrics) | Ask for a face or a fingerprint on iOS and Android | `authenticate()`, `isAvailable()` | always `false` on the web |
-| [`useDeviceInfo`](#usedeviceinfo) | Know the platform and the screen size | `platform()`, `model()`, `osVersion()`, `isTouch()`, `screen()` | |
-| **Files and camera** | | | |
-| [`useImagePicker`](#useimagepicker) | Let the user choose a picture | `pick()`, `isAvailable()` | |
-| [`useFilePicker`](#usefilepicker) | Let the user choose a file | `pick()`, `isAvailable()` | |
-| [`useCamera`](#usecamera) | Take a photo | `capture()`, `isAvailable()` | |
-| [`fileFromUri`](#filefromuri) | Turn a picked file into a `File` for an upload | A promise of a `File` | not a hook |
-| **Data and app services** | | | |
-| [`useFetch`](#usefetch) | Load JSON | `data()`, `error()`, `isPending()`, `refetch()` | |
-| [`useWebSocket`](#usewebsocket) | Receive and send text over a WebSocket | `lastMessage`, `messages`, `isConnected`, `error`, `connect()`, `send()`, `close()` | [properties](#two-ways-to-read-a-value) |
-| [`useDatabase`](#usedatabase) | Store small records on the device | `insert()`, `get()`, `all()`, `delete()`, `find()`, `count()` | |
-| [`useSecureStorage`](#usesecurestorage) | Store tokens and other secrets | `write()`, `read()`, `remove()`, `contains()` | |
-| [`useAuth`](#useauth) | Hold the sign-in state | `status`, `user`, `error`, `isAuthenticated`, `isSigningIn`, `beginSignIn()`, `signOut()`, … | [properties](#two-ways-to-read-a-value) |
-| [`useMap`](#usemap) | Hold the state of a map | `camera`, `markers`, `selectedMarker`, `selectedMarkerId`, `moveTo()`, `addMarker()`, … | [properties](#two-ways-to-read-a-value) |
-| [`usePush`](#usepush) | Hold the push token and the received notifications | `token`, `isAuthorized`, `lastNotification`, `notifications`, `error`, `start()`, `stop()`, … | [properties](#two-ways-to-read-a-value) |
-| [`usePayments`](#usepayments) | Sell products inside the app | `products`, `ownedProductIds`, `purchasing`, `error`, `owns()`, `purchase()`, `restore()`, … | [properties](#two-ways-to-read-a-value) |
-| [`useBackgroundTasks`](#usebackgroundtasks) | Run a named task later or regularly | `runs`, `lastRun`, `isScheduled()`, `schedule()`, `schedulePeriodic()`, `cancel()` | [properties](#two-ways-to-read-a-value) |
-| [`useCrashReporter`](#usecrashreporter) | Know after a restart that the app crashed | `hadCrash`, `lastCrash`, `start()`, `recordError()`, `breadcrumb()`, `clear()` | [properties](#two-ways-to-read-a-value) |
-| **Component helpers** | | | |
-| [`useUpdateEffect`](#useupdateeffect) | Run code when a value changes, but not at the start | Nothing | |
-| [`useMergedRef`](#usemergedref) | Give one element to two refs | A ref | |
-| [`useLatest`](#uselatest) | Put a value into a `{ current }` object | `current` | does not update |
-| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect) | Another name for `onMount` | Nothing | [`onMount`](/docs/core#onmount) |
+| Hook | Use it to | You get | Note | iOS / Android |
+| ---- | --------- | ------- | ---- | ------------- |
+| **State** | | | | |
+| [`useToggle`](#usetoggle) | Keep an on/off value | `value()`, `toggle()`, `setTrue()`, `setFalse()` | | works |
+| [`useCounter`](#usecounter) | Count up and down between limits | `count()`, `inc()`, `dec()`, `set()`, `reset()` | | works |
+| [`usePrevious`](#useprevious) | Know the value before the last change | A function that returns the value or `undefined` | | works |
+| [`useControllableState`](#usecontrollablestate) | Write an input that the parent may control or leave alone | `[get(), set()]` | | web only |
+| **Mouse, keyboard and focus** | | | | |
+| [`useHover`](#usehover) | Know if the pointer is over an element | `hovered()`, `props` to spread | | web only |
+| [`useFocus`](#usefocus) | Know if an element has the focus | `focused()`, `props` to spread | | web only |
+| [`useClickOutside`](#useclickoutside) | Close a menu when the user presses outside it | Nothing | | web only |
+| [`useKeyboard`](#usekeyboard) | Run code when a key is pressed | Nothing | | works |
+| [`useEventListener`](#useeventlistener) | Listen to any event of the window, the document or an element | Nothing | | web only |
+| **Dialogs and overlays** | | | | |
+| [`useDialog`](#usedialog) | Open and close a `<dialog>` element | `open()`, `show()`, `showModal()`, `close()`, `toggle()`, `ref()` | | [`<Modal>`](/docs/primitives) |
+| [`useFocusTrap`](#usefocustrap) | Keep the focus inside an open panel | Nothing | | web only |
+| [`useFocusReturn`](#usefocusreturn) | Give the focus back when a panel closes | Nothing | | web only |
+| [`useInertOthers`](#useinertothers) | Disable everything outside an open panel | Nothing | | web only |
+| [`useScrollLock`](#usescrolllock) | Stop the page from scrolling behind a panel | `lock()`, `unlock()` | | web only |
+| **Size and layout** | | | | |
+| [`useElementSize`](#useelementsize) | Follow the size of an element | A function that returns `{ width, height }` | | web only |
+| [`useWindowResize`](#usewindowresize) | Know the window size after the user stops resizing | A function that returns `{ width, height }` | | [`useDeviceInfo`](#usedeviceinfo) |
+| [`useMediaQuery`](#usemediaquery) | Follow a CSS media query | A function that returns `true` or `false` | | only the two `prefers-color-scheme` queries |
+| [`useBreakpoint`](#usebreakpoint) | Know the name of the current breakpoint | A function that returns a name such as `'md'` | | [`useSizeClass`](#usesizeclass) |
+| [`useSizeClass`](#usesizeclass) | Choose between a narrow and a wide layout | A function that returns `'compact'` or `'regular'` | | works |
+| [`useSafeArea`](#usesafearea) | Keep content clear of the notch and the home indicator | A function that returns `{ top, right, bottom, left }` | | works |
+| [`useScreenOrientation`](#usescreenorientation) | Know if the screen is upright or sideways | `type()`, `angle()` | | works |
+| **User preferences** | | | | |
+| [`useColorScheme`](#usecolorscheme) | Know if the system is in light or dark mode | A function that returns `'light'` or `'dark'` | | works |
+| [`useReducedMotion`](#usereducedmotion) | Know if the user wants less animation | A function that returns `true` or `false` | | works |
+| **Scrolling** | | | | |
+| [`useWindowScroll`](#usewindowscroll) | Follow the scroll position of the page, or change it | `position()`, `scrollTo()` | | web only |
+| [`useIntersection`](#useintersection) | Know when an element comes into view | A function that returns the last observer entry or `null` | | web only |
+| [`useInfiniteScroll`](#useinfinitescroll) | Load more items near the end of a list | `ref()`, `triggered()` | | web only |
+| **Timers and delays** | | | | |
+| [`useDebouncedValue`](#usedebouncedvalue) | Get a value after it stops changing | A function that returns the delayed value | | works |
+| [`useDebouncedCallback`](#usedebouncedcallback) | Run a function after the calls stop | The function, with `cancel()` and `flush()` | | works |
+| [`useThrottledCallback`](#usethrottledcallback) | Run a function at most once per interval | The function, with `cancel()` | | works |
+| [`useInterval`](#useinterval) | Repeat a function, with pause | Nothing | | works |
+| [`useTimeout`](#usetimeout) | Run a function once after a delay | `reset()`, `clear()` | | works |
+| [`useTimeAgo`](#usetimeago) | Show “5 minutes ago” and keep it current | A function that returns the text | | web only |
+| **Page and network state** | | | | |
+| [`useOnline`](#useonline) | Know if the browser is online | A function that returns `true` or `false` | | works |
+| [`useDocumentVisibility`](#usedocumentvisibility) | Know if the tab is visible | A function that returns `'visible'` or `'hidden'` | | works |
+| [`useAppState`](#useappstate) | Know if the app is in the foreground | A function that returns `'active'`, `'inactive'` or `'background'` | | works |
+| [`useIdle`](#useidle) | Know if the user has done nothing for a while | A function that returns `true` or `false` | | web only |
+| **Device and browser features** | | | | |
+| [`useClipboard`](#useclipboard) | Copy text and show “Copied” | `copy()`, `copied()`, `text()` | [https](#hooks-that-need-https) | works |
+| [`useShare`](#useshare) | Open the share dialog of the system | `text()`, `url()`, `textUrl()`, `canShare()` | [https](#hooks-that-need-https) | works |
+| [`useLinking`](#uselinking) | Open a web, mail, phone or text message link | `openUrl()` | | works |
+| [`useNotifications`](#usenotifications) | Show a notification of the system | `requestPermission()`, `notify()` | [https](#hooks-that-need-https), permission | works |
+| [`useGeolocation`](#usegeolocation) | Follow the position of the device | `latitude()`, `longitude()`, `accuracy()`, `error()`, `isTracking()`, `start()`, `stop()` | [https](#hooks-that-need-https), permission | works |
+| [`useDeviceMotion`](#usedevicemotion) | Follow movement and rotation of the device | `acceleration()`, `rotation()`, `start()`, `stop()`, `active()`, `supported()` | [https](#hooks-that-need-https), permission on iOS | works |
+| [`useBluetooth`](#usebluetooth) | Find Bluetooth devices | `devices()`, `scan()`, `stopScan()`, `scanning()`, `supported()`, `error()` | [https](#hooks-that-need-https) | works |
+| [`useAudioRecorder`](#useaudiorecorder) | Record from the microphone | `start()`, `stop()`, `recording()`, `supported()`, `error()` | [https](#hooks-that-need-https), permission | works |
+| [`useSpeech`](#usespeech) | Read a text aloud | `speak()`, `stop()`, `speaking()`, `supported()` | | works |
+| [`useWakeLock`](#usewakelock) | Keep the screen on | `request()`, `release()`, `active()`, `supported()` | [https](#hooks-that-need-https) | works |
+| [`useHaptics`](#usehaptics) | Give a short vibration as feedback | `impact()`, `notification()`, `selection()` | | works |
+| [`useBiometrics`](#usebiometrics) | Ask for a face or a fingerprint on iOS and Android | `authenticate()`, `supported()` | always `false` on the web | works |
+| [`useDeviceInfo`](#usedeviceinfo) | Know the platform and the screen size | `platform()`, `model()`, `osVersion()`, `isTouch()`, `screen()` | | works |
+| **Files and camera** | | | | |
+| [`useImagePicker`](#useimagepicker) | Let the user choose a picture | `pick()`, `supported()` | | works |
+| [`useFilePicker`](#usefilepicker) | Let the user choose a file | `pick()`, `supported()` | | works |
+| [`useCamera`](#usecamera) | Take a photo | `capture()`, `supported()` | | works |
+| [`fileFromUri`](#filefromuri) | Turn a picked file into a `File` for an upload | A promise of a `File` | not a hook | works |
+| **Data and app services** | | | | |
+| [`useFetch`](#usefetch) | Load JSON | `data()`, `error()`, `pending()`, `refetch()` | | works |
+| [`useWebSocket`](#usewebsocket) | Receive and send text over a WebSocket | `lastMessage()`, `messages()`, `isConnected()`, `error()`, `connect()`, `send()`, `close()` | | works |
+| [`useDatabase`](#usedatabase) | Store small records on the device | `insert()`, `get()`, `all()`, `delete()`, `find()`, `count()` | | works |
+| [`useSecureStorage`](#usesecurestorage) | Store tokens and other secrets | `write()`, `read()`, `remove()`, `contains()` | | works |
+| [`useAuth`](#useauth) | Hold the sign-in state | `status()`, `user()`, `error()`, `isAuthenticated()`, `pending()`, `beginSignIn()`, `signOut()`, … | | works |
+| [`useMap`](#usemap) | Hold the state of a map | `camera()`, `markers()`, `selectedMarker()`, `selectedMarkerId()`, `moveTo()`, `addMarker()`, … | | works |
+| [`usePush`](#usepush) | Hold the push token and the received notifications | `token()`, `isAuthorized()`, `lastNotification()`, `notifications()`, `error()`, `start()`, `stop()`, … | | works |
+| [`usePayments`](#usepayments) | Sell products inside the app | `products()`, `ownedProductIds()`, `purchasing()`, `error()`, `owns()`, `purchase()`, `restore()`, … | | works |
+| [`useBackgroundTasks`](#usebackgroundtasks) | Run a named task later or regularly | `runs()`, `lastRun()`, `isScheduled()`, `schedule()`, `schedulePeriodic()`, `cancel()` | | works |
+| [`useCrashReporter`](#usecrashreporter) | Know after a restart that the app crashed | `hadCrash()`, `lastCrash()`, `start()`, `recordError()`, `breadcrumb()`, `clear()` | | works |
+| [`setCrashTransport`](#usecrashreporter) | Send the reports of `useCrashReporter` to a server | nothing | not a hook | web only |
+| **Component helpers** | | | | |
+| [`useUpdateEffect`](#useupdateeffect) | Run code when a value changes, but not at the start | Nothing | | works |
+| [`useMergedRef`](#usemergedref) | Give one element to two refs | A ref | | web only |
+| [`useLatest`](#uselatest) | Put a value into a `{ current }` object | `current` | does not update | works |
+| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect) | Another name for `onMount` | Nothing | [`onMount`](/docs/core#onmount) | web only |
 
-## Two ways to read a value
+## Read a value
 
-Most hooks give you functions. Call them in JSX:
+Hooks give you functions. Call them in JSX:
 
 ```tsx
 import { useOnline } from '@pyreon/hooks'
@@ -155,7 +156,7 @@ function Status() {
 }
 ```
 
-Eight hooks give you an object with plain properties: `useAuth`, `useBackgroundTasks`, `useCrashReporter`, `useGeolocation`, `useMap`, `usePayments`, `usePush` and `useWebSocket`. JSX reads a plain property only once, so put it into a function:
+Many hooks give you an object with several functions:
 
 ```tsx
 import { useGeolocation } from '@pyreon/hooks'
@@ -166,16 +167,15 @@ function Latitude() {
   return (
     <div>
       <button onClick={geo.start}>Find me</button>
-      <p>{() => geo.latitude}</p>
+      <p>{geo.latitude()}</p>
     </div>
   )
 }
 ```
 
-- `{geo.latitude}` without the function stays empty, and there is no error message.
-- Do not take the property out of the object: `const { latitude } = useGeolocation()` keeps the first value.
-- To pass the value to a component of your own, make a `computed` first: `const latitude = computed(() => geo.latitude)`, then `<Place latitude={latitude()} />`.
-- Inside `computed`, `effect` and event handlers, read the property as it is: `geo.latitude`.
+- You can take the functions out of the object: `const { latitude } = useGeolocation()`, then `{latitude()}`.
+- To pass a value to a component of your own, call the function there: `<Place latitude={geo.latitude()} />`.
+- Inside `computed`, `effect` and event handlers, call it too: `geo.latitude()`.
 
 More about this: [Reactivity rules](/docs/reactivity-rules).
 
@@ -184,6 +184,8 @@ More about this: [Reactivity rules](/docs/reactivity-rules).
 Eight hooks use browser features that work only on a secure page: `useAudioRecorder`, `useBluetooth`, `useClipboard`, `useDeviceMotion`, `useGeolocation`, `useNotifications`, `useShare` and `useWakeLock`. A page is secure when it is loaded over `https`, or from `localhost`.
 
 A phone that opens your development server at `http://192.168.x.x` does not have a secure page. If the browser leaves the feature out for this reason, the hook prints a warning during development. To test on a real phone, use the [`https` plugin of `@pyreon/zero`](/docs/zero#https-in-development).
+
+A Zero app lets its own pages use the camera, the microphone and the location, so `useGeolocation` and `useAudioRecorder` need no setting. A page of another origin that you embed does: see [Security Headers](/docs/zero#security-headers).
 
 ## Pass an element to a hook
 
@@ -534,12 +536,15 @@ function Editor() {
 function useEventListener<K extends keyof WindowEventMap>(
   event: K,
   handler: (event: WindowEventMap[K]) => void,
-  options?: boolean | AddEventListenerOptions,
-  target?: EventTarget | (() => EventTarget | null | undefined), // default: window
+  options?: boolean | UseEventListenerOptions,
 ): void
+
+interface UseEventListenerOptions extends AddEventListenerOptions {
+  target?: EventTarget | (() => EventTarget | null | undefined) // default: window
+}
 ```
 
-For another target, pass a function as the fourth argument: `useEventListener('scroll', onScroll, {}, () => document)`. If it returns `null` while the component is created, as an element ref does, the hook calls it again after the component is mounted. After that the target stays the same.
+For another target, pass `target`, an element or a function: `useEventListener('scroll', onScroll, { target: () => document })`. If the function returns `null` while the component is created, as an element ref does, the hook calls it again after the component is mounted. After that the target stays the same.
 
 ## Dialogs and overlays
 
@@ -547,7 +552,7 @@ For most dialogs, start with `useDialog`: the browser does the hard parts. The o
 
 ### useDialog
 
-Open and close a native `<dialog>` element.
+Open and close a native `<dialog>` element. Web only. On iOS and Android, use `<Modal>` from [`@pyreon/primitives`](/docs/primitives).
 
 ```tsx
 import { useDialog } from '@pyreon/hooks'
@@ -592,7 +597,7 @@ function Filter() {
   const { value: open, setTrue: show, setFalse: close } = useToggle()
   const panel = elementRef<HTMLDivElement>()
 
-  useFocusTrap(panel, { active: open, initialFocus: true })
+  useFocusTrap(panel, { enabled: open, initialFocus: true })
 
   return (
     <div>
@@ -611,11 +616,11 @@ function Filter() {
 ```ts
 function useFocusTrap(
   getEl: () => HTMLElement | null,
-  options?: UseFocusTrapOptions | boolean | (() => boolean), // a boolean or a function is `active`
+  options?: UseFocusTrapOptions | boolean | (() => boolean), // a boolean or a function is `enabled`
 ): void
 
 interface UseFocusTrapOptions {
-  active?: boolean | (() => boolean) // default: true
+  enabled?: boolean | (() => boolean) // default: true
   initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null) // default: false
 }
 ```
@@ -690,7 +695,7 @@ function Consent() {
 ```ts
 function useInertOthers(
   getEl: () => HTMLElement | null,
-  options?: { active?: boolean | (() => boolean) } | boolean | (() => boolean), // default: true
+  options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean), // default: true
 ): void
 ```
 
@@ -759,7 +764,7 @@ For an element that appears later, see [Pass an element to a hook](#pass-an-elem
 
 ### useWindowResize
 
-Know the size of the window. The value changes once, after the user stops resizing.
+Know the size of the window. The value changes once, after the user stops resizing. Web only. On iOS and Android, read `screen()` of [`useDeviceInfo`](#usedeviceinfo). With two apps side by side, the window is smaller than the screen.
 
 ```tsx
 import { useWindowResize } from '@pyreon/hooks'
@@ -776,9 +781,9 @@ function WindowSize() {
 ```
 
 ```ts
-function useWindowResize(
-  debounceMs?: number, // wait after the last resize event, default: 200
-): () => WindowSize
+function useWindowResize(options?: {
+  debounceMs?: number // wait after the last resize event, default: 200
+}): () => WindowSize
 ```
 
 `WindowSize` is an object with `width` and `height` in pixels. On the server both are `0`.
@@ -816,7 +821,7 @@ function useMediaQuery(query: string | (() => string)): () => boolean
 
 ### useBreakpoint
 
-Know the name of the current breakpoint, for values that CSS cannot set.
+Know the name of the current breakpoint, for values that CSS cannot set. Web only. On iOS and Android, use [`useSizeClass`](#usesizeclass).
 
 ```tsx
 import { For } from '@pyreon/core'
@@ -844,7 +849,7 @@ function useBreakpoint(breakpoints?: Record<string, number>): () => string
 
 | Parameter     | Type            | Default                                                    | Description                                         |
 | ------------- | --------------- | ---------------------------------------------------------- | --------------------------------------------------- |
-| `breakpoints` | `BreakpointMap` | `&#123; xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 &#125;` | Map of breakpoint names to minimum widths in pixels |
+| `breakpoints` | `BreakpointMap` | `{ xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 }` | Map of breakpoint names to minimum widths in pixels |
 
 A name is active from its width up to the next one. Pass your own map to use other names: `useBreakpoint({ phone: 0, tablet: 768, desktop: 1024 })`. On the server the result is the smallest breakpoint.
 
@@ -1099,7 +1104,7 @@ function useInfiniteScroll(
   options?: {
     threshold?: number // distance from the end in pixels, default: 100
     hasMore?: () => boolean // no more calls while this is false
-    loading?: () => boolean // no calls while this is true
+    pending?: () => boolean // no calls while this is true
     direction?: 'up' | 'down' // default: 'down'
   },
 ): {
@@ -1110,7 +1115,7 @@ function useInfiniteScroll(
 
 - Give `ref` to the element that scrolls. It needs a height and `overflow-y: auto`.
 - Set `hasMore` to `false` after the last page. If a page does not fill the element, the hook loads the next one.
-- If `onLoadMore` returns a promise, the hook waits for it before the next call. Pass `loading` only if it does not return one.
+- If `onLoadMore` returns a promise, the hook waits for it before the next call. Pass `pending` only if it does not return one.
 - If the promise rejects, the hook tries again when the user comes back to the end. It does not report the error, so catch it yourself if you want to show it.
 
 ## Timers and delays
@@ -1282,7 +1287,7 @@ function useTimeout(
 
 ### useTimeAgo
 
-Show a time as “5 minutes ago” or “in 2 hours”, and keep it current.
+Show a time as “5 minutes ago” or “in 2 hours”, and keep it current. The text is in the language of the nearest locale source (an `<I18nProvider>`, `provideLocale`, the locale of a Zero route) and follows a switch. Without one it is English. Pass `formatter` for your own wording.
 
 ```tsx
 // @check
@@ -1299,7 +1304,7 @@ function Posted(props: { at: Date }) {
 function useTimeAgo(
   date: Date | number | (() => Date | number),
   options?: {
-    interval?: number // milliseconds between updates
+    intervalMs?: number // time between updates
     formatter?: (value: number, unit: TimeUnit, isPast: boolean) => string
   },
 ): () => string
@@ -1308,7 +1313,7 @@ type TimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year'
 ```
 
 - The text is English. For another language pass a `formatter`. It gets `0` and `'second'` for “just now”, which is less than 5 seconds.
-- Without `interval` the text is updated every second in the first minute, then every 30 seconds in the first hour, every 5 minutes in the first day, and every hour after that.
+- Without `intervalMs` the text is updated every second in the first minute, then every 30 seconds in the first hour, every 5 minutes in the first day, and every hour after that.
 
 ## Page and network state
 
@@ -1401,7 +1406,7 @@ import { Show } from '@pyreon/core'
 import { useIdle } from '@pyreon/hooks'
 
 function AwayNote() {
-  const idle = useIdle(30_000)
+  const idle = useIdle({ timeoutMs: 30_000 })
 
   return (
     <Show when={() => idle()}>
@@ -1412,13 +1417,11 @@ function AwayNote() {
 ```
 
 ```ts
-function useIdle(
-  timeoutMs?: number, // default: 60000
-  options?: {
-    events?: readonly string[] // events on document that count as activity
-    initialState?: boolean // default: false
-  },
-): () => boolean
+function useIdle(options?: {
+  timeoutMs?: number // default: 60000
+  events?: readonly string[] // events on document that count as activity
+  initialState?: boolean // default: false
+}): () => boolean
 ```
 
 By default these events count: `mousemove`, `mousedown`, `keydown`, `touchstart`, `scroll` and `wheel`.
@@ -1444,7 +1447,7 @@ function InviteCode(props: { code: string }) {
 
 ```ts
 function useClipboard(options?: {
-  timeout?: number // how long copied() stays true, default: 2000 ms
+  timeoutMs?: number // how long copied() stays true, default: 2000
 }): {
   copy: (text: string) => Promise<boolean> // false if it failed, never throws
   copied: () => boolean
@@ -1553,9 +1556,9 @@ function Position() {
     <div>
       <button onClick={geo.start}>Find me</button>
       <p>
-        {() => geo.latitude}, {() => geo.longitude}
+        {() => geo.latitude()}, {() => geo.longitude()}
       </p>
-      <p>{() => geo.error}</p>
+      <p>{() => geo.error()}</p>
     </div>
   )
 }
@@ -1567,18 +1570,17 @@ function useGeolocation(options?: {
   timeout?: number // default: 10000 ms
   maximumAge?: number // accept a position up to this old, default: 0 ms
 }): {
-  readonly latitude: number | null
-  readonly longitude: number | null
-  readonly accuracy: number | null // meters
-  readonly error: string | null
-  readonly isTracking: boolean
+  latitude: () => number | null
+  longitude: () => number | null
+  accuracy: () => number | null // meters
+  error: () => string | undefined
+  isTracking: () => boolean
   start(): void
   stop(): void
 }
 ```
 
-- These are [plain properties](#two-ways-to-read-a-value): write `{() => geo.latitude}`.
-- The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error`.
+- The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error()`.
 - In a browser the hook [needs https](#hooks-that-need-https).
 
 ### useDeviceMotion
@@ -1645,7 +1647,7 @@ function Devices() {
 
 ```ts
 function useBluetooth(): {
-  available: () => boolean
+  supported: () => boolean
   scanning: () => boolean
   devices: () => { id: string; name: string }[] // in the order they were found, each one once
   error: () => string // '' if there is none
@@ -1655,7 +1657,7 @@ function useBluetooth(): {
 ```
 
 - In a browser, `scan()` opens a dialog where the user chooses one device. `devices()` then has this one device. A closed dialog sets `error()`.
-- `available()` is `false` in browsers without Web Bluetooth. The hook [needs https](#hooks-that-need-https) there.
+- `supported()` is `false` in browsers without Web Bluetooth. The hook [needs https](#hooks-that-need-https) there.
 
 ### useAudioRecorder
 
@@ -1823,11 +1825,11 @@ function Unlock() {
 ```ts
 function useBiometrics(): {
   authenticate: (reason: string) => Promise<boolean>
-  isAvailable: () => boolean
+  supported: () => boolean
 }
 ```
 
-In a browser `authenticate` always gives `false`, because the browser can do this only together with your server. There, use [passkeys](/docs/auth). `isAvailable()` tells you if the browser knows WebAuthn.
+In a browser `authenticate` always gives `false`, because the browser can do this only together with your server. There, use [passkeys](/docs/auth). `supported()` tells you if the browser knows WebAuthn.
 
 ### useDeviceInfo
 
@@ -1902,7 +1904,7 @@ function Avatar() {
 ```ts
 function useImagePicker(): {
   pick: () => Promise<string | null>
-  isAvailable: () => boolean
+  supported: () => boolean
 }
 ```
 
@@ -1939,7 +1941,7 @@ function Import() {
 ```ts
 function useFilePicker(): {
   pick: (accept?: readonly string[]) => Promise<string | null>
-  isAvailable: () => boolean
+  supported: () => boolean
 }
 ```
 
@@ -1985,7 +1987,7 @@ function Receipt() {
 ```ts
 function useCamera(): {
   capture: () => Promise<string | null>
-  isAvailable: () => boolean
+  supported: () => boolean
 }
 ```
 
@@ -2060,7 +2062,7 @@ function Quotes() {
 
   return (
     <Stack>
-      <Show when={() => quotes.isPending()}>
+      <Show when={() => quotes.pending()}>
         <Text>Loading…</Text>
       </Show>
       <Show when={() => quotes.error() !== undefined}>
@@ -2085,7 +2087,7 @@ function useFetch<T>(
 ): {
   data: Signal<T | undefined>
   error: Signal<unknown>
-  isPending: Signal<boolean>
+  pending: Signal<boolean>
   refetch: () => void
 }
 ```
@@ -2107,7 +2109,7 @@ import { Text } from '@pyreon/primitives'
 function Feed() {
   const socket = useWebSocket('wss://example.com/feed')
 
-  return <Text>{() => (socket.isConnected ? socket.lastMessage : 'Connecting…')}</Text>
+  return <Text>{() => (socket.isConnected() ? socket.lastMessage() : 'Connecting…')}</Text>
 }
 ```
 
@@ -2119,17 +2121,16 @@ function useWebSocket(
     maxMessages?: number // keep only the newest ones, default: all
   },
 ): {
-  readonly isConnected: boolean
-  readonly lastMessage: string | null
-  readonly messages: string[]
-  readonly error: string | null
+  isConnected: () => boolean
+  lastMessage: () => string | null
+  messages: () => string[]
+  error: () => string | undefined
   connect(): void // does nothing if the socket is open
   send(text: string): void // does nothing if the socket is not open
   close(): void
 }
 ```
 
-- These are [plain properties](#two-ways-to-read-a-value): write `{() => socket.lastMessage}`.
 - The hook does not connect again after a lost connection. Call `connect()` for that.
 - Set `maxMessages` for a feed that runs for a long time. Binary messages are ignored.
 
@@ -2275,7 +2276,7 @@ function Account() {
   return (
     <Stack>
       <Show
-        when={() => auth.status === 'signedIn'}
+        when={() => auth.status() === 'signedIn'}
         fallback={
           <Stack>
             <Field placeholder="Name" value={name()} onChangeText={(text) => name.set(text)} />
@@ -2283,10 +2284,10 @@ function Account() {
           </Stack>
         }
       >
-        <Text>Welcome, {() => auth.user?.name}</Text>
+        <Text>Welcome, {() => auth.user()?.name}</Text>
         <Button onPress={() => auth.signOut()}>Sign out</Button>
       </Show>
-      <Text>{() => auth.error}</Text>
+      <Text>{() => auth.error()}</Text>
     </Stack>
   )
 }
@@ -2294,11 +2295,11 @@ function Account() {
 
 ```ts
 function useAuth<User = unknown>(): {
-  readonly status: 'signedOut' | 'signingIn' | 'signedIn' | 'error'
-  readonly user: User | null
-  readonly error: string | null
-  readonly isAuthenticated: boolean // status is 'signedIn'
-  readonly isSigningIn: boolean // status is 'signingIn'
+  status: () => 'signedOut' | 'signingIn' | 'signedIn' | 'error'
+  user: () => User | null
+  error: () => string | undefined
+  isAuthenticated: () => boolean // status() is 'signedIn'
+  pending: () => boolean // status() is 'signingIn'
   beginSignIn(): void
   signInSucceeded(user: User): void
   signInFailed(failure: string): void
@@ -2307,7 +2308,7 @@ function useAuth<User = unknown>(): {
 ```
 
 - Around a request to your server, call `beginSignIn()` before it and `signInSucceeded(user)` or `signInFailed(text)` after it.
-- `beginSignIn` and `signInFailed` keep the current `user`, so the page stays as it is while you refresh a token. Only `signOut` removes the user.
+- `beginSignIn` and `signInFailed` keep the current `user()`, so the page stays as it is while you refresh a token. Only `signOut` removes the user.
 - The hook does not store the token. Use [`useSecureStorage`](#usesecurestorage) for that, and remove the token when the user signs out. In a browser such a token is gone after a reload: use a session cookie from your server there.
 - For a complete sign-in with sessions, see [`@pyreon/auth`](/docs/auth).
 
@@ -2330,7 +2331,7 @@ function Places() {
 
   return (
     <Stack>
-      <Text>Selected: {() => map.selectedMarker?.title ?? 'none'}</Text>
+      <Text>Selected: {() => map.selectedMarker()?.title ?? 'none'}</Text>
       <Button onPress={() => map.selectMarker('museum')}>Select the museum</Button>
     </Stack>
   )
@@ -2342,10 +2343,10 @@ type PyreonMapCamera = { latitude: number; longitude: number; zoom: number }
 type PyreonMapMarker = { id: string; latitude: number; longitude: number; title?: string }
 
 function useMap(options?: { camera?: PyreonMapCamera; markers?: PyreonMapMarker[] }): {
-  readonly camera: PyreonMapCamera
-  readonly markers: PyreonMapMarker[]
-  readonly selectedMarkerId: string | null
-  readonly selectedMarker: PyreonMapMarker | null
+  camera: () => PyreonMapCamera
+  markers: () => PyreonMapMarker[]
+  selectedMarkerId: () => string | null
+  selectedMarker: () => PyreonMapMarker | null
   setCamera(camera: PyreonMapCamera): void
   moveTo(latitude: number, longitude: number, zoom?: number): void // keeps the zoom if you leave it out
   setMarkers(markers: PyreonMapMarker[]): void
@@ -2355,7 +2356,7 @@ function useMap(options?: { camera?: PyreonMapCamera; markers?: PyreonMapMarker[
 }
 ```
 
-The hook does not draw the map. In a browser, `<MapView map={map} />` from `@pyreon/hooks` shows the state on a map from OpenStreetMap, or pass `map.camera` and `map.markers` to another map library. For iOS and Android, see [`MapView` in the reference](/docs/reference/hooks#mapview-component).
+The hook does not draw the map. In a browser, `<MapView map={map} />` from `@pyreon/hooks` shows the state on a map from OpenStreetMap, or pass `map.camera()` and `map.markers()` to another map library. For iOS and Android, see [`MapView` in the reference](/docs/reference/hooks#mapview-component).
 
 ### usePush
 
@@ -2368,7 +2369,7 @@ import { Text } from '@pyreon/primitives'
 function PushStatus() {
   const push = usePush()
 
-  return <Text>{() => (push.isAuthorized ? `Token: ${push.token}` : 'Not authorized')}</Text>
+  return <Text>{() => (push.isAuthorized() ? `Token: ${push.token()}` : 'Not authorized')}</Text>
 }
 ```
 
@@ -2380,12 +2381,12 @@ type PyreonPushNotification = {
 }
 
 function usePush(): {
-  readonly token: string | null // null until the device is registered
-  readonly isAuthorized: boolean
-  readonly lastNotification: PyreonPushNotification | null
-  readonly notifications: PyreonPushNotification[]
-  readonly error: string | null
-  readonly isRegistered: boolean // between start and stop, not a signal
+  token: () => string | null // null until the device is registered
+  isAuthorized: () => boolean
+  lastNotification: () => PyreonPushNotification | null
+  notifications: () => PyreonPushNotification[]
+  error: () => string | undefined
+  isRegistered: () => boolean // between start and stop, not a signal
   start(register: (handlers: PyreonPushHandlers) => () => void): void
   stop(): void
   // to report a result yourself:
@@ -2419,7 +2420,7 @@ function News() {
     return () => push.stop()
   })
 
-  return <p>{() => push.lastNotification?.title ?? 'No news yet'}</p>
+  return <p>{() => push.lastNotification()?.title ?? 'No news yet'}</p>
 }
 ```
 
@@ -2453,10 +2454,10 @@ function Upgrade() {
 
 ```ts
 function usePayments(): {
-  readonly products: PyreonProduct[] // { id, displayName, price }
-  readonly ownedProductIds: ReadonlySet<string>
-  readonly purchasing: string | null // the product that is being bought
-  readonly error: string | null
+  products: () => PyreonProduct[] // { id, displayName, price }
+  ownedProductIds: () => ReadonlySet<string>
+  purchasing: () => string | null // the product that is being bought
+  error: () => string | undefined
   owns(productId: string): boolean
   purchase(productId: string): void
   restore(): void
@@ -2479,8 +2480,8 @@ function usePayments(): {
 `connectStore(productIds)` connects the store of the platform without more code:
 
 - **iOS**: StoreKit 2. The products load in the order in which you pass them. `purchase(id)` runs `Product.purchase()` and finishes the verified transaction. What the user owns comes from the store, when it connects and after `restore()`. The hook also follows transactions that arrive later.
-- **Android**: Google Play Billing is not included. `connectStore` sets `error`, and the compiler prints a warning.
-- **Browser**: there is no store. `connectStore` sets `error` and prints a warning during development.
+- **Android**: Google Play Billing is not included. `connectStore` sets `error()`, and the compiler prints a warning.
+- **Browser**: there is no store. `connectStore` sets `error()` and prints a warning during development.
 
 On Android and in a browser, connect your payment provider with `connect`. Here `shop` stands for your provider:
 
@@ -2499,11 +2500,11 @@ payments.connect(() => ({
 }))
 ```
 
-**Report each result with the object that you received.** Your `purchase` and `restore` functions receive an object that stands for this one operation. Pass it back with the result. Then a slow answer to an older operation does not end a newer one and does not hide its error. What was bought still counts as owned. For the product list, call `productsStarted()` first and pass its result to `productsLoaded` or `productsFailed`. The [usePayments reference](/docs/reference/hooks#usepayments-hook) has the full rule and says what clears `error`.
+**Report each result with the object that you received.** Your `purchase` and `restore` functions receive an object that stands for this one operation. Pass it back with the result. Then a slow answer to an older operation does not end a newer one and does not hide its error. What was bought still counts as owned. For the product list, call `productsStarted()` first and pass its result to `productsLoaded` or `productsFailed`. The [usePayments reference](/docs/reference/hooks#usepayments-hook) has the full rule and says what clears `error()`.
 
 **Check the purchase on your server too.** `owns()` tells you what the device knows, and it is right for showing or hiding a button. Before your server sends anything that costs money, it has to ask the store or the payment provider itself.
 
-`ownedProductIds` only grows. After a refund or the end of a subscription, the product stays in the set until the app starts again and reads the purchases from the store.
+`ownedProductIds()` only grows. After a refund or the end of a subscription, the product stays in the set until the app starts again and reads the purchases from the store.
 
 ### useBackgroundTasks
 
@@ -2523,7 +2524,7 @@ function Sync() {
       <Button onPress={() => tasks.schedule('sync', () => synced.set(synced() + 1))}>
         Sync later
       </Button>
-      <Text>Runs: {() => tasks.runs}</Text>
+      <Text>Runs: {() => tasks.runs()}</Text>
     </Stack>
   )
 }
@@ -2531,8 +2532,8 @@ function Sync() {
 
 ```ts
 function useBackgroundTasks(): {
-  readonly runs: number // finished runs since the component was created
-  readonly lastRun: string // the name of the last task that ran, or ''
+  runs: () => number // finished runs since the component was created
+  lastRun: () => string // the name of the last task that ran, or ''
   isScheduled(name: string): boolean
   schedule(name: string, run: () => void): void
   schedulePeriodic(name: string, everyMinutes: number, run: () => void): void // at least 15
@@ -2564,7 +2565,7 @@ function CrashNotice() {
   onMount(() => crash.start())
 
   return (
-    <Show when={() => crash.hadCrash}>
+    <Show when={() => crash.hadCrash()}>
       <Stack>
         <Text>Something went wrong last time. We are sorry.</Text>
         <Button onPress={() => crash.clear()}>Close</Button>
@@ -2576,8 +2577,8 @@ function CrashNotice() {
 
 ```ts
 function useCrashReporter(): {
-  readonly hadCrash: boolean
-  readonly lastCrash: string // the report as JSON, or ''
+  hadCrash: () => boolean
+  lastCrash: () => string // the report as JSON, or ''
   start(): void // read the last report and listen for errors
   recordError(message: string): void // record an error that you caught
   breadcrumb(message: string): void // a note for the next report, at most 32 are kept
@@ -2588,10 +2589,10 @@ function setCrashTransport(send: ((report: string) => void) | undefined): void
 ```
 
 - **Call `start()` in `onMount` of your top component.** It listens until this component is removed. Do not call it in a click handler: then the listeners stay for ever ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
-- **A report stays until you call `clear()`.** Until then every start of the app finds it again, `hadCrash` is `true`, and the report is sent again.
-- **`recordError` stores a report too.** After it, `hadCrash` is `true` on the next start, although the app did not stop.
+- **A report stays until you call `clear()`.** Until then every start of the app finds it again, `hadCrash()` is `true`, and the report is sent again.
+- **`recordError` stores a report too.** After it, `hadCrash()` is `true` on the next start, although the app did not stop.
 
-To send reports to a service such as Sentry or to your own server, call `setCrashTransport(send)` from `@pyreon/hooks`. In a browser, `send` gets the last report as JSON when `start()` finds one, and the message of each `recordError`. Pass `undefined` to stop.
+On the web, to send reports to a service such as Sentry or to your own server, call `setCrashTransport(send)` from `@pyreon/hooks`. `send` gets the last report as JSON when `start()` finds one, and the message of each `recordError`. Pass `undefined` to stop.
 
 A report is this object, the same on the web, iOS and Android:
 
@@ -2812,11 +2813,11 @@ Every export with its exact type is in the [hooks reference](/docs/reference/hoo
 
 | Type              | Description                                                                                         |
 | ----------------- | --------------------------------------------------------------------------------------------------- |
-| `UseToggleResult` | `&#123; value: () => boolean; toggle: () => void; setTrue: () => void; setFalse: () => void &#125;` |
-| `UseHoverResult`  | `&#123; hovered: () => boolean; props: &#123; onMouseEnter, onMouseLeave &#125; &#125;`             |
-| `UseFocusResult`  | `&#123; focused: () => boolean; props: &#123; onFocus, onBlur &#125; &#125;`                        |
-| `Size`            | `&#123; width: number; height: number &#125;`                                                       |
-| `WindowSize`      | `&#123; width: number; height: number &#125;`                                                       |
+| `UseToggleResult` | `{ value: () => boolean; toggle: () => void; setTrue: () => void; setFalse: () => void }` |
+| `UseHoverResult`  | `{ hovered: () => boolean; props: { onMouseEnter, onMouseLeave } }`             |
+| `UseFocusResult`  | `{ focused: () => boolean; props: { onFocus, onBlur } }`                        |
+| `Size`            | `{ width: number; height: number }`                                                       |
+| `WindowSize`      | `{ width: number; height: number }`                                                       |
 | `BreakpointMap`   | `Record<string, number>`                                                                            |
 
 <BenchCallout id="hooks" />

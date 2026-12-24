@@ -104,7 +104,7 @@ struct DashboardLink: View {
 The PMTC compiler's canonical-primitive emit table targets this package's symbols — the intent is that the same `.tsx` compiles to this runtime on iOS and to [`@pyreon/native-router-kotlin`](../router-kotlin/) on Android:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink, useNavigate } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, Link, useNavigate } from '@pyreon/router'
 
 function App() {
   const router = createRouter({
@@ -113,7 +113,7 @@ function App() {
 
   return (
     <RouterProvider router={router}>
-      <RouterLink to="/users/123">View Profile</RouterLink>
+      <Link to="/users/123">View Profile</Link>
       <RouterView />
     </RouterProvider>
   )

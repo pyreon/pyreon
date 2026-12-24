@@ -11,8 +11,8 @@
 import { type ComponentFn, ErrorBoundary, Suspense, h, lazy } from '@pyreon/core'
 import { renderToStream, renderToString } from '../index'
 
-async function read(s: ReadableStream<string>): Promise<string> {
-  const r = s.getReader()
+async function read(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const r = s.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await r.read()
@@ -37,8 +37,8 @@ describe('lazy() — renderToStream', () => {
         h('div', null, h(Suspense, { fallback: h('i', null, 'fb') }, h(Lazy, { who: 'a' }))),
       ),
     )
-    expect(html).toContain('<div id="pyreon-s-0"><i>fb</i></div>')
-    expect(html).toMatch(/<template id="pyreon-t-0"><!--\$--><!--\$--><p class="q">quote:a<\/p><!--\/\$--><!--\/\$--><\/template>/)
+    expect(html).toContain('<!--$--><template id="pyreon-s-0"></template><i>fb</i><!--/$-->')
+    expect(html).toMatch(/<template id="pyreon-t-0"><!--\$--><p class="q">quote:a<\/p><!--\/\$--><\/template>/)
     // The fallback is flushed BEFORE the resolved content.
     expect(html.indexOf('<i>fb</i>')).toBeLessThan(html.indexOf('quote:a'))
   })
@@ -50,7 +50,7 @@ describe('lazy() — renderToStream', () => {
         h(Suspense, { fallback: h('i', null, 'fb') }, h('section', null, h(Lazy, { who: 'n' }))),
       ),
     )
-    expect(html).toMatch(/<template id="pyreon-t-0"><!--\$--><section><!--\$--><p class="q">quote:n<\/p><!--\/\$--><\/section><!--\/\$--><\/template>/)
+    expect(html).toMatch(/<template id="pyreon-t-0"><section><!--\$--><p class="q">quote:n<\/p><!--\/\$--><\/section><\/template>/)
   })
 
   it('a lazy that FAILS to load keeps the fallback (no swap)', async () => {
@@ -212,7 +212,7 @@ describe('lazy(): one page holds a lazy that fails several times (#5458)', () =>
         renderToStream(page(places, () => h(Suspense, { fallback: h('i', null, 'fb') }, h(Broken, {})))),
       )
       expect(count(html, '<i>fb</i>')).toBe(places)
-      expect(html).not.toContain('<template')
+      expect(html).not.toContain('pyreon-t-')
       expect(calls.n).toBeLessThanOrEqual(places)
     })
 

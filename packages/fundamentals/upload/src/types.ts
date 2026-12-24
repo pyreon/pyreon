@@ -6,7 +6,7 @@ export interface UploadError {
   status?: number
   retryable: boolean
   /** Milliseconds the server asked to wait (`Retry-After`), when it did. */
-  retryAfter?: number
+  retryAfterMs?: number
   /** The parsed response body of a failed request, when there was one. */
   body?: unknown
   cause?: unknown

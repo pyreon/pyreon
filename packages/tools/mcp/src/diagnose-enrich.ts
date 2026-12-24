@@ -26,6 +26,7 @@
  */
 
 import type { PyreonDiagnostic } from '@pyreon/compiler/analyze'
+import { formatDiagnosis } from '@pyreon/compiler/diagnose'
 import type { AntiPatternEntry } from './anti-patterns'
 import { describeUnreadable, prepareSnippet } from './snippet-input'
 
@@ -203,13 +204,7 @@ export function formatEnrichedDiagnosis(input: DiagnoseInput, r: EnrichedDiagnos
   if (!r.patternDiagnosis) {
     base = `Could not identify a Pyreon-specific pattern in this error.\n\nError: ${input.error}\n\nSuggestions:\n- Check for typos in variable/function names\n- Verify all imports are correct\n- Run \`bun run typecheck\` for full TypeScript diagnostics\n- Run \`pyreon doctor\` for project-wide health check`
   } else {
-    base = `**Cause:** ${r.patternDiagnosis.cause}\n\n**Fix:** ${r.patternDiagnosis.fix}`
-    if (r.patternDiagnosis.fixCode) {
-      base += `\n\n**Code:**\n\`\`\`typescript\n${r.patternDiagnosis.fixCode}\n\`\`\``
-    }
-    if (r.patternDiagnosis.related) {
-      base += `\n\n**Related:** ${r.patternDiagnosis.related}`
-    }
+    base = formatDiagnosis(r.patternDiagnosis)
   }
 
   if (r.contextLevel === 'string-only') return base

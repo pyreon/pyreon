@@ -176,6 +176,17 @@ The lower-level steps are exported too (`discover`, `beginAuthorization`, `parse
 `refreshTokens`, `endSessionUrl`, `verifyIdToken`, `createJwksCache`) for server-side flows; `beginAuthorization` and
 `parseCallback` take the browser binding.
 
+## Sign-out clears the app
+
+In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): stores, queries, storage and the rest of the user's state in every Pyreon package. Await it, then navigate. If something cannot be cleared it rejects, after everything else ran, and loads the page again as a document.
+
+```ts
+await auth.signOut()
+await router.replace('/login')
+```
+
+With `endProviderSession: true` the redirect to the provider comes last. When a session ends by itself (a refresh the provider refuses), call `resetScope('user')` where you send the visitor to sign in.
+
 ## Secure defaults
 
 S256-only PKCE, `state` + `nonce`, pending flows bound to the client, redirect URI and browser that started them

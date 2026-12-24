@@ -1,5 +1,6 @@
 import {
   type Stale,
+  _b,
   _markLazyAndPropagate,
   _readers,
   _reportLater,
@@ -17,6 +18,7 @@ import { _directFn } from './direct'
 import { _creationContext, _errorHandler } from './effect'
 import { _captureCallerLocation, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import type { RequestComputeds } from './request-computeds'
+import type { WithUsers } from './reset-registry'
 import { type EffectScope, _ownerScope, _requestComputeds, _sc } from './scope'
 import {
   cleanupLocalDeps,
@@ -93,7 +95,7 @@ export interface ComputedFn<T> {
   /** @internal disposed flag */
   _disposed: boolean
   /** @internal server only: who hears its errors, when a request created it */
-  _report?: (err: unknown) => void
+  _report?: typeof _errorHandler
   /**
    * @internal subscriber set — who depends on THIS computed. Inlined onto the
    * read fn (was a separate `host` object), so `trackSubscriber(read)` works
@@ -363,17 +365,19 @@ export function readDisposed<T>(
   return read._value
 }
 
-function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void): T {
+/** Says whether the last value is dropped, because a reset came after it. */
+function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void): boolean {
+  if (read._disposed) cleanupLocalDeps(read._deps, recompute)
+  read._dirty = 0
+  if ((globalThis as WithUsers).__PYREON_USERS__ !== false && _b.t) return _b.t(read, err)
   const had = _readers(read).length !== 0
   _reportLater(() => {
     // Its readers are gone: nobody needed the value, and the next read evaluates again.
-    if (!had || _readers(read).length !== 0) (read._report ?? _errorHandler)(err)
+    if (!had || _readers(read).length !== 0) (read._report ?? _errorHandler)(err, read)
     else if (!read._disposed) read._dirty = 2
   })
-  if (read._disposed) cleanupLocalDeps(read._deps, recompute)
-  read._dirty = 0
 
-  return read._value
+  return false
 }
 
 /**
@@ -499,7 +503,8 @@ export function createComputed<T>(
   // `dispose` closures, so it stays closure-captured. `recompute` is
   // forward-declared for the `read` body; `read` is never invoked before it is
   // wired.
-  let initialized = false
+  // `null`: it has run, and has no value. The first run threw, or a reset dropped the value (`evalThrew`).
+  let initialized: boolean | null = false
   let recompute: () => void
   // A server evaluates `fn` for other requests as well, so it takes the place along: the
   // variable and not its value, because `dispose` lets go of the place.
@@ -516,7 +521,7 @@ export function createComputed<T>(
       // subscriber kept for the source's lifetime. `readDisposed` returns the
       // last value (evaluating once, UNTRACKED, if it never ran) and clears the
       // mark; a disposed computed is never marked again, so this runs once.
-      if (st === 3) return readDisposed(read, fn, !initialized)
+      if (st === 3) return readDisposed(read, fn, initialized === false)
       // STRICT CHECK (1): reached only below a self-gating node, so only an
       // upstream node MAY have changed. Resolve the deps first (`checkDirty`);
       // when none changed the cached value is still current and `fn` is
@@ -546,8 +551,9 @@ export function createComputed<T>(
       } catch (err) {
         _sc.o = o
         _sc.p = p
-        initialized = true
-        return evalThrew(read, err, recompute) // keep the previous value on a throwing eval
+        if (evalThrew(read, err, recompute) || !initialized) initialized = null
+
+        return read._value // The previous one.
       }
       _sc.o = o
       _sc.p = p
@@ -562,13 +568,14 @@ export function createComputed<T>(
       // and notify nobody when equal.
       if (!(initialized && equals(read._value, next))) {
         read._value = next
-        // The first evaluation never propagates (the reader that triggered it
-        // is already subscribed); it trims the collected deps to an exact-size
-        // copy (see `exactDeps`).
         if (initialized) propagateEagerChange(read)
         else {
+          // The first evaluation never propagates (the reader that triggered
+          // it is already subscribed); it trims the collected deps to an
+          // exact-size copy (see `exactDeps`).
+          if (initialized === false) read._deps = exactDeps(read._deps)
+          else propagateEagerChange(read)
           initialized = true
-          read._deps = exactDeps(read._deps)
         }
       }
     }
@@ -588,7 +595,7 @@ export function createComputed<T>(
   read._deps = []
 
   recompute = eager
-    ? (level?: Stale) => {
+    ? (lv: Stale = 2) => {
         // EAGER notify — an explicit `equals` places the gate at THIS node, so
         // book the tier-1 refresh unconditionally rather than waiting for a
         // runner to appear downstream. Idempotent via the `_dirty` guard, exactly
@@ -597,7 +604,6 @@ export function createComputed<T>(
         // it bare has really changed (DIRTY). A CHECK refresh re-evaluates only
         // if a computed dep turns out to have changed.
         if (read._disposed) return
-        const lv: Stale = level === undefined ? 2 : level
         const st = read._dirty
         if (st !== 0) {
           if (st < lv) read._dirty = lv
@@ -641,15 +647,15 @@ export function createComputed<T>(
   // `recompute._c = read` so the cascade's fused single-subscriber walk can
   // dirty-mark these fields DIRECTLY — that walk inlines `_markLazyAndPropagate`,
   // so keep the two in lock-step. An EAGER notify does more than dirty-marking,
-  // so it is deliberately left unstamped and routed through its own closure.
-  _markRecompute(recompute, eager ? undefined : read)
+  // so it gets `_e` instead: the walk calls it, and only `unread` (./reset-broken) follows that.
+  _markRecompute(recompute, read, eager)
 
   read.dispose = () => {
     read._disposed = true
     // Disposed while marked: the next read takes `readDisposed` (3) instead of
     // evaluating and re-linking to its sources. A server decides for itself.
     const server = _requestComputeds()
-    if (server !== null) server.disposed(read, initialized)
+    if (server !== null) server.disposed(read, initialized !== false)
     else if (read._dirty !== 0) read._dirty = 3
     cleanupLocalDeps(read._deps, recompute)
     owner = null

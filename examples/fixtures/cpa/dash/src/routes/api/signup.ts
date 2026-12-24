@@ -10,7 +10,10 @@ export async function POST(ctx: ApiContext) {
   if (creds instanceof Response) return creds
 
   const result = await signUp(creds.email, creds.password)
-  if ('error' in result) return Response.json({ error: result.error }, { status: 400 })
+
+  if ('error' in result) {
+    return Response.json({ error: result.error }, { status: result.status ?? 400 })
+  }
 
   return Response.json(
     { ok: true },

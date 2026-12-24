@@ -7,7 +7,8 @@ const _activeForms = new Map<string, WeakRef<object>>()
 const _listeners = new Set<() => void>()
 
 function _notify(): void {
-  for (const listener of _listeners) listener()
+  // A listener that is added while it is walked waits for the next change.
+  for (const listener of [..._listeners]) if (_listeners.has(listener)) listener()
 }
 
 /**
@@ -60,8 +61,7 @@ export function getFormSnapshot(name: string): Record<string, unknown> | undefin
   return {
     values: typeof form.values === 'function' ? (form.values as () => unknown)() : undefined,
     errors: typeof form.errors === 'function' ? (form.errors as () => unknown)() : undefined,
-    isSubmitting:
-      typeof form.isSubmitting === 'function' ? (form.isSubmitting as () => unknown)() : undefined,
+    pending: typeof form.pending === 'function' ? (form.pending as () => unknown)() : undefined,
     isValid: typeof form.isValid === 'function' ? (form.isValid as () => unknown)() : undefined,
     isDirty: typeof form.isDirty === 'function' ? (form.isDirty as () => unknown)() : undefined,
     submitCount:

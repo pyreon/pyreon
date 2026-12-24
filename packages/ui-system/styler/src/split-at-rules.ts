@@ -32,6 +32,21 @@ const TOKEN =
 /** A name that is `url` in some browsers only: written with an escape, after `u+`, or after a character not all of them allow in a name. */
 const UNCLEAR_NAME = /^[^/]*\\|(?:^u\+|[\0\x80-\uffff])[-\w]*url$/i
 
+/** The token that starts at `index`. */
+const tokenAt = (source: string, index: number): RegExpExecArray => {
+  // Set each time: `visit` of a `scan` may scan another text.
+  TOKEN.lastIndex = index
+  const match = TOKEN.exec(source)
+  if (match) return match
+  // Any text matches, but Safari and Bun give up on a part with some 100,000 repeats
+  // (seen in WebKit 27.2 and Bun 1.4.5). Chromium and Node read it.
+  throw new Error(
+    process.env.NODE_ENV !== 'production'
+      ? `[Pyreon] styler: a part of this CSS is too long for the JavaScript engine to read. Is a closing quote or a \`;\` missing? Write an embedded file as a quoted \`url("…")\`.\n  at: ${source.slice(Math.max(0, index - 60), index + 140)}`
+      : '[Pyreon] styler: CSS too long',
+  )
+}
+
 /**
  * Read `css` the way a browser does. Calls `visit(token, index)` for what stands
  * outside every block: brackets, `;`, names (`@media`), and `;` for a `}` that
@@ -51,9 +66,7 @@ export function scan(css: string, visit?: (token: string, index: number) => void
   let copied = 0
   let before = ''
   for (let i = 0; i < css.length; ) {
-    // Set each time: `visit` may scan another text.
-    TOKEN.lastIndex = i
-    const match = TOKEN.exec(source) as RegExpExecArray
+    const match = tokenAt(source, i)
     let token = match[0]
     let end = i + token.length
     let written: string | undefined

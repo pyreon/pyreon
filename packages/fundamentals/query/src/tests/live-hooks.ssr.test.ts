@@ -25,17 +25,11 @@ class Connection {
   close(): void {}
 }
 
-async function read(stream: ReadableStream<string>): Promise<string> {
-  let html = ''
-  for await (const chunk of stream as unknown as AsyncIterable<string>) html += chunk
-  return html
-}
-
 const RENDER = {
   string: (options?: LivePageOptions) =>
     renderToString(livePage(query, new query.QueryClient(), options)),
   stream: (options?: LivePageOptions) =>
-    read(renderToStream(livePage(query, new query.QueryClient(), options))),
+    new Response(renderToStream(livePage(query, new query.QueryClient(), options))).text(),
 }
 
 /** Like `fetch`: opens nothing once the signal is aborted, and an abort is an error. */

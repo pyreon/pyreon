@@ -2110,7 +2110,6 @@ describe('JS syntax and optional native parity — element-conditional templatiz
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (full variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2126,6 +2125,7 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
     input: string,
     candidates: string[],
     entries: Array<[string, Record<string, string>, string, Site]>,
+    modeContext = { name: 'context', source: '@pyreon/ui-core' },
   ) {
     const sitesRecord: Record<string, Site> = {}
     for (const [comp, props, text, site] of entries) {
@@ -2134,9 +2134,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext,
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2167,6 +2167,14 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
       `export const C = () => <Button state="primary">Save</Button>`,
       ['Button'],
       [['Button', { state: 'primary' }, 'Save', SITE]],
+    ))
+
+  test('the mode context of another library', () =>
+    cmp(
+      `export const C = () => <Button state="primary">Save</Button>`,
+      ['Button'],
+      [['Button', { state: 'primary' }, 'Save', SITE]],
+      { name: 'look', source: './my-look' },
     ))
 
   test('fragment-child full collapse (brace-wrapped)', () =>
@@ -2233,7 +2241,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (on*-handler partial)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2257,9 +2264,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (on*-han
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2342,7 +2349,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (on*-han
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (dynamic variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2366,9 +2372,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (dynamic
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2501,7 +2507,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (dynamic
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (element-child variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2530,9 +2535,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (element
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code

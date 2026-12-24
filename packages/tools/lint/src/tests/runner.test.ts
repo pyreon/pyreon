@@ -68,8 +68,8 @@ function lintWithRuleEnabled(ruleId: string, source: string, filePath?: string) 
 // ── Rule Metadata ───────────────────────────────────────────────────────────
 
 describe('Rule metadata', () => {
-  it('should have 145 rules', () => {
-    expect(allRules.length).toBe(145)
+  it('should have 146 rules', () => {
+    expect(allRules.length).toBe(146)
   })
 
   it('should have unique rule IDs', () => {
@@ -136,7 +136,7 @@ describe('Rule metadata', () => {
     expect(counts.store).toBe(3)
     expect(counts.form).toBe(5)
     expect(counts.styling).toBe(8)
-    expect(counts.hooks).toBe(3)
+    expect(counts.hooks).toBe(4)
     expect(counts.accessibility).toBe(3)
     expect(counts.router).toBe(5)
     // M3.5 — SSG rules.
@@ -161,7 +161,7 @@ describe('Rule metadata', () => {
     // How code reads — the `readable` preset layers.
     expect(counts.style).toBe(7)
     const total = Object.values(counts).reduce((a, b) => a + b, 0)
-    expect(total).toBe(145)
+    expect(total).toBe(146)
   })
 })
 
@@ -606,7 +606,7 @@ describe('JSX rules', () => {
   })
 
   // Components that build their output with `h()` (framework and library code
-  // that is not compiled) — RouterLink, Dynamic and the a11y components all
+  // that is not compiled) — Link, Dynamic and the a11y components all
   // destructured props unnoticed because only a JSX return counted.
   it('pyreon/no-props-destructure: flags an h()-returning PascalCase component (body form)', () => {
     const source = `const Link = (props) => { const { to, ...rest } = props; return h('a', { ...rest, href: to }) }`
@@ -1382,7 +1382,7 @@ describe('Architecture rules', () => {
     )
     const diags = findByRule(result, 'pyreon/no-process-dev-gate')
     expect(diags.length).toBe(1)
-    expect(fixEdits(diags[0]?.fix ?? [])[0]?.replacement).toBe(`process.env.NODE_ENV !== 'production'`)
+    expect(fixEdits(diags[0]?.fix ?? [])[0]?.replacement).toBe(`(process.env.NODE_ENV !== 'production')`)
   })
 
   it('pyreon/no-process-dev-gate: flags bare `import.meta.env.DEV` truthy check', () => {
@@ -1420,7 +1420,7 @@ const __DEV__ = (import.meta as ViteMeta).env?.DEV === true`
     )
     const diags = findByRule(result, 'pyreon/no-process-dev-gate')
     expect(diags.length).toBe(1)
-    expect(fixEdits(diags[0]?.fix ?? [])[0]?.replacement).toBe(`process.env.NODE_ENV !== 'production'`)
+    expect(fixEdits(diags[0]?.fix ?? [])[0]?.replacement).toBe(`(process.env.NODE_ENV !== 'production')`)
   })
 
   it('pyreon/no-process-dev-gate: does NOT flag `process.env.NODE_ENV` (the recommended pattern)', () => {
@@ -1786,6 +1786,23 @@ describe('Form rules', () => {
     expect(result.diagnostics[0]!.message).not.toContain('aria-describedby')
   })
 
+  it('pyreon/no-id-with-register-spread: a name before the spread is lost; one after it is fine', () => {
+    const run = (attrs: string, from = '@pyreon/form') =>
+      lintWith(
+        'pyreon/no-id-with-register-spread',
+        `import { useForm } from '${from}'\nexport function F() { const form = useForm({}); return <input ${attrs} /> }`,
+        'a.tsx',
+      ).diagnostics
+    const before = run(`name="mail" {...form.register('email')}`)
+    expect(before.length).toBe(1)
+    expect(before[0]!.message).toContain('Write `name` after the spread')
+    expect(run(`id="e" name="mail" {...form.register('email')}`).length).toBe(2)
+    expect(run(`name="mail" {...(form.register('email') as any)}`).length).toBe(1)
+    expect(run(`{...form.register('email')} name="mail"`).length).toBe(0)
+    expect(run(`name="a" {...form.register('email')} name="mail"`).length).toBe(0)
+    expect(run(`name="mail" {...form.register('email')}`, 'react-hook-form').length).toBe(0)
+  })
+
   it('pyreon/no-id-with-register-spread: useField suggests field.labelProps(); a destructured register is checked', () => {
     const field = lintWith(
       'pyreon/no-id-with-register-spread',
@@ -2140,7 +2157,7 @@ describe('Ignore filter', () => {
 describe('Presets', () => {
   it('recommended should include all rules (opt-in ones forced off)', () => {
     const config = getPreset('recommended')
-    expect(Object.keys(config.rules).length).toBe(145)
+    expect(Object.keys(config.rules).length).toBe(146)
     // Opt-in best-practice rules are present as keys but disabled.
     for (const rule of allRules) {
       if (rule.meta.optIn === true) {
@@ -3115,7 +3132,7 @@ describe('no-window-in-ssr: typeof-guard functions', () => {
 describe('no-imperative-navigate-in-render: deferred-execution callbacks', () => {
   it('silent when router.push is inside an event handler assigned to a local const', () => {
     const source = `
-      const RouterLink = (props) => {
+      const Link = (props) => {
         const handleClick = (e) => {
           router.push(props.to)
         }

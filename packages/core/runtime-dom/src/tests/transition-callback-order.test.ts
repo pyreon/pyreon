@@ -24,7 +24,7 @@ const builds: [string, Build][] = [
       h(TransitionGroup, {
         name: 'o',
         items: () => (shown() ? [1] : []),
-        keyFn: (id: number) => id,
+        by: (id: number) => id,
         render: box,
         ...callbacks,
       }),

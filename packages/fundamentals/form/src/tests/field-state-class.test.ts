@@ -34,7 +34,7 @@ describe('FieldState — class shape', () => {
   it('reset clears a materialized error and touched, and leaves unread ones unmaterialized', () => {
     const form = make()
     const f = form.fields.age
-    f.error.set('bad')
+    form.setFieldError('age', 'bad')
     f.setTouched()
     f.reset()
     expect(f.error()).toBeUndefined()

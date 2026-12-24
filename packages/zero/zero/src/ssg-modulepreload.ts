@@ -21,6 +21,8 @@
  * `modulepreload` is a non-load-bearing hint, so the page always still works.
  */
 
+import { joinBase } from './join-base'
+
 /** A single chunk record in Vite's `build.manifest` output. */
 export interface ViteManifestChunk {
   /** The emitted asset path relative to outDir, e.g. `assets/about-Bx2.js`. */
@@ -108,13 +110,6 @@ export function collectStaticChunkClosure(
   }
 
   return files
-}
-
-/** Join the deploy base (`/` or `/blog/`) with a manifest file path. */
-export function joinBase(base: string, file: string): string {
-  const b = base.endsWith('/') ? base : base + '/'
-  const f = file.startsWith('/') ? file.slice(1) : file
-  return b + f
 }
 
 /** Extract the set of `href`s already declared as modulepreload in the template. */

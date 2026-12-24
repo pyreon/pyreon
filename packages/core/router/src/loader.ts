@@ -4,6 +4,7 @@ import { type Computed, computed, isClient } from '@pyreon/reactivity'
 import type { RouteRecord, RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
 import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
+import { _lifeOf } from './life'
 import { isNotFoundError } from './not-found'
 
 // Dev-mode gate + counter sink. See packages/internals/perf-harness for contract.
@@ -97,7 +98,7 @@ export function useLoaderData<T = unknown>(): () => T {
  * await prefetchLoaderData(router, '/users/42')
  */
 export function prefetchLoaderData(router: RouterInstance, path: string, request?: Request): Promise<void> {
-  return prefetchChain(router, path, (route, signal) => withRequest(loaderContext(route, signal), request))
+  return prefetchChain(router, path, (record, route, signal) => withRequest(loaderContext(record, route, signal), request))
 }
 
 /**
@@ -112,17 +113,20 @@ export async function prefetchChain(
   context: typeof loaderContext = loaderContext,
 ): Promise<void> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.prefetch')
+  // Once a sign-out has ended it, no loader starts for this prefetch any more, and no answer is kept.
+  const alive = _lifeOf(router)
   // The router's INITIAL path (an SSR recipe built on this function) runs
   // the initial navigation's guards first, exactly like `preloadRoute`: a
   // route they did not approve runs no loader; on the server a guard
   // redirect or a throwing guard rejects here.
   if (!(await router._approveInitial(path))) return
-  // Then warm the route's lazy `validateSearch` (#5085). For the initial
+  // Then load the route's lazy `search` (#5085). For the initial
   // path the guards' pipeline has already resolved it (before any guard).
   // `null` (the common case: nothing to load) is not awaited, so the loaders
-  // start in the same tick as without validators.
-  const validators = router._resolveValidators(router._resolve(path).matched)
-  if (validators !== null) await validators
+  // start in the same tick as without a `search`.
+  const searches = router._loadSearches(router._resolve(path).matched)
+  if (searches !== null) await searches
+  if (!alive()) return
   const route = router._resolve(path)
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active
@@ -160,7 +164,7 @@ export async function prefetchChain(
         try {
           data = await router._executeLoader(
             r,
-            context(route, ac.signal),
+            context(r, route, ac.signal),
             route,
           )
         } catch (err) {
@@ -168,17 +172,21 @@ export async function prefetchChain(
           // not a rejection. Another URL's does not replace the page on
           // screen (#5261): navigating there runs the loader and commits it.
           if (!isNotFoundError(err)) throw err
-          if (router._loadersApproved(path)) router._loaderNotFound?.set(route.path)
+          if (alive() && router._loadersApproved(path)) router._loaderNotFound?.set(route.path)
           return
         }
-        if (mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
+        if (alive() && mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
       }),
   )
 }
 
 /**
- * Key in the serialized loader-data blob marking a page whose loader threw
- * `notFound()`. Route paths always start with `/`, so it cannot collide.
+ * Key in the serialized loader-data blob marking a not-found page: `true`
+ * for a loader's `notFound()`; for a guard's (#5114), the path the SERVER
+ * looked the page up for, which the browser looks it up for too. Route paths
+ * always start with `/`, so it cannot collide. The blob is page text: a
+ * hand-edited one can only make that browser render another not-found chain
+ * (code it already has) without data; the server sends nothing for it.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
 
@@ -223,8 +231,10 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   // The server rendered the loader-not-found chain: tell the client so it
   // starts in the same state (otherwise it would resolve the real route and
   // the hydration would mismatch).
+  // A guard's `notFound()` page (#5114): the path the server looked it up for.
   if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
-    result[LOADER_NOT_FOUND_KEY] = true
+    // (Set only for the page on screen: the next commit clears it.)
+    result[LOADER_NOT_FOUND_KEY] = router._guardNotFound?.at ?? true
   }
   for (const [record, key] of blobKeys(matched)) {
     if (!router._loaderData.has(record)) continue
@@ -485,12 +495,19 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   if (!isObjectLiteral(serialized)) return false
   // Server rendered the loader-not-found chain → enter the same state BEFORE
   // resolving, so the walk below (and the first render) uses that chain.
-  const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
-  if (notFound) router._loaderNotFound.set(router.currentRoute().path)
-  const route = notFound ? router.currentRoute() : router._resolve(router.currentRoute().path)
+  const path = router.currentRoute().path
+  // A guard's `notFound()` page (#5114): looked up for the path the server
+  // sent, by the same resolver as the server's (`resolveLoaderNotFound`).
+  const nf = serialized[LOADER_NOT_FOUND_KEY]
+  if (typeof nf === 'string') router._guardNotFound = { path, at: nf }
+  // Any other value the server never writes: a not-found page all the same.
+  const notFound = nf !== undefined && router._loaderNotFound !== undefined
+  if (notFound) router._loaderNotFound.set(path)
+  // (A guard's page: `_resolve` is that page; the gate may still be shut.)
+  const route = nf === true && notFound ? router._routeAtPath() : router._resolve(router._currentPath.peek())
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.
-  const shown = { params: route.params, query: router.currentRoute().query }
+  const shown = { path: route.path, params: route.params, query: router.currentRoute().query }
   for (const [record, key] of blobKeys(route.matched)) {
     if (Object.hasOwn(serialized, key)) setLoaderData(router, record, shown, serialized[key])
   }

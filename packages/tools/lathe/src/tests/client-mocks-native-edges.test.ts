@@ -111,8 +111,11 @@ describe('sample values', () => {
     expect(conforms({}, optional, none)).toBe(true)
     expect(conforms({ f: 'x' }, optional, none)).toBe(false)
     expect(conforms({}, { kind: 'object', fields: [field({})] }, none)).toBe(false)
-    // Depth bound: a deeply nested value is accepted rather than walked forever.
-    expect(conforms(1, s, none, 9)).toBe(true)
+    // Undeclared keys answer to `additionalProperties`, repeats to `uniqueItems`.
+    const map: IrType = { kind: 'object', fields: [field({ required: false })], additional: { kind: 'boolean' } }
+    expect(conforms({ extra: true }, map, none)).toBe(true)
+    expect(conforms({ extra: 'x' }, map, none)).toBe(false)
+    expect(conforms(['a', 'a'], { kind: 'array', items: s, uniqueItems: true }, none)).toBe(false)
   })
 })
 

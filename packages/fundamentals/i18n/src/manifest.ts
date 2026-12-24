@@ -42,7 +42,7 @@ i18n.t('items', { count: 3 })          // "3 items" (pluralized)
 // Intl formatters (reactive to locale, memoized per options):
 i18n.n(1234.5)                                 // "1,234.5"
 i18n.n(9.99, { style: 'currency', currency: 'USD' })  // "$9.99"
-i18n.d(Date.now(), { dateStyle: 'medium' })    // "Jan 15, 2024"
+i18n.d(new Date(2024, 0, 15), { dateStyle: 'medium' }) // "Jan 15, 2024"
 i18n.rt(-3, 'day')                             // "3 days ago"
 i18n.l(['Ann', 'Bob', 'Cy'])                   // "Ann, Bob, and Cy"
 i18n.dir('ar')                                 // "rtl" — for <html dir>
@@ -105,7 +105,7 @@ interpolate('Hello, {{name}}!', { name: 'Server' })  // 'Hello, Server!'`,
       kind: 'function',
       signature: '(options: I18nOptions) => I18nInstance',
       summary:
-        'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication, fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.',
+        'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication (`pending()` while one loads, `error()` when one that the current locale shows could not be loaded, `undefined` otherwise), fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `locale` is a tag the instance owns, or a signal it follows (`locale: routeLocale` from `@pyreon/zero`, or your own): `i18n.locale` IS that signal, so a write switches its owner. A tag is per request on a server (`requestScopedSignal` from `@pyreon/reactivity/request-scope`; a browser bundle gets a plain signal), so a module-level instance is safe there: a `set` during a request changes that request only. A `loader` only ever receives a locale of letters, digits, `-` and `_`; anything else rejects with a `[Pyreon]` error before the loader runs.',
       example: `const i18n = createI18n({
   locale: 'en',
   messages: { en: { greeting: 'Hello, {{name}}!' } },
@@ -123,6 +123,8 @@ i18n.locale.set('fr')  // switch reactively`,
         'Calling the plural suffix directly — `t("items_one")` bypasses selection. Call the BASE key with a `count`: `t("items", { count: 3 })`; the `_one`/`_other`/… suffix is chosen by the CLDR plural CATEGORY of `count` for the current locale.',
         'Defining only `_one`/`_other` for every language — the plural category is locale-specific (`Intl.PluralRules`), not `count === 1`. Slavic locales need `_few`/`_many`, Arabic needs `_zero`/`_two`; a locale missing its required category falls through to `_other`. Provide the per-locale keys (or a custom `pluralRules`).',
         '`count` is the RESERVED key that drives pluralization — passing the number under any other name (`n`, `num`, `value`) interpolates it but does NOT pluralize. Use `{ count }`.',
+        'Copying a routed locale into the instance with an effect (`effect(() => i18n.locale.set(useLocale()))`) — bind it instead: `createI18n({ locale: routeLocale, … })` follows the routed locale on every read, on the server per request',
+        'Setting `i18n.locale` straight from a URL, cookie or header value — match it against your supported locales first (`matchLocale(requested, supported, fallback)`); a loader refuses a locale with path syntax, but an unsupported tag still renders fallback text',
       ],
       seeAlso: ['I18nProvider', 'useI18n', 'Trans', 'interpolate', 'n', 'd', 'rt', 'l', 'dir', 'resolvePluralCategory'],
     },
@@ -149,7 +151,7 @@ i18n.n(9.99, 'price')`,
       signature: '(value: Date | number | string, options?: Intl.DateTimeFormatOptions | string) => string',
       summary:
         'Format a date for the current locale via `Intl.DateTimeFormat`. Accepts a `Date`, epoch-ms number, or parseable string. Reactive + memoized. `options` is an `Intl.DateTimeFormatOptions` object or a configured `dateFormats` name. The bare inline specs `date` / `time` / `datetime` map to sensible default styles.',
-      example: `i18n.d(Date.now(), { dateStyle: 'medium' })  // "Jan 15, 2024"
+      example: `i18n.d(new Date(2024, 0, 15), { dateStyle: 'medium' })  // "Jan 15, 2024"
 i18n.d(post.publishedAt, 'short')            // named dateFormats entry
 i18n.d('2024-01-15T12:00:00Z', { timeZone: 'UTC', dateStyle: 'long' })`,
       mistakes: [
@@ -203,22 +205,51 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
       mistakes: [
         'Reading `dir()` once at setup — like `t()`, the no-argument form reads the locale signal, so read it inside JSX / effect to follow locale switches',
       ],
-      seeAlso: ['createI18n', 'l'],
+      seeAlso: ['createI18n', 'l', 'localeDirection'],
+    },
+    {
+      name: 'localeDirection',
+      kind: 'function',
+      signature: "(locale: string) => 'ltr' | 'rtl'",
+      since: 'next',
+      summary:
+        'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>`.',
+      example: `localeDirection('ar-EG') // "rtl"
+localeDirection('en')    // "ltr"
+useHead(() => ({ htmlAttrs: { dir: localeDirection(locale()) } }))`,
+      mistakes: [
+        'Building your own list of RTL languages — it misses scripts (`az-Arab`, `pa-Arab`) and languages whose script decides (`ku` is ltr in Latin, rtl in Arabic); this reads the CLDR likely script',
+      ],
+      seeAlso: ['dir'],
     },
     {
       name: 'I18nProvider',
       kind: 'component',
       signature: '(props: I18nProviderProps) => VNodeChild',
       summary:
-        'Context provider that makes an i18n instance available to descendant components via `useI18n()`. Only available from the full `@pyreon/i18n` entry, not from `/core`.',
+        'Context provider that makes an i18n instance available to descendant components via `useI18n()`, and provides the app\'s one locale source (`provideLocaleSource` from `@pyreon/core`) with the instance\'s locale (an outer source\'s time zone is kept), so `@pyreon/format`, `@pyreon/time`, `@pyreon/calendar` and any other reader below follow `i18n.locale` with no bridge code. Only available from the full `@pyreon/i18n` entry, not from `/core`.',
       example: `<I18nProvider value={i18n}>
   <App />
 </I18nProvider>`,
       mistakes: [
         'The prop is `value` — `<I18nProvider value={i18n}>`, NOT `i18n={…}` / `instance={…}`. A wrong prop name leaves the context null and every `useI18n()` below throws.',
         'Importing it from `@pyreon/i18n/core` — the provider (and `useI18n` / `Trans`) is JSX and lives ONLY in the full `@pyreon/i18n` entry; `/core` is framework-agnostic.',
+        'Adding `provideLocale(() => i18n.locale())` next to it — the provider already provides the locale source every formatter reads',
       ],
-      seeAlso: ['useI18n', 'createI18n'],
+      seeAlso: ['provideI18n', 'useI18n', 'createI18n'],
+    },
+    {
+      name: 'provideI18n',
+      kind: 'function',
+      signature: '(i18n: I18nInstance) => void',
+      summary:
+        'The function form of `<I18nProvider>`: called in the body of a component, it makes `i18n` the instance `useI18n()` and `<Trans>` use below. From the full `@pyreon/i18n` entry, like the component. In source that is also compiled for iOS and Android use the component.',
+      example: `function Layout(props: { children?: VNodeChild }) {
+  provideI18n(i18n)
+
+  return <main>{props.children}</main>
+}`,
+      seeAlso: ['I18nProvider', 'useI18n', 'createI18n'],
     },
     {
       name: 'useI18n',
@@ -288,14 +319,14 @@ resolvePluralCategory('ar', 0)   // "zero" (Arabic)`,
       signature: '() => string[]',
       since: '0.56.0',
       summary:
-        "The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (`['cs-CZ', 'en-US']`): web `navigator.languages`, iOS `Locale.preferredLanguages` (a per-app language set in Settings comes first), Android `LocaleList.getDefault()` (a per-app locale comes first). `_` reads as `-`, Unicode extensions (`-u-mu-celsius`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own `i18n.locale`. In a browser Web Worker it reads the worker's `navigator.languages`. For client-only (SPA, Web Worker) and native starts: on the server it returns `[]` and warns once in development (even though Node, Bun and Deno define a `navigator`: its list is the server's own locale), so a server-rendered app picks its locale from the REQUEST (`@pyreon/zero`'s `zero({ i18n })` negotiation, the same `matchLocale` over `Accept-Language`, carried in the URL) and starts the client from the server's choice (`useLocale()`). Lowers natively (PMTC) to `PyreonLocales.preferred()`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.",
+        "The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (`['cs-CZ', 'en-US']`): web `navigator.languages`, iOS `Locale.preferredLanguages` (a per-app language set in Settings comes first), Android `LocaleList.getDefault()` (a per-app locale comes first). `_` reads as `-`, Unicode extensions (`-u-mu-celsius`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own `i18n.locale`. In a browser Web Worker it reads the worker's `navigator.languages`. For client-only (SPA, Web Worker) and native starts: on the server it returns `[]` and warns once in development (even though Node, Bun and Deno define a `navigator`: its list is the server's own locale), so a server-rendered app picks its locale from the REQUEST (`@pyreon/zero`'s `zero({ i18n })` negotiation, the same `matchLocale` over `Accept-Language`, carried in the URL) and starts the client from the server's choice (`createI18n({ locale: routeLocale })`). Lowers natively (PMTC) to `PyreonLocales.preferred()`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.",
       example: `const i18n = createI18n({
   locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en'),
   messages,
 })`,
       mistakes: [
         'Passing `preferredLocales()[0]` straight to `createI18n({ locale })` — the first preference is often a locale the app does not ship (`de-AT`), and `t()` then falls back key by key. Pass the list through `matchLocale(preferredLocales(), supported, defaultLocale)`.',
-        'Using it to choose the locale of a server render — the server has no device and returns `[]`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, let the server pick from the request with `@pyreon/zero`\'s `zero({ i18n })` negotiation (the same `matchLocale` over `Accept-Language`, carried in the URL) and start the client from that choice: `createI18n({ locale: useLocale(), … })`.',
+        'Using it to choose the locale of a server render — the server has no device and returns `[]`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, let the server pick from the request with `@pyreon/zero`\'s `zero({ i18n })` negotiation (the same `matchLocale` over `Accept-Language`, carried in the URL) and bind the instance to the routed locale: `createI18n({ locale: routeLocale, … })`.',
         'Expecting it to update when the system language changes — it is a snapshot. iOS relaunches the app and Android recreates the activity on a language change, so the next start reads the new list; an in-app choice made through `i18n.locale.set()` is the app\'s to keep.',
         'Reaching for `navigator.language` or `Intl.DateTimeFormat().resolvedOptions().locale` in shared code — neither lowers to iOS / Android; `preferredLocales()` does.',
       ],

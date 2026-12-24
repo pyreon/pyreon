@@ -71,7 +71,7 @@ export function useGetBook<TData = Awaited<ReturnType<typeof getBook>>>(
  *
  * `GET /books`
  *
- * `args` is an optional accessor for the request options (`meta`, `headers`, `timeout`): signals read in it refetch when they change. Return `undefined` to hold the request.
+ * `args` is an optional accessor for the request options (`meta`, `headers`, `timeoutMs`): signals read in it refetch when they change. Return `undefined` to hold the request.
  * `options` takes `enabled`, `staleTime`, `select` (which changes the result type) and the rest of the query options, plus `key`: `(base) => [...base, discriminator]` extends the cache key when headers or the caller change the result (a tenant, a locale). Start from `base`, so invalidating the endpoint still matches.
  *
  * @example
@@ -92,7 +92,7 @@ function lathe$queryOptionsInArgs(hook: string, args: object): void {
   lathe$warned.add(hook)
   console.warn(
     `[Pyreon] lathe: ${hook}(args) got ${misplaced.map((k) => `\`${k}\``).join(', ')}, which ${misplaced.length === 1 ? 'is a query option' : 'are query options'} and ${misplaced.length === 1 ? 'is' : 'are'} ignored there. ` +
-      `The first argument is the request options (meta, headers, timeout); pass query options second: ${hook}(undefined, () => ({ ${misplaced[0]}: … })).`,
+      `The first argument is the request options (meta, headers, timeoutMs); pass query options second: ${hook}(undefined, () => ({ ${misplaced[0]}: … })).`,
   )
 }
 

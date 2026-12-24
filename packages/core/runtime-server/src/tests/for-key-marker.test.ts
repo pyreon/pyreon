@@ -113,7 +113,7 @@ describe('For SSR — key marker safety', () => {
     const stream = async (children: (n: number) => unknown) => {
       const reader = renderToStream(
         h(For, { each: () => [1, 2], by: (n: number) => n, children } as never),
-      ).getReader()
+      ).pipeThrough(new TextDecoderStream()).getReader()
       let out = ''
       for (;;) {
         const { done, value } = await reader.read()

@@ -33,7 +33,7 @@ export function staticBasePrefix(base: string | undefined): string {
  * spells it or a symlink reaches it. `/.well-known/` at the top is public.
  * What a build writes for itself or for a hosting platform is hidden too: the
  * client build shares its folder with those records (`_headers`,
- * `_pyreon-ssg-paths.json`), so staging copies them. They are listed by name:
+ * `_pyreon-revalidate.json`), so staging copies them. They are listed by name:
  * `build.assetsDir` may start with an underscore.
  *
  * Every path that names no file goes to the SSR handler, which answers 404 for

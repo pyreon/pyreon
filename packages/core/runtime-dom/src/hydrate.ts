@@ -20,7 +20,6 @@ import type { ComponentFn, LazyComponent, LifecycleHooks, NativeItem, RefProp, V
 import {
   ForSymbol,
   Fragment,
-  PortalSymbol,
   reportError,
   SuspenseBoundaryContext,
   useContext,
@@ -30,11 +29,13 @@ import {
   dispatchToErrorBoundary,
   type ErrorBoundaryRender,
   propagateError,
+  _hostVNode,
   _isNativeItem,
   _isVNodeLike,
   _setSuspenseHydrating,
   _runHooked,
   _takeHooks,
+  PortalSymbol,
 } from '@pyreon/core/internal'
 import {
   type EffectScope,
@@ -61,7 +62,9 @@ import {
   _ownEnd,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
+import { heldBy } from './held'
 import { suspenseAttachOf } from './suspense-boundary'
+import { clearContent, contentEnd, isPortalStart } from './portal-targets'
 import { installDevTools } from './devtools'
 import { _at, _call, _enter, _inParent, _rootAt, warnPlaced } from './child-ns'
 import {
@@ -87,6 +90,7 @@ import {
   mountOwned,
   runUnmountHooks,
 } from './mount'
+import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
 import { buildRowPlan, findMatchingClose, replayRowPlan, tplAdoptVerify } from './hydration-plan'
 import { releaseRef } from './teardown'
@@ -146,6 +150,9 @@ function asyncStartAt(cursor: ChildNode | null): Comment | null {
 /** How many components were entered at an async start marker that is not theirs. */
 const enteredAt = new WeakMap<Node, number>()
 
+/** The nodes behind async ranges that no component owned (`hydrateInUnownedRange`). */
+const behindUnowned = new WeakSet<Node>()
+
 /**
  * Is the async range that starts at the cursor this component's? The first
  * component of a place is often not the async one: its output may start with
@@ -204,6 +211,8 @@ function firstReal(initialNode: ChildNode | null): ChildNode | null {
       if (data.startsWith('k:')) return node
       if (data === 'pyreon-for' || data.startsWith('/pyreon-for')) return node
       if (data === '$' || data === '/$') return node
+      // A live Portal's content: the element's own content ends here.
+      if (isPortalStart(node)) return null
       node = node.nextSibling
       continue
     }
@@ -450,7 +459,8 @@ function hydrateSoleAccessorChild(
   const primed = primeAccessor(child, el)
   const { initial } = primed
   child = primed.acc
-  const first = el.firstChild
+  const stop = contentEnd(el)
+  const first = el.firstChild === stop ? null : el.firstChild
 
   // Adopt: exactly one text child, text-ish initial. Deliberately NOT gated on
   // a value match — a genuine server/client divergence still adopts the SAME
@@ -460,7 +470,7 @@ function hydrateSoleAccessorChild(
     (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
     first !== null &&
     first.nodeType === Node.TEXT_NODE &&
-    first.nextSibling === null
+    first.nextSibling === stop
   ) {
     const bound = first as Text
     const expected = textValue(initial)
@@ -493,16 +503,20 @@ function hydrateSoleAccessorChild(
   // An empty/null initial does NOT imply a text binding — the accessor can yield
   // a VNode on a later flip — so `mountReactive` remains the only correct
   // boundary either way.
-  if (first !== null) {
-    const end = document.createComment('pyreon')
-    el.appendChild(end)
-    const cleanup = adoptReactiveRange(child, initial, el, first, end, path)
-    end.remove()
+  if (first !== null) return adoptWholeList(primed, el, first, path)
 
-    return cleanup
-  }
   // SSR rendered nothing into the element — no region to adopt.
-  return mountOverEmpty(child, el, null, path)
+  return mountOverEmpty(child, el, stop, path)
+}
+
+/** Adopt all of `parent`'s own content, `first` and on, for an accessor: with a close marker in place of the elided one. */
+function adoptWholeList(primed: ReturnType<typeof primeAccessor<VNodeChild>>, parent: Node, first: ChildNode, path: string): Cleanup {
+  const end = document.createComment('pyreon')
+  parent.insertBefore(end, contentEnd(parent))
+  const cleanup = adoptReactiveRange(primed.acc, primed.initial, parent, first, end, path)
+  end.remove()
+
+  return cleanup
 }
 
 /**
@@ -530,6 +544,7 @@ function mountOverEmpty(child: () => VNodeChild, parent: Node, anchor: Node | nu
   // machinery it hands off to mounts every run through `mountOwned` itself.
   const cleanup = mountOwned(child, parent, anchor)
   for (let n = before === null ? parent.firstChild : before.nextSibling; n !== null && n !== anchor; n = n.nextSibling) {
+    if (isPortalStart(n)) break
     if (n.nodeType === Node.ELEMENT_NODE) {
       warnHydrationMismatch('tag', (n as Element).localName, '', `${path} > reactive`)
       break
@@ -1144,6 +1159,9 @@ function hydrateVNode(
   path: string,
 ): [Cleanup, ChildNode | null] {
   if (vnode.type === Fragment) {
+    const live = vnode as VNode & LiveFragment
+    if (live._mount) return live._hydrate(domNode, parent, anchor, hydrateChild, findRangeClose, firstReal, setHydrating)
+
     return hydrateChildren(vnode.children ?? [], domNode, parent, anchor, path)
   }
 
@@ -1452,12 +1470,13 @@ function hydrateVNode(
   }
 
   if (typeof vnode.type === 'string') {
+    const host = _hostVNode(vnode)
     if (vnode.type === 'svg' || vnode.type === 'math') {
       // Foreign content begins here: from now on the parent decides (see `_into`).
-      return _call(domNode ?? parent, () => hydrateElement(vnode, domNode, parent, anchor, path))
+      return _call(domNode ?? parent, () => hydrateElement(host, domNode, parent, anchor, path))
     }
 
-    return hydrateElement(vnode, domNode, parent, anchor, path)
+    return hydrateElement(host, domNode, parent, anchor, path)
   }
 
   return [noop, domNode]
@@ -1488,11 +1507,12 @@ function hydrateMountHole(
   // inside a hole would render nothing at all. Anchoring on the cursor puts the
   // recovery BEFORE the content it replaces, so the sweep removes only the
   // stale nodes. When the cursor is null there is nothing left to precede and
-  // the anchor is `null` again, which is the append the caller wants.
+  // the anchor is the end of the element's own content.
+  const anchor = start ?? contentEnd(parent)
   // Dev: mismatch paths from the hydration root, through the hole's element.
   return process.env.NODE_ENV !== 'production'
-    ? hydrateChild(child, start, parent, start, compiledParentPath(parent))
-    : hydrateChild(child, start, parent, start)
+    ? hydrateChild(child, start, parent, anchor, compiledParentPath(parent))
+    : hydrateChild(child, start, parent, anchor)
 }
 
 /** A slot whose extent is its parent's whole child list (see `hydrateMountSlot`). */
@@ -1502,32 +1522,27 @@ function hydrateWholeList(
   slotPath: string,
   sweep: boolean,
 ): Cleanup {
-  const first = parent.firstChild
+  const stop = contentEnd(parent)
+  const first = parent.firstChild === stop ? null : parent.firstChild
   if (typeof children === 'function') {
     // SSR rendered nothing into the slot, so there is no region to adopt —
     // install the boundary a cold mount would have built, at the end of the
     // (empty) child list.
     if (first === null) {
-      return mountOverEmpty(children as () => VNodeChild, parent, null, slotPath)
+      return mountOverEmpty(children as () => VNodeChild, parent, stop, slotPath)
     }
     // Synthesize the close SSR elided so the shared adoption core runs on
     // exactly the shape it gets for a marked range — including the removal
     // contract, which a direct `hydrateChild` call does NOT carry: its
     // cleanups dispose bindings only, so the server nodes would survive every
     // future flip and the region would DUPLICATE on the first re-render.
-    const end = document.createComment('pyreon')
-    parent.appendChild(end)
-    const primed = primeAccessor(children as () => VNodeChild, parent)
-    const cleanup = adoptReactiveRange(primed.acc, primed.initial, parent, first, end, slotPath)
-    end.remove()
-
-    return cleanup
+    return adoptWholeList(primeAccessor(children as () => VNodeChild, parent), parent, first, slotPath)
   }
   // A literal (non-accessor) value installs no reactive boundary, so it is
   // walked against the region directly — there is no later render whose
   // cleanup would have to remove these nodes.
   const cursor = first === null ? null : first.nodeType === 1 ? first : firstReal(first)
-  const [cleanup, rest] = hydrateChild(children, cursor, parent, null, slotPath)
+  const [cleanup, rest] = hydrateChild(children, cursor, parent, stop, slotPath)
   // A claimed `_setChild` region (#4599) holds nothing but server nodes, and
   // the walk inserts its repairs BEFORE its cursor: everything from the cursor
   // on is server content the value did not claim (`sweepUnclaimed`, which
@@ -1553,13 +1568,14 @@ function hydrateWholeList(
  */
 function claimRegion(children: VNodeChild | VNodeChild[], el: Element, region: Node, slotPath: string): Cleanup {
   if (region.nodeType === 11) {
-    if (el.firstChild !== null) {
+    const stop = contentEnd(el)
+    if (el.firstChild !== stop) {
       if (process.env.NODE_ENV !== 'production') (region as { _fellBack?: true })._fellBack = true
       _park(el, region)
 
-      return mountChild(children, el, null)
+      return mountChild(children, el, stop)
     }
-    el.appendChild(region)
+    el.insertBefore(region, el.firstChild)
   }
   // The element leaves with its template: `_setChild` asks for a unit cleanup
   // (`hydrateMountSlot`), so the region's own removals are skipped (O(1): no
@@ -1656,6 +1672,8 @@ function ownHydrated<T extends [Cleanup, ChildNode | null]>(mark: number, step: 
  * cursor, no component here has its number: the server had other components. The
  * first node takes it then, so the range and what is behind it keep their nodes.
  * Asked only then: a page where all nodes match does not pay for it.
+ * A marker without a number belongs to a component: in a page of an older version
+ * it can stand behind the range of another one.
  */
 function hydrateInUnownedRange(
   child: VNodeChild,
@@ -1663,9 +1681,15 @@ function hydrateInUnownedRange(
   parent: Node,
   path: string,
 ): [Cleanup, ChildNode | null] | null {
-  return isAsyncStartMarker(domNode) && findMatchingAsyncEnd(domNode as Comment) !== null
-    ? hydrateSyncOutputInAsyncRange(child, domNode as Comment, parent, path)
-    : null
+  if (
+    !isAsyncStartMarker(domNode) ||
+    (domNode as Comment).data === ASYNC_START_MARKER ||
+    findMatchingAsyncEnd(domNode as Comment) === null
+  ) return null
+  const range = hydrateSyncOutputInAsyncRange(child, domNode as Comment, parent, path)
+  if (range[1] !== null) behindUnowned.add(range[1])
+
+  return range
 }
 
 function hydrateChild(
@@ -1905,7 +1929,7 @@ function sweepUnclaimed(
   parent: Node,
   cursor: ChildNode | null,
   first: ChildNode | null = parent.firstChild as ChildNode | null,
-  end: Node | null = null,
+  end: Node | null = contentEnd(parent),
   emptyPath?: string,
 ): void {
   // `first`/`end` bound a RANGE (a marked slot, an async component's range):
@@ -1938,12 +1962,7 @@ function sweepUnclaimed(
       emptyPath,
     )
   } else if (firstReal(first) === cursor) return
-  let n: ChildNode | null = cursor
-  while (n && n !== end) {
-    const nx: ChildNode | null = n.nextSibling
-    n.remove()
-    n = nx
-  }
+  clearContent(parent, cursor, end)
 }
 
 // ─── Element hydration ────────────────────────────────────────────────────────
@@ -2010,7 +2029,7 @@ function hydrateElement(
       const fc = el.firstChild as ChildNode | null
       const firstChild = fc !== null && fc.nodeType === 1 ? fc : firstReal(fc)
       const kids = vnode.children ?? []
-      const residual = hydrateChildren(kids, firstChild, el, null, elPath)
+      const residual = hydrateChildren(kids, firstChild, el, contentEnd(el), elPath)
       childCleanup = residual[0]
       // ELEMENT BOUNDARY SWEEP. The closing tag is the extent — see
       // `sweepUnclaimed`. Gated on the walk having actually walked: with NO
@@ -2022,7 +2041,7 @@ function hydrateElement(
       // both that shape. A childless vnode over server children therefore
       // keeps today's behavior; the sweep is for divergence INSIDE a walked
       // child list, which is where every reported cell lives.
-      if (kids.length > 0) sweepUnclaimed(el, residual[1], undefined, null, rendersNothing(kids) ? elPath : undefined)
+      if (kids.length > 0) sweepUnclaimed(el, residual[1], undefined, undefined, rendersNothing(kids) ? elPath : undefined)
     }
 
     // The cleanup slots are statically known (props / children / select-value /
@@ -2100,7 +2119,8 @@ function hydrateChildren(
   const cleanups: Cleanup[] = []
   let cursor = domNode
   for (const child of children) {
-    const [cleanup, next] = hydrateChild(child, cursor, parent, anchor, path)
+    // Asked for each child: one before it can open a Portal in `parent`, and the rest stays in front of that.
+    const [cleanup, next] = hydrateChild(child, cursor, parent, anchor ?? contentEnd(parent), path)
     cleanups.push(cleanup)
     cursor = next
   }
@@ -2431,7 +2451,7 @@ function hydrateComponent(
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
 
     console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
     reportError({
@@ -2441,7 +2461,7 @@ function hydrateComponent(
       timestamp: Date.now(),
       props: vnode.props as Record<string, unknown>,
     })
-    dispatchToErrorBoundary(err)
+    dispatchToErrorBoundary(err, true)
 
     return [noop, domNode]
   }
@@ -2479,7 +2499,7 @@ function hydrateComponent(
       // node in the subtree.
       //
       // Without markers (older runtime-server) we leave the SSR DOM standing
-      // unhydrated, as before, and warn in dev.
+      // unhydrated and warn in dev.
       let resolvedCleanup: Cleanup = noop
       // The walk needs the range: unmounted by what it builds, the end waits for it.
       let walking = false
@@ -2498,14 +2518,20 @@ function hydrateComponent(
         // so the parent's hydration loop continues normally for siblings.
         nextDom = endMarker.nextSibling
         releaseDeferral = _holdTplDeferral()
-      } else if (process.env.NODE_ENV !== 'production') {
-        // Markers missing — fall back to "do not touch SSR DOM" behaviour.
-        console.warn(
-          `[Pyreon] Hydration: async component <${componentName}> SSR markers ` +
-            'not found. Reactivity for this subtree will NOT be attached. ' +
-            'Ensure `@pyreon/runtime-server` is on the version that emits ' +
-            '<!--$pas-->/<!--$pae--> around awaited component output.',
-        )
+      } else {
+        // Markers missing — fall back to "do not touch SSR DOM" behaviour. Nothing
+        // tells where its content ends, so what stands behind this component is
+        // mounted new: compared with the content, it would take the place of it.
+        // Behind a range that was nobody's, the content was in that range.
+        if (domNode !== null && !behindUnowned.has(domNode)) nextDom = null
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(
+            `[Pyreon] Hydration: async component <${componentName}> SSR markers ` +
+              'not found. Reactivity for this subtree will NOT be attached. ' +
+              'Ensure `@pyreon/runtime-server` is on the version that emits ' +
+              '<!--$pas-->/<!--$pae--> around awaited component output.',
+          )
+        }
       }
 
       output
@@ -2638,14 +2664,12 @@ function hydrateComponent(
         const detach =
           boundary !== null
             ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild)
-            : () => {
+            : (endContent: Cleanup) => {
+                endContent()
                 boundaryStart.remove()
                 boundaryEnd.remove()
               }
-        subtreeCleanup = () => {
-          childCleanup()
-          detach()
-        }
+        subtreeCleanup = () => detach(childCleanup)
       }
     }
   } catch (err) {
@@ -2653,7 +2677,7 @@ function hydrateComponent(
     // (and close it — left open, every later owned binding was recorded in it
     // forever), exactly as `mountComponent`'s render catch does.
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
@@ -2675,7 +2699,7 @@ function hydrateComponent(
     // cleanup, so release what it built and restore the parent owner before
     // the error continues up the walk (it propagates, as before).
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     throw err
@@ -2721,7 +2745,7 @@ function hydrateComponent(
 
   const cleanup: Cleanup = () => {
     if (process.env.NODE_ENV !== 'production') _devUnregisterScope(scope)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
     runUnmountHooks(hooks.unmount, componentName)
     runUnmountHooks(mountCleanups, componentName)
@@ -2790,10 +2814,11 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   const prevInto = _enter(_rootAt(container))
   const mark = _of.l.length
   try {
+    const stop = contentEnd(container)
     const [cleanup, residual] =
       typeof vnode === 'function'
-        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, null, 'root')
-        : hydrateChild(vnode, firstChild, container, null)
+        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root')
+        : hydrateChild(vnode, firstChild, container, stop)
     // A root belongs to the handle it returns (see `mount`).
     _of.l.length = mark
     // ROOT BOUNDARY SWEEP — the container's end is the extent, exactly as a
@@ -2801,12 +2826,11 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
     // claims nothing and says nothing about the container, so it declines
     // rather than emptying it.
     if (vnode != null && vnode !== false) sweepUnclaimed(container, residual)
-    if (rootOwner === null) return cleanup
 
-    return () => {
+    return heldBy(container, () => {
       cleanup()
-      rootOwner.stop()
-    }
+      rootOwner?.dispose()
+    })
   } finally {
     _enter(prevInto)
     setHydrating(prevHydrationActive)

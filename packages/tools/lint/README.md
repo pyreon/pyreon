@@ -2,7 +2,7 @@
 
 > **Status: Stable.** Covered by the [semver policy](https://pyreon.dev/docs/stability-and-direction).
 
-Pyreon-specific linter — 145 rules across 26 categories, CLI + LSP + programmatic API.
+Pyreon-specific linter — 146 rules across 26 categories, CLI + LSP + programmatic API.
 
 `@pyreon/lint` is a custom linter focused on Pyreon-specific correctness (signals, JSX-as-reactivity, SSR safety, lifecycle, architecture) — complementary to oxlint, not a replacement. Powered by `oxc-parser` for fast AST traversal with an FNV-1a-hashed AST cache for repeat runs. Ships a `pyreon-lint` CLI, a `lint()` programmatic API, a `--lsp` LSP server for IDE inlay hints + diagnostics, and `.pyreonlintrc.json` config files with per-rule options. Opt-in best-practice rules (frontend a11y/CLS, library-scoped query/rx/i18n/storage/form/router) auto-gate on the project's `package.json` deps — a project that doesn't use `@pyreon/query` never sees query rules.
 
@@ -71,6 +71,10 @@ Omitting the rule id suppresses every rule on the next line.
 ```
 
 ESLint-style tuple form: `[severity, options]`. Rules declare their option shape in `meta.schema`; invalid options disable the rule and emit a `LintResult.configDiagnostics` error.
+
+## Skipped folders
+
+The linter skips `node_modules`, folders that start with a dot, what `.gitignore` and `.pyreonlintignore` in the working directory name, and build output: a `lib` or `dist` folder beside a `src` folder or the `package.json` of a package. Any other `lib` or `dist` folder, like `src/lib/`, is linted. A `package.json` that only sets how Node loads a folder, like `{ "type": "module" }` in `src/`, is not one of a package. When a skipped `lib` or `dist` folder has code in it and git does not ignore it, the run names it: if it is your own code, pass the folder as a path, `pyreon-lint . lib`.
 
 ## Rule categories (19)
 

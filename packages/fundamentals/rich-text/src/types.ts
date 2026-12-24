@@ -4,6 +4,9 @@ import type { AnyExtension, Editor, JSONContent } from '@tiptap/core'
 // Re-export the ProseMirror document JSON shape so consumers type drafts
 // without a direct @tiptap dependency.
 export type { JSONContent } from '@tiptap/core'
+// The types of the StarterKit add its commands to `Editor` (`toggleBold()`, …). An app only has them when our built types import
+// that package, and the build drops an import that no export uses.
+export type { StarterKitOptions } from '@tiptap/starter-kit'
 
 /** Configuration for {@link createRichTextEditor}. */
 export interface RichTextConfig {

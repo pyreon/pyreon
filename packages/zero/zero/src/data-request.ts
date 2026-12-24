@@ -41,8 +41,10 @@ export interface PageRequestMark {
   endpointUrl: URL | null
   /** Whether the gates are shown the URL sent in two forms: {@link requestUrl} is not the same for each run. */
   varies: boolean
-  /** The app's `base` when the request came without it (a proxy removed it), else `''`. */
-  missingBase: string
+  /** The app's `base` without its trailing slash, `''` for the root. */
+  base: string
+  /** Whether the request came without the `base` (a proxy removed it). */
+  missingBase: boolean
 }
 
 const marks = new WeakMap<RequestContextLike, PageRequestMark>()
@@ -59,6 +61,15 @@ function markOf(ctx: RequestContextLike): PageRequestMark | undefined {
 /** @internal {@link requestUrl} for the framework: `null` when `ctx.url` is the URL sent. */
 export function _endpointUrlOf(ctx: RequestContextLike): URL | null {
   return marks.get(ctx)?.endpointUrl ?? null
+}
+
+/**
+ * @internal The app's `base` (`/app`, `''` for the root), for a middleware that
+ * answers with a path of the app. The gate phase knows it; outside of it there
+ * is none to know, and the path stays as it is.
+ */
+export function _baseOf(ctx: RequestContextLike): string {
+  return marks.get(ctx)?.base ?? ''
 }
 
 /** @internal The pipeline marks a request that acts for a page while its gates run (`null` clears the mark). */
@@ -102,11 +113,12 @@ export function requestUrl(ctx: RequestContextLike): URL {
  * trailing slash (the router serves the same page for both), and, for a
  * request sent without the app's `base` (`missingBase`), with it and without.
  */
-function ruleForms(pathname: string, missingBase: string): string[] {
+function ruleForms(pathname: string, mark: PageRequestMark | undefined): string[] {
   const forms = [pathname]
-  if (missingBase !== '') {
-    const own = pathname === missingBase || pathname.startsWith(`${missingBase}/`)
-    forms.push(own ? pathname.slice(missingBase.length) || '/' : missingBase + pathname)
+  if (mark?.missingBase === true) {
+    const { base } = mark
+    const own = pathname === base || pathname.startsWith(`${base}/`)
+    forms.push(own ? pathname.slice(base.length) || '/' : base + pathname)
   }
 
   return forms.flatMap((form) => (form.length > 1 && form.endsWith('/') ? [form, form.slice(0, -1)] : [form]))
@@ -120,9 +132,10 @@ function ruleForms(pathname: string, missingBase: string): string[] {
  * slash is also given without it (`/login/` is `/login`).
  */
 export function requestPathnames(ctx: RequestContextLike): string[] {
-  const { endpointUrl = null, missingBase = '' } = marks.get(ctx) ?? {}
+  const mark = marks.get(ctx)
+  const endpointUrl = mark?.endpointUrl ?? null
 
-  return [ctx.url, ...(endpointUrl === null ? [] : [endpointUrl])].flatMap((url) => ruleForms(url.pathname, missingBase))
+  return [ctx.url, ...(endpointUrl === null ? [] : [endpointUrl])].flatMap((url) => ruleForms(url.pathname, mark))
 }
 
 /**
@@ -136,5 +149,5 @@ export function exemptPathnames(ctx: RequestContextLike): string[] {
   if (mark === undefined || mark.kind === 'data') return requestPathnames(ctx)
   const own = mark.kind === 'page-action' ? null : mark.endpointUrl
 
-  return ruleForms((own ?? ctx.url).pathname, mark.missingBase)
+  return ruleForms((own ?? ctx.url).pathname, mark)
 }

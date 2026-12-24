@@ -9,6 +9,7 @@
  * ```
  */
 export { createI18n } from './create-i18n'
+export { localeDirection } from './direction'
 export { interpolate } from './interpolation'
 export { matchLocale, preferredLocales } from './locale-match'
 export { resolvePluralCategory } from './pluralization'

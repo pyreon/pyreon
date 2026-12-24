@@ -5,8 +5,8 @@
  * inside source files, the narrow, reasoned allowances, and the finding.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
+import { loadTs } from '../../typescript'
 import type { Finding } from '../types'
 
 /**
@@ -44,7 +44,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
  * offsets and line numbers stay true). Comments, code, regex literals and the
  * `${…}` holes of a template vanish.
  *
- * Parsed with the TypeScript compiler (a peer of `@pyreon/cli`), not a
+ * Parsed with the TypeScript compiler (see `loadTs`), not a
  * hand-rolled scanner: telling a regex literal from a comment or a template
  * needs the grammar. A scanner read `/\/\//` as a line comment and lost the
  * real string after it, and a regex containing a backtick inverted
@@ -53,7 +53,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
  * @internal — exported for tests.
  */
 export function stringLiteralText(source: string, fileName = 'source.tsx'): string {
-  const ts = loadTypeScript()
+  const ts = loadTs('the doc-claims gate')
   const out = source.replace(/[^\n]/g, ' ').split('')
   const keep = (from: number, to: number): void => {
     for (let i = from; i < to; i++) out[i] = source[i] as string
@@ -85,13 +85,6 @@ function scriptKindOf(ts: typeof import('typescript'), fileName: string): import
   if (/\.[cm]?jsx?$/.test(fileName)) return jsx ? ts.ScriptKind.JSX : ts.ScriptKind.JS
 
   return jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-}
-
-let tsModule: typeof import('typescript') | undefined
-
-function loadTypeScript(): typeof import('typescript') {
-  tsModule ??= createRequire(import.meta.url)('typescript') as typeof import('typescript')
-  return tsModule
 }
 
 /**
@@ -142,7 +135,7 @@ export function pyreonBins(repoRoot: string): Map<string, string> {
 }
 
 /** The pages a reader copies commands from: the docs site's content and marketing pages, every README and the examples' docs. */
-function commandDocFiles(repoRoot: string): string[] {
+export function commandDocFiles(repoRoot: string): string[] {
   const out: string[] = []
   const SKIP_DIRS = new Set(['node_modules', 'lib', 'dist', 'build'])
   const walk = (dir: string, accept: (file: string) => boolean): void => {

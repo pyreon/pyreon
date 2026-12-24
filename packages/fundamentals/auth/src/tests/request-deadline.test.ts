@@ -53,10 +53,10 @@ async function outcome<T>(p: Promise<T>, ms: number): Promise<{ value?: T; error
 describe('every IdP request has a deadline (#4931)', () => {
   it('discovery, code exchange, refresh, JWKS and revocation time out with AuthError timeout by default', async () => {
     const runs: (() => Promise<unknown>)[] = [
-      () => discover(issuer, (_u, i) => stall(i)),
-      () => exchangeCode(meta, client, flow, 'c', (_u, i) => stall(i)),
-      () => refreshTokens(meta, client, 'rt', (_u, i) => stall(i)),
-      () => createJwksCache(meta, (_u, i) => stall(i)).keys(),
+      () => discover(issuer, { fetch: (_u, i) => stall(i) }),
+      () => exchangeCode(meta, client, flow, 'c', { fetch: (_u, i) => stall(i) }),
+      () => refreshTokens(meta, client, 'rt', { fetch: (_u, i) => stall(i) }),
+      () => createJwksCache(meta, { fetch: (_u, i) => stall(i) }).keys(),
       () => revokeToken(meta, client, 'at', { fetch: (_u, i) => stall(i) }),
     ]
     for (const run of runs) {
@@ -70,18 +70,18 @@ describe('every IdP request has a deadline (#4931)', () => {
   })
 
   it('also when the fetch ignores the abort signal, and when the body stalls after the headers', async () => {
-    const r1 = await outcome(refreshTokens(meta, client, 'rt', deaf), DEFAULT_MS)
+    const r1 = await outcome(refreshTokens(meta, client, 'rt', { fetch: deaf }), DEFAULT_MS)
     expect(r1.error).toMatchObject({ code: 'timeout' })
-    const r2 = await outcome(refreshTokens(meta, client, 'rt', stalledBody), DEFAULT_MS)
+    const r2 = await outcome(refreshTokens(meta, client, 'rt', { fetch: stalledBody }), DEFAULT_MS)
     expect(r2.error).toMatchObject({ code: 'timeout' })
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('timeoutMs is configurable per call, and 0 / Infinity disable it', async () => {
-    const r = await outcome(discover(issuer, (_u, i) => stall(i), { timeoutMs: 50 }), 50)
+    const r = await outcome(discover(issuer, { fetch: (_u, i) => stall(i), timeoutMs: 50 }), 50)
     expect(r.error).toMatchObject({ code: 'timeout' })
     for (const timeoutMs of [0, Number.POSITIVE_INFINITY]) {
-      const off = await outcome(discover(issuer, (_u, i) => stall(i), { timeoutMs }), 10 * DEFAULT_MS)
+      const off = await outcome(discover(issuer, { fetch: (_u, i) => stall(i), timeoutMs }), 10 * DEFAULT_MS)
       expect(off.pending).toBe(true)
       expect(vi.getTimerCount()).toBe(0)
     }
@@ -95,7 +95,7 @@ describe('every IdP request has a deadline (#4931)', () => {
     expect(r.error).toMatchObject({ code: 'network_error' })
     expect(vi.getTimerCount()).toBe(0)
     // Success clears it too.
-    const ok = await outcome(refreshTokens(meta, client, 'rt', () => json({ access_token: 'a', token_type: 'Bearer' })), 0)
+    const ok = await outcome(refreshTokens(meta, client, 'rt', { fetch: () => json({ access_token: 'a', token_type: 'Bearer' }) }), 0)
     expect(ok.value).toMatchObject({ access_token: 'a' })
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -177,7 +177,7 @@ describe('timeoutMs is validated at the option boundary', () => {
     // Real timers: Node and Bun clamp a delay above 2^31 − 1 ms to 1 ms (TimeoutOverflowWarning),
     // so a "never" meant as 2^31 failed every request with `timeout` at once.
     vi.useRealTimers()
-    const p = discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 })
+    const p = discover(issuer, { fetch: (_u, i) => stall(i), timeoutMs: 2 ** 31 })
     let settled: unknown = 'pending'
     p.then(
       (v) => (settled = v),
@@ -188,10 +188,10 @@ describe('timeoutMs is validated at the option boundary', () => {
   })
 
   it('above the maximum no timer is armed at all; the maximum itself still arms one', async () => {
-    void discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 }).catch(() => {})
+    void discover(issuer, { fetch: (_u, i) => stall(i), timeoutMs: 2 ** 31 }).catch(() => {})
     await Promise.resolve()
     expect(vi.getTimerCount()).toBe(0)
-    const r = await outcome(discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 - 1 }), 0)
+    const r = await outcome(discover(issuer, { fetch: (_u, i) => stall(i), timeoutMs: 2 ** 31 - 1 }), 0)
     expect(r.pending).toBe(true)
     expect(vi.getTimerCount()).toBe(1)
   })
@@ -209,7 +209,7 @@ describe('timeoutMs is validated at the option boundary', () => {
       expect(() => useOidc({ issuer, clientId: 'app', redirectUri: client.redirectUri, flows: memoryFlowStore(), redirect: () => {}, ...opt })).toThrow(
         expect.objectContaining({ code: 'invalid_timeout' }),
       )
-      expect(() => createJwksCache(meta, (_u, i) => stall(i), opt)).toThrow(expect.objectContaining({ code: 'invalid_timeout' }))
+      expect(() => createJwksCache(meta, { fetch: (_u, i) => stall(i), ...opt })).toThrow(expect.objectContaining({ code: 'invalid_timeout' }))
       // Per-call RequestOptions reject, before any request is sent.
       let sent = 0
       const f: FetchLike = (_u, i) => {
@@ -217,9 +217,9 @@ describe('timeoutMs is validated at the option boundary', () => {
         return stall(i)
       }
       for (const run of [
-        () => discover(issuer, f, opt),
-        () => exchangeCode(meta, client, flow, 'c', f, opt),
-        () => refreshTokens(meta, client, 'rt', f, opt),
+        () => discover(issuer, { fetch: f, ...opt }),
+        () => exchangeCode(meta, client, flow, 'c', { fetch: f, ...opt }),
+        () => refreshTokens(meta, client, 'rt', { fetch: f, ...opt }),
         () => revokeToken(meta, client, 'at', { fetch: f, ...opt }),
       ]) {
         await expect(run()).rejects.toMatchObject({ name: 'AuthError', code: 'invalid_timeout' })

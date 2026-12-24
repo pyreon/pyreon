@@ -215,11 +215,25 @@ describe('zero createServer — a throwing guard fails closed', () => {
 
   // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter),
   // `admin/_404.tsx`, a route group `(app)/_layout.tsx` + `(app)/_404.tsx`. A
-  // guard's notFound() answers a bare 404 in every render mode (ISR stores
-  // nothing), and the data endpoint a bare 404 JSON. Nothing of the app.
+  // guard's notFound() renders the app's not-found page ABOVE the denier
+  // (#5114): the `_404` a loader's notFound() renders, on layouts above the
+  // denier only, status 404, `private, no-store` in every render mode (ISR
+  // stores nothing). Nothing of the denying layout or below renders and none
+  // of their loaders runs. The data endpoint answers 404 with `at` (the path
+  // the page is looked up for) and the page chain's server-loader data: a
+  // browser whose own guards chose that page renders it with that data, any
+  // other cancels. A route group that denies and
+  // has its own `_404` (it shadows the root one) answers the bare 404 (a
+  // documented limit), and its data request the bare 404 JSON.
+  const expected = {
+    'group _layout guard': null,
+    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], at: '/' },
+    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], at: '/admin' },
+  } as const
+  const ALL = ['ROOT', 'GROUP', 'ADMIN', 'ROOT-NF', 'GROUP-NF', 'ADMIN-NF']
   for (const [label, config] of configs) {
     for (const which of ['group _layout guard', 'admin _layout guard', 'child page guard'] as const) {
-      it(`${label}: ${which} notFound(): bare 404, nothing of the app, never cached`, async () => {
+      it(`${label}: ${which} notFound(): the not-found page above the denier, 404, never stored`, async () => {
         const deny = () => routerMod.notFound()
         const loaders: string[] = []
         const load = (name: string) => async () => {
@@ -267,18 +281,33 @@ describe('zero createServer — a throwing guard fails closed', () => {
           ],
           config,
         })
+        const want = expected[which]
         for (let i = 0; i < 2; i++) {
+          loaders.length = 0
           const res = await handler(new Request('http://localhost/admin/users'))
           const body = await res.text()
           expect(res.status).toBe(404)
-          expect(body).toBe('Not Found')
           expect(res.headers.get('Cache-Control')).toBe('private, no-store')
           expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
-          expect(body).not.toMatch(/MARKER|SECRET|TITLE/)
+          if (want === null) {
+            expect(body).toBe('Not Found')
+            expect(loaders).toEqual([])
+            continue
+          }
+          expect(ALL.filter((m) => body.includes(`${m}-MARKER`))).toEqual(want.shows)
+          expect([...loaders].sort()).toEqual(want.loaders)
+          expect(body).not.toContain('users-LOADER-SECRET')
+          expect(body).not.toContain('TOP-SECRET')
+          if (which !== 'child page guard') expect(body).not.toContain('admin-LOADER-SECRET')
+          if (which === 'group _layout guard') expect(body).not.toContain('APP SECRET TITLE')
         }
+        loaders.length = 0
         const data = await handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
         expect(data.status).toBe(404)
-        expect(await data.json()).toEqual({ error: 'not found' })
+        // The page chain's SERVER loaders only (its layouts have isomorphic
+        // ones, which the browser runs); the denied route's never.
+        expect(data.headers.get('Cache-Control')).toBe('private, no-store')
+        expect(await data.json()).toEqual(want === null ? { error: 'not found' } : { error: 'not found', at: want.at, data: {} })
         expect(loaders).toEqual([])
       })
     }
@@ -324,10 +353,10 @@ describe('zero createServer — a throwing guard fails closed', () => {
       it(`a server guard that ${label}: cancelled, loading false, the next navigation works`, async () => {
         const router = routerMod.createRouter({ routes: wire(guard as Guard), mode: 'memory', url: '/' })
         expect(await router.push('/admin')).toBe('cancelled')
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
         expect(router.currentRoute().path).toBe('/')
         expect(await router.push('/ok')).toBe('committed')
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
       })
     }
 
@@ -355,11 +384,11 @@ describe('zero createServer — a throwing guard fails closed', () => {
         await expect(router.push('/admin')).rejects.toThrow(/HTTP 500/)
         expect(router.currentRoute().path).toBe('/')
         expect(rendered).toBe(0)
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
         // As on main, a failed data request is not routed through onError.
         expect(seen).toEqual([])
         expect(await router.push('/ok')).toBe('committed')
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
       })
     }
   })

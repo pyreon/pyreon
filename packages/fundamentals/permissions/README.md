@@ -76,7 +76,7 @@ function ProtectedRoute() {
 }
 ```
 
-`usePermissions()` throws if used outside a `<PermissionsProvider>`. The provider is marked `nativeCompat` so it works correctly under `@pyreon/{react,preact,vue,solid}-compat`.
+`providePermissions(can)` does the same from the body of a component. `usePermissions()` throws if used outside a `<PermissionsProvider>`. The provider is marked `nativeCompat` so it works correctly under `@pyreon/{react,preact,vue,solid}-compat`.
 
 ## Permission values
 
@@ -146,6 +146,10 @@ can.patch({
   'analytics.advanced': () => subscription().tier !== 'free',
 })
 ```
+
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) takes ALL grants away, the initial ones too: nothing is granted until you `set()` the next user's. A set every user of the browser shares stays with `createPermissions(flags, { perUser: false })`.
 
 ## SSR / testing isolation
 

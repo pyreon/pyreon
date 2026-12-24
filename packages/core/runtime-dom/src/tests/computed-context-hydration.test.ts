@@ -100,8 +100,8 @@ const shapes: Record<string, { app: ComponentFn; text: string }> = {
   },
 }
 
-async function drain(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function drain(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

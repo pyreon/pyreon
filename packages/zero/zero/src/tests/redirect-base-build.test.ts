@@ -10,21 +10,23 @@ import pyreon from '@pyreon/vite-plugin'
 import { build, preview } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { zeroPlugin } from '../vite-plugin'
-import { withBase } from '../with-base'
 import { testCacheDir } from './vite-test-cache'
 
 const PACKAGE = resolve(import.meta.dirname, '../..')
 const page = (code: string): string => `import { redirect } from '@pyreon/router'\n${code}\nexport default () => <p>page</p>\n`
 
-/** Path → where its redirect leads, as the app writes it, and what is recorded under `/app/`. */
+/** Path → where its redirect leads as the app writes it, as recorded under `/app/`, and as recorded without a base. */
 const REDIRECTS = {
-  '/by-loader': ['/login', '/app/login'],
-  '/by-guard': ['/login', '/app/login'],
-  '/with-query': ['/login?next=/by-loader#form', '/app/login?next=/by-loader#form'],
-  '/to-home': ['/', '/app/'],
-  '/has-base': ['/app/login', '/app/login'],
-  '/other-origin': ['https://other.test/x', 'https://other.test/x'],
+  '/by-loader': ['/login', '/app/login', '/login'],
+  '/with-query': ['/login?next=/by-loader#form', '/app/login?next=/by-loader#form', '/login?next=/by-loader#form'],
+  '/to-home': ['/', '/app/', '/'],
+  '/has-base': ['/app/login', '/app/login', '/app/login'],
+  '/other-origin': ['https://other.test/x', 'https://other.test/x', 'https://other.test/x'],
+  '/refused': ['//other.test/x', '/app/', '/'],
 } as const
+
+/** Records nothing: a guard answers for one visitor, so it runs in the browser. */
+const BY_GUARD = '/by-guard'
 
 const paths = Object.keys(REDIRECTS) as (keyof typeof REDIRECTS)[]
 
@@ -33,13 +35,9 @@ const FILES = {
   'src/entry-client.ts': "import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n",
   'src/routes/index.tsx': 'export default () => <p>home page</p>\n',
   'src/routes/login.tsx': 'export default () => <p>login page</p>\n',
+  [`src/routes${BY_GUARD}.tsx`]: page("export const guard = () => '/login'"),
   ...Object.fromEntries(
-    paths.map((path) => {
-      const to = JSON.stringify(REDIRECTS[path][0])
-      const code = path === '/by-guard' ? `export const guard = () => ${to}` : `export const loader = () => redirect(${to})`
-
-      return [`src/routes${path}.tsx`, page(code)]
-    }),
+    paths.map((path) => [`src/routes${path}.tsx`, page(`export const loader = () => redirect(${JSON.stringify(REDIRECTS[path][0])})`)]),
   ),
 }
 
@@ -65,7 +63,7 @@ async function built(base: string | undefined): Promise<{ dist: string; get: (pa
     cacheDir: testCacheDir(),
     resolve: { conditions: ['bun'] },
     build: { outDir },
-    plugins: [pyreon(), zeroPlugin({ mode: 'ssg', ...(base === undefined ? {} : { base }), ssg: { paths: ['/', '/login', ...paths], redirectsAsHtml: 'meta-refresh' } })],
+    plugins: [pyreon(), zeroPlugin({ mode: 'ssg', ...(base === undefined ? {} : { base }), ssg: { paths: ['/', '/login', BY_GUARD, ...paths], redirectsAsHtml: 'meta-refresh' } })],
   } as const
   await build(config as never)
   // Without the pages of `redirectsAsHtml`, the preview answers with the recorded redirects.
@@ -86,7 +84,7 @@ async function built(base: string | undefined): Promise<{ dist: string; get: (pa
 describe('the redirects of a static build', () => {
   it.each([
     ['under a base', '/app/', 1],
-    ['at the root', undefined, 0],
+    ['at the root', undefined, 2],
   ] as const)('%s lead where the router leads in the browser', async (_what, base, column) => {
     const { dist, get, close } = await built(base)
     try {
@@ -102,6 +100,9 @@ describe('the redirects of a static build', () => {
         expect(refresh[path]).toContain(`content="0; url=${expected[path]}"`)
         expect(refresh[path]).toContain(`<link rel="canonical" href="${expected[path]}">`)
       }
+      const guarded = readFileSync(join(dist, BY_GUARD, 'index.html'), 'utf8')
+      expect(guarded).toContain('noindex')
+      expect(guarded).not.toMatch(/http-equiv="refresh"|<p>page<\/p>/)
 
       const prefix = base === undefined ? '' : '/app'
       for (const path of paths) expect((await get(prefix + path)).headers.get('location')).toBe(expected[path])
@@ -111,21 +112,4 @@ describe('the redirects of a static build', () => {
       await close()
     }
   }, 120_000)
-})
-
-describe('withBase', () => {
-  it.each([
-    ['', '/login', '/login'],
-    ['/app', '/login', '/app/login'],
-    ['/app', '/', '/app/'],
-    ['/app', '/application', '/app/application'],
-    ['/app', '/app', '/app'],
-    ['/app', '/app/login', '/app/login'],
-    ['/app', '/app?a=1', '/app?a=1'],
-    ['/app', '/app#a', '/app#a'],
-    ['/app', '//other.test/x', '//other.test/x'],
-    ['/app', 'https://other.test/x', 'https://other.test/x'],
-  ])('base %j, target %s: %s', (base, to, address) => {
-    expect(withBase(base, to)).toBe(address)
-  })
 })

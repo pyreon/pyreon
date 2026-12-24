@@ -60,7 +60,7 @@ function prerendered(urlPath: string): string {
 }
 
 function ssgManifest(): string[] {
-  const file = join(DIST, 'client', '_pyreon-ssg-paths.json')
+  const file = join(DIST, '_pyreon-ssg-paths.json')
   if (!existsSync(file)) return []
   return (JSON.parse(readFileSync(file, 'utf-8')) as { paths: string[] }).paths
 }
@@ -194,9 +194,7 @@ describe('hybrid prerender follows the resolved per-route mode', () => {
     expect(prerendered('/degraded')).toBe(NOT_PRERENDERED)
     expect(prerendered('/ruled')).toContain('RULE_DECLARED_SSG')
     expect(ssgManifest()).toEqual(['/ruled'])
-    const errorsFile = [join(DIST, 'client', '_pyreon-ssg-errors.json'), join(DIST, '_pyreon-ssg-errors.json')].find((f) => existsSync(f))
-    expect(errorsFile).toBeDefined()
-    const errors = readFileSync(errorsFile as string, 'utf-8')
+    const errors = readFileSync(join(FIXTURE, 'node_modules/.cache/pyreon-zero/ssg-errors.json'), 'utf-8')
     expect(errors).toContain('/degraded')
     expect(errors).toContain('rendered its fallback')
   }, 180_000)

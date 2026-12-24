@@ -206,7 +206,7 @@ describe('public factories', () => {
   it('a destroyed doc ignores further transact/applyOps (no throw, no writes)', () => {
     const a = new PyreonCrdtDoc('a1')
     a.transact(() => a.getMap('m').set('k', 'v'))
-    a.destroy()
+    a.dispose()
     expect(() => a.transact(() => a.getMap('m').set('k2', 'v2'))).not.toThrow()
     expect(() =>
       a.applyOps([{ map: 'm', key: 'x', value: 1, clock: 9, actor: 'z' }], REMOTE_ORIGIN),

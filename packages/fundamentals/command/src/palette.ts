@@ -1,8 +1,9 @@
 import { registerHotkey } from '@pyreon/hotkeys'
 import { computed, effect, getCurrentScope, isServer } from '@pyreon/reactivity'
+import { _holdsInstance, type Holder } from '@pyreon/reactivity/internal'
 import { useCommands } from './context'
 import { detached, resolveText, untracked } from './entry'
-import { backPage, canRetry, closePalette, moveActive, openPalette, retrySources, runRow, setQuery } from './palette-actions'
+import { backPage, canRetry, clearPalette, closePalette, moveActive, openPalette, retrySources, runRow, setQuery } from './palette-actions'
 import type { PaletteActions } from './palette-aria'
 import { createGroupProps, createInputProps, createItemProps, createListProps } from './palette-aria'
 import type { PaletteCore } from './palette-core'
@@ -99,7 +100,7 @@ export function createPalette(options: PaletteOptions = {}): Palette {
   }
   getCurrentScope()?.add(dispose)
 
-  return {
+  const palette: Palette = {
     isOpen: () => core.open(),
     open: (page) => openPalette(core, results, page),
     close: () => closePalette(core),
@@ -136,7 +137,13 @@ export function createPalette(options: PaletteOptions = {}): Palette {
     ids: { input: core.ids.input, list: core.ids.list, option: (index) => `${core.ids.base}-opt-${index}` },
     dispose,
   }
+  // A palette of the app shell stays, without the query and the answers of the user who left.
+  _holdsInstance(core, resetPalette)
+
+  return palette
 }
+
+const resetPalette: Holder<PaletteCore> = (_kit, core) => clearPalette(core)
 
 function resolvedLabel(core: PaletteCore): string {
   return resolveText(core.options.label) ?? core.messages.label

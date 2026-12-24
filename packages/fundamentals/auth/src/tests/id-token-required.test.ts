@@ -146,7 +146,7 @@ describe('discovered metadata is always OpenID Connect', () => {
   // and no nonce check. OIDC Discovery §3 makes jwks_uri REQUIRED, so such a document is refused.
   it('discover() refuses a document without jwks_uri, saying how to configure plain OAuth 2.0', async () => {
     const p = await provider({ jwks: false })
-    const e = await discover(issuer, p.fetchImpl).catch((x: unknown) => x)
+    const e = await discover(issuer, { fetch: p.fetchImpl }).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(AuthError)
     expect((e as AuthError).code).toBe('no_jwks')
     // It names what each caller can do: useOidc has no metadata option, createAuth does.

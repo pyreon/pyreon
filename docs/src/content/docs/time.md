@@ -7,7 +7,7 @@ description: Dates and times as plain strings and numbers for Pyreon — ISO val
 
 `@pyreon/time` treats a date as what it already is in your props, your JSON and your URL: a string. `"2026-11-18"` is a date, `"14:30"` is a time of day, and an instant is the epoch-millisecond number `Date.now()` returns. Every operation is one plain function, so there is nothing to construct, nothing to clone and nothing to unwrap, and a bundler keeps only the functions you import.
 
-> **Experimental.** The value layer described here is complete and checked against `Temporal`. The clock hooks sit on `@pyreon/ambient`. The API may still change in a minor version.
+> **Experimental.** The value layer described here is complete and checked against `Temporal`. The clock hooks sit on `@pyreon/ambient`. The API may still change in a minor version. The package is web only for now.
 
 ## Installation
 
@@ -225,7 +225,7 @@ Every operation above takes the value first. `@pyreon/time/fp` has the value-las
 
 ```ts
 // @check
-import { add, endOf, isBetween, pipe, startOf } from '@pyreon/time/fp'
+import { add, isBetween, pipe, startOf } from '@pyreon/time/fp'
 import type { PlainDate } from '@pyreon/time/core'
 
 const nextMonthStart = pipe(add({ months: 1 }), startOf('month'))

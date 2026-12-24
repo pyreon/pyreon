@@ -23,7 +23,7 @@ import { transform } from './first-party-plugins'
  */
 
 const SRC = `
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { useAuth, useClipboard } from '@pyreon/hooks'
 import { defineStore } from '@pyreon/store'
 import { Button, Field } from '@pyreon/primitives'
@@ -44,6 +44,8 @@ const useCart = defineStore('cart', () => {
 function three(): number { return 3 }
 function say() { console.log('file') }
 function runNow(fn: () => void) { fn() }
+const jobs = [top, say]
+function runAll(all: (() => void)[]) { for (const job of all) job() }
 
 export function Named() { return <Button onPress={top}>x</Button> }
 export function StoreCallsTheFile() {
@@ -153,6 +155,65 @@ export function NamedLikeAFunction() {
   }}>x</Button>
 }
 
+export function ListByLoop() {
+  const all = [top, say]
+  return <Button onPress={() => { for (const job of all) job() }}>x</Button>
+}
+export function ListByForEach() {
+  const all = [top, say]
+  return <Button onPress={() => { all.forEach((job) => { job() }) }}>x</Button>
+}
+export function ListByShortForEach() {
+  const all = [top, say]
+  return <Button onPress={() => { all.forEach((job) => job()) }}>x</Button>
+}
+export function ListWithAType() {
+  const all: (() => void)[] = [top, say]
+  return <Button onPress={() => { for (const job of all) job() }}>x</Button>
+}
+export function ListOfLocals() {
+  const first = () => { console.log('first') }
+  function second() { console.log('second') }
+  const all = [first, second]
+  return <Button onPress={() => { for (const job of all) job(); all.forEach((job) => { job() }) }}>x</Button>
+}
+export function ListOfArrows() {
+  const all = [() => { console.log('first') }, () => { console.log('second') }]
+  return <Button onPress={() => { for (const job of all) job() }}>x</Button>
+}
+export function ListOfAnswers() {
+  const all = [three, three]
+  return <Button onPress={() => { for (const ask of all) console.log(ask()) }}>x</Button>
+}
+export function ListTakenApart() {
+  const all = [top, say]
+  return <Button onPress={() => { const [first] = all; first(); const more = [...all, top]; for (const job of more) job() }}>x</Button>
+}
+export function ListChosen() {
+  const on = signal(false)
+  const all = [top, say]
+  return <Button onPress={() => { const some = on() ? all : [say]; for (const job of some) job(); for (const job of [...all].reverse()) job(); all.forEach((job, i) => { if (i > 0) job() }) }}>x</Button>
+}
+export function ListComputed() {
+  const all = [top, say]
+  const later = computed(() => all)
+  function pick() { return all }
+  return <Button onPress={() => { for (const job of later()) job(); for (const job of pick()) job() }}>x</Button>
+}
+export function ListInHandler() {
+  return <Button onPress={() => { const all = [top, say]; for (const job of all) { if (all.length > 1) job() } }}>x</Button>
+}
+export function ListWrittenInTheLoop() {
+  return <Button onPress={() => { for (const job of [top, say]) job() }}>x</Button>
+}
+export function ListOfTheFile() { return <Button onPress={() => { for (const job of jobs) job() }}>x</Button> }
+export function ListGiven() { return <Button onPress={() => { runAll([top, say]); runAll(jobs) }}>x</Button> }
+export function ListNameOfASignal() {
+  const total = signal(1)
+  const all = [top, say]
+  return <Button onPress={() => { for (const total of all) total(); console.log(total()) }}>x</Button>
+}
+
 export function ServiceNameOfAConst() {
   const auth = useAuth()
   const out = auth.signOut
@@ -242,34 +303,34 @@ export function ServiceNamedInABlock() {
 
 export function AskedAgainInABranch() {
   const auth = useAuth<User>()
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user !== null) { auth.signOut(); if (auth.user === null) { console.log('gone') } else { console.log('still in') } } }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() !== null) { auth.signOut(); if (auth.user() === null) { console.log('gone') } else { console.log('still in') } } }}>x</Button>
 }
 export function AskedAgainByAGuard() {
   const auth = useAuth<User>()
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user === null) return; console.log(auth.user.name); auth.signOut(); if (auth.user === null) { console.log('gone'); return } console.log('still in') }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() === null) return; console.log(auth.user().name); auth.signOut(); if (auth.user() === null) { console.log('gone'); return } console.log('still in') }}>x</Button>
 }
 export function AskedAgainAndThere() {
   const auth = useAuth<User>()
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user === null) return; console.log(auth.user.name); auth.signInSucceeded({ name: 'bob' }); if (auth.user === null) return; console.log(auth.user.name) }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() === null) return; console.log(auth.user().name); auth.signInSucceeded({ name: 'bob' }); if (auth.user() === null) return; console.log(auth.user().name) }}>x</Button>
 }
 export function AskedAgainAfterACondition() {
   const auth = useAuth<User>()
   const busy = signal(false)
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user === null) return; console.log(auth.user.name); auth.signInSucceeded({ name: 'bob' }); if (busy() || auth.user === null) return; console.log(auth.user.name) }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() === null) return; console.log(auth.user().name); auth.signInSucceeded({ name: 'bob' }); if (busy() || auth.user() === null) return; console.log(auth.user().name) }}>x</Button>
 }
 export function AskedAgainAtOnce() {
   const auth = useAuth<User>()
   const busy = signal(false)
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user === null) return; auth.signInSucceeded({ name: 'bob' }); if (busy() || auth.user === null) return; console.log(auth.user.name); if (auth.user !== null) { auth.signOut(); if (!busy() && auth.user !== null) { console.log('still in') } else { console.log('gone') } } }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() === null) return; auth.signInSucceeded({ name: 'bob' }); if (busy() || auth.user() === null) return; console.log(auth.user().name); if (auth.user() !== null) { auth.signOut(); if (!busy() && auth.user() !== null) { console.log('still in') } else { console.log('gone') } } }}>x</Button>
 }
 export function AskedAgainInARound() {
   const auth = useAuth<User>()
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user !== null) { while (auth.user !== null) { const now = auth.user; if (now === null) break; console.log(now.name); auth.signOut() } console.log('done') } }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() !== null) { while (auth.user() !== null) { const now = auth.user(); if (now === null) break; console.log(now.name); auth.signOut() } console.log('done') } }}>x</Button>
 }
 export function AskedAgainInAValue() {
   const auth = useAuth<User>()
   function drop() { auth.signOut() }
-  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user !== null) { console.log(auth.user.name); drop(); console.log(auth.user === null ? 'gone' : auth.user.name); console.log(auth.user?.name ?? 'nobody') } }}>x</Button>
+  return <Button onPress={() => { auth.signInSucceeded({ name: 'ann' }); if (auth.user() !== null) { console.log(auth.user().name); drop(); console.log(auth.user() === null ? 'gone' : auth.user().name); console.log(auth.user()?.name ?? 'nobody') } }}>x</Button>
 }
 export function AskedAgainOfASignal() {
   const row = signal<User | null>(null)
@@ -319,19 +380,19 @@ function web(): Record<string, string> {
     else (type as (p: object) => void)(props ?? {})
   }
   const auth = (): object => {
-    const service = {
-      user: null as unknown,
-      signInSucceeded: (user: unknown) => void (service.user = user),
+    let user: unknown = null
+
+    return {
+      user: () => user,
+      signInSucceeded: (next: unknown) => void (user = next),
       signOut: () => {
         say('signOut')
-        service.user = null
+        user = null
       },
     }
-
-    return service
   }
   const modules: Record<string, object> = {
-    '@pyreon/reactivity': { signal: (value: unknown) => Object.assign(() => value, { set: (next: unknown) => void (value = next) }) },
+    '@pyreon/reactivity': { computed: (read: () => unknown) => read, signal: (value: unknown) => Object.assign(() => value, { set: (next: unknown) => void (value = next) }) },
     '@pyreon/hooks': { useAuth: auth, useClipboard: () => ({ copied: () => false }) },
     '@pyreon/store': {
       defineStore: (_: string, setup: () => object) => {

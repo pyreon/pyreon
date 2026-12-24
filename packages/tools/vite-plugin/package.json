@@ -51,7 +51,7 @@
   "dependencies": {
     "@jridgewell/trace-mapping": "^0.3.31",
     "@pyreon/compiler": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "magic-string": "^1.4.5",
     "oxc-parser": "^0.159.0"
   },

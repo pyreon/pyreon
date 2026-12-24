@@ -70,7 +70,7 @@ describe.each(HELPERS)('a collapsed element that is a value: %s', (_, make) => {
 /** Both backends, with a `Btn` whose two states are resolved. */
 const site = (name: string) => ({ templateHtml: HTML, lightClass: name, darkClass: `${name}-dark`, rules: [], ruleKey: name })
 const sites = Object.fromEntries(['on', 'off'].map((state) => [rocketstyleCollapseKey('Btn', { state }, 'Save'), site(state)]))
-const mode = { name: 'useMode', source: '@pyreon/ui-core' }
+const modeContext = { name: 'context', source: '@pyreon/ui-core' }
 
 const backends: [string, (source: string) => string][] = [
   [
@@ -78,7 +78,7 @@ const backends: [string, (source: string) => string][] = [
     (source) =>
       transformJSX_JS(source, 'collapse.tsx', {
         templatizeComponentChildren: true,
-        collapseRocketstyle: { candidates: new Set(['Btn']), sites: new Map(Object.entries(sites)), mode },
+        collapseRocketstyle: { candidates: new Set(['Btn']), sites: new Map(Object.entries(sites)), modeContext },
       }).code,
   ],
 ]
@@ -87,7 +87,7 @@ try {
   const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
     transformJsx: (...args: unknown[]) => { code: string }
   }
-  backends.push(['Rust', (source) => native.transformJsx(source, 'collapse.tsx', false, null, false, { candidates: ['Btn'], sites, mode }, false, true).code])
+  backends.push(['Rust', (source) => native.transformJsx(source, 'collapse.tsx', false, null, false, { candidates: ['Btn'], sites, modeContext }, false, true).code])
 } catch {
   // The JavaScript backend runs without the optional addon; Rust runs when built.
 }
@@ -97,7 +97,8 @@ const SCOPE: Record<string, unknown> = {
   ...dom,
   signal,
   Card: (p: { children: unknown }) => h('div', null, p.children as never),
-  __pyrMode: () => 'light',
+  __pyrCtx: () => () => ({ mode: 'light' }),
+  __pyrUi: {},
   __rsSheet: { injectRules: () => {} },
   __rsCollapse: _rsCollapse,
   __rsCollapseDyn: _rsCollapseDyn,

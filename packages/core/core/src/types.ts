@@ -4,8 +4,13 @@
 
 // Reactive getter returning a child — wraps dynamic expressions in `() =>`
 export type VNodeChildAtom = VNode | string | number | boolean | null | undefined
-/** Reactive accessor — TS checks this arm FIRST so `{() => cond && <X />}` resolves correctly */
-export type VNodeChildAccessor = () => VNodeChildAtom | VNodeChild[]
+/**
+ * Reactive accessor — TS checks this arm FIRST so `{() => cond && <X />}` resolves correctly.
+ *
+ * It returns any child, another accessor included, as the renderers mount it. `props.children` can be an
+ * accessor, so a component that ends with `return () => props.children` needs that.
+ */
+export type VNodeChildAccessor = () => VNodeChild
 /**
  * The array arm is `VNodeChild[]`, not `VNodeChildAtom[]`.
  *

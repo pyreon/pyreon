@@ -8,8 +8,8 @@ import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStream } from '../index'
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await reader.read()
@@ -147,7 +147,7 @@ describe('a cancelled render clears a pending Suspense timeout', () => {
     const reader = renderToStream(h('main', null, h(Suspense, { fallback: h('i', null, 'loading') }, h(Never, null))), {
       signal: ac.signal,
       suspenseTimeoutMs: 60_000,
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     await reader.read()
     const timer = set.mock.results[set.mock.calls.findIndex((c) => c[1] === 60_000)]?.value
     expect(timer).toBeDefined()

@@ -1,8 +1,9 @@
 import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
-import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
+import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { runCssPhase, tell } from './css-phase'
+import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
 import { _isHydrationActive } from './template'
 
@@ -174,7 +175,8 @@ function Transition(props: TransitionProps): VNodeChild {
     // the div to a `_tpl` item): it has an element, not props, so the ref is
     // set from that element when it mounts (#4382). It used to fall into the
     // component branch below, warn "child is a component" and never animate.
-    if (_isNativeItem(rawChild)) return h(NativeTransitionChild, { item: rawChild, onElement: setElement })
+    // A child position of a compat layer brings its element in the same way.
+    if (keepsItself(rawChild)) return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, onElement: setElement })
     // Text, an accessor, an array: nothing to attach a ref to.
     if (!_isVNode(rawChild)) return rawChild ?? null
     const vnode = rawChild

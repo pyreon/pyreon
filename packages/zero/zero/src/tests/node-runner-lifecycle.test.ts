@@ -56,7 +56,6 @@ import { syncBuiltinESMExports } from 'node:module'
 import { h, Suspense } from '@pyreon/core'
 import { redirect } from '@pyreon/router'
 import { createServer } from '${lib}/server.js'
-import { compressionMiddleware } from '${lib}/compression.js'
 
 const state = { open: [], settled: 0, leaked: [], sources: {} }
 const createHttp = http.createServer
@@ -101,7 +100,7 @@ const collect = async () => {
 }
 const text = (body, headers = {}) => new Response(body, { headers: { 'content-type': 'text/plain', ...headers } })
 
-// Through the real createServer + compressionMiddleware (what a deployed app runs).
+// Through the real createServer, which compresses by default.
 const api = (pattern, GET) => ({ pattern, module: { GET } })
 const Blank = () => null
 const redirecting = createServer({ routes: [301, 302, 303, 307, 308].map((status) => ({
@@ -117,7 +116,7 @@ const isr = Object.fromEntries(['string', 'stream'].map((mode) => [mode, createS
   routes: [{ path: '/isr/' + mode, component: Page }],
   config: { mode: 'isr', ssr: { mode }, isr: { revalidate: 60 } },
 })]))
-const compressed = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
+const compressed = createServer({ routes: [], apiRoutes: [
   api('/c/render-slow', async ({ request }) => {
     request.signal.addEventListener('abort', () => { state.sources['c-render-slow'].abortSeen = true })
     const body = source('c-render-slow', { count: 3 })
@@ -308,7 +307,7 @@ describe.skipIf(node === null)('node runner: client disconnect settles the reque
     expect(s.sources.a?.pulls, 'the body was never read for a client that left').toBe(0)
   })
 
-  it('during the render, with compressionMiddleware attached', async () => {
+  it('during the render, with compression on', async () => {
     await disconnectAt('/c/render-slow', 'ms', 100, 'gzip')
     const s = await settled(
       ['/c/render-slow'],

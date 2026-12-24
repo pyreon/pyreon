@@ -2854,7 +2854,7 @@ describe('TransitionGroup', () => {
         tag: 'ul',
         name: 'list',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('li', null, String(item.id)),
       }),
       el,
@@ -2870,7 +2870,7 @@ describe('TransitionGroup', () => {
       h(TransitionGroup, {
         tag: 'div',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
       }),
       el,
@@ -2890,7 +2890,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
       }),
       el,
@@ -2914,7 +2914,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
       }),
       el,
@@ -2934,7 +2934,7 @@ describe('TransitionGroup', () => {
     mount(
       h(TransitionGroup, {
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, String(item.id)),
       }),
       el,
@@ -2954,7 +2954,7 @@ describe('TransitionGroup', () => {
         name: 'test',
         appear: true,
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'appear-item' }, String(item.id)),
         onBeforeEnter: () => {
           enterCalled = true
@@ -2981,7 +2981,7 @@ describe('TransitionGroup', () => {
         leaveTo: 'my-leave-to',
         moveClass: 'my-move',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, String(item.id)),
       }),
       el,
@@ -2997,7 +2997,7 @@ describe('TransitionGroup', () => {
       h(TransitionGroup, {
         tag: 'div',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         // Return a non-element VNode (component VNode) so ref won't be injected
         render: (item: { id: number }) => {
           const Comp = () => h('span', null, String(item.id))
@@ -3021,7 +3021,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'list',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'reorder-item' }, String(item.id)),
       }),
       el,
@@ -3049,7 +3049,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, String(item.id)),
         onAfterEnter: () => {
           afterEnterCalled = true
@@ -3082,7 +3082,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'leave-item' }, String(item.id)),
         onBeforeLeave: () => {
           beforeLeaveCalled = true
@@ -3305,7 +3305,7 @@ describe('TransitionGroup — cleanup', () => {
       h(TransitionGroup, {
         tag: 'div',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, String(item.id)),
       }),
       el,
@@ -3342,7 +3342,7 @@ describe('TransitionGroup — leak regressions', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
         onAfterLeave,
       }),
@@ -3366,7 +3366,7 @@ describe('TransitionGroup — leak regressions', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
         onAfterEnter,
       }),
@@ -3391,7 +3391,7 @@ describe('TransitionGroup — leak regressions', () => {
         tag: 'div',
         name: 'fade',
         items,
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', { class: 'item' }, String(item.id)),
         onAfterLeave,
       }),

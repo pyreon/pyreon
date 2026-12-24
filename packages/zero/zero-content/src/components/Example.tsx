@@ -1,6 +1,7 @@
 import { ErrorBoundary, h, onMount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import type { Signal } from '@pyreon/reactivity'
 import {
   loadExampleComponent,
@@ -250,7 +251,7 @@ export function Example(props: ExampleProps): VNodeChild {
                 `Example "${props.file}" failed to render: ${cause instanceof Error ? cause.message : String(cause)}`,
               ),
           },
-          h(Comp as ComponentFn<typeof childProps>, childProps),
+          h(_appComponent(Comp as ComponentFn<typeof childProps>), childProps),
         )
       },
     ),

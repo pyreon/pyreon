@@ -20,8 +20,8 @@ export function MapPage() {
   })
   return (
     <Stack gap={2} padding={4} data-testid="map-page">
-      <Text data-testid="map-selected">Selected: {map.selectedMarkerId ?? 'none'}</Text>
-      <Text data-testid="map-count">Markers: {map.markers.length}</Text>
+      <Text data-testid="map-selected">Selected: {map.selectedMarkerId() ?? 'none'}</Text>
+      <Text data-testid="map-count">Markers: {map.markers().length}</Text>
       <MapView map={map} height={320} data-testid="map-view" />
       <Button onPress={() => map.selectMarker('castle')} data-testid="map-select-castle">
         Select castle

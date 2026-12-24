@@ -30,7 +30,7 @@ export const checked = {
       {
         "n": 3,
         "title": "Keep shipping",
-        "text": "Function components behave like React: `useState` returns the value, the body re-runs, deps arrays are honoured. Before you deploy, check the four known gaps: class components are stubs, transitions run synchronously, a child's state resets when its parent re-renders (lift that state up), and libraries that reach into React internals will not run.",
+        "text": "Components behave like React: `useState` returns the value, the body re-runs, deps arrays are honoured, and a child keeps its state when its parent re-renders. Before you deploy, check the two known gaps: there is no concurrent rendering, so a transition defers nothing, and libraries that reach into React internals will not run.",
         "file": null,
         "code": null
       },
@@ -99,8 +99,8 @@ export const checked = {
         "path": "packages/tools/vite-plugin/package.json; packages/tools/react-compat/package.json (peerDependencies)"
       },
       {
-        "claim": "Value + re-render model, deps arrays honoured; known gaps (class stubs, sync transitions, nested state reset, React internals)",
-        "path": "packages/tools/react-compat/README.md (Key differences, Gotchas, Third-party)"
+        "claim": "Value + re-render model, deps arrays honoured; known gaps (no concurrent rendering, React internals)",
+        "path": "packages/tools/react-compat/README.md (Key differences, Gotchas, React libraries)"
       },
       {
         "claim": "nativeCompat() makes a component run in Pyreon's setup frame inside a compat app",
@@ -143,21 +143,21 @@ export const checked = {
         "lede": "`@pyreon/react-compat` covers React 19's public API with near-full parity, and it runs the value-and-re-render model you know: `useState` returns the value, the body re-runs, deps arrays are honoured. Most components move over with their imports untouched."
       },
       "covers": [
-        "Every React 19 hook except `useEffectEvent`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `useTransition`, `useDeferredValue`, `useImperativeHandle`, `useActionState`, `useOptimistic`, `use`, `useDebugValue`.",
+        "Every React 19 hook: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `useTransition`, `useDeferredValue`, `useImperativeHandle`, `useActionState`, `useOptimistic`, `use`, `useDebugValue`, `useEffectEvent`.",
         "React's hook rules: positional hooks, deps arrays, stale-closure semantics.",
-        "`createContext`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `memo`, `forwardRef`, `cloneElement`, `Children`, `createRef`, `isValidElement`, `StrictMode` and `Profiler` (both render their children).",
-        "`createRoot` and `render` from `@pyreon/react-compat/dom`, standing in for `react-dom/client`.",
-        "Pyreon's own components work inside a compat app: the router, query, form, toast, head and UI providers ship marked with `nativeCompat()` (33 components across 17 packages)."
+        "`createContext`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `memo`, `forwardRef`, `cloneElement`, `Children`, `createRef`, `isValidElement`, `cache`, `Activity`, `StrictMode` and `Profiler` (the last two only render their children).",
+        "Class components with their whole lifecycle, `contextType`, refs to the instance and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
+        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again.",
+        "`createRoot`, `hydrateRoot`, `createPortal` and `flushSync` from `react-dom` and `react-dom/client`.",
+        "Pyreon's own components work inside a compat app: the router, query, form, toast, head and UI providers ship marked with `nativeCompat()`."
       ],
       "doesNotCover": [
-        "Class components: `Component` and `PureComponent` are stubs; `setState` and `forceUpdate` warn and do nothing, lifecycle methods never fire.",
-        "Concurrent rendering: `useTransition`, `useDeferredValue`, `startTransition` and `flushSync` run synchronously.",
-        "Nested state across a parent re-render: the parent rebuilds its subtree, so a child's `useState`, `useReducer` and `useRef` reset and `useEffect([])` runs again. `memo` does not stop it; lift the state up.",
-        "`useLayoutEffect` and `useInsertionEffect` run with `useEffect`'s timing.",
-        "`react-dom` resolves to `@pyreon/react-compat/dom`, which exports `createRoot` and `render` only. Import `createPortal` and `flushSync` from `react`; `hydrateRoot` and `react-dom/server` are not provided.",
-        "Libraries that use React internals or its scheduler: `zustand/react`'s `useStore`, `@xyflow/react`, the heavier `react-aria` hooks. Prefer a `/vanilla` or `/core` entry where one exists.",
+        "Concurrent rendering: nothing is deferred. `startTransition` runs its function at once, `useDeferredValue` returns the value, and `useTransition` is pending while an async function runs.",
+        "`react-dom/server` is not provided. `findDOMNode`, `useFormStatus` and `requestFormReset` throw an error that names the replacement.",
+        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
+        "Libraries with a renderer of their own, or that read React's internal fields. Select and other lists of `react-aria` open empty.",
         "`version` reports `19.0.0-pyreon`, so code that checks for an exact React version will not match.",
-        "A few React 19 exports: `useEffectEvent`, `<Activity>`, `<ViewTransition>` and `cache` are not provided, so an import of them fails."
+        "`<ViewTransition>` renders its children without an animation, and effects keep running in a hidden `<Activity>`."
       ],
       "install": "npm install @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
       "config": [
@@ -210,19 +210,19 @@ export const checked = {
         },
         {
           "claim": "Exports",
-          "path": "packages/tools/react-compat/src/index.ts; packages/tools/react-compat/src/dom.ts (createRoot, render only)"
+          "path": "packages/tools/react-compat/src/index.ts; packages/tools/react-compat/src/dom.ts"
         },
         {
           "claim": "react-dom and react-dom/client alias to @pyreon/react-compat/dom; react-dom/server not aliased",
           "path": "packages/tools/vite-plugin/src/index.ts lines 128–142 (compat option) and 430–462 (alias map)"
         },
         {
-          "claim": "33 marked components across 17 packages",
+          "claim": "The framework's own components ship marked",
           "path": "docs/src/content/docs/native-compat.md (Components shipped marked)"
         },
         {
-          "claim": "Third-party libraries known not to work",
-          "path": "packages/tools/react-compat/README.md (Third-party React hook library compatibility)"
+          "claim": "Third-party libraries that were tried",
+          "path": "docs/src/content/docs/react-compat.md (Third-Party React Libraries)"
         },
         {
           "claim": "Covered by unit, browser and Playwright e2e tests",
@@ -248,19 +248,20 @@ export const checked = {
         "lede": "`@pyreon/vue-compat` runs the Composition API on Pyreon's engine: `ref`, `reactive`, `computed`, `watch`, the lifecycle hooks, `provide`/`inject`, `createApp`. It is a runtime layer, so components are TSX functions: `.vue` files are ported to TSX, and the composables they import keep running unchanged."
       },
       "covers": [
-        "Refs: `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
-        "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isProxy`.",
-        "`watch` (single source, getter or array) and `watchEffect`.",
-        "Lifecycle: `onMounted`, `onUnmounted`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onRenderTracked`, `onRenderTriggered`; `nextTick`.",
-        "`provide` / `inject`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
-        "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `createApp(component, props)`.",
-        "Built-ins: `Teleport`, `KeepAlive`, `Transition`."
+        "Refs: `ref`, `shallowRef`, `triggerRef`, `customRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
+        "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isShallow`, `isProxy`.",
+        "`watch` (single source, getter or array), `watchEffect`, `watchPostEffect` and `watchSyncEffect`.",
+        "Lifecycle: `onMounted`, `onUnmounted`, `onBeforeUpdate`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onServerPrefetch`; `nextTick`.",
+        "`provide` / `inject`, `hasInjectionContext`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
+        "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `getCurrentInstance`, `useAttrs`, `useSlots`, `createApp(component, props)`.",
+        "Built-ins: `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`."
       ],
       "doesNotCover": [
         "The `.vue` single-file component compiler, and with it `<script setup>`.",
         "Template directives (`v-if`, `v-for`, `v-model`): use the JSX equivalents.",
         "The Options API (`data`, `methods`, a `computed` block, `created`, `beforeDestroy`…).",
-        "Lifecycle hooks fire once per instance; `onUpdated`'s render-driven re-fires become per-subscription effects."
+        "`onRenderTracked` and `onRenderTriggered` can be imported but never run; `onBeforeMount` runs together with `onMounted`, and `onBeforeUnmount` with `onUnmounted`.",
+        "Nested state across a parent re-render: a parent that renders again starts its child components over, with new state and new elements. Keep state that has to last in the parent, or outside of the components."
       ],
       "install": "npm install @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
       "config": [
@@ -361,11 +362,11 @@ export const checked = {
         "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`."
       ],
       "doesNotCover": [
-        "Fine-grained updates inside compat components: a setter re-runs the whole component body (output and lifecycle stay correct). Converted Pyreon components get per-node updates back.",
+        "Fine-grained updates inside compat components: a setter re-runs the whole component body (output and lifecycle stay correct). Child components keep their state, but their elements are made again. Converted Pyreon components get per-node updates back.",
         "Mutable stores (`createMutable`, `modifyMutable`), `onError` and `isServer`: not exported, so an import fails loudly.",
         "Solid's SSR entry points (`renderToString`, `renderToStream`, `HydrationScript`, `NoHydration`, `Assets`): use Pyreon's own SSR.",
         "`dom-expressions` helpers (`template`, `insert`, `spread`, `classList`, `delegateEvents`): Pyreon's compiler replaces Solid's Babel plugin.",
-        "`startTransition` and `useTransition` run synchronously; `isPending` is always `false`."
+        "Transitions: `startTransition` runs its function at once and `isPending` is always `false`. A resource that asks again inside one keeps its content on the page, as in Solid."
       ],
       "install": "npm install @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
       "config": [
@@ -441,28 +442,28 @@ export const checked = {
       "package": "@pyreon/preact-compat",
       "hook": {
         "title": "Preact code, hooks and signals included.",
-        "lede": "`@pyreon/preact-compat` mirrors Preact's module layout (the root, `/hooks` and `/signals`), so imports from `preact`, `preact/hooks` and `@preact/signals` resolve to it with no edits. Hooks keep Preact's value-and-re-render model; signals keep `.value`."
+        "lede": "`@pyreon/preact-compat` mirrors Preact's module layout (the root, `/hooks`, `/compat` and `/signals`), so imports from `preact`, `preact/hooks`, `preact/compat` and `@preact/signals` resolve to it with no edits. Hooks keep Preact's value-and-re-render model; signals keep `.value`."
       },
       "covers": [
         "Core: `h` / `createElement`, `Fragment`, `render`, `hydrate`, `Component`, `PureComponent`, `createContext`, `createRef`, `cloneElement`, `toChildArray`, `isValidElement`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `options`.",
-        "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
-        "`/signals`: `signal`, `computed`, `effect`, `batch`, with the `.value` getter and setter.",
-        "Class lifecycle: `componentDidMount`, `componentDidUpdate`, `componentWillUnmount` and `shouldComponentUpdate` fire."
+        "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
+        "`/signals`: `signal`, `computed`, `effect`, `batch`, `untracked`, `useSignal`, `useComputed`, `useSignalEffect`, with the `.value` getter and setter. A signal in JSX shows its value and changes only that text.",
+        "Class components with their whole lifecycle, `contextType` and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
+        "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again."
       ],
       "doesNotCover": [
-        "`componentDidCatch`, `getDerivedStateFromError`, `getDerivedStateFromProps`, `getSnapshotBeforeUpdate`: class-based error boundaries do not catch. Use the `ErrorBoundary` component.",
-        "Nested state across a parent re-render: the parent rebuilds its subtree, so a child's `useState`, `useReducer` and `useRef` reset and `useEffect([])` runs again. `memo` does not stop it; lift the state up.",
-        "`useLayoutEffect` runs with `useEffect`'s timing.",
-        "The plugin aliases `preact`, `preact/hooks`, `preact/jsx-runtime` and `@preact/signals`; `preact/compat` and `@preact/signals-core` are not aliased.",
-        "`version` reports `10.0.0-pyreon`.",
-        "The component hooks of `@preact/signals` (`useSignal`, `useComputed`, `useSignalEffect`) are not exported, so an import of them fails."
+        "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
+        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
+        "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
+        "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
+        "`version` reports `10.0.0-pyreon`."
       ],
       "install": "npm install @pyreon/preact-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
       "config": [
         {
           "file": "vite.config.ts",
           "code": "// vite.config.ts\nimport { defineConfig } from 'vite'\nimport pyreon from '@pyreon/vite-plugin'\n\nexport default defineConfig({\n  plugins: [pyreon({ compat: 'preact' })],\n})",
-          "note": "Use it in place of `@preact/preset-vite`. Aliases `preact`, `preact/hooks` and `@preact/signals`."
+          "note": "Use it in place of `@preact/preset-vite`. Aliases `preact`, `preact/hooks`, `preact/compat` and `@preact/signals`."
         },
         {
           "file": "tsconfig.json",
@@ -507,8 +508,8 @@ export const checked = {
           "path": "packages/tools/preact-compat/src/{index,hooks,signals}.ts"
         },
         {
-          "claim": "Aliases preact, preact/hooks, preact/jsx-runtime, @preact/signals only",
-          "path": "packages/tools/vite-plugin/src/index.ts lines 128–142 (compat option) and 430–462 (alias map)"
+          "claim": "Aliases preact, preact/hooks, preact/compat, preact/jsx-runtime, @preact/signals, @preact/signals-core",
+          "path": "packages/tools/vite-plugin/src/compat-aliases.ts"
         },
         {
           "claim": "Preact before-sample typechecks against preact 11.0.2",
@@ -531,15 +532,15 @@ export const checked = {
       },
       "covers": [
         "`svelte/store`: `writable`, `readable`, `derived`, `readonly`, `get`, with Svelte's lazy start and stop and its equality check.",
-        "`svelte`: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`.",
+        "`svelte`: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `untrack`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createContext`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`.",
         "Control-flow components re-exported for JSX: `<For>`, `<Show>`, `<Switch>`, `<Match>`, `<ErrorBoundary>`, `<Suspense>`."
       ],
       "doesNotCover": [
         "The `.svelte` compiler: single-file components, rune syntax (`$state`, `$derived`, `$effect`), `$:` statements and `$store` auto-subscription.",
         "`<svelte:component>` and `<svelte:element>`.",
-        "`onDestroy` (and an `onMount` cleanup) also fires when a parent re-renders, not only on real unmount.",
+        "A parent that renders again makes the elements of its child components anew. `onMount` does not run again for them, and `onDestroy` runs once, when the component is removed.",
         "`beforeUpdate` / `afterUpdate` run after the first render only, not on every update.",
-        "`getAllContexts()` returns an empty `Map`; `createEventDispatcher` reaches the direct parent only, with no bubbling.",
+        "`createEventDispatcher` reaches the direct parent only, with no bubbling.",
         "The `create-zero` scaffold has no Svelte option; set the plugin up by hand."
       ],
       "install": "npm install @pyreon/svelte-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",

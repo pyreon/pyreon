@@ -1,6 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
+import { _holdsUntil } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -25,9 +26,9 @@ export interface UseSubscriptionOptions {
   /** Whether to automatically reconnect — default: true */
   reconnect?: boolean | undefined
   /** Initial reconnect delay in ms — doubles on each retry (jittered), default: 1000 */
-  reconnectDelay?: number | undefined
+  reconnectDelayMs?: number | undefined
   /** Ceiling for the reconnect delay in ms — default: 30000 */
-  maxReconnectDelay?: number | undefined
+  maxReconnectDelayMs?: number | undefined
   /**
    * Maximum reconnect attempts — default: 10, 0 = unlimited. When they run
    * out, `status()` becomes `'failed'`; a browser `online` event (or
@@ -83,9 +84,9 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   let intentionalClose = false
 
   const reconnectEnabled = options.reconnect !== false
-  const baseDelay = options.reconnectDelay ?? 1000
+  const baseDelay = options.reconnectDelayMs ?? 1000
   const maxAttempts = options.maxReconnectAttempts ?? 10
-  const maxDelay = options.maxReconnectDelay ?? DEFAULT_MAX_RECONNECT_DELAY
+  const maxDelay = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY
 
   function getUrl(): string {
     return typeof options.url === 'function' ? options.url() : options.url
@@ -261,9 +262,19 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   }
   if (isClient) window.addEventListener('online', onOnline)
 
+  // The socket was opened as the signed-in user: `resetScope()` closes it, and
+  // where the component stays on the page it opens again for the next one.
+  const forget = _holdsUntil(() => {
+    if (intentionalClose) return () => {}
+    close()
+
+    return manualReconnect
+  }, 'page')
+
   // Cleanup on unmount
   onUnmount(() => {
     if (isClient) window.removeEventListener('online', onOnline)
+    forget()
     close()
   })
 

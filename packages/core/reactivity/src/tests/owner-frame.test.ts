@@ -124,7 +124,7 @@ describe('owner frames', () => {
     })
     _abortOwnerFrame(mark)
     expect(subs(x)).toBe(1)
-    scope.stop()
+    scope.dispose()
     expect(subs(x)).toBe(0)
   })
 

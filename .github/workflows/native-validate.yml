@@ -1223,7 +1223,7 @@ jobs:
         if: ${{ !cancelled() && (needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false') }}
         # The coverage gate normally judges a package by transform WARNINGS and
         # never compiles, so a warning-free uncompilable emit read as "crosses".
-        # That is how `<RouterLink>` shipped emitting a type no runtime defines.
+        # That is how `<Link>` shipped emitting a type no runtime defines.
         # This step turns the claim into "the emitted Swift builds".
         #
         # It runs HERE and not in validate-fast because swiftc costs ~250ms per

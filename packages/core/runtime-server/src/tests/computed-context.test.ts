@@ -160,7 +160,7 @@ describe('each request gets its own value', () => {
   const text = (html: string): string => html.replace(/<script[\s\S]*?<\/script>|<[^>]*>/g, '')
   const outputs: Record<string, (page: VNodeChild) => Promise<string>> = {
     string: (page) => renderToString(h(() => page, null)),
-    stream: (page) => new Response(renderToStream(h(() => page, null)).pipeThrough(new TextEncoderStream())).text(),
+    stream: (page) => new Response(renderToStream(h(() => page, null))).text(),
   }
   const orders: Record<string, (render: (user: string) => Promise<string>) => Promise<string[]>> = {
     'one after the other': async (render) => {
@@ -313,7 +313,7 @@ describe('each request gets its own value', () => {
 
   test('made by a function that is the whole page, it is above every provider', async () => {
     expect(text(await renderToString(make as never))).toBe('nobody')
-    expect(text(await new Response(renderToStream(make as never).pipeThrough(new TextEncoderStream())).text())).toBe('nobody')
+    expect(text(await new Response(renderToStream(make as never)).text())).toBe('nobody')
   })
 
   test.each([
@@ -382,7 +382,7 @@ test('a signal the page hands over is read without an argument, which it would w
     const word = signal('a')
     const page = () => h('div', { title: word }, word, h('input', { value: word, defaultValue: word }), h(Suspense, { fallback: word }, word))
     expect(await renderToString(h(page, null))).toContain('title="a"')
-    const streamed = await new Response(renderToStream(h(page, null)).pipeThrough(new TextEncoderStream())).text()
+    const streamed = await new Response(renderToStream(h(page, null))).text()
     expect(streamed).toContain('title="a"')
     expect(warn.mock.calls).toEqual([])
   } finally {

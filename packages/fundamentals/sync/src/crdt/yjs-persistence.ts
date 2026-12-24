@@ -1,4 +1,5 @@
 import { IndexeddbPersistence } from 'y-indexeddb'
+import { databaseFor, linkTo } from './user-doc'
 import type { YjsCrdtDoc } from './yjs-adapter'
 
 export interface YjsPersistence {
@@ -9,7 +10,7 @@ export interface YjsPersistence {
    */
   whenSynced: Promise<void>
   /** Stop persisting and close the IndexedDB connection. */
-  destroy(): Promise<void>
+  dispose(): Promise<void>
 }
 
 /**
@@ -20,6 +21,10 @@ export interface YjsPersistence {
  * in the browser (importing this module under Node/SSR is safe; `y-indexeddb`
  * touches IndexedDB only on construction, not at import).
  *
+ * What is stored belongs to the signed-in user, unless `doc` was made with
+ * `perUser: false`: `resetScope('user')` stops persisting and deletes the
+ * database, and the next user gets one of their own.
+ *
  * @example
  * const doc = createYjsDoc()
  * const persist = persistViaIndexedDB(doc, 'my-app-doc')
@@ -27,9 +32,27 @@ export interface YjsPersistence {
  * const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
  */
 export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersistence {
-  const provider = new IndexeddbPersistence(dbName, doc.yDoc)
+  const name = databaseFor(doc, dbName)
+  if (name === null) {
+    const whenSynced = Promise.reject(
+      new Error(
+        `[Pyreon] persistViaIndexedDB("${dbName}"): another tab signed the user of this page out, so nothing is stored. The page is about to load again.`,
+      ),
+    )
+    whenSynced.catch(() => undefined)
+    return { whenSynced, dispose: () => Promise.resolve() }
+  }
+  const provider = new IndexeddbPersistence(name, doc.yDoc)
+  let destroyed: Promise<void> | undefined
+  const stop = linkTo([doc], () => {
+    destroyed = provider.destroy()
+  })
+
   return {
     whenSynced: provider.whenSynced.then(() => undefined),
-    destroy: () => provider.destroy(),
+    dispose() {
+      stop()
+      return destroyed!
+    },
   }
 }

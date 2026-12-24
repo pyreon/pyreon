@@ -339,6 +339,6 @@ export function guardCases(): void {
     const endless = (): void => void blockers.add(adds(endless))
     endless()
     await expect(router.push('/a')).rejects.toThrow('[Pyreon] The navigation was cancelled')
-    expect([router.currentRoute().path, router.loading()]).toEqual(['/', false])
+    expect([router.currentRoute().path, router.pending()]).toEqual(['/', false])
   })
 }

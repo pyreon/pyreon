@@ -12,7 +12,7 @@
  * For signals, import from "@pyreon/preact-compat/signals".
  */
 
-import type { ComponentFn, LazyComponent, Props, VNode, VNodeChild } from '@pyreon/core'
+import type { ComponentFn, LazyComponent, VNodeChild } from '@pyreon/core'
 import {
   createRef,
   ErrorBoundary,
@@ -20,14 +20,24 @@ import {
   lazy as coreLazy,
   nativeCompat,
   Portal,
-  provide,
-  Suspense,
-  createContext as pyreonCreateContext,
-  useContext,
+  Suspense as CoreSuspense,
 } from '@pyreon/core'
-import { _createVNode, _isVNode } from '@pyreon/core/internal'
-import { batch, signal } from '@pyreon/reactivity'
+import { _isVNode } from '@pyreon/core/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
+import {
+  cloneElement as sharedCloneElement,
+  type ComponentClass,
+  type ComponentType,
+  endRootOf,
+  type FunctionComponent,
+  hydrateInto,
+  type PropsWithChildren,
+  type ReactElement,
+  type RefAttributes,
+  renderInto,
+  rootOf,
+  type SuspenseProps,
+} from '@pyreon/runtime-dom/compat'
 import { toCompatComponent } from './jsx-runtime'
 
 // ─── Core JSX ────────────────────────────────────────────────────────────────
@@ -42,134 +52,166 @@ export { Fragment }
 // ─── Render / Hydrate ────────────────────────────────────────────────────────
 
 /**
- * Preact's `render(vnode, container)`.
- * Maps to Pyreon's `mount(vnode, container)`.
+ * Preact's `render(vnode, container)`: done when it returns. Rendering into the
+ * same container again updates the tree, and `null` removes it.
  */
 export function render(vnode: VNodeChild, container: Element): void {
-  mount(vnode, container)
+  if (vnode == null) endRootOf(container)
+  else renderInto(container, vnode, () => rootOf((view) => mount(view, container)))
 }
 
-/**
- * Preact's `hydrate(vnode, container)`.
- * Maps to Pyreon's `hydrateRoot(container, vnode)`.
- */
+/** Preact's `hydrate(vnode, container)`: takes over the page the server sent. */
 export function hydrate(vnode: VNodeChild, container: Element): void {
-  hydrateRoot(container, vnode as VNode)
+  hydrateInto(container, vnode, () =>
+    rootOf((view) => hydrateRoot(container, view), { view: vnode }),
+  )
 }
 
-// ─── Context ─────────────────────────────────────────────────────────────────
+// ─── Context, classes ────────────────────────────────────────────────────────
 
-export interface PreactContext<T> {
-  readonly id: symbol
-  readonly defaultValue: T
-  Provider: ComponentFn<{ value: T; children?: VNodeChild }>
-}
+/** The props of a component as its body gets them, with the children and the ref. */
+// oxlint-disable-next-line typescript/no-explicit-any -- as in Preact: the component says which element its ref holds
+export type RenderableProps<P, Target = any> = Readonly<PropsWithChildren<P> & RefAttributes<Target>>
+/** A function or a class. */
+export type AnyComponent<P = object, S = object> = ComponentClass<P, S> | FunctionComponent<P>
+export type { AriaRole, CSSProperties } from '@pyreon/core'
+export type { JSX } from './jsx-runtime'
+export type { Signalish, SignalLike } from './preact-jsx'
+/** What `createContext` returns. */
+export type { CompatContext as Context, CompatContext as PreactContext } from '@pyreon/runtime-dom/compat'
+export type {
+  Attributes,
+  ClassAttributes,
+  ComponentClass,
+  ComponentClass as ComponentConstructor,
+  ComponentType,
+  ComponentType as ComponentFactory,
+  Consumer,
+  Consumer as PreactConsumer,
+  ContextType,
+  ErrorInfo,
+  EventHandler,
+  FunctionComponent,
+  FunctionComponent as FunctionalComponent,
+  Key,
+  Provider,
+  Provider as PreactProvider,
+  ReactElement as VNode,
+  ReactNode as ComponentChild,
+  ReactNode as ComponentChildren,
+  Ref,
+  RefCallback,
+  RefObject,
+} from '@pyreon/runtime-dom/compat'
+export type {
+  AnchorHTMLAttributes,
+  AreaHTMLAttributes,
+  AriaAttributes,
+  AudioHTMLAttributes,
+  BaseHTMLAttributes,
+  BlockquoteHTMLAttributes,
+  ButtonHTMLAttributes,
+  CanvasHTMLAttributes,
+  ColgroupHTMLAttributes,
+  ColHTMLAttributes,
+  ComponentProps,
+  DataHTMLAttributes,
+  DelHTMLAttributes,
+  DetailedHTMLProps,
+  DetailsHTMLAttributes,
+  DialogHTMLAttributes,
+  DOMAttributes,
+  EmbedHTMLAttributes,
+  FieldsetHTMLAttributes,
+  FormHTMLAttributes,
+  HTMLAttributeAnchorTarget,
+  HTMLAttributeCrossOrigin,
+  HTMLAttributeReferrerPolicy,
+  HTMLAttributes,
+  HtmlHTMLAttributes,
+  HTMLInputTypeAttribute,
+  IframeHTMLAttributes,
+  ImgHTMLAttributes,
+  InputHTMLAttributes,
+  InsHTMLAttributes,
+  LabelHTMLAttributes,
+  LiHTMLAttributes,
+  LinkHTMLAttributes,
+  MapHTMLAttributes,
+  MediaHTMLAttributes,
+  MenuHTMLAttributes,
+  MetaHTMLAttributes,
+  MeterHTMLAttributes,
+  ObjectHTMLAttributes,
+  OlHTMLAttributes,
+  OptgroupHTMLAttributes,
+  OptionHTMLAttributes,
+  OutputHTMLAttributes,
+  ParamHTMLAttributes,
+  ProgressHTMLAttributes,
+  QuoteHTMLAttributes,
+  ScriptHTMLAttributes,
+  SelectHTMLAttributes,
+  SlotHTMLAttributes,
+  SourceHTMLAttributes,
+  StyleHTMLAttributes,
+  SVGAttributes,
+  TableHTMLAttributes,
+  TdHTMLAttributes,
+  TextareaHTMLAttributes,
+  ThHTMLAttributes,
+  TimeHTMLAttributes,
+  TrackHTMLAttributes,
+  VideoHTMLAttributes,
+} from './element-props'
+export type {
+  AnimationEventHandler,
+  ClipboardEventHandler,
+  CompositionEventHandler,
+  DragEventHandler,
+  FocusEventHandler,
+  GenericEventHandler,
+  InputEventHandler,
+  KeyboardEventHandler,
+  MouseEventHandler,
+  PointerEventHandler,
+  SubmitEventHandler,
+  TargetedAnimationEvent,
+  TargetedClipboardEvent,
+  TargetedCompositionEvent,
+  TargetedDragEvent,
+  TargetedEvent,
+  TargetedFocusEvent,
+  TargetedInputEvent,
+  TargetedKeyboardEvent,
+  TargetedMouseEvent,
+  TargetedPointerEvent,
+  TargetedSubmitEvent,
+  TargetedToggleEvent,
+  TargetedTouchEvent,
+  TargetedTransitionEvent,
+  TargetedUIEvent,
+  TargetedWheelEvent,
+  ToggleEventHandler,
+  TouchEventHandler,
+  TransitionEventHandler,
+  UIEventHandler,
+  WheelEventHandler,
+} from './events'
 
-/**
- * Preact-compatible createContext — returns a context with a `.Provider` component.
- */
-export function createContext<T>(defaultValue: T): PreactContext<T> {
-  const ctx = pyreonCreateContext<T>(defaultValue)
-  const Provider = ((props: { value: T; children?: VNodeChild }) => {
-    provide(ctx, props.value)
-    return props.children
-  }) as ComponentFn<{ value: T; children?: VNodeChild }>
-  // Mark as native so jsx() doesn't wrap it with wrapCompatComponent
-  nativeCompat(Provider)
-  return { ...ctx, Provider }
-}
+// The same code as in `@pyreon/react-compat`.
+export { Component, createContext, PureComponent, useContext } from '@pyreon/runtime-dom/compat'
 
-export { useContext }
+/** The element with more props. As in Preact they may have any name: a `child: VNode` does not say which ones it takes. */
+export const cloneElement = sharedCloneElement as <P>(
+  element: ReactElement<P>,
+  props?: object | null,
+  ...children: VNodeChild[]
+) => ReactElement<P>
 
 // ─── Refs ────────────────────────────────────────────────────────────────────
 
 export { createRef }
-
-// ─── Component class ─────────────────────────────────────────────────────────
-
-/**
- * Preact-compatible class-based Component.
- *
- * Wraps Pyreon's signal-based reactivity so `setState` triggers re-renders.
- * Usage: `class MyComp extends Component { render() { ... } }`
- */
-export class Component<
-  P extends Props = Props,
-  S extends Record<string, unknown> = Record<string, unknown>,
-> {
-  props: P
-  state: S
-  _stateSignal: ReturnType<typeof signal<S>>
-  _lastResult?: VNodeChild
-
-  // Lifecycle methods (overridden by subclasses)
-  componentDidMount?(): void
-  componentDidUpdate?(): void
-  componentWillUnmount?(): void
-  shouldComponentUpdate?(nextProps: P, nextState: S): boolean
-
-  constructor(props: P) {
-    this.props = props
-    this.state = {} as S
-    this._stateSignal = signal<S>(this.state)
-  }
-
-  /**
-   * Update state — accepts a partial state object or an updater function.
-   * Merges into existing state (shallow merge, like Preact/React).
-   */
-  setState(partial: Partial<S> | ((prev: S) => Partial<S>)): void {
-    batch(() => {
-      const current = this._stateSignal()
-      const update =
-        typeof partial === 'function' ? (partial as (prev: S) => Partial<S>)(current) : partial
-      const next = { ...current, ...update } as S
-      this.state = next
-      this._stateSignal.set(next)
-    })
-  }
-
-  /**
-   * Force a re-render. In Pyreon this triggers the state signal to re-fire.
-   */
-  forceUpdate(): void {
-    this._stateSignal.set({ ...this.state })
-  }
-
-  /**
-   * Override in subclass to return VNode tree.
-   */
-  render(): VNodeChild {
-    return null
-  }
-}
-
-// ─── PureComponent ──────────────────────────────────────────────────────────
-
-/**
- * Preact-compatible PureComponent — extends Component.
- * In Pyreon's compat layer this behaves identically to Component
- * (signal-based reactivity already avoids unnecessary re-renders).
- */
-export class PureComponent<
-  P extends Props = Props,
-  S extends Record<string, unknown> = Record<string, unknown>,
-> extends Component<P, S> {}
-
-// ─── cloneElement ────────────────────────────────────────────────────────────
-
-/**
- * Clone a VNode with merged props (like Preact's cloneElement).
- * Anything that is not an element (text, data) is returned as it is.
- */
-export function cloneElement(vnode: VNode, props?: Props, ...children: VNodeChild[]): VNode {
-  if (!_isVNode(vnode)) return vnode
-  const mergedProps = props ? { ...vnode.props, ...props } : { ...vnode.props }
-  const mergedChildren = children.length > 0 ? children : vnode.children
-  const key = (props?.key as string | number | null) ?? vnode.key
-
-  return _createVNode(vnode.type, mergedProps, mergedChildren, key)
-}
 
 // ─── toChildArray ────────────────────────────────────────────────────────────
 
@@ -200,7 +242,9 @@ function flatten(value: NestedChildren, out: VNodeChild[]): void {
     flatten((value as () => NestedChildren)(), out)
     return
   }
-  if (Array.isArray(value)) {
+  // The children of a component that one of Pyreon's shows are one live position.
+  if (_isVNode(value) && '_mount' in value) flatten(value.children, out)
+  else if (Array.isArray(value)) {
     for (const child of value) {
       flatten(child, out)
     }
@@ -214,7 +258,7 @@ function flatten(value: NestedChildren, out: VNodeChild[]): void {
 /**
  * Check if a value is a VNode (like Preact's isValidElement).
  */
-export function isValidElement(x: unknown): x is VNode {
+export function isValidElement<P>(x: unknown): x is ReactElement<P> {
   return _isVNode(x)
 }
 
@@ -246,14 +290,19 @@ export function createPortal(children: VNodeChild, target: Element): VNodeChild 
  * <Suspense fallback={<Spinner />}><Page /></Suspense>
  */
 export function lazy<P extends object>(
-  load: () => Promise<{ default: ComponentFn<P> }>,
+  load: () => Promise<{ default: ComponentType<P> }>,
 ): LazyComponent<P> {
   return nativeCompat(
-    coreLazy<P>(() => load().then((m) => ({ default: toCompatComponent(m.default) }))),
+    coreLazy<P>(() =>
+      load().then((m) => ({ default: toCompatComponent(m.default as ComponentFn<P>) })),
+    ),
   )
 }
 
-export { ErrorBoundary, Suspense }
+/** `<Suspense>`. As in Preact the `fallback` may be left out: nothing is shown while it waits then. */
+export const Suspense = CoreSuspense as FunctionComponent<SuspenseProps>
+
+export { ErrorBoundary }
 
 // ─── options ─────────────────────────────────────────────────────────────────
 

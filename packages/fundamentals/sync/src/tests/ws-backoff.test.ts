@@ -74,5 +74,5 @@ it('waits longer after each connection that was closed before it synced, or for 
   for (let i = 0; i < 8; i++) delayAfter(false)
   expect(delayAfter(false), 'the cap').toBe(10_000)
   transport.disconnect()
-  doc.destroy()
+  doc.dispose()
 })

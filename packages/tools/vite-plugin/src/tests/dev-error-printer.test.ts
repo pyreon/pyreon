@@ -11,8 +11,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
-  DEV_ERROR_PRINTER_SCRIPT_TAG,
   DEV_ERROR_PRINTER_SOURCE,
+  devErrorPrinterScriptTag,
 } from '../dev-error-printer'
 import pyreonPlugin from '../index'
 
@@ -30,9 +30,10 @@ function createPlugin(
   return plugin
 }
 
-function callTransformIndexHtml(plugin: ReturnType<typeof pyreonPlugin>, html: string) {
-  const hook = plugin.transformIndexHtml as unknown as (html: string) => string | undefined
-  return hook(html)
+function callTransformIndexHtml(plugin: ReturnType<typeof pyreonPlugin>, html: string, ctx?: { server: { config: { base: string } } }) {
+  const hook = plugin.transformIndexHtml as unknown as (html: string, context: typeof ctx) => string | undefined
+
+  return hook(html, ctx)
 }
 
 async function callResolveId(plugin: ReturnType<typeof pyreonPlugin>, id: string) {
@@ -73,13 +74,14 @@ describe('dev-error-printer constants', () => {
     // browser and CORS/scheme-errors (net::ERR_FAILED), breaking every dev app.
     // The `src`-based form makes the browser fetch the /@id/ URL, which Vite
     // serves with imports resolved. `\0` is URL-encoded as `__x00__`.
-    expect(DEV_ERROR_PRINTER_SCRIPT_TAG).toBe(
+    const tag = devErrorPrinterScriptTag('/')
+    expect(tag).toBe(
       `<script type="module" src="/@id/${DEV_ERROR_PRINTER_ID.replace('\0', '__x00__')}"></script>`,
     )
     // Must be a SRC script, and must NOT be an inline `import 'virtual:…'`.
-    expect(DEV_ERROR_PRINTER_SCRIPT_TAG).toContain('src="/@id/')
-    expect(DEV_ERROR_PRINTER_SCRIPT_TAG).not.toContain(`import "${DEV_ERROR_PRINTER_IMPORT}"`)
-    expect(DEV_ERROR_PRINTER_SCRIPT_TAG).not.toContain(`import '${DEV_ERROR_PRINTER_IMPORT}'`)
+    expect(tag).toContain('src="/@id/')
+    expect(tag).not.toContain(`import "${DEV_ERROR_PRINTER_IMPORT}"`)
+    expect(tag).not.toContain(`import '${DEV_ERROR_PRINTER_IMPORT}'`)
   })
 })
 
@@ -152,8 +154,13 @@ describe('plugin wiring', () => {
 describe('transformIndexHtml injection (dev-only)', () => {
   it('injects the printer script in DEV (command=serve)', () => {
     const out = callTransformIndexHtml(createPlugin(undefined, 'serve'), HTML)
-    expect(out).toContain(DEV_ERROR_PRINTER_SCRIPT_TAG)
+    expect(out).toContain(devErrorPrinterScriptTag('/'))
     expect(out).toContain('</head>')
+  })
+
+  it('under a base path the script has it, as the module is served there', () => {
+    const out = callTransformIndexHtml(createPlugin(undefined, 'serve'), HTML, { server: { config: { base: '/app/' } } })
+    expect(out).toContain('<script type="module" src="/app/@id/__x00__pyreon/dev-error-printer"></script>')
   })
 
   it('does NOT inject in a production build (command=build) — no compiler ships client-side', () => {

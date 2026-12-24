@@ -47,9 +47,9 @@ describe('the tab engine stays out of bundles that do not use tabs', () => {
     expect(existsSync(ROUTER_LIB)).toBe(true)
   })
 
-  it('a createRouter-only bundle (RouterView, RouterLink included) carries no tab engine', async () => {
+  it('a createRouter-only bundle (RouterView, Link included) carries no tab engine', async () => {
     const code = await bundle(
-      `import { createRouter, RouterLink, RouterProvider, RouterView } from ${JSON.stringify(ROUTER_LIB)}\nexport const r = [createRouter([]), RouterLink, RouterProvider, RouterView]`,
+      `import { createRouter, Link, RouterProvider, RouterView } from ${JSON.stringify(ROUTER_LIB)}\nexport const r = [createRouter([]), Link, RouterProvider, RouterView]`,
     )
     expect(code.includes(MARKER)).toBe(false)
   })

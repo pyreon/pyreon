@@ -5,7 +5,7 @@
  * is routing, status codes, headers and the streaming head injection.
  */
 import { h } from '@pyreon/core'
-import type { RouteRecord } from '@pyreon/router'
+import { defineSearch, type RouteRecord } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -36,6 +36,17 @@ describe('routeHasOg / renderRouteOgSvg', () => {
   it('renders the leaf og component for a path, null when there is none', async () => {
     expect(await renderRouteOgSvg(routes, '/posts/42')).toContain('42')
     expect(await renderRouteOgSvg(routes, '/plain')).toBeNull()
+  })
+
+  it('has none for a route whose `search` refuses to be without a parameter', async () => {
+    const search = defineSearch((raw) => {
+      if (!raw.token) throw new Error('no token')
+
+      return raw
+    })
+    const page = { path: '/reset/:id', component: Page, search, og: async () => card } as unknown as RouteRecord
+    for (const table of [[page], [page, { path: '*', component: Page }]]) expect(await renderRouteOgSvg(table, '/reset/42')).toBeNull()
+    expect(await renderRouteOgSvg([{ ...page, search: defineSearch((raw) => raw) }], '/reset/42')).toContain('42')
   })
 
   it('keeps an xmlns the author already wrote', async () => {

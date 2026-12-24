@@ -1,7 +1,7 @@
 /**
  * A page behind a route guard is rendered for every request and never stored
  * or shared, in every way an ISR cache can sit in front of it: the app mode,
- * one route's `renderMode`, `createISRHandler` around `createServer` and
+ * one route's `renderMode` and
  * around a bare `createHandler`.
  */
 import { h, lazy, Suspense } from '@pyreon/core'
@@ -43,11 +43,7 @@ const TOPOLOGIES: Array<[string, Make]> = [
     "one route's renderMode",
     (routes, config) => createServer({ routes, config: { mode: 'ssr', isr, routeRules: { '/**': { renderMode: 'isr' } }, ...config } }),
   ],
-  ['createISRHandler(createServer())', (routes, config) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ...config } }), isr)],
-  [
-    'createISRHandler(createServer()), streamed',
-    (routes, config) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'stream' }, ...config } }), isr),
-  ],
+  ["mode: 'isr', streamed", (routes, config) => createServer({ routes, config: { mode: 'isr', isr, ssr: { mode: 'stream' }, ...config } })],
 ]
 
 const BARE: Array<[string, Make]> = (['string', 'stream'] as const).map((mode) => [
@@ -268,7 +264,7 @@ describe('what a refused request gets', () => {
   it('false answers the page without its content, a path answers a redirect; neither is stored', async () => {
     allowed = false
     const cancels = createServer({ routes: [layout({}, [page({ beforeEnter: ask })])], config: { mode: 'isr', isr } })
-    expect(await get(cancels, '/team')).toMatchObject({ status: 200, cache: 'BYPASS', shown: false })
+    expect(await get(cancels, '/team')).toMatchObject({ status: 403, cache: 'BYPASS', shown: false })
     const redirects = createServer({ routes: [layout({}, [page({ beforeEnter: () => (ask() ? true : '/login') })]), login], config: { mode: 'isr', isr } })
     const res = await redirects(new Request('http://localhost/team'))
     expect([res.status, res.headers.get('location'), res.headers.get('x-isr-cache')]).toEqual([307, '/login', 'BYPASS'])
@@ -284,7 +280,10 @@ it.each([['fresh', 1000], ['stale', 3_600_000]])('a %s page a store already hold
   allowed = false
   for (const handler of [
     createServer({ routes: [layout({ beforeEnter: ask }, [page()])], config: { mode: 'isr', isr: { ...isr, store } } }),
-    createISRHandler(createServer({ routes: [layout({ beforeEnter: ask }, [page()])], config: { mode: 'ssr' } }), { ...isr, store }),
+    createServer({
+      routes: [layout({ beforeEnter: ask }, [page()])],
+      config: { mode: 'ssr', isr: { ...isr, store }, routeRules: { '/**': { renderMode: 'isr' } } },
+    }),
   ]) {
     expect(await get(handler, '/team')).toMatchObject({ cache: 'BYPASS', shown: false })
   }

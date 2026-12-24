@@ -24,6 +24,7 @@ import {
 } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import * as ssrHelpers from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { hydrateRoot, onHydrationMismatch } from '../index'
 import { streamedPage } from './_streamed-page'
 import { compilePlainModule } from './plain-harness'
@@ -325,6 +326,65 @@ describe('an async component at the root of another one, hydrated', () => {
     expect(plain()).toBe('<div><p>Bob</p><b>b</b></div>')
     expect(page.querySelector('#a')).toBe(el)
     expect(click).toHaveBeenCalledTimes(1)
+  })
+
+  // The HTML is what 0.59.1 wrote for these pages: no number says whose range it is.
+  const SWAP =
+    '<script>function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}document.currentScript&&document.currentScript.remove()</script>'
+  it.each<{ name: string; jsx: string; html: string; atOnce?: string; shown: string }>([
+    {
+      name: 'first in a fragment',
+      jsx: '<><Later /><i>behind</i></>',
+      html: '<!--$pas--><p id="a">Ann</p><!--$pae--><i>behind</i>',
+      shown: '<p>Ann</p><i>behind</i>',
+    },
+    {
+      name: 'first in a layout',
+      jsx: '<Pass><Later /><i>behind</i></Pass>',
+      html: '<!--$pas--><p id="a">Ann</p><!--$pae--><i>behind</i>',
+      shown: '<p>Ann</p><i>behind</i>',
+    },
+    {
+      name: 'first in a layout in an element',
+      jsx: '<main><Pass><Later /><i>behind</i></Pass></main>',
+      html: '<main><!--$pas--><p id="a">Ann</p><!--$pae--><i>behind</i></main>',
+      shown: '<main><p>Ann</p><i>behind</i></main>',
+    },
+    // The component with the two parts takes only the first range. The last part gets
+    // the one that is left over, so it is built again and shows once it has loaded.
+    {
+      name: 'behind a component with two async parts',
+      jsx: '<main><Two />text<Later /></main>',
+      html: '<main><!--$pas--><p id="a">Ann</p><!--$pae--><!--$pas--><!--$pae-->text<!--$pas--><p id="a">Ann</p><!--$pae--></main>',
+      atOnce: '<main><p>Ann</p>text</main>',
+      shown: '<main><p>Ann</p>text<p>Ann</p></main>',
+    },
+    {
+      name: 'first in a layout in a late part of a stream',
+      jsx: '<main><Suspense fallback={<em>w</em>}><Pass><Later /><i>behind</i></Pass></Suspense></main>',
+      html: `<main>${SWAP}<div id="pyreon-s-0"><em>w</em></div></main><template id="pyreon-t-0"><!--$--><!--$pas--><p id="a">Ann</p><!--$pae--><i>behind</i><!--/$--></template><script>__NS("pyreon-s-0","pyreon-t-0")</script>`,
+      shown: '<main><p>Ann</p><i>behind</i></main>',
+    },
+    // The stream was cut off: the late part never came, so its fallback stays.
+    {
+      name: 'in a stream without its late part',
+      jsx: '<main><Later /><Suspense fallback={<em>w</em>}><Later /></Suspense></main>',
+      html: `<main><!--$pas--><p id="a">Ann</p><!--$pae-->${SWAP}<div id="pyreon-s-0"><em>w</em></div></main>`,
+      shown: '<main><p>Ann</p><div id="pyreon-s-0"><em>w</em></div></main>',
+    },
+  ])('keeps its content on a page that 0.59.1 rendered, $name', async ({ jsx, html, shown, atOnce = shown }) => {
+    const sent = loadStreamed(html)
+    page.replaceChildren(...sent.childNodes)
+    sent.remove()
+    const source = `const Pass = (props) => props.children
+const Empty = async () => { await later(); return null }
+const Two = () => <><Later /><Empty /></>
+const App = () => ${jsx}`
+    hydrateRoot(page, h(app(source, false), null))
+    expect(plain()).toBe(atOnce)
+    await later()
+    await later()
+    expect(plain()).toBe(shown)
   })
 
   it('works when the end of its range never came, as in a stream that was cut off', async () => {

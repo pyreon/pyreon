@@ -37,11 +37,14 @@ for (const mode of ['string', 'stream'] as const) {
 
     test.each<[string, RouteRecord[]]>([
       ['allowed by its guard', [route({ beforeEnter: () => true })]],
-      ['refused by its guard', [route({ beforeEnter: () => false })]],
       ['allowed by route middleware', [route({ middleware: () => undefined })]],
       ['under a layout with a guard', [{ path: '/', component: () => h(RouterView, null), beforeEnter: () => true, children: [route({})] }]],
     ])('is private: %s', async (_name, routes) => {
       expect(await answer(routes)).toEqual({ status: 200, control: 'private, max-age=60', cdn: null })
+    })
+
+    test('is stored nowhere when its guard refuses it', async () => {
+      expect(await answer([route({ beforeEnter: () => false })])).toEqual({ status: 403, control: 'private, no-store', cdn: null })
     })
 
     test('a page without one keeps the header it was given', async () => {

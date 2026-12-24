@@ -38,8 +38,8 @@ function List({ items }: { items: string[] }) {
   )
 }
 
-async function streamToString(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function streamToString(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   while (true) {
     const { done, value } = await reader.read()

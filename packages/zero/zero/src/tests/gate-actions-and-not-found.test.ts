@@ -134,6 +134,7 @@ const postForm = (page: string, id: string, init: RequestInit = {}) =>
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
         'x-zero-action': '1',
+        'sec-fetch-site': 'same-origin',
         ...(init.headers as Record<string, string>),
       },
       body: 'a=1',

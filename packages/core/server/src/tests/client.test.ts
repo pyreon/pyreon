@@ -4,7 +4,9 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { hydrateIslands, hydrateIslandsAuto, startClient } from '../client'
+import { resetScope } from '@pyreon/reactivity'
+import { defineSearch, lazy, RouterView, useLoaderData, useRoute, useSearch } from '@pyreon/router'
+import { hydrateIslands, hydrateIslandsAuto, startClient, storedPages } from '../client'
 
 // ─── startClient ────────────────────────────────────────────────────────────
 
@@ -70,6 +72,270 @@ describe('startClient', () => {
     expect(renders).toBe(1)
     late()
     expect(document.querySelector('#app')!.innerHTML).toBe('')
+  })
+
+  test.each([
+    ['loads the data of its route', undefined, 'rows', 1],
+    ['takes the data it came with', { '/list': 'sent' }, 'sent', 0],
+  ])('a page without server markup %s', async (_, sent, shown, loads) => {
+    window.history.replaceState(null, '', '/list?page=3')
+    document.body.innerHTML = '<div id="app"></div>'
+    ;(window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__ = sent
+    const loader = vi.fn(() => 'rows')
+    const List: ComponentFn = () => {
+      const rows = useLoaderData<string>()
+
+      return h('p', null, () => String(rows()))
+    }
+    const stop = startClient({ App: RouterView, routes: [{ path: '/list', component: List, loader: loader as never }] })
+    await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe(shown))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(loader).toHaveBeenCalledTimes(loads)
+    expect(window.location.search).toBe('?page=3')
+    stop()
+    delete (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
+    window.history.replaceState(null, '', '/')
+  })
+
+  describe('a stored page', () => {
+    // The page was rendered at `?page=2`; the address bar says `?page=3`.
+    const html = (query: string): string => `<div id="app"><div data-pyreon-router-view="true"><p>${query}</p></div></div>`
+    const start = (App: ComponentFn, path: string): (() => void) => {
+      window.history.replaceState(null, '', '/list?page=3')
+      document.head.innerHTML = '<meta name="pyreon-query" content="?page=2">'
+
+      return startClient({ App: RouterView, routes: [{ path, component: App }, { path: '/other', component: App }], storedPages })
+    }
+    afterEach(() => {
+      document.head.innerHTML = ''
+      window.history.replaceState(null, '', '/')
+    })
+
+    test('hydrates at the query it was rendered with, then shows the address', async () => {
+      const seen: string[] = []
+      const Page: ComponentFn = () => {
+        const route = useRoute()
+        seen.push(String(route().query.page))
+
+        return h('p', null, () => String(route().query.page))
+      }
+      document.body.innerHTML = html('2')
+      const node = document.querySelector('p')
+      const stop = start(Page, '/list')
+      await vi.waitFor(() => expect(document.querySelector('p')!.textContent).toBe('3'))
+      expect(document.querySelector('p')).toBe(node)
+      expect(seen).toEqual(['2'])
+      stop()
+    })
+
+    test('whose search refuses the address is replaced, not hydrated', async () => {
+      const Page: ComponentFn = () => h('p', null, 'the page')
+      window.history.replaceState(null, '', '/list?page=3')
+      document.head.innerHTML = '<meta name="pyreon-query" content="?page=2">'
+      document.body.innerHTML = html('2')
+      const node = document.querySelector('p')
+      const stop = startClient({
+        App: RouterView,
+        storedPages,
+        routes: [
+          {
+            path: '/list',
+            component: Page,
+            search: defineSearch((raw) => {
+              if (raw.page !== '2') throw new Error('only page 2')
+
+              return raw
+            }),
+          },
+          { path: '*', component: () => h('p', null, 'not found') },
+        ],
+      })
+      await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('not found'))
+      expect(document.querySelectorAll('p')).toHaveLength(1)
+      expect(document.querySelector('p')).not.toBe(node)
+      stop()
+    })
+
+    describe('without `storedPages`', () => {
+      const read = (raw: Record<string, unknown>) => ({ page: Number(raw.page ?? 1) })
+      const loader = vi.fn(({ search }: { search: { page: number } }) => `rows of ${search.page}`)
+      let texts: string[] = []
+      const List: ComponentFn = () => {
+        const search = useSearch<typeof read>()
+        const rows = useLoaderData<string>()
+
+        return h('p', null, () => {
+          texts.push(`${search().page} - ${rows()}`)
+
+          return `${search().page} - ${rows()}`
+        })
+      }
+      /** The page stored at `stated`, opened at page 3. */
+      const open = (stated: string, options: { storedPages?: typeof storedPages } = {}) => {
+        const rows = `rows of ${stated.slice(-1)}`
+        texts = []
+        window.history.replaceState(null, '', '/list?page=3#row')
+        document.head.innerHTML = `<meta name="pyreon-query" content="${stated}">`
+        document.body.innerHTML = html(`${stated.slice(-1)} - ${rows}`)
+        ;(window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__ = { '/list': rows }
+        const node = document.querySelector('p')
+        const stop = startClient({
+          App: RouterView,
+          routes: [{ path: '/list', component: List, search: defineSearch(read), loader: loader as never }],
+          ...options,
+        })
+
+        return { node, stop }
+      }
+      beforeEach(() => {
+        loader.mockClear()
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      })
+      afterEach(() => {
+        vi.restoreAllMocks()
+        delete (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
+      })
+
+      test('is rendered afresh with the data of its address, and says how to keep the markup', async () => {
+        const { node, stop } = open('?page=2')
+        // The markup stays until the code of the route is there: nothing blinks.
+        expect(document.querySelector('p')).toBe(node)
+        await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('3 - rows of 3'))
+        expect(document.querySelectorAll('p')).toHaveLength(1)
+        expect(document.querySelector('p')).not.toBe(node)
+        expect(loader).toHaveBeenCalledTimes(1)
+        // Page 3 is never shown with the rows of page 2.
+        expect(texts).toEqual(['3 - undefined', '3 - rows of 3'])
+        expect(window.location.hash).toBe('#row')
+        expect(window.scrollTo).not.toHaveBeenCalled()
+        const warned = vi.mocked(console.warn).mock.calls.map(String).filter((text) => text.includes('rendered once for several addresses'))
+        expect(warned).toHaveLength(1)
+        expect(warned[0]).toContain('startClient({ App, routes, storedPages })')
+        stop()
+      })
+
+      test('with it, shows the data it was rendered with, then the data of its address', async () => {
+        const { node, stop } = open('?page=2', { storedPages })
+        await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('3 - rows of 3'))
+        expect(document.querySelector('p')).toBe(node)
+        expect(texts).toEqual(['2 - rows of 2', '3 - rows of 3'])
+        expect(window.location.hash).toBe('#row')
+        expect(window.scrollTo).not.toHaveBeenCalled()
+        stop()
+      })
+
+      test('hydrates at once at the address it was rendered for, and says nothing', async () => {
+        const { node, stop } = open('?page=3')
+        await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('3 - rows of 3'))
+        await new Promise((r) => setTimeout(r, 0))
+        expect(document.querySelector('p')).toBe(node)
+        expect(loader).not.toHaveBeenCalled()
+        expect(console.warn).not.toHaveBeenCalled()
+        stop()
+      })
+    })
+  })
+
+  // The reset takes the data and the markup of the page with it, and shows the page again itself.
+  describe('`resetScope` while the page waits for its code', () => {
+    let user = 'Ada'
+    const loader = vi.fn(async () => user)
+    beforeEach(() => {
+      user = 'Ada'
+      loader.mockClear()
+      vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    })
+    afterEach(async () => {
+      vi.restoreAllMocks()
+      delete (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
+      document.head.innerHTML = ''
+      window.history.replaceState(null, '', '/')
+      // The next test has a document of its own.
+      await resetScope('test')
+    })
+
+    test.each(['during', 'after'])('a client that starts %s the reset leaves the markup, and loads the page', async (when) => {
+      const Me: ComponentFn = () => {
+        const name = useLoaderData<string>()
+
+        return h('p', null, () => String(name()))
+      }
+      window.history.replaceState(null, '', '/me')
+      document.body.innerHTML = '<div id="app"><div data-pyreon-router-view="true"><p title="Ada">Ada</p></div></div>'
+      ;(window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__ = { '/me': 'Ada' }
+      const node = document.querySelector('p')
+      const reset = resetScope('user', { tabs: false })
+      user = 'Grace'
+      if (when === 'after') await reset
+      const stop = startClient({ App: RouterView, routes: [{ path: '/me', component: Me, loader: loader as never }] })
+      await reset
+      await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('Grace'))
+
+      expect(document.contains(node)).toBe(false)
+      expect(document.body.innerHTML).not.toContain('Ada')
+      stop()
+    })
+
+    test.each([
+      ['a page of this address', null, 'afterwards'],
+      ['a stored page of another query', '', 'afterwards'],
+      ['a page whose code arrives while the reset runs', '', 'during'],
+      ['a page whose code fails to load', null, 'never'],
+    ])('%s: the data and the markup of the document go', async (_, stated, arrives) => {
+      const texts: string[] = []
+      const Me: ComponentFn = () => {
+        const name = useLoaderData<string>()
+
+        return h('p', null, () => {
+          texts.push(String(name()))
+
+          return String(name())
+        })
+      }
+      window.history.replaceState(null, '', '/me?tab=2')
+      document.head.innerHTML = stated === null ? '' : `<meta name="pyreon-query" content="${stated}">`
+      document.body.innerHTML = '<div id="app"><div data-pyreon-router-view="true"><p>Ada</p></div></div>'
+      ;(window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__ = { '/me': 'Ada' }
+      const node = document.querySelector('p')
+      let arrive = (): void => {}
+      let fail = (): void => {}
+      const code = new Promise<{ default: ComponentFn }>((resolve, reject) => {
+        arrive = () => resolve({ default: Me })
+        fail = () => reject(new Error('the code did not load'))
+      })
+      const stop = startClient({
+        App: RouterView,
+        routes: [{ path: '/me', component: lazy(() => code), loader: loader as never }],
+        storedPages,
+      })
+
+      const reset = resetScope('user', { tabs: false })
+      user = 'Grace'
+      if (arrives === 'during') arrive()
+      await reset
+      if (arrives === 'never') {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+        fail()
+        await vi.waitFor(() => expect(document.contains(node)).toBe(false))
+        expect(document.body.textContent).not.toContain('Ada')
+        stop()
+
+        return
+      }
+      arrive()
+      await vi.waitFor(() => expect(document.querySelector('#app')!.textContent).toBe('Grace'))
+
+      expect(texts).not.toContain('Ada')
+      expect(document.querySelectorAll('p')).toHaveLength(1)
+      expect(document.querySelector('p')).not.toBe(node)
+      // The start does not load it a second time.
+      expect(loader).toHaveBeenCalledTimes(1)
+      expect(window.location.search).toBe('?tab=2')
+      stop()
+    })
   })
 
   test('hydrates loader data from window global', () => {

@@ -53,7 +53,7 @@ Bun.serve({ fetch: handler, port: 3000 })
 
 ```tsx
 // In a component, read middleware-supplied locals:
-import { useRequestLocals } from '@pyreon/server'
+import { useRequestLocals } from '@pyreon/server/client'
 function Layout() {
   return <span>Hi {useRequestLocals().user?.name ?? 'guest'}</span>
 }
@@ -74,13 +74,21 @@ const result = await prerender({
 console.log(`Generated ${result.pages} pages in ${result.elapsed}ms`)
 ```
 
+A static host sends the same file for every query, `/about?utm_source=mail` too. Tell the client that pages are stored, and such a page keeps its markup and then goes to its address; without the option it is rendered again in the browser:
+
+```ts
+import { startClient, storedPages } from '@pyreon/server/client'
+
+startClient({ App, routes, storedPages })
+```
+
 For a richer SSG pipeline (dynamic `getStaticPaths`, per-locale 404s, sitemap, redirects manifest, ISR), use `@pyreon/zero` — it wraps `prerender` and adds the conventions.
 
 ## Islands
 
 ```ts
 // SearchBar.island.ts
-import { island } from '@pyreon/server'
+import { island } from '@pyreon/server/client'
 
 export const SearchBar = island(() => import('./SearchBar'), {
   name: 'SearchBar',
@@ -139,8 +147,8 @@ export default { plugins: [pyreon({ islands: true })] }
 
 ```ts
 // entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 hydrateIslandsAuto(registry)
 ```
@@ -156,8 +164,8 @@ A route whose matched chain declares `meta: { hydrate: 'islands' }` renders as a
 Without `@pyreon/zero`, tell `startClient` what to run on such a page instead of the app. `islandsOnlyPages(start)` builds the option: on a marked page `start` runs (no router, no tree hydration), and on an app page a client-side navigation to an islands-only route becomes a full page load:
 
 ```ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAuto(registry)) })
@@ -233,10 +241,13 @@ Each middleware receives `ctx: MiddlewareContext` (`{ req, url, path, headers, l
 `currentRequest()` returns the incoming `Request` of the server request the calling code runs in (middleware, API routes, actions, loaders, the page render), or `undefined` outside one. It reads the request's async context, never a module slot, so concurrent requests each see their own. Reading it during a page render makes the response per-visitor (no shared-cache permission, never ISR-stored), and `@pyreon/storage`'s `useCookie` reads cookies through it on the server.
 
 ```ts
+// Only for the server: a middleware, an API route or an action calls it.
 import { currentRequest } from '@pyreon/server'
 
-const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
+export const language = () => currentRequest()?.headers.get('accept-language') ?? 'en'
 ```
+
+A component runs in the browser too, so it does not import `@pyreon/server`: it reads a cookie with `useCookie` (`@pyreon/storage`), and what your middleware put into `ctx.locals` with `useRequestLocals()` from `@pyreon/server/client`.
 
 A custom server that renders without `createHandler` passes the request to `runWithRequestContext(fn, { request })` (`@pyreon/runtime-server`) or `renderPage(..., { request })`.
 

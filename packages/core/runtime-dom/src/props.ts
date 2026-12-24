@@ -15,6 +15,7 @@ import {
   renamedAttr,
   safeDomValue,
   SVG_LOWERED_ATTR_RE,
+  WRITTEN_CHECKED,
 } from '@pyreon/core/internal'
 
 import { batch } from '@pyreon/reactivity'
@@ -1301,9 +1302,6 @@ export function applyValueProp(el: Element, value: unknown): void {
   node.defaultValue = text
 }
 
-// Like DEFAULT_VALUE_INIT, this marker is owned by the element and dies with it.
-const DEFAULT_CHECKED_INIT = Symbol('pyreon.defaultCheckedInit')
-
 function applyLiveBooleanProp(
   el: Element,
   key: 'checked' | 'defaultChecked' | 'indeterminate' | 'selected',
@@ -1317,15 +1315,20 @@ function applyLiveBooleanProp(
   node[key] = on
   if (key === 'indeterminate') return
 
+  // Like DEFAULT_VALUE_INIT, this marker is owned by the element and dies with
+  // it. Explicit defaultChecked owns the reset target; later writes only update
+  // live state. Every path establishes the marker on its first write. The default
+  // is the value, not the property read back: a select with nothing chosen picks
+  // its first option itself, and then that one answers `true`.
   const seen = el as unknown as Record<symbol, unknown>
-  const first = !seen[DEFAULT_CHECKED_INIT]
-  // Explicit defaultChecked owns the reset target; later writes only update live
-  // state. Every path establishes the marker on its first write. The default is
-  // the value, not the property read back: a select with nothing chosen picks its
-  // first option itself, and then that one answers `true`.
-  seen[DEFAULT_CHECKED_INIT] = true
-  if (first && key === 'checked') node.defaultChecked = on
-  if (first && key === 'selected') node.defaultSelected = on
+  const isFirst = !(WRITTEN_CHECKED in seen)
+  if (key === 'checked') {
+    seen[WRITTEN_CHECKED] = node.checked
+    if (isFirst) node.defaultChecked = on
+  } else if (isFirst) {
+    seen[WRITTEN_CHECKED] = undefined
+    if (key === 'selected') node.defaultSelected = on
+  }
 }
 
 /**

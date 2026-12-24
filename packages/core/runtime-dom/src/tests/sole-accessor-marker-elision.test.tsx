@@ -43,7 +43,7 @@ const ssrRoot = (raw: unknown) => raw as never
 
 const streamToString = async (vnode: unknown): Promise<string> => {
   const stream = renderToStream(vnode as never)
-  const reader = stream.getReader()
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const dec = new TextDecoder()
   let out = ''
   for (;;) {

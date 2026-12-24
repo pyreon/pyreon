@@ -40,7 +40,7 @@ describe('search index cache — stale loads', () => {
     const fetchFn = (async (url: string) =>
       url === '/cat.json' ? gate.promise : chunk('a')) as unknown as typeof fetch
     const release = acquireSearchInstance()
-    const load = loadSearchIndex('/cat.json', fetchFn)
+    const load = loadSearchIndex('/cat.json', { fetch: fetchFn })
     release()
     gate.resolve(catalog('/a.json'))
     await load
@@ -60,8 +60,8 @@ describe('search index cache — stale loads', () => {
       return chunk('a')
     }) as unknown as typeof fetch
     const release = acquireSearchInstance()
-    await expect(loadSearchIndex('/cat.json', fetchFn)).rejects.toThrow(/503/)
-    const ms = await loadSearchIndex('/cat.json', fetchFn)
+    await expect(loadSearchIndex('/cat.json', { fetch: fetchFn })).rejects.toThrow(/503/)
+    const ms = await loadSearchIndex('/cat.json', { fetch: fetchFn })
     expect(ms.search('a').length).toBe(1)
     expect(_cachedIndexCountForTesting()).toBe(1)
     release()
@@ -77,11 +77,11 @@ describe('search index cache — stale loads', () => {
       return chunk('stale')
     }) as unknown as typeof fetch
     const release = acquireSearchInstance()
-    const old = loadSearchIndex('/old.json', fetchFn)
-    const current = await loadSearchIndex('/new.json', fetchFn)
+    const old = loadSearchIndex('/old.json', { fetch: fetchFn })
+    const current = await loadSearchIndex('/new.json', { fetch: fetchFn })
     slow.resolve(catalog('/old-chunk.json'))
     await old
-    expect(await loadSearchIndex('/new.json', fetchFn)).toBe(current)
+    expect(await loadSearchIndex('/new.json', { fetch: fetchFn })).toBe(current)
     release()
   })
 })

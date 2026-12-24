@@ -6,13 +6,16 @@ export interface WindowSize {
   height: number
 }
 
+export interface UseWindowResizeOptions {
+  /** Milliseconds to wait after the last resize event (default `200`). */
+  debounceMs?: number
+}
+
 /**
  * Track window dimensions reactively with debouncing.
  * Fires once after resize stops — guarantees the final dimensions.
- *
- * @param debounceMs - Wait time after last resize event (default 200ms)
  */
-export function useWindowResize(debounceMs = 200): () => WindowSize {
+export function useWindowResize({ debounceMs = 200 }: UseWindowResizeOptions = {}): () => WindowSize {
   const size = signal<WindowSize>({
     width: isClient ? window.innerWidth : 0,
     height: isClient ? window.innerHeight : 0,

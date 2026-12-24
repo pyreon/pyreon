@@ -1,9 +1,10 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, Show } from '@pyreon/core'
+import { Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import { readCallbacks, readLive, resolveLive } from '../live-prop'
 import { decorationStyle, decoratedProps } from '../live-decoration'
 import type { ClassTransitionProps, StyleTransitionProps, TransitionCallbacks } from '../types'
+import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
@@ -29,7 +30,7 @@ type TransitionItemProps = ClassTransitionProps &
     appear?: boolean | undefined
     unmount?: boolean | undefined
     /** Live: the animation-end deadline is re-armed per cycle. */
-    timeout?: number | (() => number | undefined) | undefined
+    timeoutMs?: number | (() => number | undefined) | undefined
     delay?: number | undefined
     children: VNode
   }
@@ -114,7 +115,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const appear = props.appear ?? false
   const unmount = props.unmount ?? true
   // Accessor: resolved inside `useAnimationEnd`'s watch, once per active cycle.
-  const timeout = () => resolveLive(props.timeout) ?? 5000
+  const timeout = () => resolveLive(props.timeoutMs) ?? 5000
 
   const reducedMotion = useReducedMotion()
   const { stage, ref: stateRef, shouldMount, complete } = useTransitionState({
@@ -122,14 +123,13 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
     appear,
   })
 
-  const elementRef = createRef<HTMLElement>()
+  const shown = animatedElement(stage)
+  const elementRef = shown.ref
   // The child's own `ref` (callback or object) is forwarded: `cloneVNode` below
   // sets `ref: mergedRef` over the child's props, which would otherwise drop it.
-  const mergedRef = mergeRefs(
-    elementRef,
-    stateRef,
-    consumerRef<HTMLElement>((child?.props ?? {}) as Record<string, unknown>),
-  )
+  // The stand-in of `unmount={false}` is not the element that is animated: only the user's `ref` gets it.
+  const ownRef = consumerRef<HTMLElement>((child?.props ?? {}) as Record<string, unknown>)
+  const mergedRef = mergeRefs(elementRef, stateRef, ownRef)
 
   // The four callbacks are read at the POINT OF CALL (`readCallbacks(props)` /
   // `readLive(props, …)` below), never captured here: StaggerRenderer and
@@ -158,8 +158,8 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
 
   useAnimationEnd({
     ref: elementRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: timeout,
     onEnd: () => {
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}),
       // so the `else` is necessarily the leaving case — a plain `else` avoids
@@ -175,7 +175,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   })
 
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const el = elementRef.current
       if (!el) return
@@ -229,7 +229,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
           unmount
             ? null
             : cloneVNode(child, {
-                ref: mergedRef,
+                ref: ownRef,
                 style: mergeStyles(
                   decorationStyle((child?.props ?? {}) as object),
                   { display: 'none' },

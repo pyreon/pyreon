@@ -55,14 +55,42 @@ node dist/index.js      # the emitted server serves SSR + static assets, hydrate
 
 The build copies the production template (`dist/server/template.html`, with hashed asset refs) so the served pages hydrate. Assets under the build's `assetsDir` get a 1-year immutable cache.
 
-**Set `ORIGIN` in production** (`ORIGIN=https://example.com node dist/index.js`; the Bun and Deno runners read it too). Without it the self-hosted runners take the request's origin from the client's `Host` header, and anything on the server that resolves against that origin follows the client: a relative `fetch('/api/…')` during SSR under `@pyreon/http`'s `runWithRequest`, a loader that builds `new URL('/api', ctx.url)`, or the server-action origin check. A request with `Host: 127.0.0.1:6379` would make such a fetch hit an internal service and render its answer back. With `ORIGIN` set, `Host` and `X-Forwarded-Proto` no longer shape the request URL; an invalid value stops the server at startup. Vercel, Netlify and Cloudflare route by host before your code runs, so they do not need it.
+**Set `ORIGIN`** to your app's own address (`ORIGIN=https://example.com node dist/index.js`; the Bun and Deno runners read it too). Relative URLs on the server go to that host, in an `@pyreon/http` client under `runWithRequest` and in `new URL('/api', ctx.url)` in a loader. Behind a proxy that ends TLS it also tells the server that the request was https, which `Strict-Transport-Security` needs. An invalid value stops the server at startup. Vercel, Netlify and Cloudflare route by host before your code runs, so they do not need it.
 
 ## Caching, headers, env
 
 - **CDN adapters** scope a 1-year `immutable` rule to `<base><assetsDir>/*` (your hashed chunks).
-- **CSP** — `cspMiddleware({ directives })` with `useNonce()` for inline scripts (both from `@pyreon/zero/csp`).
+- **Security headers** are on by default, on the server's answers and on static files; `zero({ security })` changes them. See [Security Headers](/docs/zero#security-headers) and the next section for hosts that read no configuration file.
+- **Compression** is on by default on Node and Bun; the other platforms compress themselves. `zero({ compression: false })` turns it off when your proxy compresses.
+- **CSP with a nonce** — `cspMiddleware({ directives })` with `useNonce()` for inline scripts (both from `@pyreon/zero/csp`).
 - **Env validation** — `validateEnv({ PORT: 3000, API_KEY: String })`; `publicEnv()` for the client-safe subset (both from `@pyreon/zero/env`).
-- **ISR revalidation** — `Adapter.revalidate(path)` per platform (Vercel POSTs to a handler, Cloudflare purges the edge cache, Netlify triggers a build hook).
+- **Fresh pages on demand** — [`revalidateHandler`](/docs/ssg#revalidatehandler) for a webhook, and [`Adapter.revalidate(path)`](/docs/ssg#adapter-revalidatepath) to ask the host.
+
+## Security headers on a static host
+
+`dist/_headers` holds them for Cloudflare Pages, Netlify and every host that reads that file; for Vercel they are in the adapter's output. A server that reads neither needs them in its own configuration. The `static` build prints the lines for your `security` settings; with the defaults they are:
+
+```nginx title="nginx"
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)" always;
+add_header X-Frame-Options "DENY" always;
+add_header Content-Security-Policy "object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'" always;
+```
+
+```text title="Caddyfile"
+header {
+  X-Content-Type-Options "nosniff"
+  Referrer-Policy "strict-origin-when-cross-origin"
+  Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
+  X-Frame-Options "DENY"
+  Content-Security-Policy "object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'"
+}
+```
+
+An nginx `location` block with an `add_header` of its own inherits none of these: repeat them there. Add `Strict-Transport-Security "max-age=31536000"` in the https server block once every page works over https. GitHub Pages cannot send custom headers.
+
+A `mode: 'spa'` app on Vercel is served from `dist/` without the adapter: the build prints the `headers` block for your `vercel.json`.
 
 ## Common pitfalls
 

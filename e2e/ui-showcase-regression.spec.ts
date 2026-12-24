@@ -694,7 +694,7 @@ test.describe('ui-showcase — inversed PyreonUI nesting', () => {
     await page.goto('/test/reactive-providers')
 
     // The demo renders a ModeProbe inside each provider that prints the
-    // resolved mode via `useMode()`. We assert against the probe text
+    // resolved mode via `useColorMode()`. We assert against the probe text
     // directly — Button-class differences are theme-dependent (a Button
     // with mode-invariant primary state would have identical classes
     // even though the mode context correctly flipped). The probe is
@@ -723,11 +723,11 @@ test.describe('ui-showcase — runtime mode prop change', () => {
   // invocations to 27 actual.
   //
   // Each remount of the swappable `<PyreonUI mode={mode()}>` created
-  // a fresh `modeComputed` and pushed a new `ModeContext` frame. The
+  // a fresh `modeComputed` and provided a new mode context. The
   // ModeProbe's text-binding subscribed to one of these computeds
   // during its initial run; later, signal toggles would notify a
   // DIFFERENT computed than the one the binding read in re-runs, so
-  // `useMode()` returned a cached stale value. PyreonUI's primitive
+  // the probe returned a cached stale value. PyreonUI's primitive
   // worked correctly in isolation (covered by unit tests), but the
   // remount loop poisoned subscription topology end-to-end.
   //
@@ -818,7 +818,7 @@ test.describe('ui-showcase — dark mode', () => {
     // We don't want to lock in a strict assertion if the theme
     // genuinely doesn't flip these surfaces. So we read both ways
     // and assert a known mode-aware artefact: the framework should
-    // update PyreonUI's internal `useMode()` signal, surfaced via a
+    // update PyreonUI's color mode, surfaced via a
     // `<html>` `data-pyreon-mode` attribute when the framework sets
     // one, or simply the matchMedia response. As a final fallback,
     // assert that re-emulating LIGHT after DARK round-trips back

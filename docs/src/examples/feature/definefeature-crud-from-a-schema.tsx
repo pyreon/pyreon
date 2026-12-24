@@ -53,7 +53,7 @@ function NewTask() {
     <form class="col" noValidate onSubmit={form.handleSubmit}>
       <tasks.Field form={form} name="title" label="New task" class="col" />
       <div class="row">
-        <button type="submit" disabled={form.isSubmitting()}>
+        <button type="submit" disabled={form.pending()}>
           Create
         </button>
       </div>

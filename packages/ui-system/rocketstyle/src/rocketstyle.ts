@@ -1,5 +1,6 @@
 import { mergeProps } from '@pyreon/core'
-import { _mergePropsOmit } from '@pyreon/core/internal'
+import { _mergePropsOmit, _renderAppComponent } from '@pyreon/core/internal'
+import { runUntracked } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import {
   compose,
@@ -28,6 +29,7 @@ import { getDimensionsMap } from './utils/dimensions'
 import { createStaticsChainingEnhancers, createStaticsEnhancers } from './utils/statics'
 import { calculateStyles } from './utils/styles'
 import { getDimensionThemes, getParamsTheme, getTheme, getThemeByMode, getThemeFromChain } from './utils/theme'
+import { warnUnknownValues, warnWrongShape } from './utils/warnUnknownValues'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -153,6 +155,37 @@ const readParams = (
   return { key, values }
 }
 
+/** The memo-key segment of the active dimension values. */
+const dimensionKey = (dimensions: Record<string, unknown>, state: Record<string, unknown>): string => {
+  let key = ''
+  for (const dimName in dimensions) {
+    const v = state[dimName]
+    // Multi-key dimensions (e.g. variant={['primary', 'rounded']}) are
+    // arrays. The key keeps the list order: the slices merge in it, so
+    // `['a','b']` and `['b','a']` are two different looks.
+    if (Array.isArray(v)) {
+      key += '|' + v.join(',')
+    } else {
+      // String/number/boolean serialize directly. Anything else (including
+      // undefined / objects) gets a typeof tag so we don't collide.
+      // The `'~' + typeof v` arm is DEFENSIVE: `_calculateStylingAttrs`
+      // only ever resolves a non-multi dimension to a string/number (kept
+      // verbatim) or undefined (non-primitive props are coerced to
+      // undefined) — never a plain object/function/symbol — so that final
+      // arm is structurally unreachable. Kept as a collision guard.
+      key +=
+        '|' +
+        (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+          ? String(v)
+          : /* v8 ignore next */ v === undefined
+            ? ''
+            : '~' + typeof v)
+    }
+  }
+
+  return key
+}
+
 // @ts-expect-error
 const rocketComponent: RocketComponent = (options) => {
   const { component, styles } = options
@@ -185,12 +218,11 @@ const rocketComponent: RocketComponent = (options) => {
   // without it — with no unistyle in the graph the fallback emits nothing, so a
   // bare-rocketstyle app is exactly as styled as before.
   const effectiveStyles = styles && styles.length > 0 ? styles : [defaultThemeBridge]
-  const STYLED_COMPONENT =
-    (component.IS_ROCKETSTYLE ?? options.styled !== true)
-      ? component
-      : styled(component, { layer: 'rocketstyle' })`
-          ${calculateStyles(effectiveStyles)};
-        `
+  const STYLED_COMPONENT = component.IS_ROCKETSTYLE
+    ? (props: Record<string, unknown>) => _renderAppComponent(component, props)
+    : styled(component, { layer: 'rocketstyle' })`
+        ${calculateStyles(effectiveStyles)};
+      `
 
   // --------------------------------------------------------
   // COMPONENT - Final component to be rendered
@@ -263,6 +295,8 @@ const rocketComponent: RocketComponent = (options) => {
   type RsMemoEntry = { readonly rocketstyle: object; readonly rocketstate: object }
   const _rsMemo = new WeakMap<object, SizedMap<string, RsMemoEntry>>()
   const RS_MEMO_CAP = 128
+  // Dev only: the unknown dimension values already reported (bounded, see warnUnknownValues).
+  const _reported = process.env.NODE_ENV !== 'production' ? new Set<string>() : undefined
 
   // --------------------------------------------------------
   // COMPOSE - high-order components
@@ -281,7 +315,8 @@ const rocketComponent: RocketComponent = (options) => {
     // --------------------------------------------------
     // hover - focus - pressed state passed via context from parent component
     // --------------------------------------------------
-    const localCtx = useLocalContext(options.consumer)
+    const readLocalCtx = useLocalContext(options.consumer)
+    const localCtx = options.consumer ? runUntracked(readLocalCtx) : readLocalCtx()
 
     // --------------------------------------------------
     // general theme and theme mode dark / light passed in context
@@ -308,7 +343,7 @@ const rocketComponent: RocketComponent = (options) => {
     const initialBaseTheme = (() => {
       const helper = ThemeManager.baseTheme
       if (!helper.has(initialTheme)) {
-        helper.set(initialTheme, getThemeFromChain(options.theme, initialTheme))
+        helper.set(initialTheme, getThemeFromChain(options.theme, initialTheme, options.inversed))
       }
       return helper.get(initialTheme)
     })()
@@ -347,11 +382,6 @@ const rocketComponent: RocketComponent = (options) => {
     // call hits cache, but not referenced directly.
     void initialBaseTheme
     void initialDimensionThemes
-
-    // Capture pseudo from localCtx once at setup — pseudo properties are
-    // getters (from createLocalProvider) that read signals lazily.
-    // Passing them through preserves reactivity without subscribing here.
-    const localPseudo = localCtx?.pseudo
 
     // --------------------------------------------------
     // Shared accessor resolver.
@@ -398,36 +428,24 @@ const rocketComponent: RocketComponent = (options) => {
       // `rocketstateRaw[dimName]` gives the resolved string and partitions
       // them correctly.
       // Resolved from props (not localCtx which has pseudo getters).
-      const rocketstateRaw = _calculateStylingAttrs({ props: pickStyledAttrs(propsRec, reservedPropNames), dimensions })
+      const activeValues = (source: Record<string, unknown>) =>
+        _calculateStylingAttrs({ props: pickStyledAttrs(source, reservedPropNames), dimensions })
+      const rocketstateRaw = activeValues(propsRec)
+      // What the consumer takes from the parent, read here so it is tracked.
+      // The component's own value (a prop or an `.attrs()` default) wins.
+      const fromParent = readLocalCtx()
+      const localPseudo = fromParent.pseudo
+      if (options.consumer) {
+        const parentValues = activeValues(fromParent)
+        for (const dimName in dimensions) rocketstateRaw[dimName] ??= parentValues[dimName]
+      }
+
+      if (process.env.NODE_ENV !== 'production' && _reported) warnWrongShape(componentName, rocketstateRaw, propsRec, dimensions as Record<string, Record<string, unknown>>, _reported)
 
       // Build key: mode | dimensionValues | pseudoState. Reading dimension
       // props + pseudo signals here tracks them in the surrounding computed
       // so any change re-runs us with a different key.
-      let key = mode as string
-      for (const dimName in dimensions) {
-        const v = rocketstateRaw[dimName]
-        // Multi-key dimensions (e.g. variant={['primary', 'rounded']}) are
-        // arrays. Sort + join so equivalent sets hash identically; without
-        // this both `['a','b']` and `['b','a']` would produce different keys.
-        if (Array.isArray(v)) {
-          key += '|' + (v.length === 0 ? '' : (v as unknown[]).slice().sort().join(','))
-        } else {
-          // String/number/boolean serialize directly. Anything else (including
-          // undefined / objects) gets a typeof tag so we don't collide.
-          // The `'~' + typeof v` arm is DEFENSIVE: `_calculateStylingAttrs`
-          // only ever resolves a non-multi dimension to a string/number (kept
-          // verbatim) or undefined (non-primitive props are coerced to
-          // undefined) — never a plain object/function/symbol — so that final
-          // arm is structurally unreachable. Kept as a collision guard.
-          key +=
-            '|' +
-            (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
-              ? String(v)
-              : /* v8 ignore next */ v === undefined
-                ? ''
-                : '~' + typeof v)
-        }
-      }
+      let key = mode + dimensionKey(dimensions, rocketstateRaw)
       for (const k of ALL_PSEUDO_KEYS) {
         const propV = readPseudoProp(propsRec, k)
         const localV = localPseudo?.[k as keyof typeof localPseudo]
@@ -466,7 +484,7 @@ const rocketComponent: RocketComponent = (options) => {
         if (process.env.NODE_ENV !== 'production')
           _countSink.__pyreon_count__?.('rocketstyle.localThemeManager.hit')
       } else {
-        baseThemeHelper.set(theme, getThemeFromChain(options.theme, theme))
+        baseThemeHelper.set(theme, getThemeFromChain(options.theme, theme, options.inversed))
       }
       const baseTheme = baseThemeHelper.get(theme)
 
@@ -478,6 +496,9 @@ const rocketComponent: RocketComponent = (options) => {
         dimHelper.set(theme, getDimensionThemes(theme, options))
       }
       const themes = dimHelper.get(theme)
+      if (process.env.NODE_ENV !== 'production' && _reported) {
+        warnUnknownValues(componentName, rocketstateRaw, themes, () => getDimensionThemes(theme, options, true), _reported)
+      }
 
       // Resolve mode-specific theme. Under cssVariables the chains contain
       // NO branded mode callbacks (the var-pair factory already returned
@@ -514,8 +535,10 @@ const rocketComponent: RocketComponent = (options) => {
         baseTheme: currentModeBaseTheme,
         transformKeys: options.transformKeys,
         appTheme: theme,
-        params: paramValues && getParamsTheme(options.params!, paramValues.values, theme, mode, cssVarsOn),
+        params: paramValues && getParamsTheme(options.params!, paramValues.values, theme, mode, options.inversed),
         multiKeys: options.multiKeys,
+        mode,
+        inversed: options.inversed,
       })
 
       // $rocketstate carries dimension state + pseudo flags so the styler

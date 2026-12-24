@@ -1,5 +1,8 @@
+import { _appComponent } from './app-component'
+import { nativeCompat } from './compat-marker'
 import { batch, runUntracked, signal } from '@pyreon/reactivity'
 import { h } from './h'
+import { _loadOutsideRequest } from './load-outside-request'
 import { useContext } from './context'
 import { type LazyComponent, SuspenseBoundaryContext } from './suspense'
 import type { ComponentFn, Props, VNodeChild } from './types'
@@ -89,7 +92,7 @@ export function lazy<P extends object>(
     // accessor re-run.
     let pending: Promise<{ default: ComponentFn<P> }>
     try {
-      pending = runUntracked(load)
+      pending = runUntracked(() => _loadOutsideRequest(load))
     } catch (e) {
       // A loader that throws synchronously fails this attempt like a
       // rejection, instead of leaving it marked in flight forever.
@@ -119,7 +122,7 @@ export function lazy<P extends object>(
     return f !== null && !inFlight ? f : null
   }
 
-  const wrapper = ((props: P) => {
+  const wrapper = nativeCompat((props: P) => {
     const settled = start()
     // Already failed at setup: throw synchronously, so a `<Suspense>` /
     // `<ErrorBoundary>` / `renderToString` sees it the way it sees any
@@ -147,7 +150,7 @@ export function lazy<P extends object>(
       }
       const comp = loaded()
 
-      return comp ? h(comp as ComponentFn, props as Props) : null
+      return comp ? h(_appComponent(comp as ComponentFn), props as Props) : null
     }
   }) as PreloadableLazyComponent<P>
 

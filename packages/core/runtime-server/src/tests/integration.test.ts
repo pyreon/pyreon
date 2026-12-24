@@ -11,8 +11,8 @@ import {
 import { signal } from '@pyreon/reactivity'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 
-async function collectStream(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const chunks: string[] = []
   while (true) {
     const { done, value } = await reader.read()
@@ -183,8 +183,9 @@ describe('SSR integration — renderToStream', () => {
     // the source does.)
     const caller = new AbortController()
     const detached = vi.spyOn(caller.signal, 'removeEventListener')
-    const stream = renderToStream(vnode, { signal: caller.signal })
-    const reader = stream.getReader()
+    const reader = renderToStream(vnode, { signal: caller.signal }).getReader()
+    // Behind a pipe the cancel would arrive a few turns later.
+    const decoder = new TextDecoder()
 
     // Drain chunks until we see the fallback (the `__NS` setup script
     // is emitted first, then the per-boundary fallback HTML). Then
@@ -195,7 +196,7 @@ describe('SSR integration — renderToStream', () => {
     while (!collected.includes('fallback-shown') && Date.now() - start < 1000) {
       const chunk = await reader.read()
       if (chunk.done) break
-      collected += String(chunk.value)
+      collected += decoder.decode(chunk.value, { stream: true })
     }
     expect(collected).toContain('fallback-shown')
 
@@ -236,7 +237,7 @@ describe('SSR integration — renderToStream', () => {
       )
 
     const stream = renderToStream(h(App, null))
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     const chunks: string[] = []
     while (true) {
       const { done, value } = await reader.read()

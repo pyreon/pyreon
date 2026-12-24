@@ -73,6 +73,7 @@ setStoreRegistryProvider(() => als.getStore()) // undefined: no scope of yours`,
     'SSR isolation per request, automatic with @pyreon/runtime-server; setStoreRegistryProvider() for a registry of your own',
     'Devtools subpath export — live registry introspection (getRegisteredStores/getStoreById/onStoreChange)',
     'Persistence by composition — return useStorage() signals from setup (no persist middleware needed)',
+    'resetScope(\'user\') ends every store at sign-out; `{ perUser: false }` keeps one',
   ],
   api: [
     {
@@ -94,12 +95,15 @@ store.increment()   // reactive update
 patch({ count: 42 })
 
 // Never serialized into the page, never seeded from it:
-const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })`,
+const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
+
+// Not the signed-in user's: resetScope('user') leaves it alone.
+const useSidebar = defineStore('sidebar', () => ({ open: signal(true) }), { perUser: false })`,
       mistakes: [
         'Calling `useCounter()` expecting a new instance — stores are singletons by ID. The setup runs once; the registry returns the same `StoreApi` for every later call with that ID until `resetStore(id)` / `resetAllStores()`',
         'Reading `store.count` without calling it — signals are functions; use `store.count()` to read',
         'Calling `store.count.set()` for multi-field updates instead of `patch()` — separate `.set()` calls each notify subscribers; `patch()` batches them into ONE `type: "patch"` mutation',
-        'Forgetting `dispose()` / `resetAllStores()` in tests — the store persists in the global registry across test cases, leaking state into the next test. Put `afterEach(() => resetAllStores())` in setup',
+        'Tests without the `@pyreon/testing/vitest` setup file and without a reset — the store persists in the global registry across test cases, leaking state into the next test. Add the setup file, or `afterEach(() => resetAllStores())`',
         'Returning a non-signal, non-function value from `setup` (a plain object/array) and expecting it to be reactive — only signals become tracked state. Classification is duck-typed: signals = `.set` + `.peek`, computeds = `.dispose` (and not a signal), everything-else-callable = action. A plain object is none of these and is passed through inert',
         'Mutating state by reassigning `store.count` — it is a frozen accessor; write via `store.increment()` (an action) or `patch({ count })`. Direct property assignment is silently ineffective',
         'Passing a schema config (`{ schema, initial }`) to `defineStore` — schema-validated stores are `defineSchemaStore(id, config)`. `defineStore` takes a setup function only (dev builds throw with this pointer)',
@@ -198,7 +202,7 @@ deepPatch({ prefs: { theme: 'dark', density: 'compact' } })  // full nested obje
       name: 'SchemaStoreConfig',
       kind: 'type',
       signature:
-        'interface SchemaStoreConfig<S, U> { schema: S; initial: InferSchema<S>; setup?: (ctx: SchemaStoreContext<InferSchema<S>>) => U; onValidationError?: (issues: SchemaIssue[], op: "set" | "patch" | "init") => void }',
+        'interface SchemaStoreConfig<S, U> { schema: S; initial: InferSchema<S>; setup?: (ctx: SchemaStoreContext<InferSchema<S>>) => U; onValidationError?: (issues: FieldIssue[], op: "set" | "patch" | "init") => void }',
       summary:
         "Config object passed as the 2nd arg of the schema-mode `defineStore` overload. `schema` accepts either a Pyreon `TypedSchemaAdapter` (from `@pyreon/validation`) or a Standard Schema-compliant instance — duck-typed at runtime. `initial` is validated once at definition time; the parsed (coerced) value is written to signals. `setup` (optional) runs once at store-creation; it receives the per-field signals + validated mutation helpers. `onValidationError`, if provided, replaces the default throw-on-invalid behavior — useful for non-fatal UX (e.g. show a toast instead of crashing the render).",
       example: `defineSchemaStore('user', {
@@ -265,9 +269,9 @@ dispose()    // teardown + registry removal`,
     {
       name: 'addStorePlugin',
       kind: 'function',
-      signature: '(plugin: StorePlugin) => void  // StorePlugin: (api) => void | (() => void)',
+      signature: '(plugin: StorePlugin) => () => void  // StorePlugin: (api) => void | (() => void)',
       summary:
-        "Register a global store plugin. The plugin runs ONCE per store, at first creation of that store, receiving its full `StoreApi` — for logging, persistence, devtools, etc. Runs for every store created AFTER registration. A plugin may RETURN a cleanup function — it runs on that store's `dispose()` (for external resources: timers, sockets, sync loops); `effect()`/`computed()` created in the plugin body need no cleanup because plugins run inside the store's effect scope (auto-disposed). Plugin throws are caught and (dev-only) `console.warn`ed so one bad plugin cannot break store creation — but in production a throwing plugin fails completely silently. The plugin chain is uncached: cost is O(stores × plugins) across all fresh store creations.",
+        "Register a global store plugin. The plugin runs ONCE per store, at first creation of that store, receiving its full `StoreApi` — for logging, persistence, devtools, etc. Runs for every store created AFTER registration. The returned function removes the plugin again, for a test or a hot reload. A plugin may RETURN a cleanup function — it runs on that store's `dispose()` (for external resources: timers, sockets, sync loops); `effect()`/`computed()` created in the plugin body need no cleanup because plugins run inside the store's effect scope (auto-disposed). Plugin throws are caught and (dev-only) `console.warn`ed so one bad plugin cannot break store creation — but in production a throwing plugin fails completely silently. The plugin chain is uncached: cost is O(stores × plugins) across all fresh store creations.",
       example: `// Register BEFORE any store hook is first called.
 addStorePlugin((api) => {
   api.subscribe((mutation) => {
@@ -308,7 +312,7 @@ setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
       kind: 'function',
       signature: '(id: string) => void',
       summary:
-        'Remove ONE store from the registry by ID. The next call to that store hook re-runs `setup` from scratch, producing a brand-new `StoreApi`. For per-test isolation and HMR. Does NOT dispose the old instance or notify its subscribers — it just detaches it from the registry.',
+        'Remove ONE store from the registry by ID. The next call to that store hook re-runs `setup` from scratch, producing a brand-new `StoreApi`. For per-test isolation and HMR. It disposes the old instance: its effects and plugin cleanups end.',
       example: `resetStore('counter') // next useCounter() call builds a fresh store`,
       mistakes: [
         'Expecting components/closures holding the OLD `StoreApi` to pick up the new one — they keep operating on the now-orphaned old instance. `resetStore` only affects what the NEXT hook call resolves',
@@ -323,10 +327,10 @@ setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
       kind: 'function',
       signature: '() => void',
       summary:
-        'Clear the ENTIRE store registry. Every subsequent store hook call creates a fresh instance. Primary use: test cleanup (the canonical `afterEach`) and forcing a clean slate. Like `resetStore`, it detaches — it does not dispose old instances or notify their subscribers.',
+        'Clear the ENTIRE store registry. Every subsequent store hook call creates a fresh instance. Primary use: test cleanup (the canonical `afterEach`) and forcing a clean slate. Like `resetStore`, it disposes each store: its effects and plugin cleanups end.',
       example: `afterEach(() => resetAllStores()) // canonical test isolation`,
       mistakes: [
-        'Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. `afterEach(() => resetAllStores())` is mandatory boilerplate',
+        'Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. The `@pyreon/testing/vitest` setup file does it after each test; without it, write `afterEach(() => resetAllStores())`',
         'Expecting it to also clear registered plugins — `addStorePlugin` registrations are global and survive `resetAllStores()`. Stores re-created afterward still run the previously-registered plugins',
         'Calling it mid-render in a live app — every component holding a destructured store keeps its orphaned instance while new hook calls build fresh ones; you get a split-brain UI. This is a test/SSR-isolation tool, not runtime state management',
         'Calling it per request for SSR isolation — it is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight) and unnecessary: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry',
@@ -460,6 +464,10 @@ export const useCounter = defineStore('counter', () => {
     {
       label: 'HMR / same-id redefinition',
       note: 'Redefining a store id from a DIFFERENT setup function dev-warns once per id: the registered instance keeps the OLD setup (state preserved, edited actions/computeds silently inert) until `resetStore(id)` or a full reload.',
+    },
+    {
+      label: 'Sign-out',
+      note: 'A store belongs to the signed-in user: `resetScope(\'user\')` (from `@pyreon/reactivity`) sets its values back, disposes it and drops it, and the next `useX()` runs `setup()` again. A store kept in a variable stays the old, emptied one, and a write to it is dropped: call `useX()` where you use it. `defineStore(id, setup, { perUser: false })` keeps a store every user of the browser shares. Create the signals of a store inside `setup()`.',
     },
   ],
 })

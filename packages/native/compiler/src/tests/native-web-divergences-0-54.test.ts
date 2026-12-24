@@ -310,7 +310,7 @@ describe('4 — a destructured element tested for absence reads nil-safely', () 
     const code = transform(destructure, { target: 'swift' }).code
     const fns = [extractTopLevel(code, /^func pair\(/), extractTopLevel(code, /^func firstLen\(/)].join('\n')
     const out = runSwift(
-      `${fns}\nprint([pair([]), pair(["x"]), pair(["x", "y"]), String(firstLen([])), String(firstLen(["abc"]))].joined(separator: "|"))`,
+      `${runtimeFile('swift', 'PyreonNumber')}\n${fns}\nprint([pair([]), pair(["x"]), pair(["x", "y"]), String(firstLen([])), String(firstLen(["abc"]))].joined(separator: "|"))`,
     )
     expect(out).toBe(expected)
   }, 180_000)

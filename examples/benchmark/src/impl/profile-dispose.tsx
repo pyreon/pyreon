@@ -18,7 +18,7 @@
  *   C_noBind   component + effect() + STATIC text
  *   D_bare     component +            STATIC text
  *   E_noComp   NO components — 500 plain <span> vnodes via mount()
- *   F_scope    NO DOM — 500 bare effect()s in one EffectScope, scope.stop()
+ *   F_scope    NO DOM — 500 bare effect()s in one EffectScope, scope.dispose()
  *   G_solid    SolidJS's equivalent, for the mechanism comparison
  *
  * Differences:
@@ -188,7 +188,7 @@ export function setupDisposeProfile(hosts: Record<string, HTMLElement>): void {
             })
           }
         })
-        return () => scope.stop()
+        return () => scope.dispose()
       },
     },
     // Same component as arm B; the prop is the SIGNAL, not a wrapper.

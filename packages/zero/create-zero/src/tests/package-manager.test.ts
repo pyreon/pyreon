@@ -25,13 +25,30 @@ describe('next steps use the package manager the scaffolder was invoked with', (
   })
 
   it('prints each tool’s own install and dev commands', () => {
-    expect(nextSteps('my-app', 'npm', 'app')).toEqual(['cd my-app', 'npm install', 'npm run dev'])
-    expect(nextSteps('my-app', 'pnpm', 'app')).toEqual(['cd my-app', 'pnpm install', 'pnpm run dev'])
-    expect(nextSteps('my-app', 'yarn', 'blog')).toEqual(['cd my-app', 'yarn install', 'yarn run dev'])
-    expect(nextSteps('my-app', 'bun', 'dashboard')).toEqual(['cd my-app', 'bun install', 'bun run dev'])
+    const project: Parameters<typeof nextSteps>[0] = { name: 'my-app', template: 'app', integrations: [] }
+    expect(nextSteps(project, 'npm')).toEqual(['cd my-app', 'npm install', 'npm run dev'])
+    expect(nextSteps(project, 'pnpm')).toEqual(['cd my-app', 'pnpm install', 'pnpm run dev'])
+    expect(nextSteps(project, 'yarn')).toEqual(['cd my-app', 'yarn install', 'yarn run dev'])
+    expect(nextSteps(project, 'bun')).toEqual(['cd my-app', 'bun install', 'bun run dev'])
   })
 
   it('keeps bun for the monorepo template, whose root scripts call `bun run --filter`', () => {
-    expect(nextSteps('mono', 'npm', 'monorepo')).toEqual(['cd mono', 'bun install', 'bun run dev'])
+    expect(nextSteps({ name: 'mono', template: 'monorepo', integrations: [] }, 'npm')).toEqual([
+      'cd mono',
+      'bun install',
+      'bun run dev',
+    ])
+  })
+
+  it('has a step for the keys of an integration, before the app starts', () => {
+    expect(nextSteps({ name: 'my-app', template: 'dashboard', integrations: ['supabase'] }, 'npm')).toEqual([
+      'cd my-app',
+      'npm install',
+      'cp .env.example .env.local  (then fill in the keys)',
+      'npm run dev',
+    ])
+    expect(nextSteps({ name: 'mono', template: 'monorepo', integrations: ['email'] }, 'npm')).toContain(
+      'cp apps/web/.env.example apps/web/.env.local  (then fill in the keys)',
+    )
   })
 })

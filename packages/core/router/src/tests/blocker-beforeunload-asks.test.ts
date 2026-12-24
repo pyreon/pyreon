@@ -34,7 +34,7 @@ const mounted: (() => void)[] = []
 function mountBlocker(fn: BlockerFn, options?: BlockerOptions) {
   const router = createRouter({ routes, url: '/' })
   setActiveRouter(router as never)
-  let handle: { remove: () => void } | undefined
+  let handle: { dispose: () => void } | undefined
   const Comp = () => {
     handle = useBlocker(fn, options)
     return null
@@ -129,8 +129,8 @@ describe('useBlocker — beforeunload asks the blockers', () => {
   test('a double remove does not evict another blocker', () => {
     const a = mountBlocker(() => true)
     const b = mountBlocker(() => false)
-    b.handle.remove()
-    b.handle.remove()
+    b.handle.dispose()
+    b.handle.dispose()
     expect(unloadPrompts(), 'a is still registered').toBe(true)
     a.unmount()
     b.unmount()

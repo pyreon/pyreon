@@ -4,15 +4,16 @@
 // module-init block registers `globalThis.__PYREON_STYLER_FLUSH__` — the
 // streaming-SSR hook `@pyreon/runtime-server` reads (without a hard
 // `runtime-server → styler` dependency). This test exercises that registered
-// callback (the `() => sheet.flushSSRPending()` arrow), which the happy-dom
-// suite cannot reach because `document` is defined there so registration is
-// skipped.
+// callback, which the happy-dom suite cannot reach because `document` is
+// defined there so registration is skipped.
 import { describe, expect, it } from 'vitest'
 import { sheet } from '../sheet'
 
+type FlushSeam = { __PYREON_STYLER_FLUSH__?: () => readonly [variables: string, rules: string] }
+
 describe('sheet — SSR streaming flush global (node env)', () => {
   it('registers __PYREON_STYLER_FLUSH__ on the singleton sheet', () => {
-    const flush = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string }).__PYREON_STYLER_FLUSH__
+    const flush = (globalThis as FlushSeam).__PYREON_STYLER_FLUSH__
     expect(typeof flush).toBe('function')
   })
 
@@ -20,11 +21,22 @@ describe('sheet — SSR streaming flush global (node env)', () => {
     // Reset so the watermark + buffer start clean for this assertion.
     sheet.reset()
     sheet.injectRules(['.pyr-flush{color:red}'], 'flush-global-key')
-    const flush = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string }).__PYREON_STYLER_FLUSH__!
-    const out = flush()
-    expect(out).toContain('.pyr-flush{color:red}')
+    const flush = (globalThis as FlushSeam).__PYREON_STYLER_FLUSH__!
+    expect(flush()).toEqual(['', '.pyr-flush{color:red}'])
     // Idempotent watermark — a second flush returns nothing new.
-    expect(flush()).toBe('')
+    expect(flush()).toEqual(['', ''])
+  })
+
+  it('hands the root variables over apart from the rules, and again only when they changed', () => {
+    sheet.reset()
+    sheet.injectRules(['.pyr-vars{color:red}'], 'flush-vars-key')
+    sheet.setRootVariables(':root{--px-a:1}')
+    const flush = (globalThis as FlushSeam).__PYREON_STYLER_FLUSH__!
+    expect(flush()).toEqual([':root{--px-a:1}', '.pyr-vars{color:red}'])
+    sheet.setRootVariables(':root{--px-a:1}')
+    expect(flush()).toEqual(['', ''])
+    sheet.setRootVariables(':root{--px-a:2}')
+    expect(flush()).toEqual([':root{--px-a:2}', ''])
   })
 })
 
@@ -67,10 +79,10 @@ describe('sheet — SSR string-mode collect global (node env)', () => {
     sheet.reset()
     sheet.injectRules(['.pyr-both{color:red}'], 'collect-both-key')
     const collect = (globalThis as Seam).__PYREON_STYLER_COLLECT__!
-    const flush = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string }).__PYREON_STYLER_FLUSH__!
+    const flush = (globalThis as FlushSeam).__PYREON_STYLER_FLUSH__!
     expect(collect()).toContain('.pyr-both{color:red}')
     // The flush still sees the rule as pending — collect() consumed nothing.
-    expect(flush()).toContain('.pyr-both{color:red}')
-    expect(flush()).toBe('')
+    expect(flush()).toEqual(['', '.pyr-both{color:red}'])
+    expect(flush()).toEqual(['', ''])
   })
 })

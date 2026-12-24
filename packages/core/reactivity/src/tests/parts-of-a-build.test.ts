@@ -130,7 +130,7 @@ describe('a scope that has ended', () => {
   it('tells the hook when an effect asks to belong to it', () => {
     const told = vi.fn()
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
     _setStoppedScopeAddHook(told)
     try {
       scope.runInScope(() => effect(() => {}))

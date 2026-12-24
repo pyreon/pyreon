@@ -21,8 +21,10 @@
  *  - NODE_ENV=production BEFORE any import (dev paths / devtools registry are noise).
  *  - REAL pdnd build imported (element + external + auto-scroll + hitbox adapters);
  *    happy-dom registered so pdnd's real `addEventListener`-based registration runs.
- *    NOTHING is stubbed — the raw baseline calls the exact pdnd functions the
- *    wrapper calls.
+ *    NOTHING is stubbed — both paths call the same pdnd registration functions.
+ *    One difference: the raw sortable reads edges through pdnd's hitbox package,
+ *    as a hand-rolled integration would; the wrapper uses its own
+ *    `src/closest-edge.ts`. Edges are read during a drag, which no op here times.
  *  - CORRECTNESS GATE asserts both paths produce equivalent observable state +
  *    complete a full mount→unmount lifecycle before timing.
  *  - PER-(op × impl) PROCESS ISOLATION — each cell runs in its own fresh `bun`

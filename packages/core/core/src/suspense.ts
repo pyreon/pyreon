@@ -1,4 +1,5 @@
 import { isServer, signal } from '@pyreon/reactivity'
+import { _currentScope } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { provide } from './context'
 import { Fragment, h } from './h'
@@ -62,19 +63,35 @@ export function _setSuspenseHydrating(v: boolean): boolean {
 // ─── Boundary registration (the React / Vue model) ───────────────────────────
 // The boundary type and context live in `suspense-context.ts`.
 
+/**
+ * @internal True while server content is adopted. It has its data already, so a
+ * component waits for its own copy, and no boundary shows its fallback.
+ */
+export function _suspenseHydrating(): boolean {
+  return _hydrating
+}
+
 function createSuspenseBoundary(fallback: () => VNodeChild): SuspenseBoundary {
   const count = signal(0)
-  const settle = () => count.update((n) => n - 1)
   return {
-    register(settled) {
+    register(settled, scope = _currentScope()) {
       // Hydrating over server content: the server already waited for this load
       // and the DOM holds its content — the descendant's own hydration keeps
       // that content standing until the chunk lands. Showing the fallback
       // would hide exactly what hydration is adopting. The server itself never
       // needs to show anything either.
-      if (_hydrating || isServer) return
+      if (_hydrating || isServer) return undefined
+      let waits = true
+      const end = (): void => {
+        if (waits) count.update((n) => n - 1)
+        waits = false
+      }
       count.update((n) => n + 1)
-      settled.then(settle, settle)
+      settled.then(end, end)
+      // It may leave the page first, and its promise may never settle.
+      scope?.add(end)
+
+      return end
     },
     pending: count,
     fallback,

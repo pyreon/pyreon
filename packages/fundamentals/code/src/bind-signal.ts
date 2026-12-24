@@ -1,31 +1,15 @@
-import { effect } from '@pyreon/reactivity'
+import { effect, type Signal } from '@pyreon/reactivity'
 import type { EditorInstance } from './types'
-
-/**
- * A signal-shaped binding source. Accepts either a real Pyreon
- * `Signal<T>` or any object that exposes the same `() => T` reader
- * + `set(value: T) => void` writer pair (so consumers can pass
- * `flow.nodes` from `@pyreon/flow`, a custom store accessor, etc.).
- */
-export interface SignalLike<T> {
-  /** Read the current value (subscribes the calling reactive scope). */
-  (): T
-  /** Write a new value. */
-  set: (value: T) => void
-  /** Read without subscribing — optional, used by helpers if present. */
-  peek?: () => T
-}
 
 export interface BindEditorToSignalOptions<T> {
   /** Editor instance to bind. */
   editor: EditorInstance
   /**
-   * The external state to mirror. Can be a Pyreon `Signal<T>` or any
-   * `SignalLike<T>` (e.g. a wrapper around a store). The binding
-   * subscribes to it via the `()` call inside an effect, so any
-   * reactive source that supports that pattern works.
+   * The external state to mirror: a `Signal<T>`, or an object that is read
+   * with `()` and written with `set` (e.g. a wrapper around a store). The
+   * binding subscribes to it via the `()` call inside an effect.
    */
-  signal: SignalLike<T>
+  signal: (() => T) & Pick<Signal<T>, 'set'>
   /**
    * Project the external value into the editor text. Should be
    * deterministic — i.e. `serialize(parse(serialize(x))) === serialize(x)` —

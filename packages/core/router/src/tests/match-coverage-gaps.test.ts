@@ -3,37 +3,38 @@
 // fast wildcard (1108), and the general split-based lane (1120+). Each test
 // names the lane + branch it targets.
 
+import { defineSearch } from '../search'
 import { describe, expect, test } from 'vitest'
 import { resolveRoute } from '../match'
 import type { RouteRecord } from '../types'
 
 const C = () => null
 
-describe('resolveRoute — fast dynamicFirst lane validateSearch (1104)', () => {
+describe('resolveRoute — fast dynamicFirst lane search (1104)', () => {
   const routes: RouteRecord[] = [
     {
       path: '/:slug',
       component: C,
-      validateSearch: (raw: Record<string, string>) => ({ q: raw.q ?? '' }),
+      search: defineSearch((raw: Record<string, string>) => ({ q: raw.q ?? '' })),
     },
   ]
-  test('a param-first route with validateSearch applies it in the fast dynamicFirst lane', () => {
+  test('a param-first route with search applies it in the fast dynamicFirst lane', () => {
     const r = resolveRoute('/hello?q=x', routes)
     expect(r.params.slug).toBe('hello')
     expect((r.search as { q: string }).q).toBe('x')
   })
 })
 
-describe('resolveRoute — fast wildcard lane validateSearch (1117)', () => {
+describe('resolveRoute — fast wildcard lane search (1117)', () => {
   const routes: RouteRecord[] = [
     { path: '/known', component: C },
     {
       path: '*',
       component: C,
-      validateSearch: (raw: Record<string, string>) => ({ from: raw.from ?? '' }),
+      search: defineSearch((raw: Record<string, string>) => ({ from: raw.from ?? '' })),
     },
   ]
-  test('a wildcard route with validateSearch applies it', () => {
+  test('a wildcard route with search applies it', () => {
     const r = resolveRoute('/nope?from=link', routes)
     expect(r.matched.length).toBeGreaterThan(0)
     expect((r.search as { from: string }).from).toBe('link')

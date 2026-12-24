@@ -31,6 +31,8 @@ const MARK_OWNERS = new Set([
   'packages/core/runtime-dom/src/create-template.ts',
   'packages/core/runtime-dom/src/mount.ts',
   'packages/core/runtime-dom/src/template.ts',
+  // The host element of Solid's `<Portal>` is a native item.
+  'packages/tools/solid-compat/src/portal.ts',
   // Below core: a merge never goes into a VNode.
   'packages/core/reactivity/src/mergeable.ts',
 ])

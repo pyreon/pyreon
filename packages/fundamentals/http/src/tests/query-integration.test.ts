@@ -35,7 +35,7 @@ function setup(): { api: HttpClient; handle: MockHandle } {
   const handle = createMock([
     { path: '/users/1', json: { id: '1', name: 'Ada' } },
     { path: '/users', json: [{ id: '1' }, { id: '2' }] },
-    { path: '/slow', delay: 300, json: { slow: true } },
+    { path: '/slow', delayMs: 300, json: { slow: true } },
     { method: 'POST', path: '/users', status: 201, json: { id: '3', name: 'Grace' } },
   ])
   return {
@@ -54,10 +54,10 @@ function render(client: QueryClient, body: () => unknown): void {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const unmount = mount(
-    h(QueryClientProvider, { client }, () => {
+    h(QueryClientProvider, { client }, h(() => {
       body()
       return null
-    }),
+    }, null)),
     el,
   )
   cleanups.push(() => {

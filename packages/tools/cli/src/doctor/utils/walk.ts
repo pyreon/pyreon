@@ -2,8 +2,8 @@
  * Shared source-file walker for the per-file scanning gates
  * (react-patterns, pyreon-patterns, lint).
  *
- * The walker skips the standard non-source dirs (`node_modules`,
- * `dist`, `lib`, `.git`, etc.) and matches `.ts` / `.tsx` / `.js` /
+ * The walker skips the standard non-source dirs (`node_modules`, `.git`,
+ * build output, etc.) and matches `.ts` / `.tsx` / `.js` /
  * `.jsx`. Gates consume {@link collectAuditableSourceFiles} over the
  * workspace roots resolved by
  * `utils/workspace-roots.ts:resolveWorkspaceRoots` — the scan scope is
@@ -24,23 +24,16 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 
 import type { WorkspaceRoots } from './workspace-roots'
 
 const SOURCE_EXTENSIONS = new Set(['.tsx', '.jsx', '.ts', '.js'])
-const IGNORE_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'lib',
-  '.pyreon',
-  '.git',
-  '.next',
-  'build',
-])
 
-const shouldSkipDirEntry = (entry: fs.Dirent): boolean => {
+const shouldSkipDirEntry = (dir: string, entry: fs.Dirent, siblings: string[]): boolean => {
   if (!entry.isDirectory()) return false
-  return entry.name.startsWith('.') || IGNORE_DIRS.has(entry.name)
+  const { name } = entry
+  return name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, siblings)
 }
 
 const walk = (dir: string, results: string[]): void => {
@@ -51,8 +44,9 @@ const walk = (dir: string, results: string[]): void => {
     return
   }
 
+  const names = entries.map((entry) => entry.name)
   for (const entry of entries) {
-    if (shouldSkipDirEntry(entry)) continue
+    if (shouldSkipDirEntry(dir, entry, names)) continue
 
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {

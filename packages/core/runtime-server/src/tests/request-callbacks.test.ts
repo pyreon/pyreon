@@ -126,7 +126,7 @@ describe.each(kinds)('%s', (_kind, create) => {
         runWithRequestContext(
           async () => {
             if (mode === 'string') return renderToString(page(user))
-            const reader = renderToStream(page(user)).getReader()
+            const reader = renderToStream(page(user)).pipeThrough(new TextDecoderStream()).getReader()
             while (!(await reader.read()).done);
 
             return ''
@@ -149,7 +149,7 @@ describe.each(kinds)('%s', (_kind, create) => {
     await anna.end()
     await ben.run(() => from.count.set(from.count() === 1 ? 0 : 1))
     await ben.end()
-    longer.stop()
+    longer.dispose()
     expect(seen).toEqual([all('anna'), all('anna'), nobody])
   })
 
@@ -161,7 +161,7 @@ describe.each(kinds)('%s', (_kind, create) => {
     const ben = await visit('ben')
     await ben.run(() => from.count.set(1))
     await ben.end()
-    scope.stop()
+    scope.dispose()
     expect(seen).toEqual([nobody, nobody])
   })
 
@@ -267,7 +267,7 @@ describe('an error', () => {
     await anna.run(listen('anna'))
     await anna.run(() => from.count.set(1))
     expect(heard).toEqual([`the server, asked by ${nobody}`])
-    startup.stop()
+    startup.dispose()
     stop()
     await anna.end()
   })
@@ -280,7 +280,7 @@ describe('an error', () => {
     await anna.run(() => longer.runInScope(() => failing(create, from)))
     await anna.end()
     from.count.set(1)
-    longer.stop()
+    longer.dispose()
     expect(heard).toEqual([])
     expect(log.mock.calls).toEqual([[expect.stringMatching(/^\[pyreon\]/i), new Error('the callback failed')]])
   })
@@ -369,7 +369,7 @@ describe('the clean-ups of an effect', () => {
       watched(from, seen)
       return h(Suspense, { fallback: 'wait' }, h((() => new Promise(() => {})) as unknown as ComponentFn, null))
     }
-    const reader = runWithRequestContext(async () => renderToStream(h(Page, null)).getReader(), {
+    const reader = runWithRequestContext(async () => renderToStream(h(Page, null)).pipeThrough(new TextDecoderStream()).getReader(), {
       request: requestOf('anna'),
     })
     const page = await reader
@@ -395,7 +395,7 @@ test('onUpdate hooks run in the request of the effect', async () => {
   })
   await ben.run(() => from.count.set(1))
   await tick()
-  scope.stop()
+  scope.dispose()
   expect(seen).toEqual([all('anna')])
   await Promise.all([anna.end(), ben.end()])
 })
@@ -415,14 +415,14 @@ test('a late boundary: in its request until the page has ended', async () => {
   const page = await anna.run(() =>
     renderToStream(
       h('div', null, h(Suspense, { fallback: 'a' }, h(Late, null)), h(Suspense, { fallback: 'b' }, h(Slow, null))),
-    ).getReader(),
+    ).pipeThrough(new TextDecoderStream()).getReader(),
   )
   await tick(5)
   await ben.run(() => from.count.set(1))
   while (!(await page.read()).done);
   await anna.end()
   await ben.run(() => from.count.set(2))
-  longer.stop()
+  longer.dispose()
   expect(seen).toEqual(['anna', 'anna', 'nobody'])
   await ben.end()
 })
@@ -444,6 +444,114 @@ test('a page rendered inside a page keeps its own', async () => {
   await renderToString(h(Outer, null))
   expect(seen.inner).toEqual(['inner', 'inner'])
   expect(new Set(seen.outer)).toEqual(new Set(['outer']))
+})
+
+describe('two renders open in one request', () => {
+  /** A page of `user` that stays open until `end()`; `inside` runs in a component of it. */
+  const open = (user: string, mode: string, inside: () => void) => {
+    let end!: () => void
+    const wait = new Promise<null>((resolve) => (end = () => resolve(null)))
+    const Page = (): VNodeChild => {
+      provide(User, user)
+      inside()
+      return h((() => wait) as unknown as ComponentFn, null)
+    }
+    const drain = async (): Promise<void> => {
+      const reader = renderToStream(h(Page, null)).getReader()
+      while (!(await reader.read()).done);
+    }
+    const done = mode === 'string' ? renderToString(h(Page, null)) : drain()
+
+    return { end: async () => (end(), await done) }
+  }
+
+  describe.each(['string', 'stream'])('%s', (mode) => {
+    test.each(kinds)('%s runs in the one that created it, never in the other', async (_kind, create) => {
+      for (const olderFirst of [true, false]) {
+        const from = sources()
+        const seen: string[] = []
+        const note = (name: string) => () => seen.push(`${name}: ${useContext(User)}`)
+        const anna = await visit('anna')
+        const [older, newer] = await anna.run(() => {
+          create(from, note('request'))
+
+          return [open('page', mode, () => create(from, note('page'))), open('mail', mode, () => create(from, note('mail')))]
+        })
+        const written = async (): Promise<string[]> => {
+          await tick()
+          seen.length = 0
+          from.count.set(from.count.peek() === 1 ? 0 : 1)
+
+          return [...seen].sort()
+        }
+        expect(await written()).toEqual(['mail: mail', 'page: page', 'request: anna'])
+        await (olderFirst ? older : newer)!.end()
+        expect(await written()).toEqual(
+          olderFirst ? ['mail: mail', 'page: anna', 'request: anna'] : ['mail: anna', 'page: page', 'request: anna'],
+        )
+        await (olderFirst ? newer : older)!.end()
+        expect(await written()).toEqual(['mail: anna', 'page: anna', 'request: anna'])
+        await anna.end()
+      }
+    })
+
+    test('a render inside a page: each one sees what its own components provide', async () => {
+      const from = sources()
+      const seen: string[] = []
+      const watch = (name: string) => () => void effect(() => void (from.count(), seen.push(`${name}: ${here()}`)))
+      const anna = await visit('anna')
+      let mail!: ReturnType<typeof open>
+      const page = await anna.run(() =>
+        open('page', mode, () => {
+          watch('page')()
+          mail = open('mail', mode, watch('mail'))
+        }),
+      )
+      const ben = await visit('ben')
+      seen.length = 0
+      await ben.run(() => from.count.set(1))
+      expect(seen.sort()).toEqual(['mail: mail anna', 'page: page anna'])
+      await mail.end()
+      await page.end()
+      await Promise.all([anna.end(), ben.end()])
+    })
+  })
+})
+
+test('nothing keeps a render of a request that has ended, nor what it provided', async () => {
+  const from = sources()
+  const longer = effectScope()
+  const Held = createContext<object>({})
+  const provided: WeakRef<object>[] = []
+  // A computed of the application, which outlives every page that reads it.
+  const everyones = computed(() => useContext(Held))
+  // Both pages of a request are open at the same time.
+  const Late = (async () => (await tick(), 'page')) as unknown as ComponentFn
+  const Page = (): VNodeChild => {
+    const value = { of: 'a visitor' }
+    provided.push(new WeakRef(value))
+    provide(Held, value)
+    longer.runInScope(() => {
+      for (const [, create] of kinds) create(from, () => {})
+    })
+    expect(everyones()).toBe(value)
+
+    return h('p', null, h(Late, null))
+  }
+  for (let i = 0; i < 20; i++) {
+    await runWithRequestContext(async () => {
+      await Promise.all([renderToString(h(Page, null)), renderToString(h(Page, null))])
+    })
+  }
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc') as () => void
+  for (let i = 0; i < 5; i++) {
+    await tick(0)
+    gc()
+  }
+  expect(provided).toHaveLength(40)
+  expect(provided.filter((ref) => ref.deref() !== undefined)).toHaveLength(0)
+  longer.dispose()
 })
 
 test('one listener given twice is called once per write', async () => {
@@ -557,7 +665,7 @@ test('a request that has ended writes: its own callback runs in no request', asy
   })
   await anna.end()
   await late
-  longer.stop()
+  longer.dispose()
   expect(seen).toEqual(['anna', 'nobody'])
 })
 
@@ -595,5 +703,5 @@ test('nothing keeps a request that has ended', async () => {
   }
   expect(requests).toHaveLength(20)
   expect(requests.filter((ref) => ref.deref() !== undefined)).toHaveLength(0)
-  longer.stop()
+  longer.dispose()
 })

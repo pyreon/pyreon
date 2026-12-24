@@ -98,7 +98,7 @@ export type {
   RowProps,
   SectionProps,
   SpacerProps,
-  TableColumn,
+  DocTableColumn,
   TableProps,
   TextProps,
 } from './types'

@@ -1,8 +1,10 @@
-import { _ownRequestSource } from '@pyreon/reactivity/internal'
-import type { SchemaIssue, SchemaParseResult } from '@pyreon/validation'
+import { _holds, _ownRequestSource } from '@pyreon/reactivity/internal'
+import type { FieldIssue, SchemaParseResult } from '@pyreon/validation'
 import { extractParseFn, formatIssues } from '@pyreon/validation'
 import { createInstance } from './instance'
+import { destroy, retire } from './lifecycle'
 import { isIdentifierMarker } from './references'
+import { instanceMeta } from './registry'
 import type {
   InferSchemaState,
   LifecycleHandlers,
@@ -68,12 +70,36 @@ function getHookRegistry(): Map<string, unknown> {
 
 /** Destroy a hook singleton by id so next call re-creates the instance. */
 export function resetHook(id: string): void {
-  getHookRegistry().delete(id)
+  const registry = getHookRegistry()
+  const instance = registry.get(id) as object | undefined
+  registry.delete(id)
+  if (instance !== undefined) destroy(instance)
 }
 
 /** Destroy all hook singletons. */
 export function resetAllHooks(): void {
-  getHookRegistry().clear()
+  for (const id of [...getHookRegistry().keys()]) resetHook(id)
+}
+
+// `resetScope()` ends the singletons of the user; the next use makes new ones.
+_holds((kit) => {
+  if (kit.beforeStart) return
+  const registry = getHookRegistry() as Map<string, object>
+  for (const [id, instance] of [...registry]) {
+    if (kit.keeps(instanceMeta.get(instance)!)) continue
+    registry.delete(id)
+    kit.attempt(() => retire(instance))
+  }
+})
+
+/** Options of `ModelDefinition.asHook()`. */
+export interface HookOptions {
+  /**
+   * Whether the singleton belongs to the signed-in user. Default `true`:
+   * `resetScope('user')` (from `@pyreon/reactivity`) ends it at sign-out. Set
+   * `false` for state every user of the browser shares, such as a theme.
+   */
+  readonly perUser?: boolean
 }
 
 // ─── Config shapes (state OR schema, mutually exclusive) ─────────────────────
@@ -95,7 +121,7 @@ export interface PlainStateConfig<TState extends StateShape> {
 export interface SchemaConfig<S> {
   readonly schema: S
   readonly initial?: unknown
-  readonly onValidationError?: (issues: SchemaIssue[], op: string) => void
+  readonly onValidationError?: (issues: FieldIssue[], op: string) => void
   /**
    * Name the schema field that is this model's IDENTIFIER, so it can be the
    * target of a `reference()`. Plain mode uses the `identifier()` field marker
@@ -119,7 +145,7 @@ export interface NormalizedConfig<TState extends StateShape> {
   /** Schema-mode default initial value (undefined in plain mode). */
   readonly _parsedInitial?: TState
   /** Schema-mode validation error handler (undefined in plain mode). */
-  readonly _onValidationError?: (issues: SchemaIssue[], op: string) => void
+  readonly _onValidationError?: (issues: FieldIssue[], op: string) => void
   /** Ordered list of view factories (always an array, possibly empty). */
   readonly viewFactories: ReadonlyArray<(self: any) => Record<string, unknown>>
   /** Ordered list of action factories (always an array, possibly empty). */
@@ -321,11 +347,16 @@ export class ModelDefinition<
    * const store = useCounter()
    * ```
    */
-  asHook(id: string): () => ModelInstance<TState, TViews, TActions, HasSchema, TVolatile> {
+  asHook(
+    id: string,
+    options?: HookOptions,
+  ): () => ModelInstance<TState, TViews, TActions, HasSchema, TVolatile> {
     return () => {
       const registry = getHookRegistry()
       if (!registry.has(id)) {
-        registry.set(id, this.create())
+        const instance = this.create()
+        instanceMeta.get(instance as object)!.perUser = options?.perUser
+        registry.set(id, instance)
       }
 
       return registry.get(id) as ModelInstance<
@@ -389,7 +420,7 @@ export function model(
     | {
         schema: unknown
         initial?: unknown
-        onValidationError?: (issues: SchemaIssue[], op: string) => void
+        onValidationError?: (issues: FieldIssue[], op: string) => void
         identifier?: string
       },
 ): ModelDefinition<StateShape, Record<never, never>, Record<never, never>, boolean> {

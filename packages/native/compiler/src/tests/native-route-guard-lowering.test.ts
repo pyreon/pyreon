@@ -425,7 +425,7 @@ export const useAuth = defineStore('auth', () => {
 })
 
 describe('what decides about a page outside its guard stops the compile', () => {
-  const compile = (files: Record<string, string>, target: Target): { warnings: readonly string[] } => {
+  const compile = (files: Record<string, string>, target: Target): { code: string; warnings: readonly string[] } => {
     const moduleIndex = createModuleIndex({ readModule: (path) => files[path], compiledModules: Object.keys(files).filter((f) => f.endsWith('.tsx')) })
 
     return transform(files['/app/App.tsx']!, { target, filename: '/app/App.tsx', moduleIndex })
@@ -448,6 +448,7 @@ export const api = { ${MEMBERS} }\nexport function total(): number { return 1 }\
     app("{ path: '/secret', component: Secret }", { pre: `${pre}\nfunction Secret() {\n  ${statement}\n  return <Text>secret</Text>\n}` })
   const IN_BODY = /^\[Pyreon\] \/app\/App\.tsx:\d+:\d+: `redirect\(\)` in a component's body \(\/app\/\w+\.tsx?:\d+:\d+\) cannot be lowered to iOS\/Android: the page would render\. Guard the route instead/
 
+  const SEARCH = "import { defineSearch, lazySearch, redirect } from '@pyreon/router'"
   const REFUSED: Record<string, [Record<string, string>, RegExp]> = {
     'a loader that calls the store method that throws': [loads("() => { useA().store.login(''); return 1 }", "import { useA } from './api'"), /`loader` cannot be lowered .*it can end with `throw` \(\/app\/api\.tsx:3:\d+\)/],
     'a loader that takes the throwing method out of the store': [loads("() => { const { login: go } = useA().store; go(''); return 1 }", "import { useA } from './api'"), /`loader` cannot be lowered/],
@@ -468,7 +469,12 @@ export const api = { ${MEMBERS} }\nexport function total(): number { return 1 }\
     'a loader passed by name, from a default export': [{ '/app/App.tsx': page('loader: load', "import load from './load'"), '/app/load.ts': LOADS }, /it can end with `redirect\(\)` \(\/app\/load\.ts:4:\d+\)/],
     'a loader that calls through a namespace': [{ '/app/App.tsx': page("loader: () => R.redirect('/')", "import * as R from '@pyreon/router'") }, /it can end with `redirect\(\)`/],
     'a server loader': [{ '/app/App.tsx': page("serverLoader: () => { if (!authed()) throw redirect('/'); return 1 }") }, /`serverLoader` cannot be lowered .*no server runs beside a native app/],
-    'a search validator': [{ '/app/App.tsx': page("validateSearch: (raw) => { if (!authed()) throw redirect('/'); return raw }") }, /`validateSearch` cannot be lowered .*it does not run on iOS\/Android/],
+    'a search': [{ '/app/App.tsx': page("search: defineSearch((raw) => { if (!authed()) throw redirect('/'); return raw })", SEARCH) }, /`search` cannot be lowered .*it does not run on iOS\/Android/],
+    'a search in a constant': [{ '/app/App.tsx': page('search', `${SEARCH}\nconst search = defineSearch((raw) => { redirect('/'); return raw })`) }, /`search` cannot be lowered .*it can end with `redirect\(\)`/],
+    'a search of another file': [{ '/app/App.tsx': page('search: ordersSearch', "import { ordersSearch } from './orders'"), '/app/orders.tsx': `${SEARCH}\nexport const ordersSearch = defineSearch((raw) => { redirect('/'); return raw })` }, /it can end with `redirect\(\)` \(\/app\/orders\.tsx:2:\d+\)/],
+    'a search with a schema whose check leaves': [{ '/app/App.tsx': page("search: defineSearch(s.object({ q: s.string().refine(() => { redirect('/'); return true }) }))", `${SEARCH}\nimport { s } from '@pyreon/validate'`) }, /`search` cannot be lowered/],
+    'a search that is loaded': [{ '/app/App.tsx': page("search: lazySearch(() => import('./orders').then((m) => m.search))", SEARCH), '/app/orders.ts': `${SEARCH}\nexport const search = defineSearch((raw) => { redirect('/'); return raw })` }, /`search` cannot be lowered .*it can end with `redirect\(\)` \(\/app\/orders\.ts:2:\d+\)/],
+    'a loaded search that is a function': [{ '/app/App.tsx': page("search: lazySearch(async () => (await import('./orders')).search)", SEARCH), '/app/orders.ts': `${SEARCH}\nexport const search = (raw: unknown) => { redirect('/'); return raw }` }, /it can end with `redirect\(\)` \(\/app\/orders\.ts:2:\d+\)/],
     'a function of another file that adds a guard': [
       { '/app/App.tsx': after('guardAll(router)', "import { guardAll } from './guards'"), '/app/guards.ts': ADDS },
       /router `beforeEach` cannot be lowered to iOS\/Android: `guardAll` adds a guard to the router \(\/app\/guards\.ts:3:\d+\)/,
@@ -512,13 +518,54 @@ export const api = { ${MEMBERS} }\nexport function total(): number { return 1 }\
   it.each(TARGETS)('a route field that is left out is named (%s)', (target) => {
     const left: Record<string, RegExp> = {
       'serverLoader: () => 1': /route "\/admin" `serverLoader`/,
-      'validateSearch: (raw) => raw': /route "\/admin" `validateSearch`/,
+      'validateSearch: (raw) => raw': /route "\/admin" `validateSearch`.*Write `search: defineSearch\(…\)`/,
       "alias: '/a'": /route "\/admin" `alias`.*Write a second route/,
       'loader: load': /Route `loader` for route "\/admin" is not an inline arrow/,
     }
     for (const [field, why] of Object.entries(left)) {
       expect(transform(page(field, 'function load(): number { return 1 }'), { target }).warnings.join('\n'), field).toMatch(why)
     }
+  })
+
+  it.each(TARGETS)('the search of a route is left out, named by the route, and declares nothing (%s)', (target) => {
+    const orders = `${SEARCH}\nexport const leaves = () => { redirect('/') }\nexport const search = defineSearch((raw) => ({ page: Number(raw.page) || 1 }))`
+    const kept: Record<string, [field: string, pre: string]> = {
+      'in the route': ['search: defineSearch((raw) => ({ page: Number(raw.page) || 1 }))', SEARCH],
+      'in a constant': ['search', `${SEARCH}\nconst search = defineSearch((raw) => ({ page: Number(raw.page) || 1 }))`],
+      'in an exported constant': ['search: ordersSearch', `${SEARCH}\nexport const ordersSearch = defineSearch((raw) => ({ page: 1 }))`],
+      'under another name': ['search', "import { defineSearch as reads } from '@pyreon/router'\nconst search = reads((raw) => ({ page: 1 }))"],
+      'loaded, beside a function that leaves': ["search: lazySearch(() => import('./orders').then((m) => m.search))", SEARCH],
+      'loaded, in a constant': ['search', `${SEARCH}\nconst search = lazySearch(() => import('./orders').then(({ search }) => search))`],
+      'of another file': ['search', "import { search } from './orders'"],
+    }
+    for (const [label, [field, pre]] of Object.entries(kept)) {
+      const { code, warnings } = compile({ '/app/App.tsx': page(field, pre), '/app/orders.tsx': orders }, target)
+      expect(warnings, label).toEqual([expect.stringMatching(/^\[pyreon-native\] route "\/admin" `search` has no native form and is left out .*Check the values where the page reads them/)])
+      expect(code, label).not.toMatch(/search|reads/i)
+    }
+  })
+
+  it.each(TARGETS)("a component's own name is not the refused one of the file (%s)", (target) => {
+    const search = `${SEARCH}\nconst search = defineSearch((raw) => ({ page: 1 }))`
+    const own: Record<string, [body: string, pre: string]> = {
+      'a signal': ["function Own() { const search = signal('a'); return <Text>{search()}</Text> }", search],
+      'a computed': ["function Own() { const search = computed(() => 'a'); return <Text>{search()}</Text> }", search],
+      'a prop': ['function Own({ search }: { search: string }) { return <Text>{search}</Text> }', search],
+      'a route parameter': ['function Own() { const { search } = useParams<{ search: string }>(); return <Text>{search}</Text> }', `${search}\nimport { useParams } from '@pyreon/router'`],
+      'beside a helper that cannot lower': ["function Own() { const list = signal('a'); return <Text>{list()}</Text> }", "import { useQuery } from '@pyreon/query'\nfunction list() { return useQuery({ queryKey: ['a'], queryFn: () => 1 }) }"],
+    }
+    for (const [label, [body, pre]] of Object.entries(own)) {
+      expect(() => compile({ '/app/App.tsx': page('meta: 1', `${pre}\n${body}`) }, target), label).not.toThrow()
+      const read = label.startsWith('beside') ? 'list()' : 'search'
+      expect(() => compile({ '/app/App.tsx': page('meta: 1', `${pre}\n${body}\nfunction Reader() { return <Text>{String(${read})}</Text> }`) }, target), label).toThrow(/natively/)
+    }
+  })
+
+  it.each(TARGETS)('native code that reads the search of a route stops the build (%s)', (target) => {
+    const reads = (name: string): string => `\nfunction Reader() { return <Text>{String(${name})}</Text> }`
+    const why = /is read here, and nothing declares it natively:[^]*it is the `search` of a route, which does not run on iOS\/Android/
+    expect(() => compile({ '/app/App.tsx': page('search', `${SEARCH}\nconst search = defineSearch((raw) => ({ page: 1 }))${reads('search')}`) }, target)).toThrow(why)
+    expect(() => compile({ '/app/App.tsx': page('search', `import { search } from './orders'${reads('search')}`), '/app/orders.tsx': `${SEARCH}\nexport const search = defineSearch((raw) => ({ page: 1 }))` }, target)).toThrow(why)
   })
 })
 

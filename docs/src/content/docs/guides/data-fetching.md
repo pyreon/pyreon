@@ -1,107 +1,225 @@
 ---
-title: "Data Fetching & Caching"
-description: "How to fetch, cache, mutate, and reactively refetch server data in Pyreon with @pyreon/query — the signal-native TanStack Query adapter."
+title: "Load and change data"
+description: "Which tool loads data for a page, a component or the whole app, and a list from an API built step by step: loading, errors, a filter, a form that adds to it."
 ---
 
-Fetch server data, cache it, keep it fresh, and mutate it — with `@pyreon/query`, Pyreon's adapter over TanStack Query. Every result field (`data`, `error`, `isFetching`) is an independent signal, so reading one doesn't subscribe a component to the others, and a refetch patches only the DOM that actually changed.
+Pyreon has four ways to load data. This guide helps you pick one, and then builds a list from an API with the one that most apps need, [`@pyreon/query`](/docs/query).
 
-## When to use it
+## Which one to use
 
-- You read data from a server/API and want caching, deduplication, background refetch, and stale-while-revalidate for free.
-- You mutate server state and want the affected queries to refetch automatically.
-- You need infinite/paginated lists, parallel queries, or Suspense-driven loading.
+| You need | Use | What you get |
+| --- | --- | --- |
+| Data before the page shows | the [`loader`](/docs/guides/routing#data-for-a-page) of the route | The page opens with its data. When it comes from a server, the data is already in the HTML. |
+| Data that several parts of the app use, or that goes out of date | `useQuery` from [`@pyreon/query`](/docs/query) | One request for everybody who asks, a cache, new tries after an error, fresh data when the visitor comes back to the tab |
+| One request for one component | [`useFetch`](/docs/hooks#usefetch) from `@pyreon/hooks` | `data`, `error`, `pending` and `refetch`. It also works in apps for iOS and Android. |
+| The result of your own async function | [`createResource`](/docs/reactivity#createresource) from `@pyreon/reactivity` | It runs again when a signal changes and ignores answers that come too late. No package to add. |
 
-## When **not** to use it
+Data that never leaves the browser needs none of them: a [signal](/docs/reactivity) or a [store](/docs/guides/state-management) is enough.
 
-- Purely client-side state with no server round-trip — reach for a plain `signal()` or `@pyreon/store`.
-- A one-off fetch with no caching needs — `@pyreon/hooks`' `useFetch` (`{ data, error, isPending, refetch }`) is the thin option.
+The first two work well together. See [Data in the page from the server](#data-in-the-page-from-the-server) below.
 
-## Setup
+## 1. Set it up
 
-Declare the client with `defineQueryClient` and wrap your app once in a `QueryClientProvider`:
+```bash
+npm install @pyreon/query
+```
 
-```tsx
-import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
+The client holds the cache. Create it in a file of its own:
 
-// One client for the app. On the server it is request-scoped: each request's
-// render and loaders use that request's own cache (see /docs/query).
+```ts title="src/lib/query-client.ts"
+import { defineQueryClient, QueryClient } from '@pyreon/query'
+
 export const getQueryClient = defineQueryClient(() => new QueryClient())
+```
+
+`defineQueryClient` makes one client for the app. On a server, every request gets a cache of its own, so no visitor sees the data of another.
+
+Then give it to the app. In a Zero app, this goes around the content of your layout:
+
+```tsx title="src/app.tsx"
+import { QueryClientProvider } from '@pyreon/query'
+import { getQueryClient } from './lib/query-client'
+import { AddPost } from './add-post'
+import { PostList } from './post-list'
 
 export function App() {
   return (
     <QueryClientProvider client={getQueryClient()}>
-      <Posts />
+      <AddPost />
+      <PostList />
     </QueryClientProvider>
   )
 }
 ```
 
-## Reading data
+## 2. Talk to the API
 
-`useQuery` takes its options **as a function** — that is the single most important rule in this guide. The function re-runs when any signal it reads changes, so a query keyed on a signal refetches automatically:
+Keep the requests in one file. The components then only say what they need:
 
-```tsx
-// @check
-import { useQuery } from '@pyreon/query'
-import { signal } from '@pyreon/reactivity'
+```ts title="src/posts.ts"
+export interface Post {
+  id: number
+  title: string
+}
 
-const userId = signal(1)
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(url, init)
+  // fetch does not fail on a status such as 404 or 500, so throw here.
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
 
-function User() {
-  const q = useQuery(() => ({
-    queryKey: ['user', userId()],          // reads the signal → refetches on change
-    queryFn: async () => {
-      const response = await fetch(`/api/users/${userId()}`)
-      // fetch does not fail on an error status, so throw here.
-      if (!response.ok) throw new Error(`The server answered ${response.status}`)
+  return response
+}
 
-      return response.json()
-    },
-  }))
+export async function getPosts(search: string, signal?: AbortSignal): Promise<Post[]> {
+  const response = await send(`/api/posts?search=${encodeURIComponent(search)}`, { signal: signal ?? null })
+  return response.json()
+}
 
-  // Each field is its own signal. Read it in the JSX.
-  return <div>{q.isPending() ? 'Loading…' : q.data()?.name}</div>
+export async function addPost(title: string): Promise<Post> {
+  const response = await send('/api/posts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })
+  return response.json()
 }
 ```
 
-Here is a live, runnable query that caches by key and refetches when the key changes:
+## 3. Show the list
+
+```tsx title="src/post-list.tsx"
+import { Async, For } from '@pyreon/core'
+import { useQuery } from '@pyreon/query'
+import { signal } from '@pyreon/reactivity'
+import { getPosts } from './posts'
+
+export function PostList() {
+  const search = signal('')
+  const posts = useQuery(() => ({
+    queryKey: ['posts', search()],
+    queryFn: ({ signal: abort }) => getPosts(search(), abort),
+  }))
+
+  return (
+    <>
+      <label>
+        Search <input type="search" value={search()} onInput={(event) => search.set(event.currentTarget.value)} />
+      </label>
+      <Async
+        of={posts}
+        pending={<p>Loading…</p>}
+        error={() => (
+          <>
+            <p>The posts could not be loaded.</p>
+            <button onClick={() => posts.refetch()}>Try again</button>
+          </>
+        )}
+        empty={<p>No posts found.</p>}
+      >
+        {(rows) => (
+          <ul>
+            <For each={rows} by={(post) => post.id}>
+              {(post) => <li>{post.title}</li>}
+            </For>
+          </ul>
+        )}
+      </Async>
+    </>
+  )
+}
+```
+
+- **The options are a function.** It reads `search()`, so a new search loads new posts. When the visitor types the same word again, the list comes from the cache at once.
+- **`queryKey` names the data.** Put everything into it that changes the answer. Components with the same key share one request.
+- **`abort` stops a request that nobody needs any more**, for example when the next letter is typed.
+- **`posts.isPending()`, `posts.data()` and the others are signals.** Read them in the JSX, and only the part of the page that uses them changes.
+
+A failed request is tried three more times before `isError()` becomes true.
+
+Here is a running example. Go back to a user that you have already opened, and it shows at once:
 
 <Example file="./examples/query/usequery-fetch-cache-by-key" />
 
-## Mutating data
+## 4. Change the data
 
-`useMutation` is the exception to the function-options rule — its options are a **plain object** (mutations are imperative, nothing to track). Use `invalidates` to refetch affected queries on success:
+`useMutation` sends a change. `invalidates` then loads every query again whose key starts with `'posts'`, with any search:
 
-```tsx
+```tsx title="src/add-post.tsx"
+import { Show } from '@pyreon/core'
 import { useMutation } from '@pyreon/query'
+import { signal } from '@pyreon/reactivity'
+import { addPost } from './posts'
 
-function AddPost() {
-  const create = useMutation({
-    mutationFn: (title: string) =>
-      fetch('/api/posts', { method: 'POST', body: JSON.stringify({ title }) }),
-    invalidates: [['posts']], // refetch every query whose key starts with ['posts']
+export function AddPost() {
+  const title = signal('')
+  const add = useMutation({
+    mutationFn: (text: string) => addPost(text),
+    invalidates: [['posts']],
+    onSuccess: () => title.set(''),
   })
 
-  return <button onClick={() => create.mutate('Hello')}>Add</button>
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        add.mutate(title())
+      }}
+    >
+      <label>
+        Title <input required value={title()} onInput={(event) => title.set(event.currentTarget.value)} />
+      </label>
+      <button disabled={add.isPending()}>{add.isPending() ? 'Saving…' : 'Add'}</button>
+      <Show when={add.isError()}>
+        <p role="alert">The post could not be saved. Please try again.</p>
+      </Show>
+    </form>
+  )
 }
 ```
 
-## Other shapes
+Here the options are a plain object, because a change starts when you call `mutate()` and not when a signal changes.
 
-- **Parallel** — `useQueries(() => [...])`, or the named form `defineQueries({ user: () => opts, posts: () => opts })` for a typed object instead of an array.
-- **Infinite** — `useInfiniteQuery(() => ({ queryKey, queryFn, getNextPageParam }))`.
-- **Suspense** — `useSuspenseQuery` with a [`QuerySuspense`](/docs/query#querysuspense) around the content. Pass it an `error` with a button that calls `refetch()`.
-- **Imperative access** — `useQueryClient()` for the nearest client; global spinners via `useIsFetching()` / `useIsMutating()` (each returns `Signal<number>`).
+For a form with several fields and messages next to them, see [Forms](/docs/guides/forms). To show a change before the server has answered, see [optimistic updates](/docs/query#optimistic-updates).
 
-## Common pitfalls
+## Data in the page from the server
 
-- **Passing `useQuery` options as an object.** `useQuery({ queryKey, queryFn })` does not compile. The options are a function, `useQuery(() => ({ ... }))`, so that the query follows the signals in it. (`@pyreon/lint`'s `query-options-as-function` rule and MCP `validate` both flag this.)
-- **Reading a result field outside a reactive scope.** `const d = q.data()` at component-body top captures one value. Read `q.data()` inside JSX / an `effect` / a `computed` so it tracks.
-- **Forgetting the provider.** `useQueryClient()` throws if no `QueryClientProvider` is mounted above.
+`useQuery`, `useFetch` and `createResource` do not hold up the page: the HTML from the server shows the loading state, and the data follows in the browser. To send the data with the page, let the loader of the route fill the cache:
 
-## Related
+```tsx title="src/routes/posts.tsx"
+import type { LoaderContext } from '@pyreon/router'
+import { getQueryClient } from '../lib/query-client'
+import { PostList } from '../post-list'
+import { getPosts } from '../posts'
 
-- [Query reference](/docs/reference/query) — every export with signatures
-- [Query package guide](/docs/query)
-- [Reactive context](/docs/patterns/reactive-context)
-- [Forms & Validation](/docs/guides/forms)
+export const loader = async ({ signal }: LoaderContext) => {
+  await getQueryClient().query({
+    queryKey: ['posts', ''],
+    queryFn: () => getPosts('', signal),
+    staleTime: 'static', // take what the cache has, else ask the API
+  })
+  return null
+}
+
+export default function PostsPage() {
+  return <PostList />
+}
+```
+
+The key is the same as in `PostList` with an empty search, so the list finds its data there. The page also carries the data to the browser, and the list shows at once. Give the `useQuery` in `PostList` a `staleTime`, such as `30_000`, and the browser does not ask for the same data again right away. What is sent and what is not: [Server-rendered data](/docs/query#server-rendered-data).
+
+When only this page uses the data, you can leave out the cache. Return the data from the `loader` and read it with `useLoaderData()`, as in [Routing](/docs/guides/routing#data-for-a-page).
+
+On the server, `fetch` needs a full address, such as `https://api.example.com/posts`. A path like `/api/posts` works only in the browser. Data that needs a secret key goes into a [server loader](/docs/zero#server-loaders), whose code never reaches the browser.
+
+## Good to know
+
+- **Read results in the JSX.** `const list = posts.data()` in the body of a component keeps the value of that moment, and at that moment the data is not there yet.
+- **A row that shows an old value** after new data came in reads its field once. [Keyed lists](/docs/patterns/keyed-lists) shows how to write a row that follows.
+- **`useQueryClient()` throws an error** when there is no `QueryClientProvider` above the component.
+
+## Next
+
+- [Query](/docs/query): pages of results, endless lists, several queries at once, saving the cache
+- [HTTP](/docs/http): a client for your API with typed requests, headers and new tries in one place
+- [Lathe](/docs/lathe): writes that client from an OpenAPI file
+- [Routing](/docs/guides/routing#data-for-a-page): data for a page

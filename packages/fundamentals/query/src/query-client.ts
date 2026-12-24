@@ -1,7 +1,11 @@
-import type { Props, VNode, VNodeChild } from '@pyreon/core'
-import { createContext, nativeCompat, onMount, provide, useContext } from '@pyreon/core'
-import type { QueryClient } from '@tanstack/query-core'
-import { _hookClient, _requestClient } from './client'
+import type { Props, VNodeChild } from '@pyreon/core'
+import { createContext, nativeCompat, onMount, onUnmount, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
+import { isClient } from '@pyreon/reactivity'
+import { _bound } from '@pyreon/reactivity/internal'
+import type { MutationCache, QueryCache, QueryClient } from '@tanstack/query-core'
+import { _endHook, _holdClient, _hookClient, _requestClient } from './client'
+import { _mountClient } from './mounted-clients'
 
 export interface QueryClientProviderProps extends Props {
   client: QueryClient
@@ -9,6 +13,30 @@ export interface QueryClientProviderProps extends Props {
 }
 
 export const QueryClientContext = createContext<QueryClient | null>(null)
+
+/** @internal Provide `client`, and let `resetScope()` clear it: a plain TanStack client does not register itself. */
+export function _provideClient(client: QueryClient): void {
+  provide(QueryClientContext, client)
+  if (isClient) _holdClient(client)
+}
+
+/**
+ * Make `client` the one every query hook below the calling component uses: the function form of `<QueryClientProvider>`.
+ * While the component is mounted the client also refetches when the window gets the focus or the network is back.
+ *
+ * @example
+ * function App() {
+ *   provideQueryClient(client)
+ *
+ *   return <Routes />
+ * }
+ */
+export function provideQueryClient(client: QueryClient): void {
+  _provideClient(client)
+  // Window focus and online/offline handling, and a server action's
+  // `ctx.invalidate`, for as long as the provider is in the tree.
+  onMount(() => _mountClient(client))
+}
 
 /**
  * Provides a QueryClient to all descendant components via context.
@@ -18,19 +46,10 @@ export const QueryClientContext = createContext<QueryClient | null>(null)
  * const client = new QueryClient()
  * mount(h(QueryClientProvider, { client }, h(App, null)), el)
  */
-function QueryClientProvider(props: QueryClientProviderProps): VNode {
-  provide(QueryClientContext, props.client)
+function QueryClientProvider(props: QueryClientProviderProps): VNodeChild {
+  provideQueryClient(props.client)
 
-  // client.mount() activates window focus refetching and online/offline handling.
-  // client.unmount() unsubscribes focusManager + onlineManager when the provider leaves the tree.
-  onMount(() => {
-    props.client.mount()
-    return () => props.client.unmount()
-  })
-
-  const ch = props.children
-
-  return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode
+  return props.children
 }
 
 // Mark as native — compat-mode jsx() runtimes skip wrapCompatComponent so
@@ -42,7 +61,7 @@ function QueryClientProvider(props: QueryClientProviderProps): VNode {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _QueryClientProvider = /* @__PURE__ */ nativeCompat(QueryClientProvider)
+const _QueryClientProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(QueryClientProvider))
 export { _QueryClientProvider as QueryClientProvider }
 
 /**
@@ -73,4 +92,22 @@ export function useQueryClient(): QueryClient {
  */
 export function _useHookClient(): QueryClient {
   return _hookClient(useQueryClient())
+}
+
+/**
+ * @internal Runs `end` when the hook that calls this is over: at the unmount of its component or, in a server render,
+ * where nothing unmounts, with the request. Every hook that subscribes to a client ends here, never in an `onUnmount`
+ * of its own. (`useSubscription`, `useSSE` and `useStream` do not: they end their own connection in an `onUnmount`.)
+ * `observer`: the query observer `end` lets go of, if it is one.
+ */
+export function _onHookEnd(client: QueryClient, end: () => void, observer?: object): void {
+  if (!_endHook(client, end, observer)) onUnmount(end)
+}
+
+/**
+ * @internal A hook that runs `listener` on every change of a cache, until it ends. On a server it runs in the request
+ * of the hook, not in that of the change: it calls the page's `predicate` and `select`.
+ */
+export function _onCacheChange(client: QueryClient, cache: QueryCache | MutationCache, listener: () => void): void {
+  _onHookEnd(client, cache.subscribe(_bound(listener)))
 }

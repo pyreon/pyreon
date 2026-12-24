@@ -78,7 +78,7 @@ describe('cloneVNode over compiled static markup', () => {
           cloneVNode(tpl('<li class="own" style="color: red">x</li>') as never, {
             ref: callbackRef,
             class: 'hidden  extra',
-            style: { opacity: 0, '--kinetic-delay': '80ms', transform: undefined },
+            style: { opacity: 0, '--pyreon-kinetic-delay': '80ms', transform: undefined },
           }),
           { ref: objectRef },
         ),
@@ -92,7 +92,7 @@ describe('cloneVNode over compiled static markup', () => {
     expect(li.className).toBe('own hidden extra')
     expect(li.style.color).toBe('red')
     expect(li.style.opacity).toBe('0')
-    expect(li.style.getPropertyValue('--kinetic-delay')).toBe('80ms')
+    expect(li.style.getPropertyValue('--pyreon-kinetic-delay')).toBe('80ms')
     dispose()
     expect(objectRef.current).toBeNull()
   })

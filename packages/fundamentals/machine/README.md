@@ -160,7 +160,7 @@ function logState(s: FetcherState) {
 
 ## Native (iOS / Android)
 
-`createMachine({ initial, states })` lowers to the `PyreonMachine` container on SwiftUI and Compose. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createMachine({ initial, states })` lowers to the `PyreonMachine` container on SwiftUI and Compose. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

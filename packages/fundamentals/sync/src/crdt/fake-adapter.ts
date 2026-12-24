@@ -116,7 +116,7 @@ export class FakeCrdtDoc implements CrdtDoc {
     }
   }
 
-  destroy(): void {
+  dispose(): void {
     this.destroyed = true
     this.maps.clear()
     this.commitListeners.clear()

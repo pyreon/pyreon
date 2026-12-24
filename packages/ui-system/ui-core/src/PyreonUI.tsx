@@ -1,13 +1,14 @@
-import type { VNodeChild } from '@pyreon/core'
+import type { VNodeChild, ColorMode, ColorModeInput } from '@pyreon/core'
 import {
   createContext,
-  createReactiveContext,
   h,
   nativeCompat,
   provide,
   provideColorMode,
   useContext,
+  useProvidedColorMode,
 } from '@pyreon/core'
+import { _showsChildren, PortalWrapperContext } from '@pyreon/core/internal'
 import { computed, effect, isClient, signal } from '@pyreon/reactivity'
 import { sheet, ThemeContext } from '@pyreon/styler'
 import { setStyleExtraction } from '@pyreon/styler/internal'
@@ -16,7 +17,7 @@ import { context as coreContext } from './context'
 // The theme engine (enrichTheme/themeToCssVars/cpseRewrite) lives in
 // `@pyreon/unistyle`; ui-core reads it through the registration seam so ui-core
 // carries NO dependency on unistyle (see `./theme-engine`).
-import { getThemeEngine, type PyreonTheme } from './theme-engine'
+import { getThemeEngine, hasThemeEngine, type PyreonTheme } from './theme-engine'
 
 // Structural flag distinguishing the ROOT PyreonUI from a NESTED one (a
 // plain context, not reactive — nesting is fixed at mount). In cssVariables
@@ -27,12 +28,13 @@ import { getThemeEngine, type PyreonTheme } from './theme-engine'
 // subtree. Putting the root on a wrapper instead would let the wrapper —
 // a closer ancestor than `<html>` — defeat a pre-paint script that can
 // only reach `document.documentElement` before the in-body wrapper parses.
-const PyreonUINestedContext = createContext(false)
+//
+// The value is what a nested provider hands to the portals below it: the theme
+// they have to declare. There is none under the root's theme, which holds for
+// the whole document.
+const ScopedThemeContext = createContext<(() => PyreonTheme | undefined) | null>(null)
 
 // ─── Types ──────────────────────────────────────────────────────────────────
-
-export type ThemeMode = 'light' | 'dark'
-export type ThemeModeInput = ThemeMode | 'system'
 
 export interface PyreonUIProps {
   /**
@@ -61,10 +63,10 @@ export interface PyreonUIProps {
    * Color mode: "light", "dark", or "system" (follows OS preference).
    * Can be a signal or getter for reactive mode switching.
    *
-   * When omitted, mode is INHERITED from the nearest ancestor PyreonUI
-   * (or `'light'` at the root).
+   * When omitted, mode is INHERITED from the nearest PyreonUI or
+   * ColorModeProvider above (or `'light'` at the root).
    */
-  mode?: ThemeModeInput | (() => ThemeModeInput) | undefined
+  mode?: ColorModeInput | (() => ColorModeInput) | undefined
   /**
    * Flip mode for a nested section (e.g. dark sidebar in light app).
    * Scoped — only affects DESCENDANTS of this PyreonUI; ancestors and
@@ -81,9 +83,9 @@ export interface PyreonUIProps {
 const _isBrowser = isClient && typeof matchMedia === 'function'
 
 /** Reactive signal tracking the OS dark mode preference. Lazy-initialized on first use. */
-let _systemMode: ReturnType<typeof signal<ThemeMode>> | undefined
+let _systemMode: ReturnType<typeof signal<ColorMode>> | undefined
 
-function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
+function getSystemMode(): ReturnType<typeof signal<ColorMode>> {
   if (_systemMode) return _systemMode
 
   // Ternary (not `&&`) so the typeof-derived `_isBrowser` guard is
@@ -91,7 +93,7 @@ function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
   // runtime value (`false` on the server), SSR-safe + analyzer-clear.
   /* v8 ignore next 3 — `_isBrowser` is always true in tests (happy-dom + matchMedia); SSR branch covered by typeof guard */
   const prefersDark = _isBrowser ? matchMedia('(prefers-color-scheme: dark)').matches : false
-  _systemMode = signal<ThemeMode>(prefersDark ? 'dark' : 'light')
+  _systemMode = signal<ColorMode>(prefersDark ? 'dark' : 'light')
 
   /* v8 ignore next 5 — same SSR/typeof gate as above */
   if (_isBrowser) {
@@ -103,24 +105,7 @@ function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
   return _systemMode
 }
 
-// ─── Mode context ───────────────────────────────────────────────────────────
-
-/** Reactive context — useContext(ModeContext) returns () => ThemeMode. */
-const ModeContext = createReactiveContext<ThemeMode>('light')
-
-const INVERSED: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
-
-/**
- * The resolved color mode ("light" | "dark") of the nearest PyreonUI, as a string.
- * A call directly in JSX or in an effect follows every change. In a component
- * body, use `useColorMode()` from `@pyreon/core`, which returns a function.
- *
- * @example
- * const Badge = () => <span>Mode: {useMode()}</span>
- */
-export function useMode(): ThemeMode {
-  return useContext(ModeContext)()
-}
+const INVERSED: Record<ColorMode, ColorMode> = { light: 'dark', dark: 'light' }
 
 // ─── Auto-init ──────────────────────────────────────────────────────────────
 
@@ -129,6 +114,32 @@ let _autoInitDone = false
 function autoInit(): void {
   if (_autoInitDone) return
   _autoInitDone = true
+}
+
+// ─── The page of the root provider ──────────────────────────────────────────
+
+/**
+ * Keeps the attribute with the mode and the variables of the theme up to date.
+ * Both have to run again on a change, so `onMount`, which runs once, cannot do
+ * it. A server page has no `<html>` element yet, and gets the variables only.
+ */
+function keepPageInStep(attribute: string, mode: () => ColorMode, applyTheme: () => void): void {
+  if (!isClient) return applyTheme()
+  // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
+  effect(() => document.documentElement.setAttribute(attribute, mode()))
+  effect(applyTheme)
+}
+
+/**
+ * The class of a nested provider, which declares the variables of a theme. The
+ * result of `themeToCssVars` is memoized for the theme, so it keeps the class.
+ */
+function declare(own: { css: string; className?: string }): ReturnType<typeof sheet.hold> {
+  // `:root {…}` → the declarations between the braces.
+  const held = sheet.hold(`display: contents !important;${own.css.slice(7, -1)}`, own.className)
+  own.className = held.className
+
+  return held
 }
 
 // ─── PyreonUI ───────────────────────────────────────────────────────────────
@@ -145,7 +156,7 @@ function autoInit(): void {
  * <PyreonUI theme={theme} mode="dark">
  *
  * // Reactive signal
- * const mode = signal<ThemeModeInput>("light")
+ * const mode = signal<ColorModeInput>("light")
  * <PyreonUI theme={theme} mode={mode}>
  *
  * // System (follows OS preference)
@@ -174,11 +185,10 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   // mode and flip it. This makes nested `<PyreonUI inversed>` work reactively:
   // outer light → inner dark, outer dark → inner light.
   //
-  // useContext(ModeContext) returns the reactive accessor from the nearest
-  // parent PyreonUI. At root level (no parent), the ReactiveContext default
-  // returns 'light'. This read is TRACKED inside the computed below, so when
-  // the parent's mode changes, this child's computed re-evaluates.
-  const parentModeAccessor = useContext(ModeContext)
+  // The accessor comes from the nearest PyreonUI or ColorModeProvider above;
+  // without one the mode is light. Its read is TRACKED inside the computed
+  // below, so when the parent's mode changes, this child's computed re-evaluates.
+  const parentMode = useProvidedColorMode()
   // Same shape for theme — useContext(ThemeContext) is a reactive accessor.
   // When `props.theme` is omitted, we provide the parent's theme through
   // verbatim (already enriched at the level it was provided). Re-enriching
@@ -187,16 +197,17 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   // class cache, rocketstyle's per-definition WeakMaps) rely on for hits.
   // Pass-through preserves identity.
   const parentThemeAccessor = useContext(ThemeContext)
-  const resolveMode = (): ThemeMode => {
+  const resolveMode = (): ColorMode => {
     const mode = props.mode
-    let resolved: ThemeMode
+    let resolved: ColorMode
     if (mode === undefined || mode === null) {
       // No explicit mode — inherit from parent context
-      resolved = parentModeAccessor()
+      resolved = parentMode?.() ?? 'light'
     } else {
       const raw = typeof mode === 'function' ? mode() : mode
       resolved = raw === 'system' ? getSystemMode()() : raw
     }
+
     return props.inversed ? INVERSED[resolved] : resolved
   }
 
@@ -238,7 +249,10 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   // contract; flag-off (default) leaves the classic path byte-identical.
   if (resolveStyleExtraction()) setStyleExtraction(true, getThemeEngine().cpseRewrite)
 
-  const enrichedTheme = computed(() => {
+  // `null` without a PyreonUI above this one: the ROOT provider.
+  const parentScopedTheme = cssVars.enabled ? useContext(ScopedThemeContext) : null
+
+  const ownTheme = (): PyreonTheme | undefined => {
     // `theme` accepts an ACCESSOR as well as a value — same shape `mode` already
     // supports (see `resolveMode`). Resolving it HERE, inside the computed, means
     // the accessor's signal reads are tracked, so a theme swap re-derives exactly
@@ -258,24 +272,33 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
     // A theme is always a plain object, so `typeof === 'function'` is an
     // unambiguous discriminator.
     const raw = props.theme
-    const t = typeof raw === 'function' ? (raw as () => PyreonTheme)() : raw
-    if (t === undefined || t === null) return parentThemeAccessor()
+    return (typeof raw === 'function' ? (raw as () => PyreonTheme)() : raw) ?? undefined
+  }
+
+  // Both steps are memoized on the identity of the theme.
+  const toVariables = (enriched: PyreonTheme) =>
+    getThemeEngine().themeToCssVars(enriched, { prefix: cssVars.prefix })
+
+  const enrichedTheme = computed(() => {
+    const t = ownTheme()
+    if (!t) return parentThemeAccessor()
     // Runtime read — deferred past setup so the engine is registered by now.
-    const engine = getThemeEngine()
-    const enriched = engine.enrichTheme(t)
+    const enriched = getThemeEngine().enrichTheme(t)
     if (!cssVars.enabled) return enriched
     // CSS-variables mode: every eligible theme leaf becomes a 'var(--px-…)'
-    // string and the :root block goes into the sheet's ONE root-variables
-    // slot, replacing the previous theme's block (variable names depend only
-    // on the theme PATH, so two blocks would fight and the last INSERTED would
-    // win: `injectRules` used to append one per theme, never remove one, and
-    // dedup by text — A -> B -> A kept showing B). Server side the slot is
-    // per request and leads getStyleTag() / the first stream flush.
+    // string. The ROOT provider's :root block goes into the sheet's ONE
+    // root-variables slot, replacing the previous theme's block (variable names
+    // depend only on the theme PATH, so two blocks would fight and the last
+    // INSERTED would win: `injectRules` used to append one per theme, never
+    // remove one, and dedup by text — A -> B -> A kept showing B). Server side
+    // the slot is per request and leads getStyleTag() / the first stream flush.
+    // A NESTED provider has the same names, so its values may hold only in its
+    // own subtree: a class on its wrapper declares them (see below).
     // Downstream consumers (styler templates, rocketstyle callbacks, the
     // unistyle value pipeline) read the var references verbatim, so a mode
     // flip never re-resolves any of them.
-    const { vars, css: varsCss } = engine.themeToCssVars(enriched, { prefix: cssVars.prefix })
-    sheet.setRootVariables(varsCss)
+    const { vars, css: varsCss } = toVariables(enriched)
+    if (!parentScopedTheme) sheet.setRootVariables(varsCss)
     // Same tree shape; leaves are var() reference strings — every theme
     // value position accepts strings, so the widened leaf type is safe.
     return vars as unknown as PyreonTheme
@@ -324,21 +347,17 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   }
   provide(coreContext, () => coreValue)
 
-  // 3. Mode context — getter function for useMode()
-  provide(ModeContext, () => modeComputed())
-  // …and the framework-wide mode every other package reads (`useColorMode`
-  // from @pyreon/core): charts, flow and the code editor below a PyreonUI
-  // follow its mode with no wiring of their own.
+  // 3. The framework-wide mode (`useColorMode` from @pyreon/core). Components of
+  // the app read it, and so does every other package: charts, flow and the code
+  // editor below a PyreonUI follow its mode with no wiring of their own.
   provideColorMode(() => modeComputed())
 
   if (!cssVars.enabled) return props.children ?? null
 
-  // Is this the ROOT PyreonUI (no PyreonUI ancestor) or a NESTED one?
-  const isNested = useContext(PyreonUINestedContext)
-  // Descendants are nested under us regardless.
-  provide(PyreonUINestedContext, true)
+  if (!parentScopedTheme) {
+    // Descendants are nested under us.
+    provide(ScopedThemeContext, () => undefined)
 
-  if (!isNested) {
     // ROOT, cssVariables mode: drive the mode attribute on
     // `document.documentElement` so it lives at `:root` — where the var
     // rules cascade from AND where a pre-paint FOUC script writes before
@@ -349,37 +368,82 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
     // pre-paint script (system/persisted) or an explicit `<html>` stamp;
     // see `cssVariablesPrePaintScript`. No wrapper at the root: a wrapper
     // would be a closer ancestor than `<html>` and defeat that script.
-    if (isClient) {
-      // Intentional reactive DOM sync: this MUST re-run whenever modeComputed
-      // changes (toggle / system-pref flip), so onMount (runs once) cannot do
-      // it — same shape as the framework's own renderEffect/_bind DOM writes.
-      // It's a one-line attribute write, not the fetch/timer imperative-work
-      // the rule guards against.
-      // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
-      effect(() => {
-        document.documentElement.setAttribute(cssVars.attribute, modeComputed())
-      })
+    //
+    // The variables follow the theme here and not only where a component reads
+    // it: CSS can name a variable without reading the theme, and a `styled`
+    // component reads it once. Not before the engine is there, because the
+    // theme would then stay the one without variables.
+    const applyTheme = () => {
+      ownTheme()
+      if (hasThemeEngine()) enrichedTheme()
     }
+    keepPageInStep(cssVars.attribute, modeComputed, applyTheme)
+
     return props.children ?? null
   }
 
   // NESTED / `inversed` cssVariables provider: render a layout-neutral
-  // wrapper carrying the mode attribute. The cascade does the rest —
-  // `[data-theme="dark"]` re-resolves every mode-pair var for THIS subtree
-  // only, so a scoped dark/light section is one attribute write with zero
-  // re-resolution and zero className churn. Server-rendered too.
-  return h(
-    'div',
-    {
-      style: 'display: contents',
-      [cssVars.attribute]: () => modeComputed(),
-    },
-    props.children ?? null,
+  // wrapper carrying the mode attribute and a class that declares the values of
+  // the provider's own theme. The cascade does the rest — `[data-theme="dark"]`
+  // re-resolves every mode-pair var for THIS subtree only, so a scoped
+  // dark/light section is one attribute write with zero re-resolution and zero
+  // className churn. Server-rendered too.
+  //
+  // The sheet names the class after the content: providers with equal themes
+  // share one rule, and a streamed boundary brings its rule along. The rule is
+  // large and there can be one for each visitor, so it goes with its last user:
+  // see `sheet.hold`. Nothing is an inline style, which a strict CSP would block
+  // in the server's HTML. `!important` because a rule of the app that styles its
+  // children (`.grid > *`) would make the wrapper a box.
+  const scope = (
+    children: VNodeChild,
+    themeInScope: () => PyreonTheme | undefined,
+    extra?: { style: { display: string } },
+  ): VNodeChild => {
+    let held: ReturnType<typeof declare> | undefined
+
+    return h(
+      'div',
+      {
+        ...extra,
+        class: () => {
+          const last = held
+          const own = themeInScope()
+          held = declare(own ? toVariables(getThemeEngine().enrichTheme(own)) : { css: '' })
+          last?.release()
+
+          return held.className
+        },
+        [cssVars.attribute]: () => modeComputed(),
+        // Told when the element goes, also in a portal outside of a component's setup.
+        ref: (element: Element | null) => {
+          if (!element) held?.release()
+        },
+      },
+      children,
+    )
+  }
+
+  // A portal leaves the wrapper, so its own one declares the theme in scope,
+  // also when that theme comes from a provider further up.
+  const scopedTheme = () => ownTheme() ?? parentScopedTheme()
+  provide(ScopedThemeContext, scopedTheme)
+  provide(PortalWrapperContext, (children, target) =>
+    // A `div` inside an SVG draws nothing, and neither does its content, except
+    // in a `foreignObject`. (`instanceof` fails for an element of an iframe.)
+    'localName' in target && target.namespaceURI === 'http://www.w3.org/2000/svg' && target.localName !== 'foreignObject'
+      ? children
+      : // A shadow root or an iframe does not have the page's stylesheet, so the
+        // class does nothing there. The style keeps the wrapper out of the layout;
+        // a CSP allows it, because a portal mounts in the browser, by script.
+        scope(children, scopedTheme, { style: { display: 'contents' } }),
   )
+
+  return scope(props.children ?? null, ownTheme)
 }
 
 // Mark as native — compat-mode jsx() runtimes skip wrapCompatComponent so
-// PyreonUI's three provide() calls + useContext(ModeContext) read run inside
+// PyreonUI's provide() calls and its read of the mode above run inside
 // Pyreon's setup frame. Critical for compat-mode apps that wrap their tree
 // with <PyreonUI> at the top level — without the marker, theme/mode never
 // propagate to descendants.
@@ -389,5 +453,5 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _PyreonUI = /* @__PURE__ */ nativeCompat(PyreonUI)
+const _PyreonUI = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(PyreonUI))
 export { _PyreonUI as PyreonUI }

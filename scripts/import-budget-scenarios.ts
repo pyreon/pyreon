@@ -49,10 +49,38 @@ export const SCENARIOS: Scenario[] = [
     imports: ['mount', 'hydrateRoot'],
   },
   {
+    // The React and Preact layers are thin; what a small app on them loads is this entry. No other limit sees it.
+    id: '@pyreon/runtime-dom::compat',
+    pkg: '@pyreon/runtime-dom',
+    dir: 'core/runtime-dom',
+    entry: 'compat.js',
+    imports: ['compatElement', 'wrapComponent', 'useState', 'renderInto'],
+  },
+  {
+    // A counter without a list or a condition. `For`, `Index`, `Show` and `Switch` stand in the same built file as `render`: without
+    // `/* @__PURE__ */` before their `nativeCompat(...)` a bundler has to keep all four. The same holds for the Vue layer below.
+    id: '@pyreon/solid-compat::render',
+    pkg: '@pyreon/solid-compat',
+    dir: 'tools/solid-compat',
+    imports: ['createSignal', 'render'],
+  },
+  {
+    id: '@pyreon/vue-compat::createApp',
+    pkg: '@pyreon/vue-compat',
+    dir: 'tools/vue-compat',
+    imports: ['createApp', 'defineComponent', 'ref'],
+  },
+  {
+    id: '@pyreon/svelte-compat::mount',
+    pkg: '@pyreon/svelte-compat',
+    dir: 'tools/svelte-compat',
+    imports: ['mount', 'writable'],
+  },
+  {
     id: '@pyreon/router::basic',
     pkg: '@pyreon/router',
     dir: 'core/router',
-    imports: ['RouterProvider', 'RouterView', 'RouterLink'],
+    imports: ['RouterProvider', 'RouterView', 'Link'],
   },
   {
     // Locks the PURE-form branding win (elements PR, 2026-07): bare top-level

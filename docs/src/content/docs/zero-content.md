@@ -29,6 +29,10 @@ The package itself is split into two entry points:
 
 ## Quick start
 
+```bash
+bun add @pyreon/zero-content zod # or another Standard Schema validator
+```
+
 Three files. No additional wiring.
 
 ```ts
@@ -225,7 +229,7 @@ Unknown callout names get a Levenshtein "did you mean…?" suggestion at build t
 
 ### Math, diagrams, and disclosures
 
-Three more container directives compile to built-in components. The actual rendering libraries (KaTeX, Mermaid) are dynamically imported on the client — the pipeline only emits the marker.
+Three more container directives compile to built-in components. The rendering libraries (KaTeX, Mermaid) are optional: install `katex` for `:::math` and `mermaid` for `:::mermaid`. They load in the browser on the first page that needs them. Without them a page shows the source, and in development the console says what to install.
 
 ```md
 :::math
@@ -468,7 +472,7 @@ Each entry exposes `{ slug, data, render(), headings, wordCount, excerpt }`. `sl
 
 **What `getCollection` loads.** One small metadata chunk per collection — every entry's frontmatter, slug, headings, word count and excerpt, and no bodies. `render()` loads the entry's own page chunk on demand. A listing page therefore never downloads the articles it lists.
 
-**`data` is the schema's output.** The frontmatter that ships is what your schema *returns* — defaults applied, coercions and transforms done, a `Date` kept as a `Date` — so the runtime value is exactly the type in `CollectionSchemas`. (Before 0.54 the raw YAML shipped: schema defaults were missing at runtime and every date was an ISO string. If your code parsed those strings, read the schema's type instead; with a zod schema, `z.coerce.date()` now gives you a `Date`.) A schema must output plain data: strings, numbers, booleans, `null`, `Date`, arrays and plain objects.
+**`data` is the schema's output.** The frontmatter that ships is what your schema *returns* — defaults applied, coercions and transforms done, a `Date` kept as a `Date` — so the runtime value is exactly the type in `CollectionSchemas`. With a zod schema, `z.coerce.date()` gives you a `Date`. A schema must output plain data: strings, numbers, booleans, `null`, `Date`, arrays and plain objects.
 
 ### `getCollection` options
 

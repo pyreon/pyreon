@@ -190,6 +190,12 @@ describe('useStream lowers to the native stream runtime', () => {
     expect(code).toContain('s.status.value')
   })
 
+  it('the times of `reconnect` reach both targets', () => {
+    const src = TEXT.replace('reconnect: false', 'reconnect: { attempts: 2, delayMs: 50, maxDelayMs: 400, onEnd: true }')
+    expect(swift(src).code).toContain('reconnect: PyreonStreamReconnect(attempts: 2, delay: 50, maxDelay: 400, onEnd: true)')
+    expect(kotlin(src).code).toContain('reconnect = PyreonStreamReconnect(attempts = 2L, delay = 50L, maxDelay = 400L, onEnd = true)')
+  })
+
   it('POST with a json body, text payloads, no reconnect', () => {
     const s = swift(TEXT).code
     expect(s).toContain('PyreonStream<PyreonSseEvent<String>>')

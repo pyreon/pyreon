@@ -1,7 +1,8 @@
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { computed } from '@pyreon/reactivity'
 import type { FormState } from './types'
-import { FIELDS_VERSION } from './use-form'
+import type { FormInternals } from './use-form'
+import { FORM_INTERNALS } from './use-form'
 
 /**
  * Watch specific field values reactively. Returns a computed signal
@@ -45,11 +46,9 @@ export function useWatch<TValues extends Record<string, unknown>, K extends keyo
     // Track the field SET too: `Object.keys(form.fields)` alone is not
     // reactive, so a field added by `registerField()` after this watch was
     // created never appeared in it (and a removed one lingered).
-    const fieldsVersion = (form as unknown as Record<symbol, (() => number) | undefined>)[
-      FIELDS_VERSION
-    ]
+    const internals = (form as { [FORM_INTERNALS]?: FormInternals })[FORM_INTERNALS]
     return computed(() => {
-      fieldsVersion?.()
+      internals?.fields()
       const result = {} as TValues
       for (const key of Object.keys(form.fields) as (keyof TValues & string)[]) {
         ;(result as Record<string, unknown>)[key] = form.fields[key].value()

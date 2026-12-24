@@ -102,12 +102,13 @@ Every member of the result is a reactive read. Use it in JSX, `computed`, or `ef
 | Member | Returns | Notes |
 | --- | --- | --- |
 | `status()` | `'signedOut' \| 'signingIn' \| 'signedIn' \| 'error'` | The same strings on web, iOS and Android, so `auth.status() === 'signedIn'` is portable. |
+| `pending()` | `boolean` | `status() === 'signingIn'`. On the web only: a native build names it and asks for the comparison, which works on every target. |
 | `isAuthenticated()` | `boolean` | `status() === 'signedIn'`. |
 | `subject()` | `string \| null` | The verified `sub` — the stable user id to key your data by. |
 | `claim(name)` | `string \| null` | A verified **string** claim of the ID token: `email`, `name`, `picture`, `preferred_username`, … |
 | `accessToken()` | `string \| null` | Send it to **your API** as `Authorization: Bearer …`. Never use it as proof of identity in the client. |
 | `expiresAt()` | `number \| null` | When the access token expires, epoch milliseconds. |
-| `error()` | `string \| null` | The last failure's code — see [Errors](#errors). Cleared by the next successful step. |
+| `error()` | `string \| undefined` | The last failure's code — see [Errors](#errors). Cleared by the next successful step. |
 | `signIn()` | `Promise<void>` | Web: navigates to the provider. Native: opens the system browser. |
 | `refresh()` | `Promise<void>` | Swap the refresh token for fresh tokens. |
 | `signOut(opts?)` | `Promise<{ revoked, error }>` | Local sign-out (immediate) with RFC 7009 token revocation when the provider advertises it, or provider sign-out too with `{ endProviderSession: true }`. |
@@ -245,6 +246,8 @@ There are two different things a user can mean by "sign out", and they are diffe
 auth.signOut() // forget the session in THIS app
 auth.signOut({ endProviderSession: true }) // also end the session at the provider
 ```
+
+In a browser both also clear what the app itself knows of the user: stores, queries, storage, requests in flight, in every Pyreon package and every open tab ([Signing out](/docs/guides/signing-out) says how). Await the call, then navigate. A `signIn()` right after it needs no `await`: it waits until the page is cleared, also after `resetScope('user')` or the `signOut()` of another provider. When something could not be cleared, it rejects and loads the page again, which leaves that behind. When a session ends by itself, because the provider refuses a refresh, call `resetScope('user')` (from `@pyreon/reactivity`) where you send the visitor to sign in.
 
 Either way the session is cleared at once and, when the provider advertises a `revocation_endpoint`, its refresh and access tokens are revoked there (RFC 7009), so a copied token stops working. The call resolves to `{ revoked, error }`: a revocation the provider refuses or cannot be reached for still signs out locally, and `error` says why. Pass `revokeTokens: false` to skip it. On iOS and Android sign-out revokes the same way (always, when advertised) and also signs out every other live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions), revoking every token any of them or the stored record holds. `revoked` covers the tokens held when `signOut()` was called; a sign-in or refresh still in flight is not covered: its token response, when it arrives, is discarded and revoked in the background (best effort, not reported).
 
@@ -392,11 +395,11 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 
 ## Errors
 
-`error()` is a short code, identical on web, iOS and Android, so one `switch` handles every platform. `status()` is `'error'` while a code is set.
+`error()` is a short code, identical on web, iOS and Android, so one `switch` handles every platform. `status()` is `'error'` while a code is set; after `cancelled` it is `'signedOut'`.
 
 | Code | When | What to do |
 | --- | --- | --- |
-| `cancelled` | Native: the user closed the browser before finishing. | Nothing — show the sign-in button again. |
+| `cancelled` | Native: the user closed the browser before finishing. Web: `resetScope('user')` ran while the sign-in was on its way. | Nothing — show the sign-in button again. |
 | `provider_error` | The provider redirected back with `error=` (the user clicked Deny, consent was required, …). | Offer to try again. |
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
 | `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design — and for one that rotates refresh tokens, since a refresh it processed after the client gave up spends the held token (see "When a refresh fails"). |
@@ -533,7 +536,7 @@ function secrets(): string[] {
 /** `location`: a path of your own, such as the result of `safeReturnTo`. */
 export async function startSession(sub: string, location = '/'): Promise<Response> {
   const value = await signSession({ sub }, { secrets: secrets(), maxAge })
-  return new Response(null, { status: 303, headers: { location, 'set-cookie': sessionCookie('session', value, maxAge) } })
+  return new Response(null, { status: 303, headers: { location, 'set-cookie': sessionCookie('session', value, { maxAge }) } })
 }
 
 /** The first cookie with exactly this name; only spaces and tabs around it are ignored. */
@@ -777,7 +780,7 @@ export function Account() {
       <Show when={auth.status() !== 'signedIn'}>
         <Button onPress={() => auth.signIn()}>Sign in</Button>
       </Show>
-      <Show when={auth.error() !== null}>
+      <Show when={auth.error() !== undefined}>
         <Text>{auth.error() ?? ''}</Text>
       </Show>
     </Stack>

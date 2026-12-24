@@ -117,12 +117,15 @@ export function _liveSpread(of: VNode): VNode {
       return kids()
     }
     let stop: (() => void) | undefined
+    // How many copies of the element are shown: the last one to go ends it.
+    let shown = 0
     // One end for the whole element: the component around it keeps the last one that was
     // recorded, and that has to cover the children and the attributes too.
     const endAll = (): void => {
       stop?.()
       stopKids?.()
       stop = stopKids = undefined
+      shown = 0
       for (const end of ends) end()
     }
     attrs = {}
@@ -130,7 +133,12 @@ export function _liveSpread(of: VNode): VNode {
       if (name !== 'ref' && name !== 'key') copyAttrs(attrs, { [name]: name === 'children' ? children : attr(name) })
     }
     attrs.ref = (el: Element | null) => {
-      if (!el) return endAll()
+      if (!el) {
+        if (--shown < 1) endAll()
+
+        return
+      }
+      shown++
       stop?.()
       _recordOwned(endAll)
       stop = bindSpread(el, () => {

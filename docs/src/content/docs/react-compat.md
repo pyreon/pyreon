@@ -50,7 +50,7 @@ export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
 
 The option points every import from `react` and `react-dom` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the first hook fails.
 
-**2. Keep your code.** Named imports stay as they are:
+**2. Keep your code.** Imports stay as they are, `import React from 'react'` too:
 
 ```tsx title="src/main.tsx"
 import { useEffect, useState } from 'react'
@@ -73,11 +73,73 @@ function Counter() {
 createRoot(document.getElementById('app')!).render(<Counter />)
 ```
 
-The default imports, `import React from 'react'` and `import ReactDOM from 'react-dom/client'`, do not load ([#5553](https://github.com/pyreon/pyreon/issues/5553)). Write `import * as React from 'react'`, and `React.useState` and the rest work.
+You can also import from `@pyreon/react-compat` and `@pyreon/react-compat/dom` directly, which is the same code. The examples below use names from there.
 
-Keep `@types/react` and `@types/react-dom` installed, and your editor checks this code as before. You can also import from `@pyreon/react-compat` and `@pyreon/react-compat/dom` directly, which is the same code. The examples below use names from there.
+Pyreon's own hooks work in these components too, once for each run of the body: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
-A component written for Pyreon itself needs one extra step in such an app: see [Your own Pyreon components](/docs/native-compat#your-own-pyreon-components).
+## TypeScript
+
+The plugin replaces `react` in the build. TypeScript does not read the Vite config, so it needs two things. A new project made with `--compat react` has both.
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@pyreon/react-compat"
+  }
+}
+```
+
+```ts title="src/compat.d.ts"
+declare module 'react' {
+  export * from '@pyreon/react-compat'
+}
+
+declare module 'react-dom' {
+  export * from '@pyreon/react-compat/dom'
+}
+
+declare module 'react-dom/client' {
+  export * from '@pyreon/react-compat/dom'
+}
+
+// Libraries name these in their types; your own code does not need them.
+declare module 'react/jsx-runtime' {
+  export * from '@pyreon/react-compat/jsx-runtime'
+}
+
+declare module 'react/jsx-dev-runtime' {
+  export * from '@pyreon/react-compat/jsx-runtime'
+}
+```
+
+- **`jsxImportSource`** gives JSX the types of React: events with `nativeEvent`, class components as tags, a context as a tag. Without it JSX has the types of `@pyreon/core`.
+- **`src/compat.d.ts`** is for imports of `react`, in your code and in the types of React libraries. Without it TypeScript does not find the module, or it finds `@types/react`, whose elements do not fit the ones of the layer. If you import from `@pyreon/react-compat` and use no React library, you do not need the file.
+
+The types have React's names and follow React's: props, refs, hooks and events of a component that you bring along are checked as before.
+
+```tsx
+import { forwardRef, type ButtonHTMLAttributes } from 'react'
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  tone?: 'plain' | 'loud'
+}
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ tone = 'plain', className, ...rest }, ref) => (
+    <button ref={ref} className={`button ${tone} ${className ?? ''}`} {...rest} />
+  ),
+)
+```
+
+Some things that React's types take are an error here:
+
+| Refused | Instead |
+| --- | --- |
+| `<form action={save}>` with a function | `onSubmit`, with `event.preventDefault()` and `new FormData(event.currentTarget)`. A form with a text as its `action` is sent by the browser, as always. |
+| `suppressHydrationWarning` | Nothing silences the warning. Text that differs from the server's is replaced, so render what only the browser knows in an effect. |
+| A `Set`, a generator or another iterable as a child | An array: `{[...names]}` |
+| `AllHTMLAttributes` | The type of the element: `InputHTMLAttributes<HTMLInputElement>`, or `ComponentProps<'input'>` |
 
 ## Key Differences from React
 
@@ -85,11 +147,10 @@ A component written for Pyreon itself needs one extra step in such an app: see [
 
 | Behavior                                              | React                                      | @pyreon/react-compat                                                                                                                                                                                                                  |
 | ----------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reactive engine                                       | VDOM diff + reconciliation                 | Pyreon signals driving a per-component re-render                                                                                                                                                                                       |
-| **Nested child state across an _ancestor_ re-render** | Preserved (reconciliation by position/key) | **Reset** -- a parent re-render rebuilds the child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to initial and `useEffect([])` re-fires. Lift such state up, or avoid re-rendering the ancestor. (`memo` does not prevent this.) |
-| Class components                                      | Full lifecycle support                     | **Unsupported** -- `Component` / `PureComponent` are stubs; `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, `render()` returns `null` |
-| Concurrent mode                                       | `useTransition` / `useDeferredValue` defer updates | **No-ops** -- all updates are synchronous; `useTransition` returns `[false, fn => fn()]`, `useDeferredValue` / `startTransition` / `flushSync` are synchronous pass-throughs |
-| `useLayoutEffect` / `useInsertionEffect`              | Distinct timing (sync before paint / before mutations) | Both run before the elements are in the page; measure in [`useEffect`](#uselayouteffect)                                                                                                                                                            |
+| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place |
+| Concurrent mode                                       | `useTransition` / `useDeferredValue` defer updates | No priorities: `startTransition` runs its function at once, and `useDeferredValue` returns the value. `useTransition` is pending while an async function runs. `flushSync` works: the change is on the page when it returns |
+| Effect timing | `useInsertionEffect` before the DOM changes, `useEffect` after the browser painted | `useInsertionEffect` right before the layout effects, `useEffect` in a microtask, before the browser paints |
+| A render that throws, no `ErrorBoundary` | Takes the whole page away | Keeps the old content and reports the error |
 | `version`                                             | Real React version                         | Reports `19.0.0-pyreon`                                                                                                                                                                                                              |
 
 ### Reading State
@@ -129,16 +190,58 @@ function Timer() {
 
 > If you want reads that are always current regardless of closure age, drop to Pyreon's native API -- a `signal()` from `@pyreon/reactivity` always returns the live value via its getter.
 
-## Known limitation: a parent re-render mounts its children again
+### Events and element props
 
-When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/react-compat` the child is a new instance: its `useState` / `useReducer` / `useRef` start over, its `useEffect([])` runs again, and its DOM is rebuilt. React keeps the child and updates it.
+A handler gets React's event: the fields of the browser's event, `nativeEvent`, `currentTarget`, `isDefaultPrevented()`, `isPropagationStopped()` and `persist()`. The names and the `type` are React's:
 
-What works today:
+- `onChange` of a text field runs with every letter. At the end of a composition, for example with a Japanese keyboard, it runs once more, also when the text stays the same. React leaves that one out.
+- `onFocus` and `onBlur` bubble, so a form hears its fields.
+- `onDoubleClick` and the handlers for the way down, such as `onClickCapture`, work.
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
-- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+An element keeps its props as you wrote them. Code that reads `child.props.className`, or that merges handlers with `cloneElement` (the `asChild` pattern), finds React's names. `strokeWidth`, `xlinkHref`, `autoFocus` and `defaultValue` of a `<select>` do what they do in React.
 
-Real reconciliation, which updates children in place, is planned.
+Three things differ, because the handlers sit on the elements and not on the root:
+
+- `onChange` and `onInput` are one event of the browser. `stopPropagation()` in one also stops the other further up.
+- An event from inside a portal reaches the handlers around the portal's target in the page. It does not reach those around `createPortal` in your components.
+- A handler that you give to a component of Pyreon gets the event of the browser.
+
+### Controlled fields
+
+A text field or a `<select>` with a `value` shows what your state says, as in React. A text that `onChange` does not take goes again, and the text cursor stays where it is when it is taken. `<select multiple>` takes a list as its `value`.
+
+A checkbox or radio with a `checked` prop is controlled as well. Its `onChange` comes from the click: it runs after every `onClick` on the way up the page, and before the render they cause. The box shows what your state says, so one whose `onChange` does not update the state goes back to what it was. After a click with `preventDefault()` it shows the old value until the next render, as in React. One difference: when an `onClick` of the box itself stops the click, `stopPropagation()` in its `onChange` does not keep the change from an `onChange` further up.
+
+```tsx
+<label>
+  <input type="checkbox" checked={done} onChange={(e) => setDone(e.target.checked)} />
+  Done
+</label>
+```
+
+## What a re-render keeps
+
+As in React, a component keeps its state, its effects and its DOM nodes as long as the same component with the same `key` stands at the same place in its parent. The text a person typed, the focus and the scroll position stay too.
+
+- Another component, another element or another `key` at that place starts new.
+- `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
+- In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
+- State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
+- **`Element` and `Text`** of `@pyreon/elements` are the exception: what stands inside them starts new when the component that shows them renders again. The same goes for a component that you built on one of the two with `styled()`, `attrs()` or `rocketstyle()`. A text field in there loses the focus with every key when that component keeps the text in its state. Put content with state or text fields into a plain element or a `styled('div')` instead.
+
+A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in three cases:
+
+- A prop that it read only once, while it was set up, has another value. A new inline handler and an object with equal content are no other value; [`nativeCompat`](/docs/native-compat) has the details.
+- It gets a prop it did not have before.
+- `<For>` gets another `each`, `by` or row function. It then builds all its rows again. Give it a signal (`each={todos}`) and create both functions once, outside the component or with `useCallback`. For a list in the state of React, use `.map()` with keys: the rows keep their elements and their state.
+
+## Pyreon's own hooks in a component
+
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work next to the hooks of React. In a component that uses a hook of React they belong to one run of its body. When the body runs again, the hooks of the new run start as soon as its content is on the page, and what the last run set up ends just before that.
+
+`onMount()` runs again after every run of the body. To load data once, use `useEffect(..., [])`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+
+So a `signal()` or a `useForm()` made in such a body starts over with each run. Keep state that has to last in `useState()`, or mark the component with [`nativeCompat()`](/docs/native-compat). A marked component runs once, as in Pyreon, and cannot use the hooks of React.
 
 ## API Reference
 
@@ -168,12 +271,16 @@ const [data, setData] = useState(() => expensiveComputation())
 ```ts
 function useReducer<S, A>(
   reducer: (state: S, action: A) => S,
-  initialArg: S | (() => S),
-  init?: (arg: S) => S,
+  initialState: S,
+): [S, (action: A) => void]
+function useReducer<S, A, I>(
+  reducer: (state: S, action: A) => S,
+  initialArg: I,
+  init: (arg: I) => S,
 ): [S, (action: A) => void]
 ```
 
-Works like React's `useReducer`. Returns `[state, dispatch]` -- the state value directly. Dispatch applies the reducer and re-renders the component, and has a stable identity across renders. The 3-argument form (`useReducer(reducer, initialArg, init)`) is supported.
+Works like React's `useReducer`. Returns `[state, dispatch]` -- the state value directly. Dispatch applies the reducer and re-renders the component, and has a stable identity across renders. A function as the first state is the state, as in React. For a state that is made once, use `init`.
 
 ```tsx
 type Action = { type: 'inc' } | { type: 'dec' } | { type: 'reset'; value: number }
@@ -270,6 +377,8 @@ function ContactForm() {
 ```
 
 ### Effects
+
+**On a server**, a component runs what it runs in React's server render. No effect runs and no imperative handle is filled, `useSyncExternalStore` shows the server snapshot and never subscribes, and a state set while rendering is in the answer. One difference: React refuses a store without a server snapshot, this layer shows its client snapshot.
 
 #### `useEffect`
 
@@ -370,7 +479,7 @@ function useMediaQuery(query: string): boolean {
 
 #### `useLayoutEffect`
 
-Runs at the end of each render, before the elements of that render are in the page. A ref is `null` the first time, and afterwards the element still has its old content. Measure in `useEffect` instead: here it runs before the browser paints, so nothing flickers.
+Runs as soon as the DOM of the whole update is in place, before the browser paints, children before their parents. Use it to measure an element. `useInsertionEffect` runs right before the layout effects.
 
 ### Memoization
 
@@ -453,7 +562,7 @@ function memo<P>(
 
 Compares a component's props before it runs again: shallowly, or with your `areEqual`. As in React, an update the component starts itself (its own `useState` / `useReducer`, a context it reads, `useSyncExternalStore`) is never skipped.
 
-**Different from React:** when a parent component updates, its children are mounted again, and a memoized child runs again too, even with equal props ([known limitation](#known-limitation-a-parent-re-render-mounts-its-children-again)). Your `memo` wrappers can stay. If the work in a child is expensive, do it with `useMemo` in the component whose state changes, and pass the result down: there it runs again only when its dependencies change. In a child of that component, `useMemo` starts over with each update.
+A memoized child with equal props does not run when its parent does.
 
 ```tsx
 const MyComponent = memo((props: { name: string }) => <div>{props.name}</div>)
@@ -515,13 +624,13 @@ function Stopwatch() {
 
 ```ts
 function useImperativeHandle<T>(
-  ref: { current: T | null } | null | undefined,
+  ref: Ref<T> | undefined,
   init: () => T,
-  _deps?: unknown[],
+  deps?: unknown[],
 ): void
 ```
 
-Populates `ref.current` with the value returned by `init` on mount. Resets to `null` on unmount. Safe to pass `null` or `undefined` as the ref.
+Puts the value returned by `init` into the ref on mount, and `null` on unmount. The ref can be an object or a function. A function ref gets the value, and a function that it returns runs as its cleanup. Safe to pass `null` or `undefined` as the ref.
 
 ```tsx
 interface FancyInputAPI {
@@ -575,7 +684,7 @@ function createContext<T>(defaultValue: T): CompatContext<T>
 function useContext<T>(ctx: CompatContext<T>): T
 ```
 
-`createContext` returns a context with a React-style `Provider` that supports nesting (an inner Provider overrides an outer one for its subtree) and re-renders consumers when its `value` changes. `useContext` reads the nearest Provider's value and subscribes the calling component to future changes. Usage is identical to React:
+`createContext` returns a context with a React-style `Provider` that supports nesting (an inner Provider overrides an outer one for its subtree) and re-renders consumers when its `value` changes. `useContext` reads the nearest Provider's value and subscribes the calling component to future changes. Usage is identical to React, and `<ThemeCtx value="dark">` works too, as in React 19:
 
 ```tsx
 const ThemeCtx = createContext('light')
@@ -721,19 +830,25 @@ function AccessibleCombobox() {
 #### `useTransition`
 
 ```ts
-function useTransition(): [boolean, (fn: () => void) => void]
+function useTransition(): [isPending: boolean, startTransition: (fn: () => unknown) => void]
 ```
 
-Returns `[false, fn => fn()]`. Pyreon has no concurrent mode, so transitions execute immediately. Kept so migrated code does not break.
+`isPending` is `true` while the promise of an async function is open, so it can disable a button. An error in the function reaches the nearest error boundary. Pyreon has no concurrent mode: the function runs at once, and what it changes is shown at once.
 
 ```tsx
-// Works but has no deferred behavior
 const [isPending, startTransition] = useTransition()
 
-startTransition(() => {
-  setSearchResults(computeResults(query))
-})
-// isPending is always false
+<button
+  disabled={isPending}
+  onClick={() =>
+    startTransition(async () => {
+      await save(draft)
+      setDraft('')
+    })
+  }
+>
+  Save
+</button>
 ```
 
 #### `useDeferredValue`
@@ -852,7 +967,7 @@ function lazy<P extends object>(load: () => Promise<{ default: ComponentFn<P> }>
 
 Wraps a dynamic import. The returned component renders `null` until the module resolves. Pair with `<Suspense>` to show a fallback.
 
-On the server, `renderToString` and `renderToStream` wait for a chunk that has not loaded yet, so the HTML carries the real content and hydration adopts it — even when the browser's chunk has not landed yet: the server nodes stay in place and are hydrated when it does. Import `lazy` from `@pyreon/react-compat` rather than `@pyreon/core`: the compat `lazy` mounts the loaded component inside the compat render frame, so its hooks work (core's mounts it raw and the first hook throws "Hook called outside of a component render").
+On the server, `renderToString` and `renderToStream` wait for a chunk that has not loaded yet, so the HTML carries the real content and hydration adopts it — even when the browser's chunk has not landed yet: the server nodes stay in place and are hydrated when it does. `lazy` of `@pyreon/core` works too: hooks in the loaded component have their state either way.
 
 ```tsx
 const Dashboard = lazy(() => import('./Dashboard'))
@@ -885,9 +1000,35 @@ function App() {
 }
 ```
 
+#### `use`
+
+```ts
+function use<T>(resource: Promise<T> | Context<T>): T
+```
+
+Returns the value of a promise, or of a context. It may stand in a condition. While the promise is open, the nearest `<Suspense>` shows its fallback. When the promise fails, its error goes to the nearest error boundary.
+
+```tsx
+const user = loadUser() // outside the component: each render needs the same promise
+
+function Name() {
+  return <p>{use(user).name}</p>
+}
+
+<Suspense fallback={<p>Loading…</p>}>
+  <Name />
+</Suspense>
+```
+
+Make the promise outside the component, or hand it in as a prop. One that the body makes itself works too: while the component waits, it runs again after each answer, takes the promises it had asked first and ignores the new ones. But each of those is one more request, and so is every later render. A state that the body sets asks anew. In one server render it can do that 50 times, then the render fails with an error.
+
+A server render waits for the promise. The browser asks again, and until it has its own answer the content from the server stays on the page, as in React. Its buttons and fields work from the answer on. For that the server puts two comments around the content of a component that got a promise.
+
+Let the component ask on both sides. When only the browser asks, because the server had the value from somewhere else, nothing marks its content: the place is empty until the answer is there. When only the server asks, and the component shows another one that asks, what follows that one is on the page twice until its answer is there.
+
 #### `Suspense` / `ErrorBoundary`
 
-Re-exported from `@pyreon/core`. `<Suspense>` shows a fallback while lazy children load. `<ErrorBoundary>` catches errors in its subtree.
+Re-exported from `@pyreon/core`. `<Suspense>` shows a fallback while a `lazy()` component or `use(promise)` below it waits. `<ErrorBoundary>` catches errors in its subtree.
 
 ```tsx
 function App() {
@@ -946,7 +1087,7 @@ async function fetchAndUpdate() {
 
 #### Lifecycle Hooks
 
-`@pyreon/react-compat` does not export `onMount` / `onUnmount` / `onUpdate`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`, and they only work in a component that runs in Pyreon's setup frame — in a compat app that means a component marked with [`nativeCompat()`](/docs/native-compat), because compat-wrapped components run their body inside a re-rendering accessor:
+`@pyreon/react-compat` does not export `onMount` / `onUnmount` / `onUpdate`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`. They [work here too](#pyreons-own-hooks-in-a-component), once for each run of the body. In a component marked with [`nativeCompat()`](/docs/native-compat) the body runs once, and so do they:
 
 ```tsx
 import { nativeCompat, onMount, onUnmount } from '@pyreon/core'
@@ -983,8 +1124,8 @@ function SafeWrapper(props: { children: VNodeChild }) {
 | --- | --- |
 | `createElement`, `h`, `Fragment` | Build elements without JSX. `h` is the same function as `createElement`. |
 | `cloneElement`, `isValidElement`, `createRef` | As in React. |
-| `useSyncExternalStore`, `useActionState` | As in React. |
-| `use()` | Reads a context. With a promise that is still pending, nothing is shown, also inside `<Suspense>` ([#5449](https://github.com/pyreon/pyreon/issues/5449)): load the data in `useEffect` and keep it in `useState`. |
+| `useSyncExternalStore` | As in React. |
+| `useActionState` | As in React: two submits run one after the other, and the error of an action reaches the nearest error boundary. |
 | `act` | Runs a function and waits for its updates, for tests. |
 | `batch` | Groups several updates into one, from `@pyreon/reactivity`. |
 | `useDebugValue` | Does nothing. |
@@ -998,9 +1139,10 @@ The target of both `react-dom` and `react-dom/client` in compat mode, so it carr
 
 | Export | Behaviour |
 | --- | --- |
-| `createRoot`, `hydrateRoot` | Mount, or take over server-rendered markup; `root.render(next)` replaces the tree, `root.unmount()` removes it. |
+| `createRoot`, `hydrateRoot` | Mount, or take over server-rendered markup; `root.render(next)` updates the tree in place, `root.unmount()` removes it. |
 | `createPortal`, `flushSync`, `unstable_batchedUpdates`, `version` | Same as the main entry (`unstable_batchedUpdates` is `batch`). |
-| `render`, `hydrate`, `unmountComponentAtNode` | React 17's legacy root API; rendering into the same container again replaces the tree. |
+| `useFormState` | The former name of `useActionState`. |
+| `render`, `hydrate`, `unmountComponentAtNode` | React 17's legacy root API; rendering into the same container again updates the tree in place. |
 | `preconnect`, `prefetchDNS`, `preload`, `preloadModule`, `preinit`, `preinitModule` | Insert one deduplicated `<link>` / `<script>` into `<head>`; no-ops without a document. |
 | `findDOMNode`, `useFormStatus`, `requestFormReset` | Not provided: they throw a `[Pyreon]` error naming the replacement (a ref; `useActionState`'s `isPending`; `form.reset()`). |
 
@@ -1016,14 +1158,14 @@ import { createRoot } from '@pyreon/react-compat/dom'
 const root = createRoot(document.getElementById('app')!)
 root.render(<App />)
 
-// Later -- replace content
+// Later -- show something else
 root.render(<NewApp />)
 
 // Later -- clean up
 root.unmount()
 ```
 
-Calling `render` again replaces the previous content (previous mount is cleaned up first). Calling `unmount` multiple times is safe.
+Calling `render` again updates what is there, as in React: the same component keeps its state. Calling `unmount` multiple times is safe.
 
 #### `render`
 
@@ -1057,71 +1199,36 @@ useEffect(() => {
 return <div>{count} / {doubled}</div>
 ```
 
-### Lift state that must survive an ancestor re-render
-
-A parent re-render rebuilds the whole child subtree, so a nested component's `useState` / `useReducer` / `useRef` revert to their initial values and its `useEffect([])` re-fires. If a child holds state that must persist across an unrelated parent re-render, lift it up:
-
-```tsx
-// Risky: `draft` resets whenever <Parent> re-renders for any reason
-function Parent() {
-  const [count, setCount] = useState(0)
-  return (
-    <div>
-      <button onClick={() => setCount((c) => c + 1)}>{count}</button>
-      <Editor /> {/* its internal draft is rebuilt on every count change */}
-    </div>
-  )
-}
-
-// Safe: the draft lives in <Parent>, so it survives the count re-render
-function Parent() {
-  const [count, setCount] = useState(0)
-  const [draft, setDraft] = useState('')
-  return (
-    <div>
-      <button onClick={() => setCount((c) => c + 1)}>{count}</button>
-      <Editor value={draft} onChange={setDraft} />
-    </div>
-  )
-}
-```
-
-`memo` does not prevent this — the subtree is still rebuilt — so it is not a substitute for lifting the state.
-
 ## Migration Gotchas
+
+### Pages and Other Components the Framework Mounts
+
+Hooks work in every component of your app, also where it does not appear as JSX: a page, a `_layout`, `_error`, `_loading` or `_404` file, a route's `component`, `styled(Card)`, a component you pass to `Dynamic`, `Defer`, `island()` or a slot.
+
+Such a component follows React's rule as soon as it uses a hook of React: its body runs again when its state or a context changes, or a prop or signal it reads. Without one it is run as a Pyreon component. A signal does not run its body again, so read signals and queries in a function, `{() => todos.data()?.length}`, as the pages of a new project do. A changed prop runs it again if the body read that prop, unless the body has set something up: an effect, a `computed()`, `onMount`, `useForm`, `useQuery`. A bare `signal()` does not count as that, so next to one read a changing prop in a function too, `{() => props.query.tab}`, or keep that state in `useState`. Development warns when a signal starts over this way.
+
+Pyreon's own functions (`signal()`, `useForm`, `useQuery`) expect a body that runs once. In a component with React hooks, put them in a component of their own, or a changed state makes a new form.
 
 ### Third-Party React Libraries
 
-`pyreon({ compat: 'react' })` also covers the imports inside your dependencies. No `resolve.alias` is needed. These libraries were tried in a browser:
+`pyreon({ compat: 'react' })` also covers the imports inside your dependencies. No `resolve.alias` is needed. These libraries were tried:
 
 | Library | Result |
 | --- | --- |
 | `@tanstack/react-query` | Works |
-| `zustand/vanilla` with `useSyncExternalStore` | Works, see below |
-| `zustand` (`create`), `jotai`, `swr`, `react-hook-form`, `@xyflow/react` | Stops the build: the library uses React's default import ([#5553](https://github.com/pyreon/pyreon/issues/5553)) |
-| `virtua` | Shows no rows: it measures in a layout effect ([#5543](https://github.com/pyreon/pyreon/issues/5543)) |
-| `react-error-boundary` | Fails: it is a class component. Use [`ErrorBoundary`](#suspense-errorboundary) of the layer |
+| `zustand` | As in React, `persist` included |
+| `jotai`, `swr`, `react-hook-form`, `react-redux` | Work, also in a server render |
+| `virtua` | As in React: rows, scrolling, `scrollToIndex` |
+| `@xyflow/react` | As in React: nodes, edges, dragging, zoom, minimap |
+| `react-aria`, `react-aria-components` | Buttons, checkboxes, text fields and dialogs as in React. Select and other lists open empty: they render into a document of their own, which the layer cannot do yet |
 
-A zustand store works through its vanilla entry:
+A library that needs the inside of React does not work: one with its own renderer, or one that reads React's internal fields. An import that the layer does not provide, such as `react-dom/server`, prints a warning that names it.
 
-```tsx
-import { useSyncExternalStore } from 'react'
-import { createStore } from 'zustand/vanilla'
-
-const counter = createStore(() => ({ count: 0 }))
-const increment = () => counter.setState((state) => ({ count: state.count + 1 }))
-
-export function Counter() {
-  const count = useSyncExternalStore(counter.subscribe, () => counter.getState().count)
-  return <button onClick={increment}>Clicked {count} times</button>
-}
-```
-
-A library that needs the inside of React does not work: one with its own renderer, one that reads React's internal fields, or one built on class components. An import that the layer does not provide, such as `react-dom/server`, prints a warning that names it.
+**What may stay installed.** The real `react` and `react-dom` can stay in `node_modules`, also because a library brings it along. With the plugin nothing imports it, in the browser or on the server: the plugin finds the libraries in your `package.json` that name it as a dependency or a peer, and what they bring along, CommonJS ones included. A library the plugin cannot find that way (it imports the framework without naming it) needs a line in `ssr.noExternal`.
 
 ### forwardRef
 
-`forwardRef` is implemented as a pass-through — the render function receives `(props, ref)` and the ref is merged into props, so existing `forwardRef` code keeps working. In new Pyreon code you can also pass refs as regular props directly:
+`forwardRef` works as in React: the function gets `(props, ref)`. The first type is what the ref holds, the second is the props. The ref is also a prop, so a new component can take it directly:
 
 ```tsx
 // Code with forwardRef from 'react' stays as it is
@@ -1139,7 +1246,13 @@ The `Children` API is supported (`map`, `forEach`, `count`, `toArray`, `only`), 
 
 ### Class components
 
-`Component` / `PureComponent` exist for import compatibility, but they are stubs: `setState` / `forceUpdate` warn-and-no-op, lifecycle methods never fire, and `render()` returns `null`. Change them to function components with hooks. `useEffect` with an empty list takes the place of `componentDidMount`, and the function it returns that of `componentWillUnmount`.
+`Component` and `PureComponent` work as in React, with `setState`, `forceUpdate`, the whole lifecycle, `defaultProps`, `contextType` and refs to the instance. A class with `getDerivedStateFromError` or `componentDidCatch` is an error boundary for what it shows.
+
+- `getSnapshotBeforeUpdate` runs right after the `render` of its component. React calls it when every component of the update has rendered.
+- The old context (`childContextTypes`, `getChildContext`) and string refs are not there, as in React 19.
+- `componentDidCatch` gets an empty `componentStack`.
+
+An app without class components does not carry the code for them.
 
 ### Strict Mode
 
@@ -1149,9 +1262,7 @@ The `Children` API is supported (`map`, `forEach`, `count`, `toArray`, `only`), 
 
 1. Turn the layer on with `pyreon({ compat: 'react' })` in `vite.config.ts`. Imports from `react` and `react-dom` can stay.
 2. Hook state reads are unchanged -- `useState` / `useReducer` / `useMemo` return values directly (`count`, not `count()`), and deps arrays are honored, so most hook code ports as-is.
-3. Lift any state that must survive an **ancestor** re-render -- a parent re-render rebuilds the child subtree, resetting nested `useState` and re-firing `useEffect([])`.
-4. Refactor class components to function components with hooks -- `Component` / `PureComponent` are stubs (`setState` / `forceUpdate` warn-and-no-op, lifecycle never fires).
-5. Replace concurrent-mode-dependent behavior -- `useTransition` / `useDeferredValue` / `startTransition` / `flushSync` are synchronous no-ops, so any code relying on deferral needs another approach.
-6. Check third-party library compatibility. Libraries using React internals will need alternatives.
-7. `forwardRef`, `memo`, and the `Children` API are all implemented, so those wrappers can stay.
-8. `<StrictMode>` is a harmless pass-through; you can keep it.
+3. Replace concurrent-mode-dependent behavior -- `useTransition` / `useDeferredValue` / `startTransition` defer nothing, so any code relying on deferral needs another approach.
+4. Check third-party library compatibility. Libraries using React internals will need alternatives. `react` itself may stay installed.
+5. `forwardRef`, `memo`, and the `Children` API are all implemented, so those wrappers can stay.
+6. `<StrictMode>` is a harmless pass-through; you can keep it.

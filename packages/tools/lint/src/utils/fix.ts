@@ -1,0 +1,187 @@
+import { visitorKeys } from 'oxc-parser'
+import type { Fix } from '../types'
+import { getSpan, hasJSXAttribute, isFunction } from './ast'
+import { countBindings } from './signal-bindings'
+
+/**
+ * Helpers for autofixes. A fix keeps what the code does, apart from the one
+ * thing its rule is about. Where it cannot, the rule reports without a fix.
+ */
+
+/** The nodes around `node`, from its parent up to `root`. */
+export function ancestorsOf(root: any, node: any): any[] {
+  return pathTo(root, node) ?? []
+}
+
+function pathTo(from: any, node: any): any[] | null {
+  if (from === node) return []
+  if (from.start > node.start || from.end < node.end) return null
+  for (const key of visitorKeys[from.type] ?? []) {
+    for (const child of [from[key]].flat()) {
+      const path = child ? pathTo(child, node) : null
+      if (path) return [...path, from]
+    }
+  }
+
+  return null
+}
+
+/** Where a node takes a single operand, a replacement with an operator in it needs parentheses. */
+const OPERAND_KEYS: Record<string, string[]> = {
+  UnaryExpression: ['argument'],
+  AwaitExpression: ['argument'],
+  BinaryExpression: ['left', 'right'],
+  MemberExpression: ['object'],
+  CallExpression: ['callee'],
+  NewExpression: ['callee'],
+  TaggedTemplateExpression: ['tag'],
+  ClassDeclaration: ['superClass'],
+  ClassExpression: ['superClass'],
+  TSAsExpression: ['expression'],
+  TSSatisfiesExpression: ['expression'],
+  TSNonNullExpression: ['expression'],
+  TSTypeAssertion: ['expression'],
+}
+
+/**
+ * Put `text` in the place of the expression `node`. No fix when
+ *
+ * - the expression has a comment in it, which would be lost;
+ * - a statement would start with `(`: without a semicolon before it, that calls
+ *   the end of the line above.
+ */
+export function replaceExpression(source: string, root: any, node: any, text: string): Fix | null {
+  const ancestors = ancestorsOf(root, node)
+  const parent = ancestors[0]
+  const isName = /^\w+$/.test(text)
+  const isOperand = OPERAND_KEYS[parent?.type]?.some((key) => parent[key] === node)
+  const replacement = isOperand && !isName ? `(${text})` : text
+  const startsStatement = ancestors.some(
+    (ancestor) => ancestor.type === 'ExpressionStatement' && ancestor.start === node.start,
+  )
+  if (startsStatement && replacement.startsWith('(')) return null
+  if (/\/[/*]/.test(source.slice(node.start, node.end))) return null
+  // `return(import.meta as any).env.DEV`: keep the new word apart from `return`.
+  const joins = /[\w$]/.test(source[node.start - 1] ?? '') && /^[\w$]/.test(replacement)
+
+  return { span: getSpan(node), replacement: joins ? ` ${replacement}` : replacement }
+}
+
+/** Nodes that change how an expression is written or typed, not what it is. */
+const WRAPPERS = new Set([
+  'ChainExpression',
+  'ParenthesizedExpression',
+  'TSAsExpression',
+  'TSNonNullExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+])
+
+/** Does the code write to `node` or delete it, instead of reading it? */
+export function isWriteTarget(root: any, node: any): boolean {
+  const ancestors = ancestorsOf(root, node)
+  const at = ancestors.findIndex((ancestor) => !WRAPPERS.has(ancestor.type))
+  const target = at > 0 ? ancestors[at - 1] : node
+  const parent = ancestors[at]
+  switch (parent?.type) {
+    case 'AssignmentExpression':
+    case 'AssignmentPattern':
+    case 'ForInStatement':
+    case 'ForOfStatement':
+      return parent.left === target
+    case 'ArrayPattern':
+    case 'RestElement':
+    case 'UpdateExpression':
+      return true
+    case 'Property':
+      return ancestors[at + 1]?.type === 'ObjectPattern' && parent.value === target
+    case 'UnaryExpression':
+      return parent.operator === 'delete'
+  }
+
+  return false
+}
+
+/** Can the value of `expression` be a function written in it, like `((n) => n + 1) as Update`? */
+function canBeFunction(expression: any): boolean {
+  if (isFunction(expression)) return true
+  if (WRAPPERS.has(expression.type)) return canBeFunction(expression.expression)
+  switch (expression.type) {
+    case 'ConditionalExpression':
+      return canBeFunction(expression.consequent) || canBeFunction(expression.alternate)
+    case 'LogicalExpression':
+      return canBeFunction(expression.left) || canBeFunction(expression.right)
+    case 'SequenceExpression':
+      return canBeFunction(expression.expressions.at(-1))
+  }
+
+  return false
+}
+
+/**
+ * Is the function `name` Pyreon's, as far as the file tells? A function of the
+ * file itself or of another package can have the same name: in `alien-signals`,
+ * `count(5)` writes. A name without a binding is a global or an auto-import.
+ */
+export function isPyreonFunction(root: any, name: string): boolean {
+  const imported = root.body.find((node: any) =>
+    node.type === 'ImportDeclaration' && node.specifiers.some((specifier: any) => specifier.local.name === name),
+  )
+
+  return imported ? /^@pyreon\/(?!.*-compat)/.test(imported.source.value) : countBindings(root, name) === 0
+}
+
+/**
+ * Turn `sig(value)` into `sig.set(value)`. No fix when
+ *
+ * - the argument is not one plain value: `sig((n) => n + 1)` means `update`;
+ * - the result is used: the call returns the current value, `set` returns nothing;
+ * - the file binds the name again: the rules do not follow scopes, so the call
+ *   can be to the other binding.
+ */
+export function signalWriteFix(root: any, call: any): { fix?: Fix } {
+  const [argument, ...others] = call.arguments
+  if (argument.type === 'SpreadElement' || canBeFunction(argument) || others.length > 0) return {}
+  if (!isResultUnused(ancestorsOf(root, call), call)) return {}
+  if (countBindings(root, call.callee.name) > 1) return {}
+
+  return { fix: { span: { start: call.callee.end, end: call.callee.end }, replacement: '.set' } }
+}
+
+/** Is the result of `node` thrown away: a statement, or what an `on*` handler returns? */
+function isResultUnused(ancestors: any[], node: any): boolean {
+  let value = node
+  for (const [i, parent] of ancestors.entries()) {
+    switch (parent.type) {
+      case 'ExpressionStatement':
+        return true
+      case 'ArrowFunctionExpression':
+        return parent.body === value && /^on[A-Z]/.test(ancestors[i + 2]?.name?.name ?? '')
+      case 'LogicalExpression':
+        if (parent.left === value) return false
+        break
+      case 'ConditionalExpression':
+        if (parent.test === value) return false
+        break
+      case 'ParenthesizedExpression':
+        break
+      default:
+        return false
+    }
+    value = parent
+  }
+
+  return false
+}
+
+/** Is it a DOM element? A component decides itself what its props mean. */
+export function isDomElement(opening: any): boolean {
+  return opening?.name?.type === 'JSXIdentifier' && /^[a-z]/.test(opening.name.name)
+}
+
+/** Rename an attribute of a DOM element. No fix when the element has the new name already. */
+export function renameAttributeFix(opening: any, attribute: any, name: string): { fix?: Fix } {
+  if (!isDomElement(opening) || hasJSXAttribute(opening, name)) return {}
+
+  return { fix: { span: getSpan(attribute.name), replacement: name } }
+}

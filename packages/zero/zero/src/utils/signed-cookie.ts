@@ -142,13 +142,33 @@ export function readCookie(req: Request, name: string): string | null {
 
 /**
  * Replace (not append to) any `Set-Cookie` for `name` in `headers`, keeping
- * every other cookie. Headers has no per-value delete for `set-cookie`.
+ * every other cookie; without `cookie`, take it out. Headers has no per-value
+ * delete for `set-cookie`.
  */
-export function replaceSetCookie(headers: Headers, name: string, cookie: string): void {
+export function replaceSetCookie(headers: Headers, name: string, cookie?: string): void {
   const others = headers.getSetCookie().filter((c) => !c.startsWith(`${name}=`))
   headers.delete('set-cookie')
   for (const c of others) headers.append('set-cookie', c)
-  headers.append('set-cookie', cookie)
+  if (cookie !== undefined) headers.append('set-cookie', cookie)
+}
+
+/**
+ * What makes the answer to the request of `ctx` private, for a middleware to
+ * take when it runs and to call when per-user state is read or written.
+ *
+ * It marks the request, so whatever answers it is private (`_sessionAnswer` in
+ * `@pyreon/runtime-server`), and the headers of the page, which a page cache
+ * looks at before that.
+ */
+export function privateMarker(ctx: { headers: Headers }): () => void {
+  // By the name of its registry: this module runs in the browser too.
+  const scope = (globalThis as unknown as Record<symbol, { sessionMarker(ctx: object): () => void } | undefined>)[Symbol.for('pyreon.request.scopeImpl')]
+  const markRequest = scope?.sessionMarker(ctx)
+
+  return () => {
+    markRequest?.()
+    markPrivate(ctx.headers)
+  }
 }
 
 /**

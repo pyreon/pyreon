@@ -42,7 +42,7 @@ function compile(src: string, scope: Record<string, unknown>): () => unknown {
 }
 
 async function streamToString(vnode: unknown): Promise<string> {
-  const reader = renderToStream(vnode as never).getReader()
+  const reader = renderToStream(vnode as never).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

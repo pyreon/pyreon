@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build, createLogger, type Plugin } from 'vite'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { seoPlugin } from '../../seo'
 import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
 import { startRunner } from '../runner-harness'
 import { testCacheDir } from '../vite-test-cache'
@@ -37,7 +38,7 @@ afterAll(() => {
 })
 
 /** Build an app with these files in `src/`. */
-async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
+async function buildApp(config: ZeroUserConfig, files: Record<string, string>, more: Plugin[] = []) {
   const root = resolve(import.meta.dirname, `.tmp-fixture-static-gates-${made.length}`)
   made.push(root)
   mkdirSync(root, { recursive: true })
@@ -53,7 +54,7 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
   const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
   let plugins: Plugin[]
   try {
-    plugins = [pyreon(), ...zeroPlugin(config)]
+    plugins = [pyreon(), ...zeroPlugin(config), ...more]
   } finally {
     cwd.mockRestore()
   }
@@ -80,6 +81,8 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
         .filter((file) => existsSync(file))
         .map((file) => readFileSync(file, 'utf-8'))[0],
     warnings,
+    /** The lines of the build output that contain `text`. */
+    said: (text: string) => infos.filter((line) => line.includes(text)),
     /** Whether the build said that it cannot tell which middleware the app has. */
     cannotTell: infos.filter((text) => text.includes('The build cannot tell from src/entry-server.ts which middleware')).length,
     /** The lines of the warning that name pages. */
@@ -108,10 +111,9 @@ it("mode 'auto': written pages under middleware or a guard, however they became 
       'routes/closed/_layout.tsx': `${LAYOUT}export const guard = () => false\n`,
       'routes/closed/index.tsx': page('CLOSED') + STATIC,
       'routes/open.tsx': `${page('OPEN')}${STATIC}export const guard = () => true\n`,
-      // Nothing declared: middleware in either layout file makes the page 'ssr'.
-      'routes/both/_layout.ts': LAYOUT + MIDDLEWARE,
-      'routes/both/_layout.tsx': LAYOUT,
-      'routes/both/index.tsx': page('BOTH'),
+      // Nothing declared: middleware in the layout makes the page 'ssr'.
+      'routes/gated/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'routes/gated/index.tsx': page('GATED'),
       // The scan does not see this middleware, and says so.
       'routes/star/_layout.tsx': `${LAYOUT}export * from '../../auth'\n`,
       'routes/star/index.tsx': page('STAR'),
@@ -120,16 +122,57 @@ it("mode 'auto': written pages under middleware or a guard, however they became 
 
   expect(app.html('/team')).toContain('TEAM')
   expect(app.html('/open')).toContain('OPEN')
-  expect(app.html('/away')).toBeUndefined()
-  expect(app.html('/closed')).not.toContain('CLOSED')
-  expect(app.html('/both')).toBeUndefined()
+  // The server asks the guard for each request, so no file answers for it.
+  expect([app.html('/away'), app.html('/closed')]).toEqual([undefined, undefined])
+  expect(app.said('did not let the page through')).toEqual([expect.stringMatching(/Not prerendered.*: \/away, \/closed\. The server asks it again/)])
+  expect(app.html('/gated')).toBeUndefined()
   expect([...app.gates].sort()).toEqual([
-    '/away (away/index.tsx): guard in away/_layout.tsx',
-    '/closed (closed/index.tsx): guard in closed/_layout.tsx',
     '/open (open.tsx): guard in open.tsx',
     '/team (team/index.tsx): middleware in team/_layout.tsx',
   ])
   expect(app.warnings.filter((text) => text.includes("export { middleware } from '../../auth'"))).toHaveLength(1)
+}, BUILD_MS)
+
+it('without a server, a page that its guard did not let through is a file whose guard runs in the browser', async () => {
+  const guard = (answer: string) => `export const guard = () => (typeof localStorage === 'undefined' ? ${answer} : true)\n`
+  const layout = LAYOUT.replace("'section', null, ", "'section', null, 'LAYOUT', ")
+  const app = await buildApp(
+    { mode: 'ssg' },
+    {
+      'routes/index.tsx': page('HOME'),
+      'routes/closed/_layout.tsx': layout + guard('false'),
+      'routes/closed/index.tsx': `${page('CLOSED')}export const loader = async () => 'CLOSED DATA'\n`,
+      'routes/away/_layout.tsx': layout + guard("'/'"),
+      'routes/away/index.tsx': page('AWAY'),
+      'routes/open.tsx': page('OPEN') + guard('true'),
+      'routes/moved.tsx': `import { redirect } from '@pyreon/router'\n${page('MOVED')}${guard('true')}export const loader = async () => redirect('/open')\n`,
+      // No app starts on it, so nobody could ask the guard again.
+      'routes/islands.tsx': `${page('ISLANDS')}export const hydrate = 'islands'\n${guard('false')}`,
+    },
+    [seoPlugin({ sitemap: { origin: 'https://shop.example', useSsgPaths: true } })],
+  )
+
+  for (const path of ['/closed', '/away']) {
+    const html = app.html(path)
+    expect(html).toMatch(/<meta name="robots" content="noindex/)
+    expect(html).toContain('<script type="module"')
+    expect(html).not.toMatch(/CLOSED|AWAY|LAYOUT|__PYREON_LOADER_DATA__/)
+  }
+  expect(app.html('/open')).toContain('OPEN')
+  expect([app.html('/moved'), app.html('/islands')]).toEqual([undefined, undefined])
+
+  const redirects = readFileSync(join(app.root, 'dist/_redirects'), 'utf-8')
+  expect(redirects).toContain('/moved')
+  expect(redirects).not.toContain('/away')
+  const sitemap = readFileSync(join(app.root, 'dist/sitemap.xml'), 'utf-8')
+  expect(sitemap).toContain('/open<')
+  expect(sitemap).not.toMatch(/closed|away|islands/)
+
+  expect(app.said('did not let the page through')).toEqual([
+    expect.stringMatching(/Rendered in the browser.*: \/away, \/closed\./),
+    expect.stringMatching(/Not prerendered.*: \/islands\. An islands-only page/),
+  ])
+  expect([...app.gates].sort()).toEqual(['/moved (moved.tsx): guard in moved.tsx', '/open (open.tsx): guard in open.tsx'])
 }, BUILD_MS)
 
 it('app-wide middleware of the server entry: every written page, in every locale', async () => {
@@ -189,7 +232,8 @@ export default createServer({ routes, routeMiddleware, middleware })
       }),
     )
     expect(answers).toEqual([
-      [200, 'HOME', null, null],
+      // The defaults of `zero({ security })`, which files have too.
+      [200, 'HOME', "object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'", 'DENY'],
       [200, 'LIVE', "default-src 'self'", 'DENY'],
     ])
   } finally {
@@ -210,36 +254,4 @@ it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
 
   expect(app.html('/team')).toContain('TEAM')
   expect(app.gates).toEqual(['/team (team/index.tsx): middleware in team/_layout.tsx'])
-}, BUILD_MS)
-
-it.each(['spa', 'ssg', 'ssr', 'isr', 'auto'] as const)("mode '%s': two layout files in one directory are named once, by the build and not by the server", async (mode) => {
-  vi.stubEnv('NODE_ENV', 'production')
-  const layout = (name: string) => LAYOUT.replace("'section', null", `'section', { id: '${name}' }`)
-  const app = await buildApp(
-    { mode, adapter: 'node' },
-    {
-      // As in an app: the client build has the routes, too.
-      'entry-client.ts': "import { routes } from 'virtual:zero/routes'\nimport { startClient } from '@pyreon/zero/client'\nstartClient({ routes })\n",
-      'routes/index.tsx': page('HOME'),
-      'routes/live.tsx': page('LIVE') + (mode === 'auto' ? LOADER : ''),
-      'routes/_layout.ts': layout('ts'),
-      'routes/_layout.tsx': layout('tsx'),
-    },
-  )
-  const named = app.warnings.filter((text) => text.includes('Two _layout files'))
-  expect(named).toHaveLength(1)
-  // Which of the two it is depends on the order the file system lists them in.
-  const [, used, other] = /"_layout\.(tsx?)" is used instead of "_layout\.(tsx?)"\. Nothing in "_layout\.\2" runs\.$/.exec(named[0] as string) ?? []
-  expect([used, other].sort()).toEqual(['ts', 'tsx'])
-  if (mode === 'spa' || mode === 'ssg') return
-  const runner = await startRunner('node', [join(app.root, 'dist/index.js')])
-  try {
-    const html = await (await fetch(`http://127.0.0.1:${runner.port}/live`)).text()
-    expect(html).toContain('LIVE')
-    expect(html).toContain(`id="${used}"`)
-    expect(html).not.toContain(`id="${other}"`)
-    expect(runner.log()).not.toContain('_layout')
-  } finally {
-    await runner.stop()
-  }
 }, BUILD_MS)

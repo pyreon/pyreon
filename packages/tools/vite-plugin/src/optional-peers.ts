@@ -114,11 +114,16 @@ function packageHasExports(file: string, pkgName: string): boolean {
 
 interface PackageJsonShape {
   name?: unknown
+  type?: unknown
+  module?: unknown
   exports?: unknown
+  dependencies?: unknown
+  devDependencies?: unknown
+  peerDependencies?: unknown
   peerDependenciesMeta?: unknown
 }
 
-function readPackageJson(path: string): PackageJsonShape | undefined {
+export function readPackageJson(path: string): PackageJsonShape | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as PackageJsonShape
   } catch {

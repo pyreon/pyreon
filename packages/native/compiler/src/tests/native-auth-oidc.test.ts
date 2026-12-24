@@ -36,7 +36,7 @@ export function Account() {
       <Show when={auth.status() !== 'signedIn'}>
         <Button onPress={() => auth.signIn()}>Sign in</Button>
       </Show>
-      <Show when={auth.error() !== null}>
+      <Show when={auth.error() !== undefined}>
         <Text>{auth.error() ?? ''}</Text>
       </Show>
     </Stack>
@@ -184,6 +184,24 @@ export function A() {
 `
     for (const target of ['swift', 'kotlin'] as const) {
       expect(transform(src, { target }).warnings.join('\n')).toMatch(/native sign-out always revokes the tokens/)
+    }
+  })
+
+  it('pending() is named, with the read that works on every target', () => {
+    const src = (read: string) => `import { useOidc } from '@pyreon/auth'
+import { Button } from '@pyreon/primitives'
+export function A() {
+  const auth = useOidc({ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb' })
+  return <Button disabled={${read}} onPress={() => auth.signIn()}>in</Button>
+}
+`
+    for (const target of ['swift', 'kotlin'] as const) {
+      for (const read of ['auth.pending()', '() => auth.pending()', 'auth.pending']) {
+        expect(transform(src(read), { target }).warnings, `${target} ${read}`).toEqual([
+          "useOidc: auth.pending() is not available on iOS and Android yet. Write `auth.status() === 'signingIn'`, which reads the same on every target.",
+        ])
+      }
+      expect(transform(src("auth.status() === 'signingIn'"), { target }).warnings).toEqual([])
     }
   })
 })

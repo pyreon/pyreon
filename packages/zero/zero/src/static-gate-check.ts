@@ -4,15 +4,18 @@
  *
  * A written page is a file, which the emitted server, a static host or a CDN
  * serves as it is. Middleware (the route's, a layout's or the server entry's)
- * never sees the request, and a guard ran once, during the build, for
- * everybody. `mode: 'auto'` does not infer 'ssg' for a page with route
- * middleware or a guard, but a declared mode always wins, and the page may
- * well be the same for every visitor. So this is a warning, not an error.
+ * never sees the request, and a guard that let the page through ran once,
+ * during the build, for everybody. (One that did not decides again for each
+ * visitor: see `_guardedInBuild`.) `mode: 'auto'` does not infer 'ssg' for a
+ * page with route middleware or a guard, but a declared mode always wins, and
+ * the page may well be the same for every visitor. So this is a warning, not
+ * an error.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findServerEntry, readEntryMiddleware } from './entry-source'
 import { createLayoutChain, scanRouteFilesWithExports } from './fs-router'
+import { hasServer } from './has-server'
 import { expandRoutesForLocales } from './i18n-routing'
 import { createPageFinder } from './page-paths'
 import type { FileRoute, ZeroConfig } from './types'
@@ -21,7 +24,7 @@ import type { FileRoute, ZeroConfig } from './types'
 export interface WrittenPaths {
   /** Pages rendered during the build, and the redirects written in place of a page. */
   rendered: readonly string[]
-  /** `'spa'` pages of a static app: an empty shell, whose guard runs in the browser. */
+  /** `'spa'` pages of a static app, and pages that a guard did not let through: an empty shell, whose guard runs in the browser. */
   shells: readonly string[]
 }
 
@@ -98,7 +101,7 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
   if (!hasMiddleware && !hasGuard) return undefined
   // 'ssr' / 'isr' on a route is a build error in a static app: it has no server.
   const modes = isStaticApp
-    ? ["    • zero({ mode: 'ssr' })  (a mode: 'ssg' app has no server that could decide)"]
+    ? ["    • zero({ mode: 'ssr' }) with an adapter that deploys a server  (this app has none that could decide)"]
     : [
         "    • export const renderMode = 'ssr'  (rendered per request, behind middleware and guards)",
         ...(hasMiddleware ? ["    • export const renderMode = 'isr'  (for middleware: it runs in front of the cache)"] : []),
@@ -111,7 +114,7 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
     ...(hasMiddleware ? ['  Middleware does not run when a prerendered page is served as a file.'] : []),
     ...(hasGuard
       ? [
-          '  A guard ran once, during the build: `false` wrote an empty page, a path wrote a redirect, and `true` wrote the page with its loader data, for everybody.',
+          '  A guard ran once, during the build, and let these pages through: they are there with their loader data, for everybody.',
         ]
       : []),
     '  Fix one of:',
@@ -132,8 +135,8 @@ export async function warnStaticGates(root: string, config: ZeroConfig, written:
   const app = entry === undefined ? undefined : readEntryMiddleware(readFileSync(join(root, entry), 'utf-8'), entry)
   const text = formatStaticGateWarning(
     findStaticGates(routes, written),
-    // In `mode: 'auto'` a page's own mode decides whether there is a server.
-    config.mode === 'ssg' && !config._autoMode,
+    // In `mode: 'auto'` a page's own mode decides whether there is a server, if the adapter can deploy one.
+    !hasServer(config._autoMode ? { ...config, mode: 'ssr' } : config),
     entry !== undefined && app?.mayRefuse ? { entry, paths } : undefined,
   )
   // oxlint-disable-next-line no-console

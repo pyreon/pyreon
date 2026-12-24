@@ -141,13 +141,15 @@ describe('zero base — real builds (#4269)', () => {
         zeroPlugin({
           mode: 'ssg',
           i18n: { locales: ['en', 'de'], defaultLocale: 'en', strategy: 'prefix-except-default' },
+          // Not every page: two of this app throw on purpose, which fails a static build.
+          ssg: { paths: ['/', '/about', '/de', '/de/about'] },
         }),
       ],
       build: { outDir, emptyOutDir: true },
     })
     const deAbout = readFileSync(join(outDir, 'de', 'about', 'index.html'), 'utf8')
     expect(deAbout).toContain('data-testid="about-page"')
-    // The fixture's nav uses plain RouterLinks (`/about`), not locale links,
+    // The fixture's nav uses plain Links (`/about`), not locale links,
     // so a locale page links `/sub/about`; what matters is that nothing
     // escapes the base.
     expect(anchorHrefs(deAbout)).toContain('/sub/about')

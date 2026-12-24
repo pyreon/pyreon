@@ -5,7 +5,7 @@ function containsJSXReturn(node: any, allowH = false): boolean {
   if (!node) return false
   if (node.type === 'JSXElement' || node.type === 'JSXFragment') return true
   // `h(tag, props, …)` IS the JSX of framework and library code that is not
-  // compiled — RouterLink, Dynamic and the a11y components all build their
+  // compiled — Link, Dynamic and the a11y components all build their
   // output this way, and all of them destructured props unnoticed because this
   // rule only recognised a JSX return. Only honoured for a PascalCase function
   // (`allowH`), so an ordinary helper that happens to return `h(...)` from an

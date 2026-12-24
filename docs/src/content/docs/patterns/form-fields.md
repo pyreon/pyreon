@@ -80,8 +80,8 @@ function EmailInput() {
 // (Destructuring `const { value } = useField('email')` is fine too:
 // `value` is the field's signal, so `value()` in JSX stays reactive.)
 function EmailInput() {
-  const f = useField('email')
-  return <input value={f.value()} onInput={(e) => f.value.set(e.currentTarget.value)} />
+  const f = useField<string>('email')
+  return <input value={f.value()} onInput={(e) => f.setValue(e.currentTarget.value)} />
 }
 ```
 

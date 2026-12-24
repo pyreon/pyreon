@@ -39,7 +39,7 @@ const opts = (props: Record<string, string>, children: string) => ({
   collapseRocketstyle: {
     candidates: new Set(['Button']),
     sites: new Map([[rocketstyleCollapseKey('Button', props, children), SITE]]),
-    mode: { name: 'useMode', source: '@pyreon/ui-core' },
+    modeContext: { name: 'context', source: '@pyreon/ui-core' },
   },
 })
 

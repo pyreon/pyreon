@@ -44,7 +44,9 @@
  *                      with the spread last the generated id wins and a
  *                      `<label for>` points at nothing; with `id` last,
  *                      `labelProps().for` and `focusFirstError` miss the
- *                      field. Use `labelProps`.
+ *                      field. Use `labelProps`. Also a `name` BEFORE the
+ *                      spread: `register()` returns a `name` too, so the
+ *                      author's is lost. Write it after the spread.
  *  - `on-click-undefined` — `onClick={undefined}` explicitly; the runtime
  *                       used to crash on this pattern. Omit the prop.
  *  - `signal-write-as-call` — `sig(value)` is a no-op read that ignores
@@ -600,9 +602,8 @@ function detectEmptyTheme(ctx: DetectContext, node: ts.CallExpression): void {
 // Pattern: @pyreon/query hook options passed as an object literal
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take
-// options as a FUNCTION so `queryKey` (etc.) can read Pyreon signals —
-// changing a tracked signal re-runs the options and refetches. An object
+// `useQuery` / `useInfiniteQuery` / `useQueries` take options as a FUNCTION so
+// `queryKey` (etc.) can read Pyreon signals — changing a tracked signal re-runs the options and refetches. An object
 // LITERAL is evaluated once at call time, so the query never reacts to
 // signal changes. `useMutation` is deliberately NOT flagged: its options
 // are a plain object (mutations are imperative, no tracking).
@@ -610,7 +611,6 @@ const QUERY_OPTS_HOOKS = new Set([
   'useQuery',
   'useInfiniteQuery',
   'useQueries',
-  'useSuspenseQuery',
 ])
 
 function detectQueryOptionsAsFunction(
@@ -763,7 +763,8 @@ function detectOnClickUndefined(ctx: DetectContext, node: ts.JsxAttribute): void
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Pattern: register-spread-with-id (an author id beside a form register spread)
+// Pattern: register-spread-with-id (an author id beside a form register spread,
+// or a name before it)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /**
@@ -773,7 +774,9 @@ function detectOnClickUndefined(ctx: DetectContext, node: ts.JsxAttribute): void
  * destructured from one. The form library's `register` returns an `id`;
  * another library's (react-hook-form's returns none) is not checked. Keyed on
  * the import's source, not on hook names, so the compiler carries no
- * knowledge of the form library.
+ * knowledge of the form library. Names are matched in the whole file: where
+ * one component's `form` is Pyreon's and another's is react-hook-form's, the
+ * second is reported too.
  */
 interface FormBindings {
   /** `const form = useX(…)` with `useX` imported from a Pyreon package. */
@@ -851,12 +854,39 @@ function detectRegisterSpreadWithId(
   if (ctx.formBindings.objects.size === 0 && ctx.formBindings.registers.size === 0) return
   let spread: { call: ts.CallExpression; form: string | undefined } | undefined
   let idAttr: ts.JsxAttribute | undefined
+  let nameAttr: ts.JsxAttribute | undefined
   for (const prop of node.attributes.properties) {
-    if (ts.isJsxSpreadAttribute(prop)) spread ??= formRegisterCall(ctx, prop.expression)
-    else if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'id') idAttr = prop
+    if (ts.isJsxSpreadAttribute(prop)) spread ??= formRegisterCall(ctx, unwrapInitializer(prop.expression))
+    else if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name)) {
+      if (prop.name.text === 'id') idAttr = prop
+      else if (prop.name.text === 'name') nameAttr = prop
+    }
   }
-  if (!spread || !idAttr) return
-  const { call, form } = spread
+  if (!spread) return
+  // The last `name` counts: one after the spread is the documented way.
+  if (nameAttr && nameAttr.pos < spread.call.pos) reportNameBeforeRegister(ctx, nameAttr, spread.call)
+  if (idAttr) reportIdBesideRegister(ctx, idAttr, spread)
+}
+
+function reportNameBeforeRegister(ctx: DetectContext, nameAttr: ts.JsxAttribute, call: ts.CallExpression): void {
+  const spread = `{...${getNodeText(ctx, call)}}`
+  const own = getNodeText(ctx, nameAttr)
+  pushDiag(
+    ctx,
+    nameAttr,
+    'register-spread-with-id',
+    `\`name\` before \`${spread}\`: \`register()\` returns its own \`name\`, and the spread comes later, so yours is lost (below \`<Form of={form}>\` the field name replaces it, in any other form the input has no name and is not posted). Write \`name\` after the spread.`,
+    own,
+    `${spread} ${own}`,
+    false,
+  )
+}
+
+function reportIdBesideRegister(
+  ctx: DetectContext,
+  idAttr: ts.JsxAttribute,
+  { call, form }: { call: ts.CallExpression; form: string | undefined },
+): void {
   // `form.register('email')` → `form.labelProps('email')`; `field.register()`
   // (useField) → `field.labelProps()`; a destructured `register('email')` →
   // the form's `labelProps('email')`.
@@ -1750,7 +1780,7 @@ function detectAsUnknownAsVNodeChild(ctx: DetectContext, node: ts.AsExpression):
  * Pre-pass: walk the source for `island(loader, { name: 'X', hydrate: 'never' })`
  * call expressions and collect the `name` field of each never-strategy island.
  *
- * Recognized shape (mirrors `@pyreon/vite-plugin`'s `scanIslandDeclarations`):
+ * Recognized shape (mirrors `@pyreon/vite-plugin`'s `islandCalls`):
  *
  *   island(() => import('./X'), { name: 'X', hydrate: 'never' })
  *
@@ -2052,15 +2082,15 @@ const PREFILTER_PATTERNS: readonly RegExp[] = [
   // as-unknown-as-vnodechild
   /\bas\s+unknown\s+as\s+VNodeChild\b/,
   // query-options-as-function: a query hook called with an object literal
-  /\b(?:useQuery|useInfiniteQuery|useQueries|useSuspenseQuery)\s*\(\s*\{/,
+  /\b(?:useQuery|useInfiniteQuery|useQueries)\s*\(\s*\{/,
 ]
 
 /** Pre-filter tests whose two halves must both appear in the file. */
 const PREFILTER_PAIRS: ReadonlyArray<readonly [RegExp, RegExp]> = [
   // date-math-random-id
   [/\bDate\.now\s*\(/, /\bMath\.random\s*\(/],
-  // register-spread-with-id: a `register(` call and an `id=` attribute.
-  [/\bregister\s*\(/, /\sid\s*=/],
+  // register-spread-with-id: a `register(` call and an `id=` or `name=` attribute.
+  [/\bregister\s*\(/, /\s(?:id|name)\s*=/],
   // island-never-with-registry-entry: a never-strategy declaration AND a
   // hydrateIslands call must both appear in the same source for the bug
   // shape to trigger. The AST walker fast-exits when the never-island set

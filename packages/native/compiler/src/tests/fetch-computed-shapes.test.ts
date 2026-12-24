@@ -22,7 +22,7 @@ const QUOTES_SRC = `
     const quoteList = computed(() => quotes.data() ?? [])
     return (
       <Stack gap={3} data-testid="quotes-page">
-        <Show when={quotes.isPending}>
+        <Show when={quotes.pending}>
           <Text data-testid="quotes-loading">Loading…</Text>
         </Show>
         <For each={quoteList} by={(q) => q.id}>

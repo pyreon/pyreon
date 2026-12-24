@@ -42,7 +42,7 @@ const setup = (initial: number[], extra: Record<string, unknown> = {}) => {
       tag: 'ul',
       name: 'tgr',
       items: () => items(),
-      keyFn: (id: number) => id,
+      by: (id: number) => id,
       render: (id: number) => h('li', { id: `r${id}` }, h('input', null)),
       onBeforeEnter: note('beforeEnter'),
       onAfterEnter: note('afterEnter'),

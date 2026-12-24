@@ -1,21 +1,11 @@
-import { effect, runUntracked } from '@pyreon/reactivity'
+import { effect, runUntracked, type Signal } from '@pyreon/reactivity'
 import type { JSONContent, RichTextEditor } from './types'
-
-/**
- * A signal-shaped binding source — a real Pyreon `Signal<T>` or any object
- * exposing the same `() => T` reader + `set(value)` writer (+ optional `peek`).
- */
-export interface SignalLike<T> {
-  (): T
-  set: (value: T) => void
-  peek?: () => T
-}
 
 export interface BindRichTextToSignalOptions<T> {
   /** Editor instance to bind. */
   editor: RichTextEditor
-  /** External state to mirror (a `Signal` or `SignalLike`). */
-  signal: SignalLike<T>
+  /** External state to mirror: a `Signal`, or an object that is read with `()` and written with `set`. */
+  signal: (() => T) & Pick<Signal<T>, 'set'>
   /**
    * Serialization the external signal holds:
    * - `'json'` (default) — `T` is `JSONContent` (the ProseMirror document).

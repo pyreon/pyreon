@@ -3,6 +3,7 @@ import { createRef, h, mergeProps, Show } from '@pyreon/core'
 import { runUntracked, signal, watch } from '@pyreon/reactivity'
 import { readLive, resolveLive } from '../live-prop'
 import type { TransitionCallbacks, TransitionStage } from '../types'
+import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { consumerRef, mergeRefs } from '../utils'
@@ -16,7 +17,7 @@ type CollapseRendererProps = {
   /** Construction-time — a first-mount question, spent once the ref wires up. */
   appear?: boolean | undefined
   /** Live: the animation-end deadline is re-armed per cycle. */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
   /** Live: written to `style.transition` on every stage change. */
   transition?: string | (() => string | undefined) | undefined
   /** A LIVE HOLDER — read each entry through `readLive` at the point of call. */
@@ -34,26 +35,27 @@ const CollapseRenderer = ({
   htmlProps,
   show,
   appear,
-  timeout,
+  timeoutMs: timeout,
   transition,
   callbacks,
   children,
 }: CollapseRendererProps): VNode | null => {
   const reducedMotion = useReducedMotion()
   let wrapperRef: { current: HTMLElement | null } = createRef<HTMLElement>()
-  const contentRef = createRef<HTMLDivElement>()
 
   // `appear` is a construction-time question (see the prop doc); the other two
   // are accessors resolved at each point of USE, so a prop that arrived as a
   // compiler `_rp` getter is re-read per cycle rather than frozen at setup.
   const effectiveAppear = appear ?? config.appear ?? false
-  const effectiveTimeout = () => resolveLive(timeout) ?? config.timeout ?? 5000
+  const effectiveTimeout = () => resolveLive(timeout) ?? config.timeoutMs ?? 5000
   const effectiveTransition = () =>
     resolveLive(transition) ?? config.transition ?? 'height 300ms ease'
 
   const initialShow = show()
   const needsAppear = effectiveAppear && initialShow
   const stage = signal<TransitionStage>(initialShow ? 'entered' : 'hidden')
+  const shown = animatedElement<HTMLDivElement>(stage)
+  const contentRef = shown.ref
   let isInitialMount = true
   let appearTriggered = false
 
@@ -86,12 +88,8 @@ const CollapseRenderer = ({
         return
       }
 
-      // A processed run always sees a real `show` change, so showVal correlates
-      // with the current stage (show→true only after hidden/leaving, show→false
-      // only after entering/entered). The redundant
-      // `else if (!showVal && (entered|entering))` would carry an unreachable
-      // false arm, so a plain `else` keeps the only reachable behaviour
-      // (leaving). See useTransitionState.ts for the full argument.
+      // `show` is a computed boolean, so each run after the first is a change
+      // of it (see useTransitionState.ts).
       const currentStage = runUntracked(() => stage())
       if (showVal && (currentStage === 'hidden' || currentStage === 'leaving')) {
         stage.set('entering')
@@ -104,15 +102,11 @@ const CollapseRenderer = ({
 
   // Animate height
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const wrapper = wrapperRef.current
       const content = contentRef.current
-      // Reduced motion measures nothing, so it needs only the wrapper. On a
-      // reopen the content is not mounted yet — `<Show when={shouldRender}>`
-      // mounts it on this very stage change — and returning early left the
-      // stage at `entering` with `height: 0px` forever: `useAnimationEnd`, the
-      // only other way out, is switched off under reduced motion.
+      // Reduced motion measures nothing, so it needs only the wrapper.
       if (!wrapper) return
 
       if (reducedMotion()) {
@@ -164,8 +158,8 @@ const CollapseRenderer = ({
 
   useAnimationEnd({
     ref: wrapperRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout: effectiveTimeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: effectiveTimeout,
     onEnd: () => {
       const wrapper = wrapperRef.current
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}),

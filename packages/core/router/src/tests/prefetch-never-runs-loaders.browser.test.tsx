@@ -1,7 +1,7 @@
 import { h } from '@pyreon/core'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createRouter, lazy, prefetchLoaderData, RouterLink, RouterProvider } from '../index'
+import { createRouter, lazy, prefetchLoaderData, Link, RouterProvider } from '../index'
 import { setActiveRouter } from '../router'
 import type { RouterInstance } from '../types'
 
@@ -39,7 +39,7 @@ function setup(log: Log, opts: { optIn?: boolean; prefetch?: string } = {}) {
     ],
   })
   const link = h(
-    RouterLink,
+    Link,
     { id: 'go', to: '/admin', ...(opts.prefetch ? { prefetch: opts.prefetch } : {}) },
     'admin',
   )
@@ -147,7 +147,7 @@ describe('a link prefetch runs no loader the route did not opt in', () => {
         },
       ],
     })
-    const link = h(RouterLink, { id: 'go', to: '/q?tab=secret' }, 'secret')
+    const link = h(Link, { id: 'go', to: '/q?tab=secret' }, 'secret')
     const { container, unmount } = mountInBrowser(h(RouterProvider, { router }, link))
     await router.push('/q?tab=public')
     expect(log).toEqual(['guard public', 'loader public'])

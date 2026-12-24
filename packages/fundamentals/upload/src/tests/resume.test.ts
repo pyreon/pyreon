@@ -47,7 +47,7 @@ describe('createResumeStore', () => {
     expect([...s.map.keys()][0]).toMatch(/^pyreon-upload:/)
   })
 
-  it('an entry older than maxAge (default seven days) is removed, not loaded', () => {
+  it('an entry older than maxAgeMs (default seven days) is removed, not loaded', () => {
     const s = memoryStorage()
     let now = 0
     const store = createResumeStore(s, { now: () => now })
@@ -59,11 +59,22 @@ describe('createResumeStore', () => {
     now += 1
     expect(store.load(f)).toBeUndefined()
     expect(s.map.size).toBe(0)
-    const short = createResumeStore(s, { maxAge: 10, now: () => now })
+    const short = createResumeStore(s, { maxAgeMs: 10, now: () => now })
 
     short.save(f, 'y')
     now += 11
     expect(short.load(f)).toBeUndefined()
+  })
+
+  it('stops for a lifetime under the name `maxAge`, which would keep the state for the default seven days', () => {
+    expect(() => createResumeStore(memoryStorage(), { maxAge: 10 } as object)).toThrow('[Pyreon] createResumeStore: `maxAge` is `maxAgeMs` (still milliseconds): rename the option.')
+
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(() => createResumeStore(memoryStorage(), { maxAge: 10 } as object)).toThrow(/^\[Pyreon\] maxAge$/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('a corrupt entry (not JSON, no time, no state) is removed', () => {

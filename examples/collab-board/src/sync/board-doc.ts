@@ -197,9 +197,9 @@ export function createBoardDoc(
       presence.dispose() // detaches this view's observer only (see syncedAwareness)
       backlog.dispose()
       titleStore?.dispose()
-      void persist.destroy()
+      void persist.dispose()
       // The doc OWNS the shared awareness lifecycle — destroy() tears it down.
-      doc.destroy()
+      doc.dispose()
     },
   }
 }

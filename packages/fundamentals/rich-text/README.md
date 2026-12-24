@@ -37,8 +37,7 @@ bun add @pyreon/rich-text
 ## Usage
 
 ```tsx
-import { createRichTextEditor, RichText, bindRichTextToSignal } from '@pyreon/rich-text'
-import { signal } from '@pyreon/reactivity'
+import { createRichTextEditor, RichText } from '@pyreon/rich-text'
 
 const editor = createRichTextEditor({
   content: '<p>Hello <strong>world</strong></p>',
@@ -48,7 +47,7 @@ const editor = createRichTextEditor({
 
 // editor.json is a writable Signal<JSONContent>
 editor.json()              // reactive read — tracks in effects/JSX
-editor.json.set(draft)     // replace content (loop-safe)
+editor.json.set({ type: 'doc', content: [] }) // replace content (loop-safe)
 editor.text()              // computed plain text
 editor.characterCount()    // computed number
 editor.canUndo()           // computed boolean
@@ -57,7 +56,7 @@ editor.canUndo()           // computed boolean
 editor.chain()?.toggleBold().run()
 
 // Mount (lazy-loads TipTap):
-<RichText instance={editor} style="min-height: 12rem" />
+const PostBody = () => <RichText instance={editor} style="min-height: 12rem" />
 
 // Tear down (user-owned lifecycle):
 // onCleanup(() => editor.dispose())

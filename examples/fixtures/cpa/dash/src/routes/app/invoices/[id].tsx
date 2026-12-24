@@ -114,12 +114,12 @@ export default function InvoiceDetail() {
 
   function sendEmail() {
     // Real impl: POST the rendered email HTML to /api/email and let
-    // the email scaffold (lib/email.ts + emails/welcome.tsx) handle the
+    // the email scaffold (lib/email.server.ts + emails/welcome.tsx) handle the
     // SMTP transport via Resend. The point of the demo is that the SAME
     // `InvoiceTemplate` renders both the PDF above and the email body —
     // no re-authoring per channel.
     alert(
-      'Email send is wired up via Resend (lib/email.ts). The same template renders to email HTML — try the PDF export above to see the document-primitives output.',
+      'Email send is wired up via Resend (lib/email.server.ts). The same template renders to email HTML — try the PDF export above to see the document-primitives output.',
     )
   }
 
@@ -131,7 +131,7 @@ export default function InvoiceDetail() {
         <>
           <h1>Invoice not found</h1>
           <p>
-            <Link href="/app/invoices">← Back to invoices</Link>
+            <Link to="/app/invoices">← Back to invoices</Link>
           </p>
         </>
       )

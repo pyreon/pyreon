@@ -28,14 +28,15 @@ describe('gen-docs — server snapshot', () => {
       'server/hydrateIslandsAuto',
       'server/island',
       'server/islandsOnlyPages',
-      'server/keepCacheFront',
       'server/oncePerRequest',
       'server/prerender',
       'server/remoteAddress',
       'server/renderPage',
       'server/serverIsland',
+      'server/storedPages',
       'server/useIslandLocals',
       'server/useRequestLocals',
+      'server/wrapServer',
     ])
   })
 })

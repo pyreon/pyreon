@@ -122,7 +122,7 @@ import { value, values, stripUnit } from '@pyreon/unistyle'
 
 value(16)              // '1rem'    (16 / 16)
 value(24)              // '1.5rem'
-value(0)               // '0'       (always unitless)
+value(0)               // 0         (always unitless)
 value('2em')           // '2em'     (string passthrough)
 value(16, 16, 'px')    // '16px'    (output-unit override)
 

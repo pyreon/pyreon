@@ -232,7 +232,8 @@ describe('what `onMount` and `effect` return', () => {
 
   it('every method of a package that gives a function is known as a subscription', () => {
     const root = join(import.meta.dirname, '../../../..')
-    const sources = ['core', 'fundamentals'].flatMap((group) => readdirSync(join(root, group)).map((name) => join(root, group, name, 'src'))).filter((dir) => existsSync(dir))
+    // The server packages have no native form.
+    const sources = ['core', 'fundamentals'].flatMap((group) => readdirSync(join(root, group)).filter((name) => !name.endsWith('server')).map((name) => join(root, group, name, 'src'))).filter((dir) => existsSync(dir))
     const files = sources.flatMap((dir) =>
       readdirSync(dir, { recursive: true, encoding: 'utf8' })
         .filter((path) => /\.tsx?$/.test(path) && !/test|native-plugin|manifest/.test(path))
@@ -244,7 +245,8 @@ describe('what `onMount` and `effect` return', () => {
     const member = new RegExp(`^ {2,}(?:readonly )?(\\w+)\\??(?:\\(.*\\):|: \\(.*\\) =>) (?:\\(\\) => void|${named.join('|')});?$`, 'gm')
     const names = new Set(files.flatMap((source) => [...source.matchAll(member)].map((found) => found[1]!)))
     expect([...names]).toEqual(expect.arrayContaining(['onConnect', 'onTransition', 'subscribe', 'observe']))
-    expect([...names].filter((name) => !isSubscription(name))).toEqual([])
+    // `watch` is a member of the store that the URL cells share, which `@pyreon/url-state` does not export.
+    expect([...names].filter((name) => name !== 'watch' && !isSubscription(name))).toEqual([])
   })
 })
 

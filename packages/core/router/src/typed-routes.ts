@@ -1,5 +1,8 @@
+import { isUnsafeUrl } from '@pyreon/core'
+import { normaliseTarget } from './redirect'
+
 /**
- * Type-safe route paths + external-link classification for `<RouterLink>`.
+ * Type-safe route paths + external-link classification for `<Link>`.
  *
  * ── Type safety ────────────────────────────────────────────────────────────
  * `RegisteredRoutes` is an EMPTY, augmentable interface. By default it has no
@@ -7,17 +10,17 @@
  * with no codegen and no typed routes (backward-compatible). When a build step
  * (e.g. `@pyreon/zero`'s `typedRoutes: true`) emits a `.d.ts` that AUGMENTS
  * `RegisteredRoutes` with one key per real route, `RoutePath` narrows to that
- * union and `<RouterLink to>` gains:
+ * union and `<Link to>` gains:
  *   - autocomplete of every route path
  *   - a REAL type error on a typo (`to="/rezume"` → TS2820 "did you mean …")
  *   - dynamic `string` values still accepted with NO cast
  *   - external URLs (`https://…`, `mailto:`, `#hash`, …) still accepted
- * all at once — via the generic `RouterLink<const T>` + {@link CheckHref}. This
+ * all at once — via the generic `Link<const T>` + {@link CheckHref}. This
  * is a strict superset of a plain `to: string`; nothing that compiled before
  * stops compiling.
  *
  * ── External links ─────────────────────────────────────────────────────────
- * `<RouterLink>` inspects `to` at runtime ({@link classifyHref}) and, for
+ * `<Link>` inspects `to` at runtime ({@link classifyHref}) and, for
  * external URLs, renders a plain `<a target="_blank" rel="noopener noreferrer">`
  * (full browser navigation, not client-side routing) — the security-safe
  * default. Same-origin absolute URLs are treated as internal by default
@@ -47,6 +50,12 @@ export interface RegisteredRoutes {}
 export type RoutePath = keyof RegisteredRoutes extends never
   ? string
   : keyof RegisteredRoutes & string
+
+/** The params of a registered route path (`{ id: string }` for `/posts/:id`). */
+export type RouteParams<P extends RoutePath> = P extends keyof RegisteredRoutes ? RegisteredRoutes[P] : Record<string, string>
+
+/** Autocompletes the registered paths, and still takes any `string`. */
+export type RouteHref = RoutePath | (string & {})
 
 /**
  * Turn a route PATTERN's `:param` segments into `${string}` so a CONCRETE path
@@ -80,7 +89,7 @@ export type ExternalHref =
   | `#${string}` // same-page hash anchor
 
 /**
- * The `to` validator for the generic `<RouterLink>` (and, with an explicit
+ * The `to` validator for the generic `<Link>` (and, with an explicit
  * `Routes` argument, any other route-aware link — e.g. `@pyreon/zero`'s
  * `<Link>` binds it to zero's own registry):
  *   - a dynamic `string` variable → accepted as-is (no cast needed)
@@ -103,7 +112,7 @@ export type CheckHref<T extends string, Routes extends string = RoutePath> = str
       ? T
       : Routes
 
-/** Per-router configuration for `<RouterLink>` external-link handling. */
+/** Per-router configuration for `<Link>` external-link handling. */
 export interface LinkConfig {
   /**
    * How to treat a SAME-ORIGIN absolute URL (`https://this-site.com/about`):
@@ -127,12 +136,13 @@ export interface LinkConfig {
  *                   another origin, or protocol-relative).
  *   - `hash`      — same-page anchor (`#section`) → browser scroll.
  *   - `protocol`  — `mailto:` / `tel:` / `sms:` / other scheme → plain `<a>`.
+ *   - `unsafe`    — a script URL (`javascript:`, `vbscript:`, `data:`) → no
+ *                   `href`, no navigation.
  */
-export type LinkKind = 'internal' | 'external' | 'hash' | 'protocol'
+export type LinkKind = 'internal' | 'external' | 'hash' | 'protocol' | 'unsafe'
 
 const ABS_HTTP_RE = /^https?:\/\//i
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
-const HANDLER_RE = /^(mailto|tel|sms):/i
 
 function currentOrigin(): string {
   return typeof location !== 'undefined' && location.origin ? location.origin : ''
@@ -146,51 +156,44 @@ function currentOrigin(): string {
  */
 export function classifyHref(to: string, config?: LinkConfig): LinkKind {
   if (!to) return 'internal'
-  if (to[0] === '#') return 'hash'
-  // Protocol-relative — matched as the CLASS of authority-delimiter prefixes,
-  // not just the `//` spelling, for the same reason `classifyRedirectTarget`
-  // does: the URL parser treats `\` as a synonym for `/` in a special scheme's
-  // authority position, so `\\host`, `/\host` and `\/host` all resolve to
-  // `https://host/` exactly as `//host` does.
-  //
-  // This one is a LINK classifier rather than the redirect boundary, and the
-  // consequence of missing it is subtler than it looks: `internal` renders a
-  // real `href` and relies on the click handler to route it through
-  // `sanitizePath`, but a ctrl-click / middle-click NEVER reaches that handler —
-  // the browser resolves the raw href itself and lands on `evil.com`. Note
-  // `external` is the SAFE verdict here (plain anchor, full navigation), which
-  // is what `//host` has always received; this extends that same treatment to
-  // the spellings the parser cannot tell apart. A SINGLE leading delimiter is
-  // not an authority (`\evil.com` → `<origin>/evil.com`) and stays internal.
-  if (/^[/\\]{2}/.test(to)) return 'external'
-  if (HANDLER_RE.test(to)) return 'protocol'
-  if (ABS_HTTP_RE.test(to)) {
-    const origin = currentOrigin()
-    if (origin) {
-      const lower = to.toLowerCase()
-      const o = origin.toLowerCase()
-      const sameOrigin = lower === o || lower.startsWith(`${o}/`)
-      if (sameOrigin) return (config?.sameOriginAbsolute ?? 'internal') === 'internal' ? 'internal' : 'external'
-    }
-    return 'external'
+  // Judge the address as the browser reads it.
+  const t = normaliseTarget(to)
+  if (t[0] === '#') return 'hash'
+  // The renderers refuse a script URL too (`isUnsafeUrl` at every URL sink);
+  // naming it here keeps a link from rendering a dead anchor in silence, and
+  // from ever treating it as a navigation.
+  if (isUnsafeUrl(t)) return 'unsafe'
+  // Any two leading slashes or backslashes introduce a HOST (`//host`,
+  // `\\host`, `/\host`, `\/host`). `external` is the safe verdict: a ctrl-click
+  // never reaches the click handler, so an `internal` one would land there.
+  // A single leading backslash is a path separator and stays internal.
+  if (/^[/\\]{2}/.test(t)) return 'external'
+  if (ABS_HTTP_RE.test(t)) {
+    const origin = currentOrigin().toLowerCase()
+    const lower = t.toLowerCase()
+    const sameOrigin = origin !== '' && (lower === origin || lower.startsWith(`${origin}/`))
+
+    return sameOrigin && config?.sameOriginAbsolute !== 'external' ? 'internal' : 'external'
   }
-  if (SCHEME_RE.test(to)) return 'protocol' // some other scheme (ftp:, custom:)
-  return 'internal'
+
+  // `mailto:`, `tel:`, `sms:`, `ftp:`, a custom scheme: the browser's.
+  return SCHEME_RE.test(t) ? 'protocol' : 'internal'
 }
 
 /**
- * For an internal-classified value that is nonetheless an absolute same-origin
- * URL, strip it to a router path (`/about?x#y`). Non-absolute values pass
- * through unchanged.
+ * The router path of an internal link: the value as the browser reads it (see
+ * {@link classifyHref}), with the origin of an absolute or protocol-relative
+ * URL dropped (`https://this-site.com/about?x#y` → `/about?x#y`).
  */
 export function toRouterPath(to: string): string {
-  if (ABS_HTTP_RE.test(to)) {
-    try {
-      const u = new URL(to)
-      return u.pathname + u.search + u.hash
-    } catch {
-      return to
-    }
+  const t = normaliseTarget(to)
+  if (!/^(https?:)?[/\\]{2}/i.test(t)) return t
+  try {
+    const u = new URL(t, 'http://localhost')
+
+    // One leading slash: a path that starts with two would be read as a host.
+    return u.pathname.replace(/^\/+/, '/') + u.search + u.hash
+  } catch {
+    return '/'
   }
-  return to
 }

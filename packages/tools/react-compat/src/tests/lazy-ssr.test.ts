@@ -13,14 +13,15 @@ import type { ComponentFn } from '@pyreon/core'
 import { h, nativeCompat } from '@pyreon/core'
 import { disableHydrationWarnings, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
+import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { lazy, Suspense, useState } from '../index'
 import { jsx } from '../jsx-runtime'
 
 /** `jsx()` takes an untyped-props `ComponentFn`; the typed test components are narrower. */
 const asType = (c: unknown): ComponentFn => c as ComponentFn
 
-async function read(s: ReadableStream<string>): Promise<string> {
-  const r = s.getReader()
+async function read(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const r = s.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await r.read()
@@ -179,7 +180,7 @@ describe('react-compat lazy(): a load that fails', () => {
   it.each([2, 3])('%i <Suspense> on one page load it once', async (places) => {
     let calls = 0
     const Broken = lazy<{ who: string }>(() => (++calls > 50 ? new Promise(() => {}) : Promise.reject(new Error('offline'))))
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const err = spyOnErrors()
     const c = document.createElement('div')
     document.body.appendChild(c)
     const dispose = mount(jsx('div', { children: Array.from({ length: places }, () => suspended(Broken, 'k')) }), c)

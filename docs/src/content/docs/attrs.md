@@ -14,24 +14,24 @@ It is the lower-level HOC factory that `@pyreon/rocketstyle` builds on. You'll a
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/attrs @pyreon/core @pyreon/ui-core
+npm install @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 ```bash [bun]
-bun add @pyreon/attrs @pyreon/core @pyreon/ui-core
+bun add @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/attrs @pyreon/core @pyreon/ui-core
+pnpm add @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 ```bash [yarn]
-yarn add @pyreon/attrs @pyreon/core @pyreon/ui-core
+yarn add @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 :::
 
-`@pyreon/core` and `@pyreon/ui-core` are peer dependencies — `attrs` uses `mergeProps` / `removeUndefinedProps` from core for descriptor-safe prop forwarding, and small helpers (`compose`, `omit`, `pick`, `isEmpty`, `hoistNonReactStatics`) from ui-core.
+`@pyreon/core` is a peer dependency. `@pyreon/elements` has `Element`, the base component of the examples on this page: leave it out when you wrap components of your own.
 
 ## Quick Start
 

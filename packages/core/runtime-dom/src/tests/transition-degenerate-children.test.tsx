@@ -166,7 +166,7 @@ describe('<TransitionGroup> when the element-per-item contract is broken', () =>
       tag: 'ul',
       name: 'g',
       items,
-      keyFn: (s: string) => s,
+      by: (s: string) => s,
       render: render as never,
     })
 

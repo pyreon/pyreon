@@ -73,7 +73,7 @@ const questions = async (count: number): Promise<number[]> => {
     h(TransitionGroup, {
       name: 'many',
       items: () => items(),
-      keyFn: (id: number) => id,
+      by: (id: number) => id,
       render: (id: number) => h('p', null, String(id)),
       onAfterEnter: end,
       onAfterLeave: end,

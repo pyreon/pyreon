@@ -12,6 +12,7 @@
  * fetch does). The handler rows are shared with `action-call-server.test.ts`.
  */
 import { h } from '@pyreon/core'
+import { _consumeTransfer } from '@pyreon/reactivity/internal'
 import type { Router } from '@pyreon/router'
 import { redirect, setActiveRouter } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
@@ -20,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActionContext } from '../actions'
 import { Form, isActionFailure, isRedirectError, useSubmission } from '../actions'
 import { createServer } from '../entry-server'
-import { actionAnswerResponse } from '../action-wire'
+import { ACTION_ANSWER_HEADER, actionAnswerResponse } from '../action-wire'
 import { _actionStub, _defineActionWithId, _resetActions } from '../internal'
 import { handlerCases } from './action-call-cases'
 import type { Expected, HandlerCase } from './action-call-cases'
@@ -721,6 +722,25 @@ describe('a direct call under base', () => {
     expect(Object.keys(vi.mocked(fetch).mock.calls[0]![1]?.headers ?? {})).toEqual(['Content-Type', 'Accept', 'X-Zero-Action'])
   })
 
+  // The router adds the base in the browser, so the answer must not have it: it would be there twice.
+  it.each(['/done', '/app/done'])("sends an action's redirect to %s without the base, for the router to follow", async (target) => {
+    _defineActionWithId('action_based_go', () => {
+      throw redirect(target)
+    })
+    for (const path of ['/app/_zero/actions/action_based_go', '/app/?_action=action_based_go']) {
+      const answer = await based(
+        new Request(ORIGIN + path, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json', 'x-zero-action': '1', origin: ORIGIN } }),
+      )
+      expect(await answer.json()).toMatchObject({ kind: 'redirect', to: '/done' })
+    }
+    // A caller that is not the framework reads the target from a header.
+    const plain = await based(new Request(`${ORIGIN}/app/_zero/actions/action_based_go`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }))
+    expect(plain.headers.get('x-zero-redirect')).toBe('/done')
+
+    await settle(_actionStub('action_based_go')({}))
+    expect(router.push).toHaveBeenCalledWith('/done')
+  })
+
   it('a sign-in redirect loads <base>/login with next= naming the page', async () => {
     _defineActionWithId('action_based_gated', () => ({ ok: true }))
     gate = (ctx) =>
@@ -785,6 +805,91 @@ describe('production messages', () => {
       '[Pyreon] Server action action_prod_binary was called directly with a binary argument',
     )
   })
+})
+
+describe('ctx.invalidate reaches the browser before the caller acts on the answer', () => {
+  // The consumer `@pyreon/query` registers; what it does with the keys is tested there.
+  const heard = vi.fn()
+  beforeEach(() => {
+    heard.mockReset()
+    _consumeTransfer('invalidate', heard)
+  })
+  afterEach(() => {
+    delete (globalThis as Record<string, unknown>).__PYREON_TRANSFER__
+  })
+
+  it('the direct call: before it resolves', async () => {
+    _defineActionWithId('action_inv', (ctx: ActionContext) => {
+      ctx.invalidate(['posts'])
+      return 'saved'
+    })
+    const saved = _actionStub('action_inv')({}).then((value) => [value, heard.mock.calls.length])
+    expect(await saved).toEqual(['saved', 1])
+    expect(heard).toHaveBeenCalledWith([['posts']])
+  })
+
+  // What had been heard when the router was called. The assertion stands outside
+  // the mock: the caller handles a rejection of the router, so one thrown in it is lost.
+  it('useSubmission: before the route\'s loaders run again', async () => {
+    _defineActionWithId('action_inv_sub', (ctx: ActionContext) => ctx.invalidate(['posts']))
+    const heardBy: unknown[][] = []
+    router.revalidate.mockImplementation(async () => void heardBy.push([...heard.mock.calls]))
+    await submitIn('action_inv_sub')
+    expect(heardBy).toEqual([[[[['posts']]]]])
+  })
+
+  it('a redirect: before the navigation starts', async () => {
+    _defineActionWithId('action_inv_go', (ctx: ActionContext) => {
+      ctx.invalidate(['posts'])
+      throw redirect('/posts')
+    })
+    const heardBy: unknown[][] = []
+    router.push.mockImplementation(async (to: string) => void heardBy.push([to, ...heard.mock.calls]))
+    await submitIn('action_inv_go')
+    expect(heardBy).toEqual([['/posts', [[['posts']]]]])
+  })
+
+  it('a superseded submission still reports what it changed', async () => {
+    _defineActionWithId('action_inv_two', async (ctx: ActionContext) => {
+      const p = String(ctx.formData?.get('p'))
+      if (p === 'A') await new Promise((r) => setTimeout(r, 15))
+      ctx.invalidate(['cart', p])
+    })
+    const sub = useSubmission(_actionStub('action_inv_two'))
+    const url = `${ORIGIN}/?_action=action_inv_two`
+    await Promise.all([sub.submit({ p: 'A' }, { url }), sub.submit({ p: 'B' }, { url })])
+    expect(heard.mock.calls).toEqual([[[['cart', 'B']]], [[['cart', 'A']]]])
+  })
+
+  it('an answer that is not the action endpoint\'s is never read for keys', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ kind: 'data', status: 200, invalidate: [[]] })),
+    )
+    await settle(_actionStub('action_foreign')({}))
+    expect(heard).not.toHaveBeenCalled()
+  })
+
+  it('an answer cannot write another package\'s state', async () => {
+    const store = vi.fn()
+    _consumeTransfer('store', store)
+    const entries = [{ k: 'store', v: { user: { role: 'admin' } } }]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { kind: 'data', status: 200, data: 'saved', transfer: entries, store: entries },
+          { headers: { [ACTION_ANSWER_HEADER]: '1' } },
+        ),
+      ),
+    )
+    expect(await _actionStub('action_other_state')({})).toBe('saved')
+    expect([store.mock.calls, heard.mock.calls]).toEqual([[], []])
+  })
+
+  function submitIn(id: string): Promise<void> {
+    return useSubmission(_actionStub(id)).submit({}, { url: `${ORIGIN}/?_action=${id}` })
+  }
 })
 
 describe('two <Form>s of one action', () => {

@@ -7,7 +7,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
-import { ChartThemeProvider, chartThemes, useChartTheme } from './theme'
+import { ChartThemeProvider, chartThemes, provideChartTheme, useChartTheme } from './theme'
 import type { ChartTheme } from './render'
 import { sonifyValues } from './sonify'
 import { layoutGeoShapes, renderGeo } from './geo'
@@ -52,6 +52,18 @@ describe('chart theme provider', () => {
     expect(label()).toBe(chartThemes.light.label)
     mode.set('dark')
     expect(label(), 'a value copy would pin the light label').toBe(chartThemes.dark.label)
+  })
+  it('provideChartTheme in a component is what the provider is around one', () => {
+    const color = signal('#111111')
+    const Dashboard = (props: { children?: VNodeChild }): VNodeChild => {
+      provideChartTheme({ theme: () => ({ label: color() }), dark: { radius: 3 } })
+
+      return h('main', {}, props.children)
+    }
+    mount(h(ColorModeProvider, { mode: 'dark' as const, children: h(Dashboard, {}, h(Probe, {})) }) as never, host())
+    expect([label(), seen!().radius]).toEqual(['#111111', 3])
+    color.set('#222222')
+    expect(label()).toBe('#222222')
   })
   it('a nested provider inherits the parent theme, and its overrides merge over it', () => {
     const el = host()

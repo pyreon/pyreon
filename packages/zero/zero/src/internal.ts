@@ -16,7 +16,7 @@
 //   - plugin-generated-code helpers: `_defineActionWithId`, `_actionStub`
 //     (the `defineAction` rewrite), `_registerActionModules`,
 //     `_registerActionRoutes` (the route-middleware module),
-//     `_registerI18nConfig` and `_errorPage` (the routes module)
+//     `_registerI18nConfig`, `_LocaleRoot` and `_errorPage` (the routes module)
 //   - cross-module internals: `_getAction`, `_resolveAction`, `_isKnownAction`,
 //     `_actionDeclaringRoute`, `_setActionSnapshotReader`
 //   - test-reset helpers: `_resetActions`, `_resetSubmissions`,
@@ -61,9 +61,10 @@ export type { ActionSnapshot, EnhancedActionResponse } from './form'
 export { buildHydrationReport } from './hydration-report'
 export { matchLocale, validateLocale } from './i18n-locale-guards'
 export { _registerI18nConfig } from './i18n-routing-state'
+export { LocaleRoot as _LocaleRoot } from './locale-root'
 export { _resetRateLimitWarning } from './rate-limit-state'
 export { _errorPage } from './route-error-page'
 export { islandsOnlyNavigation } from './islands-navigation'
 export { toRfc822 } from './seo-rss'
 export { identifierPart, jsIdentifier, jsStringLiteral, RESERVED_BINDING_WORDS } from './codegen-literal'
-export { _resetInitThemeForTests } from './theme-state'
+export { _resetInitThemeForTests } from './color-mode-state'

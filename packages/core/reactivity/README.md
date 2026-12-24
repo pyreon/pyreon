@@ -149,7 +149,7 @@ const user = createResource(
 )
 
 user.data() // T | undefined
-user.loading() // boolean
+user.pending() // boolean
 user.error() // Error | undefined
 user.refetch()
 ```
@@ -164,7 +164,7 @@ scope.runInScope(() => {
   effect(() => console.log(count()))
   onScopeDispose(() => console.log('scope ended'))
 })
-scope.stop() // disposes every effect inside
+scope.dispose() // disposes every effect inside
 ```
 
 Groups effects for bulk disposal — used internally by `@pyreon/runtime-dom`'s mount pipeline. `getCurrentScope()` returns the active scope; `setCurrentScope(scope)` is the escape hatch for advanced cross-tree integrations.
@@ -224,6 +224,40 @@ stored.set(value) // runs your custom set: side effect, then base.set
 ```
 
 `wrapSignal(base, { set, update? })` is the canonical primitive for "a signal whose writes carry a side effect" (persistence, cross-tab sync, patch emission, validation). It wraps a base `signal()` with a callable whose reads — `()`, `.peek`, `.subscribe`, `.direct` — AND the internal `_v` field delegate to `base`, while `.set` runs your custom handler (do the side effect, then call `base.set(value)` to commit). The `_v` forwarding is load-bearing: the compiler's `_bindText` fast path reads `source._v` directly, so a hand-rolled facade missing it binds `''` forever — the exact bug class this primitive retires. `update` is optional (defaults to `set(fn(peek()))`). `@pyreon/storage` (all 5 backends) and `@pyreon/state-tree` were migrated onto it; the `pyreon/storage-signal-v-forwarding` lint rule exists precisely because this primitive was missing before.
+
+## Signing a user out: `resetScope`
+
+One call clears everything that belongs to the signed-in user, in every loaded Pyreon package: stores, query cache, loader data, permissions, storage, toasts, requests and mutations in flight.
+
+```ts
+import { resetScope } from '@pyreon/reactivity'
+
+async function signOut() {
+  await api.logout() // 1. end the session on the server
+  await resetScope('user') // 2. clear
+  await router.replace('/login') // 3. navigate
+}
+```
+
+State of your own at module level joins with one line, and a request you make yourself ends with the rest:
+
+```ts
+import { registerReset, resetSignal, signal } from '@pyreon/reactivity'
+
+export const recentDocs = signal<string[]>([])
+registerReset(() => recentDocs.set([]))
+
+const res = await fetch('/api/profile', { signal: resetSignal() })
+```
+
+- What is in flight ends at the call; everything is cleared one task later, so what an aborted request still wrote in a `catch` goes too. Await it before you store anything for the next user.
+- Every reset runs, also when one throws. What the failed one holds may still be there, so the page is then loaded again as a document, and the promise rejects with an `AggregateError`.
+- The other tabs of the browser start over. Put `<UserScope>` (from `@pyreon/core`), or an import of `resetScope`, into the part of the app that every page loads; then every open tab follows a sign-out. `{ tabs: false }` tells none.
+- What every user of the browser shares stays when you mark it `perUser: false`: a store, a query, a stored value, a permission set.
+- `resetScope('test')` clears all of it between tests, `perUser: false` included. The `@pyreon/testing/vitest` setup file runs it.
+- On a server it clears the state of the request it is called in, never that of another.
+
+An app that never calls it and uses no package that holds state carries none of this. More: [Signing out](https://pyreon.dev/docs/guides/signing-out).
 
 ## Type helpers ("derive, don't annotate twice")
 

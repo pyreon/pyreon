@@ -8,6 +8,7 @@ mod built_here;
 mod built_in_calls;
 mod plain;
 mod read_once;
+mod shown_in_html;
 mod sourcemap;
 mod taken_values;
 use oxc_allocator::Allocator;
@@ -17,6 +18,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use built_here::{is_known_element, Elements};
+use shown_in_html::{is_shown_in_html, ShownInHtml};
 use taken_values::{take_as, taken_values, Part, TakeAs, TakenValues};
 
 #[napi(object)]
@@ -42,10 +44,10 @@ pub struct CollapseSite {
     pub rule_key: String,
 }
 
-/// Live mode-accessor import to thread for the dual-emit (`() => __pyrMode()
-/// === "dark"`). Mirrors `collapseRocketstyle.mode` (`{ name, source }`).
+/// The context a collapsed site reads the mode from. Mirrors
+/// `collapseRocketstyle.modeContext` (`{ name, source }`).
 #[napi(object)]
-pub struct CollapseMode {
+pub struct CollapseModeContext {
     pub name: String,
     pub source: String,
 }
@@ -59,7 +61,7 @@ pub struct CollapseMode {
 pub struct CollapseConfig {
     pub candidates: Vec<String>,
     pub sites: std::collections::HashMap<String, CollapseSite>,
-    pub mode: CollapseMode,
+    pub mode_context: CollapseModeContext,
     pub runtime_dom_source: Option<String>,
     pub styler_source: Option<String>,
 }
@@ -144,6 +146,12 @@ fn is_raw_text_element(tag: &str) -> bool {
         tag,
         "script" | "style" | "xmp" | "noembed" | "noframes" | "plaintext" | "noscript"
     )
+}
+
+/// Elements that hold text and no element, in every namespace: the parser reads
+/// a comment in the HTML ones as text. Mirrors JS `TEXT_ONLY_ELEMENTS`.
+fn is_text_only_element(tag: &str) -> bool {
+    matches!(tag, "title" | "textarea")
 }
 
 /// Every SVG element name (case-sensitive) that is NOT also an HTML element
@@ -299,6 +307,9 @@ fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool
 /// parent it is inserted into. Mirrors JS `TPL_PLACED`.
 const TPL_PLACED: u32 = 64;
 
+/// `_tpl` flag: a shared-tag root that is HTML. Mirrors JS `TPL_SHOWN_IN_HTML`.
+const TPL_SHOWN_IN_HTML: u32 = 128;
+
 /// The last arguments of an `__rsCollapse*` call (no binder, then the flags)
 /// when the root of the baked HTML is a shared tag. Mirrors JS `collapseFlag`.
 fn collapse_flag(html: &str) -> String {
@@ -316,12 +327,12 @@ fn collapse_flag(html: &str) -> String {
 /// its parent, unless its content breaks out of foreign content: the count,
 /// taken as if the root were in SVG content, refuses exactly that, and the
 /// template is HTML. Mirrors JS `rootFlag`.
-fn root_flag(el: &JSXElement, ctx: &Ctx) -> u32 {
+fn root_flag(el: &JSXElement, ctx: &mut Ctx) -> u32 {
     let tag = jsx_tag_name(el);
     if !is_shared_tag(tag) {
         return foreign_root_flag(tag);
     }
-    if template_element_count(el, true, ctx.templatize_component_children, true) < 0 {
+    if template_element_count(el, true, ctx.templatize_component_children, true, Some(ctx)) < 0 {
         0
     } else {
         TPL_PLACED
@@ -885,6 +896,8 @@ struct Ctx<'a> {
     needs_set_child_at_import: bool,
     needs_apply_props_import: bool,
     needs_live_spread_import: bool,
+    needs_custom_spread_import: bool,
+    needs_after_content_import: bool,
     needs_late_node_import: bool,
     needs_mount_slot_import: bool,
     needs_cond_import: bool,
@@ -910,8 +923,9 @@ struct Ctx<'a> {
     needs_esc_import: bool,
     needs_esc_sole_import: bool,
     /// The baked namespace-changing ancestors (`s` svg, `m` math, `f`
-    /// foreignObject) of the element `ssr_serialize_element` is walking; every
-    /// CHILD hole under them carries it as a trailing argument so the runtime
+    /// foreignObject; `i` an element of MathML whose content is HTML; `d` desc;
+    /// `t` a `<title>` or `<textarea>`, see `is_text_only_element`) of the
+    /// element `ssr_serialize_element` is walking; every CHILD hole under them carries it as a trailing argument so the runtime
     /// renders the hole in the parser's namespace. Mirrors the JS backend's
     /// `ssrNsPath` (see its docblock).
     ssr_ns_path: String,
@@ -1014,6 +1028,8 @@ struct Ctx<'a> {
     late_facts: Option<std::rc::Rc<LateFacts>>,
     /// The variables of the file, see `taken_values.rs`.
     taken_values: Option<std::rc::Rc<TakenValues>>,
+    /// The variables with an element that is shown in HTML only, see `shown_in_html.rs`.
+    shown_in_html: Option<std::rc::Rc<ShownInHtml>>,
     /// What the elements of the file call and place, see `built_here.rs`.
     elements: Option<std::rc::Rc<Elements>>,
     /// Spans of the calls that are plain values, see `built_in_calls.rs`.
@@ -1181,6 +1197,8 @@ impl<'a> Ctx<'a> {
             needs_set_child_at_import: false,
             needs_apply_props_import: false,
             needs_live_spread_import: false,
+            needs_custom_spread_import: false,
+            needs_after_content_import: false,
             needs_late_node_import: false,
             needs_mount_slot_import: false,
             needs_cond_import: false,
@@ -1216,6 +1234,7 @@ impl<'a> Ctx<'a> {
             cond_arms: FxHashSet::default(),
             late_facts: None,
             taken_values: None,
+            shown_in_html: None,
             elements: None,
             built_ins: None,
             in_callback_argument: false,
@@ -1340,13 +1359,23 @@ impl<'a> Ctx<'a> {
             result = format!("import {{ {hook} as _${hook} }} from \"@pyreon/runtime-dom\";\n_${hook}();\n{result}");
         }
 
-        if self.needs_tpl_import || self.needs_live_spread_import || self.needs_late_node_import {
+        if self.needs_tpl_import
+            || self.needs_live_spread_import
+            || self.needs_custom_spread_import
+            || self.needs_late_node_import
+        {
             let mut imports = Vec::new();
             if self.needs_tpl_import {
                 imports.push("_tpl");
             }
             if self.needs_live_spread_import {
                 imports.push("_liveSpread");
+            }
+            if self.needs_custom_spread_import {
+                imports.push("_customSpread");
+            }
+            if self.needs_after_content_import {
+                imports.push("_afterContent");
             }
             if self.needs_late_node_import {
                 imports.push("_lateNode");
@@ -3670,25 +3699,30 @@ fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
     result
 }
 
-/// Names a binding pattern introduces (recursive). Mirrors the JS backend's
-/// `collectPatternNames` — the compile-safe subset params/declarators use here.
+/// Names a binding pattern introduces, defaults and rest included.
 fn collect_bind_pattern_names(p: &BindingPattern, out: &mut FxHashSet<String>) {
-    match p {
-        BindingPattern::BindingIdentifier(id) => {
-            out.insert(id.name.to_string());
+    let mut names = Vec::new();
+    collect_pattern_names(p, &mut names);
+    out.extend(names);
+}
+
+/// The names a function binds: its own (an expression), its parameters and every `var` in its body.
+fn function_bound_names(id: Option<&BindingIdentifier>, params: &FormalParameters, body: &[Statement]) -> FxHashSet<String> {
+    let mut names = collect_hoisted_var_names(body);
+    fn_param_names(params, &mut names);
+    names.extend(id.map(|id| id.name.to_string()));
+    names.into_iter().collect()
+}
+
+/// The names that the head of a `for…in` or `for…of` declares.
+fn loop_bound_names(left: &ForStatementLeft) -> FxHashSet<String> {
+    let mut bound = FxHashSet::default();
+    if let ForStatementLeft::VariableDeclaration(d) = left {
+        for decl in &d.declarations {
+            collect_bind_pattern_names(&decl.id, &mut bound);
         }
-        BindingPattern::ObjectPattern(obj) => {
-            for prop in &obj.properties {
-                collect_bind_pattern_names(&prop.value, out);
-            }
-        }
-        BindingPattern::ArrayPattern(arr) => {
-            for el in arr.elements.iter().flatten() {
-                collect_bind_pattern_names(el, out);
-            }
-        }
-        _ => {}
     }
+    bound
 }
 
 /// prop-derived map minus a set of scope-bound names. R2 parity: a name a
@@ -3833,12 +3867,14 @@ fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut 
             collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::ForInStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
+            let inner = pd_minus(pd, &loop_bound_names(&f.left));
+            collect_prop_derived_idents(&f.right, &inner, out);
+            collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::ForOfStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
+            let inner = pd_minus(pd, &loop_bound_names(&f.left));
+            collect_prop_derived_idents(&f.right, &inner, out);
+            collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::WhileStatement(w) => {
             collect_prop_derived_idents(&w.test, pd, out);
@@ -3850,12 +3886,18 @@ fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut 
         }
         Statement::SwitchStatement(s) => {
             collect_prop_derived_idents(&s.discriminant, pd, out);
+            // All cases are one scope; the value above is read outside of it.
+            let mut names = Vec::new();
+            for case in &s.cases {
+                block_decl_names(&case.consequent, &mut names);
+            }
+            let inner = pd_minus(pd, &names.into_iter().collect());
             for case in &s.cases {
                 if let Some(t) = &case.test {
-                    collect_prop_derived_idents(t, pd, out);
+                    collect_prop_derived_idents(t, &inner, out);
                 }
                 for st in &case.consequent {
-                    collect_pd_in_stmt(st, pd, out);
+                    collect_pd_in_stmt(st, &inner, out);
                 }
             }
         }
@@ -4096,30 +4138,17 @@ fn collect_prop_derived_idents(
         // (closes the R7 native divergence — `items.map(i => <li class={cls}/>)`
         // now inlines `cls` like JS).
         Expression::ArrowFunctionExpression(arrow) => {
-            let mut bound = FxHashSet::default();
-            for p in &arrow.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
+            let body = arrow.get_function_body().map_or(&[][..], |b| &b.statements);
+            let filtered = pd_minus(prop_derived_vars, &function_bound_names(None, &arrow.params, body));
             if let Some(e) = arrow.get_expression() {
                 collect_prop_derived_idents(e, &filtered, out);
             } else {
-                collect_pd_in_body(
-                    arrow.get_function_body().map_or(&[][..], |b| &b.statements),
-                    &filtered,
-                    out,
-                );
+                collect_pd_in_body(body, &filtered, out);
             }
         }
         Expression::FunctionExpression(func) => {
-            let mut bound = FxHashSet::default();
-            for p in &func.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            if let Some(id) = &func.id {
-                bound.insert(id.name.to_string());
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
+            let statements = func.body.as_ref().map_or(&[][..], |b| &b.statements);
+            let filtered = pd_minus(prop_derived_vars, &function_bound_names(func.id.as_ref(), &func.params, statements));
             if let Some(body) = &func.body {
                 collect_pd_in_body(&body.statements, &filtered, out);
             }
@@ -5492,6 +5521,13 @@ fn walk_block_stmts(stmts: &[Statement], ctx: &mut Ctx) {
     pop_prop_derived_scope(ctx, mark);
 }
 
+/// A function or class expression knows itself by its own name.
+fn pd_hide_own_name(ctx: &mut Ctx, id: Option<&BindingIdentifier>) {
+    if let Some(id) = id {
+        pd_hide(ctx, &[id.name.to_string()]);
+    }
+}
+
 /// Hide each named alias for the current lexical scope (un-done by
 /// `pop_prop_derived_scope`). Mirrors JS `enterPropDerivedScope`.
 fn pd_hide(ctx: &mut Ctx, names: &[String]) {
@@ -5659,8 +5695,16 @@ fn walk_fn_body(params: &oxc_ast::ast::FormalParameters, stmts: &[Statement], ct
     fn_param_names(params, &mut names);
     pd_hide(ctx, &names);
     walk_params(params, ctx);
+    pd_hide_hoisted_vars(ctx, stmts);
     walk_block_stmts(stmts, ctx);
     pop_prop_derived_scope(ctx, mark);
+}
+
+/// A `var` belongs to the whole body of its function or static block.
+fn pd_hide_hoisted_vars(ctx: &mut Ctx, body: &[Statement]) {
+    if !ctx.prop_derived_vars.is_empty() {
+        pd_hide(ctx, &collect_hoisted_var_names(body));
+    }
 }
 
 fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
@@ -5741,7 +5785,10 @@ impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
         walk_block_stmts(&it.body, self.ctx);
     }
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        let mark = self.ctx.prop_derived_log.len();
+        pd_hide_hoisted_vars(self.ctx, &it.body);
         walk_block_stmts(&it.body, self.ctx);
+        pop_prop_derived_scope(self.ctx, mark);
     }
     // A `namespace` / `module` body is a lexical scope (JS: `TSModuleBlock`
     // in `scopeBindingNames`).
@@ -5788,7 +5835,12 @@ fn walk_binding_pattern(pattern: &BindingPattern, ctx: &mut Ctx) {
 /// element's decorators, key and value (methods, fields, `accessor` fields,
 /// static blocks). Methods reach `walk_function` through the visitor.
 fn walk_class(class: &Class, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
+    if class.r#type == ClassType::ClassExpression {
+        pd_hide_own_name(ctx, class.id.as_ref());
+    }
     oxc_ast_visit::walk::walk_class(&mut GenericWalk { ctx }, class);
+    pop_prop_derived_scope(ctx, mark);
 }
 
 /// A variable declaration: register what it declares (signals, prop-derived
@@ -6056,6 +6108,7 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
         s
     } else { vec![] };
     let outer_depth = enter_component_body(is_component, ctx);
+    pd_hide_own_name(ctx, func.id.as_ref());
     walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
@@ -6237,8 +6290,13 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
             }
         }
         if live {
-            ctx.needs_live_spread_import = true;
-            open.push_str("_liveSpread(");
+            if jsx_tag_name(el).contains('-') {
+                ctx.needs_custom_spread_import = true;
+                open.push_str("_customSpread(");
+            } else {
+                ctx.needs_live_spread_import = true;
+                open.push_str("_liveSpread(");
+            }
             close.insert(0, ')');
         }
         if ctx.parent_is_jsx {
@@ -6915,7 +6973,7 @@ fn client_templates_root(el: &JSXElement, ctx: &mut Ctx) -> bool {
     if is_self_closing(el) || ctx.wrapped_jsx_depth > 0 || has_live_spread(el, ctx) || holds_seen_component(el, ctx) {
         return false;
     }
-    template_element_count(el, true, ctx.client_tpl_components, in_foreign_content(el, ctx)) >= 1
+    template_element_count(el, true, ctx.client_tpl_components, in_foreign_content(el, ctx), Some(ctx)) >= 1
 }
 
 /// Enter a JSX element on the SSR walk (the caller saves and restores
@@ -7810,6 +7868,12 @@ fn ssr_ns_code(tag: &str) -> &'static str {
         "m"
     } else if tag.eq_ignore_ascii_case("foreignobject") {
         "f"
+    } else if ["mi", "mn", "mo", "ms", "mtext"].iter().any(|t| tag.eq_ignore_ascii_case(t)) {
+        "i"
+    } else if tag.eq_ignore_ascii_case("desc") {
+        "d"
+    } else if tag.eq_ignore_ascii_case("title") || tag.eq_ignore_ascii_case("textarea") {
+        "t"
     } else {
         ""
     }
@@ -8931,6 +8995,9 @@ fn ssr_serialize_element_body(
     if is_raw_text_element(tag) && !self_closing {
         return false;
     }
+    if is_text_only_element(tag) && !self_closing && !holds_one_text(el, Some(ctx)) {
+        return false;
+    }
     // Duplicate plain attrs (JSX last-wins) — baking both is parser-first-wins.
     let mut seen: FxHashSet<String> = FxHashSet::default();
     for a in &el.opening_element.attributes {
@@ -9664,7 +9731,8 @@ impl LateFactsFinder {
     }
 
     /// Mirrors jsx.ts `runsAtItsMount`. An element with a spread counts without asking
-    /// `has_live_spread`, which needs the scope of the element.
+    /// `has_live_spread`, and a mix in a `<title>` without asking whether it fuses: both
+    /// need the scope of the element.
     fn runs_at_its_mount(&self, child: &JSXChild) -> bool {
         match child {
             JSXChild::Text(_) => false,
@@ -9672,7 +9740,7 @@ impl LateFactsFinder {
             JSXChild::ExpressionContainer(c) => jsx_expr_as_expression(&c.expression).is_some_and(|e| !e.is_literal()),
             JSXChild::Element(el) if el.opening_element.attributes.iter().any(|a| matches!(a, JSXAttributeItem::SpreadAttribute(_))) => true,
             // `false`: above a part of a root fragment there are only fragments, so no `<svg>`.
-            JSXChild::Element(el) if !is_self_closing(el) => template_element_count(el, true, self.has_tpl_components, false) < 1,
+            JSXChild::Element(el) if !is_self_closing(el) => template_element_count(el, true, self.has_tpl_components, false, None) < 1,
             JSXChild::Element(el) => {
                 let is_fixed = |a: &JSXAttributeItem| matches!(a, JSXAttributeItem::Attribute(a) if matches!(&a.value, None | Some(JSXAttributeValue::StringLiteral(_))));
 
@@ -10032,7 +10100,7 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     if is_self_closing(el) || holds_seen_component(el, ctx) {
         return false;
     }
-    let elem_count = template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx));
+    let elem_count = template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx), Some(ctx));
     if elem_count < 1 || has_live_spread(el, ctx) {
         return false;
     }
@@ -10416,9 +10484,36 @@ fn in_foreign_content(el: &JSXElement, ctx: &Ctx) -> bool {
     ctx.foreign_elements.contains(&el.span().start)
 }
 
+/// Whether the children of a `<title>` or a `<textarea>` need no comment to mark
+/// a place between them: text, one expression, or a mix that fuses. Mirrors JS
+/// `holdsOneText`. Without `ctx` a mix counts as one that does not fuse.
+fn holds_one_text(el: &JSXElement, ctx: Option<&mut Ctx>) -> bool {
+    let mut expressions = 0;
+    let mut texts = 0;
+    for child in &el.children {
+        match child {
+            JSXChild::Text(text) => {
+                if !clean_jsx_text(text.value.as_str()).is_empty() {
+                    texts += 1;
+                }
+            }
+            JSXChild::ExpressionContainer(container) => {
+                if let Some(expr) = jsx_expr_as_expression(&container.expression) {
+                    if contains_jsx_in_expr(expr) {
+                        return false;
+                    }
+                    expressions += 1;
+                }
+            }
+            _ => return false,
+        }
+    }
+    expressions == 0 || expressions + texts == 1 || ctx.is_some_and(|ctx| fuse_text_children_probe(el, ctx))
+}
+
 /// `foreign`: `el` sits in SVG/MathML content, so an HTML breakout tag in it
 /// (below an h() SVG host too) keeps the h() path.
-fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool) -> i32 {
+fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool, mut ctx: Option<&mut Ctx>) -> i32 {
     let tag = jsx_tag_name(el);
     if tag.is_empty() || !is_lower_case(tag) {
         return -1;
@@ -10439,6 +10534,9 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, 
     if (is_raw_text_element(tag) || is_void_element(tag)) && !el.children.is_empty() {
         return -1;
     }
+    if is_text_only_element(tag) && !holds_one_text(el, ctx.as_deref_mut()) {
+        return -1;
+    }
     // A child the parser would move out of SVG/MathML content keeps the h()
     // path, which builds it in place (mirrors JS `foreignChildrenBreakOut`).
     let inner = children_foreign(el, tag, foreign);
@@ -10450,7 +10548,7 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, 
     // children — a fragment flattens into its enclosing element's child list.
     let absorb = tpl_components && absorbs_component_children(&el.children);
     for child in &el.children {
-        let c = count_child_for_template(child, absorb, tpl_components, inner);
+        let c = count_child_for_template(child, absorb, tpl_components, inner, ctx.as_deref_mut());
         if c == -1 {
             return -1;
         }
@@ -10468,6 +10566,7 @@ fn count_child_for_template(
     absorb_components: bool,
     tpl_components: bool,
     foreign: bool,
+    ctx: Option<&mut Ctx>,
 ) -> i32 {
     match child {
         JSXChild::Text(_) => 0,
@@ -10478,7 +10577,7 @@ fn count_child_for_template(
             if absorb_components && is_absorbable_component_child(el) {
                 return 0;
             }
-            template_element_count(el, false, tpl_components, foreign)
+            template_element_count(el, false, tpl_components, foreign, ctx)
         }
         JSXChild::ExpressionContainer(c) => match &c.expression {
             JSXExpression::EmptyExpression(_) => 0,
@@ -10500,7 +10599,7 @@ fn count_child_for_template(
             }
         },
         JSXChild::Fragment(frag) => {
-            template_fragment_count(frag, absorb_components, tpl_components, foreign)
+            template_fragment_count(frag, absorb_components, tpl_components, foreign, ctx)
         }
         _ => -1,
     }
@@ -10511,10 +10610,11 @@ fn template_fragment_count(
     absorb_components: bool,
     tpl_components: bool,
     foreign: bool,
+    mut ctx: Option<&mut Ctx>,
 ) -> i32 {
     let mut count = 0;
     for child in &frag.children {
-        let c = count_child_for_template(child, absorb_components, tpl_components, foreign);
+        let c = count_child_for_template(child, absorb_components, tpl_components, foreign, ctx.as_deref_mut());
         if c == -1 {
             return -1;
         }
@@ -10571,6 +10671,10 @@ struct TemplateBuilder {
     needs_bind_poly: bool,
     needs_set_child: bool,
     needs_set_child_at: bool,
+    needs_after_content: bool,
+    /// Where a custom element's live attributes leave what is to run after its content.
+    /// Mirrors jsx.ts `later`.
+    later: Option<Vec<String>>,
     needs_cx: bool,
     needs_set_style: bool,
     needs_set_style_once: bool,
@@ -10635,6 +10739,8 @@ impl TemplateBuilder {
             needs_bind_poly: false,
             needs_set_child: false,
             needs_set_child_at: false,
+            needs_after_content: false,
+            later: None,
             needs_cx: false,
             needs_set_style: false,
             needs_set_style_once: false,
@@ -10708,6 +10814,11 @@ impl TemplateBuilder {
         }
     }
 
+    fn next_writer_var(&mut self) -> String {
+        let name = format!("__w{}", self.var_idx);
+        self.var_idx += 1;
+        name
+    }
     fn next_text_var(&mut self) -> String {
         let name = format!("__t{}", self.var_idx);
         self.var_idx += 1;
@@ -10891,6 +11002,9 @@ fn build_template_call(
     if tb.needs_set_child {
         ctx.needs_set_child_import = true;
     }
+    if tb.needs_after_content {
+        ctx.needs_after_content_import = true;
+    }
     if tb.needs_set_child_at {
         ctx.needs_set_child_at_import = true;
     }
@@ -10925,7 +11039,8 @@ fn build_template_call(
     // Third `_tpl` argument, a bit set: 1 = a component child that may be
     // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`), 4 =
     // rooted at a bare MathML element (see `is_mathml_root_tag`), 8 = behind
-    // something in the root fragment, 64 = rooted at a tag HTML shares with SVG.
+    // something in the root fragment, 64 = rooted at a tag HTML shares with SVG, 128 =
+    // one of these that is built here for a place in HTML.
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -10936,8 +11051,9 @@ fn build_template_call(
     let key_text = late_key_text(el, ctx);
     let is_late = key_text.is_some() || (late && !is_built_here(el, ctx));
     let is_behind = !is_late && late_facts(ctx).behind.contains(&el.span.start);
-    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 })
-        | root_flag(el, ctx);
+    let ns_flag = root_flag(el, ctx);
+    let is_html = !is_late && ns_flag == TPL_PLACED && is_shown_in_html(el, ctx);
+    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 }) | (if is_html { TPL_SHOWN_IN_HTML } else { ns_flag });
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = &key_text {
         flags_arg.push_str(", ");
@@ -11241,6 +11357,8 @@ fn process_attrs(
     let mut html_attrs = String::new();
     // `ref` lines (a literal `ref` and a spread's `.r()`) go to `ref_out`, the
     // template's ref tail (#4764). Mirrors jsx.ts:processAttrs.
+    // Not with a spread, whose place among the attributes counts.
+    let sets_late = tag.contains('-') && attrs.iter().all(|a| matches!(a, JSXAttributeItem::Attribute(_)));
     for (i, attr) in attrs.iter().enumerate() {
         if let JSXAttributeItem::Attribute(a) = attr {
             {
@@ -11270,10 +11388,25 @@ fn process_attrs(
                 // template HTML) the move is a no-op. The general-reactive
                 // form (`reactive_bind_exprs` → the end-of-template combined
                 // `_bind`) is structurally last already and needs no deferral.
-                if tag == "select" && attr_name.as_ref() == "value" {
+                //
+                // The attributes of a custom element go there too, except
+                // listeners. Mirrors jsx.ts:processAttrs.
+                let name: &str = attr_name.as_ref();
+                let is_late_here = sets_late
+                    && !is_event_handler(name)
+                    && name != "ref"
+                    && !name.ends_with("nnerHTML");
+                if is_late_here || (tag == "select" && name == "value") {
                     let before = tb.bind_lines.len();
+                    // A live value is worked out where it stands, as on the server, and only
+                    // written later. Any other line can move as a whole, but not with JSX in it:
+                    // that is a hole, and holes keep their source order.
+                    tb.later = is_late_here.then(Vec::new);
                     html_attrs.push_str(&process_one_attr(attr, var_name, tag, tb, ctx));
-                    if tb.bind_lines.len() > before {
+                    let released = tb.later.take().unwrap_or_default();
+                    if !released.is_empty() {
+                        deferred_lines.extend(released);
+                    } else if !tb.bind_lines[before..].iter().any(|line| line.contains(HOLE_SENTINEL)) {
                         deferred_lines.extend(tb.bind_lines.drain(before..));
                     }
                     continue;
@@ -11701,6 +11834,23 @@ fn is_dom_prop(name: &str) -> bool {
     )
 }
 
+/// Mirrors jsx.ts `nextWriter`. Only while `tb.later` is set.
+fn next_writer(html_attr_name: &str, var_name: &str, tag: &str, tb: &mut TemplateBuilder) -> String {
+    let name = tb.next_writer_var();
+    tb.needs_after_content = true;
+    match html_attr_name {
+        "class" => tb.needs_set_class = true,
+        "style" => tb.needs_set_style = true,
+        _ => {}
+    }
+    let setter = attr_setter(html_attr_name, var_name, "v", tag, tb, true);
+    tb.bind_lines.push(format!("const {name} = _afterContent((v) => {setter})"));
+    if let Some(later) = &mut tb.later {
+        later.push(format!("{name}.r()"));
+    }
+    name
+}
+
 fn attr_setter(
     html_attr_name: &str,
     var_name: &str,
@@ -11861,7 +12011,9 @@ fn emit_dynamic_attr(
     if let Some((signal_name, is_member, receiver)) = direct_ref {
         tb.needs_bind_direct = true;
         let d = tb.next_disp();
-        let updater = if html_attr_name == "class" {
+        let updater = if tb.later.is_some() {
+            next_writer(html_attr_name, var_name, tag, tb)
+        } else if html_attr_name == "class" {
             tb.needs_set_class = true;
             format!("(v) => _setClass({}, v)", var_name)
         } else if html_attr_name == "style" {
@@ -11907,17 +12059,26 @@ fn emit_dynamic_attr(
     if let Some(sel) = try_direct_selector_ternary(expr_node, ctx) {
         let d = tb.next_disp();
         let setter_expr = format!("(m ? {} : {})", sel.consequent, sel.alternate);
-        let setter_body = attr_setter(html_attr_name, var_name, &setter_expr, tag, tb, true);
+        let setter_body = if tb.later.is_some() {
+            format!("{}{}", next_writer(html_attr_name, var_name, tag, tb), setter_expr)
+        } else {
+            attr_setter(html_attr_name, var_name, &setter_expr, tag, tb, true)
+        };
         tb.bind_lines.push(format!(
             "const {} = {}.subscribe({}, (m) => {{ {} }})",
             d, sel.selector_ref, sel.key_expr, setter_body
         ));
         return;
     }
-    let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true);
     if attr_has_fixed_deps(expr_node, ctx) {
+        let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true);
         tb.reactive_bind_exprs.push(line);
     } else {
+        let line = if tb.later.is_some() {
+            format!("{}({})", next_writer(html_attr_name, var_name, tag, tb), expr_text)
+        } else {
+            attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true)
+        };
         // Its dependencies are not provably stable (#3782): an effect of its own,
         // in document order. Mirrors jsx.ts.
         tb.needs_render_effect = true;
@@ -12647,7 +12808,7 @@ fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
     // The template emitter's own eligibility (`try_template_emit`): raw-text
     // elements, void elements with children and property-only attributes are
     // refused there, so they are not baked here either. Mirrors jsx.ts.
-    if template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx)) < 1 {
+    if template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx), Some(ctx)) < 1 {
         return None;
     }
     let mut holes: Vec<Span> = Vec::new();
@@ -13843,7 +14004,7 @@ fn detect_collapsible_shape(
 /// FULL rocketstyle-collapse — mirror of the JS `tryRocketstyleCollapse`. A
 /// candidate component with an all-string-literal-prop, text-only-child shape
 /// whose resolver key is present emits `__rsCollapse(html, light, dark,
-/// () => __pyrMode() === "dark")` (brace-wrapped when rendered as a JSX child).
+/// () => __pyrCtx(__pyrUi)().mode === "dark")` (brace-wrapped when rendered as a JSX child).
 /// PR-1 scope: full collapse only — a non-full shape keeps the normal mount
 /// (the partial / dynamic / element-child fallthrough is a follow-on PR).
 fn try_rocketstyle_collapse(el: &JSXElement, ctx: &mut Ctx) -> bool {
@@ -13871,7 +14032,7 @@ fn try_rocketstyle_collapse(el: &JSXElement, ctx: &mut Ctx) -> bool {
                 match cfg.sites.get(&key) {
                     Some(site) => {
                         let call = format!(
-                            "__rsCollapse({}, {}, {}, () => __pyrMode() === \"dark\"{})",
+                            "__rsCollapse({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
                             json_string(&site.template_html),
                             json_string(&site.light_class),
                             json_string(&site.dark_class),
@@ -13994,7 +14155,7 @@ fn detect_partial_collapsible_shape(
 }
 
 /// on*-handler partial collapse — mirror of the JS `tryPartialCollapse`. Emits
-/// `__rsCollapseH(html, light, dark, () => __pyrMode() === "dark", { "onClick":
+/// `__rsCollapseH(html, light, dark, () => __pyrCtx(__pyrUi)().mode === "dark", { "onClick":
 /// (<sliced expr>), … })`, brace-wrapped when rendered as a JSX child. Each
 /// handler expression is re-emitted verbatim from its source span (paren-wrapped
 /// so an arrow / sequence expr stays a single argument). Sets BOTH
@@ -14028,7 +14189,7 @@ fn try_partial_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
         let cfg = ctx.collapse.as_ref().unwrap();
         let site = cfg.sites.get(&key).unwrap();
         let call = format!(
-            "__rsCollapseH({}, {}, {}, () => __pyrMode() === \"dark\", {}{})",
+            "__rsCollapseH({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\", {}{})",
             json_string(&site.template_html),
             json_string(&site.light_class),
             json_string(&site.dark_class),
@@ -14217,7 +14378,7 @@ fn detect_dynamic_collapsible_shape(
 /// matching templateHtml (one `_tpl` reused across values), builds the stride-2
 /// value-major class array `[v0_light, v0_dark, v1_light, v1_dark]` (v0 = truthy
 /// / cond→0, v1 = falsy / cond→1), and emits `__rsCollapseDyn(html, classes,
-/// () => (cond) ? 0 : 1, () => __pyrMode() === "dark")` — or the handler-combined
+/// () => (cond) ? 0 : 1, () => __pyrCtx(__pyrUi)().mode === "dark")` — or the handler-combined
 /// `__rsCollapseDynH(…, handlerObj)`. Unions BOTH values' rule bundles (dedup by
 /// ruleKey). Sets ONLY needs_collapse_dyn / needs_collapse_dyn_h (matching JS).
 fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &mut Ctx) -> bool {
@@ -14279,7 +14440,7 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
         );
         let call = if has_handlers {
             format!(
-                "__rsCollapseDynH({}, {}, {}, () => __pyrMode() === \"dark\", {}{})",
+                "__rsCollapseDynH({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\", {}{})",
                 json_string(&truthy.template_html),
                 classes,
                 index,
@@ -14288,7 +14449,7 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
             )
         } else {
             format!(
-                "__rsCollapseDyn({}, {}, {}, () => __pyrMode() === \"dark\"{})",
+                "__rsCollapseDyn({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
                 json_string(&truthy.template_html),
                 classes,
                 index,
@@ -14522,7 +14683,7 @@ fn try_element_child_collapse(
             None => return false, // not resolved → keep normal mount
         };
         let call = format!(
-            "__rsCollapse({}, {}, {}, () => __pyrMode() === \"dark\"{})",
+            "__rsCollapse({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
             json_string(&site.template_html),
             json_string(&site.light_class),
             json_string(&site.dark_class),
@@ -14553,8 +14714,8 @@ impl<'a> Ctx<'a> {
     /// when a full `__rsCollapse` was emitted — byte-identical to the JS
     /// `build_result` collapse block (jsx.ts). One `injectRules(rules, ruleKey)`
     /// per distinct rule bundle (deduped upstream by ruleKey). The module
-    /// specifiers default to `@pyreon/runtime-dom` / `@pyreon/styler`; the mode
-    /// accessor name is imported unquoted as `__pyrMode`.
+    /// specifiers default to `@pyreon/runtime-dom` / `@pyreon/styler`; the
+    /// caller names the context the mode is read from.
     fn collapse_preamble(&self) -> String {
         let cfg = self
             .collapse
@@ -14597,12 +14758,12 @@ impl<'a> Ctx<'a> {
             rd_imports.push("_rsCollapseDynH as __rsCollapseDynH");
         }
         format!(
-            "import {{ {} }} from \"{}\";\nimport {{ sheet as __rsSheet }} from \"{}\";\nimport {{ {} as __pyrMode }} from \"{}\";\n{}\n",
+            "import {{ {} }} from \"{}\";\nimport {{ sheet as __rsSheet }} from \"{}\";\nimport {{ useContext as __pyrCtx }} from \"@pyreon/core\";\nimport {{ {} as __pyrUi }} from \"{}\";\n{}\n",
             rd_imports.join(", "),
             rd,
             st,
-            cfg.mode.name,
-            cfg.mode.source,
+            cfg.mode_context.name,
+            cfg.mode_context.source,
             inj
         )
     }

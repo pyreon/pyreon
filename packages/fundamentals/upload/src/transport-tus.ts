@@ -16,7 +16,7 @@ export interface TusTransportOptions {
   headers?: HeaderMap | ((file: TransportFile) => HeaderMap | Promise<HeaderMap>)
   withCredentials?: boolean
   /** Milliseconds a single request may take. Default none. */
-  timeout?: number
+  timeoutMs?: number
 }
 
 interface State {
@@ -124,7 +124,7 @@ export function tusTransport(options: TusTransportOptions): Transport {
     async upload(file, ctx) {
       const endpoint = typeof options.endpoint === 'function' ? options.endpoint(file) : options.endpoint
       const extra = typeof options.headers === 'function' ? await options.headers(file) : (options.headers ?? {})
-      const wire: Wire = { headers: { ...extra, 'tus-resumable': TUS }, common: { withCredentials: options.withCredentials === true, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), signal: ctx.signal } }
+      const wire: Wire = { headers: { ...extra, 'tus-resumable': TUS }, common: { withCredentials: options.withCredentials === true, ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }), signal: ctx.signal } }
 
       return resumable<State>(ctx, asState(ctx.resumeState), {
         create: async () => ({ url: await create(endpoint, file, options, wire) }),

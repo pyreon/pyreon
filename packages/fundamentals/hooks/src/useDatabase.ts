@@ -29,7 +29,8 @@
 //     caller. Matching the narrower native type keeps one source valid.
 //   - No indexes: `find` is a linear scan, as it is natively.
 
-import { isServer } from '@pyreon/reactivity'
+import { getCurrentScope, isServer } from '@pyreon/reactivity'
+import { _claimUserData, _forUser, _held, _localStorage, _removeUserKey, _userStamp } from '@pyreon/reactivity/internal'
 
 /** One stored document. Mirrors the native `PyreonRecord` exactly. */
 export interface PyreonRecord {
@@ -73,9 +74,11 @@ const KEY_PREFIX = 'pyreon:db:'
  * server, so neither arm of the server path touches this map — see
  * `readCollection` / `writeCollection`.
  */
-const memory = new Map<string, PyreonRecord[]>()
+const memory = /* @__PURE__ */ _held(new Map<string, PyreonRecord[] & UseDatabaseOptions>(), (kit, collections) => {
+  for (const [key, records] of collections) if (!kit.keeps(records)) collections.delete(key)
+})
 
-function readCollection(collection: string): PyreonRecord[] {
+function readCollection(collection: string, options: UseDatabaseOptions): PyreonRecord[] {
   const key = KEY_PREFIX + collection
   // The SERVER has no localStorage AND no per-request scope here, so it must
   // not consult `memory` — that map is process-global, so one request's records
@@ -88,6 +91,7 @@ function readCollection(collection: string): PyreonRecord[] {
     const store = globalThis.localStorage
     // No localStorage at all (blocked / non-browser) — the mirror IS the store.
     if (store === undefined) return memory.get(key) ?? []
+    if (options.perUser !== false && !_claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key))) return []
     const raw = store.getItem(key)
     // A MISS is authoritative, not a reason to consult the mirror. Falling back
     // here made the mirror shadow a legitimately-cleared store: after a user
@@ -108,7 +112,7 @@ function readCollection(collection: string): PyreonRecord[] {
   }
 }
 
-function writeCollection(collection: string, records: PyreonRecord[]): void {
+function writeCollection(collection: string, records: PyreonRecord[], options: UseDatabaseOptions): void {
   const key = KEY_PREFIX + collection
   // Server first, BEFORE the mirror. `memory` is module-scoped, which is the
   // right scope for a browser (one process, one user) and the wrong one for a
@@ -116,16 +120,30 @@ function writeCollection(collection: string, records: PyreonRecord[]): void {
   // to every later request. Nothing persists on the server anyway, so the write
   // is a no-op rather than a shared one.
   if (isServer) return
+  // Another tab signed the user of this page out: this page is about to start over.
+  if (options.perUser !== false && _userStamp(_localStorage()) === undefined) return
   // Mirror into memory: if the write below fails (quota, private mode) the data
   // still round-trips for this page rather than vanishing between an insert and
   // the next read.
-  memory.set(key, records)
+  memory.set(key, Object.assign([...records], { perUser: options.perUser }))
   try {
-    globalThis.localStorage?.setItem(key, JSON.stringify(records))
+    const store = globalThis.localStorage
+    const write = (): void => store?.setItem(key, JSON.stringify(records))
+    if (store === undefined || options.perUser === false) write()
+    else _claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)
   } catch {
     // Quota exceeded or storage blocked. The memory mirror above keeps the
     // session consistent; persistence is best-effort, never fatal.
   }
+}
+
+export interface UseDatabaseOptions {
+  /**
+   * `false`: the collections used through this handle do not belong to the
+   * signed-in user, so `resetScope('user')` keeps them. Default: a sign-out
+   * deletes them, also those an earlier page wrote.
+   */
+  perUser?: boolean | undefined
 }
 
 /**
@@ -138,36 +156,41 @@ function writeCollection(collection: string, records: PyreonRecord[]): void {
  * return <Text>Notes: {db.count('notes')}</Text>
  * ```
  */
-export function useDatabase(): UseDatabaseResult {
+export function useDatabase(options: UseDatabaseOptions = {}): UseDatabaseResult {
+  // A component's handle ends with its user: what arrives later is not stored. One made for the page goes on.
+  const signedOut = options.perUser === false || getCurrentScope() === null ? (): boolean => false : _forUser()
+
   return {
     insert(collection, record) {
-      const records = readCollection(collection)
+      if (signedOut()) return
+      const records = readCollection(collection, options)
       const at = records.findIndex((r) => r.id === record.id)
       // Replace-by-id, matching the native upsert: inserting the same id twice
       // must not produce two records that `get` can never disambiguate.
       if (at >= 0) records[at] = record
       else records.push(record)
-      writeCollection(collection, records)
+      writeCollection(collection, records, options)
     },
     get(collection, id) {
-      return readCollection(collection).find((r) => r.id === id) ?? null
+      return readCollection(collection, options).find((r) => r.id === id) ?? null
     },
     all(collection) {
-      return readCollection(collection)
+      return readCollection(collection, options)
     },
     delete(collection, id) {
-      const records = readCollection(collection)
+      if (signedOut()) return false
+      const records = readCollection(collection, options)
       const at = records.findIndex((r) => r.id === id)
       if (at < 0) return false
       records.splice(at, 1)
-      writeCollection(collection, records)
+      writeCollection(collection, records, options)
       return true
     },
     find(collection, field, equals) {
-      return readCollection(collection).filter((r) => r.fields[field] === equals)
+      return readCollection(collection, options).filter((r) => r.fields[field] === equals)
     },
     count(collection) {
-      return readCollection(collection).length
+      return readCollection(collection, options).length
     },
   }
 }

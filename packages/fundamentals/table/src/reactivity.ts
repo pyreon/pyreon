@@ -48,7 +48,7 @@ function writableAtom<T>(initialValue: T, options?: TableAtomOptions<T>): Atom<T
 }
 
 /** Pyreon computed -> `ReadonlyAtom`. */
-function readonlyAtom<T>(fn: () => T, options?: TableAtomOptions<T>): ReadonlyAtom<T> {
+export function readonlyAtom<T>(fn: () => T, options?: TableAtomOptions<T>): ReadonlyAtom<T> {
   // `equals` makes the computed notify-on-change-only, which is exactly the
   // atom `compare` contract — and the DEFAULT must be `Object.is`, not
   // "notify unconditionally": TanStack Store's reference `createAtom` defaults

@@ -28,11 +28,14 @@
  * `_worker.js`, `_redirects`, `_pyreon-*.json`, `_server/`) and any
  * caller-named top-level entry (server bundles staged beside the client).
  *
+ * `html: true` lists the HTML files as well (every file a static host serves
+ * outside `<assetsDir>/`).
+ *
  * @returns URL paths with a leading `/`, sorted (deterministic output).
  */
 export async function listStaticFiles(
   dir: string,
-  options: { assetsDir?: string | undefined; skip?: readonly string[] } = {},
+  options: { assetsDir?: string | undefined; skip?: readonly string[]; html?: boolean } = {},
 ): Promise<string[]> {
   const { readdir } = await import('node:fs/promises')
   const { join } = await import('node:path')
@@ -54,7 +57,7 @@ export async function listStaticFiles(
       const childRel = rel === '' ? name : `${rel}/${name}`
       if (`${childRel}/`.startsWith(assets)) continue
       if (entry.isDirectory()) await walk(join(abs, name), childRel)
-      else if (entry.isFile() && !name.endsWith('.html')) out.push(`/${childRel}`)
+      else if (entry.isFile() && (options.html === true || !name.endsWith('.html'))) out.push(`/${childRel}`)
     }
   }
   await walk(dir, '')
@@ -77,9 +80,4 @@ export function trimSlashes(value: string): string {
   while (start < end && value.charCodeAt(start) === 47) start++
   while (end > start && value.charCodeAt(end - 1) === 47) end--
   return value.slice(start, end)
-}
-
-/** Escape a string for literal use inside a `RegExp` source. */
-export function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

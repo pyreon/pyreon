@@ -53,13 +53,13 @@ const FadeExample = () => (
 // CSS: .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 //      .fade-enter-from, .fade-leave-to { opacity: 0 }
 
-// TransitionGroup — drives the list itself via items / keyFn / render (not <For> children)
+// TransitionGroup — drives the list itself via items / by / render (not <For> children)
 const items = signal([1, 2, 3])
 const ListExample = () => (
   <TransitionGroup
     name="list"
     items={() => items()}
-    keyFn={(i) => i}
+    by={(i) => i}
     render={(i) => <div>{i}</div>}
   />
 )
@@ -185,10 +185,10 @@ const visible = signal(true)
 ### `TransitionGroup` `component`
 
 ```ts
-<TransitionGroup items={T[] | (() => T[])} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />
+<TransitionGroup items={T[] | (() => T[])} by={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />
 ```
 
-Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).
+Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `by` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).
 
 **Example**
 
@@ -199,7 +199,7 @@ const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
   name="list"
   tag="ul"
   items={() => items()}
-  keyFn={(item) => item.id}
+  by={(item) => item.id}
   render={(item) => <li>{item.name}</li>}
 />
 
@@ -212,7 +212,7 @@ const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 
 **Common mistakes**
 
-- Passing a `<For>` as children — TransitionGroup owns iteration via `items`/`keyFn`/`render`, it is not a `<For>` wrapper
+- Passing a `<For>` as children — TransitionGroup owns iteration via `items`/`by`/`render`, it is not a `<For>` wrapper
 - A `render` that returns a component or fragment — it must return a single DOM-element VNode (string `type`) so the group can inject a ref
 
 **See also:** `Transition` · `For`

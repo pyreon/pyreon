@@ -15,7 +15,7 @@ Derives a verified, machine-readable component catalog from source. You write no
 | `atlas verify [Component] [dir]` | Re-checks one component for the write → verify → fix loop. `--json`. |
 | `atlas check <Component> [json]` | Validates a proposed usage against the derived contract (catches `state="primry"`). Non-zero on findings. |
 | `atlas dev [dir]` | Zero-config workbench on the real Vite compiler. |
-| `atlas verify-browser [dir]` | Browser half of verification in real Chromium. `--update-snapshots`. Needs `playwright-core` (optional peer). |
+| `atlas verify-browser [dir]` | Browser half of verification in real Chromium. `--update-snapshots` (records baselines instead of comparing), `--no-snapshots`, `--max-diff-pixels <n>` (default 0), `--allow-requests`. Needs `playwright-core` ≥ 1.48 (optional peer). |
 | `atlas build [dir]` | Static site. `--out` (default `atlas-dist`), `--title`, `--base`. |
 
 ### Scan and scenarios
@@ -36,7 +36,8 @@ Derives a verified, machine-readable component catalog from source. You write no
 - Findings are `{ code, message, fix? }` (catalog v2); `code` is stable. MCP refuses a v1 catalog.
 - `atlas verify <Component>` verifies only the match and never writes the catalog. An unmatched name or a run that verified nothing exits non-zero.
 - `--check` (on `scan` and `verify`) ratchets against the committed catalog: non-zero on a regression or a failure the baseline did not have (a failing new scenario included), zero for failures the baseline already has, never rewrites the baseline, missing baseline = exit 0. A check that stopped running counts as a regression — losing coverage makes the counts improve.
-- `atlas verify-browser` measures reactive coverage on the page's own devtools-bridge instance and diffs snapshots against `./atlas-snapshots`, merging verdicts into `atlas-catalog.json`.
+- **Requests are closed while Atlas verifies.** One rule (`verify/requests.ts`, `answerTo`), carried out by two halves, each with one place below everything else: `verify/request-guard.ts` (Node: scan, warm-up and leak mounts, SSR parity, `play`; the browser APIs and the `node:http` agent for good messages, `net.Socket.connect` below them) and `verify-browser/request-guard.ts` (Playwright interception on the context, a page script that shapes the failure, and `request-proxy.ts` below them, a local proxy that judges what Playwright is never asked about: redirects, sockets in workers, unload beacons). A way out nobody closed belongs into that lowest place, not into one more wrapper; the one exception are the packages Bun has built in (`undici`, `node-fetch`, `ws`), which send past it: `guardBuiltInPackages` closes them, and only works before their first import. Open: `GET`/`HEAD` to the workbench's own origin, `data:`/`blob:`, and the origins in `allowRequests` / `--allow-requests`. Everything else fails like a lost connection and is reported as `requests-suppressed`. A new place that runs component code goes through `whileVerifying(...)`; never add a second guard. A check that needs a component loading or failed passes `choose` (`held` / `failed`) and reads the requests back from `seen`; neither is public.
+- `atlas verify-browser` measures reactive coverage on the page's own devtools-bridge instance and diffs snapshots against `./atlas-snapshots`, merging verdicts into `atlas-catalog.json`. Baselines are written on request only. A scenario without one is a `baseline-missing` skip, never a pass, and a run that could compare nothing exits 1: a CI machine starts empty, so recording there by itself would hide every change. The limit is a NUMBER of differing pixels (default 0), because one percent of the preview area is 2,222 pixels, more than all the text of a badge. It is the only tolerance: a colour threshold hides a red that became darker, and pixelmatch's rule for anti-aliasing hides the new colour of a sharp 1px border. A run without any scenario exits 1.
 
 ### Workbench and static build
 
@@ -125,17 +126,16 @@ OpenAPI 3.x in; `@pyreon/validate` schemas, `@pyreon/http` endpoints, `@pyreon/q
 - Testing-Library parity: `render` / `screen` / `cleanup`, the full query families, `fireEvent`, `waitFor` / `waitForElementToBeRemoved`, `renderHook`.
 - `fireEvent` dispatches real bubbling events through Pyreon's delegation root.
 - `renderHook` runs the hook once; `rerender` updates the reactive props signal.
-- jest-dom matchers via `@pyreon/testing/matchers`; the `/vitest` setup file adds auto-cleanup + matchers.
+- jest-dom matchers via `@pyreon/testing/matchers`; the `/vitest` setup file adds the matchers and, after each test, `cleanup()` + `resetScope('test')` (every loaded package drops its state, `@pyreon/ambient/testing` included).
+- `render(ui, { wrap: [...] })` / `renderHook(hook, { wrap })`: one list of `Wrapper`s, `(children) => VNodeChild`, first one outermost. The `withX()` helpers return one that also carries its handles (`router`, `client`, `setMode`).
 - Pyreon-specific matchers: `expectSignal` / `expectEffect` (fire counts, re-runs) and `expectGarbageCollected` / `expectNoReactiveLeak`.
 - Subpaths gated on optional peers, not re-exported from the main entry:
   - `/form` — `renderForm`, `fillForm` / `submitForm` by accessible label through real events, `expectForm`;
-  - `/ui` — `renderWithTheme` + reactive `setMode`, `expectComputedStyle` (real-browser territory);
-  - `/router` — `renderWithRouter` is async and settles the initial route via `router.preload`; its router defaults to `mode: 'memory'` (no `location` writes between tests), so `useLoaderData` is populated on first render; `navigate()` resolves post-commit; `expectRouter.toBeAt` matches a pattern or a concrete path;
-  - `/store` — `installStoreReset` / `withFreshStore`;
-  - `/i18n` — `renderWithI18n` + `setLocale`;
-  - `/toast` — `expectToast` / `findToast` / `clearToasts` (store-level, string messages only);
-  - `/query` — `renderWithQueryClient` / `createTestQueryClient` (retry off, `gcTime: Infinity`).
-- Every harness takes `wrapper` for provider composition.
+  - `/ui` — `withTheme` + reactive `setMode`, `expectComputedStyle` (real-browser territory);
+  - `/router` — `withRouter` is async and settles the initial route via `router.preload`; its router defaults to `mode: 'memory'` (no `location` writes between tests), so `useLoaderData` is populated on first render; `navigate()` resolves post-commit; `expectRouter.toBeAt` matches a pattern or a concrete path;
+  - `/i18n` — `withI18n` + `setLocale`;
+  - `/toast` — `expectToast` / `findToast` (store-level, string messages only);
+  - `/query` — `withQueryClient` / `createTestQueryClient` (retry off, `gcTime: Infinity`).
 - Conventions: fluent assertions (`expectForm(form).toBeValid()`), never `expect.extend`; wraps `@testing-library/dom` + `jest-dom`.
 - Browser package. Distinct from the private `@pyreon/test-utils` (framework-internal helpers).
 
@@ -157,8 +157,9 @@ A new tool or command that reports "clean" for source text must do the same.
 - `pyreon new [name] [--native]` — delegates to `npx @pyreon/create-zero@latest` (or `@pyreon/create-multiplatform@latest` with `--native`); other args pass through; `--dry-run` prints the command.
 - `pyreon mcp [args]` — delegates to `npx @pyreon/mcp` without `@latest`, so a project-local `@pyreon/mcp` (matching the installed Pyreon version) wins. Inherits stdio. `--dry-run` passes through.
 - `pyreon plain [paths] [--write] [--json]` — Plain Mode readiness report (per-file convertibility, each declined shape named, histogram). `--write` applies the classic → plain codemod. No paths → whole tree under cwd.
-- `pyreon lint` (forwards every `pyreon-lint` flag via `runCli`), `pyreon info` (env + `@pyreon/*` version skew), `pyreon upgrade` (align versions, then run the versioned codemods the upgrade crosses — `packages/tools/cli/src/codemods`; a `@pyreon/zero` minor changeset must carry `Upgrade: none | codemod <id> | manual — <reason>`, gated by `check-breaking-changeset-codemod`).
+- `pyreon lint` (forwards every `pyreon-lint` flag via `runCli`), `pyreon info` (env + `@pyreon/*` version skew), `pyreon upgrade` (align versions, then run the versioned codemods the upgrade crosses — `packages/tools/cli/src/codemods`; a `@pyreon/zero` minor changeset must carry `Upgrade: none | codemod <id> | manual — <reason>`, and every codemod needs a row in the table of `docs/src/content/docs/cli.md`; `check-breaking-changeset-codemod` checks both).
 - `pyreon atlas`, `pyreon lathe`, `pyreon loom` forward to those tools.
+- A command that takes paths names the ones that do not exist with `reportMissing` (`@pyreon/ansi`), and with `missingAnnotations` for GitHub. A command that gates (`check`, `lint`) also ends with exit code 1; a report (`plain`) does not.
 - Every command exits through `exitAfterFlush(code)` (`@pyreon/ansi`), never a bare `process.exit` after printing: on a pipe that cut `--json` reports off at 64 KiB (#4799). Reports (`--json`, doctor, check, plain, lint) print through `writeOut(text)`, not `console.log`, which Bun truncates on a full pipe; tests that capture with a `console.log` spy add `stdoutToConsoleLog()` (`cli/src/tests/stdout-to-console.ts`). Hand-written bins (`pyreon-lint`, `atlas`, `pyreon-native`) import it from their own `lib/`. Locked by `cli/src/tests/no-bare-exit-after-output.test.ts`.
 - The `pyreon` bin is `bin/pyreon.js`, which calls `runPyreonCli(argv)`. `lib/index.js` is the library entry (`doctor`, `generateContext`) and runs nothing on import: `zero doctor` imports `doctor` from it, and when it was also the bin it ran the whole CLI a second time (two reports; `zero doctor --json` was two JSON documents). The repo's scripts run the source through `bun packages/tools/cli/src/main.ts …`; `index.ts` has no self-run of any kind (an `import.meta.main` guard ships in `lib/` and fires again inside a consumer's bundle). Locked by `piped-output-whole.test.ts`.
 

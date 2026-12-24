@@ -1,7 +1,7 @@
 /**
  * #5130, the client half.
  *
- * 1. A `RouterLink` whose navigation fails (its data request answers 5xx or
+ * 1. A `Link` whose navigation fails (its data request answers 5xx or
  *    the network is down): `push()` rejects. The click handler used to drop
  *    that promise, so the visitor saw nothing happen, `onError` never heard
  *    of it and the browser logged an unhandled rejection. Now the failure
@@ -24,7 +24,8 @@
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RouterLink, RouterProvider, RouterView } from '../components'
+import { RouterProvider, RouterView } from '../components'
+import { Link } from '../link'
 import { useLoaderData } from '../loader'
 import { createRouter, setActiveRouter } from '../router'
 import { serverData } from '../server-data'
@@ -84,7 +85,7 @@ function app(onError?: RouterOptions['onError']): { router: RouterInstance; root
   const router = createRouter({ routes, mode: 'history', ...(onError ? { onError } : {}) }) as RouterInstance
   const root = document.createElement('div')
   document.body.appendChild(root)
-  mount(h(RouterProvider, { router }, h(RouterLink, { to: '/dash' }, 'Dash'), h(RouterView, null)), root)
+  mount(h(RouterProvider, { router }, h(Link, { to: '/dash' }, 'Dash'), h(RouterView, null)), root)
 
   return { router, root }
 }
@@ -96,7 +97,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
 }
 
-describe('a RouterLink whose navigation fails (#5130)', () => {
+describe('a Link whose navigation fails (#5130)', () => {
   for (const [label, fail] of [
     ['the data request answers 500', () => json({ error: 'loader failed' }, 500)],
     ['the network is down', () => Promise.reject(new TypeError('Failed to fetch'))],

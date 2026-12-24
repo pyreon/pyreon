@@ -1,10 +1,12 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { NODE_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
-import { stageClientThenServer } from './stage'
+import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
-import { nodeStaticReadRuntime, precompressStaticFiles } from './precompress'
+import { writeSecurityHeadersFile } from './host-headers'
+import { nodeStaticReadRuntime, precompressOptions, precompressStaticFiles } from './precompress'
+import { securityRuntime } from './security-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 
@@ -26,18 +28,19 @@ export interface NodeAdapterOptions {
    */
   scheduler?: boolean
   /**
-   * Opt-in: write `.br` / `.gz` siblings of every compressible client file
-   * (JS, CSS, HTML, SVG, JSON, …; not source maps) at build time, and serve
-   * the best one the client accepts (`Content-Encoding` + `Vary:
-   * Accept-Encoding`; never `.br` to a client that only takes gzip).
-   * Nothing in front of a self-hosted Node server compresses the static
-   * files otherwise, and they are the largest responses of a page load.
+   * Write `.br` / `.gz` siblings of every compressible client file (JS, CSS,
+   * HTML, SVG, JSON, …; not source maps) at build time, and serve the best one
+   * the client accepts (`Content-Encoding` + `Vary: Accept-Encoding`; never
+   * `.br` to a client that only takes gzip). Nothing in front of a self-hosted
+   * Node server compresses the static files otherwise, and they are the largest
+   * responses of a page load.
    *
    * Cost: the client output on disk grows (each sibling is up to the
    * original's size; typically +50% to +100% in total), the build takes
    * longer (brotli at maximum quality), and static responses gain
-   * `Vary: Accept-Encoding`. Leave it off when a reverse proxy or CDN in
-   * front already compresses. Default: `false`.
+   * `Vary: Accept-Encoding`. Set `false` when a reverse proxy or CDN in front
+   * already compresses. Default: on, unless `zero({ compression: false })`;
+   * `compression.encodings` and `compression.threshold` apply here too.
    */
   precompress?: boolean
 }
@@ -49,7 +52,8 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
     capabilities: { schedules: adapterOptions.scheduler === true },
     async build(options: AdapterBuildOptions) {
       if (options.kind === 'ssg') {
-        // Node runner has nothing to add for prerendered SSG dist.
+        // No runner for a prerendered dist; the host that serves it may read `_headers`.
+        await writeSecurityHeadersFile({ dir: options.outDir, config: options.config, assetsDir: options.assetsDir, dialect: 'portable' })
         return
       }
       await validateBuildInputs(options)
@@ -70,9 +74,9 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
         serverDest: join(outDir, NODE_ADAPTER_OUTPUT.serverDir),
         preserve: [NODE_ADAPTER_OUTPUT.runnerEntry, 'package.json'],
       })
-      if (adapterOptions.precompress === true) {
-        await precompressStaticFiles(join(outDir, NODE_ADAPTER_OUTPUT.clientDir))
-      }
+      await stagePrerenderedPaths(outDir, join(outDir, NODE_ADAPTER_OUTPUT.serverDir))
+      const precompress = precompressOptions(adapterOptions.precompress, options.config.compression)
+      if (precompress !== null) await precompressStaticFiles(join(outDir, NODE_ADAPTER_OUTPUT.clientDir), precompress)
 
       // Generate standalone server entry
       const port = options.config.port ?? 3000
@@ -100,14 +104,14 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${NODE_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
 
 // Phase 2 — hybrid static-first. Routes declaring \`renderMode = 'ssg'\` are
-// prerendered at build time and listed in \`_pyreon-ssg-paths.json\` (the
+// prerendered at build time and listed in \`${NODE_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\` (the
 // prerendered-paths manifest the SSG pass writes). Serving those straight
 // from disk skips the SSR render entirely; a path missing from the manifest
 // (or whose file vanished) falls through to SSR — graceful, never a 404.
 // Loaded ONCE at boot (the set is immutable for a deploy).
 let prerenderedPaths = new Set()
 try {
-  const manifestRaw = await readFile(join(__dirname, "_pyreon-ssg-paths.json"), "utf-8")
+  const manifestRaw = await readFile(join(__dirname, "${NODE_ADAPTER_OUTPUT.serverDir}", "_pyreon-ssg-paths.json"), "utf-8")
   const parsed = JSON.parse(manifestRaw)
   if (parsed && Array.isArray(parsed.paths)) prerenderedPaths = new Set(parsed.paths)
 } catch {}
@@ -116,7 +120,7 @@ const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 ${cacheControlRuntime(assetPrefix)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}"), realpath)
-${nodeStaticReadRuntime(adapterOptions.precompress === true)}
+${nodeStaticReadRuntime(precompress !== null)}
 // The request's real origin. Server actions compare the browser's \`Origin\`
 // header against it (CSRF baseline), so a hardcoded "http://localhost" made
 // every same-origin browser action a 403. \`X-Forwarded-Proto\` is honoured only
@@ -179,6 +183,16 @@ async function serveStatic(pathname, acceptEncoding) {
 // as a PATH. \`new URL(req.url, origin)\` let a target like \`//other.host/x\`
 // pick the URL's origin, which the server-action CSRF check compares against.
 ${REQUEST_RUNTIME}
+${securityRuntime(options.config)}
+// The security headers go on every answer built here, errors included. The
+// app's own answers got theirs in the request pipeline: \`respond\` takes these
+// off again before one goes out.
+function setSecurityHeaders(req, res) {
+  const security = __pyreonSecurityHeaders(__pyreonRequestUrl(req.url, requestOrigin(req)))
+  for (const name of Object.keys(security)) res.setHeader(name, security[name])
+  return Object.keys(security)
+}
+
 function answerText(res, status, text) {
   res.writeHead(status, { "content-type": "text/plain" })
   res.end(text)
@@ -197,6 +211,7 @@ function answerFailure(req, res, err) {
       return
     }
     for (const name of res.getHeaderNames()) res.removeHeader(name)
+    setSecurityHeaders(req, res)
     // A refused \`writeHead\` leaves its reason phrase behind.
     res.statusMessage = ""
     answerText(res, 500, "Internal Server Error")
@@ -266,6 +281,7 @@ function __pyreonFinishBody(req, res, upload, body) {
 const server = createServer((req, res) => respond(req, res).catch((err) => answerFailure(req, res, err)))
 
 async function respond(req, res) {
+  const securityNames = setSecurityHeaders(req, res)
   if (__pyreonUnsupportedMethod(req.method)) {
     answerText(res, 501, "Not Implemented")
     return
@@ -384,6 +400,7 @@ async function respond(req, res) {
     response.headers.forEach((v, k) => { if (k !== "set-cookie") responseHeaders[k] = v })
     const cookies = response.headers.getSetCookie()
     if (cookies.length > 0) responseHeaders["set-cookie"] = cookies
+    for (const name of securityNames) res.removeHeader(name)
     try {
       res.writeHead(response.status, responseHeaders)
     } catch (err) {
@@ -460,15 +477,15 @@ ${schedulerBlock}`.trimStart()
       // cache-purge wiring, OR mode: 'isr' for runtime LRU caching.
       // This no-op preserves the Adapter API contract; user code that
       // calls `adapter.revalidate(path)` against a self-hosted Node
-      // deploy gets the same `regenerated: false` shape as the static
+      // deploy gets the same `accepted: false` shape as the static
       // adapter, so migrating between adapters doesn't surprise.
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
-          '[Pyreon] nodeAdapter.revalidate() is a no-op — self-hosted Node has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
+          '[Pyreon] nodeAdapter.revalidate() is a no-op — a self-hosted Node server has no host to ask. Export the server from src/entry-server.ts and call its `revalidateNow(path)`, from an API route with `revalidateHandler`.',
         )
       }
 
-      return { regenerated: false }
+      return { accepted: false }
     },
   }
 }

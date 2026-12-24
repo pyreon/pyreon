@@ -92,7 +92,7 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
     expect(await modes()).toEqual({ '/home': 'ssr', '/about': 'ssg' })
   })
 
-  it('two layout files in one directory both count, as the server runs the middleware of both', async () => {
+  it('two layout files in one directory both count until the build refuses them', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     for (const [first, second] of [
       [MIDDLEWARE, ''],
@@ -240,6 +240,17 @@ describe('build warning: written pages that middleware or a guard covers', () =>
       const english = strategy === 'prefix' ? '/en/team' : '/team'
       expect(lines(text)).toEqual([`${english}, /de/team/ (team/index.tsx): middleware in team/_layout.tsx`])
     }
+  })
+
+  it('an adapter that deploys files only: the fix names a server too, in every mode', async () => {
+    routes({ 'index.tsx': PAGE + MIDDLEWARE })
+    for (const config of [{ mode: 'ssr' }, { mode: 'ssg' }, { mode: 'ssr', _autoMode: true }] satisfies ZeroConfig[]) {
+      const text = await warningFor(['/'], { ...config, adapter: 'static' })
+      expect(text).toContain("zero({ mode: 'ssr' }) with an adapter that deploys a server")
+      // Declaring it on the page is a build error with this adapter.
+      expect(text).not.toContain('renderMode')
+    }
+    expect(await warningFor(['/'], { mode: 'ssg', _autoMode: true })).toContain("export const renderMode = 'ssr'")
   })
 
   it("mode 'ssg': a static app has no server, so the fix is the app mode; a shell's guard runs in the browser", async () => {

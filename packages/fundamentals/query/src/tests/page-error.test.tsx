@@ -56,7 +56,7 @@ it.each([
   const unmount = mount(h(QueryClientProvider, { client }, h(Page, null)), host)
   await vi.waitFor(() => expect(client.getQueryState(['users'])?.status).toBe('success'))
   await new Promise((done) => setTimeout(done, 0))
-  expect([query.status(), query.error(), query.data()]).toEqual(['success', null, []])
+  expect([query.status(), query.error(), query.data()]).toEqual(['success', undefined, []])
   expect(told).toEqual(['no user'])
   expect(rejected).toEqual([])
   expect(other, 'the reader after it has the result').toEqual([-1, 0])

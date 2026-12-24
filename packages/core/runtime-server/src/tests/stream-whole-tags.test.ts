@@ -1,7 +1,7 @@
 /**
- * Two things are written into a stream at a place the shell does not choose: a
- * late `<Suspense>` boundary, wherever the render waits, and the redirect of a
- * component, behind the last chunk. So a tag has to go out in one string with
+ * Three things are written into a stream at a place the shell does not choose: a
+ * late `<Suspense>` boundary and the styles of the shell, wherever the render
+ * waits, and the redirect of a component, behind the last chunk. So a tag has to go out in one string with
  * nothing awaited in it, and so does an element whose content is text.
  *
  * A compiled template has an opening tag in several pieces (each dynamic
@@ -59,11 +59,42 @@ describe.each(backends)('a compiled page (%s backend)', (_name, compile) => {
       const before = html.slice(0, swap)
       expect(before.lastIndexOf('>'), `awaits ${awaits}: …${before.slice(-60)}`).toBeGreaterThan(before.lastIndexOf('<'))
       expect(articles(html), `awaits ${awaits}`).toEqual(whole)
-      expect(elementsOf(html).filter((el) => el.tagName === 'template')).toHaveLength(1)
+      expect(elementsOf(html).filter((el) => el.attrs.some((attr) => attr.value === 'pyreon-t-0'))).toHaveLength(1)
       expect(withoutSwap(html), `awaits ${awaits}: the order of the page`).toBe(late)
       if (before.includes('<article') && html.slice(swap).includes('<article')) among++
     }
     // Otherwise no boundary resolved while the elements were written, and the loop proves nothing.
+    expect(among).toBeGreaterThan(0)
+  })
+
+  it('the styles of the shell are written between two tags', async () => {
+    const flush = globalThis as { __PYREON_STYLER_FLUSH__?: () => readonly [string, string] }
+    const whole = articles(await renderToString(page(1)))
+    // The shell waits once, so the page is there while the boundary goes on. It waits
+    // again after some microtasks, and what waits then is the shell's.
+    const wait = async () => {
+      await new Promise((resolve) => setTimeout(resolve))
+
+      return null
+    }
+    let among = 0
+    try {
+      for (let awaits = 1; awaits <= 40; awaits++) {
+        let rules = 0
+        // A new rule for every place where styles are written.
+        flush.__PYREON_STYLER_FLUSH__ = () => ['', `.r${rules++}{}`]
+        const Data = dataAfter(awaits, h(dataAfter(1), null))
+        const html = await read(
+          h('div', null, h(wait as unknown as ComponentFn, null), h(Page, { Data, Mark, id: 'a', title: 'T', lang: 'en', dir: 'ltr' })),
+        )
+        expect(articles(html), `awaits ${awaits}`).toEqual(whole)
+        const styles = elementsOf(html).filter((el) => el.tagName === 'style')
+        expect(styles, `awaits ${awaits}`).toHaveLength(html.split('<style').length - 1)
+        if (/<\/article>.*<style.*<article/.test(html)) among++
+      }
+    } finally {
+      delete flush.__PYREON_STYLER_FLUSH__
+    }
     expect(among).toBeGreaterThan(0)
   })
 
@@ -133,7 +164,7 @@ describe('an element whose content is text', () => {
     _setStreamFlushBytes(1)
     const parts = await chunks(h('main', null, h('title', null, 'a ', h(Failing, null)), h('i', null, 'after')))
     endsBetweenTags(parts)
-    expect(parts.join('')).toBe('<main><title>a <!--pyreon-error--></title><i>after</i></main>')
+    expect(parts.join('')).toBe('<main><title>a </title><i>after</i></main>')
     error.mockRestore()
   })
 })

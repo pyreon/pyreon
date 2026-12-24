@@ -1,23 +1,27 @@
 /**
  * Real builds with functions in `zero({ … })`: vite.config.ts is not part of
- * the server, so an app whose server entry lacks such a rule gets no build, or
+ * the server, so an app whose server entry lacks one gets no build, or
  * a server that does not start, with the lines to add. The rule itself is
  * covered in `../config-code.test.ts`; this file covers that the build, the
- * BUILT `dist/server/entry-server.js` and `zero dev` ask it.
+ * BUILT `dist/server/entry-server.js` and `zero dev` ask it. Also what a built
+ * server does with a middleware's answer (`../middleware-answer.test.ts`).
  */
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { allowSecondCopyOfRegistered } from '@pyreon/reactivity'
 import pyreon from '@pyreon/vite-plugin'
 import { build, createLogger, createServer as createViteServer } from 'vite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { securityHeaders, varyEncoding } from '../../cache'
+import type { ZeroServer } from '../../entry-server'
+import { createMemoryStore } from '../../isr'
 import { loggerMiddleware } from '../../logger'
 import type { ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
 
-type Handler = (req: Request) => Promise<Response>
+type Handler = ZeroServer
 
 const BUILD_MS = 180_000
 
@@ -57,7 +61,11 @@ function makeApp(files: Record<string, string>): string {
   const root = resolve(import.meta.dirname, `.tmp-fixture-server-options-${made.length}`)
   made.push(root)
   cpSync(resolve(import.meta.dirname, 'fixture-isr-locale'), root, { recursive: true })
-  for (const [name, source] of Object.entries(files)) writeFileSync(join(root, 'src', name), source)
+  for (const [name, source] of Object.entries(files)) {
+    const file = join(root, 'src', name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, source)
+  }
 
   return root
 }
@@ -86,6 +94,7 @@ async function buildApp(config: ZeroConfig, files: Record<string, string> = {}):
       // The test process already loaded @pyreon/* from src (for the build);
       // the built bundle carries its own copy.
       process.env.PYREON_SINGLE_INSTANCE = 'silent'
+      allowSecondCopyOfRegistered({ rebind: true })
 
       return ((await import(pathToFileURL(server).href)) as { default: Handler }).default
     },
@@ -105,6 +114,11 @@ describe('the build stops when the entry certainly lacks a rule', () => {
     await expect(buildApp({ mode: 'isr', isr: { revalidate: 60, cacheKey: byHost } })).rejects.toThrow('zero({ isr: { cacheKey } })')
   }, BUILD_MS)
 
+  it('the generated entry: the other functions of the cache', async () => {
+    const isr = { revalidate: 60, store: createMemoryStore(), tagsForRequest: () => ['a'], revalidateRequest: (req: Request) => req }
+    await expect(buildApp({ mode: 'isr', isr })).rejects.toThrow(/zero\(\{ isr: \{ store, revalidateRequest, tagsForRequest \} \}\)[^]*Create src\/entry-server\.ts/)
+  }, BUILD_MS)
+
   it('the create-zero entry, whose own middleware only sets headers', async () => {
     await expect(buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': TEMPLATE })).rejects.toThrow(
       'Pass it to createServer in src/entry-server.ts',
@@ -121,6 +135,41 @@ it('middleware the app is no less protected without: a warning at build and at s
   expect(warnings()).toEqual([expect.stringContaining('Create src/entry-server.ts')])
   expect(await status(await app.load())).toBe(200)
   expect(warnings()).toHaveLength(2)
+}, BUILD_MS)
+
+it('a second server entry stops the build of an app with a server', async () => {
+  const both = { 'entry-server.ts': TEMPLATE, 'entry-server.tsx': TEMPLATE }
+  await expect(buildApp({ mode: 'ssr' }, both)).rejects.toThrow('2 server entries: src/entry-server.ts, src/entry-server.tsx')
+}, BUILD_MS)
+
+it('the built server refuses what a middleware or an API route returns, unless it is a Response or nothing', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const app = await buildApp(
+      { mode: 'ssr' },
+      {
+        'routes/lang.tsx': "export const middleware = (ctx) => (ctx.locals.lang = 'private-value')\nexport default () => 'the page'\n",
+        'routes/set.tsx': "export const middleware = (ctx) => { ctx.locals.lang = 'en' }\nexport default () => 'the page'\n",
+        'routes/api/user.ts': "export const GET = () => ({ name: 'private-value' })\n",
+      },
+    )
+    const handler = await app.load()
+    const get = async (path: string) => {
+      const res = await handler(new Request(`https://site.test${path}`))
+
+      return [res.status, await res.text()]
+    }
+    for (const path of ['/lang', '/_pyreon/data?path=/lang', '/api/user']) expect([path, ...(await get(path))]).toEqual([path, 500, 'Internal Server Error'])
+    expect(await get('/set')).toEqual([200, expect.stringContaining('the page')])
+    const lines = error.mock.calls.map((call) => String(call[0]))
+    expect(lines).toEqual([
+      expect.stringContaining('Middleware "middleware" of route "/lang" returned a string, which is not an answer, so the request was refused with a 500.'),
+      expect.stringContaining('The GET handler of API route "/api/user" returned an object, which is not an answer'),
+    ])
+    expect(lines.join(' ')).not.toContain('private-value')
+  } finally {
+    error.mockRestore()
+  }
 }, BUILD_MS)
 
 describe('the built server compares when it starts', () => {
@@ -178,11 +227,14 @@ ${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes, midd
     expect(warnings()).toHaveLength(2)
   }, BUILD_MS)
 
-  it('a createISRHandler around the server compares its own options', async () => {
-    const entry = (options: string) => `import { createISRHandler, createServer } from '@pyreon/zero/server'
-${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), ${options})
+  it('a createISRHandler compares its own options', async () => {
+    const entry = (options: string) => `import { createHandler } from '@pyreon/server'
+import { createApp, createISRHandler } from '@pyreon/zero/server'
+import { routes } from 'virtual:zero/routes'
+const App = () => createApp({ routes }).App({})
+export default createISRHandler(createHandler({ App, routes }), ${options})
 `
-    const config: ZeroConfig = { mode: 'ssr', isr: { revalidate: 60, cacheKey: byHost } }
+    const config: ZeroConfig = { mode: 'ssr', isr: { cacheKey: byHost } }
     const keyed = await buildApp(config, {
       'entry-server.ts': entry('{ revalidate: 60, cacheKey: (req) => new URL(req.url).host + new URL(req.url).pathname }'),
     })
@@ -191,20 +243,16 @@ ${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware
     expect(leftOpen).toEqual(['the ISR cache gets the `cacheKey`'])
     const without = await buildApp(config, { 'entry-server.ts': entry('{ revalidate: 60 }') })
     await expect(without.load()).rejects.toThrow('Pass it to createISRHandler in src/entry-server.ts')
-    // `mode: 'isr'`, and a server that turns its own cache off.
-    const inner = entry("{ revalidate: 60, cacheKey: (req) => req.url }").replace('apiRoutes })', "apiRoutes, config: { mode: 'ssr' } })")
-    const one = await buildApp({ ...config, mode: 'isr' }, { 'entry-server.ts': inner })
-    expect(await status(await one.load())).toBe(200)
-    expect(warnings()).toEqual([])
   }, BUILD_MS)
 
-  it('a second cache around something else starts without the rules of the pages, with a warning', async () => {
-    const entry = `import { createISRHandler, createServer } from '@pyreon/zero/server'
+  it('a cache around something else than the pages starts without their rules, with a warning', async () => {
+    const entry = `import { wrapServer } from '@pyreon/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
 ${IMPORTS}const widget = createISRHandler(async () => new Response('widget'), { revalidate: 5 })
-const pages = createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), { revalidate: 60, cacheKey: (req) => req.url })
-export default (req) => (new URL(req.url).pathname === '/widget' ? widget(req) : pages(req))
+const server = createServer({ routes, routeMiddleware, apiRoutes, config: { isr: { cacheKey: (req) => req.url } } })
+export default wrapServer(server, (req) => (new URL(req.url).pathname === '/widget' ? widget(req) : server(req)))
 `
-    const app = await buildApp({ mode: 'ssr', isr: { revalidate: 60, cacheKey: byHost } }, { 'entry-server.ts': entry })
+    const app = await buildApp({ mode: 'isr', isr: { cacheKey: byHost } }, { 'entry-server.ts': entry })
     const handler = await app.load()
     expect(await status(handler)).toBe(200)
     expect(await (await handler(new Request('https://site.test/widget'))).text()).toBe('widget')
@@ -224,7 +272,69 @@ ${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes })
   }, BUILD_MS)
 })
 
-it('src/entry-server.tsx is the server, as in `zero dev`; .ts comes before it, and .js beside it stops the build', async () => {
+/** An API route that purges through the server of the entry, which imports the API routes itself. */
+const PURGING_APP = {
+  'entry-server.ts': `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}export const server = createServer({ routes, routeMiddleware, apiRoutes })
+export default server
+`,
+  'routes/api/page-changed.ts': `import { server } from '../../entry-server'
+export const POST = async () => Response.json(await server.revalidateNow('/about'))
+`,
+}
+
+describe('one page cache (#5386)', () => {
+  it('an API route purges a page through the server it imports from the entry', async () => {
+    const server = await (await buildApp({ mode: 'isr', isr: { revalidate: 3600 } }, PURGING_APP)).load()
+    const visit = async () => {
+      const res = await server(new Request('https://site.test/about'))
+      await res.text()
+
+      return res.headers.get('x-isr-cache')
+    }
+    expect([await visit(), await visit()]).toEqual(['MISS', 'HIT'])
+    const purge = await server(new Request('https://site.test/api/page-changed', { method: 'POST' }))
+    expect(await purge.json()).toEqual({ dropped: true })
+    expect(await visit()).toBe('MISS')
+  }, BUILD_MS)
+
+  it('a server entry of its own has the purges of the pages that zero({ isr }) turned on', async () => {
+    const entry = `import { wrapServer } from '@pyreon/server'
+import { createServer } from '@pyreon/zero/server'
+${IMPORTS}const server = createServer({ routes, routeMiddleware, apiRoutes })
+export default wrapServer(server, async (req) => {
+  const res = await server(req)
+  res.headers.set('x-traced', 'yes')
+  return res
+})
+`
+    const server = await (await buildApp({ mode: 'isr', isr: { revalidate: 3600 } }, { 'entry-server.ts': entry })).load()
+    const visit = async () => {
+      const res = await server(new Request('https://site.test/about'))
+      await res.text()
+
+      return `${res.headers.get('x-isr-cache')} ${res.headers.get('x-traced')}`
+    }
+    expect([await visit(), await visit()]).toEqual(['MISS yes', 'HIT yes'])
+    expect(await server.revalidateNow('/about')).toEqual({ dropped: true })
+    expect([await visit(), await visit()]).toEqual(['MISS yes', 'HIT yes'])
+    await server.revalidateAll()
+    expect(await visit()).toBe('MISS yes')
+  }, BUILD_MS)
+
+  it('a createISRHandler around createServer stops the build; one the source does not show, the server', async () => {
+    const make = `${IMPORTS}export const server = createServer({ routes, routeMiddleware, apiRoutes })\n`
+    const shown = `import { createISRHandler, createServer } from '@pyreon/zero/server'\n${make}export default createISRHandler(server, { revalidate: 60 })\n`
+    await expect(buildApp({ mode: 'ssr' }, { 'entry-server.ts': shown })).rejects.toThrow('config: { isr: { revalidate: … } },')
+    const app = await buildApp({ mode: 'ssr' }, {
+      'server.ts': `import { createServer } from '@pyreon/zero/server'\n${make}`,
+      'entry-server.ts': "import { createISRHandler } from '@pyreon/zero/server'\nimport { server } from './server'\nexport default createISRHandler(server, { revalidate: 60 })\n",
+    })
+    await expect(app.load()).rejects.toThrow('[Pyreon] createISRHandler is around a server of createServer')
+  }, BUILD_MS)
+})
+
+it('src/entry-server.tsx is the server, as in `zero dev`, and .js beside it stops the build', async () => {
   const entry = `import { createServer } from '@pyreon/zero/server'
 ${IMPORTS}const Missing = () => <p>missing</p>
 export default createServer({
@@ -237,12 +347,9 @@ export default createServer({
 `
   const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry })
   expect(await status(await app.load())).toBe(403)
-  const both = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.ts': TEMPLATE })
-  expect(warnings('server entries')).toHaveLength(1)
-  expect(await status(await both.load())).toBe(200)
   // TEMPLATE has no types, so it is a .js file too.
   await expect(buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.js': TEMPLATE })).rejects.toThrow(
-    'src/entry-server.tsx and src/entry-server.js',
+    '2 server entries: src/entry-server.tsx, src/entry-server.js',
   )
 }, BUILD_MS)
 
@@ -269,7 +376,11 @@ it('a .tsx or .js server entry with a syntax error stops the build at that error
 
 describe('`zero dev`', () => {
   /** Start the dev server, request a page, and return the status and what the terminal said about the config. */
-  async function startDev(config: ZeroConfig, files: Record<string, string>): Promise<[number, string[]]> {
+  async function startDev(
+    config: ZeroConfig,
+    files: Record<string, string>,
+    request = (origin: string) => fetch(`${origin}/about`, { headers: { accept: 'text/html' } }),
+  ): Promise<[number, string[]]> {
     const lines: string[] = []
     const logger = createLogger('silent')
     logger.warn = logger.error = (text) => void lines.push(text)
@@ -287,10 +398,10 @@ describe('`zero dev`', () => {
       await server.listen()
       const { port } = server.httpServer!.address() as { port: number }
       const answers: number[] = []
-      for (let i = 0; i < 2; i++) answers.push((await fetch(`http://127.0.0.1:${port}/about`, { headers: { accept: 'text/html' } })).status)
+      for (let i = 0; i < 2; i++) answers.push((await request(`http://127.0.0.1:${port}`)).status)
       expect(answers[1]).toBe(answers[0])
 
-      return [answers[0]!, lines.filter((text) => /vite\.config|server entries|could not load/.test(text))]
+      return [answers[0]!, lines.filter((text) => /vite\.config|server entries|could not load|not a server of createServer/.test(text))]
     } finally {
       await server.close()
     }
@@ -305,8 +416,34 @@ describe('`zero dev`', () => {
     expect(said).toEqual([expect.stringMatching(/could not load src\/entry-server\.tsx[^]*Expected `}`/)])
   }, BUILD_MS)
 
+  it('runs the middleware of a server with a function around it, and names a function that hides it', async () => {
+    const entry = (last: string) => `import { wrapServer } from '@pyreon/server'
+import { createServer } from '@pyreon/zero/server'
+${IMPORTS}const server = createServer({ routes, routeMiddleware, apiRoutes, middleware: [() => new Response('no', { status: 403 })] })
+export default ${last}
+`
+    expect(await startDev({ mode: 'ssr' }, { 'entry-server.ts': entry('wrapServer(server, (req) => server(req))') })).toEqual([403, []])
+    expect(await startDev({ mode: 'ssr' }, { 'entry-server.ts': entry('(req) => server(req)') })).toEqual([
+      200,
+      [expect.stringMatching(/src\/entry-server\.ts is not a server of createServer, so its middleware is NOT applied in dev\.[^]*wrapServer\(server, yourFunction\)/)],
+    ])
+  }, BUILD_MS)
+
+  it('an API route can import the server from the entry, also in the first request', async () => {
+    const purge = async (origin: string) => {
+      const res = await fetch(`${origin}/api/page-changed`, { method: 'POST' })
+      expect(await res.json()).toEqual({ dropped: false })
+
+      return res
+    }
+    const entry = PURGING_APP['entry-server.ts'].replace('apiRoutes })', 'apiRoutes: [...apiRoutes] })')
+    for (const app of [PURGING_APP, { ...PURGING_APP, 'entry-server.ts': entry }]) {
+      expect(await startDev({ mode: 'isr', isr: { revalidate: 3600 } }, app, purge)).toEqual([200, []])
+    }
+  }, BUILD_MS)
+
   it('does not start with two entries in an app with a server', async () => {
-    const two = { 'entry-server.tsx': TEMPLATE, 'entry-server.js': TEMPLATE }
+    const two = { 'entry-server.ts': TEMPLATE, 'entry-server.js': TEMPLATE }
     await expect(startDev({ mode: 'ssr' }, two)).rejects.toThrow('2 server entries')
     expect(await startDev({ mode: 'spa' }, two)).toEqual([200, [expect.stringContaining('2 server entries')]])
   }, BUILD_MS)

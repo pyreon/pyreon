@@ -8,7 +8,7 @@
  * unbounded cache does not fail: it grows quietly for the whole session.
  *
  * The cache is module-private, so these drive it the way an app does — hover a
- * `RouterLink` — and observe the only thing it changes: whether a second hover
+ * `Link` — and observe the only thing it changes: whether a second hover
  * re-issues the prefetch. `invalidateLoader()` between phases clears the
  * LOADER cache, which is a different cache; without that the loader cache
  * would dedup the call and the test would pass no matter what the prefetch set
@@ -22,7 +22,7 @@ import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { classifyHref } from '../typed-routes'
 import { createRouter, setActiveRouter } from '../router'
-import { RouterLink, RouterProvider } from '../index'
+import { Link, RouterProvider } from '../index'
 import type { RouteRecord, RouterInstance } from '../types'
 
 const Page = () => null
@@ -50,7 +50,7 @@ describe('the prefetch cache is bounded and evicts oldest-first', () => {
     const hover = (path: string): void => {
       const el = document.createElement('div')
       document.body.appendChild(el)
-      mount(h(RouterProvider, { router }, h(RouterLink, { to: path, prefetch: 'hover' }, 'x')), el)
+      mount(h(RouterProvider, { router }, h(Link, { to: path, prefetch: 'intent' }, 'x')), el)
       el.querySelector('a')!.dispatchEvent(new MouseEvent('mouseenter'))
     }
     return { router, hover, runs: () => count }

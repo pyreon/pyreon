@@ -13,8 +13,8 @@ export interface Item {
     status: Signal<FileStatus>
     progress: Signal<Progress>
     speed: Signal<number | null>
-    remaining: Signal<number | null>
-    error: Signal<UploadError | null>
+    remainingMs: Signal<number | null>
+    error: Signal<UploadError | undefined>
     result: Signal<unknown>
     preview: Signal<string | null>
     attempt: Signal<number>
@@ -130,7 +130,7 @@ export function writeProgress(it: Item, complete = false): void {
 
   batch(() => {
     it.sig.progress.set(p)
-    it.sig.remaining.set(remainingMs(p.loaded, p.total, speed))
+    it.sig.remainingMs.set(remainingMs(p.loaded, p.total, speed))
     it.sig.speed.set(speed)
   })
 }
@@ -218,7 +218,7 @@ function finish(q: Q, it: Item, outcome: { result: unknown } | { error: UploadEr
       it.high = it.size
       writeProgress(it, true)
       it.sig.result.set(outcome.result)
-      it.sig.error.set(null)
+      it.sig.error.set(undefined)
     } else it.sig.error.set(outcome.error)
     setStatus(it, 'result' in outcome ? 'done' : 'failed')
   })
@@ -244,7 +244,7 @@ function failed(q: Q, it: Item, error: UploadError): void {
 
   if (policy === null || !error.retryable || it.attempts >= policy.attempts) return finish(q, it, { error })
   it.controller = null
-  it.notBefore = q.clock() + Math.max(delayOf(policy.backoff, it.attempts), error.retryAfter ?? 0)
+  it.notBefore = q.clock() + Math.max(delayOf(policy.backoff, it.attempts), error.retryAfterMs ?? 0)
   it.seq = ++q.seq
   batch(() => {
     it.sig.error.set(error)
@@ -335,8 +335,8 @@ export function makeItem(q: Q, file: File | Blob, meta: Readonly<Record<string, 
     status: signal<FileStatus>('queued'),
     progress: signal<Progress>(progressOf(0, file.size)),
     speed: signal<number | null>(null),
-    remaining: signal<number | null>(null),
-    error: signal<UploadError | null>(null),
+    remainingMs: signal<number | null>(null),
+    error: signal<UploadError | undefined>(undefined),
     result: signal<unknown>(undefined),
     preview: signal<string | null>(null),
     attempt: signal(0),
@@ -428,6 +428,20 @@ export function removeItem(q: Q, id: string): void {
   settled(q)
 }
 
+/** Stop and forget every file at once, without a callback. (One after another, each removal would start the next one waiting.) */
+export function clearQ(q: Q): void {
+  const items = all(q)
+
+  stopTimers(q)
+  q.items.clear()
+  for (const it of items) {
+    stopRun(it, 'clear')
+    call(() => q.o.resume?.clear(it.view))
+    revoke(it)
+  }
+  publish(q)
+}
+
 export function startItems(q: Q, id?: string): void {
   q.quiet = false
   for (const it of select(q, id)) if (it.status === 'queued') it.armed = true
@@ -501,6 +515,10 @@ export function disposeQ(q: Q): void {
     revoke(it)
     if (ACTIVE.includes(it.status)) setStatus(it, 'cancelled')
   }
+  stopTimers(q)
+}
+
+function stopTimers(q: Q): void {
   if (q.wake !== null) clearTimeout(q.wake)
   q.wake = null
   if (q.frame !== null) q.frame()

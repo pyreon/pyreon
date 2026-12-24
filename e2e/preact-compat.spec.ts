@@ -66,4 +66,14 @@ test.describe('preact-compat — real-app smoke', () => {
 
     expect(errors).toEqual([])
   })
+
+  test('import React from "preact/compat", and zustand through the react alias', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Add to React.useState' }).click()
+    await expect(page.locator('#default-import')).toHaveText('1')
+
+    await page.getByRole('button', { name: 'Add to zustand' }).click()
+    await expect(page.locator('#zustand-count')).toHaveText('1')
+  })
 })

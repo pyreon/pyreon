@@ -19,6 +19,7 @@ import { validateExtensions } from '../core'
 // Type-only: the presets CONTRACT lives with the UI that renders it, and a
 // type import is erased — `atlas scan` never loads the workbench.
 import type { WorkbenchPresets } from '../ui/catalog'
+import { type AllowRequests, validateAllowRequests } from '../verify/requests'
 import { type ModuleLoader, runtimeLoader } from './load'
 
 /** What a project may export from `atlas.config.{ts,tsx,js,mjs}`. */
@@ -171,6 +172,25 @@ export interface AtlasConfig {
    * ```
    */
   extensions?: readonly AtlasExtension[]
+  /**
+   * Where your components may send requests while Atlas VERIFIES them.
+   *
+   * Verifying mounts every component and presses its buttons, so by default
+   * their requests are closed: those to other origins, and those to the
+   * workbench's own origin with any method but GET and HEAD. A closed request fails like a lost
+   * connection, and the scenario's `requests-suppressed` finding names it.
+   *
+   * List the origins that may be reached, with any method and over WebSockets;
+   * `'self'` is the workbench's own origin (a mock endpoint your Vite plugin
+   * serves), `true` is everywhere. `--allow-requests` on the CLI wins over
+   * this. `atlas dev` never closes what you click yourself.
+   *
+   * @example
+   * ```ts
+   * export const allowRequests = ['https://sandbox.example.com', 'self']
+   * ```
+   */
+  allowRequests?: AllowRequests
 }
 
 /** One monorepo root — see `AtlasConfig.projects`. */
@@ -386,6 +406,7 @@ function validateAlias(value: unknown): string | undefined {
     take('projects', validateProjects),
     take('extensions', validateExtensions),
     take('alias', validateAlias),
+    take('allowRequests', validateAllowRequests),
   ].filter((p): p is string => p !== undefined)
 
   return { config, path: found, ...(problems[0] ? { error: problems[0] } : {}) }

@@ -18,6 +18,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _loadOutsideRequest } from '@pyreon/runtime-server/internal'
 import { decodeIslandProps } from './island-decode'
@@ -81,7 +82,7 @@ export async function renderServerIslandFragment(
     provideRequestLocals(locals)
     // The ONLY render that receives island locals (`useIslandLocals()`).
     provided = _provideIslandLocals(islandLocals)
-    return renderToString(h(Component, props as never))
+    return renderToString(h(_appComponent(Component), props as never))
   })
   // Personal: this visitor's island data, or an island that reads island
   // locals at all (its anonymous render must not be cached for the URL a

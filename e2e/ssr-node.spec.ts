@@ -1,4 +1,7 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
+import { portalPageSpecs } from "./portal-page.shared";
 import { productionTruthSpecs } from "./production-truth.shared";
 
 /**
@@ -101,6 +104,90 @@ test.describe("SSR node deploy artifact", () => {
     const asset = await page.request.get(match![0]);
     expect(asset.status()).toBe(200);
     expect(asset.headers()["content-type"]).toContain("javascript");
+  });
+
+  test("every kind of answer carries the default security headers", async ({ request }) => {
+    const html = await (await request.get("/")).text();
+    const asset = html.match(/\/assets\/[\w.-]+\.js/)?.[0] ?? "no asset in the page";
+    const paths = {
+      page: "/",
+      prerendered: "/hybrid-static",
+      "SPA shell": "/hybrid-spa",
+      asset,
+      "API route": "/api/posts",
+      "loader data": "/_pyreon/data?path=/posts",
+      "404 page": "/no-such-page",
+      "refused fragment": "/_pyreon/fragment/NotRegistered",
+    };
+    for (const [kind, path] of Object.entries(paths)) {
+      const headers = (await request.get(path, { maxRedirects: 0 })).headers();
+      expect(
+        {
+          kind,
+          nosniff: headers["x-content-type-options"],
+          frame: headers["x-frame-options"],
+          csp: headers["content-security-policy"],
+          opener: headers["cross-origin-opener-policy"],
+          referrer: headers["referrer-policy"],
+          permissions: headers["permissions-policy"],
+          // http, and a local host: never pinned.
+          hsts: headers["strict-transport-security"],
+        },
+      ).toEqual({
+        kind,
+        nosniff: "nosniff",
+        frame: "DENY",
+        csp: "object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'",
+        opener: undefined,
+        referrer: "strict-origin-when-cross-origin",
+        permissions: "camera=(self), microphone=(self), geolocation=(self)",
+        hsts: undefined,
+      });
+    }
+  });
+
+  test("a sign-in popup that returns to a page of the app still has its opener", async ({ page, context, baseURL }) => {
+    // The provider is another origin. It sends the popup back to the app's own page.
+    const provider = createServer((req, res) => {
+      const back = new URL(req.url ?? "/", "http://provider.example").searchParams.get("back");
+      res.setHeader("content-type", "text/html");
+      res.end(`<!doctype html><title>provider</title><script>location.href = ${JSON.stringify(back)}</script>`);
+    });
+    await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    try {
+      await page.goto("/");
+      const heard = page.evaluate(
+        () => new Promise((resolve) => addEventListener("message", (e) => e.data === "signed in" && resolve(e.data))),
+      );
+      const authorize = `http://127.0.0.1:${(provider.address() as AddressInfo).port}/authorize?back=${encodeURIComponent(`${baseURL}/posts?code=1`)}`;
+      const [popup] = await Promise.all([
+        context.waitForEvent("page"),
+        page.evaluate((url) => void window.open(url, "_blank", "width=400,height=400"), authorize),
+      ]);
+      await popup.waitForURL("**/posts?code=1");
+      expect(await popup.evaluate(() => window.opener !== null)).toBe(true);
+      await popup.evaluate(() => window.opener.postMessage("signed in", location.origin));
+      expect(await heard).toBe("signed in");
+    } finally {
+      provider.close();
+    }
+  });
+
+  test("compresses pages, and sends the precompressed sibling of an asset", async ({ request }) => {
+    const get = async (path: string, encoding: string) => {
+      const res = await request.get(path, { headers: { "accept-encoding": encoding } });
+      return { coding: res.headers()["content-encoding"], vary: res.headers()["vary"] ?? "", text: await res.text() };
+    };
+    const page = await get("/posts", "br");
+    const plain = await get("/posts", "identity");
+    expect([page.coding, plain.coding]).toEqual(["br", undefined]);
+    expect(page.vary).toContain("Accept-Encoding");
+    expect(page.text).toContain('data-testid="posts-page"');
+    const asset = plain.text.match(/\/assets\/[\w.-]+\.js/)![0];
+    const packed = await get(asset, "br");
+    const raw = await get(asset, "identity");
+    expect([packed.coding, raw.coding]).toEqual(["br", undefined]);
+    expect(packed.text).toBe(raw.text);
   });
 
   // ─── Phase 2 — hybrid rendering (per-route renderMode in an SSR app) ───────
@@ -224,7 +311,7 @@ test.describe("SSR node deploy artifact", () => {
     await page.evaluate(() => {
       (window as never as Record<string, unknown>).__nav_sentinel = "alive";
     });
-    // Navigate client-side through a REAL RouterLink (the router's own nav
+    // Navigate client-side through a REAL Link (the router's own nav
     // pipeline — guards, loaders, the /_pyreon/data single-fetch).
     await page.getByTestId("nav-secret").click();
     await expect(page.getByTestId("secret-value")).toHaveText(
@@ -350,8 +437,31 @@ test.describe("SSR node deploy artifact", () => {
     expect(dataRequests).toHaveLength(1);
     expect(await page.getByTestId("members-secret").count()).toBe(0);
     expect(errors, errors.join("\n")).toEqual([]);
-    // The gate's Set-Cookie reached the browser through the envelope.
+    // The cookie set in front of the gate reached the browser through the envelope.
     expect((await page.context().cookies()).some((c) => c.name === "members_gate")).toBe(true);
+  });
+
+  test("a page with its own gate works, and no script the browser gets has a gate in it", async ({ page }) => {
+    const errors: string[] = [];
+    const scripts: Promise<string>[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("response", (r) => {
+      if (r.request().resourceType() === "script") scripts.push(r.text());
+    });
+    const refused = await page.request.get("/account", { maxRedirects: 0 });
+    expect(refused.status()).toBe(302);
+    expect(refused.headers().location).toBe("/about?next=%2Faccount");
+    expect((await page.request.post("/api/session")).status()).toBe(204);
+    await page.goto("/account");
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByTestId("account-user")).toHaveText("ada");
+    await page.getByTestId("account-ask").click();
+    await expect(page.getByTestId("account-seen")).toHaveText("server only");
+    const code = (await Promise.all(scripts)).join("\n");
+    // The page's own text is in them, the options of `requireUser({ redirectTo })` are not.
+    expect(code).toContain("account-seen");
+    expect(code).not.toContain("redirectTo");
+    expect(errors, errors.join("\n")).toEqual([]);
   });
 
   test("the data request of a redirecting gate answers the JSON envelope; a full page load the real 302", async ({
@@ -459,7 +569,7 @@ test.describe("SSR node deploy artifact", () => {
  * against the real built SSR server (route paths return HTML),
  * so it observes the ACTUAL browser console error — happy-dom can't.
  *
- * Bisect-verified: reverting `link.tsx` to the modulepreload injection fails
+ * Bisect-verified: a `<Link>` that injects that modulepreload fails
  * this spec with a captured "Failed to load module script" error + a
  * `link[rel="modulepreload"][href="/about"]` present in <head>.
  */
@@ -608,6 +718,93 @@ test.describe("server functions (<Form> + route action)", () => {
     });
   });
 
+  /**
+   * Echo after a failed post — `examples/fixtures/ssr-showcase/src/routes/form-echo.tsx`.
+   * Without JavaScript the re-rendered page brings back what was typed in the
+   * fields bound through formEcho (input, textarea, select) and never the password —
+   * neither in the field nor anywhere in the HTML; the answer is private and
+   * uncached. With JavaScript the typed values simply stay.
+   */
+  test.describe("echo after a failed post (formEcho)", () => {
+    test.describe("without JavaScript", () => {
+      test.use({ javaScriptEnabled: false });
+
+      test("typed values come back, the password never does", async ({ page }) => {
+        await page.goto("/form-echo");
+        await page.getByTestId("email").fill("not-an-email");
+        await page.getByTestId("bio").fill('Hi <b>there</b> "quoted"');
+        await page.getByTestId("plan").selectOption("pro");
+        await page.getByTestId("password").fill("hunter2-e2e-secret");
+        await page.getByTestId("tajne").fill("unguessable-e2e-secret");
+        const [resp] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST"),
+          page.getByTestId("send").click(),
+        ]);
+        expect(resp.status()).toBe(422);
+        expect(resp.headers()["cache-control"]).toBe("private, no-store");
+        const html = await resp.text();
+        expect(html).not.toContain("hunter2-e2e-secret");
+        expect(html).not.toContain("unguessable-e2e-secret");
+        await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+        await expect(page.getByTestId("email")).toHaveValue("not-an-email");
+        await expect(page.getByTestId("bio")).toHaveValue('Hi <b>there</b> "quoted"');
+        await expect(page.getByTestId("plan")).toHaveValue("pro");
+        await expect(page.getByTestId("password")).toHaveValue("");
+        await expect(page.getByTestId("tajne")).toHaveValue("");
+
+        // Fix only the email; the bio and plan are still there.
+        await page.getByTestId("email").fill("ada@example.com");
+        await page.getByTestId("password").fill("long-enough-pw");
+        await page.getByTestId("send").click();
+        await expect(page.getByTestId("welcome")).toHaveText("ada@example.com");
+      });
+    });
+
+    test("with JavaScript: the typed values stay and the page hydrates cleanly", async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("/form-echo");
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("email").fill("nope");
+      await page.getByTestId("password").fill("short");
+      await page.getByTestId("send").click();
+      await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+      await expect(page.getByTestId("email")).toHaveValue("nope");
+      await expect(page.getByTestId("password")).toHaveValue("short");
+      expect(errors).toEqual([]);
+    });
+
+    test("a no-JS failure page hydrates with the echoed values (no mismatch)", async ({ browser }) => {
+      // Post without JavaScript, then load the same answer with JavaScript on:
+      // the hydrated fields keep the values the server rendered.
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("/form-echo");
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => {
+        const form = document.querySelector('[data-testid="echo-form"]') as HTMLFormElement;
+        // Submit natively (bypasses the enhanced handler): the full no-JS round trip.
+        (form.querySelector('[data-testid="email"]') as HTMLInputElement).value = "bad-email";
+        (document.querySelector('[data-testid="nick"]') as HTMLInputElement).value = "ada-outside";
+        (document.querySelector('[data-testid="tajne"]') as HTMLInputElement).value = "unguessable-e2e-secret";
+        HTMLFormElement.prototype.submit.call(form);
+      });
+      await page.waitForURL(/_action=/);
+      await page.waitForLoadState("networkidle");
+      await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+      await expect(page.getByTestId("email")).toHaveValue("bad-email");
+      // Rendered after the form (form="…"): its value is in the result too.
+      await expect(page.getByTestId("nick")).toHaveValue("ada-outside");
+      // Not in the hydrated field, and nowhere in the document.
+      await expect(page.getByTestId("tajne")).toHaveValue("");
+      expect(await page.content()).not.toContain("unguessable-e2e-secret");
+      expect(errors).toEqual([]);
+      await ctx.close();
+    });
+  });
+
   test("a cross-origin form post is rejected before the handler runs", async ({
     request,
   }) => {
@@ -651,6 +848,29 @@ test.describe("server functions (<Form> + route action)", () => {
     // resetOnSuccess cleared the field.
     await expect(page.getByTestId("name-input")).toHaveValue("");
     expect(errors).toEqual([]);
+  });
+
+  // `examples/fixtures/ssr-showcase/src/routes/action-invalidate.tsx`
+  test("ctx.invalidate: the query an action names is fetched again, another one is not", async ({
+    page,
+  }) => {
+    const fetched: string[] = [];
+    page.on("request", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api/")) fetched.push(pathname);
+    });
+    const times = (path: string) => fetched.filter((p) => p === path).length;
+    await page.goto("/action-invalidate");
+    // Both lists come from the browser's own fetches, so the page is hydrated here.
+    await expect(page.getByTestId("notes")).toContainText("notes:");
+    await expect(page.getByTestId("posts")).toContainText("posts:");
+    expect([times("/api/notes"), times("/api/posts")]).toEqual([1, 1]);
+    const note = `note-${Date.now()}`;
+    await page.getByTestId("note-input").fill(note);
+    await page.getByTestId("add-note").click();
+    await expect(page.getByTestId("notes")).toContainText(note);
+    await page.waitForLoadState("networkidle");
+    expect([times("/api/notes"), times("/api/posts")]).toEqual([2, 1]);
   });
 
   test("a document POST re-render hydrates with the result kept (then enhances)", async ({
@@ -733,4 +953,5 @@ test.describe("layouts and index pages at one path, each with a loader", () => {
 
 test.describe("production truth (A1)", () => {
   productionTruthSpecs();
+  portalPageSpecs("/portal-probe");
 });

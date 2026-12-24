@@ -62,20 +62,19 @@ export interface ISRConfig {
    */
   tagsForRequest?: (req: Request) => string[] | Promise<string[]>
   /**
-   * Revalidation window — the RUNTIME stale-while-revalidate TTL applied by
-   * `createISRHandler` to every ISR-served route. `N` seconds (a page older
+   * Revalidation window: how long a page is fresh in the server's page cache.
+   * `N` seconds (a page older
    * than that is served STALE while it re-renders); `0` = never cached
    * (rendered every request); `false` = cached until explicitly revalidated
    * (`revalidateNow` / `revalidateTag`), never stale. Anything else (negative,
-   * NaN, Infinity) is a `[Pyreon]` error at startup.
+   * NaN, Infinity) is a `[Pyreon]` error at startup. Default: `60`.
    *
    * A route file's `export const revalidate` overrides it for that route,
-   * with the same meaning, and also feeds the BUILD-TIME platform manifest
-   * (`_pyreon-revalidate.json`, read by the Vercel revalidate handler; `0` is
-   * left out of it, nothing to revalidate). For "always serve stale and
-   * regenerate in the background", use a small positive value, not `0`.
+   * with the same meaning. A page that exports one (not `0`) can also be
+   * revalidated on demand, see `revalidateHandler`. For "always serve stale
+   * and regenerate in the background", use a small positive value, not `0`.
    */
-  revalidate: number | false
+  revalidate?: number | false
   /**
    * OPT-IN: let shared caches (a CDN, a reverse proxy) keep the pages this
    * cache serves. Off by default: every page leaves as `private, no-cache`
@@ -101,10 +100,17 @@ export interface ISRConfig {
     staleWhileRevalidate?: number
   }
   /**
-   * Maximum number of distinct URL paths to keep in the in-memory cache.
-   * Oldest-first LRU eviction once the cap is reached. Default: `1000`.
-   * Set higher for SSG-heavy sites, lower for routes with unbounded URL
-   * space (e.g. `/user/:id` where `:id` is free-form).
+   * Maximum number of pages to keep in the in-memory cache. Oldest-first LRU
+   * eviction once the cap is reached. Default: `1000`. Set higher for
+   * SSG-heavy sites, lower for routes with unbounded URL space (e.g.
+   * `/user/:id` where `:id` is free-form).
+   *
+   * Pages of addresses with a query take at most a fifth of it (200 by
+   * default; the least used goes first), so made-up queries never push out
+   * the pages of your paths. That part also holds for a `store` of your own;
+   * one without `delete` keeps the first ones and stores no more. Each process
+   * counts the pages it stores and serves, so give the entries of a store that
+   * several processes share, or that outlives them, a lifetime of their own.
    */
   maxEntries?: number
   /**
@@ -125,12 +131,32 @@ export interface ISRConfig {
    */
   revalidateTimeoutMs?: number
   /**
-   * Cache-key derivation function. The default keys cache entries by
-   * `url.pathname + url.search` — query strings carry session IDs,
-   * pagination state, sort/filter selectors that all affect rendered
-   * HTML, so they belong in the key by default. Cookies and headers
-   * are NOT included by default (auth-bearing requests need an
+   * Cache-key derivation function. A route that declares a `search`
+   * (`export const search`) needs none: its pages are keyed on the path and
+   * what the `search` reads of the query, so `?page=1` (the default),
+   * `?utm_source=x` and `?page=abc` are the page without a query, and
+   * `?b=2&a=1` is `?a=1&b=2`. An address its `search` refuses is not stored.
+   *
+   * Any other route is keyed by `url.pathname + url.search` — query strings
+   * carry session IDs, pagination state, sort/filter selectors that all
+   * affect rendered HTML, so they belong in the key by default. Cookies and
+   * headers are NOT included by default (auth-bearing requests need an
    * explicit `cacheKey`).
+   *
+   * **A page is rendered from exactly what its key says.** Query parameters
+   * that a `cacheKey` of your own (or `'path-only'`) does not tell apart are
+   * taken out of the address before the page renders; the browser puts the
+   * visitor's own address in place after hydration. On a route with a
+   * `search` the query it reads is part of the key, whatever the `cacheKey`
+   * returns. A query over 512 characters or with more than 32 parameters is
+   * rendered and not stored.
+   *
+   * With a function in front of the handler that writes a value of the visitor
+   * into the URL (a language, a tenant, the value of a header), return that
+   * value as part of the key, after a separator that the part before it cannot
+   * contain. A path has no space:
+   * `` cacheKey: (req) => `${new URL(req.url).pathname} ${req.headers.get('x-tenant') ?? ''}` ``.
+   * `revalidateNow` takes the whole key then: `revalidateNow('/news acme')`.
    *
    * **Default changed from `url.pathname` to `url.pathname + url.search`
    * in v0.27.** Previously, `/posts?id=42` and `/posts?id=99` shared
@@ -161,11 +187,11 @@ export interface ISRConfig {
    *
    * **⚠️ High-cardinality query params.** Analytics tokens (`utm_*`,
    * `fbclid`, `gclid`, `mc_eid`) cause cache explosion under the new
-   * default — one entry per click variant. For routes that ignore
-   * query strings entirely, opt back to pathname-only:
-   * `cacheKey: (req) => new URL(req.url).pathname`. A dev-mode warning
-   * fires at handler init when no explicit `cacheKey` is configured
-   * (once per handler instance, never in production).
+   * default key — one entry per click variant. Declare the `search` of
+   * the route: parameters it does not read make no page of their own. For
+   * an app that ignores query strings entirely, `cacheKey: 'path-only'`. A
+   * dev-mode warning fires at handler init when no explicit `cacheKey` is
+   * configured (once per handler instance, never in production).
    *
    * @example
    * // Strip query string entirely (high-cardinality analytics params):
@@ -175,14 +201,9 @@ export interface ISRConfig {
    * }
    *
    * @example
-   * // Vary by a single query parameter (drop the rest):
-   * isr: {
-   *   revalidate: 60,
-   *   cacheKey: (req) => {
-   *     const url = new URL(req.url)
-   *     return `${url.pathname}?sort=${url.searchParams.get('sort') ?? ''}`
-   *   },
-   * }
+   * // Vary by a single query parameter: the route says which ones it reads.
+   * // src/routes/list.tsx
+   * export const search = defineSearch(s.object({ sort: s.enum(['name', 'date']).default('name') }))
    *
    * @example
    * // Shorthand: key by pathname only — strips EVERY query param, the
@@ -217,8 +238,8 @@ export interface ISRConfig {
    * stays cheap (no Promise allocation per request) while a Redis
    * store can return its native promises directly.
    *
-   * When set, `maxEntries` is ignored — the custom store owns its own
-   * eviction / TTL policy.
+   * When set, the custom store owns its eviction / TTL policy; `maxEntries`
+   * then only bounds the pages of addresses with a query.
    *
    * @example
    * // Redis adapter (uses `ioredis` or `@upstash/redis`):
@@ -257,8 +278,8 @@ export interface ISRConfig {
    *
    * Supply `revalidateRequest` to construct the request yourself, e.g.
    * without credentials, or with a service account your gate accepts.
-   * Returning `null` SKIPS revalidation entirely for this entry (stale
-   * stays stale until the next live request).
+   * Returning `null` removes the stored page instead of renewing it: the
+   * next visitor waits for a new one, rendered from their own request.
    *
    * Compatible with `store`: the revalidate path still reads/writes
    * the configured store; this hook only controls what request the
@@ -411,6 +432,33 @@ export interface ZeroConfig {
   routeRules?: import('./route-modes').RouteRules
 
   /**
+   * The security headers of every answer: pages, API routes, redirects,
+   * errors, and the static files the deploy serves. ON by default, in
+   * `zero dev` as in production: `X-Content-Type-Options`, `Referrer-Policy`,
+   * `Permissions-Policy`, framing denied (`X-Frame-Options` + CSP
+   * `frame-ancestors`), a baseline CSP, and HSTS on production https. A header
+   * the app or the host already sets wins. `false` turns all of it off. Framing
+   * per path: `routeRules[glob].frame`.
+   *
+   * @example
+   * security: {
+   *   frame: 'same-origin',
+   *   headers: { 'Cross-Origin-Opener-Policy': 'same-origin' },
+   * }
+   */
+  security?: false | import('./security-headers').SecurityConfig
+
+  /**
+   * Compression of the server's answers (br, zstd or gzip) and of the static
+   * files the node and bun servers hold (`.br` / `.gz` siblings written by the
+   * build). ON by default; it does nothing on a platform that compresses by
+   * itself (Vercel, Netlify, Cloudflare, Deno). `false` turns both off. `filter`
+   * is a function, so it goes in the server entry:
+   * `createServer({ config: { compression: { filter } } })`.
+   */
+  compression?: false | import('./compression').CompressionConfig
+
+  /**
    * Whether the islands-only client ships server-island support (the marker
    * scan, the on-demand activator, the route base). Unset: zero decides from
    * the build. It is kept when the app's source, or a dependency that depends
@@ -420,6 +468,19 @@ export interface ZeroConfig {
    * naming this option. `true` always keeps it.
    */
   serverIslands?: boolean
+
+  /**
+   * `true`: the build always carries what `resetScope('user')` and
+   * `<UserScope>` need. Unset: the build decides. It is kept when the app's source,
+   * or a package it depends on, uses one of them, `perUser`, zero's sessions
+   * or `@pyreon/auth`, and when the build cannot tell, and compiled out otherwise.
+   * If `resetScope` or `<UserScope>` ends up in a build without it (from
+   * generated code, a file outside the project, or a dependency that does not
+   * list the `@pyreon/*` package it uses), or a file loads such a package from
+   * outside the build, the build fails with an error naming this option. Set it when another script on the page, or another app on the
+   * same origin, signs the user out: no build can see that.
+   */
+  users?: true | undefined
 
   /**
    * @internal Set by `zero()` after resolving `mode: 'auto'` — tells the
@@ -518,10 +579,12 @@ export interface ZeroConfig {
      * Phase 6 — how the styler's collected CSS ships on prerendered pages.
      * `'inline'` (default): the full rule set inlined in a `<style>` tag
      * per page — self-contained pages, but the CSS bytes are re-downloaded
-     * with every page's HTML. `'asset'`: the rule set is written ONCE to a
-     * content-hashed `assets/pyreon-ssg.<hash>.css` and every page links
-     * it — pages share the browser-cached file (HTML shrinks by the full
-     * sheet per page; one extra request on first visit).
+     * with every page's HTML. `'asset'`: each distinct rule set is written
+     * ONCE to a content-hashed `assets/pyreon-ssg.<hash>.css` that its pages
+     * link — pages share the browser-cached file (HTML shrinks by the full
+     * sheet per page; an extra request on first visit). With
+     * `init({ cssVariables: true })` the variables of the theme are in a
+     * second file in front of it.
      */
     cssMode?: 'inline' | 'asset'
     /**
@@ -584,13 +647,18 @@ export interface ZeroConfig {
      *   render. Use this to emit a per-path fallback page (e.g. a generic
      *   "this content is temporarily unavailable" template) so static
      *   hosts have something to serve at that URL instead of 404'ing.
-     * - `null` → skip; the path produces no HTML output. The error
-     *   stays in `errors[]` for the post-build summary.
+     *   The page is there, so it does not fail the build. When the app has a
+     *   server, the HTML is not written: the server renders the page.
+     * - `null` → skip; the path produces no HTML output. Without a server the
+     *   build ends with an error once all pages are done.
+     *
+     * Not called when `getStaticPaths` or the 404 page fails. Catch the error
+     * inside `getStaticPaths` to build the pages you can list.
      *
      * The callback runs ONCE per failed path. Async callbacks are
      * awaited. If the callback itself throws, the throw is captured as
      * a separate error entry and the path is skipped (no fallback HTML).
-     * Default: `undefined` — failed paths just land in `errors[]`.
+     * Default: `undefined` — like returning `null`.
      *
      * @example
      * ssg: {
@@ -605,17 +673,14 @@ export interface ZeroConfig {
       error: unknown,
     ) => string | null | Promise<string | null>
     /**
-     * When `'json'` (default), write `dist/_pyreon-ssg-errors.json` after
-     * the render loop summarising every error encountered (path traversal,
-     * timeout, render exception, getStaticPaths throw, fallback callback
-     * throw). Each entry has `{ path, message, name, stack }`. The file
-     * is ONLY written when `errors.length > 0` — successful builds don't
-     * leak an empty manifest. Reading it lets CI gate on render failures
-     * without parsing console output (e.g.
-     * `cat dist/_pyreon-ssg-errors.json | jq '.errors | length' | grep -q 0`).
+     * When `'json'` (default), a build with errors writes them to
+     * `node_modules/.cache/pyreon-zero/ssg-errors.json`: path traversal,
+     * timeout, render exception, `getStaticPaths` throw, callback throw, and a
+     * failed deploy adapter. The build prints the path, and a build without
+     * errors removes the file. CI does not need it to notice a failure:
+     * without a server, a page that is missing fails the build.
      *
-     * Set to `'none'` to opt out entirely — errors stay in console-only,
-     * matching pre-PR-G behaviour.
+     * Set to `'none'` to print the errors only.
      */
     errorArtifact?: 'json' | 'none'
     /**
@@ -628,7 +693,7 @@ export interface ZeroConfig {
      * loader-side concurrent connections your app's data layer tolerates.
      *
      * The render-error pipeline (`onPathError` callback, `errors[]`
-     * collection, `_pyreon-ssg-errors.json` artifact) is unchanged —
+     * collection, the `errorArtifact` report) is unchanged —
      * concurrency only affects how many paths are in flight at once,
      * not how their successes / failures are recorded.
      *
@@ -751,8 +816,9 @@ export interface ZeroConfig {
    * semantics). At request time, in `zero dev` and the production server
    * alike, a visitor at the site root is redirected to the locale their
    * cookie (`cookieName`) or `Accept-Language` asks for (`detectLocale`,
-   * default on; `locale-negotiation.ts`). The deprecated `i18nRouting()`
-   * plugin adds nothing.
+   * default on; `locale-negotiation.ts`). Every page is wrapped in a provider
+   * of the routed locale (`routeLocale`, the one locale source of
+   * `@pyreon/core`) that writes `<html lang dir>` from the URL.
    */
   i18n?: I18nRoutingConfig
 
@@ -832,20 +898,20 @@ export interface ZeroConfig {
   favicon?: import('./favicon').FaviconPluginConfig | false
 
   /**
-   * Pre-paint theme script injection. `true` injects zero's `themeScript`
+   * Pre-paint theme script injection. `true` injects zero's `colorModeScript`
    * (dark/light from localStorage / `prefers-color-scheme`, applied BEFORE
    * first paint — no FOUC) into every page's `<head>` automatically — the
-   * manual `<script>{themeScript}</script>` step disappears:
+   * manual `<script>{colorModeScript}</script>` step disappears:
    *
    * ```ts
-   * zero({ theme: true })
+   * zero({ colorMode: true })
    * ```
    *
    * Off by default: the script writes `data-theme` on `<html>` and reads
    * localStorage, which apps not using zero's theme system shouldn't pay for.
-   * Under a strict CSP allow it by hash — see `themeScriptCspHash`.
+   * Under a strict CSP allow it by hash — see `colorModeScriptCspHash`.
    */
-  theme?: boolean
+  colorMode?: boolean
 
   /**
    * Social-share (og:image) generation — auto-wires `ogImagePlugin` when a
@@ -937,19 +1003,15 @@ export interface RouteFileExports {
    */
   hasLoaderKey: boolean
   /**
-   * Has `export const validateSearch` (or `export function validateSearch`):
-   * the route's typed-search validator, read by `useValidatedSearch()`. A lazy
-   * page's is emitted as `lazyValidateSearch(() => import(page))`, which the
-   * router loads during the navigation (and before an SSR or hydration
-   * render), so it stays in the page's chunk (#5085).
+   * Exports `search`. When `defineSearch` made it, it validates the address
+   * for `useSearch()`, `useUrlState(search)` and the loader; the router looks
+   * at the value when the module is there (`_exportedSearch`). A lazy page's is
+   * loaded during the navigation (and before an SSR or hydration render), so
+   * it stays in the page's chunk (#5085).
    */
-  hasValidateSearch?: boolean
-  /**
-   * `validateSearch` appears only as a property of the default export
-   * (`export default definePage({ validateSearch, … })`): never read, so the
-   * route scan fails naming the file and the named export to write.
-   */
-  validateSearchInDefault?: boolean
+  hasSearch?: boolean
+  /** The check of the address that would not run: `validateSearch` (the old name), or a `search` that is a plain function. The route scan fails naming the file. */
+  uncheckedSearch?: 'validateSearch' | 'search'
   /**
    * Has `export const gcTime` (number, in ms). When present, the route generator
    * inlines it on the route record. `gcTime: 0` disables caching entirely —
@@ -967,13 +1029,9 @@ export interface RouteFileExports {
    */
   hasGetStaticPaths: boolean
   /**
-   * Has `export const revalidate` (number, in seconds, or `false` for
-   * never-revalidate). PR I — build-time ISR. The SSG plugin emits a
-   * `dist/_pyreon-revalidate.json` manifest mapping `{ path: revalidate }`
-   * which the deploy adapter (Vercel / Cloudflare / Netlify) consumes
-   * to wire platform-specific ISR rebuild-on-stale. The route generator
-   * does NOT inline `revalidate` onto the route record — it's a
-   * build-time-only concern that never reaches the runtime router.
+   * Has `export const revalidate`: how long the ISR cache keeps the page. The
+   * value is in `revalidate` below, and on the route record as
+   * `meta.revalidate`.
    */
   hasRevalidate: boolean
   /** Route declares `export const og` (a per-route OG image component). */
@@ -1025,22 +1083,6 @@ export interface RouteFileExports {
    * declaration without one is rejected by `assertHydrateExports`.
    */
   hydrateLiteral?: string | undefined
-  /**
-   * Raw text of the `export const revalidate = …` initializer (e.g.
-   * `'60'`, `'false'`, `'3600'`). Captured at scan time so the SSG
-   * plugin can read the value to emit the build-time ISR manifest
-   * WITHOUT loading the route module — which is critical because the
-   * manifest is emitted from the synthetic SSR build's outer plugin
-   * context, where evaluating route modules would re-trigger the
-   * recursive sub-build env-flag guard.
-   *
-   * Only set when the revalidate export is a top-level
-   * `export const revalidate = <numeric|boolean literal>` that passes
-   * `isPureLiteral`. Anything else (function calls, references to
-   * other declarations) leaves this undefined and the manifest falls
-   * back to omitting the entry.
-   */
-  revalidateLiteral?: string
   /** The `revalidate` export as `readRevalidateExport` read it (set whenever the route exports `revalidate`). */
   revalidate?: import('@pyreon/compiler/fs-route-convention').RevalidateExport
 }
@@ -1131,25 +1173,20 @@ export interface Adapter {
    */
   reservedOutputs?: readonly string[]
   /**
-   * Revalidate a prerendered path on the deploy platform's ISR layer
-   * (PR I — build-time ISR). Called by user code (webhook handlers,
-   * cron jobs, CMS triggers, etc.) to trigger a rebuild-on-stale for
-   * the named path. Optional — adapters without platform ISR support
-   * (static, node, bun) implement a no-op. Returns `{ regenerated:
-   * boolean }` so user code can branch on whether the platform actually
-   * accepted the revalidation request.
+   * This adapter deploys files and no server. A build then needs every page as
+   * a file, in every render mode: `mode: 'ssr'` or `'isr'` fails and names the
+   * pages that are neither prerendered nor a client shell. Default: `false`.
+   */
+  filesOnly?: boolean
+  /**
+   * Ask the host to serve `path` fresh. The app calls it, from a webhook or a
+   * cron job. What the host does differs: on Vercel it is a request to the app's
+   * own endpoint (`/api/_pyreon-revalidate`), Cloudflare purges its cache for the
+   * URL, Netlify starts a build of the whole site. `static`, `node`, `bun` and
+   * `deno` have nothing to ask and answer `{ accepted: false }`.
    *
-   * Distinct from runtime ISR (`mode: 'isr'`, on-demand LRU caching in
-   * `@pyreon/zero/server`'s `createISRHandler`). Build-time ISR is
-   * static prerender + platform-driven rebuild-on-stale; runtime ISR is
-   * SSR-cached-with-TTL. They can coexist.
-   *
-   * Per-route `revalidate` metadata flows from `export const revalidate
-   * = 60` in route files into a `dist/_pyreon-revalidate.json` manifest
-   * the adapter reads at deploy time (the same export also sets the route's
-   * runtime ISR window, `meta.revalidate`). Adapters use that manifest to
-   * configure platform ISR (Vercel `output/config.json`, Cloudflare
-   * Cache API rules, Netlify revalidation headers).
+   * It does not reach the pages a server keeps: that is `revalidateNow` of
+   * `createServer`.
    */
   revalidate?(path: string): Promise<AdapterRevalidateResult>
 }
@@ -1173,16 +1210,25 @@ export interface AdapterCapabilities {
   nodeRoutes?: boolean
   /** `export const schedule` on API routes maps to a cron this target runs. */
   schedules?: boolean
+  /**
+   * The host gets only what `build()` writes, without `node_modules`. The Node
+   * server is then built with its npm packages inside. Leave it out when the
+   * host installs the dependencies or bundles the function itself.
+   */
+  selfContained?: boolean
 }
 
 /**
- * Result of `Adapter.revalidate(path)`. `regenerated: false` means the
- * adapter does not support platform ISR (no-op fallback) OR the
- * platform rejected the request. Adapters that throw on platform-API
- * failure should let it propagate so user code can handle the rejection.
+ * Answer of `Adapter.revalidate(path)`. It says what the host answered, not
+ * that the page is new: no host reports that.
+ *
+ * - `true`: the host took the request. Cloudflare purged its cache, Netlify
+ *   started a build, the app's endpoint on Vercel answered with success.
+ * - `false`: it did not, or this adapter has nothing to ask (`static`, `node`,
+ *   `bun`, `deno`).
  */
 export interface AdapterRevalidateResult {
-  regenerated: boolean
+  accepted: boolean
 }
 
 /**

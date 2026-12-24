@@ -7,18 +7,9 @@
  * reactive engine. This suite exercises the example app at
  * `examples/compat/react` to close that gap.
  *
- * **Critical compat-layer gotcha (re-render shape):**
- * react-compat re-renders by replacing the entire component subtree on
- * every state change (no VDOM diffing — Pyreon's pattern is fine-grained
- * reactivity, the compat shim simulates React's whole-tree-render shape
- * by re-running the component body via a version signal). Tests MUST
- * re-query the DOM after a state change — captured locator handles
- * still resolve, but pre-captured Element handles via `elementHandle()`
- * would point at detached nodes. Documented in
- * `react-compat-rerender.browser.test.tsx`.
- *
- * Playwright's `expect(locator).toHaveText(...)` re-queries on every
- * poll, so it's safe; we just stick to that pattern.
+ * A re-render changes the DOM in place, as in React, so an element handle taken
+ * before a click is still the element on the page after it. The browser tests
+ * in `react-compat-rerender.browser.test.tsx` cover focus, caret and scroll.
  */
 
 import { expect, test } from '@playwright/test'
@@ -44,15 +35,16 @@ test.describe('react-compat — real-app smoke', () => {
     await expect(useStateDemo).toContainText('Count:')
     await expect(useStateDemo.locator('strong').first()).toHaveText('0')
 
-    // Click Increment three times. After each click, react-compat
-    // bumps a version signal which triggers a full subtree replace.
-    // toHaveText() re-queries every poll cycle, so stale-handle isn't
-    // an issue here — but DON'T pre-capture .elementHandle().
+    const shown = await useStateDemo.locator('strong').first().elementHandle()
+
+    // Click Increment three times.
     const incrementBtn = useStateDemo.locator('button', { hasText: 'Increment' })
     await incrementBtn.click()
     await incrementBtn.click()
     await incrementBtn.click()
     await expect(useStateDemo.locator('strong').first()).toHaveText('3')
+    // The same element as before the clicks.
+    expect(await shown?.textContent()).toBe('3')
 
     // Decrement once — verifies the same path on the reverse direction.
     await useStateDemo.locator('button', { hasText: 'Decrement' }).click()
@@ -91,5 +83,38 @@ test.describe('react-compat — real-app smoke', () => {
     await expect(demos.first().locator('strong').first()).toHaveText('1')
 
     expect(errors).toEqual([])
+  })
+
+  test('import React from "react" and import ReactDOM from "react-dom"', async ({ page }) => {
+    const demo = page.locator('section.demo', { hasText: 'Default Import' })
+    await demo.getByRole('button', { name: 'Add one' }).click()
+
+    await expect(demo.locator('strong')).toHaveText('1')
+    await expect(page.locator('#default-import-portal')).toHaveText('portal 1')
+  })
+
+  test('zustand: a store shared by two components', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add to zustand', exact: true }).click()
+
+    await expect(page.locator('#zustand-count')).toHaveText('1')
+    await expect(page.locator('#zustand-traditional-count')).toHaveText('0')
+  })
+
+  test('zustand/traditional: a CommonJS dependency that calls require("react")', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Add to zustand/traditional' }).click()
+
+    await expect(page.locator('#zustand-traditional-count')).toHaveText('1')
+  })
+
+  test('React Hook Form: validation, then submit', async ({ page }) => {
+    const form = page.locator('#hook-form')
+    await form.getByRole('button', { name: 'Sign up' }).click()
+    await expect(form.locator('output')).toHaveText('Enter an email address')
+
+    await form.getByLabel('Email').fill('ada@example.com')
+    await form.getByRole('button', { name: 'Sign up' }).click()
+    await expect(form.locator('output')).toHaveText('Signed up: ada@example.com')
   })
 })

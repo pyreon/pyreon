@@ -32,6 +32,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { _openHandlerScope } from '@pyreon/runtime-server/internal'
 import { _isRefusedAnswer, _refusedAnswerOf } from './middleware-answer'
+import { _renderForStore } from './stored-query'
 
 export interface PrerenderOptions {
   /** SSR handler created by createHandler() */
@@ -83,6 +84,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
   async function renderPage(path: string): Promise<void> {
     const url = new URL(path, origin)
     const req = new Request(url.href)
+    _renderForStore(req, url.search)
     // The request's handler scope, opened here so its mark outlives the
     // handler (which joins it, the same `Request`): a page an
     // `<ErrorBoundary>` showed its fallback in is not the page (#5185), so it

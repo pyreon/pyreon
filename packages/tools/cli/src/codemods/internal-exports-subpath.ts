@@ -1,6 +1,7 @@
 /* oxlint-disable complexity -- one pass over import/export declarations; each branch is a syntax shape the rewrite must preserve */
-import { loadTs } from './load-ts'
-import type { Codemod } from './types'
+import { loadTs } from '../typescript'
+import { endOfLineTrivia, readSpecifierList } from './partition-list'
+import type { ByHand, Codemod } from './types'
 
 /** One entry point's moved names: each name in `names` left `from` for `to`. */
 export interface ExportMove {
@@ -44,7 +45,7 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
   {
     from: '@pyreon/core',
     to: '@pyreon/core/compat',
-    names: ['_compatProps', 'NATIVE_COMPAT_MARKER', 'isNativeCompat', 'mapCompatDomProps', 'shallowEqualProps'],
+    names: ['_compatProps', 'NATIVE_COMPAT_MARKER', 'isNativeCompat', 'shallowEqualProps'],
   },
   {
     from: '@pyreon/reactivity',
@@ -142,22 +143,15 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
     from: '@pyreon/vite-plugin',
     to: '@pyreon/vite-plugin/internal',
     names: [
-      '_collectImportedNames',
       '_compatAliasTable',
       '_computeLineStarts',
-      '_extractBalancedArgs',
       '_getCompatTarget',
       '_handleSsrRequest',
       '_isPyreonWorkspaceFile',
       '_isTruthyEnv',
       '_isUnaliasedFrameworkImport',
-      '_maskComments',
-      '_maskCommentsAndStrings',
-      '_maskStringsAndComments',
       '_offsetToLineCol',
-      '_reactiveCalleeStarts',
       '_requestUrlFromTarget',
-      '_skipStringLiteral',
       '_unaliasedImportWarning',
     ],
   },
@@ -180,6 +174,10 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
   { from: '@pyreon/ambient/testing', to: '@pyreon/ambient/internal', names: ['_fireAll', '_tickerStats'] },
 ]
 
+/** Comments that tell a tool to skip the line they are on, or the next one. */
+const LINE_DIRECTIVE =
+  /@ts-(?:expect-error|ignore)\b|(?:-|tslint:)disable-(?:next-)?line\b|\b(?:biome|prettier|oxfmt)-ignore\b|\bdeno-lint-ignore\b(?!-file)/
+
 /** `from` specifier → exported name → the specifier it moved to. */
 function indexMoves(moves: readonly ExportMove[]): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>()
@@ -192,6 +190,13 @@ function indexMoves(moves: readonly ExportMove[]): Map<string, Map<string, strin
   return out
 }
 
+interface Analysis {
+  edits: { start: number; end: number; text: string }[]
+  byHand: ByHand[]
+}
+
+const NONE: Analysis = { edits: [], byHand: [] }
+
 /**
  * Build the codemod for a move table; `id` names it when `typescript` is
  * missing. Shared with `native-compiler-validators`, and exported so the tests
@@ -200,92 +205,147 @@ function indexMoves(moves: readonly ExportMove[]): Map<string, Map<string, strin
 export function createExportMoveCodemod(
   moves: readonly ExportMove[],
   id = 'internal-exports-subpath',
-): Codemod['transform'] {
+): Required<Pick<Codemod, 'transform' | 'byHand'>> {
   const index = indexMoves(moves)
 
-  return (source, relPath) => {
-    if (!source.includes('@pyreon/')) return null
-    let candidate = false
-    for (const from of index.keys()) {
-      if (source.includes(`'${from}'`) || source.includes(`"${from}"`)) candidate = true
-    }
-    if (!candidate) return null
+  return {
+    transform(source, relPath) {
+      const { edits, byHand } = analyse(index, source, relPath, id)
+      if (edits.length === 0 || byHand.length > 0) return null
+      let out = source
+      for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end)
 
-    const ts = loadTs(id)
-    const kind = /\.[mc]?tsx$|\.jsx$/.test(relPath) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-    const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.ESNext, true, kind)
-    const edits: { start: number; end: number; text: string }[] = []
-
-    for (const st of sf.statements) {
-      const isImport = ts.isImportDeclaration(st)
-      if (!isImport && !ts.isExportDeclaration(st)) continue
-      const spec = st.moduleSpecifier
-      if (spec === undefined || !ts.isStringLiteral(spec)) continue
-      const byName = index.get(spec.text)
-      if (byName === undefined) continue
-
-      let braces: import('typescript').NamedImports | import('typescript').NamedExports
-      let hasDefault = false
-      let declTypeOnly: boolean
-      if (isImport) {
-        const clause = st.importClause
-        const nb = clause?.namedBindings
-        if (clause === undefined || nb === undefined || !ts.isNamedImports(nb)) continue
-        braces = nb
-        hasDefault = clause.name !== undefined
-        declTypeOnly = clause.isTypeOnly
-      } else {
-        const ec = st.exportClause
-        if (ec === undefined || !ts.isNamedExports(ec)) continue
-        braces = ec
-        declTypeOnly = st.isTypeOnly
-      }
-
-      const stay: string[] = []
-      const moved = new Map<string, string[]>()
-      for (const el of braces.elements) {
-        const to = byName.get((el.propertyName ?? el.name).text)
-        if (to === undefined) {
-          stay.push(el.getText(sf))
-          continue
-        }
-        let list = moved.get(to)
-        if (list === undefined) moved.set(to, (list = []))
-        list.push(el.getText(sf))
-      }
-      if (moved.size === 0) continue
-
-      const quote = source[spec.getStart(sf)] === '"' ? '"' : "'"
-      const semi = st.getText(sf).trimEnd().endsWith(';') ? ';' : ''
-      const keyword = isImport ? 'import' : 'export'
-      const typeKw = declTypeOnly ? ' type' : ''
-      // Keep the declaration's own layout: a multi-line `{ … }` list stays
-      // multi-line, so the rewrite does not leave a formatter diff behind.
-      const multiline = braces.getText(sf).includes('\n')
-      const extra = [...moved].map(([to, names]) => {
-        const list = multiline ? `{\n  ${names.join(',\n  ')},\n}` : `{ ${names.join(', ')} }`
-        return `${keyword}${typeKw} ${list} from ${quote}${to}${quote}${semi}`
-      })
-
-      if (stay.length === 0 && !hasDefault) {
-        // Nothing left on the old specifier: the new declaration(s) replace it.
-        edits.push({ start: st.getStart(sf), end: st.getEnd(), text: extra.join('\n') })
-      } else {
-        const text =
-          stay.length === 0 ? '' : multiline ? `{\n  ${stay.join(',\n  ')},\n}` : `{ ${stay.join(', ')} }`
-        // A default import left on its own drops the `, { … }` entirely.
-        const start = stay.length === 0 ? (st as import('typescript').ImportDeclaration).importClause!.name!.getEnd() : braces.getStart(sf)
-        edits.push({ start, end: braces.getEnd(), text })
-        edits.push({ start: st.getEnd(), end: st.getEnd(), text: `\n${extra.join('\n')}` })
-      }
-    }
-
-    if (edits.length === 0) return null
-    let out = source
-    for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end)
-
-    return out
+      return out
+    },
+    byHand: (source, relPath) => analyse(index, source, relPath, id).byHand,
   }
+}
+
+/** The edits of one file, and the imports only its author can split. */
+function analyse(index: ReturnType<typeof indexMoves>, source: string, relPath: string, id: string): Analysis {
+  if (!source.includes('@pyreon/')) return NONE
+  let candidate = false
+  for (const from of index.keys()) {
+    if (source.includes(`'${from}'`) || source.includes(`"${from}"`)) candidate = true
+  }
+  if (!candidate) return NONE
+
+  const ts = loadTs(id)
+  const kind = /\.[mc]?tsx$|\.jsx$/.test(relPath) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.ESNext, true, kind)
+  const edits: Analysis['edits'] = []
+  const sites: Site[] = []
+
+  for (const st of sf.statements) {
+    const isImport = ts.isImportDeclaration(st)
+    if (!isImport && !ts.isExportDeclaration(st)) continue
+    const spec = st.moduleSpecifier
+    if (spec === undefined || !ts.isStringLiteral(spec)) continue
+    const byName = index.get(spec.text)
+    if (byName === undefined) continue
+
+    let braces: import('typescript').NamedImports | import('typescript').NamedExports
+    let hasDefault = false
+    let declTypeOnly: boolean
+    if (isImport) {
+      const clause = st.importClause
+      const nb = clause?.namedBindings
+      if (clause === undefined || nb === undefined || !ts.isNamedImports(nb)) continue
+      braces = nb
+      hasDefault = clause.name !== undefined
+      declTypeOnly = clause.isTypeOnly
+    } else {
+      const ec = st.exportClause
+      if (ec === undefined || !ts.isNamedExports(ec)) continue
+      braces = ec
+      declTypeOnly = st.isTypeOnly
+    }
+
+    const stay: number[] = []
+    const moved = new Map<string, number[]>()
+    braces.elements.forEach((el, position) => {
+      const to = byName.get((el.propertyName ?? el.name).text)
+      if (to === undefined) {
+        stay.push(position)
+        return
+      }
+      let list = moved.get(to)
+      if (list === undefined) moved.set(to, (list = []))
+      list.push(position)
+    })
+    if (moved.size === 0) continue
+    const { line } = sf.getLineAndCharacterOfPosition(st.getStart(sf))
+    const site: Site = { line: line + 1, keyword: isImport ? 'import' : 'export', moves: [] }
+    sites.push(site)
+
+    // Every list is printed from the declaration's own text, so a multi-line `{ … }` stays multi-line and each
+    // comment goes with the name it is written next to.
+    const list = readSpecifierList(ts, source, sf, braces)
+    const quote = source[spec.getStart(sf)] === '"' ? '"' : "'"
+    const semi = st.getText(sf).trimEnd().endsWith(';') ? ';' : ''
+    const keyword = `${isImport ? 'import' : 'export'}${declTypeOnly ? ' type' : ''}`
+    const rest = [...moved]
+    site.moves = rest.map(([to, positions]) => `${positions.map((i) => braces.elements[i]!.getText(sf)).join(', ')} from ${quote}${to}${quote}`)
+    const [firstTo, firstNames] = rest[0]!
+    const bracesStart = braces.getStart(sf)
+    const reuse = stay.length === 0 && !hasDefault
+    if (reuse) {
+      // Nothing left on the old specifier: the declaration itself becomes the first new one.
+      rest.shift()
+      if (rest.length > 0) edits.push({ start: bracesStart, end: braces.getEnd(), text: list.print(firstNames, true) })
+      edits.push({ start: spec.getStart(sf), end: spec.getEnd(), text: `${quote}${firstTo}${quote}` })
+    } else if (stay.length === 0) {
+      // A default import left on its own drops the `, { … }`, but not a comment written before the brace.
+      const start = (st as import('typescript').ImportDeclaration).importClause!.name!.getEnd()
+      const scanner = ts.createScanner(ts.ScriptTarget.ESNext, true, ts.LanguageVariant.Standard, source, undefined, start)
+      scanner.scan()
+      const between = source.slice(start, scanner.getTokenStart()) + source.slice(scanner.getTokenEnd(), bracesStart)
+      edits.push({ start, end: braces.getEnd(), text: between.trim() === '' ? '' : between.replace(/[ \t]+$/, '') })
+    } else {
+      edits.push({ start: bracesStart, end: braces.getEnd(), text: list.print(stay, true) })
+    }
+    if (rest.length === 0) continue
+    // The comments before the closing brace belong to no name; they stay, or move when the whole list does.
+    const orphaned = stay.length === 0 && hasDefault
+    const added = rest.map(
+      ([to, names], i) => `\n${keyword} ${list.print(names, orphaned && i === 0)} from ${quote}${to}${quote}${semi}`,
+    )
+    const at = endOfLineTrivia(ts, source, st.getEnd())
+    // One line becomes two, and only its author knows which of them the directive is for: a copied
+    // `@ts-expect-error` is an error itself on the half that is fine.
+    const around = [
+      ...(ts.getLeadingCommentRanges(source, st.getFullStart()) ?? []).map((r) => source.slice(r.pos, r.end)),
+      source.slice(st.getEnd(), at),
+    ]
+    site.directive = around.find((comment) => LINE_DIRECTIVE.test(comment))?.trim()
+    edits.push({ start: at, end: at, text: added.join('') })
+  }
+
+  return { edits, byHand: placesOf(sites) }
+}
+
+/** An import or re-export that names a moved export. */
+interface Site {
+  line: number
+  keyword: 'import' | 'export'
+  /** `a, b from 'x/internal'`, one for each module the names moved to. */
+  moves: string[]
+  /** The comment that keeps the codemod from splitting it. */
+  directive?: string | undefined
+}
+
+/** Every site of a file in which one is left to the author: the file stays as it is, so all of them are. */
+function placesOf(sites: readonly Site[]): ByHand[] {
+  if (!sites.some((s) => s.directive !== undefined)) return []
+
+  return sites.map(({ line, keyword, moves, directive }) => ({
+    line,
+    message: `${keyword} ${moves.join(' and ')}. ${
+      directive === undefined
+        ? 'The codemod leaves the whole file to you, because one of its imports needs a decision'
+        : `The ${keyword} splits in two, and \`${directive}\` belongs to one of them`
+    }`,
+  }))
 }
 
 /**
@@ -310,5 +370,5 @@ export const internalExportsSubpath: Codemod = {
   description:
     'Move imports of the `_` internals and the compat plumbing that left the public entries to their new `./internal` / `@pyreon/core/compat` subpaths (same bindings).',
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p),
-  transform: createExportMoveCodemod(EXPORT_MOVES),
+  ...createExportMoveCodemod(EXPORT_MOVES),
 }

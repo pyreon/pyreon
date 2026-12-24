@@ -50,6 +50,8 @@ import type { ComponentRef, VerifyCheck, VerifyFinding } from '../core'
 import { finding, materializeContent } from '../core'
 import { ensureDom } from '../verify/dom'
 import type { MountRuntime } from '../verify/harness'
+import { loadRequestGuard } from '../verify/load-request-guard'
+import { type AllowRequests, type SeenRequest, withSuppressedRequests } from '../verify/requests'
 import { frameworkWarningFinding, withFrameworkWarnings } from './framework-warnings'
 import { skipped, unmountableSkip } from './registry'
 import type { AtlasPlugin } from './types'
@@ -209,6 +211,27 @@ export interface SsrParityOptions {
   runtime?: MountRuntime
   /** Wrap every scenario, exactly as the mount check does. */
   wrapper?: ComponentRef
+  /** Origins the rendered components may send requests to: see `AtlasConfig.allowRequests`. */
+  allowRequests?: AllowRequests | undefined
+}
+
+/** Why `renderToString` threw: a request that Atlas closed says so, instead of blaming browser code. */
+async function renderFailure(err: unknown): Promise<VerifyFinding> {
+  const { closedRequestOf } = await loadRequestGuard()
+  const request = closedRequestOf(err)
+  if (request) {
+    return finding(
+      'ssr-render-threw',
+      `renderToString waits for ${request}, and Atlas closed that request`,
+      'Answer it with a mock (for example in the `wrapper`), allow its origin with `allowRequests` in atlas.config.ts, or handle its failure.',
+    )
+  }
+
+  return finding(
+    'ssr-render-threw',
+    `renderToString threw: ${message(err)}`,
+    'Guard anything browser-only (window/document access, a measured layout) behind `onMount`, which never runs during SSR.',
+  )
 }
 
 /**
@@ -250,16 +273,7 @@ export async function checkSsrParity(
   } catch (err) {
     // A component that cannot server-render at all is a real finding, not a
     // skip: it means this scenario is unusable in any SSR app.
-    return {
-      status: 'fail',
-      findings: [
-        finding(
-          'ssr-render-threw',
-          `renderToString threw: ${message(err)}`,
-          'Guard anything browser-only (window/document access, a measured layout) behind `onMount`, which never runs during SSR.',
-        ),
-      ],
-    }
+    return { status: 'fail', findings: [await renderFailure(err)] }
   }
 
   // ── Oracle 1: the runtime's own mismatch channel ────────────────────────
@@ -385,9 +399,17 @@ export function ssrParityPlugin(options: SsrParityOptions = {}): AtlasPlugin {
       // Render + hydrate + client mount run framework code the plain mount
       // never reaches (the hydrate walker's prop path, above all), so their
       // `[Pyreon]` warnings are this check's to report — not the terminal's.
-      const { result: parity, warnings } = await withFrameworkWarnings(() =>
-        checkSsrParity(runtime, component, ctx.scenario.args ?? {}, container, clientContainer, options.wrapper),
+      // So are the requests it closes: a loader that only runs on the server has
+      // no other check to be reported on.
+      const { whileVerifying } = await loadRequestGuard()
+      const requests: SeenRequest[] = []
+      const scope = { allowRequests: options.allowRequests, seen: requests, name: ctx.scenario.id }
+      const { result, warnings } = await withFrameworkWarnings(() =>
+        whileVerifying(scope, () =>
+          checkSsrParity(runtime, component, ctx.scenario.args ?? {}, container, clientContainer, options.wrapper),
+        ),
       )
+      const parity = withSuppressedRequests(result, requests)
       if (warnings.length === 0) return { ssrParity: parity }
       return {
         ssrParity: {

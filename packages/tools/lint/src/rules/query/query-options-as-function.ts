@@ -1,13 +1,12 @@
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan } from '../../utils/ast'
+import { getSpan, isFunction, walkSubtree } from '../../utils/ast'
 import { isProjectDependency } from '../../utils/project-deps'
 
 /**
  * Opt-in, dependency-gated `@pyreon/query` best-practice rule.
  *
- * `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery`
- * take their options as a FUNCTION (not an object) so `queryKey` and
- * other fields can read Pyreon signals — changing a tracked signal
+ * `useQuery` / `useInfiniteQuery` / `useQueries` take their options as a
+ * FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals — changing a tracked signal
  * re-runs the observer options and refetches automatically. Passing a
  * plain object literal evaluates `queryKey` exactly once at setup and
  * silently breaks reactive refetching.
@@ -24,7 +23,9 @@ import { isProjectDependency } from '../../utils/project-deps'
  * in a thunk — `{ ... }` → `() => ({ ... })`. The object is
  * parenthesized so the arrow body isn't parsed as a block statement.
  * No behavior changes beyond the intended reactivity fix (the options
- * are now read lazily so `queryKey` re-evaluates on signal change).
+ * are now read lazily so `queryKey` re-evaluates on signal change). There is
+ * no fix when the options call a hook, `await`, or make a new value each time,
+ * like `crypto.randomUUID()`: that has to stay outside the function.
  *
  * Stays completely silent in projects that don't depend on
  * `@pyreon/query` (no noise, no config).
@@ -33,15 +34,39 @@ const REACTIVE_OPTION_HOOKS = new Set([
   'useQuery',
   'useInfiniteQuery',
   'useQueries',
-  'useSuspenseQuery',
 ])
+
+/** What the options function must not do: the query runs it again when a signal in it changes. */
+const ONCE_ONLY = new Set([
+  'AssignmentExpression',
+  'AwaitExpression',
+  'NewExpression',
+  'UpdateExpression',
+  'YieldExpression',
+])
+
+/** A hook belongs to the component's setup, and the others give another value each time. */
+const ONCE_ONLY_CALL = /(?:^|\.)(?:use[A-Z]\w*|crypto\.\w+|Date\.now|Math\.random|performance\.now)$/
+
+/** Can `options` move into a function that runs again? What its own functions do stays the same. */
+function canRunAgain(options: any, source: string): boolean {
+  let can = true
+  walkSubtree(options, (node) => {
+    const callee = node.type === 'CallExpression' && source.slice(node.callee.start, node.callee.end)
+    if (ONCE_ONLY.has(node.type) || (callee && ONCE_ONLY_CALL.test(callee))) can = false
+
+    return can && !isFunction(node)
+  })
+
+  return can
+}
 
 export const queryOptionsAsFunction: Rule = {
   meta: {
     id: 'pyreon/query-options-as-function',
     category: 'query',
     description:
-      'In @pyreon/query projects, pass useQuery/useInfiniteQuery/useQueries/useSuspenseQuery options as a function, not an object literal.',
+      'In @pyreon/query projects, pass useQuery/useInfiniteQuery/useQueries options as a function, not an object literal.',
     severity: 'error',
     requiresDependency: '@pyreon/query',
     fixable: true,
@@ -71,10 +96,13 @@ export const queryOptionsAsFunction: Rule = {
         context.report({
           message: `\`${callee.name}(...)\` options must be a FUNCTION, not an object literal — wrap it as \`() => ({ ... })\` so \`queryKey\` (and other fields) can read Pyreon signals and refetch reactively.`,
           span: objSpan,
-          fix: { span: objSpan, replacement: `() => (${objText})` },
+          ...(canRunAgain(firstArg, context.getSourceText()) && {
+            fix: { span: objSpan, replacement: `() => (${objText})` },
+          }),
         })
       },
     }
+
     return callbacks
   },
 }

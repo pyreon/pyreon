@@ -4,7 +4,7 @@
 
 42 signal-aware reactive transforms — filter, map, flatMap, sortBy, groupBy, countBy, intersection, difference, union, pipe, debounce.
 
-A small lodash-shaped library where every function is overloaded twice: pass a `Signal<T[]>` (or other `ReadableSignal<T[]>`) and get a `Computed<R>` back that auto-tracks; pass a plain `T[]` and get `R` synchronously. Use it for list pipelines (filter → sort → paginate), aggregations (sum / average / count over a reactive collection), grouped views (groupBy returning `Record<K, T[]>`), reactive search, and signal-rate limiting (debounce / throttle). Composes with `pipe(source, op1, op2, ...)` into a single computed.
+A small lodash-shaped library where every function is overloaded twice: pass a `Signal<T[]>` (or other `ReadonlySignal<T[]>`) and get a `Computed<R>` back that auto-tracks; pass a plain `T[]` and get `R` synchronously. Use it for list pipelines (filter → sort → paginate), aggregations (sum / average / count over a reactive collection), grouped views (groupBy returning `Record<K, T[]>`), reactive search, and signal-rate limiting (debounce / throttle). Composes with `pipe(source, op1, op2, ...)` into a single computed.
 
 ## Install
 
@@ -134,8 +134,8 @@ const totals = rx.reduce(items, (acc, i) => acc + i.qty, 0) // Computed<number>
 const search = signal('')
 const scrollTop = signal(0)
 
-const debounced = rx.debounce(search, 300) // ReadableSignal<string> & { dispose }
-const throttled = rx.throttle(scrollTop, 16) // ReadableSignal<number> & { dispose }
+const debounced = rx.debounce(search, 300) // ReadonlySignal<string> & { dispose }
+const throttled = rx.throttle(scrollTop, 16) // ReadonlySignal<number> & { dispose }
 
 effect(() => fetchResults(debounced()))
 ```
@@ -156,13 +156,13 @@ const results = rx.search(users, query, ['name', 'email'])
 ## Types
 
 ```ts
-import type { ReadableSignal, KeyOf } from '@pyreon/rx'
+import type { KeyOf } from '@pyreon/rx'
 
-// ReadableSignal<T> = a callable returning T. Pyreon Signal / Computed match.
+// ReadonlySignal<T> = a callable returning T. Pyreon Signal / Computed match.
 // KeyOf<T> = keys of T whose values are sortable / hashable.
 ```
 
-Every reactive overload accepts any `ReadableSignal<T[]>` — not just Pyreon `Signal` / `Computed`. Custom signal-shaped wrappers work too.
+Every reactive overload accepts any `ReadonlySignal<T[]>` — not just Pyreon `Signal` / `Computed`. Custom signal-shaped wrappers work too.
 
 ## Gotchas
 

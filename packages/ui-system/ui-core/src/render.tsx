@@ -1,5 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 
 type RenderProps<T extends Record<string, unknown> | undefined> = (props: Partial<T>) => VNodeChild
 
@@ -34,9 +35,9 @@ const render: Render = (content, attachProps) => {
     // Passing key inside props causes JSX runtime warnings.
     if (attachProps && 'key' in attachProps) {
       const { key: _key, ...rest } = attachProps
-      return h(content as string | ComponentFn, rest as Props)
+      return h(_appComponent(content as ComponentFn), rest as Props)
     }
-    return h(content as string | ComponentFn, (attachProps ?? {}) as Props)
+    return h(_appComponent(content as ComponentFn), (attachProps ?? {}) as Props)
   }
 
   // VNode object — return directly. Fallthrough after the typeof guards above;

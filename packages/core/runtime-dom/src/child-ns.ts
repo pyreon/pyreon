@@ -32,18 +32,11 @@ export function childNsOfForeign(el: Element, ns: string | null, localName: stri
   return NS_HTML
 }
 
-/** A fragment that holds content for a while (a pending `<Suspense>`): the parent that content goes back to. */
-interface Offscreen {
-  _home?: Node
-}
-
 /** The namespace `parent` gives its children, read from the DOM. */
 export function readChildNs(parent: Node): number {
   // `namespaceURI` is an Element member: a DocumentFragment, ShadowRoot or
   // Document parent reads `undefined` and is HTML content.
   const ns = (parent as Element).namespaceURI
-  const home = ns === undefined ? (parent as Offscreen)._home : undefined
-  if (home) return readChildNs(home)
   if (ns === SVG_NS || ns === MATHML_NS) {
     return childNsOfForeign(parent as Element, ns, (parent as Element).localName)
   }

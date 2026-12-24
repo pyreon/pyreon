@@ -155,9 +155,13 @@ CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, et
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 
-<TransitionGroup name="list" tag="ul">
-  <For each={items} by={i => i.id}>{(item) => <li>{item.name}</li>}</For>
-</TransitionGroup>
+<TransitionGroup
+  name="list"
+  tag="ul"
+  items={items}
+  by={(item) => item.id}
+  render={(item) => <li>{item.name}</li>}
+/>
 ```
 
 `TransitionGroup` adds FLIP-style move animations for keyed lists.

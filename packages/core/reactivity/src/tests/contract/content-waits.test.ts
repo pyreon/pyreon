@@ -186,7 +186,7 @@ describe('C26 — content waits for its owner', () => {
     seen.length = 0
     batch(() => step.set(1))
     expect(seen).toEqual(['inner 1', 'content 1'])
-    outside.stop()
+    outside.dispose()
   })
 
   test('an owner that ran in the place of its content runs again in the next pass, not in this one', () => {
@@ -809,7 +809,7 @@ describe('C26 — what counts as content', () => {
     order.length = 0
     t.set(1)
     expect(order).toEqual(['store 1', 'owner 1'])
-    store.stop()
-    other.stop()
+    store.dispose()
+    other.dispose()
   })
 })

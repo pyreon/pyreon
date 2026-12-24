@@ -60,11 +60,11 @@ const result = pipe(
 const query = signal('')
 const matches = search(users, query, ['name', 'department'])
 
-// Timing — debounce/throttle a SIGNAL value (returns ReadableSignal + dispose;
+// Timing — debounce/throttle a SIGNAL value (returns ReadonlySignal + dispose;
 // value-level, not collection operators). Auto-torn-down inside a component /
 // effectScope; call dispose() for standalone usage:
-const debounced = debounce(query, 300)     // ReadableSignal<string> & { dispose }
-const throttled = rx.throttle(query, 100)  // ReadableSignal<string> & { dispose }
+const debounced = debounce(query, 300)     // ReadonlySignal<string> & { dispose }
+const throttled = rx.throttle(query, 100)  // ReadonlySignal<string> & { dispose }
 effect(() => {
   matches()
 })
@@ -103,7 +103,7 @@ const grouped = rx.groupBy(users, u => u.department) // Computed<Record<string, 
     {
       name: 'pipe',
       kind: 'function',
-      signature: '<A, B>(source: ReadableSignal<A> | A, ...fns: Array<(value: any) => any>) => Computed<B> | B',
+      signature: '<A, B>(source: ReadonlySignal<A> | A, ...fns: Array<(value: any) => any>) => Computed<B> | B',
       summary:
         'Thread a value through plain transform functions left-to-right, collapsing the whole chain into ONE computed. Each function receives the resolved output of the previous step. A signal source produces a reactive `Computed` that re-derives on source change — ONE recompute regardless of chain depth, versus N recomputes / N nodes for N separate `filter()`→`sortBy()`→… calls. Typed for up to 7 transforms (an 8th+ falls back to `any`). The rx helpers are 2-arg `(source, …)`, so wrap them inside each transform — `v => filter(v, pred)`. There is NO curried 1-arg form (`filter(pred)` is not valid).',
       example: `const users = signal<{ name: string; active: boolean }[]>([])
@@ -250,11 +250,11 @@ const results = search(users, q, ['name', 'email'])  // Computed<User[]>
       name: 'debounce',
       kind: 'function',
       signature:
-        '<T>(source: Signal<T>, ms: number) => ReadableSignal<T> & { dispose: () => void }',
+        '<T>(source: Signal<T>, ms: number) => ReadonlySignal<T> & { dispose: () => void }',
       summary:
         'Debounce a SIGNAL value (the whole emitted value, not array items — it is not a collection transform and does not curry into `pipe`). Returns a new readable signal that settles `ms` after the source stops changing, plus an idempotent `dispose()`. **Lifecycle**: created inside a component / `effectScope`, the internal effect AND its pending timer are torn down automatically on unmount; created standalone (module scope, a `defineStore` setup), call `dispose()` yourself. Seeds synchronously with the current `source()` value.',
       example: `const raw = signal('')
-const debounced = debounce(raw, 300)   // ReadableSignal<string> & { dispose }
+const debounced = debounce(raw, 300)   // ReadonlySignal<string> & { dispose }
 effect(() => { void debounced() })     // fires 300ms after typing stops
 // Inside a component this is auto-cleaned on unmount; standalone:
 // onCleanup(() => debounced.dispose())`,
@@ -270,7 +270,7 @@ effect(() => { void debounced() })     // fires 300ms after typing stops
       name: 'throttle',
       kind: 'function',
       signature:
-        '<T>(source: Signal<T>, ms: number) => ReadableSignal<T> & { dispose: () => void }',
+        '<T>(source: Signal<T>, ms: number) => ReadonlySignal<T> & { dispose: () => void }',
       summary:
         'Throttle a SIGNAL value to at most one emission per `ms`. Returns a new readable signal + idempotent `dispose()`. Same lifecycle as `debounce` — auto-torn-down (effect + pending trailing timer) inside a component / `effectScope`, `dispose()` for standalone. Value-level not item-level, does not compose in `pipe`, and seeds synchronously with the current `source()`.',
       example: `const scrollY = signal(0)

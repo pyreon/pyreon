@@ -47,8 +47,8 @@
     "bench:casl": "bun ../../../scripts/bench/folded.ts bench/permissions-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/core": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "peerDependenciesMeta": {

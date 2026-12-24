@@ -1,5 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _grantsSharedCache, _isPromiseLike, _readMiddlewareAnswer } from '@pyreon/server/internal'
+import { _grantsSharedCache, _isPromiseLike, _logNoResponse } from '@pyreon/server/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
@@ -8,17 +8,17 @@ import { trustedClientAddress, trustedProxyHops } from './client-address'
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
 export interface RateLimitConfig {
-  /** Maximum requests per window. Default: `100` */
+  /** Maximum requests per window; `Infinity` is no limit. Default: `100` */
   max?: number
-  /** Time window in seconds. Default: `60` */
-  window?: number
+  /** Length of the time window in milliseconds, at least 1. Default: `60_000` */
+  windowMs?: number
   /**
    * Function to extract the client identifier.
    *
    * Default: see `trustProxy` — with no proxy declared, forwarded headers
    * are NOT read and every request shares one bucket.
    */
-  keyFn?: (ctx: MiddlewareContext) => string
+  key?: (ctx: MiddlewareContext) => string
   /**
    * How many reverse proxies sit in FRONT of this server.
    *
@@ -47,8 +47,8 @@ export interface RateLimitConfig {
    */
   trustProxy?: boolean | number
   /**
-   * Custom response when rate limited. Return the global `Response`: one of
-   * another class is a 500, and any other value lets the request through.
+   * Custom response when rate limited. A request over the limit gets the
+   * default 429 when this returns anything but the global `Response`.
    */
   onLimit?: (ctx: MiddlewareContext) => Response
   /** URL patterns to rate limit (glob-style). Default: all paths. */
@@ -60,6 +60,40 @@ export interface RateLimitConfig {
 interface RateLimitEntry {
   count: number
   resetAt: number
+}
+
+/**
+ * A number that decides how many requests get through is checked when the
+ * middleware is created: `NaN`, a string or a value out of range is a
+ * configuration error, not a different limit.
+ */
+function checkedLimit(value: unknown, name: string, min: number, max: number): number {
+  if (typeof value === 'number' && value >= min && value <= max) return value
+  throw new Error(
+    `[Pyreon] rateLimitMiddleware: \`${name}\` must be a number ${max === Infinity ? `≥ ${min}` : `from ${min} to ${max}`}, got ${typeof value === 'number' ? String(value) : typeof value}.`,
+  )
+}
+
+/** The names these options had before. A limit set under one of them would not apply, so it stops the start. */
+const FORMER_NAMES: Record<string, string> = {
+  window: '`window` (seconds) is `windowMs` (milliseconds): rename it and multiply by 1000',
+  keyFn: '`keyFn` is `key`: rename it',
+}
+
+function checkedWindow(config: RateLimitConfig): { max: number; windowMs: number } {
+  for (const name in FORMER_NAMES) {
+    if (name in config) throw new Error(`[Pyreon] rateLimitMiddleware: ${FORMER_NAMES[name]}.`)
+  }
+  const max = checkedLimit(config.max ?? 100, 'max', 0, Infinity)
+  const windowMs = checkedLimit(config.windowMs ?? 60_000, 'windowMs', 1, Number.MAX_SAFE_INTEGER)
+  if (process.env.NODE_ENV !== 'production' && windowMs < 1000) {
+    console.warn(
+      `[Pyreon] rateLimitMiddleware: \`windowMs: ${windowMs}\` is a window of less than a second. ` +
+        'The value is in milliseconds: one minute is `60_000`.',
+    )
+  }
+
+  return { max, windowMs }
 }
 
 /**
@@ -75,7 +109,7 @@ interface RateLimitEntry {
  * // Strict API rate limiting
  * rateLimitMiddleware({
  *   max: 20,
- *   window: 60,
+ *   windowMs: 60_000,
  *   include: ["/api/*"],
  * })
  *
@@ -83,20 +117,13 @@ interface RateLimitEntry {
  * rateLimitMiddleware({ trustProxy: true })
  *
  * // Or key on something you control end-to-end:
- * rateLimitMiddleware({ keyFn: (ctx) => userIdFrom(ctx) ?? "anon" })
+ * rateLimitMiddleware({ key: (ctx) => userIdFrom(ctx) ?? "anon" })
  */
 export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
-  const {
-    max = 100,
-    window: windowSec = 60,
-    onLimit,
-    include,
-    exclude,
-    trustProxy = false,
-  } = config
-  const keyFn = config.keyFn ?? makeDefaultKeyFn(trustProxy)
+  const { onLimit, include, exclude, trustProxy = false } = config
+  const { max, windowMs } = checkedWindow(config)
+  const keyFn = config.key ?? makeDefaultKeyFn(trustProxy)
 
-  const windowMs = windowSec * 1000
   const store = new Map<string, RateLimitEntry>()
   const MAX_STORE_SIZE = 10000
   let lastCleanup = Date.now()
@@ -113,7 +140,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // HARD cap. The expired-sweep above only removes entries whose
     // window has elapsed. An attacker flooding unique keys WITHIN one
     // window (a spoofed `X-Forwarded-For` under `trustProxy`, or a custom
-    // header-derived `keyFn`) produces only fresh entries, so the sweep
+    // header-derived `key`) produces only fresh entries, so the sweep
     // frees nothing and `store.set` grows the Map without bound — an
     // unauthenticated memory-exhaustion DoS. `MAX_STORE_SIZE` was a
     // declared constant used ONLY as a sweep trigger, never enforced.
@@ -172,24 +199,30 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     _onEveryAnswer(ctx, limits, _grantsSharedCache)
 
     if (entry.count > max) {
-      if (onLimit) {
-        const read = (answer: unknown) => _readMiddlewareAnswer(answer, onLimit, () => 'The `onLimit` of a rateLimitMiddleware')
-        const answer: unknown = onLimit(ctx)
+      const tooMany = () =>
+        new Response(JSON.stringify({ error: 'Too many requests' }), {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': String(resetSeconds),
+            'X-RateLimit-Limit': String(max),
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': String(resetSeconds),
+          },
+        })
+      if (!onLimit) return tooMany()
+      const read = (answer: unknown): Response => {
+        if (answer instanceof Response) return answer
+        if (answer !== undefined && answer !== null) {
+          _logNoResponse(answer, onLimit, 'The `onLimit` of a rateLimitMiddleware', 'the request got the default 429')
+        }
 
-        // An app may call this middleware itself and look at the result: what answers at once still does.
-        return _isPromiseLike(answer) ? Promise.resolve(answer).then(read) : read(answer)
+        return tooMany()
       }
+      const answer: unknown = onLimit(ctx)
 
-      return new Response(JSON.stringify({ error: 'Too many requests' }), {
-        status: 429,
-        headers: {
-          'Content-Type': 'application/json',
-          'Retry-After': String(resetSeconds),
-          'X-RateLimit-Limit': String(max),
-          'X-RateLimit-Remaining': '0',
-          'X-RateLimit-Reset': String(resetSeconds),
-        },
-      })
+      // An app may call this middleware itself and look at the result: what answers at once still does.
+      return _isPromiseLike(answer) ? Promise.resolve(answer).then(read) : read(answer)
     }
   }
 }
@@ -218,7 +251,7 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
         '[Pyreon] rateLimitMiddleware: no trustworthy client identifier — every ' +
           'request shares ONE bucket. Pass `trustProxy` (the number of reverse ' +
           'proxies in front of this server) if a proxy sets X-Forwarded-For, or ' +
-          'pass `keyFn` to key on something you control (a session/user id).',
+          'pass `key` to key on something you control (a session/user id).',
       )
     }
 

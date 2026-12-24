@@ -1,6 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
+import { _holdsUntil } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -21,9 +22,9 @@ export interface UseSSEOptions<T = string> {
   /** Whether to automatically reconnect — default: true */
   reconnect?: boolean
   /** Initial reconnect delay in ms — doubles on each retry (jittered), default: 1000 */
-  reconnectDelay?: number
+  reconnectDelayMs?: number
   /** Ceiling for the reconnect delay in ms — default: 30000 */
-  maxReconnectDelay?: number
+  maxReconnectDelayMs?: number
   /**
    * Maximum reconnect attempts — default: 10, 0 = unlimited. When they run
    * out, `status()` becomes `'failed'`; a browser `online` event (or
@@ -62,15 +63,15 @@ export interface UseSSEOptions<T = string> {
 }
 
 export interface UseSSEResult<T> {
-  /** Last received message data */
-  data: Signal<T | null>
+  /** Last received message data, or `undefined` before the first one */
+  data: Signal<T | undefined>
   /** Current connection status */
   status: Signal<SSEStatus>
   /**
    * Last error: the connection's error `Event`, or the `Error` thrown by
    * `parse` for a malformed message. Cleared by the next good message.
    */
-  error: Signal<Event | Error | null>
+  error: Signal<Event | Error | undefined>
   /** Last `id` field received from the server (per SSE spec) */
   lastEventId: () => string
   /** EventSource readyState: 0=CONNECTING, 1=OPEN, 2=CLOSED */
@@ -103,14 +104,14 @@ export interface UseSSEResult<T> {
  * })
  * // sse.data()    — last received message (parsed)
  * // sse.status()  — 'connecting' | 'connected' | 'disconnected' | 'error'
- * // sse.error()   — last error event or null
+ * // sse.error()   — last error event or undefined
  * ```
  */
 export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   const queryClient = useQueryClient()
-  const data = signal<T | null>(null)
+  const data = signal<T | undefined>(undefined)
   const status = signal<SSEStatus>('disconnected')
-  const error = signal<Event | Error | null>(null)
+  const error = signal<Event | Error | undefined>(undefined)
   // Seed the lastEventId from `initialLastEventId` so consumers can resume
   // a stream across remount. EventSource has no API to set
   // a Last-Event-ID header on the FIRST connection — server cooperation
@@ -129,9 +130,9 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   let intentionalClose = false
 
   const reconnectEnabled = options.reconnect !== false
-  const baseDelay = options.reconnectDelay ?? 1000
+  const baseDelay = options.reconnectDelayMs ?? 1000
   const maxAttempts = options.maxReconnectAttempts ?? 10
-  const maxDelay = options.maxReconnectDelay ?? DEFAULT_MAX_RECONNECT_DELAY
+  const maxDelay = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY
   const eventNames = options.events
     ? Array.isArray(options.events)
       ? options.events
@@ -170,7 +171,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
 
     batch(() => {
       data.set(parsed)
-      error.set(null)
+      error.set(undefined)
     })
 
     try {
@@ -290,7 +291,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
     es.onopen = (event: Event) => {
       batch(() => {
         status.set('connected')
-        error.set(null)
+        error.set(undefined)
         readyState.set(EventSource.OPEN)
         reconnectAttempts = 0
       })
@@ -370,9 +371,25 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   }
   if (isClient) window.addEventListener('online', onOnline)
 
+  // The stream was opened as the signed-in user: `resetScope()` closes it and
+  // drops what it brought, and where the component stays on the page it opens
+  // again for the next one.
+  const forget = _holdsUntil(() => {
+    const reopen = intentionalClose ? () => {} : manualReconnect
+    close()
+    batch(() => {
+      data.set(undefined)
+      error.set(undefined)
+      lastEventId.set('')
+    })
+
+    return reopen
+  }, 'page')
+
   // Cleanup on unmount
   onUnmount(() => {
     if (isClient) window.removeEventListener('online', onOnline)
+    forget()
     close()
   })
 

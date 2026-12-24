@@ -94,8 +94,8 @@ Pre-scans `island(() => import('PATH'), { name, hydrate })` calls at `buildStart
 
 ```ts
 // src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islands from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islands)
@@ -126,8 +126,9 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 | `collapse`    | `boolean \| PyreonCollapseOptions`                  | Opt-in compile-time rocketstyle wrapper collapse. OFF by default. Build-only.                              |
 | `include`     | `FilterPattern`                                     | Restrict the JSX transform to these modules (`createFilter` globs/regexes). A user `include` is the whole allowlist. |
 | `exclude`     | `FilterPattern`                                     | Modules the transform never touches. Default: `node_modules` except `@pyreon/*` — a third-party untranspiled `.jsx` is not reinterpreted as Pyreon JSX. |
+| `users`       | `true`                                              | Always keep what [signing a user out](https://pyreon.dev/docs/guides/signing-out#an-app-without-users) needs. Unset, a browser build of an app that signs nobody out leaves it out. With `@pyreon/zero`, set it in `zero()`. |
 
-`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`), `mode?: { name, source }` (default `useMode@@pyreon/ui-core`).
+`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`).
 
 ## What it does
 
@@ -136,7 +137,8 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 - Configures the JSX runtime to `@pyreon/core` via `esbuild.jsx = 'automatic'` + `jsxImportSource`.
 - In dev: auto-injects debug names into `signal()` calls so devtools show meaningful labels.
 - In dev SSR: catch-all middleware loads the server entry via `ssrLoadModule` and renders every non-asset request.
-- In a production node SSR build: bundles every `@pyreon/*` package (`ssr.noExternal`) and leaves their optional peers (`exceljs`, `pdfmake`, `ws`, `@codemirror/lang-*`, `sharp`, …) to Vite's usual rules (installed in the app: external; not installed: a stub that throws on use; named in your `ssr.noExternal`: bundled), except that a peer resolving only from inside the linked `@pyreon/*` package (a workspace devDependency) stays external instead of being inlined into the server. Lazily imported peers are needed when their feature runs, statically imported ones (`ws` in `@pyreon/sync/server`) when the server starts. Edge builds (`noExternal: true`, webworker) and dev are unchanged.
+- In dev, in the browser: names the CommonJS libraries behind installed `@pyreon/*` packages in `optimizeDeps.include`, because Vite does not convert what a package in `node_modules` imports: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`.
+- In a production node SSR build: bundles every `@pyreon/*` package and the drag library of `@pyreon/dnd`, whose folder imports Node cannot load (`ssr.noExternal`), and leaves their optional peers (`exceljs`, `pdfmake`, `ws`, `@codemirror/lang-*`, `sharp`, …) to Vite's usual rules (installed in the app: external; not installed: a stub that throws on use; named in your `ssr.noExternal`: bundled), except that a peer resolving only from inside the linked `@pyreon/*` package (a workspace devDependency) stays external instead of being inlined into the server. Lazily imported peers are needed when their feature runs, statically imported ones (`ws` in `@pyreon/sync/server`) when the server starts. Edge builds (`noExternal: true`, webworker) and dev are unchanged.
 - Provides signal-preserving HMR via `virtual:pyreon/hmr-runtime` — top-level signal values survive hot reload.
 - Component-level fast-refresh: edits to a route component re-render in place via the router's `_hmrSwap` coordinator (registered on `globalThis.__pyreon_hmr_swap__`).
 - Pre-scans signal exports across files so cross-module signal references auto-call correctly.

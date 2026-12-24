@@ -94,6 +94,12 @@ export interface IRocketStyleComponent<
   // against the overload-aware `ExtractProps`; for a single-typed OA the
   // distribution collapses to a single branch.
   //
+  // **A dimension prop has the type of the dimension**, so its key leaves O here.
+  // Rocketstyle reads such a prop itself. The wrapped component gets it only when
+  // `passProps` names it, and then with the value of the dimension.
+  // Next to each other, `direction: 'column' | 'row'` and the `direction` of
+  // `Element` allowed only values that fit both, which is none.
+  //
   // **OA-overlapping EA keys are widened**. When `.attrs({ tag: 'a' })` sets
   // a default for `tag` on a wrapper whose OA has `tag: HTMLTags`, we strip
   // `tag` from OA and re-add it as `Partial<Pick<O, 'tag'>>` — taking O's
@@ -115,8 +121,8 @@ export interface IRocketStyleComponent<
   // See `utils.ts:OmitSafe` + the regression lock in
   // `@pyreon/ui-components` `src/tests/behavior-prop-types.types.test.ts`.
   DFP = OA extends infer O
-    ? OmitSafe<O, keyof EA & keyof O> &
-        Partial<Pick<O, keyof EA & keyof O>> &
+    ? OmitSafe<O, (keyof EA & keyof O) | keyof ExtractDimensionProps<D, DKP, UB>> &
+        Partial<Pick<O, Exclude<keyof EA & keyof O, keyof ExtractDimensionProps<D, DKP, UB>>>> &
         MergeTypes<
           [
             Partial<Omit<EA, keyof O>>,

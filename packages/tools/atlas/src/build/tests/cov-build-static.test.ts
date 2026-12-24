@@ -61,6 +61,7 @@ function fixture(options: { config?: string; components?: boolean } = {}): strin
   )
   if (options.components !== false) writeFileSync(join(root, 'src', 'widgets', 'Hello.tsx'), HELLO, 'utf8')
   if (options.config !== undefined) writeFileSync(join(root, 'atlas.config.ts'), options.config, 'utf8')
+
   return root
 }
 
@@ -121,6 +122,12 @@ describe('the emitted site', () => {
     // The default base is absolute, so assets are root-relative.
     expect(shell).toMatch(/src="\/assets\//)
     expect(readdirSync(join(root, 'dist'))).toContain('assets')
+
+    // zero's security headers, without the framing ones: `?embed` is for an
+    // iframe on another site.
+    const headers = readFileSync(join(root, 'dist', '_headers'), 'utf8')
+    expect(headers).toContain('X-Content-Type-Options: nosniff')
+    expect(headers).not.toMatch(/X-Frame-Options|frame-ancestors/)
 
     // The per-component URL, and the id that names it: `projects` reached the
     // catalog, so the directory is the project-qualified slug.

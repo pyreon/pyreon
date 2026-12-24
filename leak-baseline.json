@@ -7,6 +7,7 @@
     "position-based-pop::packages/core/reactivity/src/binding-targets.ts": 1,
     "position-based-pop::packages/core/reactivity/src/reactive-devtools.ts": 1,
     "unbalanced-listeners::packages/core/core/src/color-mode.ts": 1,
+    "unbalanced-listeners::packages/core/runtime-dom/src/compat-instance.ts": 1,
     "unbalanced-listeners::packages/core/runtime-dom/src/delegate.ts": 1,
     "unbalanced-listeners::packages/core/runtime-dom/src/devtools.ts": 1,
     "unbalanced-listeners::packages/core/runtime-server/src/index.ts": 1,
@@ -20,7 +21,6 @@
     "unbalanced-listeners::packages/ui-system/ui-core/src/PyreonUI.tsx": 1,
     "unbalanced-listeners::packages/zero/zero/src/pwa-client.ts": 1,
     "unbounded-cache::packages/core/compiler/src/ssg-audit.ts": 1,
-    "unbounded-cache::packages/core/router/src/components.tsx": 1,
     "unbounded-cache::packages/core/runtime-dom/src/sanitizer.ts": 1,
     "unbounded-cache::packages/core/runtime-server/src/index.ts": 2,
     "unbounded-cache::packages/fundamentals/charts/src/engine/geo-web.ts": 1,
@@ -33,8 +33,8 @@
     "unbounded-cache::packages/tools/atlas/src/plugins/registry.ts": 1,
     "unbounded-cache::packages/tools/lint/src/utils/project-deps.ts": 1,
     "unbounded-cache::packages/tools/lint/src/utils/unknown-config.ts": 1,
-    "unbounded-cache::packages/tools/vue-compat/src/index.ts": 1,
     "unbounded-cache::packages/ui-system/styler/src/styled.tsx": 1,
-    "unbounded-cache::packages/zero/zero/src/fs-router.ts": 3
+    "unbounded-cache::packages/zero/zero/src/fs-router.ts": 3,
+    "unbounded-cache::packages/zero/zero/src/locale-read-warning.ts": 1
   }
 }

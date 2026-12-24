@@ -72,6 +72,7 @@ export async function renderWithHead(
   }
 
   // The browser has no such component.
+  // door: `HeadInjector` of this file
   const html = await renderToString(h(_placeCount(HeadInjector as ComponentFn, _notCounted), null))
   const titleTemplate = ctx.resolveTitleTemplate()
   const head = serializeHead(ctx.resolve(), titleTemplate, options?.nonce)

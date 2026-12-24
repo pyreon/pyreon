@@ -9,7 +9,7 @@ export type TransitionGroupProps = ClassTransitionProps &
   StyleTransitionProps &
   TransitionCallbacks & {
     appear?: boolean | undefined
-    timeout?: number | (() => number | undefined) | undefined
+    timeoutMs?: number | (() => number | undefined) | undefined
     /**
      * Children can be a static array OR a reactive accessor `() => VNode[]`.
      * When passed as an accessor, TransitionGroup tracks changes and
@@ -31,7 +31,7 @@ const TransitionGroup = (props: TransitionGroupProps): VNode | null => {
   const [own, transitionProps] = splitProps(props, [
     'children',
     'appear',
-    'timeout',
+    'timeoutMs',
     'onAfterLeave',
   ])
   // CONSTRUCTION-TIME: a first-mount question (see `<Transition>`).
@@ -51,9 +51,9 @@ const TransitionGroup = (props: TransitionGroupProps): VNode | null => {
         mergeProps(transitionProps as Record<string, unknown>, {
           show: () => entry.show(),
           appear: entry.initial ? appear : true,
-          // A thunk, so a `timeout` that arrived as an `_rp` getter is
+          // A thunk, so a `timeoutMs` that arrived as an `_rp` getter is
           // re-read when each child re-arms its deadline.
-          timeout: () => readLiveValue<number>(own, 'timeout'),
+          timeoutMs: () => readLiveValue<number>(own, 'timeoutMs'),
           onAfterLeave: () => {
             leave(entry)
             readLive<TransitionCallbacks['onAfterLeave']>(own, 'onAfterLeave')?.()

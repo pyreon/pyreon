@@ -10,9 +10,9 @@
 
 import type { Props } from '@pyreon/core'
 import { RouteAnnouncer } from '@pyreon/a11y/router'
-import { RouterLink, RouterView } from '@pyreon/router'
+import { Link, RouterView } from '@pyreon/router'
 import { PyreonUI } from '@pyreon/ui-core'
-import { initTheme } from '@pyreon/zero'
+import { initColorMode } from '@pyreon/zero'
 import { ModeToggle, modeSignal } from '../components/ModeToggle'
 import { ThemeToggle } from '../components/ThemeToggle'
 import { theme } from '../theme'
@@ -20,7 +20,7 @@ import { theme } from '../theme'
 import '../global.css'
 
 export function layout(_props: Props) {
-  initTheme()
+  initColorMode()
 
   return (
     <PyreonUI theme={theme} mode={() => modeSignal()}>
@@ -28,10 +28,10 @@ export function layout(_props: Props) {
       <RouteAnnouncer />
       <div id="layout">
         <nav style="display: flex; gap: 16px; padding: 16px; border-bottom: 1px solid #eee; align-items: center; font-family: system-ui, sans-serif;">
-          <RouterLink to="/" data-testid="nav-home">Home</RouterLink>
-          <RouterLink to="/about" data-testid="nav-about">About</RouterLink>
-          <RouterLink to="/posts" data-testid="nav-posts">Posts</RouterLink>
-          <RouterLink to="/sections" data-testid="nav-sections">Sections</RouterLink>
+          <Link to="/" data-testid="nav-home">Home</Link>
+          <Link to="/about" data-testid="nav-about">About</Link>
+          <Link to="/posts" data-testid="nav-posts">Posts</Link>
+          <Link to="/sections" data-testid="nav-sections">Sections</Link>
           <span style="flex: 1;" />
           <ThemeToggle />
           <ModeToggle />

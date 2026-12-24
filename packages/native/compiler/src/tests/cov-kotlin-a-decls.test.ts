@@ -163,7 +163,7 @@ export function App() {
     expect(missing.warnings.join('\n')).toContain('no top-level zodSchema')
   })
 
-  it('form.isValid() / isSubmitting() drop their parens (native exposes Boolean properties)', () => {
+  it('form.isValid() / pending() drop their parens (native exposes Boolean properties)', () => {
     const out = kt(FORM(`{ initialValues: { email: '' } }`)).code
     expect(out).toContain('form.isValid')
     expect(out).not.toContain('form.isValid()')

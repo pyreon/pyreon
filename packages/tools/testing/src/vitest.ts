@@ -1,14 +1,17 @@
 /**
- * `@pyreon/testing/vitest` — a `setupFiles` entry that wires the three things
+ * `@pyreon/testing/vitest` — a `setupFiles` entry that wires the four things
  * every Pyreon test suite wants:
  *
  *   // vitest.config.ts
  *   test: { setupFiles: ['@pyreon/testing/vitest'] }
  *
- *   1. `afterEach(cleanup)` — rendered trees are torn down between tests with
- *      no manual call.
- *   2. the `@testing-library/jest-dom` matchers extended onto `expect`.
- *   3. an error that nothing handles in an effect, a listener or a binding fails the
+ *   1. after each test, `cleanup()`: rendered trees are torn down.
+ *   2. then `resetScope('test')`: every loaded Pyreon package forgets its
+ *      state (stores, query clients, toasts, permissions, storage it wrote,
+ *      requests in flight), and so does what the app registered with
+ *      `registerReset()`. No test starts with what another one left.
+ *   3. the `@testing-library/jest-dom` matchers extended onto `expect`.
+ *   4. an error that nothing handles in an effect, a listener or a binding fails the
  *      run, as it does in a browser.
  *
  * `afterEach` is IMPORTED from `vitest` — never read off `globalThis`. The
@@ -22,9 +25,9 @@
  * `import '@testing-library/jest-dom/vitest'` was tree-shaken out of the
  * built lib (`treeshake.moduleSideEffects: false`), see `./matchers`.
  */
-import { isClient } from '@pyreon/reactivity'
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers'
 import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
+import { isClient, resetScope } from '@pyreon/reactivity'
 import { afterEach, expect } from 'vitest'
 import { cleanup } from './cleanup'
 
@@ -32,6 +35,8 @@ expect.extend(jestDomMatchers)
 
 afterEach(() => {
   cleanup()
+
+  return resetScope('test')
 })
 
 // Pyreon reports such an error with `reportError()`, which happy-dom does not have:

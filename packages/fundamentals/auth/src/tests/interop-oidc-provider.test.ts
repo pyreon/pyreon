@@ -107,10 +107,10 @@ describe('interop: oidc-provider (certified OP)', () => {
   it('signs in with PKCE + nonce and verifies the real ID token', async () => {
     const { auth, redirects } = client()
     await auth.signIn()
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     const callback = await browse(redirects[0]!)
     await auth.handleCallback(callback)
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     expect(auth.status()).toBe('signedIn')
     expect(auth.claims()).toMatchObject({ iss: issuer, sub: 'u1', aud: 'app' })
     expect(auth.tokens()?.refresh_token).toBeTruthy()
@@ -133,20 +133,20 @@ describe('interop: oidc-provider (certified OP)', () => {
     await auth.handleCallback(await browse(redirects[0]!))
     const first = auth.tokens()!
     await auth.refresh()
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     expect(auth.status()).toBe('signedIn')
     expect(auth.tokens()!.access_token).not.toBe(first.access_token)
     expect(auth.claims()?.sub).toBe('u1')
     // a second refresh must use whatever the provider handed back last time
     await auth.refresh()
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
   })
 
   it('RP-initiated logout lands on the provider’s end-session endpoint', async () => {
     const { auth, redirects } = client()
     await auth.signIn()
     await auth.handleCallback(await browse(redirects[0]!))
-    auth.signOut({ endProviderSession: true, postLogoutRedirectUri: 'https://app.example/' })
+    await auth.signOut({ endProviderSession: true, postLogoutRedirectUri: 'https://app.example/' })
     const logout = new URL(redirects.at(-1)!)
     expect(`${logout.origin}${logout.pathname}`).toBe(`${issuer}/session/end`)
     const res = await fetch(logout, { redirect: 'manual' })

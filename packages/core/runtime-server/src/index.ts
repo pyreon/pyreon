@@ -11,22 +11,29 @@
  *
  * API:
  *   renderToString(vnode)   → Promise<string>
- *   renderToStream(vnode)   → ReadableStream<string>
+ *   renderToStream(vnode)   → ReadableStream<Uint8Array> (UTF-8), the body of a `Response`
  */
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
-import { EffectScope, getContextOwner, registerSingleton, runWithContextOwner, setSnapshotCapture } from '@pyreon/reactivity'
+import { EffectScope, getContextOwner, isClient, runWithContextOwner, setSnapshotCapture } from '@pyreon/reactivity'
 import {
   _computedsPerRequest,
+  _keepServerGlobal,
   _ownRequestSource,
+  _registerServerCopy,
+  _resetState,
   _setRequestOwnerReader,
+  _setServerGlobal,
   _setStoppedScopeAddHook,
+  type OwnHolder,
 } from '@pyreon/reactivity/internal'
 import {
   _childText,
   _entered,
+  _hostVNode,
   _isVNode,
   _isVNodeLike,
+  _renderFrame,
   _requestIdFrame,
   _isFlowControl,
   booleanAttr,
@@ -42,6 +49,7 @@ import {
   getContextStackLength,
   runWithHooks,
   setContextStackProvider,
+  PortalSymbol,
 } from '@pyreon/core/internal'
 import {
   atReader,
@@ -57,16 +65,35 @@ import {
 import { serverFallback } from './server-fallback'
 import { asyncStart, behind, entersComponents, isBlank, isThenable, LOST, type Place, placeIn } from './place'
 import { _setRenderPositionReader } from './render-position'
-import { callbackBinder, type CallbackHome, endCallbackHome } from './request-callbacks'
+import { callbackBinder, type CallbackHome, type CallbackPlace, endCallbackHome } from './request-callbacks'
 import { RequestStore } from './request-store'
 import { type AwaitedRender, type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
+import { _sessionAnswer } from './session-answer'
+import { type ChunkWriter, chunkWriter } from './stream-chunk'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
+import { templateContent } from './late-content'
+import { oneText } from './one-text'
+import { CLOSED_ELEMENTS, NS_HTML, NS_MATH, NS_SVG, NS_TEXT, nsCode, stepNs } from './namespace'
+import { MOVE_STYLES, takeStreamStyles } from './stream-styles'
+import { styleText } from './style-text'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
 // full rationale. Hardcoded version is acceptable here — it's a diagnostic
-// aid, not a load-bearing identity check.
-registerSingleton(__pkgName, __pkgVersion, import.meta.url)
+// aid, not a load-bearing identity check. A server refuses a second copy
+// whatever `PYREON_SINGLE_INSTANCE` says (see `_registerServerCopy`).
+_registerServerCopy(__pkgName, __pkgVersion, import.meta.url)
+// What other packages set for the renderer stays with the server that runs.
+for (const name of [
+  '__PYREON_HTTP_REQUESTS__',
+  '__PYREON_STYLER_COLLECT__',
+  '__PYREON_STYLER_FLUSH__',
+  '__PYREON_STORE_DISPOSE_REGISTRY__',
+  '__PYREON_STORE_REGISTRY__',
+  '__PYREON_DEHYDRATE_STORES__',
+]) {
+  _keepServerGlobal(name)
+}
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
@@ -74,6 +101,7 @@ import type {
   ComponentFn,
   ForProps,
   LazyComponent,
+  SuspenseBoundary,
   VNode,
   VNodeChild,
 } from '@pyreon/core'
@@ -83,9 +111,11 @@ import {
   Fragment,
   makeReactiveProps,
   normalizeStyleValue,
-  popContext,
+  provide,
   reportError,
   Suspense,
+  SuspenseBoundaryContext,
+  toKebabCase,
   isEventHandlerAttr,
   UNSAFE_ATTR_NAME_RE,
 } from '@pyreon/core'
@@ -311,10 +341,10 @@ class StreamHole {
 
 /** Ordered output of an `_ssr(...)` call that contains a `StreamHole`. */
 class StreamParts {
-  /** `whole`: the parts are one element of `WHOLE_ELEMENTS`. */
+  /** `whole`: the parts are one element of this name, of `WHOLE_ELEMENTS`. */
   constructor(
     readonly parts: readonly unknown[],
-    readonly whole = false,
+    readonly whole?: string,
   ) {}
 
   /**
@@ -368,26 +398,26 @@ interface StreamCtx {
   /** ` nonce="…"` or `''` — appended to every inline tag the stream emits. */
   nonceAttr: string
   /**
-   * Hand the batched output to the consumer now (see `STREAM_FLUSH_BYTES`). At
-   * a real wait of the shell it first releases every held `<ErrorBoundary>`
-   * (`HeldBoundary`).
+   * Hand the batched output to the consumer now (see `STREAM_FLUSH_BYTES`). In
+   * the shell it first releases every held `<ErrorBoundary>` (`HeldBoundary`).
    */
   flush: () => void
+  /**
+   * The same before a real wait, with the styles of what went out so far: it can
+   * stand on the page for as long as the server waits. Not for a full batch: the
+   * render goes on behind it, and its styles come with the next wait.
+   */
+  wait: () => void
   /** The `<ErrorBoundary>`s of the shell holding their children back, outermost first. */
   held: HeldBoundary[]
   /** The trees the stream is in, of the shell and of every boundary that it waits for. */
   trees: OpenTree[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
-  interleave: () => void
+  interleave: (last?: boolean) => void
   /** `RenderToStreamOptions.onFlowControl`. */
   onFlowControl: ((thrown: unknown) => void) | undefined
-  /**
-   * Whether the swap helper (`__NS`) was written, and the subtree it was
-   * written in: it goes out with the first boundary, and again with the next
-   * one when that subtree left the document (an `<ErrorBoundary>` dropped what
-   * its children rendered, the helper with it).
-   */
-  swapHelper: { written: boolean; scope: PositionScope | undefined }
+  /** Whether the swap helper (`__NS`) was written: once, ahead of the first script that calls it. */
+  swapHelperWritten: boolean
   /**
    * Late-failure swaps (`LATE_SWAP`, a `<template>` and a `<script>`) of
    * released boundaries inside `<svg>` or `<math>`, where neither is an HTML
@@ -409,7 +439,7 @@ function flushStream(): void {
     asyncParts(tree.node)
     tree.node = undefined
   }
-  ctx.flush()
+  ctx.wait()
 }
 
 const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
@@ -432,6 +462,7 @@ interface CatchScope {
    */
   late?: (err: unknown) => boolean
 }
+
 const CATCHING: CatchScope = { catches: true }
 const _catchAls = new AsyncLocalStorage<CatchScope>()
 
@@ -463,7 +494,7 @@ function releaseHeld(held: HeldBoundary[]): void {
 // Streamed HTML can be held back from the document for a while: a `<For>` row is
 // buffered until its key-marker decision is known, and a `<Suspense>` boundary's
 // resolved children are buffered until its `<template>` is emitted. A boundary
-// written into such a buffer has its target `<div>` OUTSIDE the document until the
+// written into such a buffer has its place OUTSIDE the document until the
 // buffer lands, and its own resolution runs concurrently — so its `__NS` swap
 // could reach the document before its target, find nothing, and leave the
 // fallback up forever. Each buffer is a frame; a boundary remembers the frame it
@@ -473,17 +504,19 @@ interface BufferFrame {
   readonly done: Promise<void>
   readonly release: () => void
   readonly parent: BufferFrame | undefined
+  /** The buffer is, or is in, an element of `CLOSED_ELEMENTS`. */
+  readonly closed: boolean
 }
 
 const _bufferFrameAls = new AsyncLocalStorage<BufferFrame | undefined>()
 
-function openBufferFrame(parent: BufferFrame | undefined): BufferFrame {
+function openBufferFrame(parent: BufferFrame | undefined, isClosed = parent?.closed === true): BufferFrame {
   let release!: () => void
   const done = new Promise<void>((resolve) => {
     release = resolve
   })
 
-  return { done, release, parent }
+  return { done, release, parent, closed: isClosed }
 }
 
 async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
@@ -516,6 +549,8 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
+  /** See `_requestUsedSession`. */
+  usedSession: boolean
   /**
    * The page is not the page (see `_requestShowedFallback`): in a render of this
    * request an `<ErrorBoundary>` rendered its fallback, the stream left a failing
@@ -551,6 +586,7 @@ interface VisitorMark {
 function newMark(): VisitorMark {
   return {
     perVisitor: false,
+    usedSession: false,
     showedFallback: false,
     statuses: undefined,
     reported: undefined,
@@ -573,6 +609,9 @@ interface RequestGroup {
   onEnd(fn: () => void): void
 }
 
+/** See `_contextOfRequest`. Ends with the context. */
+const _markOfContext = new WeakMap<object, VisitorMark>()
+
 const _groups = new WeakMap<VisitorMark, RequestGroup>()
 
 function groupOf(mark: VisitorMark): RequestGroup {
@@ -590,11 +629,13 @@ function groupOf(mark: VisitorMark): RequestGroup {
   return g
 }
 
-;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
+// This one, the registry and the styler state are each the first name that some
+// older version sets, so it stops there (`_setServerGlobal`).
+_setServerGlobal(__pkgName, '__PYREON_REQUEST_GROUP__', (): RequestGroup | undefined => {
   const active = _requests.read()
 
   return active === undefined ? undefined : groupOf(active.mark)
-}
+})
 
 /** One frame of `mark`'s request ended: the last one runs its end callbacks. */
 function frameEnded(mark: VisitorMark): void {
@@ -653,11 +694,12 @@ interface RequestCtx {
   /** Per-request registries opened with it; disposed with it (`releaseRequest`). */
   readonly registries: Map<string, Map<string, unknown>>
   /**
-   * Set on a late Suspense boundary's fork (`forkRequestCtx`): a wait inside
+   * Set on a late Suspense boundary's fork (`forkRequestCtx`), and on the fork
+   * of a render started inside one: a wait inside
    * the boundary is not a wait of the stream's shell, so it does not release
    * a held shell (`RenderToStreamOptions.shellPrefix`).
    */
-  readonly inBoundary?: true
+  readonly inBoundary?: true | undefined
   /**
    * Render position in TREE order (`_renderPosition`): the path of the
    * enclosing late Suspense boundaries' slots, the next slot under it, and the
@@ -667,6 +709,17 @@ interface RequestCtx {
   position: RenderPosition
   /** What the effects and listeners created in it hold of it (see `./request-callbacks`). */
   readonly callbacks: CallbackHome<RequestCtx>
+  /** The same for this frame, or this render that joined it (`joinRequest`). */
+  readonly place: CallbackPlace<RequestCtx>
+  /**
+   * Owns the values its computeds have. The request's own `scope`, so there is
+   * one value per request, except in a render that started while another one
+   * of the request was open (an e-mail in a page): its components provide
+   * something else, so it has values of its own.
+   */
+  readonly values: EffectScope
+  /** The open render that shares the values of the request, whose context they are evaluated in. */
+  readonly page: { render: RequestCtx | undefined }
 }
 
 interface RenderPosition {
@@ -697,9 +750,12 @@ function scopeInFallback(scope: PositionScope | undefined): boolean {
 const _requests = new RequestStore<RequestCtx | undefined>()
 /** See "Per-request styler SSR scope". */
 const _stylerBags = new RequestStore<Record<string, unknown> | undefined>()
-/** The request each owner scope belongs to (`_computedsPerRequest` runs a request's node inside it). */
-const _requestOfScope = new WeakMap<EffectScope, RequestCtx>()
+/** The request, or the render of one, that each {@link RequestCtx.values} belongs to (`_computedsPerRequest` evaluates a node inside it). */
+const _requestOfValues = new WeakMap<EffectScope, RequestCtx>()
 const _fallbackStack: Map<symbol, unknown>[] = []
+
+/** The `provide()` frames of the request that runs now. Never keep it over a wait. */
+const contextStack = (): Map<symbol, unknown>[] => _requests.read()?.stack ?? _fallbackStack
 
 /**
  * Where `@pyreon/http/server` keeps the request of `runWithRequest`. It
@@ -723,20 +779,26 @@ function inRequest<T>(req: RequestCtx | undefined, fn: () => T): T {
 // Inside a computed that resolves context at its creation place, the live stack
 // is the READER's: it must not answer for a value the owner does not have.
 /* v8 ignore next */
-setContextStackProvider(() => (insideFrameOwner() ? [] : (_requests.read()?.stack ?? _fallbackStack)))
+setContextStackProvider(() => (insideFrameOwner() ? [] : contextStack()))
+
 _setRequestOwnerReader(
   () => _requests.read()?.scope,
   _computedsPerRequest({
-    current: () => _requests.renderer()?.scope ?? null,
-    runIn(scope, fn) {
-      const req = scope === null ? undefined : _requestOfScope.get(scope)
+    current: () => _requests.renderer()?.values ?? null,
+    runIn(values, fn) {
+      const active = _requests.renderer()
+      const req = values === null ? undefined : _requestOfValues.get(values)
+      const home = req?.values === req?.scope ? (req?.page.render ?? req) : req
+      // Where the reader is: as deep in the tree, with the same providers.
+      if (active?.place === home?.place) return fn()
 
-      return req === undefined ? _requests.exit(fn) : inRequest(req, fn)
+      return home === undefined ? _requests.exit(fn) : inRequest(home, fn)
     },
   }),
   callbackBinder({
     current() {
-      const home = _requests.renderer()?.callbacks
+      const active = _requests.renderer()
+      const home = active?.callbacks
       // Both may open after the request: the bag of a render inside
       // `runWithRequestContext`, and a `runWithRequest` in its handler.
       if (home?.req !== undefined) {
@@ -744,9 +806,9 @@ _setRequestOwnerReader(
         home.http ??= _httpRequests()?.getStore()
       }
 
-      return home
+      return active?.place
     },
-    enter: (home, fn) => inRequest(home?.req, fn),
+    enter: (place, fn) => inRequest(place && (place.home.views?.get(place) ?? place.home.req), fn),
   }),
 )
 setActiveScopeReader(() => _requests.renderer()?.scope)
@@ -761,6 +823,13 @@ setSnapshotCapture({
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
   mark.live++
   const scope = new EffectScope()
+  const callbacks: CallbackHome<RequestCtx> = {
+    req: undefined,
+    bag: undefined,
+    http: undefined,
+    visitor: mark,
+    views: undefined,
+  }
   const req: RequestCtx = {
     kind,
     request,
@@ -773,10 +842,13 @@ function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined,
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
-    callbacks: { req: undefined, bag: undefined, http: undefined, visitor: mark },
+    callbacks,
+    place: { home: callbacks },
+    values: scope,
+    page: { render: undefined },
   }
-  req.callbacks.req = req
-  _requestOfScope.set(scope, req)
+  callbacks.req = req
+  _requestOfValues.set(scope, req)
 
   return req
 }
@@ -804,12 +876,19 @@ _setRenderPositionReader(() => {
 })
 
 /**
- * The same request with its own copy of the context stack (a late Suspense
- * boundary's view of it). `holds` reads and writes through to `req`, so a
+ * The same request with its own copy of the context stack: a late Suspense
+ * boundary's view of it, or that of a render that joins it (`place` and
+ * `values`, see `joinRequest`). `holds` reads and writes through to `req`, so a
  * render held inside the fork holds the request itself, and the owner scope
  * and registries are shared: releasing through the fork is releasing `req`.
  */
-function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
+function forkRequestCtx(
+  req: RequestCtx,
+  position: RenderPosition,
+  ofBoundary: true | undefined,
+  place = req.place,
+  values = req.values,
+): RequestCtx {
   return {
     kind: req.kind,
     request: req.request,
@@ -820,9 +899,12 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     owners: req.owners,
     ...frameHostFields(),
     registries: req.registries,
-    inBoundary: true,
+    inBoundary: ofBoundary,
     position,
     callbacks: req.callbacks,
+    place,
+    values,
+    page: req.page,
     get holds() {
       return req.holds
     },
@@ -830,6 +912,35 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
       req.holds = n
     },
   }
+}
+
+/**
+ * The view a render started inside `req` has of it. Everything is `req`'s (its
+ * `Request`, stores, query cache, mark, holds), and so is the context provided
+ * up to now, in a copy of its own: two renders at once keep their providers,
+ * and none of them is the page a handler renders until `_Page` says so. Its
+ * callbacks run in this view, and see what its components provide.
+ */
+function joinRequest(req: RequestCtx): RequestCtx {
+  const { callbacks, page, scope } = req
+  const place = { home: callbacks }
+  const values = page.render === undefined ? scope : new EffectScope()
+  const own = forkRequestCtx(req, req.position, req.inBoundary, place, values)
+  own.stack.push(_renderFrame())
+  ;(callbacks.views ??= new WeakMap()).set(place, own)
+  if (values !== scope) {
+    _requestOfValues.set(values, own)
+    scope.add(() => values.dispose())
+  }
+
+  return holdRequest(startRender(own))
+}
+
+/** `req` is what a render starts in: of those open in one request, the first shares its values. */
+function startRender(req: RequestCtx): RequestCtx {
+  req.page.render ??= req
+
+  return req
 }
 
 /** Take one more hold on `req` (a render starting inside it). */
@@ -846,6 +957,8 @@ function holdRequest(req: RequestCtx): RequestCtx {
  * Its callbacks lose the request last: the clean-ups still run in it.
  */
 function releaseRequest(req: RequestCtx): void {
+  // Only a render releases the view it started in.
+  if (req.page.render === req) req.page.render = undefined
   if (--req.holds > 0) return
   try {
     endRequest(req)
@@ -856,13 +969,14 @@ function releaseRequest(req: RequestCtx): void {
 
 function endRequest(req: RequestCtx): void {
   try {
-    req.scope.stop()
+    req.scope.dispose()
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
-  // Nothing runs in it again. The application may still hold the scope, and that
-  // must not keep the request.
-  _requestOfScope.delete(req.scope)
+  // Nothing runs in it again. The application may still hold the scope, also
+  // through a computed it keeps (see `FrameOwner`), and that must not keep the
+  // request.
+  _requestOfValues.delete(req.scope)
   for (const [name, map] of req.registries) {
     const key = REGISTRY_DISPOSERS[name]
     const dispose =
@@ -925,9 +1039,28 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
   return map
 }
 
-;(
-  globalThis as { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
-).__PYREON_REQUEST_REGISTRY__ = requestRegistry
+_setServerGlobal(__pkgName, '__PYREON_REQUEST_REGISTRY__', requestRegistry, true)
+
+// `resetScope()` on a server clears what the running request made, never what
+// another made: each request has a list of its own. What is made outside one
+// belongs to no visitor, so it is on no list (unless the process mounts a DOM
+// tree, a test: then it is a page).
+{
+  let page: readonly OwnHolder[] | undefined
+  Object.defineProperty(_resetState(), 'own', {
+    configurable: true,
+    get(): readonly OwnHolder[] | undefined {
+      const request = requestRegistry('reset')
+
+      return request === undefined ? page : (request.get('own') as readonly OwnHolder[] | undefined)
+    },
+    set(own: readonly OwnHolder[] | undefined) {
+      const request = requestRegistry('reset')
+      if (request !== undefined) request.set('own', own)
+      else if (isClient) page = own
+    },
+  })
+}
 
 /**
  * The active request's `Request` (`currentRequest()` in `@pyreon/server`).
@@ -994,9 +1127,8 @@ function currentRequestOfFrame(): Request | undefined {
 // data request's page request answers as the visitor's own, #5173). For any
 // other set, or after an assignment, it marks first, like a read.
 //
-// One renderer copy per process: with two copies of this module loaded
-// (`PYREON_SINGLE_INSTANCE=warn`), the last one owns these globals while
-// renders may run in the other's frames, and a read can then mark nothing.
+// One renderer copy per process (`_registerServerCopy`): the last one owns
+// these globals, and a read marks nothing in the frames of another.
 
 const _weakSetHas = WeakSet.prototype.has
 const _weakMapGet = WeakMap.prototype.get
@@ -1127,9 +1259,11 @@ function handlerScope(req: RequestCtx): HandlerScope {
       // cache keeps it (#5185). Known here for a string render, and for a
       // stream whose boundary failed before its headers (the shell).
       const { perVisitor, showedFallback } = req.mark
-      const out =
-        perVisitor || showedFallback ? _privateResponse(response, perVisitor ? 'locals' : null, showedFallback) : response
+      // First: what `_privateResponse` sets is no decision of the app.
+      const own = _requests.run(req, () => _sessionAnswer(response))
+      const out = perVisitor || showedFallback ? _privateResponse(own, perVisitor ? 'locals' : null, showedFallback) : own
       release()
+
       return out
     },
     release,
@@ -1138,8 +1272,11 @@ function handlerScope(req: RequestCtx): HandlerScope {
 
 /** A render that a cache waits for (`_awaitRender`), inside the one an outer cache waits for. */
 interface RenderWait {
+  /** The request the cache gave to `_awaitRender`. */
+  readonly asked: Request
   readonly marks: Set<VisitorMark>
   calledOther: boolean
+  ranMiddleware: boolean
   readonly onHandler: () => void
   /** Ends the render, in place of the request's own signal. */
   readonly signal: AbortSignal | undefined
@@ -1192,8 +1329,10 @@ _setRequestScopeImpl({
     const before = request.headers.get(RENDER_HEADER)
     let sent = request
     const awaited: RenderWait & AwaitedRender = {
+      asked: request,
       marks: new Set<VisitorMark>(),
       calledOther: false,
+      ranMiddleware: false,
       onHandler,
       signal,
       outer,
@@ -1227,11 +1366,17 @@ _setRequestScopeImpl({
 
     return awaited
   },
+  awaitedRequest: (request) => awaitedRender(request)?.asked,
   renderSignal(request) {
     let awaited = awaitedRender(request)
     while (awaited !== undefined && awaited.signal === undefined) awaited = awaited.outer
 
     return awaited?.signal
+  },
+  noteAppMiddleware() {
+    const request = _requests.read()?.request
+    let awaited = request === undefined ? undefined : awaitedRender(request)
+    for (; awaited !== undefined; awaited = awaited.outer) awaited.ranMiddleware = true
   },
   holdActive() {
     const active = _requests.renderer()
@@ -1245,6 +1390,20 @@ _setRequestScopeImpl({
   },
   perVisitor() {
     return _requests.read()?.mark.perVisitor === true
+  },
+  contextOfRequest(ctx) {
+    const mark = _requests.read()?.mark
+    if (mark !== undefined) _markOfContext.set(ctx, mark)
+  },
+  sessionMarker(ctx) {
+    const mark = (ctx === undefined ? undefined : _markOfContext.get(ctx)) ?? _requests.read()?.mark
+
+    return () => {
+      if (mark !== undefined) mark.usedSession = true
+    }
+  },
+  usedSession() {
+    return _requests.read()?.mark.usedSession === true
   },
   showedFallback() {
     return _requests.read()?.mark.showedFallback === true
@@ -1265,6 +1424,11 @@ _setRequestScopeImpl({
   },
   reportedError(err) {
     return _requests.read()?.mark.reported?.has(err) === true
+  },
+  caughtError() {
+    for (const error of _requests.read()?.mark.reported ?? []) return { error }
+
+    return undefined
   },
   currentRequest: currentRequestOfFrame,
   outside: (fn) => _requests.exit(() => _stylerBags.exit(fn)),
@@ -1411,13 +1575,19 @@ class FailedHole {
  */
 function renderHole(node: VNodeChild, ns: string | undefined, sole = false): HoleHtml {
   try {
-    if (ns !== undefined) return asyncPart(inNs(nsAfterPath(ns), () => renderHoleValue(node, sole)))
-
-    return asyncPart(renderHoleValue(node, sole))
+    return asyncPart(ns === undefined ? renderHoleValue(node, sole) : holeInNs(node, ns, sole))
   } catch (err) {
     return new FailedHole(err) as unknown as string
   }
 }
+
+// Closures of their own: one in `_esc`, `_escSole` or `renderHole` holds the
+// arguments, and then every call of those allocates for it, plain text included.
+const holeAtReader = (node: VNodeChild, ns: string | undefined, sole: boolean): HoleHtml =>
+  atReader(() => renderHole(node, ns, sole))
+
+const holeInNs = (node: VNodeChild, ns: string, sole: boolean): HoleHtml =>
+  renderIn(nsAfterPath(ns), () => renderHoleValue(node, sole))
 
 /**
  * A hole is a place of its own, because the holes of a template are rendered
@@ -1425,7 +1595,14 @@ function renderHole(node: VNodeChild, ns: string | undefined, sole = false): Hol
  * one, so a hole that was left open says it. Nothing stands beside a sole one.
  */
 function renderHoleValue(node: VNodeChild, sole: boolean): HoleHtml {
-  if (sole) return renderAlone(typeof node === 'function' ? callInRender(node as () => VNodeChild) : node)
+  if (sole) {
+    const value = typeof node === 'function' ? callInRender(node as () => VNodeChild) : node
+    if (typeof value !== 'string' && typeof value !== 'number') return renderAlone(value)
+    // Text is all there is, so there is no place to keep (`renderAlone`).
+    entered = LOST
+
+    return typeof value === 'string' ? escapeHtml(value) : String(value)
+  }
   const html = renderFrom(0, renderNode, node)
   if (html instanceof OpenHtml) openHole = true
 
@@ -1459,9 +1636,7 @@ function logPartError(err: unknown): void {
 // stashes its own state inside it and falls back to its instance state when no
 // scope is active (unchanged behaviour for direct callers). Additive: existing
 // paths keep working; concurrent streams now get isolated buffers.
-;(
-  globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }
-).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerBags.read()
+_setServerGlobal(__pkgName, '__PYREON_STYLER_REQUEST_STATE__', () => _stylerBags.read(), true)
 
 /**
  * Establish a fresh styler SSR scope, inheriting an active one (nested renders).
@@ -1502,8 +1677,8 @@ function withStylerSSRScope<T>(fn: () => T): T {
 // children mount, selecting the same option the markup marked.
 
 interface SelectValueFrame {
-  /** String-coerced select value — HTMLSelectElement.value setter semantics. */
-  value: string
+  /** String-coerced select value — HTMLSelectElement.value setter semantics. A list: every option in it. */
+  value: string | string[]
   /** The `.value` setter selects only the FIRST matching option. */
   matched: boolean
 }
@@ -1518,15 +1693,17 @@ const _selectValueAls = new AsyncLocalStorage<SelectValueFrame>()
  * Function values (compiler-emitted signal thunks) are called
  * once — SSR is one-shot. Array values (a `multiple` idiom Pyreon does NOT
  * support client-side either — `select.value = arr` coerces to a string)
- * String()-coerce the same way the client property assignment would.
+ * String()-coerce the same way the client property assignment would. An
+ * element of a React or Preact app (`layered`) takes a list on both sides.
  */
-function makeSelectFrame(props: Record<string, unknown>): SelectValueFrame | null {
+function makeSelectFrame(props: Record<string, unknown>, layered: boolean): SelectValueFrame | null {
   if (!('value' in props)) return null
   let v: unknown = props.value
   if (typeof v === 'function') v = callInRender(v as () => unknown)
   if (v == null) return null
+  const value = layered && props.multiple && Array.isArray(v) ? v.map(String) : String(v)
 
-  return { value: String(v), matched: false }
+  return { value, matched: false }
 }
 
 /**
@@ -1555,6 +1732,7 @@ function optionSelectedAttr(props: Record<string, unknown>, children: VNodeChild
   } else {
     optValue = String(v)
   }
+  if (Array.isArray(frame.value)) return frame.value.includes(optValue) ? ' selected' : ''
   if (optValue !== frame.value) return ''
   frame.matched = true
 
@@ -1599,11 +1777,15 @@ export async function renderToString(root: VNode | null): Promise<string> {
   // rendered by an API route) this opens a fresh request, as on a server with
   // no handler frame, so the render never sees the handler's state (#5012).
   const active = activeRender()
-  if (active !== undefined) return renderHeld(holdRequest(active), root)
+  if (active !== undefined) {
+    const own = joinRequest(active)
+
+    return _requests.run(own, renderHeld, own, root)
+  }
   // NOT `withStylerSSRScope` — see its doc comment. String-mode SSR reads the
   // buffer AFTER this returns, which is the documented pattern; scoping here
   // hides every rule from that read.
-  return openRequest((req) => renderHeld(req, root))
+  return openRequest((req) => renderHeld(startRender(req), root))
 }
 
 /** Options of {@link runWithRequestContext}. */
@@ -1730,9 +1912,12 @@ export interface RenderToStreamOptions {
    * registered after the first chunk. A throwing `interleave` is logged and
    * skipped.
    *
+   * `last` (since 0.60) is `true` for the one call before the stream ends,
+   * when everything has rendered.
+   *
    * Added in 0.56.
    */
-  interleave?: () => string
+  interleave?: (last: boolean) => string
   /**
    * Called with each `redirect()` or `notFound()` a component threw that the
    * stream contained: the component was left out in place, or a late Suspense
@@ -1807,12 +1992,21 @@ function callStreamHook(hook: () => string, name: string): string {
   }
 }
 
+interface StreamOutput {
+  releaseShell: () => void
+  hasOutput: () => boolean
+  /** `end`: nothing comes behind it, so the first half of a character goes out too. */
+  flush: (end?: boolean) => void
+  interleave: (last?: boolean) => void
+  enqueue: (chunk: string) => void
+}
+
 /** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave`. */
 function createStreamOutput(
-  controller: ReadableStreamDefaultController<string>,
+  write: ChunkWriter,
   signal: AbortSignal,
   options: RenderToStreamOptions,
-): { releaseShell: () => void; flush: () => void; interleave: () => void; enqueue: (chunk: string) => void } {
+): StreamOutput {
   let pendingOut = ''
   // Held until the first flush point when the caller writes a prefix from
   // what the render collected so far (see `shellPrefix`); cleared on release.
@@ -1825,7 +2019,9 @@ function createStreamOutput(
     shellHeld = false
     pendingOut = callStreamHook(prefix, 'shellPrefix') + pendingOut
   }
-  const flush = (): void => {
+  /** Whether `flush` has something to hand over now, also when a late boundary calls it. */
+  const hasOutput = (): boolean => !shellHeld && pendingOut !== ''
+  const flush = (end = false): void => {
     if (shellHeld) {
       // A boundary's own wait (or its swap, landing before the shell's
       // first flush point) leaves the shell held: the shell is not waiting.
@@ -1835,12 +2031,12 @@ function createStreamOutput(
     if (pendingOut === '') return
     const out = pendingOut
     pendingOut = ''
-    if (!signal.aborted) controller.enqueue(out)
+    if (!signal.aborted) pendingOut = write(out, end)
   }
   const interleaveHook = options.interleave
-  const interleave = (): void => {
+  const interleave = (last = false): void => {
     if (shellHeld || interleaveHook === undefined || signal.aborted) return
-    const out = callStreamHook(interleaveHook, 'interleave')
+    const out = callStreamHook(() => interleaveHook(last), 'interleave')
     if (out !== '') pendingOut += out
   }
   const enqueue = (chunk: string): void => {
@@ -1849,13 +2045,17 @@ function createStreamOutput(
     if (pendingOut.length >= STREAM_FLUSH_BYTES) flush()
   }
 
-  return { releaseShell, flush, interleave, enqueue }
+  return { releaseShell, hasOutput, flush, interleave, enqueue }
 }
 
+/**
+ * Render to a stream of UTF-8 bytes, which a `Response` takes as its body on
+ * every runtime. To read it as text, pipe it through a `TextDecoderStream`.
+ */
 export function renderToStream(
   root: VNode | null,
   options: RenderToStreamOptions = {},
-): ReadableStream<string> {
+): ReadableStream<Uint8Array<ArrayBuffer>> {
   _count('runtime-server.stream')
   // Internal AbortController — fires when EITHER the caller's signal
   // aborts (upstream cancellation, e.g. `Request.signal`) OR the consumer
@@ -1869,11 +2069,13 @@ export function renderToStream(
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
   const hold = new StreamRequestHold()
 
-  return new ReadableStream<string>({
+  return new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
-      const { releaseShell, flush, interleave, enqueue } = createStreamOutput(controller, signal, options)
+      const { releaseShell, hasOutput, flush, interleave, enqueue } = createStreamOutput(chunkWriter(controller, options), signal, options)
       let bid = 0
       const held: HeldBoundary[] = []
+      // Not in the resolution of a late Suspense boundary.
+      const inShell = (): boolean => _requests.renderer()?.inBoundary !== true
       const ctx: StreamCtx = {
         pending: [],
         nextId: () => bid++,
@@ -1882,15 +2084,23 @@ export function renderToStream(
         suspenseTimeoutMs,
         nonceAttr,
         flush: () => {
-          // A real wait of the shell (not a late Suspense boundary's own).
-          if (_requests.renderer()?.inBoundary !== true) releaseHeld(held)
+          if (inShell()) releaseHeld(held)
+          flush()
+        },
+        wait: () => {
+          const shellWaits = inShell()
+          if (shellWaits) {
+            releaseHeld(held)
+            releaseShell()
+          }
+          if (shellWaits || hasOutput()) writeStyles(ctx, 'shell')
           flush()
         },
         held,
         trees: [],
         interleave,
         onFlowControl: options.onFlowControl,
-        swapHelper: { written: false, scope: undefined },
+        swapHelperWritten: false,
         lateSwaps: [],
       }
       // One shared abort-promise — registered ONCE, resolved on signal
@@ -1910,29 +2120,18 @@ export function renderToStream(
         _streamCtxAls
           .run(ctx, async () => {
             await streamTree(rootValue(root), enqueue)
-            // Flush styler CSS collected during the shell render. The handler
-            // pushed the shell `<head>` BEFORE the appStream started, so
-            // per-render styles can't land there — emit a `<style>` inline at the
-            // top of the app body instead. Per-boundary flushes cover styles from
-            // async boundary resolution. No-op when styler isn't loaded.
-            const stylerFlush = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string })
-              .__PYREON_STYLER_FLUSH__
-            if (stylerFlush) {
-              const newRules = stylerFlush()
-              if (newRules) {
-                const safeCss = newRules.replace(/<\/style/gi, '<\\/style')
-                enqueue(`<style data-pyreon-stream="shell"${nonceAttr}>${safeCss}</style>`)
-              }
-            }
+            // The shell is complete: hand it over before waiting on boundaries.
+            // First the prefix: its `<head>` takes the styles the shell used,
+            // unless it went out before. Then what it could not take.
+            releaseShell()
+            writeStyles(ctx, 'shell')
+            // Late swaps still waiting for HTML content: the shell's end is.
+            writeLateSwaps(ctx, enqueue)
+            interleave()
+            flush()
             // Drain all pending Suspense resolutions (which may spawn nested
             // ones). Each batch is RACED against the abort signal so a mid-flight
             // child doesn't keep us blocked after the consumer hung up.
-            // Late swaps still waiting for HTML content: the shell's end is.
-            writeLateSwaps(ctx, enqueue)
-            // The shell is complete: hand it over before waiting on boundaries.
-            releaseShell()
-            interleave()
-            flush()
             while (ctx.pending.length > 0) {
               if (signal.aborted) break
               const batch = Promise.all(ctx.pending.splice(0))
@@ -1942,8 +2141,8 @@ export function renderToStream(
             // (`if (!aborted) close()` left the stream open forever on cancel,
             // hanging the reader.) Wrapped because `cancel()` may have closed it.
             // The request ends BEFORE the reader can observe the end.
-            interleave()
-            flush()
+            interleave(true)
+            flush(true)
             if (signal.aborted) markIncomplete()
             detachCaller()
             hold.release()
@@ -1971,7 +2170,7 @@ export function renderToStream(
             }
             // Deliver what rendered before the failure, then error the stream.
             releaseShell()
-            flush()
+            flush(true)
             controller.error(err)
           })
 
@@ -2001,14 +2200,16 @@ class StreamRequestHold {
     // Inherits a RENDER frame only (see `renderToString`).
     const active = activeRender()
     if (active !== undefined) {
-      this.req = holdRequest(active)
+      const own = joinRequest(active)
+      this.req = own
+      const run = (): Promise<void> => _requests.run(own, body)
 
-      return insideFrameOwner() ? atReader(body) : body()
+      return insideFrameOwner() ? atReader(run) : run()
     }
 
     return withStylerSSRScope(() =>
       openRequest((r) => {
-        this.req = r
+        this.req = startRender(r)
 
         return body()
       }),
@@ -2090,12 +2291,15 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void, at?: Plac
     return
   }
 
+  // Nothing here on the server — see `renderNode`.
+  if (vnode.type === (PortalSymbol as unknown as string)) return
+
   if (typeof vnode.type === 'function') {
     await streamComponentNode(vnode, enqueue, at)
     return
   }
 
-  if (isWhole(vnode.type as string)) await inOneString(enqueue, (write) => streamElementNode(vnode, write))
+  if (isWhole(vnode.type as string)) await inOneString(vnode.type as string, enqueue, (write) => streamElementNode(vnode, write))
   else await streamElementNode(vnode, enqueue)
 }
 
@@ -2155,7 +2359,8 @@ async function streamComponentNode(
   // during SSR — that would clear state still needed by post-render extraction
   // (`useHead` removes its tags in `onUnmount`, which would wipe them before
   // `renderWithHead` reads them).
-  const stackLenBefore = getContextStackLength()
+  let req = _requests.read()
+  const stackLenBefore = (req?.stack ?? _fallbackStack).length
   try {
     // A `lazy()` whose chunk has not landed renders as NOTHING — wait for it,
     // exactly as an async component is awaited. Inside a Suspense boundary this
@@ -2171,10 +2376,10 @@ async function streamComponentNode(
     while (pending) {
       flushStream()
       await pending
+      req = _requests.renderer()
       pending = pendingLazy(vnode.type)
     }
-    const props = mergeChildrenIntoProps(vnode)
-    const { vnode: output } = runSetup(_requests.renderer(), () => runWithHooks(vnode.type as ComponentFn, props))
+    const output = runSetup(req, vnode.type as ComponentFn, mergeChildrenIntoProps(vnode))
     // Async components: emit sentinel markers around the resolved output so the
     // client hydrate can find the SSR DOM range for the still-pending Promise and
     // attach reactivity to it. `<!--$pas-->` / `<!--$pae-->` nest correctly — the
@@ -2224,26 +2429,24 @@ async function streamComponentNode(
 /**
  * The elements that go out as one string, tags included. Whatever the shell does not
  * place itself (a late boundary with its styles, a redirect) has to be read as elements
- * of the page. In these it is not: their content is text, or SVG or MathML, the parser
- * drops some tags or ends the element (`<select>`, `<colgroup>`), or the content is no
- * part of the document (`<template>`). HTML has a closed list of such elements, and
+ * of the page. In these it is not: their content is closed to it (`CLOSED_ELEMENTS`), or
+ * SVG or MathML, or the parser drops some tags or ends the element (`<select>`,
+ * `<colgroup>`). HTML has a closed list of such elements, and
  * `stream-whole-elements.test.ts` compares this one with a parser.
  */
-const WHOLE_ELEMENTS = [
-  'colgroup', 'iframe', 'math', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'select', 'style', 'svg',
-  'template', 'textarea', 'title', 'xmp',
-]
+const WHOLE_ELEMENTS = [...CLOSED_ELEMENTS, 'colgroup', 'math', 'select', 'svg']
 const _wholeElements = new Set(WHOLE_ELEMENTS)
 const isWhole = (tag: string): boolean => _wholeElements.has(tag.toLowerCase())
 
-/** Render into one string, and write it when it is complete, or when the render threw. */
+/** Render the element `tag` into one string, and write it when it is complete, or when the render threw. */
 async function inOneString(
+  tag: string,
   enqueue: (s: string) => void,
   render: (write: (s: string) => void) => Promise<void>,
 ): Promise<void> {
   let html = ''
-  // A `<Suspense>` in there has its target in the document only then.
-  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  // A `<Suspense>` in there has its place in the document only then.
+  const frame = openBufferFrame(_bufferFrameAls.getStore(), CLOSED_ELEMENTS.has(tag.toLowerCase()) || undefined)
   try {
     await _bufferFrameAls.run(frame, () =>
       render((s) => {
@@ -2260,7 +2463,7 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
   const tag = vnode.type as string
   warnIfUnsafeTag(tag)
   let open = `<${tag}`
-  const props = vnode.props as Record<string, unknown>
+  const props = _hostVNode(vnode).props as Record<string, unknown>
   for (const key in props) {
     if (isShadowedDefault(tag, key, props)) continue
     const attr = renderProp(tag, key, props[key])
@@ -2274,7 +2477,7 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
   }
   enqueue(`${open}>`)
   try {
-    await streamElementContent(tag, props, vnode.children, enqueue)
+    await streamElementContent(vnode, tag, props, enqueue)
   } finally {
     // Closed on a throw too, so what it leaves behind is balanced markup (a
     // released boundary's range, the shell around a component left out). Where
@@ -2289,9 +2492,9 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
 
 /** An element's content (after its opening tag): inner HTML, raw text, or its children. */
 async function streamElementContent(
+  vnode: VNode,
   tag: string,
   props: Record<string, unknown>,
-  vnodeChildren: VNodeChild[],
   enqueue: (s: string) => void,
 ): Promise<void> {
   // `dangerouslySetInnerHTML` / `innerHTML` become inner content, not attributes
@@ -2319,14 +2522,18 @@ async function streamElementContent(
     // every await, so a module-level stack would cross-contaminate; the
     // ALS context sticks to this stream's continuation graph.
     const taValue = contentFromProps(tag, props)
-    const raw = taValue === null ? rawTextContent(tag, vnodeChildren) : null
-    const children = raw !== null && 'fallback' in raw ? raw.fallback : vnodeChildren
+    const raw = taValue === null ? rawTextContent(tag, vnode.children) : null
+    const children = raw !== null && 'fallback' in raw ? raw.fallback : vnode.children
     if (taValue !== null) {
       enqueue(taValue)
     } else if (raw !== null && 'html' in raw) {
       enqueue(raw.html)
     } else {
-      const frame = tag === 'select' ? makeSelectFrame(props) : null
+      const frame = tag === 'select' ? makeSelectFrame(props, props !== vnode.props) : null
+      const code = nsCode(tag)
+      const ns = code === undefined ? undefined : stepNs(code, currentNs())
+      let text = ''
+      const write = ns === NS_TEXT ? (s: string) => void (text += s) : enqueue
       // Sole-child accessor: stream its VALUE directly, no range markers — the
       // string path's twin, and byte-identical to it. See `soleAccessorChild`.
       // Spelled out per branch rather than through a shared closure: this runs
@@ -2338,17 +2545,20 @@ async function streamElementContent(
       const streamChildren = async (): Promise<void> => {
         if (frame) {
           await _selectValueAls.run(frame, async () => {
-            if (sole) await streamTree(callInRender(sole), enqueue)
-            else await streamList(children, enqueue)
+            if (sole) await streamTree(callInRender(sole), write)
+            else await streamList(children, write)
           })
         } else if (sole) {
-          await streamTree(callInRender(sole), enqueue)
+          await streamTree(callInRender(sole), write)
         } else {
-          await streamList(children, enqueue)
+          await streamList(children, write)
         }
       }
-      const code = nsCode(tag)
-      await (code === undefined ? streamChildren() : inChildNamespace(code, streamChildren))
+      try {
+        await (ns === undefined ? streamChildren() : inNs(ns, streamChildren))
+      } finally {
+        if (ns === NS_TEXT) enqueue(oneText(text))
+      }
     }
   }
 }
@@ -2411,7 +2621,7 @@ async function streamNode(
     const holes: StreamHole[] = (_streamHoles = [])
     let r: unknown
     try {
-      r = callInRender(() => node.render())
+      r = callInRender(renderDeferred, node)
     } catch (err) {
       asyncParts(holes)
       throw err
@@ -2461,6 +2671,13 @@ async function streamNode(
   await streamVNode(node as VNode, enqueue, at)
 }
 
+/** Write a piece of HTML that is there already, at the place behind what went out before it. */
+function writeHtml(piece: string | RawHtml, enqueue: (s: string) => void, at: Place): void {
+  const html = holeToString(piece)
+  if (html !== '') enqueue(behind(html, at.entered))
+  at.entered = enteredBehind(piece, at.entered)
+}
+
 /**
  * Stream one resolved piece of a compiled template: a static string or an
  * already-formatted hole (verbatim — `_ssrConcat` appends both raw), a
@@ -2476,34 +2693,33 @@ async function streamPart(p: unknown, enqueue: (s: string) => void, at: Place = 
     return
   }
   if (typeof p === 'string' || p instanceof RawHtml) {
-    const html = holeToString(p)
-    if (html !== '') enqueue(behind(html, at.entered))
-    at.entered = enteredBehind(p, at.entered)
-    return
+    return writeHtml(p, enqueue, at)
   }
   if (p instanceof StreamParts) {
-    if (p.whole) {
-      await inOneString(enqueue, (write) => streamPart(new StreamParts(p.parts), write))
+    // It writes an element, so the count of the place starts again behind it.
+    at.entered = 0
+    if (p.whole !== undefined) {
+      await inOneString(p.whole, enqueue, (write) => streamPart(new StreamParts(p.parts), write))
       return
     }
     let i = 0
     let text = ''
     try {
-      const inside: Place = { entered: 0 }
       // Nothing is awaited between `<` and `>`, and a tag goes out as one string:
       // a late boundary is written wherever the render waits, and a redirect
       // behind the last chunk, which can end after any string.
+      const inside: Place = { entered: 0 }
       for (; i < p.parts.length; i++) {
         const part = p.parts[i]
         if (typeof part === 'string') {
           text += part
           continue
         }
-        if (text !== '') await streamPart(text, enqueue, inside)
+        writeHtml(text, enqueue, inside)
         text = ''
         await streamPart(part, enqueue, inside)
       }
-      if (text !== '') await streamPart(text, enqueue, inside)
+      writeHtml(text, enqueue, inside)
     } catch (err) {
       // Close what the statics before the throw opened (see `streamElementNode`).
       enqueue(closersOf(p.parts, i))
@@ -2666,6 +2882,7 @@ function reportStreamContained(err: unknown, component: string): void {
     } catch (hookErr) {
       console.error('[Pyreon SSR] renderToStream onFlowControl threw; the stream went on:', hookErr)
     }
+
     return
   }
   if (firstReport(mark, err)) reportContained(mark, err, component)
@@ -2744,7 +2961,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   const attempt = new BoundaryAttempt()
   const frame = openBufferFrame(_bufferFrameAls.getStore())
   const ctx = _streamCtxAls.getStore()
-  const releasable = ctx !== undefined && _requests.renderer()?.inBoundary !== true
+  const releasable = ctx !== undefined && _requests.renderer()?.inBoundary !== true && !frame.closed
   let buf = ''
   let write = (chunk: string): void => {
     buf += chunk
@@ -2819,6 +3036,16 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
 }
 
 /**
+ * The parser puts a `<tbody>` (`<tr>`, `<colgroup>`) around rows that stand in a
+ * `<table>` itself, and the end of their range is in there then. Both swaps put
+ * late nodes where the parser would have: comments and a `<template>` do not open
+ * a `<tbody>`, so those in front stay outside of it, and the rows behind them go
+ * into it. Content that brings a `<tbody>` of its own is outside with all of it.
+ */
+const STAYS_OUT = '/^(#c|TEM)/'
+const IN_IMPLIED = '/^(T[DHR]|COL)$/'
+
+/**
  * Replace a released boundary's range with its fallback (#5185):
  * `(id, wrapped, script)`. The fallback goes out as markup in the
  * `<template>` written right before the script, so the parser builds it and no
@@ -2841,33 +3068,37 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
  * range goes only once the fallback is in the document. A range it cannot
  * find is left as it is. The marker, the template and the script always go
  * (the script always runs as an HTML one: inside `<svg>`/`<math>` the template
- * and script are held back, `StreamCtx.lateSwaps`).
+ * and script are held back, `StreamCtx.lateSwaps`). The parser still stands in the
+ * inserted `<tbody>` while the script runs, and puts the rows behind the boundary
+ * into it, so one that is empty then goes when the document has been read.
  */
 const LATE_SWAP =
-  '(function(i,k,s,h){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j,r;' +
+  '(function(i,k,s){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j;' +
   'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;' +
   'e=m&&m.previousSibling;n=e&&e.previousSibling;p=e&&e.parentNode;' +
   'for(;;){if(!n){if(p&&/^(TBODY|TR|COLGROUP)$/.test(p.nodeName)){n=p.previousSibling;p=p.parentNode;continue}break}' +
   'if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
-  'if(n&&e.nodeType===8&&e.data==="/$"){if(h==null)f=t&&t.content;' +
-  'else try{r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);f=r.createContextualFragment(h)}catch(_){}' +
+  'if(n&&e.nodeType===8&&e.data==="/$"){f=t&&t.content;' +
   'if(f){if(k){x=f.firstChild;while(x.firstChild)f.insertBefore(x.firstChild,x);f.removeChild(x)}' +
   'z=e.parentNode;for(c=n;c!==e;)if(c.contains(e))c=c.firstChild;else{a.push(c);c=c.nextSibling}' +
-  'if(n.parentNode!==z)while((x=f.firstChild)&&x.nodeType===8)n.parentNode.insertBefore(x,n);z.insertBefore(f,e);' +
-  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove()})'
+  `if(n.parentNode!==z){while((x=f.firstChild)&&${STAYS_OUT}.test(x.nodeName))n.parentNode.insertBefore(x,n);` +
+  `if(!${IN_IMPLIED}.test((x||s).nodeName))n.parentNode.insertBefore(f,n)}z.insertBefore(f,e);` +
+  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove();' +
+  'z&&!z.firstChild&&document.addEventListener("readystatechange",function(){z.firstChild||z.remove()},{once:1})})'
 
-/**
- * `s` as a JS string literal that is safe inside an inline `<script>`: every
- * `<` is escaped, so no `</script`, `<!--` or `</template` can end or change
- * the script's parsing, and the line separators are escaped too.
- */
-function scriptString(s: string): string {
-  return JSON.stringify(s).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+/** The root that keeps late content in the namespace of its place, or '' where the parser reads HTML. */
+function foreignRoot(): '' | 'svg' | 'math' {
+  const ns = currentNs()
+
+  return ns === NS_SVG ? 'svg' : ns === NS_MATH ? 'math' : ''
 }
 
-/** Write the late swaps that waited for HTML content (`StreamCtx.lateSwaps`). */
+const inRoot = (root: string, html: string): string => (root === '' ? html : `<${root}>${html}</${root}>`)
+
+/** Write the late swaps, behind the styles of what they put into the page (`StreamCtx.lateSwaps`). */
 function writeLateSwaps(ctx: StreamCtx, enqueue: (s: string) => void): void {
   if (ctx.lateSwaps.length === 0) return
+  writeStyles(ctx, 'late')
   enqueue(ctx.lateSwaps.join(''))
   ctx.lateSwaps.length = 0
 }
@@ -2895,19 +3126,12 @@ async function swapLateFallback(
     // The fallback goes out as markup in a `<template>`. In `<svg>`/`<math>`
     // it is parsed inside that root, so it keeps the namespace; the template
     // and the script wait for HTML content, where a `<template>` has content
-    // and a `<script>` runs (`StreamCtx.lateSwaps`). Raw HTML holding a
-    // `</template` end tag would close that template early: such a fallback
-    // goes as a JS string, parsed in the range's context instead.
-    const ns = currentNs()
-    const fallback = `${open}${html}<!--/$-->`
-    const asString = /<\/template/i.test(fallback)
-    const root = asString ? '' : ns === NS_SVG ? 'svg' : ns === NS_MATH ? 'math' : ''
-    const content = asString ? '' : root === '' ? fallback : `<${root}>${fallback}</${root}>`
-    const swap =
-      `<template>${content}</template><script${ctx.nonceAttr}>${LATE_SWAP}(${id},${root === '' ? 0 : 1},document.currentScript` +
-      `${asString ? `,${scriptString(fallback)}` : ''})</script>`
-    if (ns === NS_HTML) enqueue(swap)
-    else ctx.lateSwaps.push(swap)
+    // and a `<script>` runs (`StreamCtx.lateSwaps`).
+    const root = foreignRoot()
+    const content = templateContent(inRoot(root, `${open}${html}<!--/$-->`))
+    const swap = `<template>${content}</template><script${ctx.nonceAttr}>${LATE_SWAP}(${id},${root === '' ? 0 : 1},document.currentScript)</script>`
+    ctx.lateSwaps.push(swap)
+    if (currentNs() === NS_HTML) writeLateSwaps(ctx, enqueue)
   } finally {
     frame.release()
     attempt.leave()
@@ -2947,50 +3171,98 @@ function closersOf(parts: readonly unknown[], end: number): string {
   return open.reverse().join('')
 }
 
-// Inline swap helper emitted once per stream, before the first <template>. The
-// script removes itself: it sits right before the first late boundary, where
-// hydration would otherwise find it in place of the boundary's content.
+// Inline swap helper emitted once per stream, before the first script that calls
+// it. A call moves the styles that came since the last one into the `<head>`,
+// then puts the content of a boundary into its place, and removes the script it
+// is in: that one can sit in the middle of the app, where hydration would find
+// it in place of the app's own nodes. The script with the helper ends with a
+// call that has no content to put anywhere, so it goes the same way.
+//
+// The place is the range `<!--$-->…<!--/$-->` that string mode writes for a
+// `<Suspense>`. An empty `<template>` with the id comes first in it, because the
+// parser takes one anywhere, then the fallback. Both go, up to the closing comment
+// that belongs to the range (a fallback can hold ranges of its own). Without the
+// `<template>` the browser has rendered the boundary itself, and the late content
+// is dropped.
+//
+// The closing comment can sit one level down, in a `<tbody>` the parser put around
+// the rows of the fallback (`IN_IMPLIED`).
+//
+// The content is moved, not cloned: a clone has no declarative shadow root. In
+// `<svg>` and `<math>` it comes in a root of that name (`r`), which keeps it in
+// the namespace, and which is taken off here.
 const SUSPENSE_SWAP_BODY =
-  'function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);' +
-  'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}' +
-  'document.currentScript&&document.currentScript.remove()'
+  `function __NS(s,t,r){var d=document,e=d.getElementById(s),l=d.getElementById(t),c=d.currentScript,f,w,n,x,k=0;${MOVE_STYLES}` +
+  'if(e&&l){f=l.content;if(r){r=f.firstChild;while(x=r.firstChild)f.insertBefore(x,r);r.remove()}' +
+  'w=d.createTreeWalker(d,128);w.currentNode=e;while((n=w.nextNode())&&(n.data!="/$"||k--))n.data=="$"&&k++;' +
+  'if(n){w=d.createRange();w.setStartAfter(e);w.setEndBefore(n);w.deleteContents();' +
+  `x=n.parentNode;if(x!=e.parentNode){while((r=f.firstChild)&&${STAYS_OUT}.test(r.nodeName))e.before(r);` +
+  `if(!${IN_IMPLIED}.test((r||d).nodeName)&&e.parentNode.contains(n)){e.after(n);x.firstChild||x.remove()}}n.before(f);e.remove()}}` +
+  'l&&l.remove();c&&c.remove()}__NS()'
+
+/** Where the two parts of a boundary render: a path of its own for each, and a scope that ends when that part is not in the document. */
+interface BoundaryPositions {
+  fallback: RenderPosition & { readonly scope: PositionScope }
+  content: RenderPosition & { readonly scope: PositionScope }
+}
 
 /**
  * A boundary's slot, taken where it sits in the tree: its fallback renders
- * (here) under `[...slot, 0]`, its content (later) under `[...slot, 1]`, each in
- * its own scope, so what each registered (`useHead()`) can be dropped once that
- * subtree leaves the document (`_renderPosition`).
+ * under `[...slot, 0]`, its content under `[...slot, 1]`, each in its own scope,
+ * so what each registered (`useHead()`) can be dropped once that subtree leaves
+ * the document (`_renderPosition`).
  */
-async function streamScopedFallback(
+function boundaryPositions(req: RequestCtx): BoundaryPositions {
+  const slot = takePosition(req)
+  const parent = req.position.scope
+
+  return {
+    fallback: { path: [...slot, 0], next: 0, scope: { dead: false, fallback: true, parent } },
+    content: { path: [...slot, 1], next: 0, scope: { dead: false, fallback: false, parent } },
+  }
+}
+
+async function streamFallback(
   req: RequestCtx,
+  position: RenderPosition,
   fallback: VNodeChild,
   enqueue: (s: string) => void,
-): Promise<{ fallbackScope: PositionScope; contentScope: PositionScope; contentPosition: RenderPosition }> {
-  const slot = takePosition(req)
+): Promise<void> {
   const outer = req.position
-  const fallbackScope: PositionScope = { dead: false, fallback: true, parent: outer.scope }
-  const contentScope: PositionScope = { dead: false, fallback: false, parent: outer.scope }
-  req.position = { path: [...slot, 0], next: 0, scope: fallbackScope }
+  req.position = position
   try {
     await streamTree(fallback ?? null, enqueue)
   } finally {
     req.position = outer
   }
-
-  return { fallbackScope, contentScope, contentPosition: { path: [...slot, 1], next: 0, scope: contentScope } }
 }
 
 /**
- * Write the Suspense swap helper once per stream, ahead of the first boundary
- * that needs it, and again when the subtree it was written in left the
- * document (an enclosing `<ErrorBoundary>` dropped it for its fallback).
+ * Write the swap helper, once per stream, ahead of the first script that calls
+ * it. To the main output, not where the boundary is: that can be an element that
+ * runs no script (`WHOLE_ELEMENTS`), or the children an `<ErrorBoundary>` drops.
+ * Returns whether it wrote it now.
  */
-function writeSwapHelper(ctx: StreamCtx, scope: PositionScope | undefined, enqueue: (s: string) => void): void {
-  const helper = ctx.swapHelper
-  if (helper.written && scopeLive(helper.scope)) return
-  enqueue(`<script${ctx.nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
-  helper.written = true
-  helper.scope = scope
+function writeSwapHelper(ctx: StreamCtx): boolean {
+  if (ctx.swapHelperWritten) return false
+  ctx.swapHelperWritten = true
+  ctx.mainEnqueue(`<script${ctx.nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
+
+  return true
+}
+
+/**
+ * Write the styles the request used since they were last written, where no
+ * boundary's swap follows that would move them (see `./stream-styles`). Always
+ * to the main output: they are taken once per request, so they can be the ones
+ * of a part that is in the document before the buffer this is called in.
+ */
+function writeStyles(ctx: StreamCtx, part: string): void {
+  const styles = takeStreamStyles(part, ctx.nonceAttr)
+  if (styles === '') return
+  ctx.mainEnqueue(styles)
+  // The script with the helper calls it, so the first styles need no call of their own.
+  if (!writeSwapHelper(ctx)) ctx.mainEnqueue(`<script${ctx.nonceAttr}>__NS()</script>`)
 }
 
 /**
@@ -3025,12 +3297,75 @@ async function raceSuspenseTimeout(
   }
 }
 
+/** What a component below a streamed `<Suspense>` finds: the content waits for it. */
+const IN_BOUNDARY: SuspenseBoundary = {
+  register() {},
+  pending: () => 0,
+  fallback: () => null,
+}
+
+/** Stream what stands in a `<Suspense>`, with the context that the string renderer gets by running the component. */
+function streamBoundaryContent(children: VNodeChild, enqueue: (s: string) => void): Promise<void> {
+  provide(SuspenseBoundaryContext, IN_BOUNDARY)
+  // `<Suspense>` calls a function it got as its content in its own accessor,
+  // whose range markers the caller writes.
+  const content = typeof children === 'function' ? callInRender(children) : children
+
+  return streamTree(content ?? null, enqueue)
+}
+
 /**
- * Stream a Suspense boundary: emit fallback immediately, then resolve children
- * asynchronously and emit them as a `<template>` + client-side swap.
- *
- * The actual children HTML is buffered until fully resolved, then emitted to the
- * main stream enqueue so it always arrives after the fallback placeholder.
+ * The content of a boundary, or undefined when it failed or timed out: the
+ * fallback stays then. Errors are caught per boundary so one failing `<Suspense>`
+ * doesn't abort the stream, and a timeout prevents hung children from holding it
+ * open. Configurable via `RenderToStreamOptions.suspenseTimeoutMs` (default
+ * 30_000; `Infinity` disables the race).
+ */
+async function suspenseContent(children: VNodeChild, ctx: StreamCtx): Promise<string | undefined> {
+  const { suspenseTimeoutMs, signal } = ctx
+  const buf: string[] = []
+  try {
+    // The async children against the boundary's timeout (`raceSuspenseTimeout`).
+    // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell or behind its flush)
+    const result = await raceSuspenseTimeout(
+      streamBoundaryContent(children, (s) => buf.push(s)),
+      suspenseTimeoutMs,
+      signal,
+    )
+    if (result === 'resolved') return buf.join('')
+    if (process.env.NODE_ENV !== 'production' && !signal?.aborted) {
+      _countSink.__pyreon_count__?.('runtime-server.suspense.fallback')
+      console.warn(`[Pyreon SSR] Suspense boundary timed out after ${suspenseTimeoutMs}ms — fallback will remain.`)
+    }
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'production' && !hostTakesFlowControl(err)) {
+      console.error(`[Pyreon SSR] Suspense boundary caught an error — fallback will remain:`, err)
+    }
+    reportStreamContained(err, 'Suspense')
+  }
+
+  return undefined
+}
+
+/**
+ * Run `fn`, the render of a boundary's content, with its own copy of the context
+ * stack as it is now. A late one runs after the shell: by then every ancestor
+ * component has trimmed its `provide()` frames off the shared request stack, and
+ * sibling boundaries push and trim on it concurrently. So a late child reads the
+ * providers of its ancestors (router, head, theme, i18n), as it does in string
+ * mode and on the client. Holds, owner scope and registries stay the request's own.
+ */
+function inBoundary<T>(req: RequestCtx, position: RenderPosition, fn: () => T): T {
+  const own = forkRequestCtx(req, position, true)
+
+  return _catchAls.run(CATCHING, () => _requests.run(own, fn))
+}
+
+/**
+ * Stream a Suspense boundary: its fallback where it stands, then its content as a
+ * `<template>` and a script that puts it there (`SUSPENSE_SWAP_BODY`). The content
+ * is buffered until it is complete, and goes to the main stream, so it always
+ * arrives after its place.
  */
 async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void): Promise<void> {
   _count('runtime-server.suspense.boundary')
@@ -3064,155 +3399,105 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   }
   /* c8 ignore stop */
 
-  const id = ctx.nextId()
-  const { mainEnqueue, nonceAttr } = ctx
-
-  // The wrapper (and the one-time swap helper) go wherever this boundary is being
-  // written — through `enqueue`, like its fallback. Writing them to the main stream
-  // put an empty `<div>` OUTSIDE a buffered `<For>` row and an outer boundary's
-  // template, with the fallback inside, so the swap landed beside the row.
-  const placedIn = _bufferFrameAls.getStore()
-
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
   // inside an active `_requests` run, so `getStore()` is defined here.
   /* v8 ignore next */
   const req = _requests.renderer() ?? newRequestCtx('render', undefined, newMark())
+  const at = boundaryPositions(req)
+  // The buffer this boundary is written into, if it is one.
+  const placedIn = _bufferFrameAls.getStore()
+
+  if (placedIn?.closed === true) {
+    flushStream()
+    const html = await inBoundary(req, at.content, () => suspenseContent(children ?? null, ctx))
+    enqueue('<!--$-->')
+    try {
+      if (html !== undefined) enqueue(html)
+      else {
+        at.content.scope.dead = true
+        if (scopeLive(req.position.scope)) markIncomplete()
+        ctx.interleave()
+        await streamFallback(req, at.fallback, fallback, enqueue)
+      }
+    } finally {
+      enqueue('<!--/$-->')
+    }
+
+    return
+  }
+
+  const id = ctx.nextId()
+  const { mainEnqueue, nonceAttr } = ctx
 
   // The subtree this boundary sits in: when it leaves the document before the
   // children resolve (an enclosing `<ErrorBoundary>` rendered its fallback
-  // instead), the swap has no target and is not written.
+  // instead), the swap has no place and is not written.
   const placedScope = req.position.scope
-  writeSwapHelper(ctx, placedScope, enqueue)
+  writeSwapHelper(ctx)
 
-  // Stream the fallback synchronously (no await on children)
-  enqueue(`<div id="pyreon-s-${id}">`)
-  let scoped: Awaited<ReturnType<typeof streamScopedFallback>>
+  // The range string mode writes, through `enqueue`, like everything around it.
+  enqueue(`<!--$--><template id="pyreon-s-${id}"></template>`)
   try {
-    scoped = await streamScopedFallback(req, fallback, enqueue)
+    await streamFallback(req, at.fallback, fallback, enqueue)
   } finally {
     // Closed on a throw too (see `streamElementNode`).
-    enqueue('</div>')
+    enqueue('<!--/$-->')
   }
-  const { fallbackScope, contentScope, contentPosition } = scoped
 
-  // The async resolution runs AFTER the shell: by then every ancestor
-  // component has trimmed its `provide()` frames off the shared request stack,
-  // and sibling boundaries push and trim on it concurrently. It gets its own
-  // copy of the stack as it is NOW, so a late child reads the providers of its
-  // ancestors (router, head, theme, i18n), as it does in string mode and on
-  // the client. Holds, owner scope and registries stay the request's own.
-  const ctxStore = forkRequestCtx(req, contentPosition)
+  const root = foreignRoot()
 
   // Queue async resolution — runs in parallel, emits to the main stream when done.
-  // Errors are caught per-boundary so one failing Suspense doesn't abort the
-  // stream, and a timeout prevents hung children from holding it open. Configurable
-  // via `RenderToStreamOptions.suspenseTimeoutMs` (default 30_000; `Infinity`
-  // disables the race).
-  const suspenseTimeoutMs = ctx.suspenseTimeoutMs
-
   ctx.pending.push(
-    _catchAls.run(CATCHING, () => _requests.run(ctxStore, async () => {
+    inBoundary(req, at.content, async () => {
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)
       let swapped = false
       try {
-        const buf: string[] = []
-
-        // The async children against the boundary's timeout (`raceSuspenseTimeout`).
-        // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
-        const result = await raceSuspenseTimeout(
-          _bufferFrameAls.run(ownFrame, () =>
-            // `<Suspense>` calls a function it got as its content in its own
-            // accessor, whose range markers are written below.
-            streamTree((typeof children === 'function' ? callInRender(children) : children) ?? null, (s) => buf.push(s)),
-          ),
-          suspenseTimeoutMs,
-          ctx.signal,
-        )
-
-        if (result === 'timeout') {
-          if (process.env.NODE_ENV !== 'production' && !ctx.signal?.aborted) {
-            _countSink.__pyreon_count__?.('runtime-server.suspense.fallback')
-            console.warn(
-              `[Pyreon SSR] Suspense boundary timed out after ${suspenseTimeoutMs}ms — fallback will remain.`,
-            )
-          }
-          // Fallback stays visible — no swap
-          return
-        }
-
+        const html = await _bufferFrameAls.run(ownFrame, () => suspenseContent(children ?? null, ctx))
         // Client disconnected (or upstream aborted) while we were
         // resolving — don't bother enqueueing the post-resolve content.
         // The drain loop also checks `signal.aborted` so the stream
         // closes promptly without us racing it.
-        if (ctx.signal?.aborted) return
+        if (html === undefined || ctx.signal?.aborted) return
 
-        // Escape </template> in buffered content to prevent early close + XSS.
-        // Bracketed with the SAME `<!--$-->…<!--/$-->` range markers the string
-        // renderer emits for `<Suspense>`'s reactive accessor, so once `__NS` has
-        // swapped the fallback out the DOM is byte-identical to a string render
-        // and hydration ADOPTS it. Without them the client found no range and
-        // rebuilt the boundary — and an async child was duplicated beside the
-        // server copy.
-        const content = `<!--$-->${buf.join('').replace(/<\/template/gi, '<\\/template')}<!--/$-->`
-
-        // The target `<div>` may still be held in a buffer (a `<For>` row, an outer
+        // The place may still be held in a buffer (a `<For>` row, an outer
         // boundary's template); a swap that runs before it lands finds nothing.
-        // shell-wait-scan: boundary-only (a resolved boundary waiting for its target)
+        // shell-wait-scan: boundary-only (a resolved boundary waiting for its place)
         await untilInDocument(placedIn)
         if (ctx.signal?.aborted || !scopeLive(placedScope)) return
 
-        // Flush styler CSS collected while resolving this boundary — emit the
-        // `<style>` BEFORE the `<template>` so the rules apply before `__NS`
-        // swaps in the resolved content. Eliminates FOUC on streaming SSR, where
-        // the final consolidated `<style>` would otherwise arrive after the
-        // boundary's HTML. No-op when styler isn't loaded.
-        const stylerFlush = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string })
-          .__PYREON_STYLER_FLUSH__
-        if (stylerFlush) {
-          const newRules = stylerFlush()
-          if (newRules) {
-            const safeCss = newRules.replace(/<\/style/gi, '<\\/style')
-            mainEnqueue(`<style data-pyreon-stream="${id}"${nonceAttr}>${safeCss}</style>`)
-          }
-        }
-
-        mainEnqueue(`<template id="pyreon-t-${id}">${content}</template>`)
-        mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}")</script>`)
+        // The styles this boundary used, BEFORE its content: `__NS` moves them
+        // into the `<head>` and then swaps the content in, so it never shows
+        // without them. Without a range of its own: that one is in the document.
+        mainEnqueue(takeStreamStyles(id, nonceAttr))
+        mainEnqueue(`<template id="pyreon-t-${id}">${templateContent(inRoot(root, html))}</template>`)
+        mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}"${root === '' ? '' : ',1'})</script>`)
         // The fallback leaves the document with this swap: what it registered
         // is retracted by the update written right after it.
         swapped = true
-        fallbackScope.dead = true
+        at.fallback.scope.dead = true
         ctx.interleave()
         // The swap is ready — deliver it now, not with the next boundary.
         ctx.flush()
-      } catch (err) {
-        if (process.env.NODE_ENV !== 'production' && !hostTakesFlowControl(err)) {
-          console.error(
-            `[Pyreon SSR] Suspense boundary caught an error — fallback will remain:`,
-            err,
-          )
-        }
-        // Fallback stays visible — no swap script emitted
-        reportStreamContained(err, 'Suspense')
       } finally {
         if (!swapped) {
           // Timed out, threw or aborted: the fallback stays and the content
           // never reaches the document, so what the content registered is
           // retracted (nothing is written after an abort).
-          contentScope.dead = true
+          at.content.scope.dead = true
           // The page shows the fallback for good, unless an enclosing boundary took it out.
           if (scopeLive(placedScope)) markIncomplete()
           ctx.interleave()
-          ctx.flush()
+          // What waits here is the shell's: it goes out with its styles.
+          ctx.wait()
         }
         // On every exit — resolved, timed out, aborted or failed — so a boundary
         // nested in this one never waits forever (its swap then simply finds no
-        // target, which is the right outcome when this one never swapped).
+        // place, which is the right outcome when this one never swapped).
         ownFrame.release()
       }
-    })),
+    }),
   )
 }
 
@@ -3423,6 +3708,9 @@ function closed(html: MaybeAsync): MaybeAsync {
   return html
 }
 
+/** Not a closure in `renderNode`, which would allocate for `node` at every node of a page. */
+const renderDeferred = (node: DeferredHtml): RawHtml | Promise<RawHtml> => node.render()
+
 function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // Reactive accessor — snapshot it and WRAP the output in `<!--$-->…<!--/$-->`
   // hydration range markers, which give hydration the accessor's exact DOM
@@ -3450,7 +3738,7 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
     _streamHoles = undefined
     let r: RawHtml | Promise<RawHtml>
     try {
-      r = callInRender(() => node.render())
+      r = callInRender(renderDeferred, node)
     } finally {
       _streamHoles = prev
     }
@@ -3501,6 +3789,11 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
 
     return closed(renderForItems(arr, by, children, 0, '<!--pyreon-for-->'))
   }
+
+  // A Portal's content belongs to its target, which only the browser has: the
+  // server writes nothing and does not run the content. Hydration needs no
+  // marker, it knows a Portal by its type and mounts it without taking a node.
+  if (vnode.type === (PortalSymbol as unknown as string)) return ''
 
   if (typeof vnode.type === 'function') {
     return renderComponent(vnode as VNode & { type: ComponentFn })
@@ -3661,8 +3954,13 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
   // `useHead({ title })` removes its head entries there, which would wipe the
   // store before `renderWithHead` reads it. SSR has no real unmount phase;
   // `provide()`'s frame cleanup is the only SSR-visible side effect.
-  const stackLenBefore = getContextStackLength()
-  let output: ReturnType<typeof runWithHooks>['vnode']
+  //
+  // The request is looked up once, for all that runs before a wait. What goes on
+  // behind one asks again (`trimContextStack`).
+  const req = _requests.read()
+  const stack = req?.stack ?? _fallbackStack
+  const stackLenBefore = stack.length
+  let output: ReturnType<typeof runSetup>
   let r: MaybeAsync = ''
   try {
     const props = mergeChildrenIntoProps(vnode)
@@ -3675,13 +3973,13 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
       asyncParts(vnode)
       return goOn(pending, () => before, () => renderComponent(vnode))
     }
-    output = runSetup(_requests.renderer(), () => runWithHooks(vnode.type, props)).vnode
+    output = runSetup(req, vnode.type, props)
     if (!(output instanceof Promise)) {
       entered = _entered(vnode.type, before)
       if (output !== null) r = renderNode(output)
     }
   } catch (err) {
-    trimContextStack(stackLenBefore)
+    trimStack(stack, stackLenBefore)
     asyncParts(vnode)
     throw err
   }
@@ -3733,7 +4031,7 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
     )
   }
   if (typeof r === 'string') {
-    trimContextStack(stackLenBefore)
+    trimStack(stack, stackLenBefore)
     return r
   }
   asyncParts(vnode)
@@ -3751,24 +4049,20 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
 }
 
 /**
- * Pop context frames pushed during a component's render. Trims the global
- * context stack back to the snapshot length captured before the component
- * ran. Each iteration calls `popContext` once — symmetric with `provide()`'s
- * `pushContext()` so frames pop in LIFO order even when a single component
- * called `provide()` multiple times.
+ * Pop the context frames that a component pushed (`provide()`), back to the
+ * length the stack had before it ran.
  *
- * Why not run user unmount hooks here? See `renderComponent` for the full
- * architectural rationale — TL;DR: SSR has no unmount phase, `useHead` uses
- * `onUnmount` to clear head entries that the post-render extraction still
- * needs, etc. The structural fix is to clean up the ONE SSR-visible side
- * effect of `provide()` (its context frame) without firing other hooks.
+ * Why not run user unmount hooks here? See `renderComponent`: SSR has no unmount
+ * phase, and `useHead` uses `onUnmount` to clear head entries that the
+ * post-render extraction still needs. `provide()`'s frame is the one effect to undo.
  */
+function trimStack(stack: Map<symbol, unknown>[], targetLen: number): void {
+  while (stack.length > targetLen) stack.pop()
+}
+
+/** `trimStack` for whoever may have waited: it asks for the request again. */
 function trimContextStack(targetLen: number): void {
-  let current = getContextStackLength()
-  while (current > targetLen) {
-    popContext()
-    current--
-  }
+  trimStack(contextStack(), targetLen)
 }
 
 function renderElement(vnode: VNode): MaybeAsync {
@@ -3776,7 +4070,7 @@ function renderElement(vnode: VNode): MaybeAsync {
   warnIfUnsafeTag(tag)
   let html = `<${tag}`
 
-  const props = vnode.props as Record<string, unknown>
+  const props = _hostVNode(vnode).props as Record<string, unknown>
   for (const key in props) {
     if (isShadowedDefault(tag, key, props)) continue
     const attr = renderProp(tag, key, props[key])
@@ -3828,7 +4122,7 @@ function renderElement(vnode: VNode): MaybeAsync {
     // A raw-text element with a non-text child renders its ONCE-resolved
     // children (never re-invoking an accessor); every other tag its own.
     const children = raw !== null ? raw.fallback : vnode.children
-    const frame = tag === 'select' ? makeSelectFrame(props) : null
+    const frame = tag === 'select' ? makeSelectFrame(props, props !== vnode.props) : null
     // Sole-child accessor: render its VALUE directly — the tag boundary is the
     // extent, so no range markers. See `soleAccessorChild`.
     const sole = soleAccessorChild(children)
@@ -3846,7 +4140,7 @@ function renderElement(vnode: VNode): MaybeAsync {
       ? _selectValueAls.run(frame, renderInner)
       : code === undefined
         ? renderInner()
-        : inChildNamespace(code, renderInner)
+        : renderIn(stepNs(code, currentNs()), renderInner)
     if (typeof inner !== 'string') {
       const open = html
       return inner.then((s) => `${open}${s}</${tag}>`)
@@ -3881,7 +4175,7 @@ export function _esc(v: unknown, ns?: string): HoleHtml {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
-  if (insideFrameOwner()) return atReader(() => renderHole(v as VNodeChild, ns))
+  if (insideFrameOwner()) return holeAtReader(v as VNodeChild, ns, false)
 
   return renderHole(v as VNodeChild, ns)
 }
@@ -3911,6 +4205,16 @@ function enteredBefore(
   return sum
 }
 
+/** Render an element's children, or a compiled hole, under namespace `ns`. */
+function renderIn<T extends HoleHtml>(ns: number, render: () => T): T | MaybeAsync {
+  const html = inNs(ns, render)
+  if (ns !== NS_TEXT) return html
+
+  const text = (part: Html): string => oneText(holeToString(openText(part)))
+
+  return html instanceof Promise ? html.then(text) : text(html as Html)
+}
+
 /**
  * `_esc` for a hole that is its element's SOLE child — byte-identical except
  * that a FUNCTION value renders WITHOUT `<!--$-->…<!--/$-->` range markers,
@@ -3929,7 +4233,7 @@ export function _escSole(v: unknown, ns?: string): HoleHtml {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
-  if (insideFrameOwner()) return atReader(() => _escSole(v, ns))
+  if (insideFrameOwner()) return holeAtReader(v as VNodeChild, ns, true)
 
   // The one divergence from `_esc`: unwrap the accessor WITHOUT markers.
   return renderHole(v as VNodeChild, ns, true)
@@ -4063,7 +4367,7 @@ function streamPartsOf(statics: readonly string[], holes: readonly unknown[]): S
       if (start > from) parts.push(html.slice(from, start))
       from = start
       parts = []
-      template.push(new StreamParts(parts, true))
+      template.push(new StreamParts(parts, open))
     }
     parts.push(html.slice(from))
     if (i === holes.length) break
@@ -4469,8 +4773,10 @@ export function _ssrChildren(items: readonly unknown[]): RawHtml | Promise<RawHt
  * render time. Calling it eagerly is the bug documented on `DeferredHtml`.
  */
 export function _ssrNode(node: VNodeChild, ns?: string): HoleHtml | StreamHole {
-  if (_streamHoles === undefined) return renderHole(node, ns)
-  const hole = new StreamHole(node, ns === undefined ? undefined : nsAfterPath(ns))
+  const at = ns === undefined ? undefined : nsAfterPath(ns)
+  // One text goes out in one piece (`oneText`).
+  if (_streamHoles === undefined || at === NS_TEXT) return renderHole(node, ns)
+  const hole = new StreamHole(node, at)
   _streamHoles.push(hole)
 
   return hole
@@ -4806,16 +5112,12 @@ function normalizeStyle(value: unknown): string {
         // verbatim — kebab-casing corrupts the name. Mirrors the client
         // `applyStyleProp` guard; without it SSR and the client disagree on any
         // `--Custom`-cased property (as emitted by the CPSE extraction path).
-        .map(([k, v]) => `${k.startsWith('--') ? k : toKebab(k)}: ${normalizeStyleValue(k, v)}`)
+        .map(([k, v]) => `${k.startsWith('--') ? k : toKebabCase(k)}: ${normalizeStyleValue(k, v)}`)
         .join('; ')
     }
   }
 
   return ''
-}
-
-function toKebab(str: string): string {
-  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
 }
 
 /**
@@ -4978,9 +5280,6 @@ function rawTextChildren(children: readonly VNodeChild[]): {
 const SCRIPT_BREAKOUT_RE =
   /<(\/?)(script|style|title|textarea|noscript|noembed|noframes|iframe|xmp)/gi
 
-// Every `<` that could OPEN A TAG: `<` followed by a letter or `/`.
-const STYLE_TAG_OPEN_RE = /<(?=[A-Za-z/])/g
-
 // ─── Raw text is only raw in the HTML namespace ──────────────────────────────
 //
 // `<script>` and `<style>` are raw-text elements ONLY when the parser is in
@@ -4997,8 +5296,8 @@ const STYLE_TAG_OPEN_RE = /<(?=[A-Za-z/])/g
 // So the escape is chosen by the NAMESPACE the parser will be in:
 //  - foreign content: `escapeHtml` for both — exact there, because the parser
 //    decodes the entities back to the original text, and no `<` survives.
-//  - HTML: the raw-text escapes above. Style's is CSS-equivalent (`\3c ` is a
-//    CSS escape for `<`) and inert in both namespaces, as a second line.
+//  - HTML: the raw-text escape above, and `styleText`, which is CSS-equivalent
+//    and inert in both namespaces, as a second line.
 function escapeRawText(tag: string, text: string, ns: number): string {
   if (ns !== NS_HTML) return escapeHtml(text)
   if (tag === 'script') {
@@ -5009,53 +5308,11 @@ function escapeRawText(tag: string, text: string, ns: number): string {
     )
   }
 
-  return text.replace(STYLE_TAG_OPEN_RE, '\\3c ')
+  return styleText(text)
 }
 
-// ─── The parser's namespace, tracked through the render ──────────────────────
-//
-// The namespace an element's CHILDREN are parsed in. Only three tags change it,
-// and the transitions are the HTML parser's, with every uncertain case resolved
-// toward FOREIGN (over-escaping a script is a content bug; under-escaping one
-// is an XSS):
-//  - `<svg>` enters SVG — unless already in MathML, where the parser makes it
-//    a MathML element (outside `annotation-xml`), so it stays MathML.
-//  - `<math>` enters MathML. Inside SVG the parser makes it an SVG element;
-//    calling that MathML only removes the `<foreignObject>` exit below.
-//  - `<foreignObject>` returns to HTML only from SVG. A MathML `foreignobject`
-//    is NOT an integration point, so its children stay foreign.
-// Tag names compare ASCII-case-insensitively, as the tokenizer lowercases them
-// (`h('SVG')` is an `<svg>`). Other integration points (`<desc>`, `<title>`,
-// `<mi>`, …) and breakout tags (`<p>` inside SVG) stay foreign: over-escape
-// only. The compiled `_ssr` path bakes these tags into static strings, so the
-// compiler passes each child hole the path of baked namespace tags above it
-// (`"s"`, `"sf"`, …) and the hole helpers fold it with `stepNs`.
-const NS_HTML = 0
-const NS_SVG = 1
-const NS_MATH = 2
-
+/** How the parser reads what is rendered now (see `./namespace`). */
 const _nsAls = new AsyncLocalStorage<number>()
-
-/** `tag` equals the lowercase `name`, ignoring ASCII case. */
-function tagIs(tag: string, name: string): boolean {
-  return tag === name || (tag.length === name.length && tag.toLowerCase() === name)
-}
-
-/** `'s'` / `'m'` / `'f'` for the namespace-changing tags, else undefined. Length-gated, so ordinary tags pay one compare. */
-function nsCode(tag: string): string | undefined {
-  const n = tag.length
-  if (n === 3) return tagIs(tag, 'svg') ? 's' : undefined
-  if (n === 4) return tagIs(tag, 'math') ? 'm' : undefined
-  if (n === 13) return tagIs(tag, 'foreignobject') ? 'f' : undefined
-
-  return undefined
-}
-
-function stepNs(code: string, parent: number): number {
-  if (code === 's') return parent === NS_MATH ? NS_MATH : NS_SVG
-  if (code === 'm') return NS_MATH
-  return parent === NS_SVG ? NS_HTML : parent
-}
 
 function currentNs(): number {
   return _nsAls.getStore() ?? NS_HTML
@@ -5064,11 +5321,6 @@ function currentNs(): number {
 /** Run `fn` under namespace `ns` (no frame when it is already current). */
 function inNs<T>(ns: number, fn: () => T): T {
   return ns === currentNs() ? fn() : _nsAls.run(ns, fn)
-}
-
-/** Run `fn` (an element's children render) under the element's namespace. */
-function inChildNamespace<T>(code: string, fn: () => T): T {
-  return inNs(stepNs(code, currentNs()), fn)
 }
 
 /** The namespace after a compiled hole's baked path (`"s"`, `"sf"`, …). */

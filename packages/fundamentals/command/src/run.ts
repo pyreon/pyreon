@@ -39,8 +39,9 @@ export function createRunner(find: (id: string) => Command | undefined, recents:
       signal: options?.signal ?? new AbortController().signal,
       commands: commands(),
     }
+    const { user } = recents
     await command.run(context)
-    recents.mark(command.id)
+    if (user === recents.user) recents.mark(command.id)
   }
 
   return { execute, reportError }

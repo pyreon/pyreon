@@ -4,7 +4,7 @@
 // HTTP error status, each asserted to end in the request's ERROR state.
 //
 // - A deadline: `/slow` (scripts/ws-echo-server.ts) answers after 5 s and the
-//   call asks for 500 ms. Before this page, `timeout` had no native lowering at
+//   call asks for 500 ms. Before this page, `timeoutMs` had no native lowering at
 //   all (named, then ignored), so the request waited for the platform default
 //   and resolved with the late answer.
 // - An unreachable host: `.invalid` is reserved and never resolves, so the
@@ -25,7 +25,7 @@ const nowhere = nowhereApi.endpoint('GET /anything')
 
 export function NetErrorsPage() {
   const navigate = useNavigate()
-  const late = useFetch<LateReply>(slow({ timeout: 500 }))
+  const late = useFetch<LateReply>(slow({ timeoutMs: 500 }))
   const lost = useFetch<LateReply>(nowhere())
   return (
     <Stack gap={2} padding={4} data-testid="net-errors-page">

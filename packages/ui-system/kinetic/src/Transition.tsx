@@ -1,5 +1,5 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, Show } from '@pyreon/core'
+import { Show } from '@pyreon/core'
 import { runUntracked, watch } from '@pyreon/reactivity'
 import type {
   ClassTransitionProps,
@@ -11,6 +11,7 @@ import type {
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
 import { decorationStyle, decoratedProps } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
+import { animatedElement } from './animated-element'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
 import { applyReducedMotionEnd } from './reduced-motion'
@@ -133,7 +134,7 @@ const Transition = (props: TransitionProps): VNode | null => {
 
   // LIVE. The deadline is re-armed on each active cycle; `useAnimationEnd`
   // resolves the accessor there.
-  const timeout = () => readLiveValue<number>(props, 'timeout') ?? 5000
+  const timeout = () => readLiveValue<number>(props, 'timeoutMs') ?? 5000
 
   const reducedMotion = useReducedMotion()
   const {
@@ -153,11 +154,14 @@ const Transition = (props: TransitionProps): VNode | null => {
   // ref is missing the child's own ref, and the downstream `cloneVNode`
   // calls produce `{type: undefined}` → `<undefined>` DOM tags.
   const child = resolveChildren(props.children) as VNode
-  const elementRef = createRef<HTMLElement>()
+  const shown = animatedElement(stage)
+  const elementRef = shown.ref
   const childProps = (child?.props ?? {}) as Record<string, unknown>
   // The child's own `ref` (callback or object) is forwarded: `cloneVNode` below
   // sets `ref: mergedRef` over the child's props, which would otherwise drop it.
-  const mergedRef = mergeRefs(elementRef, stateRef, consumerRef<HTMLElement>(childProps))
+  // The stand-in of `unmount={false}` is not the element that is animated: only the user's `ref` gets it.
+  const ownRef = consumerRef<HTMLElement>(childProps)
+  const mergedRef = mergeRefs(elementRef, stateRef, ownRef)
 
   // Numeric timing -> the CSS shorthand the web renderer applies. An explicit
   // `enterTransition` / `leaveTransition` still wins, so this only fills a gap
@@ -211,8 +215,8 @@ const Transition = (props: TransitionProps): VNode | null => {
 
   useAnimationEnd({
     ref: elementRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: timeout,
     onEnd: () => {
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}
       // — see the `active` accessor), so the `else` is necessarily the leaving
@@ -230,7 +234,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   })
 
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const el = elementRef.current
       if (!el) return
@@ -282,7 +286,7 @@ const Transition = (props: TransitionProps): VNode | null => {
       unmount()
         ? null
         : cloneVNode(child, {
-            ref: mergedRef,
+            ref: ownRef,
             style: mergeStyles(
               decorationStyle(childProps),
               { display: 'none' },

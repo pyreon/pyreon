@@ -107,7 +107,7 @@
    },
    {
     "name": "Safety timeout:",
-    "text": "a transition whose `transitionend` never fires completes after `timeout` (5 s by default), so a leave never strands an element"
+    "text": "a transition whose `transitionend` never fires completes after `timeoutMs` (5 s by default), so a leave never strands an element"
    },
    {
     "name": "SSR-safe:",
@@ -334,7 +334,7 @@
    "path": "packages/ui-system/kinetic/src/manifest.ts kinetic.mistakes"
   },
   {
-   "claim": "--stagger-index / --stagger-interval custom properties",
+   "claim": "--pyreon-kinetic-index / --pyreon-kinetic-interval custom properties",
    "path": "packages/ui-system/kinetic/src/manifest.ts features"
   },
   {

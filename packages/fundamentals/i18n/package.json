@@ -63,7 +63,7 @@
     "bench:rivals": "NODE_ENV=production bun bench/i18n-rivals.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/native-compiler": "workspace:^"
   },

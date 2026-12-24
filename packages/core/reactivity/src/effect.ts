@@ -10,6 +10,7 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
+import type { WithUsers } from './reset-registry'
 import { _bound, _boundTo, _currentScope, _disposeAll, _ownerScope, _tearDown } from './scope'
 import {
   cleanupLocalDeps,
@@ -52,7 +53,7 @@ export interface EffectOptions {
 // may differ from setup time (mountReactive swaps owners for deferred children).
 // Without restoring the setup-time owner, `useContext()` resolves through
 // whatever owner is current when the scheduler fires — silently breaking
-// useMode/useTheme/useRouter on every update. reactivity sits below core, so
+// useColorMode/useTheme/useRouter on every update. reactivity sits below core, so
 // core registers the capture/restore pair via `setSnapshotCapture`; when unset,
 // effects skip context handling entirely.
 export interface ReactiveSnapshotCapture {
@@ -130,6 +131,16 @@ export function onCleanup(fn: () => void): void {
 }
 
 /**
+ * Does this code run in something that ends: the synchronous part of a
+ * component, an effect or a scope? A module does not, nor does what follows an
+ * `await`.
+ * @internal
+ */
+export function _hasOwner(): boolean {
+  return _c.o || _currentScope() !== null
+}
+
+/**
  * Saved state of the onCleanup window, as returned by `_enterCleanupFrame`.
  * `false` = window was closed, `true` = open with nothing collected yet, an
  * array = open with that collector. Encoded as one value so entering a frame
@@ -194,7 +205,7 @@ interface PyreonErrorBridge {
 
 const _errorBridge = globalThis as PyreonErrorBridge
 
-function _defaultErrorHandler(err: unknown): void {
+export function _defaultErrorHandler(err: unknown): void {
   // Last-resort reporter — MUST fire in production too. Silently swallowing an
   // uncaught effect error is a serious bug; React/Vue/Solid all log in prod.
   // In a browser it is an uncaught error like any other, so `window.onerror`, error
@@ -206,9 +217,17 @@ function _defaultErrorHandler(err: unknown): void {
   else console.error('[pyreon] Unhandled effect error:', err)
 }
 
+/** What can fail and goes on showing what it showed before: a binding, a boundary, a computed, or an effect or a listener that writes to the page. */
+export type PagePart = () => unknown
+/**
+ * Says whether it takes the error. With the `pass` it threw in (`_vg` in ./batch) for an effect or a listener: only they
+ * know what a run does, so nobody asks for another one.
+ */
+export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => boolean
+
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-export const _errorHandler: (err: unknown) => void = (err) => {
+export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err, part, pass) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
   // failing run or to whoever was reading the failing computed, an effect it
@@ -228,8 +247,10 @@ export const _errorHandler: (err: unknown) => void = (err) => {
   _c.o = false
   _c.c = null
   try {
+    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
     // 1. User-set or default direct handler.
-    ;(_userErrorHandler ?? _defaultErrorHandler)(err)
+    const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
+    if (!isTaken) (_userErrorHandler ?? _defaultErrorHandler)(err)
     // 2. Global telemetry bridge (installed by @pyreon/core's
     //    registerErrorHandler). Forwards effect errors into reportError so
     //    Sentry/Datadog wiring captures them alongside component errors.
@@ -395,13 +416,13 @@ export function effect(
     } catch (err) {
       // Kept content that was not finished is never shown: end it below.
       end = (mode & 2) !== 0
-      _errorHandler(err)
+      _errorHandler(err, run, disposed ? undefined : (run as QueuedEffect)._vg)
     } finally {
       _b.o = owner
       // What this run registered is APPENDED, never assigned: an effect that
       // keeps its content still holds what earlier runs registered. Assigning
       // dropped it: an inner effect nobody could dispose, not even
-      // `scope.stop()`. Cleanups registered before a throw are kept too.
+      // `scope.dispose()`. Cleanups registered before a throw are kept too.
       const own = _c.c
       _c.o = prevCleanupWindow
       _c.c = prevCleanupCollector
@@ -474,6 +495,7 @@ export function effect(
       if (!stays) disposed = true
       if (holds) _tearDown(run, runCleanup)
       if (stays) return !!holds
+      if ((globalThis as WithUsers).__PYREON_USERS__ !== false) _b.w?.(run)
       // Whoever still holds this effect (a detached inner one) must not hold
       // everything above it too.
       flags._o = null
@@ -785,7 +807,7 @@ export function _bind(fn: () => void): () => void {
       if (asked !== run) {
         _reportLater(
           _boundTo(run, () => {
-            if (state === BIND.Live) _errorHandler(err)
+            if (state === BIND.Live) _errorHandler(err, run)
           }),
         )
       } else {
@@ -925,7 +947,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
       if (asked !== run) {
         _reportLater(
           _boundTo(run, () => {
-            if (state === BIND.Live) _errorHandler(err)
+            if (state === BIND.Live) _errorHandler(err, run)
           }),
         )
       } else {

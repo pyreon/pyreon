@@ -12,6 +12,9 @@ import content from '../plugin'
 
 const DOCS = path.join(import.meta.dirname, '../../../../../docs/src')
 
+/** All pages of the docs. With coverage (`scripts/check-coverage.ts` sets the variable) CI needed 181 s for them. */
+const EVERY_PAGE_MS = process.env.PYREON_COVERAGE_RUN === '1' ? 360_000 : 60_000
+
 async function print(code: string): Promise<string> {
   const printed = await transform(code, {
     loader: 'js',
@@ -72,7 +75,7 @@ describe('compileJsx: same module as esbuild', () => {
       }
     }
     expect(different).toEqual([])
-  }, 60_000)
+  }, EVERY_PAGE_MS)
 
   it.each([
     ['spread before and after', `export default (p) => <A {...p} b={1} {...q}>x</A>`],

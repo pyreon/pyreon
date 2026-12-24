@@ -70,7 +70,7 @@ describe('useImagePicker', () => {
     vi.restoreAllMocks()
   })
 
-  it('isAvailable() is true in a DOM environment', () => {
-    expect(useImagePicker().isAvailable()).toBe(true)
+  it('supported() is true in a DOM environment', () => {
+    expect(useImagePicker().supported()).toBe(true)
   })
 })

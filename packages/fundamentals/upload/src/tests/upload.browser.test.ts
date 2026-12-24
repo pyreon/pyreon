@@ -204,7 +204,7 @@ describe('abort, pause and resume', () => {
     const start = Date.now()
 
     await until(() => settled(f!))
-    expect(f!.error()).toMatchObject({ status: 429, retryAfter: 1000 })
+    expect(f!.error()).toMatchObject({ status: 429, retryAfterMs: 1000 })
     expect((await api('/count?key=/status')).count).toBe(2)
     expect(Date.now() - start).toBeGreaterThanOrEqual(950)
     up.dispose()
@@ -229,7 +229,7 @@ describe('abort, pause and resume', () => {
     expect(a!.error()).toMatchObject({ kind: 'network', retryable: true })
     expect(a!.attempt()).toBe(2)
     down.dispose()
-    const slow = createUploader({ transport: xhrTransport({ url: '/__u/hang', timeout: 300 }), retry: false })
+    const slow = createUploader({ transport: xhrTransport({ url: '/__u/hang', timeoutMs: 300 }), retry: false })
     const [b] = slow.add([blob(10)])
 
     await until(() => settled(b!))

@@ -88,7 +88,8 @@ export interface RecentsStorage {
 }
 
 export interface CreateCommandsOptions {
-  recents?: { max?: number; storage?: RecentsStorage }
+  /** `perUser: false`: `resetScope('user')`, at sign-out, keeps the recents. Default: it clears them, in `storage` too. */
+  recents?: { max?: number; storage?: RecentsStorage; perUser?: boolean | undefined }
   groups?: readonly CommandGroup[]
   /** Called when a command run by a shortcut fails. Default: a `[Pyreon]` error on the console (development only). */
   onError?: (error: unknown, command: Command) => void

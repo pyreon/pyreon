@@ -1,31 +1,65 @@
 ---
 title: Upgrading to 1.0
-description: What to change in your app from Pyreon 0.54 to 0.56, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
+description: What to change in your app for each Pyreon release from 0.55 to 0.60, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to **0.56**, on the way to 1.0. The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) cover 0.55. [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each change of 0.56 with its reason, a before-and-after example and the step to take. For the releases after that, read their posts: [0.57](/blog/pyreon-0-57), [0.58](/blog/pyreon-0-58) and [0.59](/blog/pyreon-0-59). From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)).
+This page says what to change in your app when you raise Pyreon, one section per release. Start at the version you have, then work through the sections after it, in order:
 
-**On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
+- on 0.59.1: [Upgrading from 0.59.1 to 0.60](#upgrading-from-0591-to-060)
+- on 0.59.0: [Upgrading from 0.59.0 to 0.59.1](#upgrading-from-0590-to-0591)
+- on 0.58: [Upgrading from 0.58 to 0.59](#upgrading-from-058-to-059)
+- on 0.57: [Upgrading from 0.57 to 0.58](#upgrading-from-057-to-058)
+- on 0.56: [Upgrading from 0.56 to 0.57](#upgrading-from-056-to-057)
+- on 0.55: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056)
+- on 0.54: the changes of 0.55, from the [summary](#summary) to [Smaller behaviour changes](#smaller-behaviour-changes)
+
+You can install 0.60 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
+
+1. **Update all `@pyreon/*` packages together**, to [one version](#one-version-for-every-package).
+2. **Check what your guards return.** Only `true`, `false`, nothing or a path [is an answer](#a-guard-answers-with-true-false-or-a-path).
+3. **Remove old options from `cacheMiddleware`.** Since 0.57 it [applies only the `rules` you pass](#caching-and-locales-in-057).
+4. **Look for loaders that read `request`.** Their pages [are not cached any more](#a-loader-that-reads-ctxrequest-makes-its-page-per-visitor).
+5. **Move functions out of `zero({ … })`** into your [server entry](#server-functions-belong-in-the-server-entry). The build names each of them.
+6. **Decide which pages load their data before the click.** Since 0.59.1 a link [loads only the code](#a-prefetch-loads-code-not-data).
 
 Each change says which `pyreon upgrade` codemod handles it, or that it is **by hand**. A codemod only makes edits that keep behaviour the same. Changes that alter behaviour, or that a codemod cannot make safely, are by hand: the type checker or a `[Pyreon]` dev warning points at most of them.
 
 On an older version than 0.54? The same command also runs the codemods of the releases you skip (every codemod introduced after your lowest `@pyreon/*` version), so you can upgrade in one step. Read those releases' changelogs too: the [codemod table](/docs/cli#upgrade-codemods) lists what they migrate.
 
+From 1.0 on, a breaking change to a Stable package ships only in a major release. See [Stability, Versioning & Direction](/docs/stability-and-direction).
+
 ## How to upgrade
 
-1. **Check the platform floors.** Pyreon 1.0 needs Node.js 22 or later (or Bun 1.3 or later); browsers at Baseline 2024; iOS 17 and Android `minSdk` 26 for the native targets. See the [support matrix](/docs/stability-and-direction#support-matrix).
+1. **Check the platform floors.** Pyreon needs Node.js 22 or later (or Bun 1.3 or later); browsers at Baseline 2024; iOS 17 and Android `minSdk` 26 for the native targets. See the [support matrix](/docs/stability-and-direction#support-matrix).
 2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact --write  # apply
-   npm install                                                  # or bun install / pnpm install
+   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+   npm update                                                   # or bun install / pnpm install / yarn install
    ```
 
-   The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
+   With npm, take `npm update` and not `npm install`. The packages of your lockfile still ask for each other in the old version, so `npm install` can stop with `ERESOLVE`. `npm update` also raises your other packages, within the ranges in your `package.json`. To raise only ours, run `npm uninstall` with the names of all your `@pyreon/*` packages, then `npm install` with the same names in the new version, and `npm install -D` for those of your `devDependencies`.
+
+   The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary) and [0.60](#060-summary).
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 5. **Rebuild your iOS and Android apps.** Their code is generated from your source at build time, so every Pyreon update reaches them with a new build (`pyreon-native build`) and a new release of the app.
+
+### The versions are raised already
+
+The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-concept` reads the types of the version you come from. If you raised the versions by hand, or installed first, go back one step. Your source files need no change for that.
+
+1. Take `package.json` and the lockfile from the commit before you raised them, for example `git checkout <commit> -- package.json bun.lock`. In a workspace, take the `package.json` of each package.
+2. Install, so that the old packages are in `node_modules`.
+3. Run the upgrade from the new CLI, and name the version:
+
+   ```bash
+   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write
+   ```
+
+   Without `--to` the command goes to the highest version it finds in the project, which can be the old one again. The `pyreon` in `node_modules` can be the old one too, and does not have the new codemods.
+4. Install again, with npm by `npm update`.
 
 ## Summary
 
@@ -34,18 +68,14 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Node.js 22 and the other platform floors](#platform-floors) | all | by hand |
 | [One version for every package](#one-version-for-every-package) | all | `pyreon upgrade --exact` |
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
-| [`EVENT_HANDLER_ATTRS` is removed](#event_handler_attrs-is-removed) | core | by hand |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
-| [A computed resolves context where it was created](#a-computed-resolves-context-where-it-was-created) | reactivity, runtime-dom, runtime-server | by hand, rarely needed |
 | [Compiled refs run after children and attributes](#compiled-refs-run-after-children-and-attributes) | compiler, runtime-dom | by hand (recompile libraries) |
-| [An element that shows only signals waits for its mount](#an-element-that-shows-only-signals-waits-for-its-mount) | compiler, core, runtime-dom | by hand (recompile libraries) |
 | [An error reaches the `<ErrorBoundary>` that encloses it](#an-error-reaches-the-errorboundary-that-encloses-it) | core, runtime-dom | by hand |
-| [A write no longer throws the error of a reader](#a-write-no-longer-throws-the-error-of-a-reader) | reactivity, runtime-dom | by hand |
 | [Server island names are validated](#server-island-names-are-validated) | server | by hand |
 | [Money uses ISO 4217 digits and codes](#money-uses-iso-4217-digits-and-codes) | money | by hand |
 | [Calendar business hours default to a Saturday and Sunday weekend](#calendar-business-hours-default-to-a-saturday-and-sunday-weekend) | calendar | by hand |
@@ -53,7 +83,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [The `pyreon` bin moved; importing `@pyreon/cli` runs nothing](#the-pyreon-bin-moved) | cli | by hand |
 | [Native router stack elements carry no query](#native-router-stack-elements-carry-no-query) | native-router-swift, native-router-kotlin | by hand |
 | [Android remote images use Coil 3](#android-remote-images-use-coil-3) | native-cli, create-multiplatform | by hand |
-| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom, runtime-server | by hand, rarely needed |
+| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom | by hand, rarely needed |
 
 ## Everyone
 
@@ -72,15 +102,19 @@ deploymentTarget:
 
 ### One version for every package
 
-Every `@pyreon/*` package depends on the others at **exactly** its own version (`"@pyreon/core": "0.59.1"`, not `^…`), because packages share internals that change in any release. An install that mixes versions gets duplicate copies of stateful packages (core, router, styler) and fails at runtime. `pyreon upgrade --exact --write` sets every `@pyreon/*` dependency in your `package.json` to the same version; `pyreon info` reports any skew left in the installed tree.
+Raise all `@pyreon/*` packages to the same version together. They share internals that change in any release. From 0.60 on, every package therefore asks for the others in the **exact** version of the same release, without a `^`; in older versions many of them do, among them `@pyreon/zero`, `@pyreon/server` and `@pyreon/router`.
+
+- **To raise them**, run `pyreon upgrade` with `--to` and `--write`, and then `npm update`, as in [How to upgrade](#how-to-upgrade). For a release that fits the `^` ranges in your `package.json`, which is a patch release before 1.0, `npm update` alone is enough. `pyreon info` reports any package that is left behind.
+- **One package alone** can be refused, also with `npm install @pyreon/zero@latest`: npm keeps the others from your lockfile and stops with `ERESOLVE`. Bun installs a second copy of a package beside the first, and two copies of a package that keeps state (core, router, styler) fail at runtime.
+- **To add a package**, run `npx @pyreon/cli@latest add query`: it installs the version your project has. With your package manager alone, name that version yourself, because without one you get the newest.
 
 ```jsonc
 // before
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "0.59.1",
-"@pyreon/router": "0.59.1"
+"@pyreon/core": "0.60.0",
+"@pyreon/router": "0.60.0"
 ```
 
 ## Core and runtime
@@ -93,14 +127,14 @@ Exports that were never public API left the main entries for subpaths with no se
 // before
 import { _resetIdCounter } from '@pyreon/core'
 import { _resetHotkeys } from '@pyreon/hotkeys'
-import { mapCompatDomProps } from '@pyreon/core'
+import { shallowEqualProps } from '@pyreon/core'
 // after
 import { _resetIdCounter } from '@pyreon/core/internal'
 import { _resetHotkeys } from '@pyreon/hotkeys/internal'
-import { mapCompatDomProps } from '@pyreon/core/compat'
+import { shallowEqualProps } from '@pyreon/core/compat'
 ```
 
-**Codemod `internal-exports-subpath`** rewrites static imports of every `_`-prefixed export that moved (core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, primitives, solid-compat, vite-plugin, lint, store, i18n, state-tree, form, command, http, storage, document, hotkeys, toast, ambient) and of the `@pyreon/core/compat` names (`isNativeCompat`, `NATIVE_COMPAT_MARKER`, `mapCompatDomProps`, `shallowEqualProps`, `_compatProps`). `nativeCompat()` stays public on `@pyreon/core`.
+**Codemod `internal-exports-subpath`** rewrites static imports of every `_`-prefixed export that moved (core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, primitives, solid-compat, vite-plugin, lint, store, i18n, state-tree, form, command, http, storage, document, hotkeys, toast, ambient) and of the `@pyreon/core/compat` names (`isNativeCompat`, `NATIVE_COMPAT_MARKER`, `shallowEqualProps`, `_compatProps`). `nativeCompat()` stays public on `@pyreon/core`.
 
 **By hand:** internals without a `_` prefix moved too, and no codemod rewrites them. Import each from the package's `./internal` (or `./internal-server`) subpath:
 
@@ -110,17 +144,6 @@ import { mapCompatDomProps } from '@pyreon/core/compat'
 - `@pyreon/lint/internal`: `formatRuleList`, `parseRuleOptionsOverride`, `formatInitResult`, `parsePresetList`, `lintSlice`. `@pyreon/storybook/internal`: `previewPathFor`. `@pyreon/styler/internal`: `setStyleExtraction`. `@pyreon/ui-core/internal`: `getThemeEngine`, `setThemeEngine`. `@pyreon/validate/internal`: `installServerCheck`, `getServerCheck` (`uninstallServerCheck` stays on `@pyreon/validate/server`). `@pyreon/vite-plugin/internal`: the LPIH helpers, `isPyreonPackageFile`, `plainMarkerLocalNames`.
 
 The full list, name by name, is in each package's changelog for this release. The type checker reports every import that no longer resolves.
-
-### `EVENT_HANDLER_ATTRS` is removed
-
-`@pyreon/core` no longer exports the list of event-handler names. Whether an attribute name is an event handler follows from its form (`on` and letters), so ask the function:
-
-```ts
-// before
-EVENT_HANDLER_ATTRS.has(name.toLowerCase())
-// after
-isEventHandlerAttr(name)
-```
 
 ### `provide()` after a child was built is not visible to it
 
@@ -140,25 +163,6 @@ function Panel() {
 }
 ```
 
-### A computed resolves context where it was created
-
-`useContext()` inside a `computed()`, and everything that reads context when it is called (`formatNumber()`, `locale()`), now resolves at the place where the computed was created, as in an `effect()`. The server render does the same. Before, it resolved wherever the computed happened to be read. By hand: a computed created **above** a provider, or before the `provide()` call of its own component, no longer sees that provider.
-
-```tsx
-// before: `price` used the provider on the first read, and the default after the next change
-function App() {
-  const price = computed(() => formatNumber(1234.5))
-  return <GermanLocale>{() => price()}</GermanLocale>
-}
-// after: a plain function resolves where it is called; or create the computed below the provider
-function App() {
-  const price = () => formatNumber(1234.5)
-  return <GermanLocale>{() => price()}</GermanLocale>
-}
-```
-
-A computed created outside any component, one created after an `await` in an async component, and one that outlives the page that created it (a store's) resolve where they are read.
-
 ### Compiled refs run after children and attributes
 
 A compiled `ref` (written on the element or carried in a spread) now runs after its element's children and attributes are in place, as an `h()` ref always did. A child's ref fires before its parent's, and in a compiled template every ref fires once the whole template is built. A ref that read its element used to see template placeholders and attributes not yet computed; it now sees the mounted content. Most code needs no change, and code that worked around the old order can drop the workaround. Layout reads still belong in `onMount`.
@@ -171,87 +175,6 @@ A compiled `ref` (written on the element or carried in a spread) now runs after 
 ```
 
 By hand, for library authors: **recompile** a library that ships compiled Pyreon output. Output from the new compiler needs the new `@pyreon/runtime-dom`; old output keeps the old ref order on the new runtime. Both are in the same version group, so matching versions (see above) keep them aligned.
-
-### An element that shows only signals waits for its mount
-
-Compiled JSX that is a value (a `const`, a prop, a condition) is built where it stands, as before. New is that it waits for its mount when it shows only what is known: fixed text, an element, a component, and signals that the same file makes with `signal()`, like `<b>{count()}</b>`. Such an element follows its signals after it was hidden and shown again, leaves nothing behind when it is never shown, and is two elements when it is used twice. [When an Element Is Built](/docs/compiler#when-an-element-is-built) has the whole rule.
-
-By hand:
-
-- **A ref on such an element** is set at the mount.
-
-  ```tsx
-  const box = <div ref={ref}>Total</div>
-  ref.current // before: the element; after: null until `box` is on the page
-  ```
-
-  A component inside such an element runs at the mount as well. With server rendering both were so after a reload already.
-
-- **A row with a `key` and the content of a component** are built at the mount, before and after. A call in a row that counts, like `{format(sum.total)}`, sees the last value there. Work the value out above the JSX, which is right everywhere:
-
-  ```tsx
-  const rows = items.map((item) => {
-    sum.total += item.price
-    const total = format(sum.total)
-
-    return <li key={item.id}>{total}</li>
-  })
-  ```
-
-  The compiler warns about it (`variable-read-late`), now also for an object, an array, a `Map` and a `Set` of the component, and in braces that become a function.
-
-- **A built-in method** of a string or an array that the file made, like `{path.join('/')}`, is a plain value and shows the one of its line.
-
-- **A hook called inside JSX** can run after the setup, in the content of a component for example. Call it above the JSX.
-
-  ```tsx
-  const link = <a href={useHref()}>Home</a> // in `<Show>` or a fragment: outside the setup
-  const href = useHref() // in the setup
-  const link = <a href={href}>Home</a>
-  ```
-
-  What a component returns is still built in its setup, also when it was a variable first (`return link`).
-
-- **An id made in the JSX of a component's child** can differ between the server and the browser. In `<Card><label {...idProps()}>Name</label></Card>`, where `idProps()` calls `createUniqueId()`, the server makes the id where the JSX stands and the browser when the label is mounted, after the ids of `Card`. Make ids in the component's setup.
-
-  ```tsx
-  const name = idProps() // in the setup: the same id on both sides
-  return <Card><label {...name}>Name</label></Card>
-  ```
-
-- **A plain part next to a signal in one text** keeps its value in an element that is a `const`, a prop or a row without a `key`. Before, it was read again whenever the signal beside it changed. That was an accident: `{state.count}` alone never followed the store. Write an accessor, as [everywhere in JSX](/docs/reactivity#reading-a-store-in-jsx).
-
-  ```tsx
-  const el = <p>{state.count} {name()}</p> // the `state.count` of this line
-  const el = <p>{() => state.count} {name()}</p> // live
-  ```
-
-- **A library compiled with 0.59 or older** has to be built again: its output can import `_lc`, which `@pyreon/core` no longer exports. The error names the library's file, for example:
-
-  ```text
-  # vite build
-  [MISSING_EXPORT] "_lc" is not exported by "node_modules/@pyreon/core/lib/index.js".
-     ╭─[ node_modules/some-library/lib/index.js:1:10 ]
-
-  # Node.js and the browser
-  SyntaxError: The requested module '@pyreon/core' does not provide an export named '_lc'
-  ```
-
-  Update the library to a version built with the new compiler, or rebuild it if it is yours. Until there is one, stay on 0.59 for all `@pyreon/*` packages.
-
-### An effect that writes what it has read runs again after its first run
-
-The effect runs again after its first run, not in the middle of it. So the code after the write still sees what this run has read, and the cleanup of the first run comes before the second run. Later runs always worked this way.
-
-```tsx
-const step = signal(0)
-effect(() => {
-  const now = step()
-  if (now === 0) step.set(1)
-  log(now)
-})
-// before: 1, 0; after: 0, 1
-```
 
 ### An error reaches the `<ErrorBoundary>` that encloses it
 
@@ -266,43 +189,9 @@ effect(() => {
 <ErrorBoundary fallback={FeedError}><Feed /></ErrorBoundary>
 ```
 
-A part of the page that throws, or calls `notFound()`, while the page is hydrated now shows the fallback of its boundary, as on a fresh mount. Before, the server's content stayed, and what stood behind the part no longer followed its signals. An error in a row of a `<For>`, in a row of a `.map()` that has a key or stands directly in a component, or in an element that also holds a component, still does not reach the boundary.
+An error with no enclosing boundary is reported to `registerErrorHandler` and logged in development. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
 
-In stream mode, a `notFound()` inside a `<Suspense>`, with the `<NotFoundBoundary>` around it, answers 200: the server sends the fallback of the `<Suspense>`, and the not-found page appears in the browser. A component that calls `notFound()` there already did that. New is that it goes for one directly in an element too, `<Suspense fallback={…}><p>{() => notFound()}</p></Suspense>`. For a 404, call `notFound()` in the route's loader. The fallback of an `<ErrorBoundary>` around a `<Suspense>` appears in the browser in the same way.
-
-An error with no enclosing boundary is printed and reported to `registerErrorHandler`. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
-
-### A write no longer throws the error of a reader
-
-`count.set(1)` threw when a binding of the page or a `subscribe()` listener that reads `count` failed. Now that error goes to the error handler, as an error in an `effect()` always did, and the write returns. By hand: move what a `catch` around a write did into the handler.
-
-```ts
-// before
-try {
-  count.set(1)
-} catch (err) {
-  report(err) // a listener or a binding failed
-}
-// after: once, where the app starts
-setErrorHandler(report)
-```
-
-A test that expects the throw collects the errors instead:
-
-```ts
-const errors: unknown[] = []
-setErrorHandler((err) => errors.push(err))
-
-count.set(1)
-
-expect(errors).toHaveLength(1)
-```
-
-A test that says `expect(() => count.set(1)).not.toThrow()` now passes also when a binding fails. Look at the collected errors there as well.
-
-The code inside a `batch()` still throws at its caller, and a component that fails while it is built still fails in its mount.
-
-In a browser, the error of a reader is reported like any uncaught error when no `setErrorHandler()` takes it, so monitoring that listens on `window` sees it. An error in an `effect()` was only printed before: after the upgrade your monitoring can list errors that were always there. With `setErrorHandler()` the handler gets them all, and nothing is reported to `window`. An app that passes errors to its monitoring with `registerErrorHandler()` and also lets the monitoring listen on `window` hears of such an error on both ways, with the same error object; `setErrorHandler(() => {})` leaves only the first. A `redirect()` or `notFound()` that nothing takes is printed and never reported.
+From 0.59 on, a boundary also works while the server renders, and `redirect()` and `notFound()` pass through it: see [`<ErrorBoundary>` works on the server](#errorboundary-works-on-the-server).
 
 ## Router and data loading
 
@@ -323,7 +212,7 @@ A destructure (`const { title } = useLoaderData()`) or a read of `data()` into a
 
 ### A query-only navigation keeps the page mounted
 
-A navigation that changes only the query or the hash no longer remounts the route component, on `push`, `replace`, Back/Forward, nested layouts and tab stacks. The page's `params`, `query` and `meta` props are live instead. It still remounts when its params or its loader key change. By hand: code that read the query **once** in the body stops updating; read it reactively.
+A navigation that changes only the query or the hash no longer remounts the route component, on `push`, `replace`, Back/Forward, nested layouts and tab stacks. The page's `params`, `query` and `meta` props are live instead. It still remounts when its params change, or when the `loaderKey` you gave the route changes. By hand: code that read the query **once** in the body stops updating; read it reactively.
 
 ```tsx
 // before: re-ran on every ?page= change because the page remounted
@@ -338,7 +227,7 @@ function Results(props: { query: { page?: string } }) {
 }
 ```
 
-Alternatively, give a query-dependent route a `loaderKey` that includes the query, which remounts the page per key. A `replace()` that changes only the query now defaults to `{ scroll: false, viewTransition: false }`; pass `{ scroll: true }` to keep the old scroll-to-top. `useSearchParams` setters and `@pyreon/url-state` writes pass both as `false`.
+Alternatively, give a query-dependent route a `loaderKey` that includes the query, which remounts the page per key. A `replace()` that changes only the query now defaults to `{ scroll: false, viewTransition: false }`; pass `{ scroll: true }` to keep the old scroll-to-top. Writes of `@pyreon/url-state` pass both as `false`.
 
 ### Server island names are validated
 
@@ -382,7 +271,7 @@ import { toast } from '@pyreon/toast'
 const count = () => toast.list().length
 ```
 
-In tests, use `clearToasts`, `getToasts`, `expectToast` and `findToast` from `@pyreon/testing/toast`.
+In tests, use `getToasts`, `expectToast` and `findToast` from `@pyreon/testing/toast`; the `@pyreon/testing/vitest` setup file clears the queue after each test.
 
 ### Ambient test hooks lose the underscore
 
@@ -510,7 +399,6 @@ A hosted page that waited for the bridge by polling can wait for the `pyreonread
 These need action only if your code depends on the old behaviour:
 
 - **`@pyreon/validate` `email()`** accepts internationalised domains (`jan@müller.de`, punycode TLDs such as `xn--p1ai`) at every precision, and `rfc5322` refuses a domain label longer than 63 characters.
-- **Server HTML** has a name that is in no standard in lower case, as the browser does: `dataTestId` is `datatestid`, not `data-test-id`. Write data attributes with their dashes.
 - **Hydration** recovers from a server/client mismatch without leaving its range. A value that renders nothing (`null`, `false`, `''`) over server content now removes that content and reports the mismatch in development.
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 
@@ -523,14 +411,14 @@ For everything else, including fixes and new features, read the package changelo
 ```bash
 npx @pyreon/cli@latest upgrade --to 0.56.0 --exact          # dry run: the version plan
 npx @pyreon/cli@latest upgrade --to 0.56.0 --exact --write  # apply
-npm install                                                  # or bun install / pnpm install
+npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
 ### 0.56 summary
 
 | Change | Packages | Who has to act |
 | --- | --- | --- |
-| [A `QueryClient` is request-scoped on the server](#a-queryclient-is-request-scoped-on-the-server) | query | custom servers that prefetch or `dehydrate` outside the render; apps whose API routes, actions or middleware use the module client |
+| [A `QueryClient` is request-scoped on the server](#a-queryclient-is-request-scoped-on-the-server) | query | custom servers that prefetch or `dehydrate` outside the render; startup code and background jobs that use the module client |
 | [Server-only code leaves browser bundles: the `pyreon-server` condition](#server-only-code-leaves-browser-bundles-the-pyreon-server-condition) | query, vite-plugin | builds of server code that resolve browser conditions without `@pyreon/vite-plugin` |
 | [`vite` is a peer dependency of Zero](#vite-is-a-peer-dependency-of-zero) | zero, zero-cli, zero-content, atlas, loom | apps that did not declare `vite` themselves |
 | [Google Fonts no longer fall back to the CDN](#google-fonts-no-longer-fall-back-to-the-cdn) | zero | builds without network access to Google Fonts |
@@ -580,7 +468,7 @@ return page(html, state)
 By hand, check three more things:
 
 - **Import `QueryClient`, `QueryCache`, `MutationCache` and `dehydrate` from `@pyreon/query`**, not `@tanstack/query-core`: TanStack's own classes and `dehydrate` are not request-scoped.
-- **API routes, server actions and middleware** run outside the request in 0.56. A module-level client there is still one cache for every caller. Create a client per call (`new QueryClient()`), or wrap the code in `runWithRequestContext` (example in [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data)).
+- **API routes, server actions and middleware** under `createHandler` and Zero have a client of their own for each request, so they can use the module-level client. The page renders in a separate scope and does not see that client: pass data to the page through `ctx.locals`. Code outside any request (startup, background jobs, a custom server) creates its own `new QueryClient()`, or runs in `runWithRequestContext` (example in [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data)).
 - **Public data every request may read** (site configuration, navigation) now has to be shared on purpose: memoise the value at module scope, or keep it in a second client created with `shareAcrossRequests: true`. A startup prefetch into your normal client no longer reaches pages. See [public data for every request](/docs/query#public-data-for-every-request).
 
 #### Server-only code leaves browser bundles: the `pyreon-server` condition
@@ -693,7 +581,7 @@ createAuth({
 
 #### The server detects the locale with `matchLocale`
 
-**Why.** The server and the device should pick the same language for the same person. `@pyreon/i18n` gains `preferredLocales()` (the user's languages, on the web, iOS and Android) and `matchLocale(requested, supported, defaultLocale)`, which ranks by the Unicode CLDR data behind ICU's `LocaleMatcher` (likely scripts and regions, parent locales, language aliases). Zero's `detectLocaleFromHeader`, which `i18nRouting` uses on `Accept-Language`, now delegates to the same `matchLocale`. It used to match the exact tag, then the first configured locale with the same base language.
+**Why.** The server and the device should pick the same language for the same person. `@pyreon/i18n` gains `preferredLocales()` (the user's languages, on the web, iOS and Android) and `matchLocale(requested, supported, defaultLocale)`, which ranks by the Unicode CLDR data behind ICU's `LocaleMatcher` (likely scripts and regions, parent locales, language aliases). Zero's `detectLocaleFromHeader`, which reads `Accept-Language`, now delegates to the same `matchLocale`. (In 0.56, `i18nRouting` calls it, in the dev server only. Since 0.57, `zero({ i18n })` does, [in production too](#the-production-server-picks-the-visitors-locale).) It used to match the exact tag, then the first configured locale with the same base language.
 
 **What changes.** Only apps that configure several variants of one language, or a script variant, can detect a different locale for the same header (the default locale is `en` in every row):
 
@@ -745,7 +633,7 @@ useHead({ htmlAttrs: { class: 'dark' } })
 
 **Why.** `mode: 'stream'` sent the template's `<head>` before rendering and rendered with no head context, so every `useHead()` was dropped: the wrong `<title>`, and no `description`, `robots` or OpenGraph tags for crawlers and link previews.
 
-**What changed.** The first chunk now waits for the render's first flush point (the shell's first real wait, its first 4 KB, or the end of the shell) and carries every `useHead()` registered by then. Later registrations arrive as a small inline script that only browsers run. **By hand:** register a page's title and SEO tags before its first `await` and outside `<Suspense>`, give every inline head script its own `key` (without one an inline script is keyed by its position, so a shell script and a late boundary's first inline script share a key and both run; a script with a `src` is keyed by it), and do not set the title in a Suspense fallback. Example and the timing trade-off: [The head in a streamed page](/docs/ssr#the-head-in-a-streamed-page).
+**What changed.** The first chunk now waits for the render's first flush point (the shell's first real wait, its first 4 KB, or the end of the shell) and carries every `useHead()` registered by then. Later registrations arrive as a small inline script that only browsers run. **By hand:** register a page's title and SEO tags before its first `await` and outside `<Suspense>`, from 0.58 on, give every inline head script its own `key` (without one an inline script is keyed by its position, so a shell script and a late boundary's first inline script share a key and both run; a script with a `src` is keyed by it), and do not set the title in a Suspense fallback. Example and the timing trade-off: [The head in a streamed page](/docs/ssr#the-head-in-a-streamed-page).
 
 Two smaller changes for code that uses `renderToStream` directly: it takes two new options, `shellPrefix` and `interleave`, and a wait inside a Suspense boundary no longer flushes the shell early (the concatenated output is the same; only the chunk boundaries move). A request aborted after a Suspense boundary started but before the shell's first flush point now gets the template document with an empty app container (before, the boundary's wait had already flushed the shell with its fallback; the client has left in both cases).
 
@@ -827,7 +715,7 @@ const appErrors: HttpMiddleware = async (req, next) => {
 }
 ```
 
-**By hand:** a middleware that used `isAbortError(e)` for "the request's own signal ended it" also checks `e instanceof TimeoutError`; code that reads `TimeoutError.timeout` handles `undefined`; put error mappers above `dedupe()` in `use`. `retry()` never replays a timeout or a cancellation, also on iOS and Android, where a connect or read timeout used to be retried. In `@pyreon/upload`, `toUploadError` maps a timeout to a retryable `timeout` error (it was a non-retryable `network` error), and a user cancel through `xhrHttpTransport` is an `AbortError`, never a failure. Details: [HTTP → Timeout vs cancellation](/docs/http#timeout-vs-cancellation-inside-a-middleware).
+**By hand:** a middleware that used `isAbortError(e)` for "the request's own signal ended it" also checks `e instanceof TimeoutError`; code that reads `TimeoutError.timeoutMs` (`timeout` before 0.60) handles `undefined`; put error mappers above `dedupe()` in `use`. `retry()` never replays a timeout or a cancellation, also on iOS and Android, where a connect or read timeout used to be retried. In `@pyreon/upload`, `toUploadError` maps a timeout to a retryable `timeout` error (it was a non-retryable `network` error), and a user cancel through `xhrHttpTransport` is an `AbortError`, never a failure. Details: [HTTP → Timeout vs cancellation](/docs/http#timeout-vs-cancellation-inside-a-middleware).
 
 #### Command palette words, errors and retry
 
@@ -901,12 +789,3523 @@ These fix bugs; they are listed because the output differs from 0.55:
 - **`@pyreon/sized-map`**: an LRU `get` on a single-entry map no longer deletes and re-inserts it. Eviction order is unchanged.
 - **Dependency floors** of `@pyreon/code`, `query`, `http`, `table`, `virtual`, `rich-text`, `zero`, `zero-content` and `create-zero` were raised to current patch and minor releases. No API changes.
 
-## Upgrading from 0.59 to 0.60
+## Upgrading from 0.56 to 0.57
 
-### `<select defaultValue>` is not in the JSX types any more
+0.57 has no codemods: every step below is by hand. If your app has route guards, start there, because a guard that only works in the browser now stops its page on the server. No peer dependency and no minimum version changes. Upgrade the versions together, then read the rows of the summary for the packages you use:
 
-**Why.** It did nothing: HTML has no such attribute, and the first option stayed selected.
+```bash
+npx @pyreon/cli@latest upgrade --to 0.57.0 --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to 0.57.0 --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+### 0.57 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [A guard that throws on the server answers 500](#a-guard-that-throws-on-the-server-answers-500) | router, server, zero | apps whose guards read `window`, `localStorage` or a browser-only store; custom servers |
+| [`setCookieSource()` no longer takes a string](#setcookiesource-no-longer-takes-a-string) | storage, runtime-server | apps that call it with a string; pages that read an `HttpOnly` cookie in a component |
+| [Pages leave as `private, no-cache`](#pages-leave-as-private-no-cache) | zero | apps that use `cacheMiddleware` (every app scaffolded with 0.56 or earlier); apps behind a CDN |
+| [`revalidate` has one meaning](#revalidate-has-one-meaning) | zero | apps with `revalidate: 0`, or a route `revalidate` that is not a plain number |
+| [The production server picks the visitor's locale](#the-production-server-picks-the-visitors-locale) | zero | apps with `zero({ i18n })` or `i18nRouting()` |
+| [The loader cache key covers the query](#the-loader-cache-key-covers-the-query) | router, zero | loaders that read `location.search`; code that builds a cache key by hand; hand-written routers |
+| [Server loaders need `serverData()` in a hand-written router](#server-loaders-need-serverdata-in-a-hand-written-router) | router | apps that call `createRouter` themselves and have `hasServerLoader` routes |
+| [Middleware sees the page URL on data requests](#middleware-sees-the-page-url-on-data-requests) | zero | middleware that matches `/_pyreon/data`; tests that expect a `302` from it |
+| [`validateSearch` is a named export](#validatesearch-is-a-named-export) | zero | route files that put it inside the default export |
+| [A conditional keeps its branch](#a-conditional-keeps-its-branch) | compiler, runtime-dom | components in a ternary or `&&` that copy a prop once |
+| [`usePayments` results name their operation](#usepayments-results-name-their-operation) | hooks | apps that wire their own store with `connect` |
+| [The native HTTP timeout covers the whole call](#the-native-http-timeout-covers-the-whole-call) | http, native-runtime-swift, native-runtime-kotlin | iOS and Android apps with transfers longer than 30 seconds |
+| [Native schemas treat `null` and a missing key as the web does](#native-schemas-treat-null-and-a-missing-key-as-the-web-does) | validation, validate, native-runtime-swift, native-runtime-kotlin | iOS and Android apps whose API leaves out `.nullable()` keys |
+
+### Guards and cookies in 0.57
+
+#### A guard that throws on the server answers 500
+
+**Why.** A guard that throws has not allowed the visit. So the server stops there.
+
+**What changed.** A guard (`beforeEnter`, `beforeEach`, or `export const guard` in a Zero route file) and a router route `middleware` run on the server for a page load. They now also run there for the data request that a client navigation sends to a route with a server loader. Their answer decides both:
+
+| On the server, the guard | The page load | The data request |
+| --- | --- | --- |
+| allows the visit | renders | sends the data |
+| returns `false` | renders nothing of the route, as before | `403`, and the navigation is cancelled |
+| returns a path, or throws `redirect()` | redirects | redirects |
+| throws `notFound()` | a bare `404`, without your not-found page | `404`, and the navigation is cancelled |
+| throws anything else | `500 Internal Server Error`, `Cache-Control: no-store` | `500`, and the navigation fails |
+
+A throw is reported to the server's `onError` with the phase `'render'`. No loader runs, ISR stores nothing, and a prerender build records the path as failed. To show your not-found page, throw `notFound()` from the route's loader instead of its guard.
+
+**By hand:** check every guard for what it does on the server. A guard that can only decide in the browser must **pass** on the server, and the data must be protected where the request is: in route middleware or in the loader.
+
+```tsx
+// src/routes/admin.tsx
+
+// before: throws on the server, where there is no `window`
+import type { NavigationGuard } from '@pyreon/router'
+
+export const guard: NavigationGuard = () => window.localStorage.getItem('role') === 'admin' || '/login'
+```
+
+```tsx
+// src/routes/admin.tsx
+
+// after
+import { isServer } from '@pyreon/reactivity'
+import type { NavigationGuard } from '@pyreon/router'
+import { requireUser } from '@pyreon/zero/session'
+
+// Runs on the server, for the page and for its data.
+export const middleware = requireUser<{ role?: string }>({
+  redirectTo: '/login',
+  check: (session) => session.get('role') === 'admin',
+})
+
+// Runs in both places, and decides in the browser only.
+export const guard: NavigationGuard = () =>
+  isServer || window.localStorage.getItem('role') === 'admin' || '/login'
+```
+
+`requireUser` needs `sessionMiddleware` in your server entry ([signed cookie sessions](/docs/zero#signed-cookie-sessions-pyreonzerosession)). A guard written as `!isServer && isAdmin()` answers `false` on the server, so every client navigation to a route with a server loader is now cancelled: write `isServer || isAdmin()`. The guard's `from` comes from the browser on a data request, so use it for navigation comfort only, never to decide access. From 0.58 on, a loader that reads the request also keeps its page out of the ISR cache ([why](#a-loader-that-reads-ctxrequest-makes-its-page-per-visitor)).
+
+**Custom servers:**
+
+- `runServerLoaders` can also return `{ kind: 'denied', status: 403 | 404 }`, `{ kind: 'guardError', error }` and `{ kind: 'prepareError', error }`. It throws when the router was created at another URL than the path it serves.
+- `renderPage` can also return `{ kind: 'guardNotFound' }`: answer 404.
+- A renderer built on `prefetchLoaderData` calls `await preloadRoute(router, path, request)` instead, which runs the guards and then the loaders, and rejects when a guard throws.
+
+Details: [the initial navigation](/docs/router#the-initial-navigation), [server loaders](/docs/zero#server-loaders).
+
+#### `setCookieSource()` no longer takes a string
+
+**Why.** The cookies come from the request being rendered.
+
+**What changed.** `setCookieSource('…')` throws a `TypeError`. Under `createHandler` and Zero, `useCookie` reads the visitor's cookies on the server with no setup. A page whose render reads a cookie depends on the visitor, so it answers `Cache-Control: private` and ISR does not store it. Pages that read no cookie are cached as before.
+
+**By hand:** under `createHandler` or Zero, delete the call. In a custom server, pass the request to the render:
+
+```tsx
+// before
+import { renderToString } from '@pyreon/runtime-server'
+import { setCookieSource } from '@pyreon/storage'
+import { App } from './App'
+
+export async function render(request: Request) {
+  setCookieSource(request.headers.get('cookie') ?? '')
+  return renderToString(<App />)
+}
+```
+
+```tsx
+// after
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { App } from './App'
+
+export async function render(request: Request) {
+  return runWithRequestContext(() => renderToString(<App />), { request })
+}
+```
+
+If your server keeps the request in a context of its own, pass an accessor once at startup: `setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')`.
+
+**Check `HttpOnly` cookies.** The server can now read them in `useCookie`, and the browser cannot. A component that renders one shows different text on the two sides. Read it in a loader or in middleware, and pass on only what the page needs. Details: [cookies on the server](/docs/storage#ssr-support).
+
+### Caching and locales in 0.57
+
+#### Pages leave as `private, no-cache`
+
+**Why.** The scaffold's `cacheMiddleware` marked every page `no-cache`, and the ISR cache does not store such a page. So ISR pages were rendered again on every request. A page's cache header now comes from its render mode.
+
+**What changed.**
+
+- Every page leaves the server as `Cache-Control: private, no-cache`, unless the page or your middleware sets the header. The ISR cache inside your server still stores and serves ISR pages.
+- `cacheMiddleware` only applies the `rules` you pass. Its options `pages`, `immutable`, `static` and `staleWhileRevalidate` are gone: passing one logs a warning and does nothing. Your deploy adapter caches the static files.
+- A `Cache-Control: public` set by middleware no longer makes ISR store a page for a request that carries a `Cookie` or `Authorization` header.
+
+**By hand:** remove `cacheMiddleware` from the server entry, or keep only its `rules`:
+
+```ts
+// src/entry-server.ts, before
+import { cacheMiddleware, securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { createServer } from '@pyreon/zero/server'
+import { routes } from 'virtual:zero/routes'
+
+export default createServer({
+  routes,
+  middleware: [securityHeaders(), cacheMiddleware({ staleWhileRevalidate: 120 }), varyEncoding()],
+})
+```
+
+```ts
+// src/entry-server.ts, after
+import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { createServer } from '@pyreon/zero/server'
+import { routes } from 'virtual:zero/routes'
+
+export default createServer({
+  routes,
+  middleware: [securityHeaders(), varyEncoding()],
+})
+```
+
+Keep the other options your entry passes, such as `apiRoutes` and `routeMiddleware`.
+
+**If a CDN should keep your ISR pages,** say so. A CDN answers without running your middleware, so turn this on only when no app-wide middleware decides who may see a page or changes it per visitor:
+
+```ts
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [
+    pyreon(),
+    zero({ mode: 'isr', isr: { revalidate: 60, sharedCache: { staleWhileRevalidate: 30 } } }),
+  ],
+})
+```
+
+`revalidateTag` and `revalidateNow` clear the cache inside your server only, so purge the CDN as well. Details: [ISR](/docs/zero#isr-incremental-static-regeneration-runtime).
+
+#### `revalidate` has one meaning
+
+**Why.** The app-wide `isr.revalidate` and a route's `export const revalidate` read the same value differently.
+
+**What changed.** Both now follow one table, and the route's value wins:
+
+| Value | Meaning |
+| --- | --- |
+| a number of seconds | fresh for that long; after that, the stored page is served while a new one renders |
+| `0` | never cached, rendered on every request |
+| `false` | cached until you revalidate it yourself |
+| left out of an `isr` block | 60 seconds |
+
+A route's value must be a number or `false` written out in the file. Anything else is a `[Pyreon]` build error that names the route. A negative or infinite number in the `isr` options is an error at startup.
+
+**By hand:**
+
+```ts
+// src/routes/news.tsx, before
+export const revalidate = 60 * 60
+// after
+export const revalidate = 3600
+```
+
+If you set `isr: { revalidate: 0 }` to always serve the stored page and refresh it in the background, use `1`. Details: [ISR in SSR apps](/docs/ssr#isr-incremental-static-regeneration).
+
+#### The production server picks the visitor's locale
+
+**Why.** Only the dev server sent a visitor from `/` to their language. Production showed everyone the default locale.
+
+**What changed.** With `zero({ i18n })`, a page load of `/` answers a `302` to the visitor's locale, in dev and in production. The locale cookie decides first, then `Accept-Language`. With the default strategy, a visitor of the default locale stays at `/`. Other URLs are never redirected, and a static site still serves the default locale at `/`. `i18nRouting()` does nothing any more and logs a warning.
+
+**By hand:** remove `i18nRouting()` and move its options into `zero({ i18n })`:
+
+```ts
+// vite.config.ts, before
+import pyreon from '@pyreon/vite-plugin'
+import zero, { i18nRouting } from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
+
+const i18n = { locales: ['en', 'de'], defaultLocale: 'en' }
+
+export default defineConfig({
+  plugins: [pyreon(), zero({ i18n }), i18nRouting({ ...i18n, cookieName: 'lang' })],
+})
+```
+
+```ts
+// vite.config.ts, after
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [pyreon(), zero({ i18n: { locales: ['en', 'de'], defaultLocale: 'en', cookieName: 'lang' } })],
+})
+```
+
+To keep serving `/` to everyone without a redirect, add `detectLocale: false`. The `LocaleStore` type of `@pyreon/zero/i18n-routing` is removed; `useLocale()` reads the locale from the URL. Details: [i18n in Zero](/docs/zero#i18n).
+
+### Routing and data in 0.57
+
+#### The loader cache key covers the query
+
+**Why.** The default key was the path and the params. A loader that reads the query got the cached result of `?page=1` for `?page=2`.
+
+**What changed.** The default key is now the path, the params and the whole query, so a loader runs again when any query parameter changes. The page stays mounted, and the new data arrives through `useLoaderData()`. With `loaderKeys: queryReadKeys()` the key covers only the parameters a loader reads through `ctx.query`: a layout's loader that reads none does not run again, and `utm_source` refetches nothing. Zero turns this on for you.
+
+**By hand:**
+
+- A loader that reads the query from `location.search` reads it from `query` instead, or gets a `loaderKey`:
+
+  ```ts
+  import type { LoaderContext } from '@pyreon/router'
+
+  // before
+  export const loader = async () => {
+    const q = new URLSearchParams(window.location.search).get('q') ?? ''
+    return (await fetch(`https://api.example.com/search?q=${encodeURIComponent(q)}`)).json()
+  }
+
+  // after
+  export const loader = async ({ query, signal }: LoaderContext) => {
+    const q = encodeURIComponent(query.q ?? '')
+    return (await fetch(`https://api.example.com/search?q=${q}`, { signal })).json()
+  }
+  ```
+
+- Code that calls `router.invalidateLoader()` with a default key it built itself passes a predicate, or the route gets a `loaderKey`:
+
+  ```ts
+  // before
+  router.invalidateLoader('/search:{}')
+  // after: every cached query of /search
+  router.invalidateLoader((key) => key.startsWith('/search:'))
+  ```
+
+  A key starts with the `path` as the route record has it. For a nested record with `path: 'search'`, that is `search:`.
+
+- A router you create yourself passes `queryReadKeys()` if its layouts have loaders. The example is in the next section.
+
+Details: [loader cache](/docs/router#loader-cache).
+
+#### Server loaders need `serverData()` in a hand-written router
+
+**Why.** The code that asks the server for loader data is now a separate value, so an app without server loaders does not ship it.
+
+**By hand:** only if you call `createRouter` yourself and have routes with `hasServerLoader`. Zero's generated routes already do this. Without it, a navigation to such a route fails with a `[Pyreon Router]` error that names the fix.
+
+```ts
+import { createRouter, queryReadKeys, serverData } from '@pyreon/router'
+import { routes } from './routes'
+
+// before
+export const router = createRouter({ routes, mode: 'history' })
+
+// after
+export const router = createRouter({
+  routes,
+  mode: 'history',
+  serverData: serverData(),
+  loaderKeys: queryReadKeys(),
+})
+```
+
+Details: [server loaders in the router](/docs/router#server-loaders-single-fetch).
+
+#### Middleware sees the page URL on data requests
+
+**Why.** A client navigation to a route with a server loader asks `/_pyreon/data` for the data. Middleware sees the address of the page for it, so one rule covers a page and its data.
+
+**What changed.** `ctx.url` and `ctx.path` now show the page. A redirect from middleware reaches the client as `{ "redirect": { "to", "status" } }` with status 200, and the router follows it. Any other answer, such as a 401 page, makes the browser load the page as a document.
+
+**By hand:** middleware that looked for `/_pyreon/data` uses `dataRequestOf(ctx)`. It returns `null` for a normal request. `requestUrl(ctx)` gives the address the request was sent to.
+
+```ts
+import type { MiddlewareContext } from '@pyreon/server'
+import { dataRequestOf } from '@pyreon/zero/server'
+
+// before
+export const countPageViews = (ctx: MiddlewareContext) => {
+  if (ctx.url.pathname.startsWith('/_pyreon/data')) return
+  console.log('page view', ctx.url.pathname)
+}
+
+// after
+export const countPageViews = (ctx: MiddlewareContext) => {
+  if (dataRequestOf(ctx)) return
+  console.log('page view', ctx.url.pathname)
+}
+```
+
+A test that expected a raw `302` from `/_pyreon/data` checks the JSON answer instead.
+
+#### `validateSearch` is a named export
+
+**Why.** The router needs the validator before the page's code has loaded. Inside the default export it was never read, and `useValidatedSearch()` was always `{}` in a file-routed app.
+
+**By hand:** export it by name. A `validateSearch` that exists only inside the default export is now a build error that names the file.
+
+```tsx
+// src/routes/search.tsx
+import { useValidatedSearch } from '@pyreon/router'
+
+export const validateSearch = (raw: Record<string, string>) => ({ page: Number(raw.page ?? 1) })
+
+export default function SearchPage() {
+  const search = useValidatedSearch<{ page: number }>()
+  return <p>Page {search().page}</p>
+}
+```
+
+If you exported it by name before, it now starts to work: guards and components see the validated values. Details: [route module exports](/docs/zero#route-module-exports).
+
+### Components and hooks in 0.57
+
+#### A conditional keeps its branch
+
+**Why.** `{n() > 5 ? <input /> : <span />}` built a new input whenever `n` changed, even from 6 to 7, and the typed text was lost.
+
+**What changed.** A compiled `{test ? <A /> : <B />}` or `{test && <A />}` now keeps the branch on screen until the condition changes between true and false. A component in that branch is no longer created again on every change.
+
+**By hand:** a component that copies a prop once, in a destructure or a `const`, used to get the new value because it was created again. Read the prop where you use it:
+
+```tsx
+import { signal } from '@pyreon/reactivity'
+
+const n = signal(6)
+
+// before: `value` is read once and now stays at 6
+function Badge({ value }: { value: number }) {
+  return <b>{value}</b>
+}
+
+// after
+function Badge(props: { value: number }) {
+  return <b>{props.value}</b>
+}
+
+export const Score = () => <p>{n() > 5 ? <Badge value={n()} /> : <span>low</span>}</p>
+```
+
+Not every shape is kept. A branch that reads a member while it is built (`id={row.id}`), a nested ternary, and `||` or `??` still build the branch again.
+
+#### `usePayments` results name their operation
+
+**Why.** A slow restore could clear the error of a newer purchase, because a result did not say which operation it belonged to.
+
+**What changed.** Each purchase, restore and catalog load starts with a token, and its result is reported with that token. **An app that uses `connectStore()` needs no change.**
+
+**By hand:** an app that wires its own store with `connect`:
+
+```ts
+import { usePayments } from '@pyreon/hooks'
+import { store } from './store'
+
+const pay = usePayments()
+
+// before
+pay.connect(() => ({
+  purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id), (e) => pay.purchaseFailed(String(e))),
+  restore: () => store.restorePurchases().then((ids) => pay.restored(ids), (e) => pay.purchaseFailed(String(e))),
+}))
+store.products().then((products) => pay.productsLoaded(products))
+
+// after
+pay.connect(() => ({
+  purchase: (p) =>
+    store.buy(p.productId).then(() => pay.purchaseSucceeded(p), (e) => pay.purchaseFailed(p, String(e))),
+  restore: (r) =>
+    store.restorePurchases().then((ids) => pay.restored(r, ids), (e) => pay.restoreFailed(r, String(e))),
+}))
+const load = pay.productsStarted()
+store.products().then((products) => pay.productsLoaded(load, products), (e) => pay.productsFailed(load, String(e)))
+```
+
+Use `entitled(ids)` for ownership that nobody asked for just now, such as a check at app start. Swift and Kotlin code uses the same names. Details: [`usePayments`](/docs/hooks#usepayments).
+
+### Native targets in 0.57
+
+#### The native HTTP timeout covers the whole call
+
+**Why.** On the web, `timeoutMs` in `@pyreon/http` limits the whole call. On iOS it only limited the time without any data, and on both platforms each retry started a new one.
+
+**What changed.** The default of 30 seconds is now the limit for the whole call on iOS and Android, with every retry and every wait between them. A call that takes longer fails with `PyreonHttpTimeoutError`.
+
+**By hand:** give long uploads and downloads their own limit, as a number written in the source, or `false` for none:
+
+```ts
+import { createHttp } from '@pyreon/http'
+
+const api = createHttp({ baseUrl: 'https://api.example.com' })
+
+// before: on iOS this could run for minutes
+export const uploadVideo = api.endpoint('POST /videos')
+// after
+export const uploadVideo = api.endpoint('POST /videos', { timeoutMs: 300_000 }) // `timeout` before 0.60
+```
+
+Swift or Kotlin code that catches the platform's own timeout error for these calls catches `PyreonHttpTimeoutError` instead. Details: [timeouts](/docs/http#timeout-vs-cancellation-inside-a-middleware).
+
+#### Native schemas treat `null` and a missing key as the web does
+
+**Why.** The same schema accepted different JSON on the web and on a device.
+
+**What changed on iOS and Android.**
+
+- `.nullable()` accepts `null` and still needs the key. A **missing** key now fails.
+- `.nullish()` and `.nullable().optional()` accept both.
+- `.default(value)` fills in a missing key.
+- On Android, a list with an element of the wrong type fails in `parse`, not later when you read it.
+
+**By hand:** if your API leaves a key out instead of sending `null`, say so in the schema:
+
+```ts
+import { s } from '@pyreon/validate'
+
+// before
+export const Pet = s.object({ name: s.string(), tag: s.string().nullable() })
+// after: `tag` may be null or missing
+export const Pet = s.object({ name: s.string(), tag: s.string().nullish() })
+```
+
+Swift or Kotlin code that catches `PyreonSchemaError.missingOrWrongType` (`MissingOrWrongType`) catches `missing` and `wrongType` (`Missing`, `WrongType`).
+
+### New in 0.57
+
+- `currentRequest()` from `@pyreon/server` returns the request your server code runs in. Reading it while a page renders makes that page per-visitor. See [`currentRequest`](/docs/reference/server#currentrequest-function).
+- `createApp`, `startClient` and `startClientLazy` take `onError`, which hears of every failed navigation. Without it, Zero logs them. See [the client entry](/docs/zero#special-files).
+- `lazyValidateSearch()` loads a search validator together with its page, for a router you write yourself. In 0.60 it is named `lazySearch()`.
+- `aiPlugin()` also writes `/.well-known/openapi.yaml` in a build. See [other build-time plugins](/docs/zero#other-build-time-plugins).
+- `create-zero` writes an `AGENTS.md` by default, and `@pyreon/mcp` describes each of its tools to your assistant. See [AI tooling](/docs/create-zero#ai-tooling).
+
+### Fixes in 0.57 that change output
+
+- **Theme and locale on the server.** `setTheme`, `setSSRThemeDefault` and `setLocale` called during a request affect that request only. Called at startup, they set the default for every request.
+- **Error handlers.** `registerErrorHandler` called during a server request hears only that request's errors and is removed when it ends. Register a handler for the whole server at startup.
+- **Failed data requests.** When the data of a client navigation cannot be loaded, `push()` rejects, the target page does not appear, and `loading()` goes back to `false`. An answer that is a page instead of data loads as a document.
+- **Back and Forward.** A step that throws is reported to `onError`, and the URL returns to the page on screen.
+- **Compiler.** JSX in a parameter default, a decorator or a TypeScript `namespace` is compiled like any other JSX, so its signals stay live.
+
+## Upgrading from 0.57 to 0.58
+
+0.58 has no codemods. The two changes to check first are loaders that read the request, and server actions you call directly. No peer dependency and no minimum version changes. Upgrade the versions together:
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.58.0 --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to 0.58.0 --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+### 0.58 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [A loader that reads `ctx.request` makes its page per-visitor](#a-loader-that-reads-ctxrequest-makes-its-page-per-visitor) | router, runtime-server, zero, zero-content | ISR pages whose loader reads or destructures `request`; apps with a session in `cacheKey` |
+| [A direct action call returns its failure](#a-direct-action-call-returns-its-failure) | zero | code that awaits an action in `try`/`catch`; callers on another origin; proxies in front of actions |
+| [A repeated query key keeps its first value](#a-repeated-query-key-keeps-its-first-value) | router, native-router-swift, native-router-kotlin | apps that relied on the last value |
+| [`useRoute()` waits for the guards](#useroute-waits-for-the-guards) | router | app shells that read `meta` or `matched` outside `<RouterView>` |
+| [A guard returns a path instead of navigating](#a-guard-returns-a-path-instead-of-navigating) | router | guards that call `push()` or `replace()` |
+| [`useStore()` is removed from `@pyreon/feature`](#usestore-is-removed-from-pyreonfeature) | feature | apps that use it; apps that import `@pyreon/store` without declaring it |
+| [Store state has a new way to the browser](#store-state-has-a-new-way-to-the-browser) | server, store | custom clients that read `window.__PYREON_STORE_STATE__` |
+| [Head tags get clearer keys](#head-tags-get-clearer-keys) | head | tests and scripts that read `data-pyreon-head`; layouts and pages that both set a canonical link |
+| [The linter reports an `id` next to `register()`](#the-linter-reports-an-id-next-to-register) | lint, form | apps that run `pyreon lint` and set their own `id` on a registered field |
+
+### Requests and actions in 0.58
+
+#### A loader that reads `ctx.request` makes its page per-visitor
+
+**Why.** What a loader reads from the request can differ for every visitor. So such a page is rendered for each request.
+
+**What changed.** When a loader, a layout loader or a server loader reads `ctx.request` while a page renders, the response is `Cache-Control: private` and ISR never stores the page. This holds with your own `cacheKey` too. Every read counts:
+
+- `new URL(ctx.request.url)`,
+- destructuring it, `({ request }) => …`, even if you do not use it,
+- spreading the context, `{ ...ctx }`,
+- passing it on, as in `getSession({ request })`.
+
+A page whose loaders never read it is cached as before.
+
+**By hand:** read the URL through `params` and `query`:
+
+```ts
+import type { LoaderContext } from '@pyreon/router'
+import { getPost } from '../posts'
+
+// before: read the request only for its URL
+export const loader = async ({ request }: LoaderContext) =>
+  getPost(new URL(request!.url).searchParams.get('id') ?? '')
+
+// after: the page stays cached
+export const loader = async ({ query }: LoaderContext) => getPost(query.id ?? '')
+```
+
+Then check these four cases:
+
+- **A redirect that depends on the visitor** (a sign-in check) belongs in route middleware. Middleware runs for every request, in front of the cache. The page stays cached as long as the middleware puts nothing about the visitor in `ctx.locals`. Zero's signed session counts as such: a visitor who has one gets a fresh page.
+- **A page that really is personal** renders on each request. Give it `export const renderMode = 'ssr'`, or keep the page the same for everyone and put the personal part in a [server island](/docs/zero#server-islands). A `cacheKey` built from the session no longer caches such pages.
+- **Preview mode:** pass the whole context, not the request. Public visitors then still get the cached page:
+
+  ```ts
+  import type { LoaderContext } from '@pyreon/router'
+  import { getCollection } from '@pyreon/zero-content'
+
+  // before
+  export const loader = async ({ request }: LoaderContext) => getCollection('blog', { request })
+  // after
+  export const loader = async (ctx: LoaderContext) => getCollection('blog', ctx)
+  ```
+
+  `isPreview(ctx)` works the same way.
+- **Code that copies a loader context** copies its property descriptors: `Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx))`.
+
+Details: [`LoaderContext`](/docs/router#loadercontext), [server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data).
+
+#### A direct action call returns its failure
+
+**Why.** The type of an action says that it can return an `ActionFailure`. In the browser, the same call threw instead, and the field errors were lost.
+
+**What changed.** For `await createPost(input)` in the browser:
+
+| The action | The call |
+| --- | --- |
+| returns a value | resolves with it (`undefined` when it returns nothing; it was `null`) |
+| returns `fail(status, data)`, or its schema refuses the input | resolves with an `ActionFailure` |
+| redirects inside the app | starts the navigation, then rejects with the redirect error |
+| throws, or middleware refuses the request | rejects; a refusal reads `[Pyreon] Action failed: HTTP <status>` |
+
+**By hand:** check the result for a failure, and let a redirect pass:
+
+```ts
+import { isActionFailure, isRedirectError } from '@pyreon/zero/actions'
+import { createPost } from './actions'
+import { showError, showFieldErrors } from './messages'
+
+// before
+export async function save(title: string) {
+  try {
+    await createPost({ title })
+  } catch (e) {
+    showError((e as Error).message) // a failed validation ended here, without its fields
+  }
+}
+
+// after
+export async function save(title: string) {
+  try {
+    const result = await createPost({ title })
+    if (isActionFailure(result)) showFieldErrors(result.data)
+  } catch (e) {
+    if (isRedirectError(e)) return // the router is already on its way
+    showError((e as Error).message)
+  }
+}
+```
+
+Three more cases:
+
+- **Files.** A direct call refuses an argument that holds a `File`, a `Blob` or `FormData`. Send files with `<Form>` or `useSubmission(action).submit(formData)`.
+- **A proxy or host in front of `/_zero/actions/*`** must let the `X-Zero-Action-Answer` response header through.
+- **A page on another origin** needs two more headers in your CORS setup:
+
+  ```ts
+  import { corsMiddleware } from '@pyreon/zero/cors'
+
+  export const cors = corsMiddleware({
+    origin: ['https://app.example.com'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Zero-Action'],
+    exposedHeaders: ['X-Zero-Action-Answer'],
+  })
+  ```
+
+Details: [calling an action directly](/docs/zero#calling-an-action-directly).
+
+### Routing in 0.58
+
+#### A repeated query key keeps its first value
+
+**Why.** `URLSearchParams.get()` returns the first value of a repeated key, and the router returned the last. Two parts of an app could read the same URL differently.
+
+**What changed.** For `/list?tag=a&tag=b`, `query.tag` is now `'a'` (it was `'b'`). This covers `parseQuery`, `useRoute().query`, the `query` of loaders and guards, and the input of `validateSearch`, on the web, iOS and Android.
+
+**By hand:** only if your app sends a key more than once. To get every value, parse the query of the URL yourself:
+
+```ts
+import { parseQueryMulti } from '@pyreon/router'
+
+// before: the router's query, which held the last ?tag=
+export const tagOf = (query: Record<string, string>) => query.tag
+// after: every ?tag= of a URL, for example ['a', 'b']
+export const tagsOf = (url: URL) => parseQueryMulti(url.search.slice(1)).tag
+```
+
+In middleware the URL is `ctx.url`; in the browser it is `new URL(window.location.href)`. Details: [`parseQueryMulti`](/docs/router#parsequerymulti).
+
+#### `useRoute()` waits for the guards
+
+**Why.** What a page is about is known once its guards have let the visitor in.
+
+**What changed.** Until the first navigation is approved, `useRoute()` and `router.currentRoute()` give the path, the params and the query, but an empty `meta` and no `matched` records.
+
+**By hand:** a header or a breadcrumb outside `<RouterView>` needs a fallback for that moment:
+
+```tsx
+import { useRoute } from '@pyreon/router'
+
+// before
+export function AppHeader() {
+  const route = useRoute()
+  return <h1>{route().meta.title}</h1>
+}
+
+// after
+export function AppHeader() {
+  const route = useRoute()
+  return <h1>{route().meta.title ?? 'My app'}</h1>
+}
+```
+
+Details: [the initial navigation](/docs/router#the-initial-navigation).
+
+#### A guard returns a path instead of navigating
+
+**Why.** Two guards that called `push()` on each other ran forever on the server.
+
+**What changed.** On the server, navigations that a guard, middleware, loader or `afterEach` starts now count towards the limit of 10 redirects. Past it, the request answers 500. (0.59 also stops such a loop in the browser.)
+
+**By hand:** return the path:
+
+```ts
+import { router } from './router'
+import { isSignedIn } from './session'
+
+// before
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !isSignedIn()) {
+    router.push('/login')
+    return false
+  }
+})
+
+// after
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !isSignedIn()) return '/login'
+})
+```
+
+Details: [redirect loops](/docs/router#redirect-loops).
+
+### Data, stores and forms in 0.58
+
+#### `useStore()` is removed from `@pyreon/feature`
+
+**Why.** Its `items` and `loading` were never filled, so `select(id)` found nothing. The rows are already in the query cache.
+
+**By hand:** keep the selected id in a signal:
+
+```tsx
+import { computed, signal } from '@pyreon/reactivity'
+import { posts } from './features'
+
+// before
+const { store } = posts.useStore()
+store.select('42')
+store.selected()?.title
+store.clear()
+
+// after
+const list = posts.useList()
+const selectedId = signal<string | null>(null)
+const selected = computed(() => list.data()?.find((post) => post.id === selectedId()))
+selectedId.set('42')
+selected()?.title
+selectedId.set(null)
+```
+
+`store.items()` becomes `list.data()`, and `store.loading()` becomes `list.isPending()`. For the full record, use `posts.useById(selectedId)`, which sends its own request. The `FeatureStore` type is gone as well. `@pyreon/feature` no longer installs `@pyreon/store`: if you import that package, add it to your `package.json`. Details: [selection](/docs/feature#selecting-a-record-from-a-list).
+
+#### Store state has a new way to the browser
+
+**Why.** Only pages rendered as a string sent their store state. A streamed page sent none, so its stores started empty in the browser.
+
+**What changed.** The server sends store state in both modes, through scripts that `@pyreon/store` reads by itself. `renderPage` no longer writes `window.__PYREON_STORE_STATE__`.
+
+**By hand:** only if your own client code read that variable. Delete these lines. A file that uses a store imports `@pyreon/store`, and that import picks up the state:
+
+```ts
+// before
+import { hydrateStores } from '@pyreon/store'
+
+declare global {
+  interface Window {
+    __PYREON_STORE_STATE__?: unknown
+  }
+}
+hydrateStores(window.__PYREON_STORE_STATE__)
+```
+
+A fully custom server can still write the result of `dehydrateStores()` itself and call `hydrateStores()` in the browser. Streamed pages now carry the state of every store the request used, so check that a store with private values is defined with `{ ssr: false }`. Details: [sending store state to the browser](/docs/store#sending-store-state-to-the-browser), [keeping a store out of the page](/docs/store#keeping-a-store-out-of-the-page-ssr-false).
+
+#### Head tags get clearer keys
+
+**Why.** Some tags were matched by their position or by a name that another kind of tag used too, so one could replace the other.
+
+**What changed.**
+
+- A page has one canonical link: the page's replaces the layout's, whatever the URL. Both used to be written.
+- Other links are the same tag only when `rel`, `href`, `hreflang`, `type`, `media` and `sizes` all match, so an `en-US` alternate and `x-default` can point to the same URL.
+- `script`, `style`, `noscript`, `meta` and `link` entries take a `key`. It is never written to the page.
+- The value of the `data-pyreon-head` attribute now starts with the kind of tag, for example `meta:description`.
+
+**By hand:** a test or script that looks for `[data-pyreon-head="description"]` needs the new value; `meta[name="description"]` works in every version. If two components each register an inline script, give each one a `key`:
+
+```ts
+import { useHead } from '@pyreon/head'
+
+// before: keyed by position, so two components could replace each other's script
+useHead({ script: [{ children: 'window.consent = true' }] })
+// after
+useHead({ script: [{ key: 'consent', children: 'window.consent = true' }] })
+```
+
+Details: [key generation rules](/docs/head#key-generation-rules).
+
+#### The linter reports an `id` next to `register()`
+
+**Why.** `register()` returns the field's `id`. Your own `id` next to it breaks the link to the label, or the focus on the first error.
+
+**By hand:** `pyreon/no-id-with-register-spread` is on in the `recommended` preset, as a warning. Remove your `id` and take the label's props from the form:
+
+```tsx
+// before
+<label for="email">Email</label>
+<input id="email" {...form.register('email')} />
+
+// after
+<label {...form.labelProps('email')}>Email</label>
+<input {...form.register('email')} />
+```
+
+### New in 0.58
+
+- `loadMore()` from `@pyreon/virtual` loads the next page of an infinite list: `more: loadMore(query)`. See [infinite scrolling](/docs/virtual#infinite-scrolling-pattern).
+- Hot reload keeps the value of top-level signals in your `.ts` and `.js` modules, not only in component files. See [HMR](/docs/vite-plugin#signal-preserving-hmr).
+- `create-zero` writes matching AI guidance for `--compat` projects, and at the repository root for the monorepo template. See [AI tooling](/docs/create-zero#ai-tooling).
+
+### Fixes in 0.58 that change output
+
+- **Cookies reach every answer.** A cookie that middleware, a loader or an action sets now also goes out with a redirect, a 401, an API route's answer and an action's answer. Such an answer becomes `private` and is not cached, unless it grants shared caching itself; then it goes out unchanged, without the cookie. Several `Set-Cookie` headers on one answer all arrive on Node.
+- **A refused `revalidate()` reloads the page.** When the server no longer allows the page, for example after a sign-out, the old data does not stay on screen. When the loader itself fails, the data stays and `revalidate()` rejects.
+- **Data requests** carry the page's query exactly as written. A target with a raw control character or a trailing space answers 400.
+- **`loading()`** always goes back to `false`, also after a throw or while a lazy page loads.
+- **Links and redirects** that fail are reported once to `onError`, not as an unhandled rejection.
+- **Zero Content** renders a line break in the source next to a link or bold text as a space. Before, the words ran together.
+- **Plain Mode** rewrites reads in parameter defaults, class fields and decorators too. It does not rewrite inside `namespace` bodies or `enum` values: write `count()` there.
+
+## Upgrading from 0.58 to 0.59
+
+0.59 has no codemods. The change to read first is `<ErrorBoundary>`, which now also works while the server renders. No peer dependency and no minimum version changes. Upgrade the versions together:
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.59.0 --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to 0.59.0 --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+### 0.59 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [`<ErrorBoundary>` works on the server](#errorboundary-works-on-the-server) | core, runtime-server, server, zero | fallbacks that use browser globals; monitoring that counts 500 answers; custom servers on `renderPage` |
+| [`<ErrorBoundary>` lets `redirect()` and `notFound()` pass](#errorboundary-lets-redirect-and-notfound-pass) | core, router | fallbacks that handle either of them |
+| [`lazy()` loads on first use](#lazy-loads-on-first-use) | core, react-compat, preact-compat | apps that relied on the early download |
+| [`watch()` tracks only its source](#watch-tracks-only-its-source) | reactivity, hooks, vue-compat, solid-compat | callbacks that read a second signal and expected to run again for it |
+| [Custom elements get attributes by default](#custom-elements-get-attributes-by-default) | runtime-dom, compiler | web components used through `h()` |
+| [`corsMiddleware` with credentials needs its origins](#corsmiddleware-with-credentials-needs-its-origins) | zero | apps that pass `credentials: true` without `origin`, or with `'*'` |
+| [Header middleware covers API routes](#header-middleware-covers-api-routes) | zero | API routes that are shown in a frame |
+| [`retry()` repeats only network failures](#retry-repeats-only-network-failures) | http, feature | custom http middleware and custom `fetcher`s |
+| [vue-compat reads the `props` option](#vue-compat-reads-the-props-option) | vue-compat | components with a `default` or a `Boolean` prop |
+| [Native web view, audio and video code moved](#native-web-view-audio-and-video-code-moved) | primitives, hooks, native-cli | iOS and Android apps that list native source folders by path |
+| [Rebuild libraries that ship compiled templates](#rebuild-libraries-that-ship-compiled-templates) | compiler, runtime-dom | library authors |
+
+### Errors and loading in 0.59
+
+#### `<ErrorBoundary>` works on the server
+
+**Why.** With string rendering, the default, one component that threw on the server failed the whole page, even inside a boundary.
+
+**What changed.** The server now renders the boundary's `fallback` in place of the failed children, and the rest of the page stays. In the browser, hydration keeps that fallback, and `reset()` renders the children again.
+
+| What shows | Status of the page |
+| --- | --- |
+| the fallback of an `<ErrorBoundary>` | unchanged, usually 200 (it was 500) |
+| the route's error page (`errorComponent`, Zero's `_error.tsx`, a page's `error` export) | 500 |
+| the fallback of a `<NotFoundBoundary>` for a component's `notFound()` | 404 |
+
+A page that shows an error fallback answers `Cache-Control: no-store`, ISR does not store it, and a prerender build records the path as failed. In stream mode, a failure after the headers went out cannot change the status or the headers any more.
+
+**By hand:**
+
+- **Fallbacks run on the server.** Keep `window`, `document` and the like out of them, or read them in `onMount`.
+- **In production, the server's fallback gets a general error,** not the one that was thrown. Show your own text, and read the details in your error reports:
+
+  ```tsx
+  import { ErrorBoundary } from '@pyreon/core'
+  import { Feed } from './Feed'
+
+  // before
+  export const SafeFeed = () => (
+    <ErrorBoundary fallback={(err) => <p>{(err as Error).message} on {window.location.pathname}</p>}>
+      <Feed />
+    </ErrorBoundary>
+  )
+
+  // after
+  export const SafeFeed = () => (
+    <ErrorBoundary
+      fallback={(_err, reset) => (
+        <p>
+          The feed did not load. <button onClick={reset}>Try again</button>
+        </p>
+      )}
+    >
+      <Feed />
+    </ErrorBoundary>
+  )
+  ```
+
+- **Monitoring.** A failed part of a page no longer shows up as a 500. Each error reaches `registerErrorHandler`, the `onError` of `createHandler` or `createServer`, and the server log once.
+- **Custom servers.** The `status` of a `renderPage` result is now a `number` (it was `200 | 404`), and the result says `showedFallback`. Do not cache a page where that is `true`.
+
+Details: [server rendering](/docs/core#errorboundary).
+
+#### `<ErrorBoundary>` lets `redirect()` and `notFound()` pass
+
+**Why.** They steer the navigation and are not errors, and a boundary in between used to swallow them.
+
+**What changed.** A plain `<ErrorBoundary>` no longer catches them, in the browser or on the server. A `notFound()` from a component goes to the nearest `<NotFoundBoundary>`. A `redirect()` from a component that renders on the server becomes a real redirect; in stream mode, after the headers went out, the page redirects in the browser instead.
+
+**By hand:** move the not-found case out of the fallback, and drop the redirect case:
+
+```tsx
+// before
+import { ErrorBoundary } from '@pyreon/core'
+import { isNotFoundError, isRedirectError, RouterView } from '@pyreon/router'
+
+export const Main = () => (
+  <ErrorBoundary
+    fallback={(err) => {
+      if (isRedirectError(err)) throw err
+      return isNotFoundError(err) ? <h1>Not found</h1> : <h1>Something went wrong</h1>
+    }}
+  >
+    <RouterView />
+  </ErrorBoundary>
+)
+```
+
+```tsx
+// after
+import { ErrorBoundary } from '@pyreon/core'
+import { NotFoundBoundary, RouterView } from '@pyreon/router'
+
+export const Main = () => (
+  <NotFoundBoundary fallback={() => <h1>Not found</h1>}>
+    <ErrorBoundary fallback={() => <h1>Something went wrong</h1>}>
+      <RouterView />
+    </ErrorBoundary>
+  </NotFoundBoundary>
+)
+```
+
+Details: [what a boundary does not catch](/docs/core#errorboundary).
+
+#### `lazy()` loads on first use
+
+**Why.** A `lazy()` at the top of a module downloaded its code even when the component never appeared. And one failed download broke the component until the next page load.
+
+**What changed.** `lazy()` from `@pyreon/core` starts the download when the component first renders, and tries again after a failure. The same goes for `lazy` in `@pyreon/react-compat` and `@pyreon/preact-compat`. The router's `lazy()` for routes is a different function and does not change.
+
+**By hand:** if you want the code early, ask for it:
+
+```tsx
+import { lazy } from '@pyreon/core'
+
+// before: the download started here
+const Settings = lazy(() => import('./Settings'))
+
+// after: start it when the visitor is likely to need it
+export const SettingsLink = () => (
+  <a href="/settings" onPointerEnter={() => Settings.preload()}>
+    Settings
+  </a>
+)
+```
+
+A `lazy()` component inside another one now starts to load only after the outer one has rendered. Call the inner one's `preload()` to load both together. Details: [how `lazy` works](/docs/core#lazy).
+
+#### `watch()` tracks only its source
+
+**Why.** The docs said so, but a signal that the callback read made the callback run again too.
+
+**What changed.** Only the first argument of `watch()` is tracked. The same goes for `useUpdateEffect` from `@pyreon/hooks`, for `watch` with `flush: 'sync'` in `@pyreon/vue-compat`, and for `on()` in `@pyreon/solid-compat`.
+
+**By hand:** put every value that should run the callback into the source:
+
+```ts
+import { signal, watch } from '@pyreon/reactivity'
+import { load } from './api'
+
+const query = signal('')
+const page = signal(1)
+
+// before: also ran when `page` changed, because the callback reads it
+watch(() => query(), (q) => {
+  load(q, page())
+})
+
+// after
+watch(() => [query(), page()] as const, ([q, p]) => {
+  load(q, p)
+})
+```
+
+Details: [`watch`](/docs/reactivity#watch).
+
+#### Custom elements get attributes by default
+
+**Why.** The compiled path and `h()` disagreed. Through `h()`, `count={1}` on a custom element set a property, so an element that only watches its attributes never saw it.
+
+**What changed.** Both paths follow one rule now. A value becomes a **property** when it is an object or a function, or when the element really has a property of that name. Everything else becomes an **attribute**. Names with a hyphen are always attributes.
+
+**By hand:** check web components whose class is defined **after** they are on the page. Until then a string or number is written as an attribute, not as a property. Import the class before you render the element:
+
+```ts
+import { h } from '@pyreon/core'
+import './my-counter' // customElements.define('my-counter', …) runs first
+
+export const Counter = () => h('my-counter', { count: 1 })
+```
+
+Details: [custom elements](/docs/runtime-dom#custom-elements).
+
+### HTTP and headers in 0.59
+
+#### `corsMiddleware` with credentials needs its origins
+
+**Why.** Browsers refuse `*` together with credentials, so such requests already failed.
+
+**What changed.** `corsMiddleware({ credentials: true })` without an `origin`, or with `origin: '*'`, throws a `[Pyreon]` error when it is created.
+
+**By hand:** name the origins, as a list or as a function `(origin) => boolean`:
+
+```ts
+import { corsMiddleware } from '@pyreon/zero/cors'
+
+// before
+export const cors = corsMiddleware({ credentials: true })
+// after
+export const cors = corsMiddleware({ credentials: true, origin: ['https://app.example.com'] })
+```
+
+#### Header middleware covers API routes
+
+**Why.** `corsMiddleware`, `securityHeaders`, `varyEncoding` and `rateLimitMiddleware` only reached pages and Zero's own endpoints. A call to an API route from another origin was blocked by the browser, although CORS was set up.
+
+**What changed.** Their headers go on every answer. A header the answer sets itself wins.
+
+**By hand:** with `securityHeaders()`, API routes now answer `X-Frame-Options: DENY` too. A route that is shown in a frame sets its own value:
+
+```ts
+// src/routes/api/widget.ts
+
+// before
+export const GET = () =>
+  new Response('<p>Widget</p>', { headers: { 'content-type': 'text/html' } })
+
+// after
+export const GET = () =>
+  new Response('<p>Widget</p>', {
+    headers: { 'content-type': 'text/html', 'x-frame-options': 'SAMEORIGIN' },
+  })
+```
+
+If you set CORS headers by hand in an API route, you can keep them or remove them. Details: [Zero's middleware](/docs/zero#middleware).
+
+#### `retry()` repeats only network failures
+
+**Why.** `retry()` repeated every error without a status, also one your own code threw on purpose. And a custom `fetcher`'s own error reached the app wrapped in a `NetworkError`.
+
+**What changed.** `retry()` repeats a call that never got an answer (a `NetworkError`), and the same status codes as before. Every other error passes through once, unchanged.
+
+**By hand:** if a middleware or a `fetcher` of yours reports a lost connection with its own error, throw a `NetworkError`:
+
+```ts
+import { createHttp, NetworkError, type HttpMiddleware } from '@pyreon/http'
+import { retry } from '@pyreon/http/middleware'
+import { tunnel } from './tunnel'
+
+const throughTunnel: HttpMiddleware = async (req, next) => {
+  // before: throw new Error('tunnel closed')
+  if (!tunnel.open) throw new NetworkError(new Error('tunnel closed'))
+  return next(req)
+}
+
+export const api = createHttp({ baseUrl: 'https://api.example.com', use: [retry(), throughTunnel] })
+```
+
+With `defineFeature({ fetcher })`, code that looked for your error in `error.cause` checks the error itself: `error instanceof MyApiError`. Details: [http errors](/docs/http#errors).
+
+### Compat and native targets in 0.59
+
+#### vue-compat reads the `props` option
+
+**Why.** `defineComponent({ props })` ignored defaults and types.
+
+**What changed.** As in Vue, a `default` applies when a prop is missing or `undefined`, and a missing `Boolean` prop is `false` (it was `undefined`). In development, a missing `required` prop, a wrong type and a failed `validator` log a warning. The array form (`props: ['title']`) declares those names, so they are no longer in `attrs`.
+
+**By hand:** check code that tests for `undefined`:
+
+```tsx
+import { defineComponent } from '@pyreon/vue-compat'
+
+export const Tag = defineComponent<{ label?: string; closable?: boolean }>({
+  props: { label: { type: String, default: 'New' }, closable: Boolean },
+  setup(props) {
+    // before: `props.closable === undefined` when the parent leaves it out
+    // after: it is `false`, and `props.label` is 'New'
+    return () => <span>{props.closable ? `${props.label} ×` : props.label}</span>
+  },
+})
+```
+
+Details: [vue-compat components](/docs/vue-compat#components).
+
+#### Native web view, audio and video code moved
+
+**Why.** `<WebView>`, `<Audio>` and `<Video>` belong to `@pyreon/primitives`, but their Swift and Kotlin code was in `@pyreon/hooks`. An app without that package did not build.
+
+**An app that uses `pyreon-native wire` needs no step.** Every app made with `create-multiplatform` uses it. Upgrade `@pyreon/primitives`, `@pyreon/hooks` and `@pyreon/native-cli` together.
+
+**By hand,** if you list native source folders yourself, add the ones for the components you use:
+
+| Component | iOS | Android |
+| --- | --- | --- |
+| `<WebView>`, and Flow, Code or RichText in a web view | `native/swift-webview` | `native/kotlin-webview-host`, `native/kotlin-webview` |
+| `<Audio>` | `native/swift-audio` | `native/kotlin-audio` |
+| `<Video>` | `native/swift-video` | `native/kotlin-video` |
+
+```yaml
+# ios/project.yml: add this line; keep the @pyreon/hooks/native/swift folder if you use hooks
+- path: ../node_modules/@pyreon/primitives/native/swift-webview
+```
+
+```kotlin
+// android/app/build.gradle.kts, before
+directories.add("../../node_modules/@pyreon/hooks/native/kotlin-webview")
+// after
+directories.add("../../node_modules/@pyreon/primitives/native/kotlin-webview-host")
+directories.add("../../node_modules/@pyreon/primitives/native/kotlin-webview")
+```
+
+Without the new folders the build stops with "cannot find 'PyreonWebView' in scope" (Swift) or "unresolved reference 'PyreonWebView'" (Kotlin). The type names are the same as before.
+
+#### Rebuild libraries that ship compiled templates
+
+**Why.** The compiled code now hands its clean-up to the runtime in more places. Templates compiled with an older version do not, so a function they pass to an attribute keeps running after the component is gone.
+
+**By hand,** for library authors: if your package publishes compiled Pyreon output, build it with `@pyreon/compiler` 0.59.0 and publish a new version. Apps need no step.
+
+### New in 0.59
+
+- `defineFeature` adapts to an existing API with `updateMethod: 'PATCH'`, `mapError`, `unwrapList` and `keyScope`. See [adapting an existing REST API](/docs/feature#adapting-an-existing-rest-api).
+- `useSortable({ messages })` translates what a screen reader hears while sorting. See [translating the announcements](/docs/dnd#translating-the-announcements).
+- `renderToStream` takes `onFlowControl`, which receives each `redirect()` or `notFound()` a component threw. It is for custom servers.
+- On iOS and Android, an `@pyreon/http` endpoint can live in another file than the screen that uses it. See [http on native targets](/docs/http#multiplatform).
+- On iOS, `pyreon-native check` names a `computed` whose type it cannot find. Such code did not build in Xcode before.
+- `@pyreon/rx` operators accept `readonly` arrays.
+
+### Fixes in 0.59 that change output
+
+- **Functions in attributes.** `title={label}` with `const label = () => size()` now stays live in compiled code. It was set once. The same goes for `class`, `style` and `dangerouslySetInnerHTML`.
+- **Hydration errors.** When a text or attribute throws while the page hydrates and no boundary catches it, the server's HTML stays as it is.
+- **Clean-up code** that runs inside an effect no longer makes that effect depend on the signals it reads.
+- **Guard loops in the browser.** Guards that `push()` each other synchronously are stopped, and that `push()` rejects with a `[Pyreon]` error.
+- **Prefetching** a link no longer changes the page on screen.
+- **`startClient` from `@pyreon/server/client`** waits for the route's code and guards before it hydrates, so the server's HTML is kept instead of built again.
+- **Kinetic** keeps a reactive `class` or `style` live on an animated element.
+- **solid-compat and svelte-compat:** a child that stays on screen keeps its effects and subscriptions when its parent renders again. A different component in the same place starts fresh.
+- **`zero dev`** treats the middleware and the page as one request, as production does.
+- **Plain Mode** also rewrites writes such as `count! = 1` and `(count as any) = 1`.
+
+## Upgrading from 0.59.0 to 0.59.1
+
+0.59.1 is a patch release with stricter checks, so it has more steps than a patch usually has. Every step is by hand. The two things to check first are your guards, and functions in `zero({ … })`, because the build can stop on those. Update all `@pyreon/*` packages together: a 0.59.0 renderer or compat package next to a 0.59.1 core shows some JSX as text.
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.59.1 --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to 0.59.1 --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+### 0.59.1 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [A guard answers with `true`, `false` or a path](#a-guard-answers-with-true-false-or-a-path) | router, zero | apps with a guard that returns something else, such as `null` |
+| [A middleware answers with a `Response`](#a-middleware-answers-with-a-response) | server, zero | apps with a middleware that returns `false`, a string or an object |
+| [Server functions belong in the server entry](#server-functions-belong-in-the-server-entry) | zero | apps with `middleware` or `isr` functions in `vite.config.ts` |
+| [Middleware sees one canonical path, and can run for two](#middleware-sees-one-canonical-path-and-can-run-for-two) | server, zero | middleware that uses something up, such as a one-time link; proxies that rewrite paths |
+| [Read the request body before you answer](#read-the-request-body-before-you-answer) | zero | Node servers with code that goes on after the answer, such as a webhook that answers `202` |
+| [A prefetch loads code, not data](#a-prefetch-loads-code-not-data) | router, zero, testing | apps that want a page's data before the click; custom servers that call `preloadRoute` |
+| [A guarded page is rendered for every request](#a-guarded-page-is-rendered-for-every-request) | zero, server | ISR apps with a `guard` on a cached page |
+| [A cached page comes from your page handler](#a-cached-page-comes-from-your-page-handler) | zero, server | servers that pass `createISRHandler` a function of their own around the page handler |
+| [`mode: 'auto'` looks at the layouts too](#mode-auto-looks-at-the-layouts-too) | zero | apps with `mode: 'auto'` that want such a page prerendered |
+| [Purge cached HTML once](#purge-cached-html-once) | zero, server, router | sites behind a CDN or with an ISR store that survives a deploy |
+| [Only JSX and `h()` create a VNode](#only-jsx-and-h-create-a-vnode) | core and every renderer | code that builds a VNode by hand, or sends JSX as data |
+| [With several cookies of one name, the first one counts](#with-several-cookies-of-one-name-the-first-one-counts) | storage, zero | apps that changed the `domain` or `path` of a cookie |
+| [`@pyreon/auth` checks its options](#pyreonauth-checks-its-options) | auth | `createGuard` with an async `session` or `allow`; options out of range |
+| [`openUrl` opens web, mail, phone and text message links](#openurl-opens-web-mail-phone-and-text-message-links) | hooks, primitives | apps that open another app's own scheme |
+| [The Deno runner reads the client folder only](#the-deno-runner-reads-the-client-folder-only) | zero | Deno deployments; public files that are symlinks |
+| [Supabase and email in projects made with `create-zero`](#supabase-and-email-in-projects-made-with-create-zero) | create-zero | projects created with one of these integrations |
+| [Fixes in 0.59.1 that change output](#fixes-in-0591-that-change-output) | several | code that passes `outerHTML` or `outerText`; a sync relay whose `allowedOrigins` function returns something other than `true` |
+
+### Guards, middleware and rendering in 0.59.1
+
+#### A guard answers with `true`, `false` or a path
+
+**What changed.** `true` or nothing continues, `false` cancels, a string redirects. Any other value now cancels the navigation, and the router's `onError` receives an error that names the type. The rule is the same in the browser, in a server render and on a data request. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) still continues, with a warning.
+
+**By hand:** write the answer.
+
+```ts
+// before: returns the session itself
+beforeEnter: async () => session()
+
+// after
+beforeEnter: async () => ((await session()) ? true : '/login')
+```
+
+More in [What a guard returns](/docs/router#what-a-guard-returns).
+
+#### A middleware answers with a `Response`
+
+**What changed.** A middleware stops a request by returning a `Response`, and continues by returning nothing. `false`, a string and an object with a `redirect` still continue, and the server log says so once per middleware. **From 0.60 on they refuse the request**, so change them now.
+
+```ts
+// before
+const gate = (ctx) => isAdminPath(ctx) && new Response('Forbidden', { status: 403 })
+const language = (ctx) => (ctx.locals.lang = 'en')
+
+// after
+const gate = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Forbidden', { status: 403 })
+}
+const language = (ctx) => {
+  ctx.locals.lang = 'en'
+}
+```
+
+The rule also covers API route handlers and `onLimit` of `rateLimitMiddleware`. More in [What a middleware returns](/docs/server#what-a-middleware-returns).
+
+#### Server functions belong in the server entry
+
+**Why.** `vite.config.ts` is not part of the server, so a function you write there does not run in production.
+
+**What changed.** When your `src/entry-server.ts` does not pass a `middleware`, `isr.cacheKey` or `isr.responseFilter` that `zero({ … })` has, the build stops and prints the lines to add. `isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest` give a warning, which becomes an error in 0.60.
+
+**By hand:** pass the functions to `createServer`, as below. An app without its own server entry needs one now, if `zero({ … })` has one of these functions: create the file. Then remove the functions from `zero({ … })`.
+
+```ts title="src/entry-server.ts"
+import { createServer } from '@pyreon/zero/server'
+import { apiRoutes } from 'virtual:zero/api-routes'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
+import { cacheKey, session } from './server-options'
+
+export default createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: {
+    middleware: [session], // from zero({ middleware })
+    isr: { revalidate: 60, cacheKey }, // from zero({ isr })
+  },
+})
+```
+
+The entry can now also be `.tsx` or `.js`. Keep one of them.
+
+#### Middleware sees one canonical path, and can run for two
+
+**What changed.** Middleware and the router read the same path. A `GET` or `HEAD` of a page under another spelling (`//about`, `/%61bout`) gets a `308` to `/about`, before any middleware runs. Some requests stand for two URLs: a server action, an Open Graph image and a server island also belong to a page, and a page can have a second URL behind a `base`. Your middleware then runs for each of them.
+
+**By hand,** check three things:
+
+- Middleware that uses something up, such as a one-time link, runs once when you wrap it:
+
+  ```ts
+  import { oncePerRequest } from '@pyreon/zero/middleware'
+
+  export const middleware = oncePerRequest(async (ctx) => {
+    if (!(await redeem(ctx.url.searchParams.get('token')))) {
+      return new Response('This link was already used', { status: 410 })
+    }
+  })
+  ```
+
+  Do not wrap a rule that admits or refuses by path: it has to see every URL.
+- A proxy in front of the app passes the path on as it came. One that adds a slash or encodes a character makes the browser redirect again and again.
+- Write path rules and route paths with the character itself, `/files/R&D` or `/u/~x`, not with its escape.
+
+More in [The path middleware sees](/docs/server#the-path-middleware-sees).
+
+#### Read the request body before you answer
+
+**What changed.** When the Node server has sent the answer and nobody reads the request body, it drops the rest of the body, so that the connection is free for the next request.
+
+**By hand,** when your code goes on working after the answer, let it start reading the body first:
+
+```ts title="src/routes/api/webhook.ts"
+import type { ApiContext } from '@pyreon/zero/api-routes'
+import { handleEvent } from '../../lib/events'
+
+// before
+export async function POST({ request }: ApiContext) {
+  void handleEvent(request) // reads the body at some later point
+  return new Response(null, { status: 202 })
+}
+
+// after
+export async function POST({ request }: ApiContext) {
+  const body = await request.text()
+  void handleEvent(body)
+  return new Response(null, { status: 202 })
+}
+```
+
+#### A prefetch loads code, not data
+
+**What changed.** `<Link>`, `<RouterLink prefetch>` and `prefetchRoute()` load the code of a page. Its loader runs at the navigation, after the guards.
+
+**By hand,** when you want the data ahead as before, link to the page with `<RouterLink to="…">` from `@pyreon/router` (it takes `to`, not `href`), and say so in the route file. zero's `<Link>` and `prefetchRoute()` load only code, whatever the route file says.
+
+```tsx title="src/routes/posts/[id].tsx"
+export const prefetchLoader = true
+```
+
+It means that the loader is safe to run for someone who never opens the page: it changes nothing and checks access where the data is. In a route record it is `prefetchLoader: true`.
+
+On a custom server, `preloadRoute(router, path)` throws when `path` is not the URL of the router. Create the router at the path you render:
+
+```ts
+const router = createRouter({ routes, url: path })
+await preloadRoute(router, path, request)
+```
+
+To load only the code of another route, call `router.preloadComponents(path)`. More in [Prefetch strategies](/docs/router#prefetch-strategies).
+
+#### A guarded page is rendered for every request
+
+**What changed.** A server-rendered page with a `guard` on it or on a layout above it is not stored by ISR, and its response is private. A `Cache-Control: public` that your middleware sets on such a page becomes `private`.
+
+**By hand,** when the guard only picks a language or redirects, move the check to the `middleware` export of the page or layout. It runs in front of the cache, so the page stays cached. The build names the `isr` routes that have a guard.
+
+```tsx title="src/routes/shop/_layout.tsx"
+// before: every page of the shop is now rendered for every request
+export const guard = (to) => (to.path === '/shop/sale' ? '/shop/offers' : true)
+
+// after: cached as before
+export const middleware = (ctx) => {
+  if (ctx.url.pathname === '/shop/sale') {
+    return new Response(null, { status: 302, headers: { Location: '/shop/offers' } })
+  }
+}
+```
+
+#### A cached page comes from your page handler
+
+**What changed.** `createISRHandler` stores a page when your page handler answered for the request and the page was rendered to its end. A page with a `<Suspense>` part that was not ready within `suspenseTimeoutMs` is sent, but not stored.
+
+**By hand,** if you pass `createISRHandler` a function of your own that calls the page handler:
+
+- Wrap it in `keepCacheFront`, so that the middleware of the handler still runs in front of the cache. In 0.60 it has [the new name `wrapServer`](#a-cache-around-a-function-needs-wrapserver).
+- Call the handler with the same `Request` the function gets. The answer to another request is not stored.
+- Compress in the middleware of the handler, or in front of `createISRHandler`. A page that your function returns compressed is not stored.
+
+```ts
+import { keepCacheFront } from '@pyreon/server'
+
+// before: every request renders the page now
+createISRHandler((request) => handler(new Request(request.url)), { revalidate: 60 })
+
+// after
+createISRHandler(keepCacheFront((request) => handler(request), handler), { revalidate: 60 })
+```
+
+In development, the console says when pages are not stored for one of these reasons.
+
+#### `mode: 'auto'` looks at the layouts too
+
+**What changed.** A page without its own mode is rendered per request when a layout above it has a `loader`, a `guard` or `middleware`.
+
+**By hand,** when you want such a page prerendered, declare it: `export const renderMode = 'ssg'`, or a line in `routeRules`. A prerendered page is served as a file, so middleware does not run for it, and a guard runs once, during the build. The build prints a warning that names these pages.
+
+#### Purge cached HTML once
+
+**By hand,** clear the cached pages of your CDN, or of an ISR store that survives a deploy, once after the upgrade if one of these is true:
+
+- a page has an island with `hydrate: 'never'`,
+- you have a page with a guard,
+- your client entry has no hash in its file name (`clientEntry: '/dist/client.js'`).
+
+With `createServer` and its default store there is nothing to clear.
+
+### Data, cookies and packages in 0.59.1
+
+#### Only JSX and `h()` create a VNode
+
+**What changed.** What JSX and `h()` create carries a mark. Every other object renders as text, whatever its keys are. In development, a warning says how to build a VNode.
+
+```tsx
+// before: a type error now, and shown as text
+const title: VNode = { type: 'b', props: {}, children: ['Hello'], key: null }
+
+// after
+const title = <b>Hello</b>
+```
+
+**By hand,** check where JSX travels as data. It does not survive `JSON.stringify`, so JSX in the result of a route loader, in store state that the server writes or in the props of a `serverIsland()` does not reach the browser. `structuredClone` of a VNode throws. Send the data, and create the JSX where you render it:
+
+```tsx
+// before
+export const loader = async () => ({ badge: <Badge kind="new" /> })
+
+// after
+export const loader = async () => ({ badge: 'new' as const })
+export default function Page() {
+  const data = useLoaderData<{ badge: 'new' }>()
+  return <Badge kind={data().badge} />
+}
+```
+
+Elements in the props of an `island()` still work. A component there becomes `null`, with an error in development.
+
+#### With several cookies of one name, the first one counts
+
+**What changed.** `useCookie` and zero's locale cookie read the first cookie of a name. They read the last one before. A cookie name is compared exactly as the browser has it.
+
+**By hand,** if you once changed the `domain` or `path` of a cookie, delete the old one with the values it was set with. Otherwise the browser may send it first:
+
+```ts
+document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
+```
+
+A project from the `dashboard` template of `create-zero` reads its session cookie in a file of its own. Change this line there:
+
+```ts title="src/lib/session-cookie.ts"
+// before
+const raw = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`).exec(cookie)?.[1]
+
+// after
+const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=[ \\t]*((?:[^;]*[^; \\t])?)`).exec(cookie)?.[1]
+```
+
+More in [Which cookie a key reads](/docs/storage#which-cookie-a-key-reads).
+
+#### `@pyreon/auth` checks its options
+
+**What changed.** A value that an option does not allow throws an `AuthError` instead of being used:
+
+- `session` and `allow` of `createGuard` are synchronous. A promise is a type error and throws `async_guard`. `allow` lets a user through only when it returns `true`.
+- Numbers such as `skew`, `maxAge`, `windowMs` and `window` throw `invalid_option` for `NaN` or a value out of range.
+- `verifyIdToken` accepts ID tokens only.
+
+**By hand:** wait for the session first. Then turn the result of `createGuard` into an answer of the router: `true`, or the path in `redirect`.
+
+```ts
+// before
+const guard = createGuard({ session: async () => loadSession(), loginPath: '/login' })
+
+// after, in the route: the session is loaded for each navigation
+beforeEnter: async (to) => {
+  const user = await loadSession()
+  const answer = createGuard({ session: () => user, loginPath: '/login' })(to.path)
+
+  return answer === true ? true : answer.redirect
+}
+```
+
+If your issuer is configured with a slash at the end, a sign-in that is in progress during the upgrade has to be started again.
+
+#### `openUrl` opens web, mail, phone and text message links
+
+**What changed.** `useLinking().openUrl` opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` on the web, iOS and Android. It refuses any other scheme with a warning.
+
+**By hand,** replace the own scheme of another app (`myapp://…`) with its web link, if it has one.
+
+#### The Deno runner reads the client folder only
+
+**What changed.** The `node`, `bun` and `deno` runners serve files by the same rules. The Deno runner needs less permission:
+
+```bash
+deno run --allow-net --allow-env --allow-read=dist/client dist/main.js
+```
+
+**By hand,** if a file in `public/` is a symlink to a file elsewhere, copy the file into `public/`. The records of the build (`_pyreon-*.json`) and the configuration files of hosts (`_headers`, `_redirects`) are not served.
+
+#### Supabase and email in projects made with `create-zero`
+
+**Who this is for.** Projects created before 0.59.1 with `--integrations supabase` or `--integrations email`. Their files are yours, so upgrading the packages does not change them.
+
+**What changed.** A Supabase client now belongs to one visitor: `supabaseFor(request)` queries as the visitor who sent the request, and `supabaseAuth()` is for a single auth call. The dashboard's pages load their rows on the server. Signing out ends the session at Supabase and needs no service-role key. The welcome email route exists only in development, and links in emails use `APP_URL`.
+
+**By hand.** **Upgrade the `@pyreon/*` packages of your app to this release first.** Then create a fresh project next to yours, with the template and integrations you used, and copy files from it. In a monorepo project the paths are under `apps/web/`.
+
+```bash
+npm create @pyreon/zero@latest reference -- --template dashboard --integrations supabase,email --yes
+```
+
+With Supabase:
+
+1. Copy `src/lib/supabase.server.ts` and `src/lib/visitor-token.ts`, and delete your `src/lib/supabase.ts`. The shared `supabase` export is gone.
+2. Change your own server code that imported it. `request` is `ctx.request` in a loader or an API route.
+
+   ```ts
+   // before
+   const { data } = await supabase.from('invoices').select('*')
+   await supabase.auth.signInWithPassword({ email, password })
+
+   // after
+   const { data } = await supabaseFor(request).from('invoices').select('*')
+   await supabaseAuth().signInWithPassword({ email, password })
+   ```
+
+3. On the `dashboard` template, also copy the files below. If you edited one, carry your edits over.
+   - `src/lib/auth.ts`, `src/lib/db.ts`, `src/lib/models.ts`
+   - `src/routes/app/_layout.tsx`
+   - `src/routes/app/dashboard.tsx`, `users.tsx`, `invoices/index.tsx`, `invoices/[id].tsx`, and the `.server.ts` file next to each
+   - If you created the project before 0.54.0: `src/lib/session-cookie.ts`, `credentials.ts` and `post-credentials.ts`, `src/lib/demo-account.ts`, `src/routes/api/*.ts`, `src/routes/login.tsx` and `signup.tsx`
+4. For a page of your own that reads from `lib/db.ts`, move the call into a `.server.ts` loader next to the page and read it with `useLoaderData()`.
+5. Set up row-level security on `users` and `invoices`, in this order.
+
+   First, give each invoice an owner. `on delete cascade` removes a visitor's invoices together with their account. Without it, an account that has invoices cannot be deleted.
+
+   ```sql
+   alter table public.invoices
+     add column owner_id uuid default auth.uid()
+       references auth.users (id) on delete cascade;
+   -- set owner_id on the rows you already have, then:
+   alter table public.invoices alter column owner_id set not null;
+   ```
+
+   Next, list the policies you already have, and drop the ones on these two tables that allow more than you want. Postgres allows a row if any one policy allows it, so a new policy does not narrow an old one.
+
+   ```sql
+   select tablename, policyname, roles, cmd, qual, with_check
+   from pg_policies where schemaname = 'public';
+   ```
+
+   `qual` is the rule for reading and changing rows, `with_check` the rule for new values.
+
+   Then run the statements from the comment in `src/lib/db.ts`, from the first `alter table … enable row level security` to the end. Skip the `create table` statements above them, because your tables exist.
+
+   Visitors now see their own profile and their own invoices. `users.id` must be the visitor's id in `auth.users`. Write wider policies for anyone who should see more. Server code that uses the service role key must set `owner_id` itself when it inserts an invoice.
+
+With email:
+
+1. Copy `src/lib/email.server.ts` and `src/routes/api/email/welcome.ts`, and delete your `src/lib/email.ts`. Import `sendEmail` from `lib/email.server`.
+2. Set `APP_URL` in production to the public address of the app.
+3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
+
+With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
+
+In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
+
+```text
+.env*
+!.env.example
+.dev.vars
+```
+
+### Fixes in 0.59.1 that change output
+
+Most of these need no step. They are listed because the result differs from 0.59.0:
+
+- **`@pyreon/router`**: each loader keeps its own data, also when a layout and its index page both have one. In zero, two routes that re-export one loader each load their own data, with one more request.
+- **`@pyreon/zero`**: a redirect after a form post is a `303`, so the browser opens the new page with a `GET`. A redirect your middleware builds as a `Response` keeps its status.
+- **`@pyreon/zero`**: once `revalidateNow`, `revalidateTag` or `revalidateAll` resolves, a render that started before leaves nothing in the cache.
+- **`@pyreon/zero`**: the `node`, `bun` and `deno` runners all serve files without an extension, such as `/.well-known/apple-app-site-association`, and answer `HEAD` for a file.
+- **`@pyreon/zero`, `@pyreon/server`**: on Node, `request.signal` always aborts when the visitor leaves before the answer is complete, also in a handler that does nothing but wait for it.
+- **`@pyreon/runtime-server`**: in a streamed page, some elements are now sent in one piece: those that hold only text (such as `<title>`, `<textarea>`, `<script>` and `<style>`), and `<svg>`, `<math>`, `<select>`, `<colgroup>` and `<template>`. Such an element waits for the async components in it; a `<Suspense>` in it still sends its fallback first. Late content and a `redirect()` are written between elements. Text that a visitor types while the page still loads stays in its field.
+- **`@pyreon/server`**: `prerender()` reports a streamed page as an error, with its path, when a `<Suspense>` part of it was not ready in time. It does not write that page.
+- **`@pyreon/query`**: `useSubscription`, `useSSE` and `useStream` connect in the browser. The HTML from the server shows the status the browser starts with: `connecting`, or `disconnected` (`idle` for `useStream`) while `enabled` is false.
+- **`@pyreon/core`** and every renderer: an attribute name made of `on` and letters is an event handler, in the browser and on the server. Pass a function (`onClick={save}`), a string is not written. Ordinary words such as `once` and `online` are attributes, and so is a name with a dash.
+- **`@pyreon/runtime-dom`**: a list can move a row that shows nothing at first.
+- **`@pyreon/runtime-dom`**: a condition inside another condition keeps updating (`{user() ? <p>{user().admin ? <A /> : <B />}</p> : null}`).
+- **`@pyreon/core`, `@pyreon/runtime-dom`, `@pyreon/runtime-server`**: `outerHTML` and `outerText` are no longer written as props, because they replace the element itself. If you pass one, in JSX or in a spread, use `innerHTML` or children instead. In development the browser logs a warning.
+- **`@pyreon/styler`**: a value stays in the CSS rule of its component. A declaration that would end the rule is left out, with a warning in development. `//` inside a `url()` or a string is kept.
+- **`@pyreon/core`, `@pyreon/head`**: a URL that the guard refuses means no attribute, in the browser as on the server.
+- **`@pyreon/core`**: a `lazy()` component that fails to load is loaded once for the whole page, and again only when an `<ErrorBoundary>` resets or `preload()` asks for it.
+- **`@pyreon/reactivity`**: a `computed` at module level that reads the request has one value per request on the server.
+- **`@pyreon/native-compiler`**: on iOS and Android, `const b = ++i` gives `b` the new value of `i`, as in the browser. The same goes for `--i`.
+- **`@pyreon/sync`**: the relay closes a connection whose `authorize` gives no answer within 10 seconds (`authorizeTimeoutMs`), and drops a client that has more than 16 MiB waiting (`maxBufferedBytes`). `allowedOrigins` as a function returns exactly `true` to let an origin in.
+- **`@pyreon/http`**: `@pyreon/validation` is a regular dependency now, so you no longer install it for the types.
+
+## Upgrading from 0.59.1 to 0.60
+
+Raise all `@pyreon/*` packages to the same version together, and let the command do it before you install the new versions: its codemods read the types of the version you come from. From 0.60 on, every package asks for the others in the exact version of the same release, so raising only one can stop the install or bring a second copy (see [one version for every package](#one-version-for-every-package)).
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file the codemods would change
+npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
+
+After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
+
+### 0.60 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [One name per concept](#one-name-per-concept) | most packages | every app: codemod `one-name-per-concept`, and by hand what it lists |
+| [Hooks that returned plain values return accessors](#hooks-that-returned-plain-values-return-accessors) | hooks | apps with `useAuth`, `usePush`, `useGeolocation`, `useWebSocket`, `usePayments`, `useMap`, `useCrashReporter` or `useBackgroundTasks`: the same codemod |
+| [A rate limit window is in milliseconds](#a-rate-limit-window-is-in-milliseconds) | zero | apps with `rateLimitMiddleware`: the same codemod |
+| [A set of CSS variables colours every package](#a-set-of-css-variables-colours-every-package) | calendar, command, flow, toast, zero-content, kinetic | apps that set `--pcal-…`, `--pcmd-…`, `--stagger-…` or `--kinetic-…`: the same codemod |
+| [One `<Link>`](#one-link) | router, zero | every app with a link: codemod `link-unify`; by hand for `createLink` and `prefetchRoute` |
+| [One `search` for a route](#one-search-for-a-route) | router, zero | routes with `validateSearch`: codemod `router-search`; by hand for `useSearchParams`, `useTypedSearchParams` and loaders that read `query` |
+| [URL cells find the router](#url-cells-find-the-router) | url-state | code that calls `setUrlRouter` or `batchUrlUpdates`: codemod `url-state-own-router` |
+| [An object in the address has the shape of its default](#an-object-in-the-address-has-the-shape-of-its-default) | url-state | a `useUrlState` cell whose default is an object |
+| [A redirect on the server leads to the path with the base](#a-redirect-on-the-server-leads-to-the-path-with-the-base) | router, server, zero | apps with a `base` other than `/` that write the base into `redirect()`, put it into the `Location` header themselves, or sign in at a page outside the app |
+| [A refused page answers 403, an address without a route 404](#a-refused-page-answers-403-an-address-without-a-route-404) | server, zero | monitors and tests that expect status 200 there; a static site with a guard |
+| [A guard's `notFound()` shows your not-found page](#a-guards-notfound-shows-your-not-found-page) | router, server, zero | apps that call `createRouter` themselves and throw `notFound()` in a guard |
+| [`<Async>` is the one component for data that loads](#async-is-the-one-component-for-data-that-loads) | core, query | apps with `<Async>`, `<QuerySuspense>` or a `useSuspense…` hook: codemod `async-one-component`, and by hand what it lists |
+| [A server-rendered page carries its query data](#a-server-rendered-page-carries-its-query-data) | query, server, zero | server-rendered apps with `@pyreon/query`: delete your own `dehydrate` and `hydrate`, and look at what your queries return |
+| [A shared query client on a server fetches at once with `refetchType: 'all'`](#a-shared-query-client-on-a-server-fetches-at-once-with-refetchtype-all) | query | servers with `shareAcrossRequests` that call `invalidateQueries` |
+| [Issue types have one name each: `FieldError`, `FieldIssue`](#issue-types-have-one-name-each-fielderror-fieldissue) | validation, form, store, meta | code that imports `ValidationError`, `ValidationIssue` or `SchemaIssue`: codemod `validation-field-issue-names` |
+| [The form owns field errors](#the-form-owns-field-errors) | form, upload | code that writes `field.error`, calls `bindFileField`, or gives a registered input a `name`: codemods `form-field-error-writes` and `form-register-name-last` |
+| [Server action failures carry `issues`, not `fields`](#server-action-failures-carry-issues-not-fields) | zero | apps that read `result.data.fields` of a server action |
+| [An element that shows only signals waits for its mount](#an-element-that-shows-only-signals-waits-for-its-mount) | compiler, runtime-dom | code that reads a `ref` in the setup, calls a hook inside JSX, or uses a library compiled with 0.59 |
+| [Content waits for the condition around it](#content-waits-for-the-condition-around-it) | reactivity, runtime-dom | an effect that relies on one last run when its content goes away, or that looks at the rows of a list |
+| [Hooks do not go into a function between the tags of a provider](#hooks-do-not-go-into-a-function-between-the-tags-of-a-provider) | query, form, i18n, head | apps that call a hook in `{() => …}` directly inside a provider |
+| [New content can read the old value in its setup](#new-content-can-read-the-old-value-in-its-setup) | reactivity, runtime-dom | a component that copies a signal into a `const`, when an effect writes that signal |
+| [A write no longer throws the error of a reader](#a-write-no-longer-throws-the-error-of-a-reader) | reactivity, runtime-dom | a `try` around a signal write, tests that expect such a throw, and apps with monitoring |
+| [A part that fails while the page hydrates shows its boundary's fallback](#a-part-that-fails-while-the-page-hydrates-shows-its-boundarys-fallback) | runtime-dom | server-rendered apps with an `<ErrorBoundary>`, if a fallback appears |
+| [JSX knows every attribute of HTML and SVG](#jsx-knows-every-attribute-of-html-and-svg) | core | apps that declare JSX attributes themselves, or extend `SvgAttributes` and types like it |
+| [Style names with a prefix start with a capital](#style-names-with-a-prefix-start-with-a-capital) | core | styles with `webkit…` names |
+| [`<select defaultValue>` is not in the JSX types any more](#select-defaultvalue-is-not-in-the-jsx-types-any-more) | core | a `<select>` with `defaultValue` |
+| [A computed resolves context where it was created](#a-computed-resolves-context-where-it-was-created) | reactivity, core | a `computed()` that reads a context and is created above its provider |
+| [An effect that writes what it has read runs again after its first run](#an-effect-that-writes-what-it-has-read-runs-again-after-its-first-run) | reactivity | an effect that writes a signal it reads, when the order matters |
+| [`EVENT_HANDLER_ATTRS` is removed](#event_handler_attrs-is-removed) | core | code that imports it |
+| [`PortalSymbol` is gone, and a `<Portal>` renders on the server](#portalsymbol-is-gone-and-a-portal-renders-on-the-server) | core | code that imports `PortalSymbol`, and server-rendered apps with a `target` |
+| [Security headers and compression are on by default](#security-headers-and-compression-are-on-by-default) | zero | apps that list `securityHeaders()` or `compressionMiddleware()`, are shown in a frame, or post a form to another origin: codemod `zero-security-defaults`, or by hand, see the table there |
+| [A form post to an action must name its origin](#a-form-post-to-an-action-must-name-its-origin) | zero | something that is not a browser and posts forms to an action |
+| [A middleware returns a `Response` or nothing](#a-middleware-returns-a-response-or-nothing) | server, zero | middleware that returns another value, above all an arrow function without braces: `(ctx) => (ctx.locals.lang = …)` |
+| [Cache functions in `zero({ isr })` stop the build](#cache-functions-in-zero-isr-stop-the-build) | zero | apps with `isr.store`, `isr.tagsForRequest` or `isr.revalidateRequest` in `vite.config.ts` |
+| [An app has one server entry](#an-app-has-one-server-entry) | zero | apps with a second server beside `src/entry-server.ts`: `src/entry-server.tsx` or `src/entry-server.js` |
+| [One process runs one Pyreon server](#one-process-runs-one-pyreon-server) | runtime-server, reactivity | a process that starts two Pyreon servers, or loads two copies of `@pyreon/runtime-server` |
+| [An answer that read the session is private](#an-answer-that-read-the-session-is-private) | server, zero | apps that let a browser or a CDN keep API answers without a `Cache-Control`, and read the session in a middleware for every request |
+| [Only the server uses `middleware`, `getStaticPaths` and `og` of a route file](#only-the-server-uses-middleware-getstaticpaths-and-og-of-a-route-file) | zero | browser code that imports one of these from a route file |
+| [An island gets data only, on the server too](#an-island-gets-data-only-on-the-server-too) | server | islands that get children, functions or elements as props |
+| [`renderToStream` yields bytes](#rendertostream-yields-bytes) | runtime-server | code that reads the stream itself |
+| [A streamed fallback has no element around it](#a-streamed-fallback-has-no-element-around-it) | runtime-server | apps in stream mode with CSS or tests for `pyreon-s-…`, or a `<Suspense>` in a table or a list |
+| [Signing out clears the browser](#signing-out-clears-the-browser) | zero, auth, and every package that holds state | apps that sign out with `@pyreon/auth` or a `@pyreon/zero` session: mark what is not the user's |
+| [A destroyed model ignores writes](#a-destroyed-model-ignores-writes) | state-tree | code that writes to a model after `destroy()` or `resetHook()` |
+| [A static build fails when a page is missing](#a-static-build-fails-when-a-page-is-missing) | zero | apps with `mode: 'ssg'` and a page that cannot be prerendered; CI steps that read `_pyreon-ssg-errors.json` |
+| [The `static` adapter needs every page as a file](#the-static-adapter-needs-every-page-as-a-file) | zero | apps with `adapter: 'static'` and `mode: 'ssr'`, `'isr'` or no `mode` |
+| [A directory has each special file once](#a-directory-has-each-special-file-once) | zero | apps with two `_layout`, `_error`, `_loading` or `_404` files in one directory, such as `_layout.ts` beside `_layout.tsx` |
+| [Images for a CDN have the address of your deployed app](#images-for-a-cdn-have-the-address-of-your-deployed-app) | zero | apps with `imagePlugin({ cdn })` |
+| [Paths of images, icons and fonts have the base path](#paths-of-images-icons-and-fonts-have-the-base-path) | zero | apps with a `base` other than `/` that add it to `ogImagePath()`, `faviconLinks()` or `ogImageDir` |
+| [A server has one page cache](#a-server-has-one-page-cache) | zero, server | apps that call `createISRHandler` around `createServer`, or `keepCacheFront`: codemod `zero-one-page-cache`, or by hand where the build stops |
+| [A cache around a function needs `wrapServer`](#a-cache-around-a-function-needs-wrapserver) | zero, server | apps that call `createISRHandler` around a function of their own that calls a handler with middleware |
+| [The webhook route is `revalidateHandler`](#the-webhook-route-is-revalidatehandler) | zero | apps with `vercelRevalidateHandler` or `VERCEL_REVALIDATE_TOKEN`: codemod `zero-revalidate-handler`, and by hand the variable where you deploy |
+| [A `cacheKey` names every parameter the page shows](#a-cachekey-names-every-parameter-the-page-shows) | server, zero | apps with a `cacheKey` of their own |
+| [`styled(Base)` is one component](#styledbase-is-one-component) | styler | apps that make a `styled()` component from another one |
+| [A global style wins over a theme variable](#a-global-style-wins-over-a-theme-variable) | styler, unistyle | apps with `cssVariables: true` and a global style that sets a `--px-…` variable |
+| [`useColorMode()` replaces `useMode()`](#usecolormode-replaces-usemode) | ui-core, core, vite-plugin | apps with `useMode()`: codemod `ui-core-use-color-mode`, and by hand what it lists |
+| [`css` templates in a rocketstyle theme apply](#css-templates-in-a-rocketstyle-theme-apply) | rocketstyle | definitions with a `css` template in `.theme()` or a dimension |
+| [rocketstyle's `Provider` reaches `styled()` components](#rocketstyles-provider-reaches-styled-components) | rocketstyle | apps with a nested `Provider` of `@pyreon/rocketstyle` |
+| [A rocketstyle dimension takes one value, or a list if it says so](#a-rocketstyle-dimension-takes-one-value-or-a-list-if-it-says-so) | rocketstyle | components that get a list for a dimension, and `.attrs()` callbacks that read one |
+| [`.config({ styled })` is removed from rocketstyle](#config-styled-is-removed-from-rocketstyle) | rocketstyle | `.config()` calls with `styled` |
+| [`useStableValue` and `isEqual` are gone from `@pyreon/ui-core`](#usestablevalue-and-isequal-are-gone-from-pyreonui-core) | ui-core | code that imports one of the two |
+| [`filterProps()` and `buildProps()` take the tag](#filterprops-and-buildprops-take-the-tag) | styler | code that calls one of the two, and `styled()` components with a prop such as `color` or `label` of their own |
+| [zero: `switchLocale` replaces `setLocale`](#zero-switchlocale-replaces-setlocale) | zero | apps with `setLocale` or `i18nRouting()`: codemods `zero-switch-locale` and `zero-remove-i18n-routing` |
+| [i18n provides the locale source; a module-level instance is per request](#i18n-provides-the-locale-source-a-module-level-instance-is-per-request) | i18n | apps that set the locale from a URL or a cookie, or keep `provideLocale` next to `<I18nProvider>` |
+| [A bad provided locale or zone no longer throws](#a-bad-provided-locale-or-zone-no-longer-throws) | ambient, core | code that catches the error, or gives an empty time zone |
+| [`i18n.exists()` follows the language](#i18nexists-follows-the-language) | i18n | an `effect` or a `computed` that calls `i18n.exists()` |
+| [Test helpers wrap the tree](#test-helpers-wrap-the-tree) | testing | tests that call `renderWithRouter`, `renderWithQueryClient`, `renderWithI18n`, `renderWithTheme`, `installStoreReset`, `withFreshStore` or `clearToasts` |
+| [Contexts you build by hand in a test](#contexts-you-build-by-hand-in-a-test) | router, zero | tests that call a loader or an action themselves |
+| [Atlas compares with stored images only, and sends no requests](#atlas-compares-with-stored-images-only-and-sends-no-requests) | atlas | CI jobs with `atlas verify-browser`, and components that fetch in `atlas scan` or `atlas verify` |
+| [`pyreon check` and `pyreon-lint` fail on a path that does not exist](#pyreon-check-and-pyreon-lint-fail-on-a-path-that-does-not-exist) | cli, lint | CI jobs that pass a list of files |
+| [A project with a compat layer names its types](#a-project-with-a-compat-layer-names-its-types) | the compat layers | projects that were created before 0.60 |
+| [Components keep their state when a parent renders](#components-keep-their-state-when-a-parent-renders) | react-compat, preact-compat | every app with one of the two layers |
+| [Elements and events are React's](#elements-and-events-are-reacts) | react-compat, preact-compat | code that reads the props of an element, or checks an event with `instanceof` |
+| [The types of the React and the Preact layer follow React's and Preact's](#the-types-of-the-react-and-the-preact-layer-follow-reacts-and-preacts) | react-compat, preact-compat | TypeScript apps with one of the two layers |
+| [Pyreon's hooks run with the body of the component](#pyreons-hooks-run-with-the-body-of-the-component) | the compat layers | components that mix hooks of the layer and of Pyreon |
+| [Effects do not run on a server](#effects-do-not-run-on-a-server) | the compat layers | server-rendered apps that prepare the HTML in an effect |
+| [`useReducer()` of `@pyreon/react-compat` keeps a function as its state](#usereducer-of-pyreonreact-compat-keeps-a-function-as-its-state) | react-compat | `useReducer(reducer, fn)` with two arguments |
+| [`useErrorBoundary()` of `@pyreon/preact-compat` returns the error and a reset](#useerrorboundary-of-pyreonpreact-compat-returns-the-error-and-a-reset) | preact-compat | components with `useErrorBoundary()` |
+| [Solid components take what they take in Solid](#solid-components-take-what-they-take-in-solid) | solid-compat | apps with `splitProps()`, `createResource()` or `<For by>` |
+| [`mergeProps()` and `from()` of `@pyreon/solid-compat`](#mergeprops-and-from-of-pyreonsolid-compat) | solid-compat | code that passes `undefined` to override a default, or a source of its own to `from()` |
+| [`shallowReactive()` of `@pyreon/vue-compat` is shallow](#shallowreactive-of-pyreonvue-compat-is-shallow) | vue-compat | code that needs nested objects followed |
+| [Uploads to S3: your server answers the `key`](#uploads-to-s3-your-server-answers-the-key) | upload | apps with `s3Transport`: change your server first |
+| [`createResumeStore` comes from `@pyreon/upload`](#createresumestore-comes-from-pyreonupload) | upload | code that imports it from `@pyreon/upload/core` |
+| [`useSearch()` has the status `'error'`](#usesearch-has-the-status-error) | zero-content | code that reads `search.status()` |
+| [The nearest edge of a drop comes from Pyreon](#the-nearest-edge-of-a-drop-comes-from-pyreon) | dnd | code that calls `extractClosestEdge` itself |
+| [Rebuild your iOS and Android apps](#rebuild-your-ios-and-android-apps) | native-compiler, native-cli | every app that builds for iOS or Android |
+| [The Swift and Kotlin validators have their own entry](#the-swift-and-kotlin-validators-have-their-own-entry) | native-compiler | tools that run `swiftc` or `kotlinc` over emitted code: codemod `native-compiler-validators`, plus by hand for mocks and `validateSwift` |
+| [Smaller changes](#smaller-changes-in-060) | compiler, runtime-dom, zero-content, hooks, i18n, router, upload, code, styler, ui-core, lint, cli, lathe | data attributes in camelCase, `useTimeAgo`, Latvian plurals, a `ref` in a spread, transitions, links in a `<foreignObject>`, older versions of Mermaid and KaTeX, generated class names, pages you cached yourself, guards added in a component |
+
+### Names in 0.60
+
+#### One name per concept
+
+Two packages had two words for the same thing: a request was `isPending`, `isLoading`, `loading`, `isSubmitting`, `isUploading` or `busy`, and an object ended with `stop()`, `destroy()` or `remove()`. Now a concept has one name in every package:
+
+| Concept | Name | It was |
+| --- | --- | --- |
+| something is on its way | `pending()` | `isPending` (`useFetch`), `loading` (router, `createResource`, `useInfiniteScroll`), `isLoading` (i18n), `isSubmitting` (form), `isUploading`, `busy` (upload), `isSigningIn` (`useAuth`) |
+| what went wrong, `undefined` when nothing did | `error()` | `submitError` (form); `null` in a query, a mutation, `useSSE`, upload and auth |
+| the record a feature form edits | `record.pending()`, `record.error()` | `isLoading`, `loadError` |
+| a time in milliseconds | `…Ms` | `timeout`, `delay`, `maxDelay`, `debounce`, `interval`, `hoverDelay`, `throttleDelay`, `reconnectDelay`, `maxReconnectDelay`, `maxBackoffMs`, `clearAfter` (announcements), `maxAge` (resumable uploads), `retryAfter` and `remaining()` (uploads) |
+| the end of an object | `dispose()` | `scope.stop()`, `blocker.remove()`, `doc.destroy()` (sync); a router still ends with `destroy()` |
+| the identity of an item | `by` | `itemKey` (`<List>`, `<Iterator>`), `keyFn` (`<TransitionGroup>`) |
+| to and from text | `serialize`, `deserialize` | `serializer`, `deserializer` (storage) |
+| a feature switched on | `enabled` | `active` (`useFocusTrap`, `useInertOthers`) |
+| the device can do it | `supported()` | `isAvailable()`, `available()` (camera, biometrics, file and image picker, Bluetooth) |
+| light or dark | `colorMode`, `ColorMode`, `ColorModeInput` | `theme`, `ThemeMode`, `ThemeModeInput`, `ChartThemeMode`, and `@pyreon/zero/theme` |
+| a cell, a cell you only read, a value or a getter | `Signal`, `ReadonlySignal`, `MaybeAccessor` (`@pyreon/reactivity`) | `SignalLike`, `ReactiveSource`, `ReadableSignal`, form's `Accessor`, `ValueOrSignal` |
+| the request being served, for http | `getAmbientRequest()` | `getRequest()` |
+| settings of a function | one options object, last | positional settings of `useIdle`, `useWindowResize`, `useEventListener`, `useIsActive`, `ogImagePath`, `loadSearchIndex` and the functions of `@pyreon/auth` |
+
+`data()` of `useSSE` is `undefined` as well, not `null`, until the first message.
+
+```tsx
+// before
+const form = useForm({ initialValues: { email: '' }, onSubmit: save })
+const api = createHttp({ baseUrl: '/api', timeout: 5000 })
+const idle = useIdle(30_000)
+
+<button disabled={form.isSubmitting()}>Save</button>
+<Show when={() => form.submitError()}>…</Show>
+
+// after
+const form = useForm({ initialValues: { email: '' }, onSubmit: save })
+const api = createHttp({ baseUrl: '/api', timeoutMs: 5000 })
+const idle = useIdle({ timeoutMs: 30_000 })
+
+<button disabled={form.pending()}>Save</button>
+<Show when={() => form.error()}>…</Show>
+```
+
+**Codemod `one-name-per-concept`** makes these edits. It asks TypeScript where a name was declared, so a `timeout` of your own code or of another library stays as it is. Run it before you install the new packages, because it reads the types of the old ones. When an import of a `@pyreon/*` package cannot be found, `pyreon upgrade` stops and changes nothing: install the project first. A tsconfig with `"moduleResolution": "node"` hides most of these packages from TypeScript, so set it to `bundler` or `nodenext`.
+
+It changes only what the types prove. A name that your own file exports stays too: `export { theme } from '@pyreon/zero/theme'` becomes `export { colorMode as theme } from '@pyreon/zero/color-mode'`, so the files that import it from yours keep working.
+
+**By hand**, listed by the codemod with file and line (`pyreon upgrade` ends with exit code 2 then):
+
+- a value without a type (`any`, an untyped JavaScript file);
+- an object that is built in one place and handed over in another: rename the option where the object is built;
+- a comparison with `null` that an `error()` can reach through a variable, a function or a `computed`: it is `undefined` now. The list is by type, so it can name a comparison that needs no change. `== null` is right for both;
+- a name in a string, such as `splitProps(props, ['timeout'])`;
+- the names in the mock of a module, in `declare module`, and a function that is handed on (`const later = useIdle`);
+- a result that goes into a type of your own with the old name, such as `<SaveBar form={form} />` where `SaveBar` takes `{ isSubmitting?: () => boolean }`: change that type and what reads it. TypeScript reports nothing there when the member is optional, so an optional member with an old name is also listed where the type is declared, when a result that the project uses fits the type;
+- an import that TypeScript does not find, because what comes from it has no type.
+
+And two that the codemod does not see:
+
+- A name in a plain string, such as `read('isSubmitting')`. When `read` takes a `string`, the type checker does not report it either: search your code for the old names of the table above.
+- The mock file that `lathe` generates takes `delayMs` instead of `delay`: generate it again, and rename the option where you pass it.
+
+Names from a web standard or from TanStack stay: `timeout` of `useGeolocation`, `maxAge` of a cookie, `duration` of an animation, and `isPending`, `isLoading` and `isFetching` of a query, which also has `pending`.
+
+#### Hooks that returned plain values return accessors
+
+`useAuth`, `usePush`, `useGeolocation`, `useWebSocket`, `usePayments`, `useMap`, `useCrashReporter` and `useBackgroundTasks` returned getters: `auth.user` was live, but `const { user } = useAuth()` kept the value of the first moment. Every field that changes is an accessor now, as in all other hooks:
+
+```tsx
+// before
+const auth = useAuth<{ name: string }>()
+<Show when={() => auth.user !== null}>{() => auth.user?.name}</Show>
+
+// after
+const { user } = useAuth<{ name: string }>()
+<Show when={() => user() !== null}>{() => user()?.name}</Show>
+```
+
+The codemod adds the calls, also for a destructured value whose every use is in the same function. A value it cannot follow is listed. TypeScript accepts `!user` and `user === null` for a function that is not called; the lint rule `pyreon/no-uncalled-hook-accessor` reports them.
+
+#### A rate limit window is in milliseconds
+
+```ts
+// before: seconds
+rateLimitMiddleware({ max: 100, window: 60 })
+
+// after: milliseconds
+rateLimitMiddleware({ max: 100, windowMs: 60_000 })
+```
+
+The codemod multiplies a number that is written there, such as `window: 60` or `window: 15 * 60`. A window that comes from a variable or the environment, and every place that reads or sets it, keeps its name and is listed: rename it and multiply by 1000. The option `keyFn`, which says whom a request counts for, is `key`.
+
+The middleware does not start with `window` or `keyFn`, nor with a `max` or `windowMs` that is not a number in range; the message names the option. In development it warns about a `windowMs` below 1000.
+
+Three other places stop with a message as well, because the setting would be lost without one: `serializer` and `deserializer` of `@pyreon/storage`, `maxAge` of `createResumeStore`, and a function or a number where `@pyreon/auth` takes an options object.
+
+#### A set of CSS variables colours every package
+
+A variable of a package starts with `--pyreon-<package>-`: `--pcal-accent` is `--pyreon-calendar-accent`, `--pcmd-width` is `--pyreon-command-width`, `--stagger-index` is `--pyreon-kinetic-index`. The codemod renames them in style sheets, strings and style objects of a project that uses the package; class names such as `.pcal` stay. A name that is put together (`'--stagger-' + part`) is listed.
+
+The calendar, the command palette, flows, toasts and the blog styles also follow a set they share (`--pyreon-accent`, `--pyreon-bg`, …) when their own variable is not set. The [table is on the theming page](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look).
+
+### Routing in 0.60
+
+#### One `<Link>`
+
+**Why.** `@pyreon/router` had `<RouterLink to>` and `@pyreon/zero` had its own `<Link href>`, with different props and defaults. Now there is one.
+
+**What changed.** `Link`, with `useLink`, is in `@pyreon/router`. `@pyreon/zero` and `@pyreon/zero/link` re-export it.
+
+```tsx
+// before
+import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/zero/link'
+
+<RouterLink to="/users">Users</RouterLink>
+<Link href="/about" prefetch="hover">About</Link>
+// after
+import { Link } from '@pyreon/router' // or '@pyreon/zero'
+
+<Link to="/users">Users</Link>
+<Link to="/about" prefetch="intent">About</Link>
+```
+
+**Codemod `link-unify`** makes these edits: `RouterLink` and `RouterLinkProps` become `Link` and `LinkProps` (when the file already has another `Link`, the import becomes `Link as RouterLink`), `href` becomes `to` on zero's `<Link>`, `prefetch="hover"` becomes `"intent"`, and `handleClick`, `handleMouseEnter` and `handleTouchStart` of `useLink()` become `navigate` and `prefetch`. A link whose props arrive in a spread (`<Link {...item} />` with an `href` inside) is not rewritten: rename the key where the object is built. In development a link without a `to` warns.
+
+**By hand**, because the replacement depends on your code (the type checker reports each import):
+
+- **`createLink(Component)`**: write the component and call `useLink`.
+
+  ```tsx
+  // before
+  const ButtonLink = createLink((p) => <a ref={p.ref} href={p.href} class={p.class} onClick={p.onClick}>{p.children}</a>)
+  // after
+  const ButtonLink = (props: LinkProps) => {
+    const link = useLink(props)
+
+    return (
+      <a ref={link.ref} href={link.href()} class={link.classes()} onClick={link.navigate} onMouseEnter={link.prefetch}>
+        {props.children}
+      </a>
+    )
+  }
+  ```
+
+  `LinkRenderProps` goes with it; the props type is `LinkProps`.
+- **`prefetchRoute(path)`**: `useRouter().preloadComponents(path)` loads the route's code. For a page's data, set `prefetchLoader: true` on the route (zero: `export const prefetchLoader = true`) when its loader is safe to run for a visitor who may never open the page.
+- **The document prefetch** of zero's link has no replacement on the link. For prerendered pages, `ssg: { speculationRules: … }` lets the browser prefetch them.
+
+**What behaves differently on zero's `<Link>`:**
+
+- It is active by whole path segments. A link to `/users` is not active on `/users-admin`.
+- Without `activeClass` / `exactActiveClass` it gets the router's defaults, `router-link-active` and `router-link-exact-active`. Look at your CSS if you have rules with these names.
+- In hash mode its `href` is `#/about`, so opening it in a new tab works.
+- `prefetch="viewport"` also prefetches on hover, focus and touch start.
+- Every other attribute reaches the `<a>` (`id`, `title`, `data-*`).
+
+**On both:** a script URL such as `javascript:` renders an `<a>` without an `href` and never navigates. `classifyHref` returns `'unsafe'` for it.
+
+#### One `search` for a route
+
+**What changed.** There is one way to read the address, the `search` of a route, and one way to write a parameter of it, a URL cell. `validateSearch` is now called `search`, is made by `defineSearch` from a schema or a function, and also decides what the loader gets and how its data is cached.
+
+```tsx
+// before
+export const validateSearch = (raw) => schema.parse(raw)
+export const loader = ({ query }) => listOrders(Number(query.page ?? 1))
+const current = useValidatedSearch<{ page: number }>()
+// after
+export const search = defineSearch(schema) // any synchronous Standard Schema, or a function
+export const loader = (ctx: LoaderContext<typeof search>) => listOrders(ctx.search.page)
+const current = useSearch<typeof search>()
+```
+
+That is a route file. `defineSearch` comes from `@pyreon/router`. A route table written by hand takes the same value:
+
+```tsx
+// before
+{ path: '/orders', component: Orders, validateSearch: (raw) => schema.parse(raw) }
+// after
+{ path: '/orders', component: Orders, search: defineSearch(schema) }
+```
+
+**Codemod `router-search`** writes `search` and `defineSearch(…)` in route files and in the route tables of files that import `@pyreon/router`, and renames `useValidatedSearch` to `useSearch`, `lazyValidateSearch` to `lazySearch` and the type `SearchValidator` to `SearchReader`. A `validateSearch` that other code in the file uses keeps its name: `export const search = defineSearch(validateSearch)`. It prints the file and line of what it leaves to you: an async `validateSearch`, one with overloads, one that is re-exported or spread into an object, one that is `undefined` or may be (a parameter of a function that makes routes), a file where `search` already means something else, a table in a file without that import, a loader that reads `query` or hands its context on. It also names what it changed and you should look at: a layout and a page that both have a `search`, and every check that is not one of a few plain forms. Such a check may throw (`raw.tags.split(',')`, a function from another file), and then the page is there only when the check takes the empty search. No note is needed for an object of plain values, such as `(raw) => ({ page: Number(raw.page) || 1, q: raw.q ?? '' })`, and for a Zod, Valibot or `@pyreon/validate` schema that is written in the same file, without functions of your own, and with a default or `.optional()` for each key. The note asks for a look: many checks that have it can stay as they are.
+
+**By hand:**
+
+- **`useSearchParams` and `useTypedSearchParams`** are gone. Declare the keys on the route, read them with `useSearch()`, write them with a URL cell:
+
+  ```tsx
+  // before
+  const [params, setParams] = useTypedSearchParams({ page: 'number', q: 'string' })
+  setParams({ page: (params().page ?? 1) + 1 })
+  // after
+  export const search = defineSearch(s.object({ page: s.coerce.number().int().min(1).default(1), q: s.string().default('') }))
+  const { page, q } = useUrlState(search) // @pyreon/url-state
+  page.update((n) => n + 1)
+  ```
+
+- **The name `search` is special in a route file.** Only what `defineSearch` made is the search of the route. If a route file exports something else under that name, a signal for example, rename it: it is ignored, with a warning in development. A plain function there fails the build and a plain schema makes the page not found; the text says what to write.
+- **The check is synchronous.** Move an async check, such as a question to a server, into the loader.
+- **A loader on a route with a `search`** gets `search` and no `query`. Add a key it reads from `query` to the `search`. Its data is cached under the checked search, so `?utm_source=…` does not run it again.
+- **A function that throws**, a `schema.parse` for example, refuses the whole search, and then every key counts as absent. Pass the schema itself: it names the key it refuses, and the others stay.
+- **A required key without a default:** an address without that key is answered like a path without a route: by a catch-all page, else by the 404 page. Before, the page rendered. Give the keys of a list a default; keep a key required where the page is nothing without it.
+- **`resolveRoute(path, routes)`** answers which records serve the path, whatever the query says.
+- **ISR** stores one page per result of the `search`, and pages of addresses with a query take at most a fifth of `maxEntries` in any store. A `cacheKey` you wrote to drop `utm_*` from the key of such a route can go. Parameters a `cacheKey` does not tell apart are not in the address while the page renders.
+
+#### URL cells find the router
+
+**What changed.** What `useUrlState` returns is a writable `Signal`. It finds the router above the component by itself, also on the server, where it now shows what the address of the request says; and all writes of one tick are one navigation. `setUrlRouter`, `batchUrlUpdates` and the types `UrlRouter` and `UrlNavigateOptions` are gone.
+
+```tsx
+// before
+setUrlRouter(useRouter())
+batchUrlUpdates(() => {
+  q.set('tea')
+  page.set(1)
+})
+// after
+const { q, page } = useUrlState({ q: '', page: 1 }, { resets: 'page' })
+q.set('tea') // ?q=tea, and the page is 1 again: one history entry
+```
+
+**Codemod `url-state-own-router`** removes `setUrlRouter(router)` and turns `batchUrlUpdates(fn)` into `batch(fn)` of `@pyreon/reactivity`. **By hand:** a router object you wrote yourself is not asked any more; use `createRouter`, or let the cells write `history`. Writes inside a batch now wait for `debounceMs` like any other write.
+
+A server-rendered page shows the parameters of its address. If you rendered such a part in the browser only, to avoid a mismatch, you can render it normally now. A cell made at the top level of a module belongs to no request: on the server it shows its default, and a write to it is ignored. Make it in the component that needs it, or in a store.
+
+#### An object in the address has the shape of its default
+
+**Why.** The value of a cell has the type of its default. For an object, that holds only when the address has every key of the default.
+
+**What changed.** A link whose object lacks a key of the default, or has another type for it, gives the whole default:
+
+```ts
+const range = useUrlState('range', { min: 0, max: 100 })
+// ?range={"min":5}
+// before: { min: 5 }
+// after:  { min: 0, max: 100 }
+```
+
+**By hand**, when links with only some of the keys have to keep working:
+
+- **An optional key:** leave it out of the default. A key that the default does not have is kept.
+- **A key that can be `null`:** give it `null` as its default. It accepts any value.
+- **Missing keys are filled in:** read the text yourself.
+
+  ```ts
+  const range = useUrlState('range', { min: 0, max: 100 }, {
+    deserialize: (raw) => ({ min: 0, max: 100, ...JSON.parse(raw) }),
+  })
+  ```
+
+In development `set()` warns about a value that a reload would not show again. More in [Type Coercion](/docs/url-state#type-coercion).
+
+#### A redirect on the server leads to the path with the base
+
+This concerns you when your app has a `base` other than `/`.
+
+**What changed.** In an app under `/app`, `redirect('/login')` leads to `/app/login` everywhere: in a loader, a guard, a component, a route's `redirect` field and an action, on the server, in `vite dev`, in a static build and in the browser. Until 0.59.1 the server used the path as it was written. The same holds for `requireUser({ redirectTo: '/login' })` and for the `redirect` of `createPreviewHandler`. A target that is refused leads to the start page of the app, `/app/`.
+
+**What to do.** Write the path without the base; it is the one form that is right everywhere.
+
+```tsx
+// before
+if (!user) redirect('/app/login')
+// after
+if (!user) redirect('/login')
+```
+
+A redirect that runs on the server (the first page load, an action, a server loader, `requireUser`) leaves a path that has the base already as it is, so `/app/login` still works there. In a loader or a guard that runs in the browser it leads to `/app/app/login`, as before. If a proxy or your own middleware put the base in front of the `Location` header, take that out.
+
+Your own middleware is not affected: `Location: '/app/login'` names the whole path, as before.
+
+**If your sign-in page is outside the app**, `/login` of the site around an app under `/admin` for example: `requireUser({ redirectTo: '/login' })` led there in 0.59.1 and leads to `/admin/login` now. Write that middleware yourself, with the whole path. It works on every host, and it adds `?next=` itself if your sign-in page reads it:
+
+```ts
+export const middleware: Middleware = (ctx) => {
+  if (getSession(ctx).has('userId')) return
+  const next = encodeURIComponent(ctx.url.pathname + ctx.url.search) // if the sign-in page reads it
+
+  // The whole path, on the host the visitor sees.
+  return new Response(null, { status: 302, headers: { Location: `/login?next=${next}` } })
+}
+```
+
+From a loader or an action, name the origin: `redirect('https://example.com/login')`.
+
+#### A refused page answers 403, an address without a route 404
+
+**Why.** Monitors, crawlers and caches read the status, so it says what happened to the page.
+
+**What changed.** A page that a guard, or a middleware of the router, refuses with `false` answers `403`. An address without a route answers `404`, also in an app without a not-found page. Every rendering mode, `zero dev` and the static build follow the same rule.
+
+**By hand:** change the monitors and tests that expect `200` there.
+
+```ts
+// before
+expect((await fetch(`${origin}/no-such-page`)).status).toBe(200)
+// after
+expect((await fetch(`${origin}/no-such-page`)).status).toBe(404)
+```
+
+**With `mode: 'ssg'`**, a guard runs in the build without a visitor. A page that it does not let through is written without its content, and the browser asks the guard. When the answer is the same for every visitor, redirect in the loader:
+
+```tsx
+// before
+export const guard = () => '/new-address'
+// after
+export const loader = () => redirect('/new-address')
+```
+
+**With a page cache**, a page whose loader answers `notFound()` or `redirect()` leaves the cache at its next background render. A `store` of your own needs a `delete` for that.
+
+#### A guard's `notFound()` shows your not-found page
+
+**Why.** A page that a guard hides looks like an address that does not exist.
+
+**What changed.** When a guard, or a middleware of the router, throws `notFound()`, the visitor sees your `_404` page inside the layouts above it, with the status 404. Zero, `createHandler` and `startClient` do that for you.
+
+**By hand**, only if you call `createRouter` yourself: pass the option `guardNotFound`. Without it, everything stays as it was.
+
+```ts
+// on the server
+import { createRouter } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+
+const router = createRouter({ routes, url, mode: 'history', guardNotFound: guardNotFoundPages() })
+```
+
+```ts
+// in the browser: the code loads when a guard refuses a page for the first time
+import { createRouter, lazyGuardNotFoundPages } from '@pyreon/router'
+
+const router = createRouter({
+  routes,
+  mode: 'history',
+  guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
+})
+```
+
+- A guard on a layout of the not-found page runs for that page too, with `to.isNotFound` set to `true`. An error that it throws there answers `500`.
+- The page shows only when nothing but the steps of its own layouts ran before the refusal. Refuse in the first step of the route, and load data in its loader. [Navigation Guards](/docs/router#navigation-guards) has every case.
+- The HTML and the browser code have to come from the same version. If a CDN keeps your files, publish both together.
+
+### Data loading in 0.60
+
+#### `<Async>` is the one component for data that loads
+
+The content of `<Async>` gets an accessor instead of the data. It is built once and updates in place, so new data keeps the elements, the focus and what a person typed. `<QuerySuspense>` and the `useSuspense…` hooks are gone:
+
+```tsx
+// before
+<Async of={todos}>{(rows) => <p>{rows.length} todos</p>}</Async>
+
+const user = useSuspenseQuery(() => ({ queryKey: ['user'], queryFn: fetchUser }))
+<QuerySuspense query={user} fallback={<Spinner />} error={(e) => <p>{String(e)}</p>}>
+  {() => <h1>{user.data().name}</h1>}
+</QuerySuspense>
+
+// after
+<Async of={todos}>{(rows) => <p>{rows().length} todos</p>}</Async>
+
+const user = useQuery(() => ({ queryKey: ['user'], queryFn: fetchUser }))
+<Async of={user} pending={<Spinner />} error={(e) => <p>{String(e)}</p>}>
+  {(data) => <h1>{data().name}</h1>}
+</Async>
+```
+
+The codemod `async-one-component` makes these changes. It lists with file and line what it leaves to you, such as a content function that is declared somewhere else.
+
+Look at these by hand:
+
+- **A failed or running reload.** `error` and `pending` now show only while there is no data. With data, the content stays. To mention a failed reload, read the source next to it: `{() => todos.error() ? <p>Not up to date.</p> : null}`.
+- **`<QuerySuspense>` without `error`** has to say now what a failed load shows. `<Async>` without `error` shows nothing then, and warns once in development. Pass `error`.
+- **A query that answers `null`** built the content of `<QuerySuspense>`. `<Async>` shows `empty` for it.
+- **A source you wrote yourself** needs `pending()` instead of `isPending()`. `isError` is no longer read: `error()` returns `undefined` when nothing failed, and an `Error` for a failure that came without a reason.
+
+See [`<Async>`](/docs/core#async) for one source, several sources and where to read the data.
+
+#### A server-rendered page carries its query data
+
+**Why.** The browser starts with the data that the server has fetched, so the first render shows it.
+
+**What changed.** Zero, `createHandler` and `renderPage` put the data of each query that a component read into the page, and the `QueryClient` in the browser starts with it. `staleTime` counts from the moment the server fetched the data.
+
+**By hand:**
+
+- **Delete your own `dehydrate` script and `hydrate` call** if you use Zero or `createHandler`:
+
+  ```tsx
+  // before, in the entry of the browser
+  hydrate(queryClient, window.__QUERY_STATE__)
+  // after: nothing. The page brings the data by itself.
+  ```
+
+- **A loader that only fills a query** awaits it and ends with `return null`. When it returns the data, the page carries it twice, and development warns:
+
+  ```ts
+  // before
+  export const loader = () => getQueryClient().ensureQueryData(postsQuery)
+  // after
+  export const loader = async () => {
+    await getQueryClient().query({ ...postsQuery, staleTime: 'static' })
+
+    return null
+  }
+  ```
+
+- **Set a `staleTime`** where the browser should not ask again at once. The default is `0`.
+- **Query keys and the whole result of the `queryFn` travel to the browser**, not only what `select` keeps. Put no token into a key, and return only the fields that the page needs. `transfer: false` keeps a query on the server.
+- **Two clients in one app** each need a name, the same on both sides: `new QueryClient({ transferKey: 'admin' })`.
+
+More in [Server-rendered data](/docs/query#server-rendered-data).
+
+#### A shared query client on a server fetches at once with `refetchType: 'all'`
+
+**Why.** On a server, the hooks of a page use a client with `shareAcrossRequests` until their request ends. Between two requests no query is in use, and `invalidateQueries` fetches only queries in use.
+
+**By hand**, where your server tells such a client that something changed:
+
+```ts
+// before
+await getCatalogClient().invalidateQueries({ queryKey: ['products'] })
+// after
+await getCatalogClient().invalidateQueries({ queryKey: ['products'], refetchType: 'all' })
+```
+
+A page that has to wait for the new data asks for it in its loader with a time as `staleTime`, such as `staleTime: 60_000`, not `'static'`.
+
+A query leaves such a client when its `gcTime` is over. On a server the default is forever, so set one in the `defaultOptions` of the client when the keys vary.
+
+### Forms in 0.60
+
+#### Issue types have one name each: `FieldError`, `FieldIssue`
+
+**Why.** `ValidationError` meant two things, and the shape of an issue had three names.
+
+**What changed.**
+
+- The error of a field, a text or `undefined`, is `FieldError`. `ValidationError` is only the class that `parseOrThrow` of `@pyreon/validate` throws.
+- An issue is a `FieldIssue` in validation, validate, form, http and zero's server actions. `ValidationIssue` and `SchemaIssue` are gone, also from `@pyreon/store` and `@pyreon/meta`.
+- The fields of an issue are read-only, and it can have a `code`, a `key` and `params`.
+
+```ts
+// before
+import type { ValidationError, ValidationIssue } from '@pyreon/validation'
+const err: ValidationError = undefined
+const issues: ValidationIssue[] = []
+// after
+import type { FieldError, FieldIssue } from '@pyreon/validation'
+const err: FieldError = undefined
+const issues: FieldIssue[] = []
+```
+
+**Codemod `validation-field-issue-names`** renames the imports and every use of them, also through a namespace (`V.ValidationError`), in `import('@pyreon/form').ValidationError` and in `{@link ValidationError}`. It keeps an `as` alias, a type of your own with the same name, and the class of `@pyreon/validate`. A name that your module exports stays: `export type { ValidationError }` becomes `export type { FieldError as ValidationError }`, and `pyreon upgrade` prints a note, so you can rename it on purpose.
+
+**By hand:**
+
+- Code that writes to the `path` or the `message` of an issue gets a type error. Build a new issue instead.
+- A `ValidationError` of `@pyreon/validate` and a zod error do not reach the fields of a form by themselves. Turn them into issues with `toFieldIssues(err.issues)`. `fieldIssuesOf` of `@pyreon/validation/issues` reads the failure of a zero action, and a `ClientError` of `@pyreon/http` with the status 400 or 422 and `{ issues }` in its body, once the app called `carryFieldIssues()` from `@pyreon/http/schema`.
+
+#### The form owns field errors
+
+**Why.** One place decides what the error of a field is: the form.
+
+**What changed.** `form.fields.email.error`, and the `error` of `useField()`, can only be read. Write through the form:
+
+| To write | Call |
+| --- | --- |
+| the error of one field | `form.setFieldError(name, message)` |
+| several errors | `form.setErrors({ … })` |
+| a list of `FieldIssue`s, each to the field of its path | `setIssues(form, issues)` from `@pyreon/form/issues` |
+
+`bindFileField` of `@pyreon/upload` takes the form and the name of the field, because it writes an error too.
+
+```ts
+// before
+form.fields.email.error.set('Taken')
+bindFileField(uploader, form.fields.avatar)
+// after
+form.setFieldError('email', 'Taken')
+bindFileField(uploader, form, 'avatar')
+```
+
+**Codemod `form-field-error-writes`** rewrites both. A write through a variable that holds the field (`const f = form.fields.email; f.error.set(…)`) is left to you, and the type checker names it.
+
+**By hand**, a read that should not be tracked:
+
+```ts
+// before
+const now = form.fields.email.error.peek()
+// after
+import { untrack } from '@pyreon/reactivity'
+const now = untrack(() => form.fields.email.error())
+```
+
+**Errors of the server** can go to the fields by themselves: `useForm({ issues: fieldIssues() })`, with `fieldIssues` from `@pyreon/form/issues`, takes them from what `onSubmit` throws or returns, such as a zero `fail(422, { issues })`. Without the option, `onSubmit` behaves as before.
+
+**The `name` of an input.** `<Form of={form}>` renders `method="post"`, and each input in it that spreads `register()` gets its `name`, so a form that is sent before the page hydrates posts its fields. In any other form `register()` sets no `name`, as before. Write a `name` of your own after the spread, because one in front of it is overwritten:
+
+```tsx
+// before
+<input name="email" {...form.register('email')} />
+// after
+<input {...form.register('email')} name="email" />
+```
+
+**Codemod `form-register-name-last`** moves the `name` behind the spread. It leaves a file alone when it cannot follow a place in it, and lists that place: a form that comes from a prop or an import, another spread between the two, `register()` spread into an object. TypeScript and the lint rule `pyreon/no-id-with-register-spread` report what is left.
+
+**By hand**, a component of your own that takes what `register()` returns, like `<TextField {...form.register('email')} />`: its `name` is an accessor now. Declare it as `name?: string | (() => string | undefined)` and pass it on to the input, or write `name` after the spread.
+
+#### Server action failures carry `issues`, not `fields`
+
+A failed input schema in `defineAction` answers `422` with `{ error: 'Invalid input', issues: FieldIssue[] }`. The `fields` record (path → first message) is gone, also from the type `ActionInputError`: `issues` has every message, with its path. Read a field's message from `issues`, or pass the whole failure to a form (`setIssues(form, result.data.issues)` from `@pyreon/form/issues`, or return the failure from `onSubmit` with `issues: fieldIssues()`).
+
+```ts
+// before
+const message = result.data.fields?.email
+// after
+const message = result.data.issues.find((i) => i.path === 'email')?.message
+```
+
+By hand: the shape of the replacement depends on how the app read `fields`. An issue's `params` carry only what the schema declared itself (`min`, `max`, `length`, `expected`, …); `actual`, `received` and every other value computed from the input stay on the server, and a custom check sends its params only when marked `publicParams: true`.
+
+### Components and JSX in 0.60
+
+#### An element that shows only signals waits for its mount
+
+Compiled JSX that is a value (a `const`, a prop, a condition) is built where it stands, as before. New is that it waits for its mount when it shows only what is known: fixed text, an element, a component, and signals that the same file makes with `signal()`, like `<b>{count()}</b>`. Such an element follows its signals after it was hidden and shown again, leaves nothing behind when it is never shown, and is two elements when it is used twice. [When an Element Is Built](/docs/compiler#when-an-element-is-built) has the whole rule.
+
+By hand:
+
+- **A ref on such an element** is set at the mount.
+
+  ```tsx
+  const box = <div ref={ref}>Total</div>
+  ref.current // before: the element; after: null until `box` is on the page
+  ```
+
+  A component inside such an element runs at the mount as well. With server rendering both were so after a reload already.
+
+- **A row with a `key` and the content of a component** are built at the mount, before and after. A call in a row that counts, like `{format(sum.total)}`, sees the last value there. Work the value out above the JSX, which is right everywhere:
+
+  ```tsx
+  const rows = items.map((item) => {
+    sum.total += item.price
+    const total = format(sum.total)
+
+    return <li key={item.id}>{total}</li>
+  })
+  ```
+
+  The compiler warns about it (`variable-read-late`), now also for an object, an array, a `Map` and a `Set` of the component, and in braces that become a function.
+
+- **A built-in method** of a string or an array that the file made, like `{path.join('/')}`, is a plain value and shows the one of its line.
+
+- **A hook called inside JSX** can run after the setup, in the content of a component for example. Call it above the JSX.
+
+  ```tsx
+  const link = <a href={useHref()}>Home</a> // in `<Show>` or a fragment: outside the setup
+  const href = useHref() // in the setup
+  const link = <a href={href}>Home</a>
+  ```
+
+  What a component returns is still built in its setup, also when it was a variable first (`return link`).
+
+- **An id made in the JSX of a component's child** can differ between the server and the browser. In `<Card><label {...idProps()}>Name</label></Card>`, where `idProps()` calls `createUniqueId()`, the server makes the id where the JSX stands and the browser when the label is mounted, after the ids of `Card`. Make ids in the component's setup.
+
+  ```tsx
+  const name = idProps() // in the setup: the same id on both sides
+  return <Card><label {...name}>Name</label></Card>
+  ```
+
+- **Several children of a component, on the server.** An element among them is read where its JSX stands, before the component runs. So it does not see the context that the component provides, a `<Show>` around it has not decided yet, and what it throws does not reach an `<ErrorBoundary>` or a `<NotFoundBoundary>` around it: the server answers 500 (in stream mode 200, with content missing). Pass one function, which is right for all three:
+
+  ```tsx
+  <ErrorBoundary fallback={() => <p>No report today.</p>}>
+    {() => (
+      <>
+        <h2>Sales</h2>
+        <p>{report().total}</p>
+      </>
+    )}
+  </ErrorBoundary>
+  ```
+
+- **A plain part next to a signal in one text** keeps its value in an element that is a `const`, a prop or a row without a `key`. Before, it was also read again when the signal beside it changed. `{state.count}` alone does not follow the store, before and after. Write an accessor, as [everywhere in JSX](/docs/reactivity#reading-a-store-in-jsx).
+
+  ```tsx
+  const el = <p>{state.count} {name()}</p> // the `state.count` of this line
+  const el = <p>{() => state.count} {name()}</p> // live
+  ```
+
+- **A library compiled with 0.59 or older** has to be built again: its output can import `_lc`, which `@pyreon/core` no longer exports. The error names the library's file, for example:
+
+  ```text
+  # vite build
+  [MISSING_EXPORT] "_lc" is not exported by "node_modules/@pyreon/core/lib/index.js".
+     ╭─[ node_modules/some-library/lib/index.js:1:10 ]
+
+  # Node.js and the browser
+  SyntaxError: The requested module '@pyreon/core' does not provide an export named '_lc'
+  ```
+
+  Update the library to a version built with the new compiler, or rebuild it if it is yours. Until there is one, stay on 0.59 for all `@pyreon/*` packages.
+
+#### Content waits for the condition around it
+
+**Why.** The condition runs first. So content that is about to go away does not read data that is gone already.
+
+**What changed.** In `<Show when={signedIn}><p>{user().name}</p></Show>`, the text does not run any more when the same update signs the user out.
+
+**By hand:**
+
+- **An effect does not run one last time** in content that is being removed. Put what belongs to the end into `onCleanup()`:
+
+  ```tsx
+  function Editor() {
+    // before: relied on a last run after `open` became false
+    effect(() => {
+      if (!open()) saveDraft()
+    })
+    // after
+    onCleanup(saveDraft)
+
+    return <DraftForm />
+  }
+  ```
+
+- **A test with a minimum for `takeReactiveCoverage().percent`** can see a lower number, because the bindings of content that is being removed get no last update either. Show the content once more in the test, or lower the minimum.
+
+- **An effect can find the new rows of a list** where it found the old ones before. This happens when one update writes the list and a signal that its rows read, in a `batch()` or in an event handler, which is one too. Read what you need from the old rows, such as the focus or the scroll position, before the write:
+
+  ```tsx
+  function showOrders(next: Order[], id: string) {
+    const hadFocus = list?.contains(document.activeElement)
+
+    selected.set(id) // the rows read it: class={selected() === order.id ? 'on' : ''}
+    orders.set(next)
+
+    if (hadFocus) queueMicrotask(() => list?.querySelector<HTMLElement>('.on')?.focus())
+  }
+  ```
+
+#### Hooks do not go into a function between the tags of a provider
+
+**What changed.** What stands between the tags of a provider follows its signals, like all content: `{user() ? <App /> : <Login />}` switches when `user` changes. A function there runs again for that, so it cannot hold hooks. This is about `<QueryClientProvider>`, `<PersistQueryClientProvider>`, `<HydrationBoundary>`, `<IsRestoringProvider>`, `<QueryErrorResetBoundary>`, `<FormProvider>`, `<I18nProvider>` and `<HeadProvider>`.
+
+**By hand:** move the hooks into a component. Development warns where one is called.
+
+```tsx
+// before
+<QueryClientProvider client={client}>
+  {() => {
+    const user = useQuery(options)
+    return <p>{user.data()}</p>
+  }}
+</QueryClientProvider>
+
+// after
+const User = () => {
+  const user = useQuery(options)
+  return <p>{user.data()}</p>
+}
+
+<QueryClientProvider client={client}>
+  <User />
+</QueryClientProvider>
+```
+
+`<HydrationBoundary>` follows its `state` too: when a loader ran again, its data goes into the client. Data that the page has fetched since stays when it is newer. After a sign-out, give it what the server answers then.
+
+#### New content can read the old value in its setup
+
+**Why.** The condition runs before the effects of the same update, so new content can be built before an effect has written the value it needs.
+
+**What changed.** `Review` below appears when `step` becomes 3, and `Hints`, further down on the page, writes `message` in the same update. A component that copies `message()` into a `const` can now keep the old text.
+
+**By hand:** read the value in the JSX, or derive it with a `computed()` instead of writing it from an effect:
+
+```tsx
+// before
+const message = signal('')
+
+function Review() {
+  const text = message() // read once, in the setup
+  return <p>{text}</p>
+}
+
+function Hints() {
+  effect(() => {
+    if (step() === 3) message.set('Please check your order')
+  })
+  return null
+}
+
+// after: read it in the JSX
+function Review() {
+  return <p>{message()}</p>
+}
+```
+
+```ts
+// or derive it, and `Hints` is not needed
+const message = computed(() => (step() === 3 ? 'Please check your order' : ''))
+```
+
+#### A write no longer throws the error of a reader
+
+`count.set(1)` threw when a binding of the page or a `subscribe()` listener that reads `count` failed. Now that error goes to the error handler, as an error in an `effect()` always did, and the write returns. By hand: move what a `catch` around a write did into the handler.
+
+```ts
+// before
+try {
+  count.set(1)
+} catch (err) {
+  report(err) // a listener or a binding failed
+}
+// after: once, where the app starts
+setErrorHandler(report)
+```
+
+A test that expects the throw collects the errors instead:
+
+```ts
+const errors: unknown[] = []
+setErrorHandler((err) => errors.push(err))
+
+count.set(1)
+
+expect(errors).toHaveLength(1)
+```
+
+A test that says `expect(() => count.set(1)).not.toThrow()` now passes also when a binding fails. Look at the collected errors there as well.
+
+The code inside a `batch()` still throws at its caller, and a component that fails while it is built still fails in its mount.
+
+In a browser, the error of a reader is reported like any uncaught error when no `setErrorHandler()` takes it, so monitoring that listens on `window` sees it. An error in an `effect()` was only printed before: after the upgrade your monitoring can list errors that were always there. With `setErrorHandler()` the handler gets them all, and nothing is reported to `window`. An app that passes errors to its monitoring with `registerErrorHandler()` and also lets the monitoring listen on `window` hears of such an error on both ways, with the same error object; `setErrorHandler(() => {})` leaves only the first. A `redirect()` or `notFound()` that nothing takes is printed and never reported.
+
+#### A part that fails while the page hydrates shows its boundary's fallback
+
+While a page is hydrated, a part that throws or calls `notFound()` shows the fallback of its boundary, as on a fresh mount.
+
+These do not reach the boundary: a row of a `<For>`; a row of a `.map()` that has a key or stands directly in a component; an element that also holds a component. Every other row of a `.map()` does reach it.
+
+When several parts of one boundary fail, the boundary takes all of them, so neither `setErrorHandler()` nor `window` hears of them.
+
+**In stream mode**, a `notFound()` inside a `<Suspense>`, with the `<NotFoundBoundary>` around it, answers 200: the server sends the fallback of the `<Suspense>`, and the not-found page appears in the browser. This goes for a call that stands directly in an element too, as it did for one in a component:
+
+```tsx
+<Suspense fallback={<Spinner />}>
+  <p>{() => notFound()}</p>
+</Suspense>
+```
+
+For a 404, call `notFound()` in the loader of the route. The fallback of an `<ErrorBoundary>` around a `<Suspense>` appears in the browser in the same way.
+
+**By hand**, only if a fallback appears on a page after the upgrade: fix the part that throws. To hear of errors that a boundary takes, use `registerErrorHandler()`.
+
+#### JSX knows every attribute of HTML and SVG
+
+**Why.** Every attribute has its type, in the spelling of the standards (`tabindex`, `readonly`, `stroke-dasharray`). The camelCase spelling keeps working.
+
+**By hand**, four things that do not compile any more. The type checker names each place:
+
+```tsx
+// 1. your own declaration of a name that was missing, with another type: delete it
+declare module '@pyreon/core' {
+  interface InputAttributes { readonly?: string }
+}
+
+// 2. props that give one of the names another type: leave the attribute out
+interface TipProps extends SvgAttributes { side?: 'top' | 'bottom' } // before
+interface TipProps extends Omit<SvgAttributes, 'side'> { side?: 'top' | 'bottom' } // after
+
+// 3. a text for a number in an object that you spread
+<li {...{ tabindex: '-1' }} /> // before
+<li tabindex={-1} /> // after
+
+// 4. an attribute read into a narrower type: it can be a function too
+const size: string | number | undefined = props['font-size'] // before
+const size: SvgAttributes['font-size'] = props['font-size'] // after
+```
+
+#### Style names with a prefix start with a capital
+
+**Why.** Every capital in a style name becomes a dash and a small letter, so `WebkitLineClamp` is `-webkit-line-clamp`. TypeScript refuses the `webkit…` names in a `style` now, in every Pyreon app.
+
+**By hand:** search your styles for `webkit`. TypeScript reports a name that is written in the `style` itself, but not one in an object of its own, as here. With the capital the style has its effect, so look at the page once:
+
+```tsx
+// before: webkitBoxOrient and webkitLineClamp
+const threeLines = {
+  display: '-webkit-box',
+  overflow: 'hidden',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: '3',
+}
+
+export const Teaser = (props: { text: string }) => <p style={threeLines}>{props.text}</p>
+```
+
+The same goes for `MozOsxFontSmoothing` and the other names with a prefix. Only `ms` stays small, as in `msOverflowStyle`.
+
+#### `<select defaultValue>` is not in the JSX types any more
+
+**Why.** HTML has no such attribute, so it has no effect.
 
 **By hand**: give the start as a plain `value`, `<select value="b">`. The user can change it, and only a signal moves it later. For a form with a reset button mark the option instead, `<option value="b" selected>`: `form.reset()` goes back to that one.
 
 React's `defaultValue` still works with `@pyreon/react-compat` and `@pyreon/preact-compat`.
+
+#### A computed resolves context where it was created
+
+`useContext()` inside a `computed()`, and everything that reads context when it is called (`formatNumber()`, `locale()`), now resolves at the place where the computed was created, as in an `effect()`. The server render does the same. Before, it resolved wherever the computed happened to be read. By hand: a computed created **above** a provider, or before the `provide()` call of its own component, no longer sees that provider.
+
+```tsx
+// before: `price` used the provider on the first read, and the default after the next change
+function App() {
+  const price = computed(() => formatNumber(1234.5))
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+// after: a plain function resolves where it is called; or create the computed below the provider
+function App() {
+  const price = () => formatNumber(1234.5)
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+```
+
+A computed created outside any component, one created after an `await` in an async component, and one that outlives the page that created it (a store's) resolve where they are read.
+
+#### An effect that writes what it has read runs again after its first run
+
+The effect runs again after its first run, not in the middle of it. So the code after the write still sees what this run has read, and the cleanup of the first run comes before the second run. Later runs always worked this way.
+
+```tsx
+const step = signal(0)
+effect(() => {
+  const now = step()
+  if (now === 0) step.set(1)
+  log(now)
+})
+// before: 1, 0; after: 0, 1
+```
+
+#### `EVENT_HANDLER_ATTRS` is removed
+
+`@pyreon/core` no longer exports the list of event-handler names. Whether an attribute name is an event handler follows from its form (`on` and letters), so ask the function:
+
+```ts
+// before
+EVENT_HANDLER_ATTRS.has(name.toLowerCase())
+// after
+isEventHandlerAttr(name)
+```
+
+#### `PortalSymbol` is gone, and a `<Portal>` renders on the server
+
+**Why.** A page with an open `<Portal>` renders on the server. The server writes nothing for it, and the browser mounts it.
+
+**By hand:** `import { PortalSymbol } from '@pyreon/core'` fails, because the export is gone. Use `<Portal>`, or `Portal({ target, children })` where there is no JSX.
+
+In code that the server renders too, leave `target` out or make it a function, because a server has no `document`:
+
+```tsx
+// before
+<Portal target={document.body}>…</Portal>
+// after: `document.body` is the default
+<Portal>…</Portal>
+<Portal target={() => document.getElementById('messages')}>…</Portal>
+```
+
+### Servers in 0.60
+
+#### Security headers and compression are on by default
+
+**Why.** Both belong to the config, `zero({ security, compression })`, and apply to every answer: pages, API routes, redirects, errors, and the static files of each deploy adapter. One place decides, and an app has them without setting anything up.
+
+**Codemod:** `zero-security-defaults` removes the two middleware from the `createServer` list and moves compression options to the config:
+
+```ts
+// before, src/entry-server.ts
+export default createServer({
+  routes,
+  middleware: [securityHeaders(), compressionMiddleware({ threshold: 2048 }), authMiddleware],
+})
+
+// after
+export default createServer({
+  routes,
+  config: { compression: { threshold: 2048 } },
+  middleware: [authMiddleware],
+})
+```
+
+Left in the list, they throw in `zero dev` with a message that names the config key; in production they take over from the config, so options such as a compression `filter` keep working until you move them. What the codemod leaves, it lists with file and line: a list built in another module, one inside `compose(...)`, one that your own middleware calls, a route's `middleware` export. A plain `createHandler` from `@pyreon/server` has no defaults and keeps its middleware.
+
+**By hand, if one of these is your app:**
+
+| Your app | What the default does | Setting |
+| --- | --- | --- |
+| shows its own pages or files in a frame (a PDF in an `<iframe>`) | `X-Frame-Options: DENY` blocks your own origin too | `security: { frame: 'same-origin' }`, or `routeRules` for some paths |
+| is shown in a frame on another page (an embed, a web IDE's preview pane) | `X-Frame-Options: DENY` and `frame-ancestors 'none'` block it | `security.frame`, or `routeRules: { '/embed/**': { frame: … } }` for some paths |
+| posts a form to another origin, or redirects a form post to another origin (sign-in with an external provider without JavaScript, a payment page) | `form-action 'self'` blocks it | `security: { csp: { directives: { formAction: ["'self'", 'https://idp.example'] } } }` |
+| shows a PDF with `<object>` or `<embed>` | `object-src 'none'` blocks it | `security: { csp: { directives: { objectSrc: ["'self'"] } } }` |
+| embeds a page of another origin that uses the camera, the microphone or the location (your own pages may) | `Permissions-Policy` refuses them, also with an `allow` attribute on the `<iframe>` | `security: { headers: { 'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(self "https://maps.example")' } }` |
+| has a `<base href>` with another origin | `base-uri 'self'` ignores it | `security: { csp: { directives: { baseUri: ['https://cdn.example'] } } }` |
+| cannot promise https for a year | production answers over https send `Strict-Transport-Security` | `security: { hsts: false }` |
+| has answers that must not be compressed, such as a page with a token next to text from the request | they are compressed | `compression.filter` in `createServer({ config })` |
+| compresses in its own proxy | the server sends compressed answers already | `compression: false` |
+| calls `cspMiddleware` or `buildCspHeader` with header names (`'script-src'`) as keys | it throws at startup | the camelCase key, `scriptSrc` |
+| sends these headers from its own proxy | they are sent twice, and different values conflict | remove one: your proxy's lines, or `security: false` |
+| receives form posts from something that is not a browser | an action answers `403` when the post names no origin | see [the next section](#a-form-post-to-an-action-must-name-its-origin) |
+
+`X-XSS-Protection` is not among the headers: current browsers have no filter it could switch.
+
+The node and bun builds write `.br` and `.gz` files next to static text files, so the client output grows and the build takes longer; `nodeAdapter({ precompress: false })` turns that off. A build also writes `_headers` into the output of a static host, and `mode: 'spa'` on Vercel prints the block for your `vercel.json`. Behind a proxy that ends TLS, set `ORIGIN=https://…` (or `TRUST_PROXY=1`) so the server knows the request was https.
+
+`security: false` and `compression: false` turn them off. Details: [Security Headers](/docs/zero#security-headers), [Compression](/docs/zero#compression).
+
+#### A form post to an action must name its origin
+
+**Why.** A server action answers posts of the app's own pages. A form post with no `Origin`, `Referer` or `Sec-Fetch-Site` header does not show where it came from, so it is answered with `403`, on `/_zero/actions/*` and on pages.
+
+**By hand**, only if something that is not a browser posts **forms** to your actions (a script, a webhook, a test that uses `fetch` with a form body). Current browsers send the headers, and JSON calls are accepted without them.
+
+```ts
+// a client that is not a browser: name the app's own origin
+await fetch('https://app.example/new?_action=…', {
+  method: 'POST',
+  headers: { Origin: 'https://app.example' },
+  body: new URLSearchParams({ title: 'Hello' }),
+})
+```
+
+A form on another subdomain of the app counts as another origin, as before: name that origin in `actions.corsOrigins`, and the app that gets the post in the `formAction` of the page with the form (see the table above).
+
+If you cannot change the client, `createServer({ actions: { allowMissingOrigin: true } })` accepts such posts for every action, from anyone. In `zero dev`, a refused post logs a `[Pyreon]` warning that names the headers and the option.
+
+#### A middleware returns a `Response` or nothing
+
+A middleware answers with a `Response` and continues with nothing (`undefined` or `null`). Any other value now refuses the request with a 500, and the server log names the middleware. The rule holds for app and route middleware and for API route handlers, in `zero dev` and in production.
+
+The form to look for is an arrow function without braces, because it returns its expression:
+
+```ts
+// before: returns the user, so every request of a signed-in visitor now gets a 500
+export const middleware = async (ctx) => (ctx.locals.user = await load(ctx.req))
+// after: with braces it returns nothing
+export const middleware = async (ctx) => {
+  ctx.locals.user = await load(ctx.req)
+}
+
+// before: returns `false` for every other path
+const gate = (ctx) => isAdminPath(ctx) && new Response('Sign in', { status: 401 })
+// after
+const gate: Middleware = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Sign in', { status: 401 })
+}
+```
+
+By hand: add the braces. Where the value was meant as an answer, return `new Response('Forbidden', { status: 403 })` or `new Response(null, { status: 302, headers: { Location: '/login' } })`, with your `base` in the path if you set one. The type `Middleware` finds these functions in the type check, so give it to middleware that has none. See [What a middleware returns](/docs/server#what-a-middleware-returns).
+
+`onLimit` of `rateLimitMiddleware`: the request gets the default 429 when it returns no `Response`.
+
+#### Cache functions in `zero({ isr })` stop the build
+
+`vite.config.ts` is not part of the server, so `isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest` belong in the server entry. In an app with an ISR cache they now stop the build, or the server's start when the build cannot see the entry's options, as `isr.cacheKey` and `isr.responseFilter` do. By hand: move them to `createServer({ config: { isr: { … } } })` in `src/entry-server.ts`. The error shows the lines to add.
+
+#### An app has one server entry
+
+`src/entry-server.ts` with a second server beside it, `src/entry-server.tsx` or `src/entry-server.js`, stops the build and `zero dev`. By hand: keep the `.ts` file, which is the one in use so far, and remove the other. With `mode: 'ssg'` or `'spa'` it stays a warning.
+
+#### One process runs one Pyreon server
+
+**What changed.** A second copy of `@pyreon/runtime-server` does not load on a server. The start ends with "A second copy of @pyreon/runtime-server was loaded in this process". `PYREON_SINGLE_INSTANCE` works for every other package, and in development and tests for this one too.
+
+**By hand**, only if one process starts two Pyreon servers: start each in a process of its own, or give them one copy of the package, in the bundle or in `node_modules`. If you see the message with a single server, two copies are installed: `npm ls @pyreon/runtime-server` shows where the second one comes from.
+
+#### An answer that read the session is private
+
+**Why.** The session belongs to one visitor, so an answer that read or wrote the `@pyreon/zero` session carries `Cache-Control: private, no-store` and `Vary: Cookie`. An answer for a preview does too.
+
+**By hand:** when a middleware reads the session for every request, give the API answers that a cache may keep a `Cache-Control` of their own. An answer that has one goes out as it is.
+
+#### Only the server uses `middleware`, `getStaticPaths` and `og` of a route file
+
+**Why.** They are server code, so they may import other server code, and browser code cannot import them.
+
+**By hand**, only if other browser code imports one of them from a route file. Move the value to a file of its own, and import it from there in both places:
+
+```ts
+// before, in a component
+import { getStaticPaths } from '../routes/blog/[slug]'
+
+// after, src/lib/posts.ts, read by the route file and by the component
+export const posts = ['hello', 'second-post']
+```
+
+In a component, import `useRequestLocals` from `@pyreon/server/client`, not from `@pyreon/server`.
+
+#### An island gets data only, on the server too
+
+**Why.** The server renders an island with exactly the props that the browser gets, so both show the same.
+
+**What changed.** Children, functions and elements with a component do not travel to the browser, so the server leaves them out as well. In development, `island()` names each prop that does not travel.
+
+**By hand:** pass data, and make the function inside the island.
+
+```tsx
+// before
+<LikeButton label={() => t('like')} />
+// after
+<LikeButton label={t('like')} />
+```
+
+An island with `hydrate: 'never'` keeps every prop. Use it when the browser has nothing to do there.
+
+#### `renderToStream` yields bytes
+
+**Why.** The body of a `Response` is a stream of bytes on every runtime.
+
+**What changed.** `renderToStream` returned a stream of strings. It returns a `ReadableStream<Uint8Array>` of UTF-8 now, so `new Response(renderToStream(<App />))` is the whole answer. Apps that render through `createHandler`, `createServer` or Zero have nothing to do.
+
+**By hand**, for code that reads the stream itself. Look for it: old code can fail without an error and print `60,112,62,…` where the HTML should be.
+
+- **Chunks joined to a string.** TypeScript accepts the old form too, because `+=` takes any value:
+
+  ```ts
+  // before
+  for await (const chunk of renderToStream(<App />)) html += chunk
+  // after
+  for await (const chunk of renderToStream(<App />).pipeThrough(new TextDecoderStream())) html += chunk
+  // or, for the whole page at once
+  html = await new Response(renderToStream(<App />)).text()
+  ```
+
+- **A `TextEncoderStream` behind it.** Remove it, because the stream is encoded already. TypeScript rejects it; JavaScript does not:
+
+  ```ts
+  // before
+  new Response(renderToStream(<App />).pipeThrough(new TextEncoderStream()))
+  // after
+  new Response(renderToStream(<App />))
+  ```
+
+- **Strings of your own around the stream**, such as a document shell: encode them with a `TextEncoder`, as in [Streaming SSR with Document Shell](/docs/runtime-server#streaming-ssr-with-document-shell).
+
+#### A streamed fallback has no element around it
+
+**Why.** The fallback stands where the content will stand, so a `<Suspense>` works in a table, a list or an `<svg>` too.
+
+**By hand**, for pages in stream mode:
+
+- **CSS or a test that names `<div id="pyreon-s-…">`** finds nothing any more. Give the fallback an element of its own.
+- **The fallback has to be markup that is allowed in its place:**
+
+  ```tsx
+  // before
+  <tbody>
+    <Suspense fallback={<div>Loading…</div>}><Rows /></Suspense>
+  </tbody>
+  // after
+  <tbody>
+    <Suspense fallback={<tr><td>Loading…</td></tr>}><Rows /></Suspense>
+  </tbody>
+  ```
+
+### State in 0.60
+
+#### Signing out clears the browser
+
+**What it does.** `resetScope('user')` from `@pyreon/reactivity` clears everything that belongs to the signed-in user, in every Pyreon package, and `auth.signOut()` and the end of a zero session call it. That includes what the app stored: `useStorage`, `useSessionStorage`, `useCookie` and `useIndexedDB` values, the persisted query cache and `useDatabase`. An app that never signs anybody out sees no change. An app that does gets about 8 KB of JavaScript for it, gzipped.
+
+**By hand:**
+
+1. Mark what every user of the browser shares, such as a theme or a sidebar. Zero's own theme and locale stay without a mark.
+
+   ```ts
+   // before
+   const theme = useStorage('theme', 'light')
+
+   // after
+   const theme = useStorage('theme', 'light', { perUser: false })
+   ```
+
+2. Await `auth.signOut()` before you navigate. It resolves when the page is cleared.
+3. Delete your own list of resets at sign-out. For state the packages cannot know about, a module-level signal or a cache of your own, write `registerReset(() => recentDocs.set([]))` next to it.
+4. An app with a sign-out of its own calls `await resetScope('user')` after the server has ended the session, and before it navigates. With `useMutation`, do all three inside the `mutationFn`:
+
+   ```ts
+   const signOut = useMutation({
+     mutationFn: async () => {
+       await http.delete('/api/session')
+       await resetScope('user')
+       await router.replace('/login')
+     },
+   })
+   ```
+
+   A reset ends every mutation of the user, the one that signs out too. One that navigates in `onSuccess` needs `perUser: false`.
+5. A session that names the user by another key than `userId`: pass `userKey` to `sessionMiddleware`.
+6. A build that stops with an error that names the `users` option found a sign-out in the finished files and none in your source, or a file that loads a `@pyreon/*` package from a URL. Set `zero({ users: true })`, or `pyreon({ users: true })` without zero. [An app without users](/docs/guides/signing-out#an-app-without-users) builds without the code for a sign-out.
+
+After you deploy, a tab takes part once it has loaded the new version. For a cookie from before the upgrade with another `path` or `domain` than the page's, read it once with the same `useCookie` options, or let the server delete it.
+
+More in [Signing out](/docs/guides/signing-out).
+
+#### A destroyed model ignores writes
+
+**What changed.** A write to a field of a destroyed model (`self.count.set(1)`) does nothing and warns in development, as actions already did. `resetHook(id)` and `resetAllHooks()` destroy the instance they remove, so its `beforeDestroy` runs and its listeners end.
+
+**By hand:** call the hook again after a reset instead of keeping the old instance.
+
+### Builds in 0.60
+
+#### A static build fails when a page is missing
+
+With `mode: 'ssg'`, `zero build` now ends with a non-zero exit code when a page could not be prerendered. It still writes the other pages and prints every error first. Before, it ended with exit code 0. By hand:
+
+- **A page fails:** fix the page the build names, or return the HTML to publish in its place from `ssg.onPathError`.
+- **`getStaticPaths` throws:** fix it, or catch the error inside it and return the pages you can build. `onPathError` is not called for it.
+- **A component throws `notFound()`:** put a `<NotFoundBoundary>` above it, or throw it from the route's loader. A `notFound()` from a loader or a guard, and any `redirect()`, does not fail the build.
+- **`ssg.paths` is empty or not an array:** return at least one path, or remove the option to prerender every static route. An app in `mode: 'ssr'` or `'isr'` without a prerendered page never reads the option.
+
+Two cases still pass without a page: a dynamic route without `getStaticPaths` (a warning) and a `getStaticPaths` that returns `[]` (a printed line).
+
+The error report moved out of the output folder, to `node_modules/.cache/pyreon-zero/ssg-errors.json`. By hand: remove a CI step that looked for `dist/_pyreon-ssg-errors.json`; the exit code replaces it.
+
+#### The `static` adapter needs every page as a file
+
+`zero({ adapter: 'static' })` with `mode: 'ssr'` or `'isr'` now fails when a page needs a server. A page with `renderMode = 'spa'` gets the client shell, as in `mode: 'ssg'`. By hand: set `mode: 'ssg'`, export `renderMode = 'ssg'` from the pages the build names, or choose an adapter with a server. `mode` is `'ssr'` when you do not set it.
+
+#### A directory has each special file once
+
+A directory has one `_layout`, `_error`, `_loading` and `_404` file, whatever the extension (`_not-found` is another name for `_404`). A second one, such as `_layout.ts` beside `_layout.tsx`, stops the build and shows as an error in `zero dev`.
+
+By hand: 0.59.1 names the one it uses in a warning, and the error names it too. Keep that one, move the other's `middleware` into it, and delete the other. See [Special Files](/docs/zero#special-files).
+
+#### Images for a CDN have the address of your deployed app
+
+**Why.** A CDN fetches the original image from your site, so it needs the address there.
+
+**What changed.** `src` in `imagePlugin({ cdn })` is the path of the image in the deployed app, for example `/assets/img/hero-1a2b3c4d.jpg` for an imported image and `/photos/a.jpg` for one in `public/`. It starts with `/` and has no base path; that is in `opts.base`.
+
+**By hand:** let the CDN fetch from your site, and take out what a provider of your own did to turn a path on your disk into an address:
+
+```ts
+// before
+imagePlugin({ cdn: (src, { width }) => `https://img.example.com${src.replace('/src/assets', '')}?w=${width}` })
+// after
+imagePlugin({ cdn: (src, { width }) => `https://img.example.com${src}?w=${width}` })
+```
+
+`src` and `srcset` use the last of your `formats`, and `zero dev` shows the image itself.
+
+#### Paths of images, icons and fonts have the base path
+
+**Why.** One place adds the `base` of the app, so you never write it.
+
+**By hand**, only in an app with a `base` other than `/`: take out a base that you added yourself, in front of `ogImagePath()` and `faviconLinks()`, or in `ogImageDir`.
+
+```tsx
+// before
+useHead({ link: faviconLinks(locale, icons).map((l) => ({ ...l, href: `/app${l.href}` })) })
+// after: a function, so the icon follows a change of light and dark
+useHead(() => ({ link: faviconLinks(locale, icons) }))
+```
+
+An `origin` that ends with the base stays as it is.
+
+### Caching in 0.60
+
+#### A server has one page cache
+
+`createISRHandler(createServer({ … }), options)` stops the build, or the server's start when the build cannot see it. `createServer` keeps pages itself, takes the same options in `config.isr`, and has the purges:
+
+```ts
+// before
+const ssr = createServer({ routes, routeMiddleware, apiRoutes })
+export const isrHandler = createISRHandler(ssr, { revalidate: 60, tagsForRequest })
+await isrHandler.revalidateTag('posts')
+
+// after, with `mode: 'isr'` in vite.config.ts or `renderMode = 'isr'` in a page
+export const server = createServer({ routes, routeMiddleware, apiRoutes, config: { isr: { revalidate: 60, tagsForRequest } } })
+await server.revalidateTag('posts')
+```
+
+The codemod `zero-one-page-cache` does this where the entry spells both calls out, and puts `mode: 'isr'` in the same `config`, so every page stays cached as before. A page with `export const renderMode = 'ssr'` of its own is then rendered for every request.
+
+`keepCacheFront(fn, server)` of `@pyreon/server` is now `wrapServer(server, fn)`, which the codemod rewrites too. See [A function around the server](/docs/ssr#a-function-around-the-server).
+
+#### A cache around a function needs `wrapServer`
+
+`createISRHandler` works with the handler itself, so a function of your own around it goes in through `wrapServer`. With a plain function around a handler that has middleware, it stores no page and prints how to change it. By hand:
+
+```ts
+// before
+createISRHandler((req) => tracker.wrapRequest(req, () => handler(req)), { revalidate: 60 })
+
+// after
+createISRHandler(wrapServer(handler, (req) => tracker.wrapRequest(req, () => handler(req))), { revalidate: 60 })
+```
+
+A handler without middleware needs no change.
+
+#### The webhook route is `revalidateHandler`
+
+`vercelRevalidateHandler` is now `revalidateHandler`, and works on every host with a server. `onRevalidate` is required and returns what happened, and the handler takes the context of the API route:
+
+```ts title="src/routes/api/_pyreon-revalidate.ts"
+// before
+const handler = vercelRevalidateHandler()
+export const POST = (ctx: ApiContext) => handler(ctx.request)
+
+// after, with `export const server = createServer({ … })` in src/entry-server.ts
+export const POST = revalidateHandler({ onRevalidate: (path) => server.revalidateNow(path) })
+```
+
+The codemod `zero-revalidate-handler` renames the import, and the type checker names the rest. The answer has `accepted` where it had `revalidated`, and `Adapter.revalidate(path)` has it where it had `regenerated`. Remove `manifestPath`: the build writes no `_pyreon-revalidate.json` any more.
+
+By hand: rename the environment variable `VERCEL_REVALIDATE_TOKEN` to `PYREON_REVALIDATE_SECRET` where you deploy. The handler and `vercelAdapter().revalidate(path)` read only the new name. With the former name alone every call is refused with 500, and the server log says so. An app that sets `secretEnvVar` keeps its own name.
+
+The build now names prerendered pages that export a `revalidate` time, which has no effect on a file. See [Keeping prerendered pages fresh](/docs/ssg#keeping-prerendered-pages-fresh).
+
+#### A `cacheKey` names every parameter the page shows
+
+**Why.** A stored page is rendered from exactly what its key says. A parameter that your `cacheKey` leaves out is not in the address while the page renders.
+
+**By hand**, only if you wrote a `cacheKey`:
+
+```ts
+// before: the page also reads `?page=`
+cacheKey: (req) => new URL(req.url).pathname
+// after
+cacheKey: (req) => {
+  const { pathname, searchParams } = new URL(req.url)
+
+  return `${pathname}?page=${searchParams.get('page') ?? '1'}`
+}
+```
+
+- A route with a [`search`](#one-search-for-a-route) needs no `cacheKey`: its checked search is the key.
+- **A store that several servers share:** give its entries a lifetime. Each server counts only the pages that it stored or served itself.
+- **`@pyreon/server` without Zero:** pass `storedPages` of `@pyreon/server/client` when you write pages with `prerender()` or keep them in a cache, `startClient({ App, routes, storedPages })`. Then a stored page that is opened with another query keeps its markup.
+
+### Styles in 0.60
+
+#### `styled(Base)` is one component
+
+**Why.** A `styled()` component around another one is one element with the class of both, and the outer rule always wins.
+
+**By hand:** look at the components made with `styled(Base)`, where `Base` is a `styled()` component too.
+
+```tsx
+const Base = styled('button')`border: ${(p) => (p.$active ? '4px solid red' : '0')};`
+const Wide = styled(Base)`width: 100%;`
+
+<Wide $active>Save</Wide> // now has the red border
+<Wide as="a" href="/start">Start</Wide> // an <a> that keeps the CSS of Base
+```
+
+- **`$` props** of the outer component reach the CSS of `Base`.
+- **`as`** changes the element and keeps the CSS of `Base`. Use a component of its own where the styles have to go.
+- **`shouldForwardProp`** of the outer component has an effect. A prop has to pass the filter of each level.
+
+More in [Restyling a Component](/docs/styler#restyling-a-component-styledbase).
+
+#### A global style wins over a theme variable
+
+**Why.** With `init({ cssVariables: true })`, the variables of the theme stand in front of every other rule, on every page.
+
+**By hand**, only if a global style sets a `--px-*` variable at `:root`. It has an effect on every page now:
+
+```tsx
+const Global = createGlobalStyle`
+  :root { --px-color-primary: teal; }
+`
+```
+
+To let the theme decide, take the line out and put the value into the theme.
+
+If you write the style tag of a server page yourself, use `sheet.getStyleTag()`. It writes the variables in a tag of their own; `sheet.getStyles()` has only the text of the rules.
+
+#### `useColorMode()` replaces `useMode()`
+
+**Why.** Light or dark has one hook for every package. It returns an accessor, like the other hooks.
+
+```tsx
+// before
+import { useMode } from '@pyreon/ui-core'
+
+const mode = useMode()
+const icon = mode === 'dark' ? 'moon' : 'sun'
+
+// after
+import { useColorMode } from '@pyreon/core'
+
+const mode = useColorMode()
+const icon = () => (mode() === 'dark' ? 'moon' : 'sun')
+```
+
+**Codemod `ui-core-use-color-mode`** rewrites the calls directly in a component's body, its JSX, its `effect` and its `onMount`, and lists every other use with file and line. **By hand:** call `useColorMode()` in the setup of the component, and `mode()` where you need the value, for example in a handler.
+
+Without a provider the mode follows the page and the system. It was always `'light'`. Put a `ColorModeProvider` or a `PyreonUI` with a `mode` around the app when the first render has to be the same everywhere.
+
+`collapse.mode` of the Vite plugin is gone: remove it. If you call the compiler yourself, `collapseRocketstyle.mode` is `modeContext`, the context that holds the mode.
+
+#### `css` templates in a rocketstyle theme apply
+
+**Why.** A `css` template inside `.theme()` or a dimension (``extendCss: css`…` ``) applies in every mode, with and without CSS variables.
+
+**By hand**: look at the definitions that have one. Styles that did not show without CSS variables show now. Delete the template where the look without it is the one you want.
+
+#### rocketstyle's `Provider` reaches `styled()` components
+
+**Why.** The `theme` of the `Provider` from `@pyreon/rocketstyle` reaches every component inside, also those made with `styled()`.
+
+**By hand**: look at `styled()` components inside such a nested `Provider`. They see its theme now, added to the one around it: a key that both have comes from the nearer one, except that with CSS variables `styled()` keeps the outer variable.
+
+#### A rocketstyle dimension takes one value, or a list if it says so
+
+**Why.** Only a dimension that declares `multi` combines values: `multiple` and `modifier`, and your own with `multi: true`.
+
+**By hand:**
+
+```tsx
+// a list on another dimension does not compile
+<Badge state={['on', 'off']} /> // before: the list had no effect
+<Badge state="on" /> // after
+```
+
+- **`multiple={['b', 'a']}`** applies the looks in this order, so the last one wins. Put the one that has to win at the end.
+- **In `.attrs((props) => …)`** a prop with the name of a dimension can also be a function that returns the value: `typeof props.size === 'function' ? props.size() : props.size`.
+- **A dimension has a prop after its values are declared.** To read `props.state` in `.attrs()`, call `.states()` earlier in the chain.
+
+#### `.config({ styled })` is removed from rocketstyle
+
+**Why.** The option has no effect, so the component looks the same without it.
+
+**By hand**: delete it from the `.config()` calls that have it. TypeScript names them.
+
+#### `useStableValue` and `isEqual` are gone from `@pyreon/ui-core`
+
+**Why.** A component runs once, so `useStableValue(value)` always returned `value`.
+
+```ts
+// before
+const options = useStableValue(props.options)
+const same = isEqual(a, b)
+// after
+const options = props.options
+const same = a.id === b.id && a.name === b.name // the fields that matter to you
+```
+
+For an object that you derive, and that should stay the same while its content is the same, use `computed(() => …, { equals })`.
+
+#### `filterProps()` and `buildProps()` take the tag
+
+**Why.** `styled()` passes on every attribute that the element has. Which ones these are depends on the element.
+
+**By hand**, only if you call one of the two:
+
+```ts
+// before
+filterProps(props)
+// after
+filterProps(props, 'option') // keeps `label`, which an <option> has
+buildProps(props, className, 'option')
+```
+
+Without the tag, attributes that only some elements have are dropped. A prop of your own that has the name of an attribute of the element, such as `color` or `label`, reaches the page there: start its name with `$`.
+
+### Languages in 0.60
+
+#### zero: `switchLocale` replaces `setLocale`
+
+**Why.** With `zero({ i18n })`, the locale in the address is the one locale of the app, and zero writes `<html lang dir>` from it.
+
+**Codemod `zero-switch-locale`** turns `setLocale(locale, config)` of `@pyreon/zero` into `switchLocale(locale)`, which knows your config. A re-export keeps its name: `export { switchLocale as setLocale }`.
+
+**Codemod `zero-remove-i18n-routing`** removes `i18nRouting()` of `@pyreon/zero/server`, which is gone, and leaves its options in a comment. Move them into `zero({ i18n })`.
+
+**By hand:**
+
+- **Calls the codemod does not see:** `const { setLocale } = zero` from a namespace import, `zero['setLocale']` and `import('@pyreon/zero')`.
+- **A locale from a form, an address or a header:** check it first, or handle the rejection. `switchLocale` returns a promise. It rejects for a locale that you have not configured, and without `zero({ i18n })`.
+- **Code that waits for the change:** the promise settles with the navigation, and the cookie is stored when the page has arrived. When a guard refuses the navigation, or it fails, the promise resolves and nothing is stored. When another navigation replaces it, the page that arrives decides. A slash at the end of the address stays.
+- **On the server,** `switchLocale` does nothing and warns in development, because the address decides. To set the locale that `useLocale()` reads without locales in the address, write `localeSignal.set(tag)`.
+- **`<html lang dir>`** follows the address on every page and replaces the `lang` of your `index.html`. A `useHead({ htmlAttrs: { lang } })` of your own still wins. If your `RootLayout` wrote it, remove that code. A server entry of your own that renders without zero's `createApp` writes no `lang`: [the locale of the route](/docs/zero#the-routed-locale-is-the-apps-locale) shows a root component for it.
+- **On an islands-only page,** islands read the locale of the address, and `switchLocale` loads the page in the other language.
+- **`<Meta origin>`** without `i18n` writes the `hreflang` links from `zero({ i18n })`. It does not when you pass `alternateLocales`, when the canonical address is on another site, or when `autoCanonical` is off.
+- **In a route loader,** take the locale from `ctx.path`: `extractLocaleFromPath(path).locale`. `useLocale()` and `routeLocale` answer for the page on screen.
+- **`effect(() => i18n.locale.set(useLocale()))`** is not needed. Give `createI18n` the locale of the route:
+
+```ts
+// before
+const i18n = createI18n({ locale: useLocale(), messages })
+effect(() => i18n.locale.set(useLocale()))
+// after: once, at module level
+export const i18n = createI18n({ locale: routeLocale, messages })
+```
+
+`routeLocale` is a `Signal<string>` (its `set` is `switchLocale`), so `i18n.locale` on a bound instance is `routeLocale` itself.
+
+#### i18n provides the locale source; a module-level instance is per request
+
+- `<I18nProvider>` now provides the app's one locale source, so `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` below it follow `i18n.locale`. Delete a `provideLocale(() => i18n.locale())` you wrote next to the provider (it is harmless). An app that kept ambient's `setLocale` on a different locale than i18n now formats in the i18n locale below the provider.
+- An instance created with a tag keeps its locale per request on a server: `i18n.locale.set()` during a request sets it for that request. Outside a request, `set` changes the default.
+- `loadedNamespaces` is an accessor, `() => Set<string>`, instead of a `Computed`. Calls are unchanged; only a type annotation that names `Computed<Set<string>>` needs editing.
+- A locale for a `loader` has letters, digits, `-` and `_`. `loadNamespace` rejects any other with a `[Pyreon]` error. Take the locale from your own list with `matchLocale`:
+
+```ts
+// before
+i18n.locale.set(params.locale)
+// after
+i18n.locale.set(matchLocale([params.locale], ['en', 'de', 'cs'], 'en'))
+```
+
+#### A bad provided locale or zone no longer throws
+
+The active locale and time zone now have one source for every package (`provideLocaleSource` / `useLocaleSource` in `@pyreon/core`, see [ambient](/docs/ambient#locale-and-time-zone)). `provideLocale` and `provideTimeZone` provide it, and core checks the value there, for a string and for an accessor alike. By hand, only if you relied on the old behaviour:
+
+- `provideLocale('not a tag')` and `provideTimeZone('Nope/Zone')` read as `en` and `UTC`, with a warning in development. They threw before. `de_DE` reads as `de-DE`.
+- An accessor that returned `''` from `provideTimeZone(() => …)` used to mean the runtime's own zone, which differs between the server and the browser. It now reads as `UTC` on both. To use the runtime's zone, do not provide one.
+- `setLocale` and `setTimeZone` still throw on a bad value.
+
+#### `i18n.exists()` follows the language
+
+**Why.** `exists()` is reactive like `t()`, so a text that loads later appears by itself.
+
+**By hand**, only where an `effect` or a `computed` calls it and should not run again:
+
+```ts
+import { untrack } from '@pyreon/reactivity'
+
+const hasBanner = untrack(() => i18n.exists('promo.banner'))
+```
+
+### Tests and tools in 0.60
+
+#### Test helpers wrap the tree
+
+**What changed.** `render` and `renderHook` take a list of wrappers, so a test can combine a router, a query client, a locale and a theme. The four `renderWith…` functions are gone.
+
+```tsx
+// before
+const { router, navigate, getByText } = await renderWithRouter(<App />, { routes, route: '/posts/1' })
+renderWithQueryClient(<Todos />, { client })
+renderWithI18n(<Greeting />, { locale: 'de', messages })
+renderWithTheme(<Card />, { theme, mode: 'dark' })
+
+// after
+const app = await withRouter({ routes, route: '/posts/1' })
+const { getByText } = render(<App />, { wrap: [app] })                          // app.router, app.navigate('/posts/2')
+render(<Todos />, { wrap: [withQueryClient(client)] })
+render(<Greeting />, { wrap: [withI18n({ locale: 'de', messages })] })
+render(<Card />, { wrap: [withTheme({ theme, mode: 'dark' })] })
+render(<App />, { wrap: [app, withQueryClient(), withTheme({ mode: 'dark' })] }) // the first one is the outermost
+```
+
+The setup file `@pyreon/testing/vitest` now also clears the state of every loaded package after each test. Delete `installStoreReset()`, `clearToasts()` and your own resets. Without the setup file, write `afterEach(() => resetScope('test'))`. For `withFreshStore(useCart, fn)`, call `resetStore('cart')` from `@pyreon/store` before `useCart()`.
+
+A test that relies on what an earlier test left in a store, in storage or in a query client has to set it up itself.
+
+#### Contexts you build by hand in a test
+
+**Why.** A loader and an action get two more fields, so an object that a test builds itself needs them too.
+
+```ts
+// before
+await loader({ params: { id: '1' }, query: {}, signal })
+await action({ request, formData, json: null, headers })
+// after
+await loader({ path: '/posts/1', params: { id: '1' }, query: {}, signal })
+await action({ request, formData, json: null, headers, invalidate: () => {} })
+```
+
+**By hand:** `path` is the path of the page without the base. A route with a `search` gets `search` in place of `query`. `invalidate` is what the action calls to name the queries that it changed, so a mock can record its calls.
+
+#### Atlas compares with stored images only, and sends no requests
+
+**Why.** A run in CI gives the same result each time, whatever a server answers and whatever ran before it.
+
+**By hand:**
+
+- **Record the images first.** `atlas verify-browser` compares, and writes them only when you ask for it:
+
+  ```bash
+  atlas verify-browser --update-snapshots # records
+  atlas verify-browser                    # compares
+  ```
+
+  Images differ between two machines, so record on the machine that compares. In CI, record on `main` and compare a pull request with those: [CI wiring](/docs/atlas#ci-wiring). A scenario without a stored image is skipped as `baseline-missing`. When there is nothing at all to compare, the run ends with exit code 1. `--no-snapshots` runs the other checks alone.
+- **Record the images of 0.59.1 again**, once, on a state you trust. One differing pixel fails a scenario now, also at the smoothed edge of a letter, and 0.59.1 accepted small differences without storing the new image. Where you have measured noise, `--max-diff-pixels <n>` allows that many pixels. If your components load fonts or images from another origin, allow the requests first (see below), or the images show the components without them.
+- **A run that finds no scenario** ends with exit code 1, as `atlas verify` does.
+- **Code that reads the result:** `BrowserVerifySummary` has `snapshotsCompared`, `snapshotsRecorded` and `snapshotsMissing` in place of `snapshotsCreated`, and the status `baseline-created` is gone.
+- **Requests of your components are closed**, in `atlas scan`, `atlas verify` and `atlas verify-browser`. Give the component its data in the scenario. Where a request has to go out, name its origin:
+
+  ```ts title="atlas.config.ts"
+  export const allowRequests = ['https://api.example.com']
+  ```
+
+  or pass `--allow-requests https://api.example.com` for one run. More in [Requests while verifying](/docs/atlas#requests-while-verifying).
+- `playwright-core` has to be 1.48 or newer.
+
+#### `pyreon check` and `pyreon-lint` fail on a path that does not exist
+
+**What changed.** `pyreon check` and `pyreon-lint` end with exit code 1 when a path you pass does not exist, so a CI job with a mistyped or removed path turns red.
+
+**By hand:** correct the path, or remove it from the command. A list from `git diff --name-only` also contains deleted files. Leave them out with `--diff-filter=d`, and add `--relative` in a subfolder of the repository:
+
+```bash
+pyreon check $(git diff --name-only --diff-filter=d --relative main)
+```
+
+### React, Preact, Vue, Solid and Svelte in 0.60
+
+Only for apps that use a compat layer, such as `@pyreon/react-compat`.
+
+#### A project with a compat layer names its types
+
+**Why.** Each layer has its own JSX types, and TypeScript takes them from the project.
+
+**By hand**, in a project that exists already. A new one from `create-zero` has both:
+
+```jsonc title="tsconfig.json"
+{ "compilerOptions": { "jsxImportSource": "@pyreon/react-compat" } }
+```
+
+When your code or a library imports from the framework itself, `react` for example, add `src/compat.d.ts` as in [Compat Layers](/docs/typescript#compat-layers).
+
+A CommonJS package of your own workspace belongs in `ssr.optimizeDeps.include`, as in any Vite app.
+
+A function of your own that takes any context is generic: `<T>(context: CompatContext<T>) => …`, with `SolidContext<T>` in the Solid layer. `CompatContext<unknown>` does not take every context any more.
+
+#### Components keep their state when a parent renders
+
+**Why.** With `@pyreon/react-compat` and `@pyreon/preact-compat`, a component keeps its state, refs, effects and DOM as long as the same component with the same `key` stands at the same place, as in React and Preact.
+
+**By hand:**
+
+- **To start a component new**, change its `key`. A render of its parent does not do that any more:
+
+  ```tsx
+  // before: the form was empty again after each render of the parent
+  <EditForm user={user} />
+  // after
+  <EditForm key={user.id} user={user} />
+  ```
+
+- **`useEffect(…, [])`** of a child runs once. Name in its list what it has to follow.
+- State that you moved up, or a `key` that you set, only to keep it over a render of the parent is not needed any more. Inside `Element` and `Text` of `@pyreon/elements`, or a component built on one of them, you still need it: [What a re-render keeps](/docs/react-compat#what-a-re-render-keeps).
+
+#### Elements and events are React's
+
+**Why.** An element keeps its props as you wrote them, so component libraries that merge the props of a child work.
+
+**By hand:**
+
+```tsx
+// before
+child.props.class
+event instanceof KeyboardEvent
+// after
+child.props.className // htmlFor and onChange too, with the Preact layer as well
+event.nativeEvent instanceof KeyboardEvent // @pyreon/react-compat
+```
+
+`mapCompatDomProps` of `@pyreon/core/compat` is gone, and nothing replaces it.
+
+#### The types of the React and the Preact layer follow React's and Preact's
+
+**Why.** `HTMLAttributes`, `ComponentProps<'button'>` and the types like them took any name with any value, so a misspelled prop passed. They have the attributes of the element now.
+
+**By hand**, where TypeScript reports an error. It is the same with `@pyreon/preact-compat/compat`:
+
+```tsx
+import {
+  cloneElement,
+  type ComponentType,
+  type FC,
+  forwardRef,
+  type HTMLAttributes,
+  type ReactElement,
+} from '@pyreon/react-compat'
+
+// a prop that is no attribute belongs in the props of your component
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  tone?: 'plain' | 'loud'
+}
+
+// was: forwardRef<CardProps>(…). The first type is what the ref holds.
+export const Card = forwardRef<HTMLDivElement, CardProps>(({ tone, ...rest }, ref) => (
+  <div ref={ref} data-tone={tone} {...rest} />
+))
+
+// was: FC, which took any prop. ComponentType is the same.
+export const Title: FC<{ text: string }> = ({ text }) => <h2>{text}</h2>
+export const pages: ComponentType<{ text: string }>[] = [Title]
+
+// was: child: ReactElement. Say which props you add; the Preact layer takes any.
+export const Active = ({ child }: { child: ReactElement<{ className?: string }> }) =>
+  cloneElement(child, { className: 'active' })
+```
+
+Set `jsxImportSource`, and add `src/compat.d.ts` if your code imports from `react`: see [TypeScript](/docs/react-compat#typescript), also for [Preact](/docs/preact-compat#typescript).
+
+#### Pyreon's hooks run with the body of the component
+
+**Why.** A hook of a `@pyreon/*` package works in a component of each layer. It belongs to one run of the body, and starts new with the next one.
+
+**By hand**, in a component that uses both:
+
+- For something that has to happen once, use the mount hook of the layer (`useEffect(…, [])`, `onMounted`), not `onMount()` of `@pyreon/core`.
+- Give `useQuery()` a `staleTime`, so that a new run of the body does not ask the server again.
+- Keep a `signal()` that you make in a component in the state of the layer: `const [count] = useState(() => signal(0))`.
+
+#### Effects do not run on a server
+
+**Why.** In React, Preact, Vue, Solid and Svelte an effect belongs to the browser. The layers do the same now.
+
+**By hand**, for a server-rendered app: what the HTML needs belongs in the render, or in the loader of the route.
+
+```tsx
+// before
+const [title, setTitle] = useState('')
+useEffect(() => setTitle(format(post)), [post])
+// after
+const title = useMemo(() => format(post), [post])
+```
+
+#### `useReducer()` of `@pyreon/react-compat` keeps a function as its state
+
+**Why.** React calls only the third argument to make the first state. Here a function as the second argument was called too, so a reducer whose state is a function started with its result.
+
+**By hand**, where the second argument is a function that makes the state:
+
+```ts
+// was: useReducer(reducer, loadCart)
+const [cart, dispatch] = useReducer(reducer, undefined, loadCart)
+```
+
+`useState(loadCart)` still calls the function, and so does `useReducer()` of `@pyreon/preact-compat`, as in Preact.
+
+#### `useErrorBoundary()` of `@pyreon/preact-compat` returns the error and a reset
+
+**Why.** It has the form of `preact/hooks`.
+
+```tsx
+// before
+useErrorBoundary((error) => {
+  report(error)
+
+  return true
+})
+// after
+const [error, resetError] = useErrorBoundary((error) => report(error))
+
+if (error) return <button onClick={resetError}>Try again</button>
+```
+
+What the callback returns has no meaning. Two more places to look at in a Preact app: a context gets its value from `<Theme.Provider value={…}>`, not from `provide()` of `@pyreon/core`, and a write to the `value` of a `computed()` throws.
+
+#### Solid components take what they take in Solid
+
+**Why.** `<For>`, `<Show>`, `splitProps()` and resources of `@pyreon/solid-compat` follow Solid.
+
+```tsx
+// before
+const [own, rest] = splitProps(props, 'size', 'tone')
+<h1>{user().name}</h1> // `user` comes from createResource()
+// after
+const [own, rest] = splitProps(props, ['size', 'tone'])
+<h1>{user()?.name}</h1> // `undefined` while it loads
+```
+
+- **Keep `by` on a `<For>`** whose items are new objects each time, for example those of a `createStore` list. Without it, their rows are made again after every change.
+- **An error in a memo, a render effect or the source of a resource** fails the server page, unless an `<ErrorBoundary>` takes it.
+- **`disabled=""` written in the JSX** is off, in Solid and in Svelte. Write `disabled`.
+
+#### `mergeProps()` and `from()` of `@pyreon/solid-compat`
+
+**Why.** Both now do what Solid does, so ported code and `solid-js` libraries behave the same.
+
+- `mergeProps({ size: 'm' }, props)` gives `'m'` when `props.size` is `undefined`. It gave `undefined`. Pass `null` where a prop has to override a default with nothing.
+- `from(source)` calls `source.subscribe(set)` with a function, which rxjs and `svelte/store` take. It passed an object with `next`. A source of your own that calls `observer.next(value)` calls `set(value)` now:
+
+```ts
+const now = from({
+  subscribe(set) {
+    const timer = setInterval(() => set(Date.now()), 1000)
+
+    return () => clearInterval(timer)
+  },
+})
+```
+
+- `createContext<T>()` without a default is a `Context<T | undefined>`, so TypeScript asks for a check after `useContext()`.
+
+#### `shallowReactive()` of `@pyreon/vue-compat` is shallow
+
+**Why.** It was the same as `reactive()`. In Vue it follows only the properties of the object itself, which is why code uses it.
+
+**By hand**, where nested objects have to be followed:
+
+```ts
+// was shallowReactive({ user })
+const state = reactive({ user })
+```
+
+- A ref in a property of a `readonly()` object reads as its value (`config.host`, not `config.host.value`), as in Vue.
+- `ref()` keeps its value as it is, as before: a change inside an object is not tracked. Writing back the object it holds already (`list.value = list.value`) renders nothing any more. After a change in place call `triggerRef(list)`.
+
+### Single packages in 0.60
+
+#### Uploads to S3: your server answers the `key`
+
+**Why.** The key is what your app saves after an upload, so `file.result()` is `{ key, size }` for a small file and for a big one.
+
+**By hand, on your server first.** The answer that your `presign` function returns needs the `key` next to the `url`, and `multipart.complete` answers `{ key, size }`. The type check can miss both.
+
+If you copied the server from the upload guide, the answer to `sign` changes:
+
+```ts
+// before
+return json({ url: await ops.signPutObject(objectKey(user, extension), type, size), headers: { 'content-type': type } })
+
+// after
+const key = objectKey(user, extension)
+return json({ url: await ops.signPutObject(key, type, size), key, headers: { 'content-type': type } })
+```
+
+`complete` answers `{ key, size }`. Change it if yours still builds a `url`:
+
+```ts
+// before
+return json({ url: (await ops.signUploadPart(key, uploadId, 1, size)).split('?')[0], size })
+
+// after
+return json({ key, size })
+```
+
+**Deploy the server before the browser code.** An older browser build ignores the new field in `sign`. A new build with an old server refuses every small file before anything is sent, and `file.error()` says why. Big files still upload, but their result has no key while `complete` answers a `url`.
+
+**Then in the browser,** where your app reads the result:
+
+```ts
+import type { S3Result } from '@pyreon/upload/transport-s3'
+
+const { key } = file.result() as S3Result
+```
+
+- Upload one small and one big file after the change. The type check does not find an old answer when the helper that asks your server is generic, like `api<T>()` in the guide.
+- `file.result().url` is gone. Build an address from the key where you show the file, and encode it when your keys hold spaces or other special characters. An older browser build that shows `url` for big files needs it until people have the new one: answer `{ key, size, url }` from `complete` for that time.
+- Accept only a key that belongs to the signed-in user: it comes back to your server through the browser.
+
+[Direct to S3 with presigned URLs](/docs/upload#direct-to-s3-with-presigned-urls) shows both sides.
+
+#### `createResumeStore` comes from `@pyreon/upload`
+
+**Why.** `@pyreon/upload/core` holds only what works without an uploader.
+
+```ts
+// before
+import { createResumeStore, type ResumeStore } from '@pyreon/upload/core'
+// after
+import { createResumeStore, type ResumeStore } from '@pyreon/upload'
+```
+
+The main entry had them before too, so only an import from `@pyreon/upload/core` changes. The types `ResumeStorage` and `ResumeStoreOptions` go the same way, and TypeScript names each import.
+
+#### `useSearch()` has the status `'error'`
+
+**Why.** Your page can say that the search index did not load, and the next search loads it again.
+
+**By hand**: a `switch` over `search.status()` needs a case for `'error'`. `<Search>` shows a message by itself; set your own with `errorText`.
+
+#### The nearest edge of a drop comes from Pyreon
+
+**Why.** `@pyreon/dnd` works out the nearest edge itself.
+
+**By hand**, only if you call `extractClosestEdge` of `@atlaskit/pragmatic-drag-and-drop-hitbox` on the data of a Pyreon drop. It returns `null` now:
+
+```ts
+// before
+const edge = extractClosestEdge(location.current.dropTargets[0].data)
+// after
+useDroppable({ element: () => row, edges: ['top', 'bottom'], onDrop: (source, location) => insert(source, location.edge) })
+```
+
+While something is dragged over the target, `overEdge()` of the same hook has the edge.
+
+### iOS and Android in 0.60
+
+Only for apps that also build for iOS or Android, and for tools around the native compiler.
+
+#### Rebuild your iOS and Android apps
+
+**Why.** The compiler stops at more places where the native app would do something else than the web app. So a screen that built before can need an edit, and the message names the line.
+
+**By hand**, run `pyreon-native check` and go through what it lists:
+
+- **A guard of a route** is a plain check that can run on the phone. These are errors: a guard that waits for something, a named `async` function, a returned path, `throw redirect(…)`, and reads of `to.params`, `to.query` and `from`. So is `middleware` on a route or on the router: write a `beforeEnter`.
+- **A component of your own with the name of a built-in element**, such as `Heading`, `Stack`, `Tabs`, `Select` or `Show`, is an error where a screen uses it. For Android the same goes for `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` and `RouterView`. Give the component another name, for example `AppHeading`.
+- **`redirect()`, `notFound()` and `throw`** in the body of a component or in a loader are errors: guard the route instead.
+- **`if (!signedIn()) router.replace('/login')`** directly in the body of a component is an error. Move it into `onMount` or `effect`.
+- **`router.beforeEach(…)`** on a router that exists already is an error. Pass the guards when you make the router. Make it in the component that renders it, and write the routes in the call:
+
+  ```tsx
+  // before
+  router.beforeEach((to) => canOpen(to.path))
+
+  // after
+  export function App() {
+    const router = createRouter({
+      routes: [{ path: '/', component: Home }],
+      beforeEach: [(to) => canOpen(to.path)],
+    })
+    return <RouterProvider router={router}><RouterView /></RouterProvider>
+  }
+  ```
+
+- **The start page is a route like any other,** so a guard for every route runs for it. Send a visitor who is not signed in to the sign-in page from there: `onMount(() => { if (!signedIn()) router.replace('/login') })`.
+- **A value whose declaration has no native form**, a hook call for example, fails the `check` when a screen reads it. Move that read into `<Web>`.
+- **What was only a warning fails the `check` too**, where the native app would not do what the code says: a `mutate`, an `upload` or an endpoint whose request has no native form, an import that native code cannot reach, and a plain function that calls a hook. Use a URL and a middleware that have a native form, import the declaration under its own name, and give the function a name with `use`.
+- **Compare with `== null`** where a value can be missing. The error of a query is `null` when nothing failed, so write `query.error() == null` or `=== null`. `=== undefined` is an error.
+
+More in [Native routing](/docs/multiplatform#native-routing).
+
+#### The Swift and Kotlin validators have their own entry
+
+The functions that run `swiftc` and `kotlinc` over emitted code come from `@pyreon/native-compiler/validators`: `validateSwiftWithStubs`, `validateSwiftFilesWithStubs`, `validateSwiftTypecheck`, `validateKotlin`, `validateKotlinFiles`, `isSwiftcAvailable`, `isSwiftUIAvailable`, `isKotlincAvailable`, `typecheckSwiftAppModule`, `swiftSourcesIn` and their types. The main entry no longer exports them, so it no longer carries the Swift and Kotlin stubs they compile against. The commands of `pyreon-native` need no change.
+
+`validateSwift` is gone. Use `validateSwiftWithStubs`, which also checks the types, with the same toolchain. The types `AppModuleTypecheckEnv` and `SwiftRunResult` are no longer exported.
+
+**Codemod `native-compiler-validators`** rewrites `import { … }` and `export { … }` declarations. By hand:
+
+- a namespace import, `export * from`, `require()` or a dynamic `import()`;
+- `vi.mock('@pyreon/native-compiler', …)` or `jest.mock`. The codemod moves the import and leaves the mock, so the test then runs the real validator. Mock `@pyreon/native-compiler/validators` instead.
+
+```ts
+// before
+import { transform, validateSwiftWithStubs } from '@pyreon/native-compiler'
+// after
+import { transform } from '@pyreon/native-compiler'
+import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
+```
+
+### Smaller changes in 0.60
+
+- **Data attributes** need their dashes: `dataTestId` is `datatestid` in the HTML of the server, as in the browser. Write `data-test-id`.
+- **`false` is written out as the text `"false"`** on `aria-*`, `draggable`, `spellcheck` and `contenteditable`. A selector such as `[aria-expanded]` matches it too: write `[aria-expanded='true']`.
+- **An empty string switches a boolean attribute on**, as in HTML: `disabled={''}` disables. Pass `false` or `undefined` where it has to be off.
+- **`useTimeAgo`** writes in the language of the app when a locale source is there. Pass a `formatter` to keep words of your own.
+- **Latvian texts of `@pyreon/i18n`:** `key_zero` is the text for every count that Latvian counts as zero, so for 10 to 20 and 30 too. Put the count into it.
+- **An inline `ref` in a spread call** is a function that runs again with every change of the spread. If your code corrects what someone types, pass the value as a function: `value: () => digits(text())`.
+- **A `type: 'range'` input in a spread, in `h()` or with a compat layer:** call `trackInputLimits()` of `@pyreon/runtime-dom` once. A warning in development says when.
+- **Transitions:** `onBeforeEnter` runs as soon as the element is added. An enter or a leave that is stopped gets no `onAfterEnter` or `onAfterLeave`. A hydrated element does not enter, also with `appear`. A `transitionend` that a test dispatches does not end one.
+- **A link or a `<title>` in a `<foreignObject>`:** when a component inside an `<svg>` keeps one of them for its own `<foreignObject>`, it can now be an SVG element, which a browser does not show there. The development build warns about it. This needs two things: the element shows more than fixed text and signals made in the same file, and it gets there on a detour. It comes from a helper called before, is set later with `let`, gets a second name, stands in another kept element such as a `<section>` or a `<button>`, or is also read elsewhere, for example in a handler. Write the element inside the `<foreignObject>`, or keep a function, `const link = () => <a href={url(1)}>Home</a>`, and use it as `{link}`. See [Tags that HTML and SVG share](/docs/runtime-dom#tags-that-html-and-svg-share).
+- **Diagrams and formulas in content:** `mermaid` and `katex` are optional peer dependencies of `@pyreon/zero-content`, Mermaid in version 10 or newer and KaTeX in 0.15 or newer. If your project has an older one, raise it first: npm refuses to install a version outside the range. Without the libraries a page shows the source, and in development the console says what to install.
+- **Generated class names** (`pyr-…`) are new. Do not put them into your own CSS or a test.
+- **Pages that you cached yourself** from `renderToString(() => <App />)` have to be rendered again.
+- **`router.beforeEach()` and `router.afterEach()` in the setup of a component:** each returns a function that removes the guard. Call it in `onUnmount()`.
+- **`clear()` of an uploader** does not start the files that wait any more.
+- **`lathe diff`** reports the fields of inline types that are nested deeper than six levels as changed, once, when the surface comes from an older version. Run `lathe generate` and commit the new surface before a job with `--fail-on-breaking`.
+- **`vim: true` of `@pyreon/code`** works in the browser. An editor that sets it starts in Vim's normal mode when `@replit/codemirror-vim` is installed. `emacs: true` has no effect for now, because the Emacs package loses its key bindings in a production bundle.
+- **`<Toaster max={0}>`** shows no toasts on the web. Leave `max` out for the default of 5, or give a high number to show all of them.
+- **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
+- **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
+- **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.

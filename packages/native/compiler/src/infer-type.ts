@@ -78,6 +78,8 @@ export interface InferenceCtx {
    * other ctx literals don't need to construct it.
    */
   helperReturns?: Map<string, TypeIR> | undefined
+  /** The functions that the component and the file declare, by name. */
+  functions?: ReadonlySet<string> | undefined
   /**
    * Plugin declaration name → the declaration, so a zero-arg call read on its container
    * (`s.events()`) is typed by the owner's `DeclEmitter.typing`. Optional so the many ctx literals
@@ -213,7 +215,7 @@ function isSeedableModuleType(t: TypeIR): boolean {
       return false
     case 'array':
     case 'set':
-      return isSeedableModuleType(t.element)
+      return t.element.kind === 'function' || isSeedableModuleType(t.element)
     case 'map':
       return isSeedableModuleType(t.key) && isSeedableModuleType(t.value)
     case 'union':
@@ -547,6 +549,18 @@ function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtM
   return table
 }
 
+/** The functions a component can name: its own and the file's, without those that another declaration or a prop hides. */
+function functionNames(decls: readonly DeclIR[], props: readonly { name: string }[], fileFunctions: Map<string, TypeIR> | undefined): ReadonlySet<string> {
+  const names = new Set(fileFunctions?.keys())
+  for (const p of props) names.delete(p.name)
+  for (const d of decls) {
+    if (d.kind === 'function' || (d.kind === 'value' && d.expr.kind === 'arrow')) names.add(d.name)
+    else if ('name' in d && typeof d.name === 'string') names.delete(d.name)
+  }
+
+  return names
+}
+
 export function buildInferenceCtx(
   decls: DeclIR[],
   structDefs: StructIR[] = [],
@@ -585,6 +599,7 @@ export function buildInferenceCtx(
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
     helperReturns: componentFnReturns(decls, helperReturns),
+    functions: functionNames(decls, props, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -2117,6 +2132,22 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'union', branches: [resolved, { kind: 'undefined' }] }
 }
 
+/** A function whose parameters and result are not known. */
+const ANY_FUNCTION: TypeIR = { kind: 'function', params: [], returnType: { kind: 'unknown' } }
+
+/**
+ * The type of one element of a list. A function named there (`[save, close]`), or an arrow whose result is not known, is
+ * still something to call: without that a loop over the list would read each one (`f`) instead of calling it (`f()`).
+ */
+function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
+  const own = inferType(e, ctx)
+  if (own.kind !== 'unknown') return own
+  if (e.kind === 'arrow') return ANY_FUNCTION
+  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || ctx.locals.has(e.name)) return own
+
+  return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
+}
+
 /** The declared property type before optional-chain short-circuiting. */
 export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
@@ -2723,7 +2754,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (expr.object.kind === 'identifier') {
         const svcKind = ctx.services.get(expr.object.name)
         const field = svcKind ? serviceOptionalField(svcKind, expr.property) : undefined
-        if (field) return { kind: 'union', branches: [field, { kind: 'null' }] }
+        // A field declared as a union names its absent value itself (`error` is `undefined` on the web); any other is `null`.
+        if (field) return field.kind === 'union' ? field : { kind: 'union', branches: [field, { kind: 'null' }] }
       }
       // Component props read through the param (`props.qty`) — the
       // declared prop type. Checked BEFORE the generic object walk: the
@@ -3159,7 +3191,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           else if (src.kind !== 'array') return { kind: 'unknown' }
           else t = src.element
         } else {
-          t = inferType(el, ctx)
+          t = elementTypeOf(el, ctx)
         }
         // An element that may be a nil (`[on ? maybe(1) : 'x', 'b']`) makes the elements optional, as an only-nil one does.
         const own = nilKindsOf(t)
@@ -3170,7 +3202,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         if (elemType === undefined) elemType = t
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
-        else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
+        else if (JSON.stringify(elemType) !== JSON.stringify(t)) {
+          // Two functions that differ in their parameters or result are both something to call.
+          if (elemType.kind !== 'function' || t.kind !== 'function') return { kind: 'unknown' }
+          elemType = ANY_FUNCTION
+        }
       }
       if (nils.size > 0) {
         const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches : [elemType]

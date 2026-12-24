@@ -36,6 +36,12 @@ describe('@pyreon/ui-core cssVariablesPrePaintScript in a real browser', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
   })
 
+  it('the fallback does not replace the answer of the system', () => {
+    const system = window.matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light'
+    run(cssVariablesPrePaintScript({ fallback: system === 'dark' ? 'light' : 'dark' }))
+    expect(document.documentElement.getAttribute('data-theme')).toBe(system)
+  })
+
   it('ignores a stored value that is not light or dark', () => {
     localStorage.setItem('zero-theme', 'purple')
     run(cssVariablesPrePaintScript())

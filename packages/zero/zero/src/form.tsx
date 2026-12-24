@@ -23,13 +23,20 @@
  * `/posts?page=2&_action=…`), so loaders see it on the POST and re-render.
  */
 import type { Props, VNodeChild } from '@pyreon/core'
-import { h, mergeProps, splitProps } from '@pyreon/core'
+import { h, mergeProps, onUnmount, splitProps } from '@pyreon/core'
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
+import { _held } from '@pyreon/reactivity/internal'
 import { useRouter } from '@pyreon/router'
 import type { ActionAnswer } from './action-wire'
-import { ENHANCED_ACTION_HEADER, followActionRedirect, readPagePostAnswer } from './action-wire'
+import { ENHANCED_ACTION_HEADER, followActionRedirect, readPagePostAnswer, untilSignOut } from './action-wire'
 import type { Action, ActionData } from './actions-core'
+import { afterSignOut } from './signed-out'
+
+/** `false` in an app without `@pyreon/zero/session` (client-flags-plugin.ts). */
+declare const __ZERO_SESSION__: boolean | undefined
+/** `false` in an app that signs nobody out: what is only there for `resetScope()` stays out. */
+declare const __ZERO_USERS__: boolean | undefined
 
 export { ENHANCED_ACTION_HEADER } from './action-wire'
 export type { EnhancedActionResponse } from './action-wire'
@@ -51,6 +58,24 @@ export interface ActionSnapshot {
   status: number
   data?: unknown
   error?: string
+  /**
+   * The posted values that were READ through `Submission.echo(name)` while the
+   * page re-rendered — the only posted values that reach the HTML (the
+   * hydration template, for fields that are on the page and take no secret), so the browser hydrates the same field values the
+   * server rendered. Null-prototype record.
+   */
+  echo?: Record<string, string>
+  /** SERVER ONLY, development: the undeclared names whose value was not kept because of how they read. */
+  unkept?: Set<string>
+  /** SERVER ONLY, never serialized: a `<Form>` or `useSubmission` on the page read this submission. */
+  read?: boolean
+  /**
+   * SERVER ONLY, never serialized: the posted string fields of a failed no-JS
+   * submission, WITHOUT the secrets, declared or named like one (`postedForEcho`). Read
+   * field by field through `Submission.echo(name)`, which records each read
+   * into `echo`.
+   */
+  posted?: ReadonlyMap<string, string>
 }
 
 // ─── Server seam ────────────────────────────────────────────────────────────
@@ -58,13 +83,23 @@ export interface ActionSnapshot {
 // On the server the snapshot lives in the per-request `locals` the SSR
 // handler provides. Reading them needs `@pyreon/server`, whose barrel is not
 // client-safe, so the server module registers a reader here at load time
-// (a cross-module setter). Nothing registered → no snapshot.
+// (a cross-module setter). Nothing registered → no snapshot. The server half of
+// `Submission.echo` comes the same way, so the browser bundle has none of it.
 
 let serverSnapshotReader: (() => ActionSnapshot | undefined) | null = null
 
 /** @internal Called by `@pyreon/zero/server` at module load. */
 export function _setActionSnapshotReader(reader: () => ActionSnapshot | undefined): void {
   serverSnapshotReader = reader
+}
+
+type ServerEcho = (id: string, snapshot: ActionSnapshot | undefined, name: string) => string | undefined
+
+let serverEcho: ServerEcho | null = null
+
+/** @internal Called by `@pyreon/zero/server` at module load. */
+export function _setServerEcho(echo: ServerEcho): void {
+  serverEcho = echo
 }
 
 // ─── Submission state ───────────────────────────────────────────────────────
@@ -101,10 +136,31 @@ export interface Submission<T> {
   /**
    * Submit programmatically — the same request `<Form>` sends. Resolves
    * when the submission settled (and, on success, after revalidation).
+   * `resetScope()` ends a submission in flight: it resolves and leaves no
+   * result, no error and no navigation. The one whose answer signs the user
+   * out (`session.destroy()`) goes on once everything is cleared.
    */
   submit: (data: FormData | Record<string, string | Blob>, options?: SubmitOptions & { url?: string }) => Promise<void>
   /** Clear `result`, `status` and `error`. */
   reset: () => void
+  /**
+   * The value the user posted for field `name` in a FAILED submission made
+   * without JavaScript, while the page re-renders with the failure — so the
+   * form can show what was typed instead of an empty field. `undefined` in
+   * every other case (no failed no-JS post, a file field, a field over the
+   * size cap, after the next submission or `reset()`).
+   *
+   * Echo is opt-in per field: `formEcho(form, submission)` (`@pyreon/form/echo`)
+   * reads it only for fields bound through its binder, and only the values read
+   * here reach the page's HTML. A name the action declared in `secrets`, or one
+   * that reads like a secret (`password`, `otp`), is always `undefined`: its
+   * value was dropped before the page rendered. A value written into an
+   * `<input type="password">` is taken out of the page again.
+   *
+   * It is for form fields: the browser gets the value only when the page has an
+   * input, textarea or select with this name. Text elsewhere hydrates without it.
+   */
+  echo: (name: string) => string | undefined
 }
 
 interface SubmissionCell {
@@ -113,6 +169,14 @@ interface SubmissionCell {
   result: Signal<unknown>
   status: Signal<number | undefined>
   error: Signal<string | undefined>
+  /**
+   * The snapshot this cell started from — the source of `echo` until the next
+   * submission or `reset()`, or until the last component using it unmounts (so
+   * a later client navigation back to the page starts empty).
+   */
+  snapshot: ActionSnapshot | undefined
+  /** Mounted components using the snapshot. Counted only while there is one. */
+  users: number
   /** Version counter: a slower, older submission must not clobber a newer one. */
   version: number
 }
@@ -121,9 +185,74 @@ interface SubmissionCell {
  * Client-side cells, one per action id — shared by every `<Form>` and
  * `useSubmission` of the same action. Bounded by the number of
  * `defineAction` call sites (ids are build-time constants). NEVER used on
- * the server, where state is per request.
+ * the server, where state is per request. `resetScope()` empties the cells in
+ * place: a form in a shell that stayed on the page keeps the one it has.
  */
-const clientCells = new Map<string, SubmissionCell>()
+const clientCells: Map<string, SubmissionCell> =
+  typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__
+    ? /* @__PURE__ */ _held(new Map<string, SubmissionCell>(), (kit, cells) => {
+        for (const cell of cells.values()) {
+          cell.pending.set(false)
+          cell.snapshot = undefined
+          for (const field of [cell.input, cell.result, cell.status, cell.error]) field.set(undefined)
+        }
+        // A page that loaded after the sign-out keeps what the server put on it.
+        if (!kit.beforeStart) clearForms()
+      })
+    : new Map()
+
+/**
+ * What the last user left in the forms that are still on the page, also in one
+ * that has not run yet: the answers and the posted values the server wrote into
+ * it, and what was typed.
+ */
+function clearForms(): void {
+  if (isServer) return
+  for (const el of document.querySelectorAll('template[data-zero-action-result]')) {
+    const id = el.getAttribute('data-zero-action-result')!
+    forgetEcho(id, readHydratedSnapshot(id))
+    el.removeAttribute('data-value')
+  }
+  const forms = `form[action*="?${ACTION_QUERY_PARAM}="],form[action*="&${ACTION_QUERY_PARAM}="]`
+  for (const form of document.querySelectorAll<HTMLFormElement>(forms)) resetElement(form)
+}
+
+/** `form.reset` is the control when one is called "reset". */
+function resetElement(form: HTMLFormElement): void {
+  HTMLFormElement.prototype.reset.call(form)
+}
+
+/**
+ * The server wrote the posted values into the markup, and `form.reset()` goes
+ * back to the markup: it would show them again after the next submission. So
+ * they leave it, and the fields go on showing what they show.
+ */
+function forgetEcho(id: string, snapshot: ActionSnapshot | undefined): void {
+  if (isServer) return
+  const echo = snapshot?.echo
+  if (!echo) return
+  const action = CSS.escape(`${ACTION_QUERY_PARAM}=${encodeURIComponent(id)}`)
+  for (const form of document.querySelectorAll<HTMLFormElement>(`form[action$="${action}"]`)) {
+    for (const field of form.elements as Iterable<Element>) forgetDefault(field as HTMLInputElement | HTMLSelectElement, echo)
+  }
+}
+
+function forgetDefault(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, echo: Record<string, string>): void {
+  if (!Object.hasOwn(echo, field.name)) return
+  // The value of a checkbox or a radio is what it posts: what the user chose is whether it is checked.
+  if (/^(checkbox|radio)$/.test(field.type)) {
+    const box = field as HTMLInputElement
+    const { checked } = box
+    box.defaultChecked = false
+    box.checked = checked
+
+    return
+  }
+  const { value } = field
+  if ('options' in field) for (const option of field.options) option.removeAttribute('selected')
+  else field.defaultValue = ''
+  field.value = value
+}
 
 /**
  * Drop every client submission state. Test isolation.
@@ -153,19 +282,45 @@ function makeCell(snapshot: ActionSnapshot | undefined): SubmissionCell {
     result: signal<unknown>(snapshot?.data),
     status: signal<number | undefined>(snapshot?.status),
     error: signal<string | undefined>(snapshot?.error),
+    snapshot,
+    users: 0,
     version: 0,
   }
+}
+
+/**
+ * `echo(name)` of a cell. The server answers from the request's posted values
+ * (`echoOnServer`, which knows the action's secrets); the browser reads what
+ * the server put in the hydration template.
+ */
+function echoOf(id: string, cell: SubmissionCell, name: string): string | undefined {
+  if (isServer) return serverEcho?.(id, cell.snapshot, name)
+  if (!cell.snapshot || cell.snapshot.status < 400) return undefined
+  const echo = cell.snapshot.echo
+  const value = echo !== null && typeof echo === 'object' && Object.hasOwn(echo, name) ? echo[name] : undefined
+
+  return typeof value === 'string' ? value : undefined
 }
 
 function cellFor(id: string): SubmissionCell {
   if (isServer) {
     const snap = serverSnapshotReader?.()
-    return makeCell(snap?.id === id ? snap : undefined)
+    if (snap?.id !== id) return makeCell(undefined)
+    snap.read = true
+
+    return makeCell(snap)
   }
   let cell = clientCells.get(id)
   if (!cell) {
     cell = makeCell(readHydratedSnapshot(id))
     clientCells.set(id, cell)
+  }
+  if (cell.snapshot) {
+    const used = cell
+    used.users++
+    onUnmount(() => {
+      if (--used.users === 0) used.snapshot = undefined
+    })
   }
 
   return cell
@@ -246,6 +401,40 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
   return submissionFor(action).submission
 }
 
+function clearAnswer(id: string, cell: SubmissionCell): void {
+  dropSnapshot(id, cell)
+  batch(() => {
+    cell.result.set(undefined)
+    cell.status.set(undefined)
+    cell.error.set(undefined)
+  })
+}
+
+function dropSnapshot(id: string, cell: SubmissionCell): void {
+  forgetEcho(id, cell.snapshot)
+  cell.snapshot = undefined
+}
+
+/** How a submission ends that `resetScope()` overtook: for nobody. */
+function endedBySignOut({ reason }: AbortSignal): ActionAnswer {
+  return { kind: 'error', status: 0, message: String(reason) }
+}
+
+/** Refresh what a successful submission changed. */
+async function refresh(router: ReturnType<typeof useRouter>, what: boolean | readonly string[]): Promise<void> {
+  // A failed revalidate() reported itself (`onError`) and keeps the data on screen.
+  if (what === true) await router.revalidate().catch(() => {})
+  else if (what !== false) {
+    const keys = new Set(what)
+    router.invalidateLoader((key) => keys.has(key))
+  }
+}
+
+/** `afterSignOut`, which an app without sessions does not carry. */
+async function ifSignedOut(answer: ActionAnswer, response: Response | undefined): Promise<ActionAnswer | null> {
+  return typeof __ZERO_SESSION__ === 'undefined' || __ZERO_SESSION__ ? afterSignOut(answer, response) : null
+}
+
 /**
  * `useSubmission` plus `run`: `submit` that resolves with how THIS submission
  * ended, so `<Form>` decides `onSuccess` and its reset from its own answer,
@@ -281,26 +470,34 @@ function submissionFor<T, TInput>(
     }
     const formData = toFormData(data)
     const version = ++cell.version
+    dropSnapshot(id, cell)
+    const ended = untilSignOut()
     batch(() => {
       cell.pending.set(true)
       cell.input.set(formData)
       cell.error.set(undefined)
     })
     let answer: ActionAnswer
+    let response: Response | undefined
     try {
-      const response = await fetch(actionUrl(id, options?.url), {
+      response = await fetch(actionUrl(id, options?.url), {
         method: 'POST',
         body: formData,
         headers: { [ENHANCED_ACTION_HEADER]: '1', Accept: 'application/json' },
+        signal: ended,
       })
       answer = await readPagePostAnswer(response)
     } catch (err) {
       // The request never reached the action (offline, DNS, CORS).
       answer = { kind: 'error', status: 500, message: err instanceof Error ? err.message : 'Network error' }
     }
+    const goOn = await ifSignedOut(answer, response)
+    if (goOn) answer = goOn
+    else if (ended?.aborted) return endedBySignOut(ended)
     // A newer submission of the same action owns the shared cell (and any
     // navigation or revalidation); this one still answers its own caller.
-    if (version !== cell.version) return answer
+    // Not after a sign-out, which ended every other submission.
+    if (version !== cell.version && !goOn) return answer
 
     if (answer.kind === 'redirect') {
       const followed = followActionRedirect(answer, router)
@@ -328,14 +525,11 @@ function submissionFor<T, TInput>(
       }
     })
 
-    if (settled.kind === 'data' && settled.status < 400 && router) {
-      const revalidate = options?.revalidate ?? true
-      // A failed revalidate() reported itself (`onError`) and keeps the data on screen.
-      if (revalidate === true) await router.revalidate().catch(() => {})
-      else if (revalidate !== false) {
-        const keys = new Set(revalidate)
-        router.invalidateLoader((key) => keys.has(key))
-      }
+    // After a sign-out the route was visited afresh, its loaders included.
+    if (settled.kind === 'data' && settled.status < 400 && router && !goOn) {
+      await refresh(router, options?.revalidate ?? true)
+      // A loader that ignores its signal goes on for as long as it likes. `onSuccess` is not the next user's.
+      if (ended?.aborted) return endedBySignOut(ended)
     }
 
     return settled
@@ -350,12 +544,8 @@ function submissionFor<T, TInput>(
     submit: async (data, options) => {
       await run(data, options)
     },
-    reset: () =>
-      batch(() => {
-        cell.result.set(undefined)
-        cell.status.set(undefined)
-        cell.error.set(undefined)
-      }),
+    reset: () => clearAnswer(id, cell),
+    echo: (name) => echoOf(id, cell, name),
   }
 
   return { submission, run }
@@ -416,8 +606,6 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
   } catch {
     router = undefined
   }
-  const snapshot = isServer ? serverSnapshotReader?.() : readHydratedSnapshot(id)
-  const hydrated = snapshot && snapshot.id === id ? snapshot : undefined
 
   const onSubmit = async (e: SubmitEvent): Promise<void> => {
     if (e.defaultPrevented) return
@@ -433,7 +621,7 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
     // same action owns the shared state): a redirect, a failure or an error
     // is not one.
     if (answer.kind === 'data' && answer.status < 400) {
-      if (own.resetOnSuccess !== false) form.reset()
+      if (own.resetOnSuccess !== false) resetElement(form)
       own.onSuccess?.(answer.data as ActionData<T>)
     }
   }
@@ -452,15 +640,5 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
   // `h()` rather than `<form {...formProps}>`: a JSX spread is an object
   // spread under a plain JSX runtime (tests, other bundlers), which would read
   // the getters and freeze the reactive attributes `mergeProps` preserved.
-  return h(
-    'form',
-    formProps,
-    // The server's result, for hydration. An ATTRIBUTE, not an inline
-    // script: attribute escaping is the renderer's job, so no raw-HTML
-    // sink; and a <template> is inert and never submitted.
-    hydrated
-      ? h('template', { 'data-zero-action-result': id, 'data-value': JSON.stringify(hydrated) })
-      : null,
-    own.children,
-  )
+  return h('form', formProps, own.children)
 }

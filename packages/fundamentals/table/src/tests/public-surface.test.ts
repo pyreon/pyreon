@@ -57,6 +57,7 @@ describe('@pyreon/table — public surface', () => {
         "constructAggregationFn",
         "constructFilterFn",
         "constructSortFn",
+        "controlled",
         "coreFeatures",
         "createColumnHelper",
         "createCoreRowModel",

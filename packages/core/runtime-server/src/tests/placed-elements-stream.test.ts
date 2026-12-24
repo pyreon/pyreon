@@ -60,8 +60,8 @@ function build(compile: Compile, body: string, templates: boolean): App {
   return new Function(...Object.keys(scope), `${js}\nreturn App`)(...Object.values(scope)) as App
 }
 
-async function readAll(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function readAll(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -74,7 +74,7 @@ async function readAll(stream: ReadableStream<string>): Promise<string> {
 const clean = (html: string): string => html.replace(/<!--[^>]*-->|<script[^]*?<\/script>|<style[^]*?<\/style>/g, '')
 
 const late = (content: string, shell: string): string =>
-  `${shell}<div id="pyreon-s-0">wait</div><template id="pyreon-t-0">${content}</template>`
+  `${shell}<template id="pyreon-s-0"></template>wait<template id="pyreon-t-0">${content}</template>`
 
 /** Name, body of `App`, the page for a provider that says `?`, and with string templates if that is another one. */
 const PAGES: [string, string, string, string?][] = [

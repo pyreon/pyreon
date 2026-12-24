@@ -1,4 +1,5 @@
-import { loadTs } from './load-ts'
+import { loadTs } from '../typescript'
+import { codeFollows } from './partition-list'
 import type { Codemod } from './types'
 
 /**
@@ -53,7 +54,8 @@ export const zeroRemoveViteOption: Codemod = {
           edits.push({
             start,
             end,
-            text: `// Removed by \`pyreon upgrade\` (zero-remove-vite-option): zero() never read this.\n${kept}`,
+            // Code after the property on its line must not end up inside the comment.
+            text: `// Removed by \`pyreon upgrade\` (zero-remove-vite-option): zero() never read this.\n${kept}${codeFollows(ts, source, end) ? '\n' : ''}`,
           })
         }
       }

@@ -125,7 +125,7 @@ test.describe('islands-only pages in @pyreon/zero', () => {
     await page.goto('/static')
     await expect(page.locator('pyreon-island[data-island-hydrated]')).toHaveCount(1)
     await stamp(page)
-    // A <RouterLink> on an islands-only page is a plain link: there is no router.
+    // A <Link> on an islands-only page is a plain link: there is no router.
     await page.getByTestId('to-app').click()
     await expect(page).toHaveURL(/\/$/)
     await waitForHydration(page)
@@ -269,5 +269,156 @@ test.describe('islands-only pages under the dev server (HMR)', () => {
     expect(await sameDocument(page)).toBe(true)
     await expect(page.getByTestId('app-button')).toHaveText('app:1')
     expect(errors).toEqual([])
+  })
+})
+
+// `fixture-islands-locale`: islands-only pages with `zero({ i18n })`, built as
+// an SSG site (the fourth web server of the config). No router runs on these
+// pages, so the island root provides the locale of the URL.
+test.describe('islands-only pages with zero({ i18n })', () => {
+  const site = 'http://localhost:5219'
+
+  for (const [path, locale] of [['/price', 'en'], ['/de/price', 'de'], ['/ar/price', 'ar']] as const) {
+    test(`${path}: the first client render of the island is its server HTML, and no router loads`, async ({ page, request }) => {
+      const errors = collectErrors(page)
+      const scripts = captureScripts(page)
+      const html = (await (await request.get(site + path)).text()).replace(/<!--.*?-->/g, '')
+      const server = /data-testid="price">([^<]*)</.exec(html)?.[1]
+      expect(server).toBe(`${locale}|${new Intl.NumberFormat(locale).format(1234.5)}`)
+      // Every text the island ever shows: a production build corrects a text mismatch without a report.
+      await page.addInitScript(() => {
+        const seen: string[] = []
+        ;(window as { __texts?: string[] }).__texts = seen
+        new MutationObserver(() => {
+          const text = document.querySelector('[data-testid="price"]')?.textContent
+          if (text != null && text !== seen[seen.length - 1]) seen.push(text)
+        }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+      })
+      await page.goto(site + path)
+      await expect(page.locator('pyreon-island[data-island-hydrated]')).toHaveCount(1)
+      await page.waitForLoadState('networkidle')
+      expect(await page.evaluate(() => (window as { __texts?: string[] }).__texts)).toEqual([server])
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale)
+      expect(scripts.length).toBeGreaterThan(0)
+      expect(scripts.filter((s) => s.body.includes('popstate')).map((s) => s.url)).toEqual([])
+      expect(errors).toEqual([])
+    })
+  }
+
+  test('switchLocale() in an island loads the localized page and stores the choice', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.goto(`${site}/ar/switch?tab=2`)
+    await expect(page.locator('pyreon-island[data-island-hydrated]')).toHaveCount(1)
+    await expect(page.getByTestId('switch')).toHaveText('ar')
+    await stamp(page)
+    await page.getByTestId('switch').click()
+    await expect(page).toHaveURL(`${site}/de/switch?tab=2`)
+    await expect(page.getByTestId('switch')).toHaveText('de')
+    expect(await sameDocument(page)).toBe(false)
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('de')
+    expect((await page.context().cookies()).find((c) => c.name === 'locale')?.value).toBe('de')
+    expect(errors).toEqual([])
+  })
+})
+
+// `fixture-islands-users`: an app with users, rendered per request. What makes a
+// page follow a sign-out in another tab is a file of its own there, or comes
+// with the app; here it does not load.
+test.describe('a page of a signed-in user without the code that follows a sign-out', () => {
+  const site = 'http://localhost:5247'
+
+  /** Anna's page at `path`, whose requests for `file` fail, and how to sign her out in another tab. */
+  async function annasPage(page: Page, path: string, file: RegExp, until?: Promise<void>) {
+    await page.context().addCookies([{ name: 'user', value: 'Anna', url: site }])
+    let documents = 0
+    page.on('request', (request) => {
+      if (request.isNavigationRequest()) documents++
+    })
+    await page.route(file, async (route) => {
+      await until
+      await route.abort()
+    })
+    const asked = page.waitForRequest(file)
+    const failed = until ? undefined : page.waitForEvent('console', (message) => message.text().startsWith('[Pyreon]'))
+    // A file that is on its way holds up the `load` event of WebKit.
+    await page.goto(site + path, { waitUntil: until ? 'commit' : 'load' })
+    await asked
+    await failed
+    await expect(page.getByRole('heading')).toContainText('of Anna')
+    const other = await page.context().newPage()
+    await other.goto(site)
+    await waitForHydration(other)
+
+    return {
+      documents: () => documents,
+      signOut: async () => {
+        await other.getByRole('button', { name: 'Sign out' }).click()
+        await expect(other.getByRole('heading')).toHaveText('Home of nobody')
+      },
+    }
+  }
+
+  const FOLLOWS = /\/follow-sign-outs-[\w-]+\.js$/
+
+  for (const [path, file, kind] of [
+    ['/card', FOLLOWS, 'an islands-only page'],
+    ['/', /\/routes-[\w-]+\.js$/, 'an app page'],
+  ] as const) {
+    test(`${kind} is loaded again when another tab signs out, once`, async ({ page }) => {
+      const { documents, signOut } = await annasPage(page, path, file)
+      await signOut()
+      await expect(page.getByRole('heading')).toContainText('of nobody')
+      // That page cannot load the file either, and it knows the sign-out.
+      await page.waitForLoadState('networkidle')
+      expect(documents()).toBe(2)
+      await expect(page.getByRole('heading')).toContainText('of nobody')
+    })
+  }
+
+  test('a sign-out that came while the file was on its way counts too', async ({ page }) => {
+    let fail = () => {}
+    const { documents, signOut } = await annasPage(page, '/card', FOLLOWS, new Promise((resolve) => (fail = resolve)))
+    await signOut()
+    fail()
+    await expect(page.getByRole('heading')).toHaveText('Card of nobody')
+    await page.waitForLoadState('networkidle')
+    expect(documents()).toBe(2)
+  })
+
+  test('nothing is on it until the next page is there, and a click asks for that again', async ({ page }) => {
+    const { documents, signOut } = await annasPage(page, '/card', FOLLOWS)
+    // An answer without a document: the browser keeps the one it has.
+    await page.route(`${site}/card`, (route) => route.fulfill({ status: 204 }))
+    await signOut()
+    await expect.poll(documents).toBe(2)
+    expect(await page.evaluate(() => [document.title, document.documentElement.childNodes.length])).toEqual(['', 0])
+    await page.unroute(`${site}/card`)
+    await page.mouse.click(100, 100)
+    await expect(page.getByRole('heading')).toHaveText('Card of nobody')
+  })
+
+  test('a browser that refuses to write the history loads the page by its address', async ({ page }) => {
+    await page.addInitScript(() => {
+      history.replaceState = () => {
+        throw new DOMException('too many calls', 'SecurityError')
+      }
+    })
+    const { documents, signOut } = await annasPage(page, '/card#note', FOLLOWS)
+    await signOut()
+    await expect(page.getByRole('heading')).toHaveText('Card of nobody')
+    await page.waitForLoadState('networkidle')
+    expect(documents()).toBe(2)
+  })
+
+  test('what stood in a field is not saved on the way out, nor there on the next page', async ({ page }) => {
+    const { signOut } = await annasPage(page, '/card', FOLLOWS)
+    await page.getByLabel('Note').fill('of Anna')
+    await page.evaluate(() => {
+      document.querySelector('input')!.addEventListener('change', () => localStorage.setItem('draft', 'of Anna'))
+    })
+    await signOut()
+    await expect(page.getByRole('heading')).toHaveText('Card of nobody')
+    await expect(page.getByLabel('Note')).toHaveValue('')
+    expect(await page.evaluate(() => localStorage.getItem('draft'))).toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import type { EffectScope } from '@pyreon/reactivity'
 import { createContext } from './context'
 import type { VNodeChild } from './types'
 
@@ -12,7 +13,7 @@ import type { VNodeChild } from './types'
  * The nearest `<Suspense>`, as seen by an async DESCENDANT. A still-loading
  * `lazy()` (or async component) anywhere below the boundary — not only its
  * direct child — registers its settle promise here, and the boundary shows its
- * fallback until every registered load has settled.
+ * fallback until every registered load has settled, or what waited for it is gone.
  *
  * `pending()` is a signal (the number of unsettled registrations). Only the
  * DOM renderer acts on it: it keeps the boundary's content MOUNTED but moves it
@@ -24,7 +25,12 @@ import type { VNodeChild } from './types'
  * @internal Consumed by `lazy()`, the compat lazies and `@pyreon/runtime-dom`.
  */
 export interface SuspenseBoundary {
-  register(settled: Promise<unknown>): void
+  /**
+   * Wait for `settled`, until `scope` ends: the current one, unless another is
+   * passed. Without a scope (`null`, or none is current) the caller has to call
+   * the returned function when what waits leaves the page.
+   */
+  register(settled: Promise<unknown>, scope?: EffectScope | null): (() => void) | undefined
   readonly pending: () => number
   readonly fallback: () => VNodeChild
 }

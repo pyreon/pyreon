@@ -1,7 +1,7 @@
 /**
  * Regression locks for the reactivity hardening fixes from the deep-analysis
  * pass (leak + silent-prod-failure findings):
- *   1. `scope.stop()` releases `_parent` + `_contexts` (a disposed scope no
+ *   1. `scope.dispose()` releases `_parent` + `_contexts` (a disposed scope no
  *      longer retains its owner chain + context Map → GC + leak fix).
  *   2. `createSelector` drops a promoted key's bucket when its last subscriber
  *      leaves (the empty-Set unbounded-growth leak) — behavior-preservation +
@@ -16,8 +16,8 @@ import { effect } from '../effect'
 import { EffectScope } from '../scope'
 import { signal } from '../signal'
 
-describe('analysis hardening — scope.stop() releases owner-chain + contexts', () => {
-  it('nulls _parent and _contexts on stop()', () => {
+describe('analysis hardening — scope.dispose() releases owner-chain + contexts', () => {
+  it('nulls _parent and _contexts on dispose()', () => {
     const parent = new EffectScope()
     const child = new EffectScope()
     child._parent = parent
@@ -26,11 +26,11 @@ describe('analysis hardening — scope.stop() releases owner-chain + contexts', 
     expect(child._parent).toBe(parent)
     expect(child._contexts).not.toBe(null)
 
-    child.stop()
+    child.dispose()
     expect(child._parent).toBe(null) // owner-chain reference released
     expect(child._contexts).toBe(null) // context Map released
 
-    parent.stop()
+    parent.dispose()
     expect(parent._contexts).toBe(null)
   })
 })

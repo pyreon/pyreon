@@ -32,6 +32,7 @@ export default defineManifest({
     'Node/Bun relay server (createSyncServer) with a per-room/per-doc authorize gate + attach-to-existing-HTTP-server mode',
     'Loop-free by construction: the observer applies every change; the transport never re-broadcasts a REMOTE-origin update (the same shared tag guards awareness across BOTH transports)',
     "Clobber-free seed: syncedSignal's create-if-missing seed DEFERS until first sync when a transport is attached (WebSocketTransport.synced / whenSynced) — a fresh peer's default never races a peer's real value on a random-clientId tie-break (#2380)",
+    'resetScope(\'user\') ends a document\'s connections, deletes what is stored of it and leaves it empty; `perUser: false` keeps it',
   ],
   api: [
     {
@@ -190,7 +191,7 @@ const doc = adapter.createDoc()`,
       name: 'PyreonCrdtDoc',
       kind: 'class',
       signature:
-        'class PyreonCrdtDoc implements CrdtDoc { constructor(actor: string); readonly actor: string; getMap(name): CrdtMap; transact(fn, origin?): void; applyOps(ops, origin?): void; encodeState(): PyreonCrdtOp[]; destroy(): void }',
+        'class PyreonCrdtDoc implements CrdtDoc { constructor(actor: string); readonly actor: string; getMap(name): CrdtMap; transact(fn, origin?): void; applyOps(ops, origin?): void; encodeState(): PyreonCrdtOp[]; dispose(): void }',
       summary:
         "A state-based (CvRDT) LWW register-map document. Each register carries a Lamport-clock timestamp plus the writing `actor` id; a local write bumps the doc's monotonic clock, and a receive advances it to `max(local, incoming)` so a later local write always out-ranks anything already seen. Merge is deterministic — a higher clock wins, an equal clock is broken by the higher actor id — so `applyOps` (or a full `encodeState()` dump) converges regardless of order, duplicates, or partial delivery, which is what makes offline-then-reconnect 'just another merge' rather than a special case. `applyOps` fires observers but never re-emits ops, which is the structural half of loop-prevention (the transport's REMOTE-origin skip is the other half).",
       example: `const doc = new PyreonCrdtDoc("device-1")
@@ -234,7 +235,7 @@ const { disconnect } = connectPyreonSync(doc, channel)
 disconnect()`,
       mistakes: [
         "Writing a custom `SyncChannel` that re-delivers its OWN sent messages back through `onMessage` — that reintroduces an echo the doc-level guard can't see, because from the doc's perspective it looks like a genuine (if redundant) remote update",
-        'Expecting `disconnect()` to tear down the doc — it only stops relaying ops and closes the channel; call `doc.destroy()` separately for a full local teardown',
+        'Expecting `disconnect()` to tear down the doc — it only stops relaying ops and closes the channel; call `doc.dispose()` separately for a full local teardown',
       ],
       seeAlso: ['webSocketChannel', 'PyreonCrdtDoc', 'createNativeSyncHost'],
     },
@@ -263,7 +264,7 @@ connectPyreonSync(doc, channel)`,
 const host = createNativeSyncHost({ actor: "device-1", url: "wss://sync.example.com/room" })
 const unobserve = host.observe("doc", "title", (value) => { /* set native @State */ })
 host.set("doc", "title", "Hello") // a native UI edit
-host.destroy() // tears down the transport + document`,
+host.dispose() // tears down the transport + document`,
       mistakes: [
         "Forgetting to call `unobserve()` per key — each `observe` call registers a callback the host must release when the native view unmounts, or it keeps receiving updates for a view that's gone",
         'Passing a non-scalar value through `host.set` — v1 only marshals string/number/boolean/null across the JS↔native boundary',
@@ -338,7 +339,7 @@ connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
         'Creating it AFTER connecting a transport — the transport peeks for the doc awareness at connect, so presence created later is not wired. Create syncedAwareness BEFORE connectViaWebSocket / connectViaBroadcastChannel',
         'Reading `others()` / `local()` outside a reactive scope and expecting it to update — they are signals; read them inside JSX / an effect / a computed so the UI tracks presence changes',
         'Treating cursor coordinates as exact across clients — they are raw viewport points with no scroll / window-size normalization (good enough for v1; map to content coordinates if you need pixel parity)',
-        'Expecting `dispose()` to announce your departure / tear down the shared awareness — it only detaches THIS view\'s observer. The TRANSPORT announces departure on disconnect, and the DOC owns teardown (doc.destroy()). So dispose the view freely (a second view + the transports keep working); call doc.destroy() for a full local teardown',
+        'Expecting `dispose()` to announce your departure / tear down the shared awareness — it only detaches THIS view\'s observer. The TRANSPORT announces departure on disconnect, and the DOC owns teardown (doc.dispose()). So dispose the view freely (a second view + the transports keep working); call doc.dispose() for a full local teardown',
         'Assuming presence scales to hundreds of peers cheaply — every awareness change rebuilds the full peers snapshot (O(N) in peer count) and re-runs each `others()` consumer; fine for the typical handful-to-dozens of collaborators, but a large cursor swarm will re-render on every mouse move (throttle cursor publishes; this is a v1 limit, not free)',
       ],
       seeAlso: ['SyncedAwareness', 'PeerState', 'connectViaWebSocket', 'createSyncServer'],
@@ -349,7 +350,7 @@ connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
       signature:
         'interface SyncedAwareness<T> { setLocal(s: T): void; setLocalField<K extends keyof T>(k: K, v: T[K]): void; local: Signal<T | null>; others: Signal<PeerState<T>[]>; states: Signal<PeerState<T>[]>; awareness: Awareness; dispose(): void }',
       summary:
-        "The reactive presence handle from syncedAwareness. `others` is every peer EXCEPT you (the avatars / cursors to render); `states` includes you; `local` is your own published state. `setLocal` / `setLocalField` publish; `awareness` is the raw y-protocols escape hatch; `dispose()` detaches ONLY this view's observer (idempotent; auto-called via onCleanup in a reactive scope) — it does NOT destroy the doc-shared awareness (the doc owns that via doc.destroy()) and does NOT announce departure (the transport does, on disconnect).",
+        "The reactive presence handle from syncedAwareness. `others` is every peer EXCEPT you (the avatars / cursors to render); `states` includes you; `local` is your own published state. `setLocal` / `setLocalField` publish; `awareness` is the raw y-protocols escape hatch; `dispose()` detaches ONLY this view's observer (idempotent; auto-called via onCleanup in a reactive scope) — it does NOT destroy the doc-shared awareness (the doc owns that via doc.dispose()) and does NOT announce departure (the transport does, on disconnect).",
       example: `const p: SyncedAwareness<{ name: string }> = syncedAwareness(doc, { name: "Vít" })
 p.others()  // PeerState<{ name: string }>[] — other people here`,
       seeAlso: ['syncedAwareness', 'PeerState'],
@@ -498,6 +499,10 @@ const relay = await createSyncServer({
     {
       label: 'Native / PMTC sync is out of near-term scope',
       note: 'The `CrdtAdapter` seam keeps a future Loro-via-FFI native engine door open, but compiler WS-emit + a native WS runtime + a CRDT-via-FFI engine are not in scope yet.',
+    },
+    {
+      label: 'Sign-out',
+      note: 'A document belongs to the signed-in user: `resetScope(\'user\')` (from `@pyreon/reactivity`) ends its connections and its awareness, deletes its database, and leaves an EMPTY document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.',
     },
   ],
 })

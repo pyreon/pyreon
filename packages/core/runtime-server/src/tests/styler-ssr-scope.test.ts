@@ -33,8 +33,8 @@ describe('per-request styler SSR scope', () => {
       bags.push(getBag())
       return h('div', null)
     }
-    const drain = async (s: ReadableStream<string>): Promise<void> => {
-      const reader = s.getReader()
+    const drain = async (s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<void> => {
+      const reader = s.pipeThrough(new TextDecoderStream()).getReader()
       for (;;) {
         const { done } = await reader.read()
         if (done) return

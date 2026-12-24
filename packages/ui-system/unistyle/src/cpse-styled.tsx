@@ -1,7 +1,7 @@
 import { h } from '@pyreon/core'
-import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
+import type { ClassValue, ComponentFn, VNode, VNodeChild } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
-import { css, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
+import { buildProps, css, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
 import createMediaQueries from './responsive/createMediaQueries'
 import sortBreakpoints from './responsive/sortBreakpoints'
 import styles from './styles/styles/index'
@@ -51,13 +51,13 @@ export interface CpseStyledProps {
   /** Breakpoint map (name→min-width px) for responsive values. Defaults to
    * `theme.breakpoints` ?? the standard xs/sm/md/lg/xl set. */
   breakpoints?: Record<string, number> | undefined
-  class?: string | undefined
+  class?: ClassValue | (() => ClassValue)
   ref?: ((node: Element | null) => void) | { current: Element | null } | undefined
   children?: unknown
   [key: string]: unknown
 }
 
-const RESERVED = new Set(['styles', 'rootSize', 'breakpoints', 'class', 'ref', 'children'])
+const RESERVED = new Set(['styles', 'rootSize', 'breakpoints', 'ref', 'children'])
 const DEFAULT_BREAKPOINTS: Record<string, number> = { xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 }
 
 /** A value is responsive if it's a mobile-first array or a breakpoint object
@@ -181,11 +181,9 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
       isDynamic ? (stylesProp as () => ResponsiveStyleTheme)() : ((stylesProp as ResponsiveStyleTheme) ?? {})
 
     const first = resolve(getTheme(), rootSize, breakpoints)
-    const className = props.class ? `${first.className} ${props.class}` : first.className
-
-    // Forward arbitrary HTML props (everything except the reserved CPSE keys).
-    const rest: Record<string, unknown> = {}
-    for (const k in props) if (!RESERVED.has(k)) rest[k] = props[k]
+    // Merges the class and forwards arbitrary HTML props, live ones included
+    // (everything except the reserved CPSE keys).
+    const rest = buildProps(props, first.className, true, (key) => !RESERVED.has(key))
 
     let el: HTMLElement | null = null
     // Browser-only mount plumbing: the ref fires + inline vars patch only on
@@ -220,6 +218,9 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
     // SSR `normalizeStyle` `--`-guard). The renderEffect keeps them current on
     // the client for the dynamic case.
     const children: VNodeChild[] = props.children != null ? [props.children as VNodeChild] : []
-    return h(tag, { class: className, style: first.vars, ref, ...rest }, ...children)
+    if (!('style' in rest)) rest.style = first.vars
+    rest.ref = ref
+
+    return h(tag, rest, ...children)
   }
 }

@@ -1,5 +1,5 @@
 import { For } from '@pyreon/core'
-import { createRouter, RouterLink, RouterProvider, RouterView, useParams } from '@pyreon/router'
+import { createRouter, Link, RouterProvider, RouterView, useParams } from '@pyreon/router'
 
 const Home = () => <p>Choose a book.</p>
 
@@ -37,7 +37,7 @@ export default function RouterSignalBackedPathMatching() {
       <div class="col">
         <nav class="row" aria-label="Example">
           <For each={links} by={(link) => link.to}>
-            {(link) => <RouterLink to={link.to}>{link.label}</RouterLink>}
+            {(link) => <Link to={link.to}>{link.label}</Link>}
           </For>
           <button onClick={() => router.back()}>Back</button>
         </nav>

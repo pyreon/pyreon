@@ -13,7 +13,10 @@
     "directory": "packages/core/runtime-dom"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/sanitizer.ts",
+    "./lib/sanitizer.js"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -42,6 +45,11 @@
       "bun": "./src/internal.ts",
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
+    },
+    "./compat": {
+      "bun": "./src/compat.ts",
+      "import": "./lib/compat.js",
+      "types": "./lib/types/compat.d.ts"
     }
   },
   "files": [

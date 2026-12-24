@@ -1,5 +1,5 @@
 import type { Invoice, User } from './models'
-import { supabaseFor } from './supabase'
+import { supabaseFor } from './supabase.server'
 
 /**
  * Supabase-backed data layer. SERVER-ONLY. Mirrors the in-memory stub's exported

@@ -473,7 +473,7 @@ export function Counter() {
       <Text>Power: {power()}</Text>
       <Text>Notes: {noteCount}</Text>
       <Text>Lock: {lockStatus}</Text>
-      <Text data-testid="geo-lat">Geo: {geo.latitude}</Text>
+      <Text data-testid="geo-lat">Geo: {geo.latitude()}</Text>
       <Text>Photo: {photoStatus}</Text>
       <Text>File: {fileStatus}</Text>
       {/* M2.2b adaptive-layout proof — a size-class-driven ternary between
@@ -660,7 +660,7 @@ export function Counter() {
       <Button data-testid="probe-record" onPress={() => recorder.start()}>Record</Button>
       <Text data-testid="probe-record-state">Recording: {recorder.recording() ? 'on' : 'off'}</Text>
       <Button data-testid="probe-scan" onPress={() => bt.scan()}>Scan</Button>
-      <Text data-testid="probe-bt-state">Bluetooth: {bt.available() ? 'available' : 'unavailable'}-{bt.scanning() ? 'scanning' : 'idle'}</Text>
+      <Text data-testid="probe-bt-state">Bluetooth: {bt.supported() ? 'available' : 'unavailable'}-{bt.scanning() ? 'scanning' : 'idle'}</Text>
     </Stack>
     </Scroll>
   )

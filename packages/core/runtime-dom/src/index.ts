@@ -1,6 +1,7 @@
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { effectScope, getContextOwner, registerSingleton, setContextOwner } from '@pyreon/reactivity'
 import { _of } from '@pyreon/reactivity/internal'
+import { heldBy } from './held'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-dom
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -25,6 +26,7 @@ export {
 } from './hydration-debug'
 export type { KeepAliveProps } from './keep-alive'
 export { _lateNode } from './late-node'
+export { _afterContent, _customSpread } from './custom-element'
 export { _liveSpread } from './live-spread'
 export { KeepAlive } from './keep-alive'
 // `_mountChild` is the compiler-facing entry (same underscore convention as
@@ -173,11 +175,12 @@ export function mount(root: VNodeChild, container: Element | ShadowRoot): () => 
   } finally {
     setContextOwner(prevOwner)
   }
-  return () => {
+
+  return heldBy(container, () => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.unmount')
     unmount()
     // A computed that outlives this tree (one in a store) now resolves context
     // where it is read, as after any other owner has stopped.
-    rootOwner?.stop()
-  }
+    rootOwner?.dispose()
+  })
 }

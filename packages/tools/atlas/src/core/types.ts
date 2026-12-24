@@ -191,6 +191,11 @@ export type FindingCode =
    * a `<For>` without `by`). Attached to the scenario that produced it.
    */
   | 'framework-warning'
+  /**
+   * The scenario tried to send requests while it was verified. None was sent:
+   * the component saw a lost connection. See `AtlasConfig.allowRequests`.
+   */
+  | 'requests-suppressed'
   // ── ssrParity ────────────────────────────────────────────────────────────
   | 'ssr-render-threw'
   | 'hydrate-threw'
@@ -213,7 +218,9 @@ export type FindingCode =
   | 'snapshot-failed'
   /** The preview never held still (an endless animation) so no screenshot was taken. */
   | 'capture-unsettled'
-  | 'baseline-created'
+  /** No baseline is stored for the scenario: it was not compared. */
+  | 'baseline-missing'
+  /** The run recorded the baseline on request, so there was nothing to compare. */
   | 'baseline-updated'
   /** The click-walk's default actions / window / dialog / history effects were suppressed. */
   | 'interaction-side-effects-suppressed'
@@ -228,6 +235,8 @@ export type FindingCode =
   | 'mount-disabled'
   /** The component's module failed to import, so nothing could be mounted. */
   | 'load-failed'
+  /** The module waits for a request while it loads, and requests are closed: see `AtlasConfig.allowRequests`. */
+  | 'load-needs-request'
   /** No DOM could be created to mount into. */
   | 'no-dom'
   /** The leak check needs a GC hook (`bun`, or `node --expose-gc`). */
@@ -385,6 +394,12 @@ export interface ComponentIntelligence {
    */
   loadError?: string
   /**
+   * The request the module waits for while it loads (`await fetch(…)` at its
+   * top level), when closing it is why the module could not be loaded:
+   * `GET https://api.example.com/flags`. Then `loadError` is set as well.
+   */
+  loadRequest?: string
+  /**
    * What this component's OWN source costs a consumer, minified + gzipped.
    *
    * Present only when `bundleCostPlugin` ran — it is opt-in, because each
@@ -424,5 +439,11 @@ export interface CatalogGraphData {
    * the version is the thing that lets it refuse instead.
    */
   version: 2
+  /**
+   * Written by an Atlas that closes the requests of what it verifies. Without
+   * it a catalog is older, and the ratchet does not hold a check against you
+   * that stopped only because of that: see `diffVerdicts`.
+   */
+  closesRequests?: true
   components: readonly ComponentIntelligence[]
 }

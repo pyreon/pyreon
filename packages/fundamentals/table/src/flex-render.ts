@@ -1,15 +1,13 @@
-import type { VNodeChild, VNodeChildAtom } from '@pyreon/core'
-import { _isVNodeLike } from '@pyreon/core/internal'
+import type { ComponentFn, Props, VNodeChild, VNodeChildAtom } from '@pyreon/core'
+import { _isVNodeLike, _renderAppComponent } from '@pyreon/core/internal'
 import { untrack } from '@pyreon/reactivity'
 import type { Cell, CellContext, Row, RowData, Table, TableFeatures } from '@tanstack/table-core'
 import { _getRowSignalBridge } from './use-table'
 
 /** Resolved renderable content — deliberately NOT the full `VNodeChild`.
- *  `VNodeChild` includes the ACCESSOR arm (`() => …`), so returning it would
- *  make the documented `<td>{() => flexRenderCell(…)}</td>` shape a NESTED
- *  accessor, which `VNodeChildAccessor` rejects. Both renderers always return
- *  already-resolved content, never an accessor — this narrower type says so,
- *  and it is exactly `ReturnType<VNodeChildAccessor>`. */
+ *  `VNodeChild` includes the ACCESSOR arm (`() => …`). Both renderers always
+ *  return already-resolved content, never an accessor, and this narrower type
+ *  says so. */
 type RenderedChild = VNodeChildAtom | VNodeChild[]
 
 /**
@@ -28,7 +26,7 @@ export function flexRender<TValue>(
 ): RenderedChild {
   if (component == null) return null
   if (typeof component === 'string' || typeof component === 'number') return component
-  if (typeof component === 'function') return (component as (p: TValue) => RenderedChild)(props)
+  if (typeof component === 'function') return _renderAppComponent(component as ComponentFn, props as Props) as RenderedChild
   // JSX written directly in the column def: an element or a compiled template.
   if (_isVNodeLike(component)) return component as VNodeChildAtom
   return null

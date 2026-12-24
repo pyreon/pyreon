@@ -63,18 +63,14 @@ export function isUnsupportedMethod(method: string | undefined): boolean {
  * The deployment's public origin from the `ORIGIN` environment variable
  * (`https://example.com`), or `null` when it is unset or empty.
  *
- * Without it a self-hosted runner takes the origin from the `Host` header,
- * which any client chooses. Everything server-side that resolves against the
- * request origin then follows the client: a relative `fetch('/api/x')` during
- * SSR (`@pyreon/http`'s `runWithRequest`), a loader that builds
- * `new URL('/api', ctx.url)`, the server-action CSRF baseline. `Host:
- * 127.0.0.1:6379` turned such a fetch into a request to an internal service,
- * rendered back to the caller (and, under ISR, cached for everyone). With
- * `ORIGIN` set, the `Host` header (and `X-Forwarded-Proto`) no longer
- * contribute to the request URL at all.
+ * With it, the request URL has the app's own address, whatever `Host` and
+ * `X-Forwarded-Proto` say, and relative URLs on the server go to that host: a
+ * `fetch('/api/x')` during SSR (`@pyreon/http`'s `runWithRequest`), a
+ * `new URL('/api', ctx.url)` in a loader, the origin a server action compares
+ * with. Without it the origin comes from the `Host` header.
  *
- * A value that is not an absolute http(s) URL throws at startup: a typo
- * must not silently fall back to trusting `Host`.
+ * A value that is not an absolute http(s) URL throws at startup, so a typo is
+ * noticed.
  */
 export function fixedOriginFromEnv(value: string | undefined): string | null {
   const v = value === undefined ? '' : value.trim()

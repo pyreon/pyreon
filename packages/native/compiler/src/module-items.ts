@@ -52,6 +52,8 @@ export interface ExtItemSpec {
   readonly name: string
   /** JSON data for the emitter; defaults to `{}`. */
   readonly payload?: ExtPayload | undefined
+  /** For an item that declares nothing natively: why. Native code that reads its name then stops the compile with this text. */
+  readonly noValue?: string | undefined
 }
 
 /** What a module-level recognizer may read of the parser. */

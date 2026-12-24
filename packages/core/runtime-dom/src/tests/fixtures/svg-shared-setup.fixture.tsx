@@ -124,7 +124,7 @@ export function ListOrOne(props: { list: () => boolean }) {
 export function Group(props: { items: () => string[] }) {
   return (
     <svg>
-      <TransitionGroup tag="g" items={props.items} keyFn={(r) => r} render={() => Label({ id: 'item' })} />
+      <TransitionGroup tag="g" items={props.items} by={(r) => r} render={() => Label({ id: 'item' })} />
     </svg>
   )
 }
@@ -161,6 +161,15 @@ export function Arms() {
       <p><ArmLink id="arm-in-html" on={() => on()} /></p>
     </div>
   )
+}
+
+function Tip(props: { id: string }) {
+  return <title data-testid={props.id}>x</title>
+}
+
+/** A condition between two components. In a tag that is known to be SVG the compiler emits another call. */
+export function TipLink(props: { on: () => boolean }) {
+  return <a href="#l">{props.on() ? <Tip id="yes" /> : <Tip id="no" />}</a>
 }
 
 function Pair(props: { id: string }) {
@@ -295,4 +304,61 @@ export function Mismatch(props: { rows: string[] }) {
       </svg>
     </div>
   )
+}
+
+const url = (n: number): string => `#${n}`
+
+/** In an `<svg>`: elements that are built in the setup and shown in the HTML of a `<foreignObject>`. */
+export function KeptForHtml(props: { names: string[] }) {
+  const site = { url: '#site' }
+  const call = <a href={url(1)} data-testid="for-html">call</a>
+  const property = <a href={site.url} data-testid="for-html">property</a>
+  const text = <a href="#f" data-testid="for-html">{url(1)}</a>
+  const title = <title id={url(1)} data-testid="for-html">call</title>
+  const titleProperty = <title id={site.url} data-testid="for-html">property</title>
+  const font = <font id={url(1)} data-testid="for-html">font</font>
+  const rows = props.names.map((name) => <a href={url(name.length)} data-testid="for-html">{name}</a>)
+
+  return (
+    <foreignObject width="300" height="100">
+      <div>
+        {call}
+        {property}
+        {text}
+        {title}
+        {titleProperty}
+        {font}
+        {rows}
+      </div>
+    </foreignObject>
+  )
+}
+
+/** The same element for both: it can be only one of them. */
+export function KeptForBoth(props: { inHtml: boolean }) {
+  const link = <a href={url(1)} data-testid="for-both">link</a>
+
+  return props.inHtml ? <foreignObject><div>{link}</div></foreignObject> : <g>{link}</g>
+}
+
+const Drawing = (props: { icon?: unknown; children?: unknown }) => <svg>{props.icon as never}{props.children as never}</svg>
+
+/** Shown in HTML, as far as this component can see. The other component puts it into an `<svg>`. */
+export function KeptForDrawing(props: { how: 'child' | 'prop' | 'title' }) {
+  const link = <a href={url(1)} data-testid="for-drawing">link</a>
+  const title = <title id={url(1)} data-testid="for-drawing">title</title>
+
+  return (
+    <div>
+      {props.how === 'child' && <Drawing>{link}</Drawing>}
+      {props.how === 'prop' && <Drawing icon={link} />}
+      {props.how === 'title' && <Drawing icon={title} />}
+    </div>
+  )
+}
+
+export function KeptForDrawingInHtml() {
+  const link = <a href={url(1)} data-testid="for-drawing">link</a>
+
+  return <foreignObject><div><Drawing>{link}</Drawing></div></foreignObject>
 }

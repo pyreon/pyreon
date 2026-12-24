@@ -1,22 +1,22 @@
 // @vitest-environment happy-dom
 //
-// A streamed `<Suspense>` boundary's swap must find its target. The renderer can hold HTML back from the document —
+// A streamed `<Suspense>` boundary's swap must find its place. The renderer can hold HTML back from the document —
 // a `<For>` component row is buffered until its key-marker decision is known, and a boundary's resolved children are
-// buffered until its `<template>` is emitted — while boundary resolution runs concurrently. The boundary's wrapper
-// `<div>` used to go straight to the main stream, so inside a buffered row it landed EMPTY and OUTSIDE the row, with
+// buffered until its `<template>` is emitted — while boundary resolution runs concurrently. The place of the boundary
+// used to go straight to the main stream, so inside a buffered row it landed EMPTY and OUTSIDE the row, with
 // the fallback inside: the swap put the resolved content beside the row and the fallback stayed forever. A boundary
 // nested in another boundary had the same defect (that one predates 0.54).
 //
 // The oracle is a browser: each `__NS` swap runs when its script is parsed, after every earlier swap, and must find
-// both its target and its template; once all have run, the document must equal `renderToString` of the same tree.
+// both its place and its template; once all have run, the document must equal `renderToString` of the same tree.
 
 import { For, h, Suspense, type VNodeChild } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
 import { renderToStream, renderToString } from '../index'
 
-async function read(stream: ReadableStream<string>): Promise<string> {
+async function read(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
   let out = ''
-  const reader = stream.getReader()
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return out
@@ -24,19 +24,16 @@ async function read(stream: ReadableStream<string>): Promise<string> {
   }
 }
 
+/** Always the one of the window: a range of happy-dom works in no other document. */
 const parse = (html: string): Document => {
-  const d = document.implementation.createHTMLDocument('')
-  d.body.innerHTML = html
-  return d
+  document.body.innerHTML = html
+  return document
 }
 
-function runSwap(d: Document, target: string, template: string): void {
-  const el = d.getElementById(target)
-  const tpl = d.getElementById(template) as HTMLTemplateElement | null
-  if (el && tpl) {
-    el.replaceWith(tpl.content.cloneNode(true))
-    tpl.remove()
-  }
+/** Runs the swap of the page itself: the script with the helper is in it, and each call names its place and its content. */
+function runSwap(d: Document, page: string, target: string, template: string): void {
+  const helper = /<script[^>]*>(function __NS[^]*?)__NS\(\)<\/script>/.exec(page)?.[1]
+  new Function('document', `${helper}__NS(${JSON.stringify(target)},${JSON.stringify(template)})`)(d)
 }
 
 const normalize = (d: Document): string => {
@@ -51,13 +48,13 @@ function applyStream(html: string): { dom: string; problems: string[] } {
   const swaps: [string, string][] = []
   for (const m of html.matchAll(/<script[^>]*>__NS\("([^"]+)","([^"]+)"\)<\/script>/g)) {
     const atThatPoint = parse(html.slice(0, m.index))
-    for (const [s, t] of swaps) runSwap(atThatPoint, s, t)
+    for (const [s, t] of swaps) runSwap(atThatPoint, html, s, t)
     if (!atThatPoint.getElementById(m[1]!)) problems.push(`${m[1]} was not in the document when its swap ran`)
     if (!atThatPoint.getElementById(m[2]!)) problems.push(`${m[2]} was not in the document when its swap ran`)
     swaps.push([m[1]!, m[2]!])
   }
   const d = parse(html)
-  for (const [s, t] of swaps) runSwap(d, s, t)
+  for (const [s, t] of swaps) runSwap(d, html, s, t)
   return { dom: normalize(d), problems }
 }
 

@@ -7,7 +7,8 @@
  */
 import { effectScope, setContextOwner } from '@pyreon/reactivity'
 import { _isFlowControl, _markFlowControl } from '@pyreon/reactivity/internal'
-import { dispatchToErrorBoundary, runWithHooks } from '../component'
+import { dispatchToErrorBoundary, ErrorBoundaryContext, runWithHooks } from '../component'
+import { provide } from '../context'
 import {
   _readServerFallback,
   createErrorBoundary,
@@ -18,6 +19,7 @@ import {
   SERVER_FALLBACK_MARKER,
   SERVER_RENDER_ERROR_MESSAGE,
 } from '../error-boundary'
+import { registerErrorHandler } from '../telemetry'
 import type { VNodeChild } from '../types'
 
 /** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
@@ -134,6 +136,28 @@ describe('a plain <ErrorBoundary>', () => {
     reset()
     expect(dispatchToErrorBoundary(new Error('again'))).toBe(true)
     expect((getter() as unknown as [string])[0]).toBe('again')
+  })
+
+  // Two parts of one content fail before the fallback shows, and the app has heard of one of them already.
+  test.each([
+    { heard: 'second', reported: ['first'] },
+    { heard: 'first', reported: ['second'] },
+  ])('two parts fail and the $heard is reported already: the boundary takes both, one report', ({ heard, reported }) => {
+    const reports: unknown[] = []
+    const stop = registerErrorHandler((ctx) => reports.push((ctx.error as Error).message))
+    const outside: unknown[] = []
+    provide(ErrorBoundaryContext, (err) => {
+      outside.push(err)
+
+      return true
+    })
+    const getter = mount(ErrorBoundary, { fallback: (e) => `fb ${(e as Error).message}`, children: 'child' })
+    expect(getter()).toBe('child')
+    for (const part of ['first', 'second']) expect(dispatchToErrorBoundary(new Error(part), part === heard)).toBe(true)
+    expect(getter()).toBe('fb first')
+    expect(outside).toEqual([])
+    expect(reports).toEqual(reported)
+    stop()
   })
 
   test('a throw the inner boundary does not take, and its fallback throwing, go to the outer boundary', () => {

@@ -50,6 +50,19 @@ function compilerExportSubpath(name: string): 'analyze' | 'audits' | 'validate' 
 
 export const ERROR_PATTERNS: ErrorPattern[] = [
   {
+    // #5425: `useColorMode()` in a handler, a timer or after an `await`.
+    pattern: /useColorMode\(\) was called while no component was active/,
+    diagnose: () => ({
+      cause:
+        '`useColorMode()` finds the provider through the component that is being set up. In an event handler, a timer or after an `await` there is none, so it follows the page and the system and ignores a `<ColorModeProvider>` or `<PyreonUI>` above the component.',
+      fix: "Call `useColorMode()` in the component's setup, keep the accessor it returns, and call the accessor where you need the mode.",
+      fixCode: `const Save = () => {
+  const mode = useColorMode()   // in setup
+  return <button onClick={() => save(mode())}>Save</button>
+}`,
+    }),
+  },
+  {
     // #5012: `@pyreon/runtime-server` (dev) when an effect / computed registers
     // with a server request scope that already ended.
     pattern: /effect\(\) or computed\(\) was created after its server request ended/,
@@ -85,11 +98,11 @@ function ThemeProvider(props) {
   {
     // #5084: the data-endpoint client is a separate value, `serverData()`; a
     // hand-written router with `hasServerLoader` routes and no client fails.
-    pattern: /has a server loader \(hasServerLoader\), but this router has no server-data client/,
+    pattern: /has (?:a server loader \(hasServerLoader\)|middleware on the server \(hasServerMiddleware\)), but this router has no server-data client/,
     diagnose: () => ({
       cause:
-        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint), but the router has no client to fetch it. The client is a separate value, the router's `serverData()`, so apps without server loaders do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
-      fix: 'Pass the client to the router: `createRouter({ routes, serverData: serverData() })`, or put `serverData: serverData()` on the `hasServerLoader` records.',
+        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint) or `hasServerMiddleware` (a server decides whether the page may be shown), but the router has no client to ask the server. The client is a separate value, the router's `serverData()`, so apps without such routes do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
+      fix: 'Pass the client to the router: `createRouter({ routes, serverData: serverData() })`, or put `serverData: serverData()` on those records.',
       fixCode: `const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
     }),
   },
@@ -184,7 +197,7 @@ export async function serverLoader({ params }) {
     // Router 0.54 moved its server-only loader passes off the router object
     // (client bundles stop carrying them): `router.preload` and
     // `router.runServerLoaders` are gone. Old call sites throw a TypeError.
-    pattern: /\b(?:[\w$]+\.)*[\w$]*router\.(preload|runServerLoaders) is not a function/i,
+    pattern: /router\.(preload|runServerLoaders) is not a function/i,
     diagnose: (m) =>
       m[1] === 'runServerLoaders'
         ? {
@@ -303,7 +316,7 @@ registerErrorHandler((ctx) => report(ctx.error))`,
     }),
   },
   {
-    pattern: /\b([A-Za-z_$][\w$]*)\([^)]*\)\??\.(set|update|peek|trigger) is not a function/,
+    pattern: /\b([A-Za-z_$][\w$]*)\([^)\n]*\)\??\.(set|update|peek|trigger) is not a function/,
     diagnose: (m) => ({
       cause: `A signal method is called on its value: \`${m[1]}().${m[2]}\`.`,
       fix: `Use \`${m[1]}.${m[2]}(...)\`, or upgrade @pyreon/compiler and its native binary if source is correct.`,
@@ -453,7 +466,7 @@ import { ChartThemeProvider } from '@pyreon/charts'
     // in the compiler (every binding form shadows); a pinned app still sees
     // the JSC shape below, which names the non-function value it received.
     pattern:
-      /(\w+) is not a function\. \(In '\1\(\)', '\1' is an instance of (?:Error|Object|Array|\w+)\)/,
+      /\b(\w+) is not a function\. \(In '\1\(\)', '\1' is an instance of (?:Error|Object|Array|\w+)\)/,
     diagnose: (m) => ({
       cause: `The compiler auto-called \`${m[1]}\` as a module signal, but JSX resolves it to a local binding: a catch/loop binding, nested destructure or block-scoped variable. Compilers before 0.53 missed these shadows.`,
       fix: `Upgrade @pyreon/compiler — every binding form now shadows. If you are pinned, rename the local binding so it does not share a module signal's name.`,
@@ -811,21 +824,26 @@ function Panel() {
     }),
   },
   {
-    // The error surface `<Async>` introduces. `of` is a STRUCTURAL contract
-    // (isPending / isError / error / data accessors), so the two ways to get
-    // it wrong both land here: passing nothing, or passing the wrong thing —
-    // most often the DATA rather than the source (`of={q.data()}`), or a
-    // resource whose accessors are named differently. Reading `.isPending` off
-    // undefined throws before anything renders, so the trigger is reliable.
+    // `<Async>` checks its sources in development. The two ways to get `of`
+    // wrong are to pass nothing and to pass the DATA instead of its source.
+    pattern: /<Async> got (.+?) in `of`/,
+    diagnose: (m) => ({
+      cause: `\`of\` of <Async> takes the async SOURCE: an object with pending, error and data accessors, or an array of them. It got ${m[1]}.`,
+      fix: 'Pass the query or resource itself to `of`. The content function gets one accessor per source and reads the data with it.',
+      fixCode: `<Async of={todos.data()}>…</Async>  // wrong: the data has no accessors
+<Async of={todos}>{(rows) => <p>{rows().length}</p>}</Async>  // right
+<Async of={[todos, user]}>{(rows, me) => …}</Async>  // several sources`,
+      related:
+        '@pyreon/query results (useQueries too) are sources already; a hand-rolled source exposes all three as functions.',
+    }),
+  },
+  {
     pattern:
       /Cannot read (?:property |properties of )['"]?(?:undefined|null)['"]?\s*\(reading ['"](isPending|isError)['"]\)/,
     diagnose: (m) => ({
-      cause: `<Async> read \`${m[1]}\` off an \`of\` that is undefined or null. \`of\` takes the async SOURCE — an object with isPending/isError/error/data accessors — not the resolved data.`,
-      fix: 'Pass the query/resource itself to `of`; the child function receives the data.',
-      fixCode: `<Async of={todos.data()}>…</Async>  // wrong — no accessors on data
-<Async of={todos}>{(rows) => …}</Async>  // right`,
-      related:
-        '@pyreon/query results and @pyreon/http resources satisfy AsyncLike already; a hand-rolled source must expose all four as functions.',
+      cause: `\`${m[1]}\` was read off an async source that is undefined or null: a query or resource that was not created, not returned from its hook, or not passed on as a prop.`,
+      fix: 'Pass the result object itself (`todos`), not its data (`todos.data()`), which is undefined until it has loaded.',
+      related: 'To render the states of a source, `<Async of={todos} pending={…} error={…}>` reads them for you.',
     }),
   },
   {
@@ -854,7 +872,7 @@ try { q = decodeURIComponent(raw) } catch { return new Response('Bad Request', {
     // that writes history on every keystroke still trips the browser's rate
     // limit — Firefox and Safari throw, Chrome warns and drops the write.
     pattern:
-      /(?:Too many calls to Location or History APIs|more than 100 times per 10 seconds|Throttling navigation)/i,
+      /(?:Too many calls to Location or History APIs|more than 100 times per 10 seconds|Throttling navigation|browser refused to write "[^"\n]*" to the history)/i,
     diagnose: () => ({
       cause:
         'The browser rate-limits history writes (~100 per 10s). Something is calling pushState/replaceState per keystroke or per animation frame — most often a URL-synced signal bound directly to an input.',
@@ -968,7 +986,7 @@ const s = useStore(props.id)`,
       cause: '`default-value` is not an HTML initial-value attribute. The DOM supports `defaultValue` on input/textarea, but serialized markup needs the control-specific representation.',
       fix: 'Use `value` for SSR initial content: input uses an attribute, textarea uses text, and select marks its matching option selected. A later live value update preserves the initial input/textarea reset default.',
       fixCode: '<textarea value={bio} />',
-      related: 'https://pyreon.dev/docs/forms#initial-values',
+      related: 'https://pyreon.dev/docs/form#initialvalues-required',
     }),
   },
   {
@@ -1000,10 +1018,10 @@ onMount(() => width.set(window.innerWidth))`,
     // the ORIGINAL source, so sibling `.map()` callbacks could carry each
     // other's expressions. Kept narrow — only fires when the message names a
     // binding AND the page was being server-rendered.
-    pattern: /(\w+) is not defined/,
+    pattern: /\b(\w+) is not defined/,
     diagnose: (m) => ({
       cause: `\`${m[1]}\` was referenced from a scope that does not declare it. Under SSR this used to happen on its own: a prop-derived \`const\` whose initializer contains JSX was INLINED at its use sites by splicing the original source, which put pre-transform text into an \`_ssr\` hole — and two sibling \`.map()\` callbacks could end up carrying each other's expressions, so a binding from one appeared inside the other.`,
-      fix: 'Update @pyreon/compiler — the SSR path now references such a const by name instead of inlining it. If you are pinned to an older version, compute the value into a plain (non-JSX) local first, or move the JSX into its own component. Under SSG this shows up as a silently EMPTY page rather than a failed build: prerender reports pages ATTEMPTED, so check `dist/_pyreon-ssg-errors.json`.',
+      fix: 'Update @pyreon/compiler — the SSR path now references such a const by name instead of inlining it. If you are pinned to an older version, compute the value into a plain (non-JSX) local first, or move the JSX into its own component. In a static (ssg) build the page fails: `zero build` prints the error and ends with a non-zero exit code.',
     }),
   },
   {
@@ -1135,7 +1153,7 @@ new Function(...Object.keys(deps), compiledBody)(...Object.values(deps))`,
     // (1) The bare tag is only auto-lowered by PMTC on native; on web it needs
     //     a real value in scope, else `TransitionGroup is not defined` at mount
     //     (the whole app fails to render — an empty root element).
-    // (2) The web component historically REQUIRED an items/keyFn/render
+    // (2) The web component historically REQUIRED an items/by/render
     //     render-prop; wrapping a keyed <For> as children threw
     //     `props.items is not a function`. Children mode now renders the wrapped
     //     list. Symptom-matched on the two thrown messages + "transitiongroup".
@@ -1143,8 +1161,8 @@ new Function(...Object.keys(deps), compiledBody)(...Object.values(deps))`,
       /transitiongroup is not defined|props\.items is not a function|transitiongroup.*(not defined|undefined|keyfn|render prop|children|items)/i,
     diagnose: () => ({
       cause:
-        '`<TransitionGroup>` is a web value from `@pyreon/runtime-dom`; on native PMTC lowers the bare tag by name (no import needed). In a shared multi-platform `.tsx`, using the tag without importing it on the WEB target throws `TransitionGroup is not defined` at mount and the whole app fails to render (an empty root element). Separately, the web component historically required an `items`/`keyFn`/`render` render-prop, so wrapping a keyed `<For>` as CHILDREN threw `props.items is not a function`.',
-      fix: 'Import it on the web target: `import { TransitionGroup } from "@pyreon/runtime-dom"`. For the children shape (`<TransitionGroup><For .../></TransitionGroup>`), upgrade `@pyreon/runtime-dom` — it now renders the wrapped keyed list as a plain container when no `items` accessor is given. For the full per-item enter/leave animation, use the render-prop API with all three of `items`, `keyFn`, and `render`.',
+        '`<TransitionGroup>` is a web value from `@pyreon/runtime-dom`; on native PMTC lowers the bare tag by name (no import needed). In a shared multi-platform `.tsx`, using the tag without importing it on the WEB target throws `TransitionGroup is not defined` at mount and the whole app fails to render (an empty root element). Separately, the web component historically required an `items`/`by`/`render` render-prop, so wrapping a keyed `<For>` as CHILDREN threw `props.items is not a function`.',
+      fix: 'Import it on the web target: `import { TransitionGroup } from "@pyreon/runtime-dom"`. For the children shape (`<TransitionGroup><For .../></TransitionGroup>`), upgrade `@pyreon/runtime-dom` — it now renders the wrapped keyed list as a plain container when no `items` accessor is given. For the full per-item enter/leave animation, use the render-prop API with all three of `items`, `by`, and `render`.',
       fixCode: `import { TransitionGroup } from '@pyreon/runtime-dom'
 
 // Children (container) shape — wrap a keyed <For>:
@@ -1152,11 +1170,11 @@ new Function(...Object.keys(deps), compiledBody)(...Object.values(deps))`,
   <For each={rows} by={(r) => r.id}>{(r) => <li>{r.text}</li>}</For>
 </TransitionGroup>
 
-// Full-animation shape — items/keyFn/render:
-<TransitionGroup items={() => rows()} keyFn={(r) => r.id}
+// Full-animation shape — items/by/render:
+<TransitionGroup items={() => rows()} by={(r) => r.id}
   render={(r) => <li>{r.text}</li>} />`,
       related:
-        'A tag PMTC lowers by name on native still needs a real web value in scope. `items` supplied without `keyFn`/`render` now dev-warns and degrades to the plain container instead of throwing.',
+        'A tag PMTC lowers by name on native still needs a real web value in scope. `items` supplied without `by`/`render` now dev-warns and degrades to the plain container instead of throwing.',
     }),
   },
   {
@@ -1252,16 +1270,10 @@ return <span style={{ color: color }} />`,
       /reading '(ESNext|Latest|ScriptTarget|ScriptKind|forEachChild)'|ScriptTarget.*(undefined|is not)|typescript\s*7.*(classic|compiler api|tsgo)/i,
     diagnose: () => ({
       cause:
-        "TypeScript 7 (\"tsgo\", the native preview published as `latest` on npm) removed the classic Compiler API (`ScriptTarget` / `ScriptKind` and the parse + traverse primitives). `@pyreon/compiler`'s pattern detectors, audits, and migrators parse with that API, so under TS7 `ts.ScriptTarget` is `undefined` and the parse throws `Cannot read properties of undefined (reading 'ESNext')`. A fresh `bunx @pyreon/mcp` — or any clean install that resolved an uncapped `typescript` range to 7.x — hits this; a project pinned to 5.x/6.x works.",
-      fix: 'Pin `"typescript": ">=5.0.0 <7.0.0"` in your project — TypeScript 6.x is the supported classic-API line. Upgrade `@pyreon/compiler` / `@pyreon/mcp` / `@pyreon/cli` to a version whose `typescript` range is capped `<7`, so a fresh install stops pulling TS7 automatically.',
-      fixCode: `// package.json
-{
-  "devDependencies": {
-    "typescript": ">=5.0.0 <7.0.0"
-  }
-}`,
+        "TypeScript 7 (\"tsgo\", the native preview published as `latest` on npm) removed the classic Compiler API (`ScriptTarget` / `ScriptKind` and the parse + traverse primitives). `@pyreon/compiler`'s pattern detectors, audits, and migrators parse with that API, so under TS7 `ts.ScriptTarget` is `undefined` and the parse throws `Cannot read properties of undefined (reading 'ESNext')`. A fresh `bunx @pyreon/mcp` — or any clean install that resolved an uncapped `typescript` range to 7.x — hits this.",
+      fix: 'Your project can stay on TypeScript 7. `@pyreon/compiler` and `@pyreon/mcp` install a 6.x copy of their own, so either an override (`overrides`, `pnpm.overrides` or `resolutions`) forces 7 on them, or an old version of them has an open `typescript` range. Remove the override for those packages, upgrade `@pyreon/*`, and install again.',
       related:
-        'TypeScript 7 is a ground-up native rewrite that does not yet expose the classic Compiler API @pyreon/compiler depends on. Pyreon targets TypeScript 6.x until that API returns.',
+        'TypeScript 7 is a ground-up native rewrite that does not yet expose the classic Compiler API @pyreon/compiler depends on. The Pyreon packages that parse depend on TypeScript 6.x until that API returns; the published types and the tsconfig presets work on both.',
     }),
   },
   {
@@ -1342,28 +1354,52 @@ hydrateRoot(root, <App />)
     }),
   },
   {
-    // RouterLink without a resolvable router (PZ-07): matches the dev warning
+    pattern: /<Link> rendered without a `to`/,
+    diagnose: () => ({
+      cause: "A `<Link>` got no `to`, so it renders a dead anchor. Up to 0.59 Zero's own `<Link>` took `href`; since 0.60 there is one `<Link>`, and its prop is `to`. The other cause is a spread object without a `to`.",
+      fix: "Rename the prop: `pyreon upgrade` does it with the `link-unify` codemod. It cannot see into a spread (`<Link {...item} />`), so rename the key where the object is built.",
+      fixCode: '<Link to="/about">About</Link>',
+    }),
+  },
+  {
+    pattern: /<Link to=(.*)> is a script URL/,
+    diagnose: (m) => ({
+      cause: `A \`<Link>\` got ${m[1] ?? 'a script URL'}, which a browser would run as code (\`javascript:\`, \`data:\` or \`vbscript:\`, also with other case or leading whitespace). The link renders without an \`href\` and never navigates, whatever \`external\` says.`,
+      fix: 'If the value comes from user input, validate it where it enters and drop anything but http(s) and in-app paths. To run code on a click, use a button.',
+      fixCode: '<button type="button" onClick={run}>Run</button>',
+    }),
+  },
+  {
+    pattern: /internal <a href="([^"\n]*)"> triggers a full page reload/,
+    diagnose: (m) => ({
+      cause: `A plain \`<a href="${m[1] ?? '/'}">\` was clicked in an app with a router, so the browser loads the whole page again instead of navigating in place.`,
+      fix: 'Use `<Link to>`. For a deliberate full page load add `target`, `download` or `data-allow-reload` to the anchor (or `data-allow-reload` to an ancestor).',
+      fixCode: `<Link to="${m[1] ?? '/'}">…</Link>`,
+    }),
+  },
+  {
+    // Link without a resolvable router (PZ-07): matches the dev warning
     // the fixed @pyreon/router emits, AND the symptom descriptions of the OLD
     // behavior (hash-fallback `#/path` href in a history-mode app; click
     // swallowed by an early preventDefault → dead link).
     pattern:
-      /RouterLink.*(without|no|missing).*(RouterProvider|router provider|provider)|RouterLink.*(#\/|hash).*(history|href|wrong)|RouterLink.*(click|link).*(nothing|dead|inert|not navigat|swallow)/i,
+      /(<Link\b|RouterLink).*((without|no|missing).*(RouterProvider|router provider|provider)|(#\/|hash).*(history|href|wrong)|(click|link).*(nothing|dead|inert|not navigat|swallow))/i,
     diagnose: () => ({
       cause:
-        'A `<RouterLink>` rendered with NO resolvable router — no `<RouterProvider>` ancestor and no `setActiveRouter()` fallback. On `@pyreon/router` versions before the link-DX release, this was broken three ways: the link read the context BARE (ignoring the active-router fallback every hook uses), the `href` fell back to a hash URL (`#/path` — wrong for history-mode apps, the dominant mode), and `handleClick` called `preventDefault()` BEFORE the no-router bail, swallowing the click entirely (dead link). The fixed version resolves the router like the hooks do, degrades to a plain anchor (plain-path `href`, full-load navigation on click), and warns once per `to` in dev.',
-      fix: 'Wrap the tree in `<RouterProvider router={router}>` (the standard fix — RouterLink then client-navigates). If you deliberately render links outside the provider tree (e.g. a portal), call `setActiveRouter(router)` or accept the plain-anchor degradation. Upgrade `@pyreon/router` if you are seeing the hash-fallback `#/path` href or dead-click symptoms.',
-      fixCode: `import { createRouter, RouterProvider, RouterView, RouterLink } from "@pyreon/router"
+        'A `<Link>` rendered with NO resolvable router — no `<RouterProvider>` ancestor and no `setActiveRouter()` fallback. On `@pyreon/router` versions before the link-DX release, this was broken three ways: the link read the context BARE (ignoring the active-router fallback every hook uses), the `href` fell back to a hash URL (`#/path` — wrong for history-mode apps, the dominant mode), and `handleClick` called `preventDefault()` BEFORE the no-router bail, swallowing the click entirely (dead link). The fixed version resolves the router like the hooks do, degrades to a plain anchor (plain-path `href`, full-load navigation on click), and warns once per `to` in dev.',
+      fix: 'Wrap the tree in `<RouterProvider router={router}>` (the standard fix — Link then client-navigates). If you deliberately render links outside the provider tree (e.g. a portal), call `setActiveRouter(router)` or accept the plain-anchor degradation. Upgrade `@pyreon/router` if you are seeing the hash-fallback `#/path` href or dead-click symptoms.',
+      fixCode: `import { createRouter, RouterProvider, RouterView, Link } from "@pyreon/router"
 
 const router = createRouter({ routes, mode: "history" })
 mount(
   <RouterProvider router={router}>
-    <nav><RouterLink to="/settings">Settings</RouterLink></nav>
+    <nav><Link to="/settings">Settings</Link></nav>
     <RouterView />
   </RouterProvider>,
   document.getElementById("app")!,
 )`,
       related:
-        'Companion dev warning: a plain internal `<a href="/x">` in a router app warns "triggers a full page reload — use <RouterLink to=\\"/x\\">" at the document level. Deliberate full-load links opt out via `target`, `download`, or `data-allow-reload`.',
+        'Companion dev warning: a plain internal `<a href="/x">` in a router app warns "triggers a full page reload — use <Link to=\\"/x\\">" at the document level. Deliberate full-load links opt out via `target`, `download`, or `data-allow-reload`.',
     }),
   },
   {
@@ -1693,7 +1729,7 @@ const { nonce } = useRequestLocals()`,
     // in EITHER word order — `_ssrNode is not a function` and
     // `does not provide an export named '_ssrNode'` are both real shapes.
     pattern:
-      /(?=[^\n]*\b_ssr\w*\b)[^\n]*(?:is not a function|is not defined|is not exported|(?:does not provide|has no) an? export named)/i,
+      /^(?=[^\n]*\b_ssr\w*\b)[^\n]*(?:is not a function|is not defined|is not exported|(?:does not provide|has no) an? export named)/im,
     diagnose: (m) => ({
       // Name the symbol from the FULL input, not `m[0]`: in the
       // `does not provide an export named '_ssrX'` word order the symbol sits
@@ -1726,7 +1762,7 @@ pyreon upgrade   # align them all to one release
     // TWO distinct Pyreon causes share this message shape — teaching only the
     // signal one was actively wrong for the reactive-prop variant (PZ-10),
     // where the fix is the OPPOSITE direction (stop calling it).
-    pattern: /(\w+) is not a function/,
+    pattern: /\b(\w+) is not a function/,
     diagnose: (m) => ({
       cause: `'${m[1]}' is not callable. Two common Pyreon causes: (1) it is a signal you meant to call — signals are callable functions: ${m[1]}(). (2) it is a component PROP the child typed as an accessor (\`${m[1]}: () => T\`) — but \`${m[1]}={expr}\` with a compiler-visible signal compiles to a reactive prop that Pyreon auto-unwraps, so \`props.${m[1]}\` is already the current VALUE and calling it throws. The prop variant is intermittent across call sites: raw arrows and hook-returned callables pass through un-wrapped and work.`,
       fix: `If '${m[1]}' is a signal: read with ${m[1]}(), write with ${m[1]}.set(value). If '${m[1]}' is a component prop: type it as the VALUE (not \`() => T\`) and read props.${m[1]} in a reactive scope (JSX accessor / effect / computed); if you genuinely need a lazy accessor, have the CALLER pass an explicit arrow: ${m[1]}={() => value}. In dev, Pyreon's setup-catch prints a "compiler-wrapped reactive prop" diagnosis when the throwing name matches a getter-backed prop.`,
@@ -1994,6 +2030,44 @@ return (
     }),
   },
   {
+    // runtime-dom (#5434): `<Portal>` brings its mount function, a vnode built by hand has none.
+    pattern: /A vnode of the Portal type was built by hand/,
+    diagnose: () => ({
+      cause: 'A vnode with the type of a Portal was built by hand. Only the vnode that `<Portal>` returns carries the code that mounts it, so nothing is shown.',
+      fix: 'Use `<Portal>` or call `Portal({ target, children })` from `@pyreon/core`.',
+      fixCode: `<Portal target={() => document.getElementById('modals')}>…</Portal>`,
+    }),
+  },
+  {
+    // core: the target of a Portal is an object that is no DOM node.
+    pattern: /<Portal> target must be a DOM node/,
+    diagnose: () => ({
+      cause: 'The `target` of a `<Portal>` is neither an element nor a function that returns one, for example a selector string.',
+      fix: 'Pass the element, or a function that looks it up when the Portal mounts.',
+      fixCode: `<Portal target={() => document.querySelector('#modals')}>…</Portal>`,
+    }),
+  },
+  {
+    // vue-compat: `<Teleport to>` looks its target up once, when it is set up.
+    pattern: /<Teleport> found no element for to=/,
+    diagnose: () => ({
+      cause: 'A `<Teleport>` found no element for its `to`, so its content is not shown. The selector is wrong, or the element is not in the document yet when the Teleport mounts.',
+      fix: 'Put the target into the page before the Teleport, for example in `index.html`, or correct the selector.',
+      fixCode: `<div id="modals"></div> <!-- index.html -->
+<Teleport to="#modals">…</Teleport>`,
+    }),
+  },
+  {
+    // core (#5434): a Portal without a target mounts nothing.
+    pattern: /<Portal> received a falsy `target`/,
+    diagnose: () => ({
+      cause:
+        'The `target` of a `<Portal>` was null or undefined when the Portal mounted, or its `target` function returned nothing, so the content is not shown. Usually the element is looked up before it is in the document, or its id is wrong.',
+      fix: 'Pass a function: it is called when the Portal mounts, never on the server. The element must be in the document by then. Leave `target` out to use `document.body`.',
+      fixCode: `<Portal target={() => document.getElementById('modals')}>…</Portal>`,
+    }),
+  },
+  {
     pattern: /Hydration mismatch/,
     diagnose: () => ({
       cause: "Server-rendered HTML doesn't match client-rendered output.",
@@ -2058,7 +2132,7 @@ return (
   {
     // R1 — `useRouter()` / `useNavigate()` / `useParams()` /
     // `useRoute()` / `onBeforeRouteLeave()` / `onBeforeRouteUpdate()`
-    // / `useBlocker()` / `useSearchParams()` / etc. all share this
+    // / `useBlocker()` / `useSearch()` / etc. all share this
     // "[Pyreon] No router installed" throw shape. The most common
     // cause: the hook is called from a component mounted OUTSIDE
     // a `<RouterProvider router={createRouter({...})}>`. Common
@@ -2072,6 +2146,37 @@ return (
       fix: 'Wrap the app root in <RouterProvider router={createRouter({...})}>. For tests, render the unit under <RouterProvider router={...}> with a stub router. For shared components that may render in both routed AND non-routed contexts, accept the navigate callback as a prop instead of calling useNavigate() directly.',
       fixCode: `const router = createRouter({ routes })
 mount(() => <RouterProvider router={router}><App /></RouterProvider>, root)`,
+    }),
+  },
+  {
+    // A provider destroys its router when it leaves the page. Common shape: a
+    // `<UserScope>` around the provider, which takes it off at a sign-out.
+    pattern: /<RouterProvider> was given a router that was destroyed/,
+    diagnose: () => ({
+      cause:
+        '<RouterProvider> destroys its router when it leaves the page: the listeners for the back and forward buttons end with it. Here a provider was mounted again with the same router, so links work and the buttons only change the URL. A <UserScope> around the provider does this at every sign-out: it takes everything inside it off the page and builds it again.',
+      fix: 'Put <UserScope> inside <RouterProvider>, around the part of the app shell that shows the user. The pages in <RouterView> leave at a sign-out without it. When the provider itself comes and goes, call createRouter() in the component that renders it, so each provider gets a router of its own.',
+      fixCode: `const App = () => (
+  <RouterProvider router={router}>
+    <UserScope><Header /></UserScope>
+    <RouterView />
+  </RouterProvider>
+)`,
+    }),
+  },
+  {
+    // After a reset the router loads the page again. A guard or a loader that
+    // resets each time it finds no session would do that for ever.
+    pattern: /The page was loaded \d+ times after resetScope/,
+    diagnose: () => ({
+      cause:
+        "resetScope('user') takes the page away and the router loads it again for whoever is there now. A guard, a middleware or a loader of that page called resetScope('user') again and named no other page, so nothing was ever shown. The router stopped after ten times and shows the route's error page.",
+      fix: "Say where to go right after the reset: a guard or a middleware returns the path, a loader calls redirect(). The router follows it and does not load the old page again. When one handler resets for every 401, return the path from the guard when there is no user.",
+      fixCode: `router.beforeEach(async (to) => {
+  if (to.path === '/login' || (await currentUser())) return true
+  await resetScope('user')
+  return '/login'
+})`,
     }),
   },
   {
@@ -3001,7 +3106,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // build tried to prerender.
     pattern: /was not prerendered: a guard or route middleware threw notFound\(\)/,
     diagnose: () => ({
-      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, so no page was written for it. A guard\'s notFound() answers a bare 404 on the server; it never renders a not-found page.',
+      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, so no page was written for it. In an SSG build a guard\'s notFound() renders no page and answers a bare 404 (an SSR server and the browser render the not-found page above the guard instead).',
       fix: 'To prerender a not-found page, throw notFound() from the route\'s loader instead (it renders the nearest notFoundComponent / _404 inside the layouts). Or leave the path out of getStaticPaths.',
     }),
   },
@@ -3057,7 +3162,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // #5130: a navigation nobody awaited (or a revalidate) failed and no onError was passed.
     pattern: /\[Pyreon Router\] The navigation to "([^"\n]*)" failed\. Pass `onError`/,
     diagnose: (m) => ({
-      cause: `A navigation to ${m[1] || 'a route'} that nobody awaited failed (a <RouterLink> or zero <Link> click, a locale switch, a <Form> redirect or revalidate, or a revalidate(): its server-data request answered an error status or the network was down), and the router has no \`onError\` to report it to.`,
+      cause: `A navigation to ${m[1] || 'a route'} that nobody awaited failed (a <Link> click, a locale switch, a <Form> redirect or revalidate, or a revalidate(): its server-data request answered an error status or the network was down), and the router has no \`onError\` to report it to.`,
       fix: 'Pass `onError` to createRouter to report navigation failures (an error tracker, a toast). The route on screen stays; the navigation did not commit.',
       fixCode: "createRouter({ routes, onError: (error, to) => reportError(error, { path: to.path }) })",
     }),
@@ -3103,9 +3208,17 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    pattern: /notFound\(\) refused "([^"\n]*)" after (?:a step of the matched route|another global guard)/,
+    diagnose: (m) => ({
+      cause: `A guard refused ${m[1] || 'the route'} with notFound(), but something else had already run: another global guard, or a middleware or beforeEnter of a matched route that is not a layout of the not-found page. What that step loaded could be in the not-found page, so the answer is a bare 404 (in the browser, a cancelled navigation).`,
+      fix: "Load data in the route's loader, which never runs for a refused route. If an approved layout between the not-found page and the refusing route has steps of its own, give that layout its own notFoundComponent, so the page renders inside it. Refuse in the first step that runs: the middleware of all matched routes, then their beforeEnter, then the global guards.",
+      fixCode: "{ path: 'doc/:id', component: Doc, beforeEnter: requireOwner, loader: loadDoc }",
+    }),
+  },
+  {
     // Both run the guards of the path they serve, which are the router's own
     // only when it was created there.
-    pattern: /([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    pattern: /(?<![^\s(])([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
     diagnose: (m) => ({
       cause: `${m[1]} was asked for ${m[2] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its loaders.`,
       fix: `Create a router per request at the path whose data it serves, then call ${m[1]} with the same path. To warm another route, load its code only: router.preloadComponents(path).`,
@@ -3126,7 +3239,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // answers 500); a guard reading browser-only state throws there.
     // The subject is interpolated in the router source (`${what} threw …`),
     // so it is matched loosely and trimmed.
-    pattern: /([\w ]*?) ?threw (during SSR )?on the initial navigation/,
+    pattern: /(?<![\w ])([\w ]*?) ?threw (during SSR )?on the initial navigation/,
     diagnose: (m) => ({
       cause: m[2]
         ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
@@ -3245,7 +3358,7 @@ export const collections = {
     pattern: /`(?:export const )?revalidate` (?:must be a NUMERIC LITERAL|is not a literal|is declared with `(?:let|var)`|is re-exported from another module|is -?\d)/,
     diagnose: () => ({
       cause:
-        "A route's `revalidate` export sets the route's runtime ISR window and the build-time revalidate manifest, and @pyreon/zero reads it from the route file's syntax tree at route scan, without running the module. Only a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c`) or `false` can be read that way, declared `const` in the route file itself (`export const revalidate = 60`, or `const revalidate = 60` exported through an export list). A reference to another constant, arithmetic, a call, a string, `true`, a negative number, `export let`/`var` or a re-export from another module is a build error naming the route.",
+        "A route's `revalidate` export sets how long the ISR cache keeps the page, and @pyreon/zero reads it from the route file's syntax tree at route scan, without running the module. Only a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c`) or `false` can be read that way, declared `const` in the route file itself (`export const revalidate = 60`, or `const revalidate = 60` exported through an export list). A reference to another constant, arithmetic, a call, a string, `true`, a negative number, `export let`/`var` or a re-export from another module is a build error naming the route.",
       fix: 'Inline the number in the route file: `export const revalidate = 3600` (`0` = never cached, `false` = cached until explicitly revalidated). To share one value across routes, put it in a routeRules glob or in `zero({ isr: { revalidate } })` instead of a constant.',
       fixCode: "// src/routes/blog/[slug].tsx\nexport const revalidate = 3600 // not TTL, not 60 * 60",
     }),
@@ -3297,16 +3410,46 @@ export const collections = {
       fixCode: '<svg>\n  <foreignObject width="100" height="20">\n    <div>label</div>\n  </foreignObject>\n</svg>\n\n<math>\n  <mtext><b>note</b></mtext>\n</math>',
     }),
   },
+  {
+    // @pyreon/runtime-dom `flushCompat`: a component of a compat layer that
+    // asks for a render in every render (#5249).
+    pattern: /\[Pyreon\] Stopped a component after 50 renders in a row/,
+    diagnose: () => ({
+      cause:
+        'A component of a compat layer (@pyreon/react-compat) set state every time it rendered: in its body, in a `ref` callback, or in a layout effect without a dependency list. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',
+      fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
+      fixCode:
+        '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
 ]
 
-/** Diagnose an error message and return structured fix information */
+/** Longer than any message of the catalog, and short enough for the patterns that read a line more than once. */
+const MAX_LINE = 1000
+const LONG_LINES = new RegExp(`([^\\n]{${MAX_LINE}})[^\\n]+`, 'g')
+
+/**
+ * Diagnose an error message, or a log that contains one, and return structured fix information. Only the first 1000
+ * characters of a line are read: a crash of minified code prints its whole source line, and some patterns take time
+ * that grows with the square of the line.
+ */
 export function diagnoseError(error: string): ErrorDiagnosis | null {
+  const text = error.replace(LONG_LINES, '$1')
   for (const { pattern, diagnose } of ERROR_PATTERNS) {
-    const match = error.match(pattern)
+    const match = text.match(pattern)
     if (match) {
       return diagnose(match)
     }
   }
 
   return null
+}
+
+/** A diagnosis as Markdown: what the MCP `diagnose` tool and `pyreon doctor diagnose` print. */
+export function formatDiagnosis({ cause, fix, fixCode, related }: ErrorDiagnosis): string {
+  const parts = [`**Cause:** ${cause}`, `**Fix:** ${fix}`]
+  if (fixCode) parts.push(`**Code:**\n\`\`\`typescript\n${fixCode}\n\`\`\``)
+  if (related) parts.push(`**Related:** ${related}`)
+
+  return parts.join('\n\n')
 }

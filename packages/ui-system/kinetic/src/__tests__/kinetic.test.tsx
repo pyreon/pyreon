@@ -229,7 +229,7 @@ describe('kinetic() — transition mode', () => {
   it('timeout fallback completes transition', () => {
     const onAfterEnter = vi.fn()
     const show = signal(false)
-    const FadeDiv = kinetic('div').preset(fade).config({ timeout: 1000 })
+    const FadeDiv = kinetic('div').preset(fade).config({ timeoutMs: 1000 })
 
     const el = document.createElement('div')
     const vnode = resolveComponent(FadeDiv({ show, onAfterEnter, children: 'Hello' }))
@@ -468,7 +468,7 @@ describe('kinetic() — config defaults and overrides', () => {
   it('timeout from config is used as fallback', () => {
     const onAfterEnter = vi.fn()
     const show = signal(false)
-    const FadeDiv = kinetic('div').preset(fade).config({ timeout: 200 })
+    const FadeDiv = kinetic('div').preset(fade).config({ timeoutMs: 200 })
 
     const el = document.createElement('div')
     const vnode = resolveComponent(FadeDiv({ show, onAfterEnter, children: 'Hello' }))
@@ -488,10 +488,10 @@ describe('kinetic() — config defaults and overrides', () => {
   it('runtime timeout overrides config timeout', () => {
     const onAfterEnter = vi.fn()
     const show = signal(false)
-    const FadeDiv = kinetic('div').preset(fade).config({ timeout: 200 })
+    const FadeDiv = kinetic('div').preset(fade).config({ timeoutMs: 200 })
 
     const el = document.createElement('div')
-    const vnode = resolveComponent(FadeDiv({ show, timeout: 500, onAfterEnter, children: 'Hello' }))
+    const vnode = resolveComponent(FadeDiv({ show, timeoutMs: 500, onAfterEnter, children: 'Hello' }))
     wireRef(vnode, el)
 
     show.set(true)

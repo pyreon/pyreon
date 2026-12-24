@@ -113,8 +113,8 @@ export function propagateError(err: unknown, hooks: LifecycleHooks): boolean {
 // throw that happened after mount (a rejected `<Defer>` chunk, an async
 // component) went to whichever boundary mounted last (#4831).
 
-/** A boundary's handler: returns true when it took the error. */
-export type ErrorBoundaryHandler = (err: unknown) => boolean
+/** A boundary's handler: returns true when it took the error. `isReported`: the error handlers of the app have heard of it. */
+export type ErrorBoundaryHandler = (err: unknown, isReported?: boolean) => boolean
 
 /** @internal The nearest enclosing `<ErrorBoundary>`'s handler (owner-chain scoped). */
 export const ErrorBoundaryContext = createContext<ErrorBoundaryHandler | null>(null)
@@ -158,11 +158,13 @@ export function nearestErrorBoundary(): ErrorBoundaryHandler | null {
 
 /**
  * Dispatch an error to the nearest `<ErrorBoundary>` of the current owner.
- * Returns true if a boundary handled it, false if none did.
+ * Returns true if a boundary handled it, false if none did. `isReported`: the
+ * error handlers of the app have heard of it already.
  *
  * @internal
  */
-export function dispatchToErrorBoundary(err: unknown): boolean {
+export function dispatchToErrorBoundary(err: unknown, isReported?: boolean): boolean {
   const handler = nearestErrorBoundary()
-  return handler ? handler(err) : false
+
+  return handler ? handler(err, isReported) : false
 }

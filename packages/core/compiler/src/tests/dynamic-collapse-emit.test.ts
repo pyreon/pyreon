@@ -3,7 +3,7 @@
  * half: `tryRocketstyleCollapse` falls through to `tryDynamicCollapse`
  * when BOTH the full and the `on*`-handler-partial paths bail. Emits
  * `__rsCollapseDyn(html, [stride-2 classes], () => cond ? 0 : 1, () =>
- * __pyrMode() === "dark")` consumed by PR 1's runtime helper `_rsCollapseDyn`
+ * __pyrCtx(__pyrUi)().mode === "dark")` consumed by PR 1's runtime helper `_rsCollapseDyn`
  * (#765).
  *
  * Mirrors the existing `partial-collapse-emit.test.ts` harness exactly
@@ -49,7 +49,7 @@ function collapseOpt(
     collapseRocketstyle: {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sites)),
-      mode: { name: 'useMode', source: '@pyreon/ui-core' },
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     },
   }
 }
@@ -74,7 +74,7 @@ describe('compiler — dynamic-prop collapse emission (PR 3, ternary-of-two-lite
         '["pyr-pri-L","pyr-pri-D","pyr-sec-L","pyr-sec-D"], ' +
         // A plain condition is taken where the JSX stands: the button is built at its mount.
         '((__v0) => () => __v0 ? 0 : 1)(isPrimary), ' +
-        '() => __pyrMode() === "dark")',
+        '() => __pyrCtx(__pyrUi)().mode === "dark")',
     )
   })
 
@@ -85,7 +85,7 @@ describe('compiler — dynamic-prop collapse emission (PR 3, ternary-of-two-lite
   ])('reads it when it runs: %s', (_, src, index) => {
     const key = (state: string) => rocketstyleCollapseKey('Button', { state }, 'Go')
     const { code } = transformJSX(src, 'A.tsx', collapseOpt(['Button'], { [key('primary')]: PRIMARY, [key('secondary')]: SECONDARY }))
-    expect(code).toContain(`${index}, () => __pyrMode() === "dark")`)
+    expect(code).toContain(`${index}, () => __pyrCtx(__pyrUi)().mode === "dark")`)
     expect(code).not.toContain('__v0')
   })
 

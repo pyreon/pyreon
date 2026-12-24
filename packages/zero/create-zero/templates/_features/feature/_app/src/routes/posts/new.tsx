@@ -18,7 +18,7 @@ export default function NewPostPage() {
   return (
     <div class="post-form">
       <Link
-        href="/posts"
+        to="/posts"
         style="color: var(--c-text-muted); font-size: 0.85rem; display: inline-block; margin-bottom: var(--space-lg);"
       >
         ← Back to Posts
@@ -30,7 +30,10 @@ export default function NewPostPage() {
         <code>@pyreon/validation</code> with automatic Zod schema validation.
       </p>
 
-      <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+      <form
+        method="post"
+        onSubmit={(e: Event) => form.handleSubmit(e)}
+      >
         <div class="form-field">
           <label {...form.labelProps('title')}>Title</label>
           <input {...form.register('title')} />
@@ -76,9 +79,9 @@ export default function NewPostPage() {
         <button
           type="submit"
           class="btn"
-          disabled={form.isSubmitting()}
+          disabled={form.pending()}
         >
-          {() => (form.isSubmitting() ? 'Creating...' : 'Create Post')}
+          {() => (form.pending() ? 'Creating...' : 'Create Post')}
         </button>
       </form>
     </div>

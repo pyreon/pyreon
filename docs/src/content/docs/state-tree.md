@@ -39,7 +39,7 @@ yarn add @pyreon/state-tree
 
 ```ts
 // @check
-import { model, getSnapshot, onPatch, addMiddleware } from '@pyreon/state-tree'
+import { model, getSnapshot } from '@pyreon/state-tree'
 
 const Counter = model({ state: { count: 0 } })
   .views((self) => ({
@@ -74,10 +74,10 @@ import { model } from '@pyreon/state-tree'
 import { computed } from '@pyreon/reactivity'
 
 const Counter = model({ state: { count: 0 } })
-     .views((self) => ({
+  .views((self) => ({
     doubled: computed(() => self.count() * 2),
   }))
-     .actions((self) => ({
+  .actions((self) => ({
     increment: () => self.count.update((c) => c + 1),
     decrement: () => self.count.update((c) => c - 1),
     reset: () => self.count.set(0),
@@ -251,7 +251,7 @@ u.update('prefs', p => ({ ...p, theme: 'dark' }))           // alt to deepPatch
 - All five methods (`set` / `patch` / `deepPatch` / `update` / `reset`) validate every write. Invalid input throws (or invokes `onValidationError` if provided). State stays at its previous value on failure.
 - Initial is validated once at `model({ schema, initial })` time. Invalid initial throws immediately. Schema defaults + transforms apply — the PARSED value is written to signals.
 - Async validators are unsupported — schemas whose validator returns a Promise are rejected at definition time. Use `@pyreon/form` for async refinements.
-- Schema field names cannot collide with `set` / `patch` / `deepPatch` / `update` / `reset` / `self` proxy keys — `model()` throws at construction with a clear message.
+- Schema field names cannot collide with `set` / `patch` / `deepPatch` / `update` / `reset` — `model()` throws at construction with a clear message.
 - `deepPatch` REPLACES arrays and class instances (Date, Map, Set) — only plain objects recurse.
 - `update`'s key is constrained to `keyof TState & string` at the type level; the transformer signature is `(unknown) => unknown` (cast at call site for typed inference — a future refinement will narrow this automatically).
 
@@ -352,15 +352,15 @@ Views are computed signals derived from state. They automatically recompute when
 
 ```ts
 import { model } from '@pyreon/state-tree'
-import { computed, effect } from '@pyreon/reactivity'
+import { computed } from '@pyreon/reactivity'
 
 const Counter = model({ state: { count: 0 } })
-     .views((self) => ({
+  .views((self) => ({
     doubled: computed(() => self.count() * 2),
     isPositive: computed(() => self.count() > 0),
     label: computed(() => `Count is ${self.count()}`),
   }))
-     .actions((self) => ({
+  .actions((self) => ({
     increment: () => self.count.update((c) => c + 1),
     decrement: () => self.count.update((c) => c - 1),
   }))
@@ -399,7 +399,7 @@ Views can depend on multiple state fields:
 
 ```ts
 const CartItem = model({ state: { price: 0, quantity: 1, taxRate: 0.1 } })
-     .views((self) => ({
+  .views((self) => ({
     subtotal: computed(() => self.price() * self.quantity()),
     tax: computed(() => self.price() * self.quantity() * self.taxRate()),
     total: computed(() => {
@@ -407,7 +407,7 @@ const CartItem = model({ state: { price: 0, quantity: 1, taxRate: 0.1 } })
       return sub + sub * self.taxRate()
     }),
   }))
-     .actions((self) => ({
+  .actions((self) => ({
     setPrice: (p: number) => self.price.set(p),
     setQuantity: (q: number) => self.quantity.set(q),
   }))
@@ -427,12 +427,11 @@ Actions are functions that mutate state. They are wrapped with the middleware ru
 ### Sync Actions
 
 ```ts
-const Todo = model({ state: { text: '', done: false } })
-     .actions((self) => ({
-    setText: (text: string) => self.text.set(text),
-    toggle: () => self.done.update((d) => !d),
-    complete: () => self.done.set(true),
-  }))
+const Todo = model({ state: { text: '', done: false } }).actions((self) => ({
+  setText: (text: string) => self.text.set(text),
+  toggle: () => self.done.update((d) => !d),
+  complete: () => self.done.set(true),
+}))
 ```
 
 ### Actions With Arguments
@@ -440,11 +439,10 @@ const Todo = model({ state: { text: '', done: false } })
 Actions can accept any number of arguments:
 
 ```ts
-const Counter = model({ state: { count: 0 } })
-     .actions((self) => ({
-    add: (n: number) => self.count.update((c) => c + n),
-    addMultiple: (a: number, b: number) => self.count.update((c) => c + a + b),
-  }))
+const Counter = model({ state: { count: 0 } }).actions((self) => ({
+  add: (n: number) => self.count.update((c) => c + n),
+  addMultiple: (a: number, b: number) => self.count.update((c) => c + a + b),
+}))
 
 const counter = Counter.create()
 counter.add(5)
@@ -455,17 +453,16 @@ counter.count() // 15
 
 ### Actions Calling Other Actions
 
-Actions can call other actions through `self`. The `self` proxy always reflects the final, fully-populated instance:
+Actions can call other actions through `self`. `self` is the instance itself, so an action sees everything that the model defines:
 
 ```ts
-const Counter = model({ state: { x: 0 } })
-     .actions((self) => ({
-    doubleInc: () => {
-      self.inc()
-      self.inc()
-    },
-    inc: () => self.x.update((n: number) => n + 1),
-  }))
+const Counter = model({ state: { x: 0 } }).actions((self) => ({
+  doubleInc: () => {
+    self.inc()
+    self.inc()
+  },
+  inc: () => self.x.update((n: number) => n + 1),
+}))
 
 const c = Counter.create()
 c.doubleInc()
@@ -543,16 +540,19 @@ const User = model({
 Use a `ModelDefinition` as a state field value to compose models. Nested models are automatically instantiated and their patches propagate upward.
 
 ```ts
-const Profile = model({ state: { name: '', email: '' } })
-     .actions((self) => ({
-    setName: (name: string) => self.name.set(name),
-    setEmail: (email: string) => self.email.set(email),
-  }))
+const Profile = model({ state: { name: '', email: '' } }).actions((self) => ({
+  setName: (name: string) => self.name.set(name),
+  setEmail: (email: string) => self.email.set(email),
+}))
 
-const App = model({ state: { title: 'My App', profile: Profile, // nested model definition } })
-     .actions((self) => ({
-    setTitle: (title: string) => self.title.set(title),
-  }))
+const App = model({
+  state: {
+    title: 'My App',
+    profile: Profile, // a nested model
+  },
+}).actions((self) => ({
+  setTitle: (title: string) => self.title.set(title),
+}))
 ```
 
 ### Creating Nested Instances
@@ -640,6 +640,10 @@ Resetting a non-existent hook ID is a silent no-op:
 resetHook('no-such-hook') // no error
 ```
 
+### At sign-out
+
+A singleton belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) sets it back to its initial state and destroys it, and the next call of the hook makes a new one. `Model.asHook('ui', { perUser: false })` keeps one that every user of the browser shares. See [Signing out](/docs/guides/signing-out).
+
 ## Lifecycle & Cleanup
 
 ### `.lifecycle(self => ({ afterCreate, beforeDestroy }))`
@@ -650,6 +654,8 @@ Register instance lifecycle hooks. Chainable — the factory sees the fully-type
 - **`beforeDestroy`** runs when you call `destroy(instance)`, before the instance is marked dead.
 
 Only `afterCreate` / `beforeDestroy` are honored — any other key throws at `.create()` time (a typo guard).
+
+When an `afterCreate` handler destroys the instance, the `.lifecycle()` blocks after it do not run.
 
 ```ts
 const Clock = model({ state: { ms: 0 } })
@@ -683,15 +689,16 @@ destroy(clock)
 isAlive(clock) // false
 ```
 
-After `destroy`, **actions and the schema mutation helpers (`set` / `patch` / …) dev-warn and no-op** — a stale handler firing post-teardown is almost always a bug, so it's caught rather than silently mutating dead state. Use `isAlive` to guard deferred work that might land after teardown:
+The instance is still alive while its `beforeDestroy` handler runs, so the handler can read state and call actions. A child model that a handler adds in that moment is destroyed too. When a handler throws, the instance stays alive, and the next `destroy` goes on with that handler.
+
+After `destroy`, **actions, the schema mutation helpers (`set` / `patch` / …) and field writes (`self.field.set(v)`) dev-warn and do nothing** — a stale handler firing post-teardown is almost always a bug, so it's caught rather than silently mutating dead state. Use `isAlive` to guard deferred work that might land after teardown:
 
 ```ts
-fetchUpdate().then((data) => {
-  if (isAlive(model)) model.applyUpdate(data) // skip if torn down meanwhile
-})
+await saveProgress()
+if (isAlive(clock)) clock.tick() // skipped if the clock is gone by now
 ```
 
-> **`destroy` is not `free()`.** Pyreon signals have no explicit per-signal dispose. `destroy` tears down *subscriptions* and runs your `beforeDestroy` cleanup (timers, listeners) and flips the liveness flag — the instance's signals are reclaimed by the garbage collector once you drop your references to it. Direct signal writes (`self.field.set(v)`) on a destroyed instance are **not** guarded (the same escape hatch as bypassing validation) — don't.
+> **`destroy` is not `free()`.** Pyreon signals have no explicit per-signal dispose. `destroy` tears down *subscriptions* and runs your `beforeDestroy` cleanup (timers, listeners) and flips the liveness flag — the instance's signals are reclaimed by the garbage collector once you drop your references to it.
 
 ### `clone(instance)` / `getType(instance)`
 
@@ -776,7 +783,7 @@ Normalized, by-id references — store a model's id, resolve to the live node on
 Declare a model's **identifier** with `identifier()` (the field a reference resolves against), then `reference(TargetModel)` for a field that points at it:
 
 ```ts
-import { arrayOf, model, identifier, reference, resolveIdentifier, getSnapshot } from '@pyreon/state-tree'
+import { arrayOf, model, identifier, reference, getSnapshot } from '@pyreon/state-tree'
 
 const User = model({ state: { id: identifier(), name: '' } })
 const Post = model({ state: { id: identifier(), title: '', author: reference(User) } })
@@ -947,15 +954,19 @@ app.title() // "new"
 Combine `getSnapshot` and `applySnapshot` for persistence:
 
 ```ts
-const TodoList = model({ state: { items: [] as Array<{ text: string; done: boolean }>, filter: 'all' as 'all' | 'active' | 'done', } })
-     .actions((self) => ({
-    addItem: (text: string) => self.items.update((i) => [...i, { text, done: false }]),
-    toggleItem: (idx: number) =>
-      self.items.update((i) =>
-        i.map((item, i2) => (i2 === idx ? { ...item, done: !item.done } : item)),
-      ),
-    setFilter: (f: 'all' | 'active' | 'done') => self.filter.set(f),
-  }))
+const TodoList = model({
+  state: {
+    items: [] as Array<{ text: string; done: boolean }>,
+    filter: 'all' as 'all' | 'active' | 'done',
+  },
+}).actions((self) => ({
+  addItem: (text: string) => self.items.update((i) => [...i, { text, done: false }]),
+  toggleItem: (idx: number) =>
+    self.items.update((i) =>
+      i.map((item, i2) => (i2 === idx ? { ...item, done: !item.done } : item)),
+    ),
+  setFilter: (f: 'all' | 'active' | 'done') => self.filter.set(f),
+}))
 
 // Save to localStorage
 function save(store: ReturnType<typeof TodoList.create>) {
@@ -1097,38 +1108,28 @@ Only `"replace"` operations are supported (matching the patches emitted by `onPa
 
 **Use cases:**
 
-- **Undo/redo** -- replay recorded patches
-- **Time-travel debugging** -- apply saved patch sequences
-- **Remote sync** -- apply patches received from a server
+- **Time-travel debugging:** apply saved patches one after the other
+- **Remote sync:** apply patches from a server
 
-### Combined Example: Undo/Redo with `onPatch` and `applyPatch`
+For undo and redo, keep snapshots: see [Todo App with Undo and Redo](#real-world-example-todo-app-with-undo-and-redo).
+
+:::warning
+`applyPatch` and `applySnapshot` change the state, so an `onPatch` listener hears them too. Stop it before you replay what it recorded:
 
 ```ts
-const history: Patch[][] = []
-let current: Patch[] = []
+const history: Patch[] = []
+const stop = onPatch(counter, (patch) => history.push(patch))
 
-onPatch(root, (patch) => {
-  current.push(patch)
-})
+counter.increment()
+counter.increment()
+stop()
 
-function commit() {
-  if (current.length > 0) {
-    history.push(current)
-    current = []
-  }
-}
-
-function undo() {
-  const last = history.pop()
-  if (last) {
-    // Apply inverse patches (restore previous values)
-    applyPatch(root, last.map(p => ({
-      ...p,
-      value: /* previous value from snapshot */
-    })))
-  }
-}
+applySnapshot(counter, { count: 0 })
+applyPatch(counter, history)
+counter.count() // 2
 ```
+
+:::
 
 ### Real-World: Syncing Patches to a Server
 
@@ -1144,68 +1145,6 @@ onPatch(store, (patch) => {
     }),
   )
 })
-```
-
-### Real-World: Undo/Redo with Patches
-
-```ts
-import { onPatch, applySnapshot, getSnapshot, type Patch } from '@pyreon/state-tree'
-
-function withUndoRedo<T extends object>(instance: T) {
-  const history: Array<Record<string, unknown>> = [getSnapshot(instance)]
-  let index = 0
-
-  onPatch(instance, () => {
-    // Trim any forward history after an undo
-    history.length = index + 1
-    history.push(getSnapshot(instance))
-    index++
-  })
-
-  return {
-    undo: () => {
-      if (index > 0) {
-        index--
-        applySnapshot(instance, history[index]!)
-      }
-    },
-    redo: () => {
-      if (index < history.length - 1) {
-        index++
-        applySnapshot(instance, history[index]!)
-      }
-    },
-    canUndo: () => index > 0,
-    canRedo: () => index < history.length - 1,
-  }
-}
-
-// Usage
-const counter = Counter.create()
-const { undo, redo, canUndo, canRedo } = withUndoRedo(counter)
-
-counter.increment() // count: 1
-counter.increment() // count: 2
-counter.increment() // count: 3
-
-undo()
-counter.count() // 2
-
-undo()
-counter.count() // 1
-
-redo()
-counter.count() // 2
-```
-
-### Patch Type
-
-```ts
-interface Patch {
-  op: 'replace'
-  path: string // JSON pointer, e.g. "/count" or "/profile/name"
-  value: unknown
-}
 ```
 
 ## Middleware
@@ -1371,14 +1310,14 @@ Models are plain objects with signals and functions, making them straightforward
 ### Basic Unit Tests
 
 ```ts
-import { model, getSnapshot, applySnapshot, onPatch } from '@pyreon/state-tree'
+import { model, getSnapshot, onPatch } from '@pyreon/state-tree'
 import { computed } from '@pyreon/reactivity'
 
 const Counter = model({ state: { count: 0 } })
-     .views((self) => ({
+  .views((self) => ({
     doubled: computed(() => self.count() * 2),
   }))
-     .actions((self) => ({
+  .actions((self) => ({
     inc: () => self.count.update((c) => c + 1),
     add: (n: number) => self.count.update((c) => c + n),
     reset: () => self.count.set(0),
@@ -1452,110 +1391,82 @@ it('hook is fresh after reset', () => {
 })
 ```
 
-## Real-World Example: Todo App with Undo/Redo
+## Real-World Example: Todo App with Undo and Redo
 
-A complete todo application demonstrating nested models, snapshots, patches, and middleware.
+`onAction` runs before every action, so it can keep the state as it was. Undo and redo put a kept state back with `applySnapshot`, which is not an action and is therefore not kept again:
 
 ```ts
-import { model, getSnapshot, applySnapshot, onPatch, addMiddleware } from '@pyreon/state-tree'
-import { computed } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
+import { applySnapshot, getSnapshot, model, onAction } from '@pyreon/state-tree'
 
-// ---- Todo Item Model ----
-const TodoItem = model({ state: { id: '', text: '', done: false, } })
-     .actions((self) => ({
-    toggle: () => self.done.update((d) => !d),
-    setText: (text: string) => self.text.set(text),
-  }))
+type Item = { id: number; text: string; done: boolean }
+type Filter = 'all' | 'active' | 'done'
 
-// ---- Todo List Model ----
-const TodoList = model({ state: { items: [] as Array<{ id: string; text: string; done: boolean }>, filter: 'all' as 'all' | 'active' | 'done', nextId: 1, } })
-     .views((self) => ({
-    filteredItems: computed(() => {
-      const items = self.items()
+const TodoList = model({ state: { items: [] as Item[], filter: 'all' as Filter, nextId: 1 } })
+  .views((self) => ({
+    visible: computed(() => {
       const filter = self.filter()
-      switch (filter) {
-        case 'active':
-          return items.filter((i) => !i.done)
-        case 'done':
-          return items.filter((i) => i.done)
-        default:
-          return items
-      }
+      return self.items().filter((item) => filter === 'all' || item.done === (filter === 'done'))
     }),
-    activeCount: computed(() => self.items().filter((i) => !i.done).length),
-    doneCount: computed(() => self.items().filter((i) => i.done).length),
-    totalCount: computed(() => self.items().length),
+    activeCount: computed(() => self.items().filter((item) => !item.done).length),
   }))
-     .actions((self) => ({
-    addItem: (text: string) => {
-      const id = `todo-${self.nextId.peek()}`
-      self.nextId.update((n) => n + 1)
+  .actions((self) => ({
+    add: (text: string) => {
+      const id = self.nextId.peek()
+      self.nextId.set(id + 1)
       self.items.update((items) => [...items, { id, text, done: false }])
     },
-    removeItem: (id: string) => {
-      self.items.update((items) => items.filter((i) => i.id !== id))
-    },
-    toggleItem: (id: string) => {
-      self.items.update((items) => items.map((i) => (i.id === id ? { ...i, done: !i.done } : i)))
-    },
-    clearDone: () => {
-      self.items.update((items) => items.filter((i) => !i.done))
-    },
-    setFilter: (filter: 'all' | 'active' | 'done') => {
-      self.filter.set(filter)
-    },
+    toggle: (id: number) =>
+      self.items.update((items) => items.map((item) => (item.id === id ? { ...item, done: !item.done } : item))),
+    remove: (id: number) => self.items.update((items) => items.filter((item) => item.id !== id)),
+    show: (filter: Filter) => self.filter.set(filter),
   }))
 
-// ---- Undo/redo manager ----
 const todos = TodoList.create()
 
-const snapshots: Array<Record<string, unknown>> = [getSnapshot(todos)]
-let historyIndex = 0
+// ---- Undo and redo ----
+type State = { items: Item[]; filter: Filter; nextId: number }
 
-onPatch(todos, () => {
-  snapshots.length = historyIndex + 1
-  snapshots.push(getSnapshot(todos))
-  historyIndex++
+const past = signal<State[]>([])
+const future = signal<State[]>([])
+
+// Runs before every action: keep the state as it is now.
+onAction(todos, () => {
+  past.update((list) => [...list, getSnapshot<State>(todos)])
+  future.set([])
 })
 
-function undo() {
-  if (historyIndex > 0) {
-    historyIndex--
-    applySnapshot(todos, snapshots[historyIndex]!)
-  }
+function step(from: typeof past, to: typeof past) {
+  const snapshot = from.peek().at(-1)
+  if (!snapshot) return
+  to.update((list) => [...list, getSnapshot<State>(todos)])
+  from.update((list) => list.slice(0, -1))
+  applySnapshot<State>(todos, snapshot)
 }
 
-function redo() {
-  if (historyIndex < snapshots.length - 1) {
-    historyIndex++
-    applySnapshot(todos, snapshots[historyIndex]!)
-  }
-}
+const undo = () => step(past, future)
+const redo = () => step(future, past)
 
-// ---- Logging middleware ----
-addMiddleware(todos, (call, next) => {
-  console.log(`[TodoList] ${call.name}(${JSON.stringify(call.args)})`)
-  return next(call)
-})
+// ---- Use it ----
+todos.add('Buy groceries')
+todos.add('Write docs')
+todos.toggle(1)
+todos.activeCount() // 1
 
-// ---- Usage ----
-todos.addItem('Buy groceries')
-todos.addItem('Write docs')
-todos.addItem('Review PR')
+todos.show('active')
+todos.visible().length // 1
 
-todos.toggleItem('todo-1')
+undo() // shows all again
+undo() // the first item is not done any more
 todos.activeCount() // 2
-todos.doneCount() // 1
 
-todos.setFilter('active')
-todos.filteredItems() // only undone items
-
-undo() // un-sets the filter
-undo() // un-toggles todo-1
-redo() // re-toggles todo-1
+redo() // the first item is done again
+todos.activeCount() // 1
 ```
 
-`toggleItem` replaces the item, and a row of a keyed list is built once for each id. [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes) shows how the row follows the change.
+`past` and `future` are signals, so a button can follow them: `<button disabled={past().length === 0} onClick={undo}>Undo</button>`.
+
+`toggle` replaces the item, and a row of a keyed list is built once for each id. [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes) shows how the row follows the change.
 
 ## TypeScript Inference Patterns
 
@@ -1565,10 +1476,10 @@ Use `ReturnType` on `.create()` to extract the instance type:
 
 ```ts
 const Counter = model({ state: { count: 0 } })
-     .views((self) => ({
+  .views((self) => ({
     doubled: computed(() => self.count() * 2),
   }))
-     .actions((self) => ({
+  .actions((self) => ({
     inc: () => self.count.update((c) => c + 1),
   }))
 
@@ -1598,16 +1509,15 @@ import type { Snapshot } from '@pyreon/state-tree'
 Inside `actions` and `views`, `self` is typed with `StateSignals<TState>` for state fields and `Record<string, any>` for actions/views. This avoids circular type issues when actions call each other:
 
 ```ts
-const M = model({ state: { x: 0 } })
-     .actions((self) => ({
-    doubleInc: () => {
-      // self.inc is typed as `any` (avoids circular reference)
-      // but works correctly at runtime
-      self.inc()
-      self.inc()
-    },
-    inc: () => self.x.update((n: number) => n + 1),
-  }))
+const M = model({ state: { x: 0 } }).actions((self) => ({
+  doubleInc: () => {
+    // self.inc is typed as `any` (avoids circular reference)
+    // but works correctly at runtime
+    self.inc()
+    self.inc()
+  },
+  inc: () => self.x.update((n: number) => n + 1),
+}))
 ```
 
 ## Multiplatform
@@ -1693,9 +1603,9 @@ Destroy all hook singletons.
 | `ModelSelf`       | The `self` type inside actions and views                          |
 | `StateShape`      | Constraint for state objects (`Record<string, unknown>`)          |
 | `Snapshot`        | Plain JS snapshot type (no signals, no model instances)           |
-| `Patch`           | JSON patch object (`&#123; op: 'replace', path, value &#125;`)    |
+| `Patch`           | JSON patch object (`{ op: 'replace', path, value }`)    |
 | `PatchListener`   | Callback for `onPatch`: `(patch: Patch) => void`                  |
-| `ActionCall`      | Descriptor passed to middleware: `&#123; name, args, path &#125;` |
+| `ActionCall`      | Descriptor passed to middleware: `{ name, args, path }` |
 | `MiddlewareFn`    | Middleware function signature: `(call, next) => unknown`          |
 | `SnapshotListener` | Callback for `onSnapshot`: `(snapshot) => void`                  |
 | `SchemaModelHelpers` | Schema-mode helpers: `set` / `patch` / `deepPatch` / `update` / `reset` |
@@ -1730,9 +1640,21 @@ Each model instance has internal metadata tracked via a `WeakMap`. This metadata
 - `middlewares` -- array of registered middleware functions
 - `emitPatch()` -- internal function to emit patches (skips iteration when no listeners exist)
 
-### Self Proxy
+### `self`
 
-The `self` parameter in `views` and `actions` is a `Proxy` over the instance object. This ensures that when an action references another action via `self`, it always gets the final wrapped version (with middleware), even though actions are defined in a single factory call.
+The `self` parameter in `volatile`, `views`, `actions` and `lifecycle` is the instance itself. An action reads `self.otherAction` when it runs, so it always gets the final wrapped version (with middleware), even when both are defined in one factory call.
+
+Every function that takes an instance takes `self`:
+
+```ts
+import { destroy, getParent, getSnapshot, model } from '@pyreon/state-tree'
+
+const Todo = model({ state: { title: '', done: false } }).actions((self) => ({
+  save: () => localStorage.setItem('todo', JSON.stringify(getSnapshot(self))),
+  isInList: () => getParent(self) !== undefined,
+  close: () => destroy(self),
+}))
+```
 
 ### Tracked Signals
 

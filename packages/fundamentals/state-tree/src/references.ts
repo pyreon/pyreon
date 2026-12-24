@@ -210,6 +210,7 @@ export function buildReferenceField(
   // getSnapshot but written through a plain idSig (not a trackedSignal), so
   // they bypass afterSet/emitPatch.
   onWrite?: (id: unknown) => void,
+  writable?: () => boolean,
 ): { accessor: ReferenceField<object>; idSig: Signal<unknown> } {
   const idKey = (type as { _identifierKey?: string })?._identifierKey
   // Normalize the initial value (a target node OR a raw id) to an id at
@@ -231,7 +232,7 @@ export function buildReferenceField(
   // `.setId` so there's one `idSig.set` in this scope.
   accessor.setId = (id) => {
     const next = id ?? null
-    if (Object.is(idSig.peek(), next)) return
+    if (Object.is(idSig.peek(), next) || writable?.() === false) return
     idSig.set(next)
     onWrite?.(next)
   }

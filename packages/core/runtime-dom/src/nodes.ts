@@ -1,5 +1,6 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { _isNativeItem } from '@pyreon/core/internal'
+import { keepsItself } from './live-fragment'
 import {
   _abortOwnerFrame,
   _closeOwnerFrame,
@@ -283,7 +284,7 @@ export function mountReactive(
     // AND every element is the same object as when it was mounted.
     if (
       value === lastValue &&
-      (_isNativeItem(value) ||
+      (keepsItself(value) ||
         (lastItems !== null && sameItems(value as unknown[], lastItems)))
     ) {
       if (process.env.NODE_ENV !== 'production') {
@@ -305,7 +306,7 @@ export function mountReactive(
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
     lastItems =
-      Array.isArray(value) && value.some(_isNativeItem) ? value.slice() : null
+      Array.isArray(value) && value.some(keepsItself) ? value.slice() : null
     // NOTE: `typeof value === 'function'` is a VALID accessor return — a nested
     // `() => VNodeChild` (the `{() => show() ? <A /> : null}` pattern), which
     // mountChild handles reactively. Do NOT warn on function returns.
@@ -1551,7 +1552,7 @@ function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: Ef
     else _abortOwnerFrame(ownerFrame)
     // A half-filled collector must never be handed to the next row: it is
     // stopped and not returned to the pool.
-    collector.stop()
+    collector.dispose()
     throw err
   } finally {
     setCurrentScope(prev)
@@ -1567,9 +1568,9 @@ function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: Ef
 /** Chain a row scope's stop in front of the row's own cleanup. */
 function withRowScope(scope: EffectScope | null, cleanup: Cleanup | null): Cleanup | null {
   if (scope === null) return cleanup
-  if (cleanup === null) return () => scope.stop()
+  if (cleanup === null) return () => scope.dispose()
   return () => {
-    scope.stop()
+    scope.dispose()
     cleanup()
   }
 }

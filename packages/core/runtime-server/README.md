@@ -22,8 +22,7 @@ import { renderToString, renderToStream, runWithRequestContext } from '@pyreon/r
 const html = await renderToString(<App />)
 
 // Progressive stream
-const body = renderToStream(<App />).pipeThrough(new TextEncoderStream())
-const response = new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+const response = new Response(renderToStream(<App />), { headers: { 'content-type': 'text/html; charset=utf-8' } })
 
 // Pre-fetch loader data + render, all under one isolated request context
 const page = await runWithRequestContext(async () => {
@@ -45,18 +44,16 @@ One-shot HTML. Awaits async components. Each call gets its own context stack —
 ## renderToStream
 
 ```ts
-function renderToStream(root: VNode | null, options?: RenderToStreamOptions): ReadableStream<string>
+function renderToStream(root: VNode | null, options?: RenderToStreamOptions): ReadableStream<Uint8Array>
 ```
 
-Progressive flush. Synchronous subtrees stream as soon as they're rendered. `<Suspense>` boundaries are streamed **out-of-order**: the fallback is emitted in-place, and when the async work resolves the resolved children arrive later as a `<template>` element followed by an inline `<script>` that swaps the template into the original slot. The browser parses both inline-and-resolved without needing a second request.
+Progressive flush. Synchronous subtrees stream as soon as they're rendered. `<Suspense>` boundaries are streamed **out-of-order**: the fallback is emitted in-place, and when the async work resolves the resolved children arrive later as a `<template>` element followed by an inline `<script>` that puts them in place of the fallback. No element is added around either, so the page ends as the one `renderToString` gives, also in a `<table>`, a `<select>` or an `<svg>`. The fallback has to be markup that is allowed there too (a `<tr>` in a `<tbody>`). A boundary in an element that holds only text (`<title>`, `<textarea>`) or in a `<template>` is waited for. The browser parses both inline-and-resolved without needing a second request.
 
 ```ts
-const body = renderToStream(<App />).pipeThrough(new TextEncoderStream())
-
-return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+return new Response(renderToStream(<App />), { headers: { 'content-type': 'text/html; charset=utf-8' } })
 ```
 
-The stream carries text and a `Response` takes bytes, so `TextEncoderStream` goes between them.
+The chunks are UTF-8 bytes, so a `Response` takes the stream in Node, Bun, Deno and edge runtimes. To read it as text: `renderToStream(<App />).pipeThrough(new TextDecoderStream())`.
 
 **30-second Suspense timeout**: if a boundary hasn't resolved within 30 seconds, the fallback stays in place forever and a dev-mode warning fires. No error is thrown — the stream completes cleanly with the fallback persisted.
 

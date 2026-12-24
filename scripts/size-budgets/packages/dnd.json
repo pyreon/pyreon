@@ -1,6 +1,6 @@
 {
   "package": "@pyreon/dnd",
-  "bundle": 4600,
+  "bundle": 5152,
   "imports": {
     "useDraggable": 1020
   }

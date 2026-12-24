@@ -1,12 +1,14 @@
-/** A signal-like accessor for a single URL search parameter. */
-export interface UrlStateSignal<T> {
-  /** Read the current value reactively. */
-  (): T
-  /** Write a new value and update the URL. */
-  set(value: T): void
-  /** Reset to the default value and update the URL. */
+import type { Signal } from '@pyreon/reactivity'
+import type { InferSearch, SearchReader, SearchSchema } from '@pyreon/reactivity/internal'
+
+/**
+ * A URL cell: a writable `Signal` whose value lives in the address. It fits
+ * wherever a signal fits.
+ */
+export interface UrlStateSignal<T> extends Signal<T> {
+  /** Back to the default value. */
   reset(): void
-  /** Remove the parameter from the URL entirely and reset signal to default. */
+  /** Take the parameter out of the address, even with `clearOnDefault: false`. */
   remove(): void
 }
 
@@ -17,8 +19,36 @@ export type ArrayFormat =
   /** Repeated keys: `?tags=a&tags=b` */
   | 'repeat'
 
+/** The options every form of `useUrlState` takes. */
+export interface UrlWriteOptions<K extends string = string> {
+  /**
+   * `false` makes a history entry, so Back undoes the change; `true` rewrites
+   * the current one. All writes of one tick make one entry.
+   * @default true
+   */
+  replace?: boolean
+  /**
+   * Wait this many milliseconds after the last write before the address
+   * follows. The cell itself changes at once.
+   * @default 0
+   */
+  debounceMs?: number
+  /**
+   * Leave the parameter out of the URL when its value is the default. `false`
+   * always writes it.
+   * @default true
+   */
+  clearOnDefault?: boolean
+  /**
+   * The parameters a change of this cell removes, in the same history entry:
+   * a filter resets the page number with `resets: 'page'`. A cell never
+   * resets itself.
+   */
+  resets?: K | readonly K[]
+}
+
 /** Options for `useUrlState`. */
-export interface UrlStateOptions<T = unknown> {
+export interface UrlStateOptions<T = unknown> extends UrlWriteOptions {
   /**
    * Custom serializer — converts value to a URL-safe string. May be given
    * without `deserialize` (the other half is inferred from the default). With
@@ -28,19 +58,10 @@ export interface UrlStateOptions<T = unknown> {
   /**
    * Custom deserializer — converts URL string back to a value. May be given
    * without `serialize`. With `arrayFormat: 'repeat'` it receives each
-   * repeated value and returns one ELEMENT.
+   * repeated value and returns one ELEMENT. Throw to refuse the text: the
+   * cell has its default then.
    */
   deserialize?: (raw: string) => T
-  /**
-   * Use `history.replaceState` (true) or `history.pushState` (false).
-   * @default true
-   */
-  replace?: boolean
-  /**
-   * Debounce URL writes by this many milliseconds.
-   * @default 0
-   */
-  debounceMs?: number
   /**
    * Encoding strategy for array values.
    * - `"comma"` — comma-separated: `?tags=a,b` (default)
@@ -49,20 +70,16 @@ export interface UrlStateOptions<T = unknown> {
    */
   arrayFormat?: ArrayFormat
   /**
-   * Remove the param from the URL when its value equals the default (keeps
-   * URLs short and canonical). Set to `false` to always write the param, even
-   * at its default value.
-   * @default true
-   */
-  clearOnDefault?: boolean
-  /**
-   * Called when the URL param changes externally — a `popstate` (back/forward)
-   * navigation, a navigation through the registered router, or another
-   * `useUrlState` signal bound to the SAME key writing a new value — and only
-   * when the value actually changed. NOT called for this signal's own
-   * `.set()` / `.reset()` / `.remove()`.
+   * Called when the value changes from outside this cell: back/forward, a
+   * navigation, or another cell of the same parameter. NOT called for this
+   * cell's own `.set()` / `.reset()` / `.remove()`.
    */
   onChange?: (value: T) => void
+}
+
+/** The cells of a route's `search`: one per key of what the schema gives. */
+export type UrlCells<S extends SearchSchema | SearchReader> = {
+  readonly [K in keyof InferSearch<S> & string]-?: UrlStateSignal<InferSearch<S>[K]>
 }
 
 /** Serializer pair for a given type. */

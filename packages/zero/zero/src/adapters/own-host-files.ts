@@ -1,0 +1,516 @@
+/**
+ * What the app's OWN host files set: `_headers`, `netlify.toml`, `vercel.json`.
+ *
+ * Its file wins, path by path: where it sets a header, that is the one; on every
+ * other path it is zero's. So no path is without a header because the app has a
+ * rule for a different one.
+ *
+ * Framing is two headers. Where the file's policy has no `frame-ancestors`, the
+ * `X-Frame-Options` of zero stays beside it. A list of origins has no such form,
+ * so with an own policy it must stand in that policy: zero cannot write it
+ * beside it, and without it the page would be open to all. The build stops and
+ * prints the lines. It passes only when the list is there on every path: not for
+ * the files of this build, but for one URL of every kind that the file's rules
+ * and ours can tell apart (`urlKinds`).
+ */
+import { matchesServedPath, ruleSpecificity } from '../route-globs'
+import type { FrameHeaders, SecurityPlan } from '../security-headers'
+import { frameAncestorsIn, frameOf } from '../security-headers'
+import { HostConfigError } from './host-config-error'
+import type { Parts } from './host-paths'
+import { commonPaths, decodedPath, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern } from './host-paths'
+
+/** The two headers `frame` decides, the only ones that differ between paths. */
+export const FRAMING = ['X-Frame-Options', 'Content-Security-Policy'] as const
+
+const XFO = 'x-frame-options'
+const CSP = 'content-security-policy'
+
+// ─── Reading the files ──────────────────────────────────────────────────────
+
+/** One line of the app's own host file: a header it sets, or (`null`) removes, on a path. */
+export interface DeclaredHeader {
+  path: string
+  name: string
+  value: string | null
+  /** Only for some requests to the path: `has` and `missing` in `vercel.json`, a host name in a `_headers` path. */
+  conditional?: true
+}
+
+/** The lines of a `_headers` file (`! Name` removes a header). */
+export function declaredInHeadersFile(text: string): DeclaredHeader[] {
+  const out: DeclaredHeader[] = []
+  let path = '/*'
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:#|$)/.test(line)) continue
+    const header = /^\s+([^\s:!]+)\s*:\s*(.*)$/.exec(line)
+    const removed = /^\s+!\s*([^\s:]+)/.exec(line)
+    if (header) out.push({ path, name: header[1] as string, value: (header[2] as string).trim() })
+    else if (removed) out.push({ path, name: removed[1] as string, value: null })
+    else if (/^\S/.test(line)) path = line.trim()
+  }
+
+  return out
+}
+
+/** The headers the `[[headers]]` tables of a `netlify.toml` set. */
+export function declaredInNetlifyToml(text: string): DeclaredHeader[] {
+  const out: DeclaredHeader[] = []
+  const code = text.replace(/^\s*#.*$/gm, '')
+  for (const rest of code.split(/^\s*\[\[\s*headers\s*\]\]/m).slice(1)) {
+    const table = rest.split(/^\s*\[(?!\s*headers\.values\s*\])/m)[0] as string
+    const path = /^\s*for\s*=\s*["'](.*?)["']/m.exec(table)?.[1] ?? '/*'
+    const entries = table.matchAll(/(?:^|[{,])\s*["']?([A-Za-z][\w-]*)["']?\s*=\s*("""[\s\S]*?"""|'''[\s\S]*?'''|"[^"\n]*"|'[^'\n]*')/gm)
+    for (const entry of entries) {
+      if (entry[1] === 'for') continue
+      const value = (entry[2] as string).replace(/^("""|'''|"|')|("""|'''|"|')$/g, '')
+      out.push({ path, name: entry[1] as string, value: value.replace(/\s+/g, ' ').trim() })
+    }
+  }
+
+  return out
+}
+
+/** The headers the `headers` and `routes` lists of a `vercel.json` set. */
+export function declaredInVercelJson(text: string): DeclaredHeader[] {
+  let config: {
+    headers?: { source?: string; has?: unknown; missing?: unknown; headers?: { key?: string; value?: string }[] }[]
+    routes?: { src?: string; headers?: Record<string, string> }[]
+  } | null
+  try {
+    config = JSON.parse(text)
+  } catch {
+    // Vercel refuses the deploy itself, with a better message.
+    return []
+  }
+
+  return [
+    ...(config?.headers ?? []).flatMap(({ source = '', has, missing, headers = [] }) =>
+      headers.map(
+        (h): DeclaredHeader => ({
+          path: source,
+          name: h.key ?? '',
+          value: h.value ?? '',
+          ...(has === undefined && missing === undefined ? {} : { conditional: true }),
+        }),
+      ),
+    ),
+    ...(config?.routes ?? []).flatMap(({ src = '', headers = {} }) =>
+      Object.entries(headers).map(([name, value]) => ({ path: src.startsWith('^') ? src : `^${src}$`, name, value })),
+    ),
+  ].filter((h) => h.name !== '')
+}
+
+// ─── One host file ──────────────────────────────────────────────────────────
+
+/** A host file of the app: what it says, how its host reads it, and how a rule is written in it. */
+export interface OwnHostFile {
+  name: string
+  declared: readonly DeclaredHeader[]
+  pattern: (path: string) => RegExp
+  /** The same path as parts, for {@link urlKinds}. `null`: it has an expression zero does not read. */
+  parts: (path: string) => readonly Parts[] | null
+  /** The host serves a page at `/a/index.html` and `/a.html` too. Elsewhere those lead to `/a`. */
+  fileNames: boolean
+  /** Of two rules that set one header the last alone counts (Vercel). Elsewhere both may. */
+  lastWins?: boolean
+  /** Where pasted rules go, and what stands between two of them. */
+  paste: { at: string; between: string }
+  /** The paths of a rule for all pages of `glob`. */
+  paths: (glob: string) => string[]
+  /** The paths of a rule for `parts` and nothing else. */
+  exact: (parts: Parts) => string[]
+  /** A rule that sets the CSP of `path`. `instead`: in place of what the rules above it set, where they would add up. */
+  rule: (path: string, policy: string, instead: boolean) => string
+}
+
+/** {@link splatPaths} without `/a/` beside `/a/*`, which covers it, and with the names of the files where the host has them. */
+function fewestPaths(glob: string, fileNames: boolean): string[] {
+  const names = globParts(glob, fileNames)
+    .slice(2)
+    .flatMap((parts) => splatPaths('', globOf(parts)))
+    .filter((path) => !path.endsWith('/'))
+  const all = [...splatPaths('', glob), ...names]
+
+  return all.filter((path) => !all.some((other) => other !== path && other.endsWith('/*') && path.startsWith(other.slice(0, -1))))
+}
+
+const readSplat = (path: string): readonly Parts[] | null => {
+  const parts = splatParts(path)
+
+  return parts === null ? null : [parts]
+}
+
+export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): OwnHostFile => ({
+  name: '_headers',
+  declared: declaredInHeadersFile(text),
+  pattern: splatPattern,
+  parts: readSplat,
+  fileNames: dialect === 'portable',
+  paste: { at: 'the end of _headers', between: '\n' },
+  paths: (glob) => fewestPaths(glob, dialect === 'portable'),
+  exact: splatsOf,
+  // Cloudflare sends what every matching rule sets; `!` takes back the ones above.
+  rule: (path, policy, instead) =>
+    `${path}\n${instead && dialect === 'cloudflare' ? '  ! Content-Security-Policy\n' : ''}  Content-Security-Policy: ${policy}`,
+})
+
+export const netlifyTomlFile = (text: string): OwnHostFile => ({
+  name: 'netlify.toml',
+  declared: declaredInNetlifyToml(text),
+  pattern: splatPattern,
+  parts: readSplat,
+  fileNames: true,
+  paste: { at: 'the end of netlify.toml', between: '\n' },
+  paths: (glob) => fewestPaths(glob, true),
+  exact: splatsOf,
+  rule: (path, policy) =>
+    `[[headers]]\n  for = ${JSON.stringify(path)}\n  [headers.values]\n    Content-Security-Policy = ${JSON.stringify(policy)}`,
+})
+
+export const vercelJsonFile = (text: string): OwnHostFile => ({
+  name: 'vercel.json',
+  declared: declaredInVercelJson(text),
+  pattern: vercelPattern,
+  parts: vercelParts,
+  fileNames: true,
+  lastWins: true,
+  paste: { at: 'the end of `headers` in vercel.json', between: ',\n' },
+  paths: (glob) => [`/(${globTail('', glob)})`],
+  exact: (parts) => [sourceOfParts(parts)],
+  rule: (source, policy) => JSON.stringify({ source, headers: [{ key: 'Content-Security-Policy', value: policy }] }),
+})
+
+// ─── All of them ────────────────────────────────────────────────────────────
+
+/** One line of the app's files. */
+interface OwnLine extends DeclaredHeader {
+  file: OwnHostFile
+  on: RegExp
+  /** What its path is for, as parts. */
+  parts: readonly Parts[]
+  /** The path cannot be read: `parts` and this say where it may be for more than it is. */
+  start?: string
+}
+
+/**
+ * Who decides framing at a URL: `theirs`, a policy with `frame-ancestors`;
+ * `bare`, a policy of theirs without it (for some requests is enough); `ours`,
+ * no policy of theirs.
+ */
+type Framing = 'ours' | 'theirs' | 'bare'
+
+/** What the app's own host files set, of the headers zero writes. Names are in lower case. */
+export interface OwnHeaders {
+  /** The headers they set on any path. */
+  names: ReadonlySet<string>
+  /** The ones they set on every path, for every request. */
+  everywhere: ReadonlySet<string>
+  /** Whether each policy they have decides framing, and every path has one. */
+  framed: boolean
+  /** The lines that set (or, on Cloudflare, remove) a header, in the order of the files. */
+  lines: readonly OwnLine[]
+  /** The values a file at `url` gets from them, in the order of the files. */
+  valuesAt: (url: string, name: string) => string[]
+  /** `worst`: for every URL of the kind of `url`, so a line that cannot be read counts where it may be bare, and never as `theirs`. */
+  framing: (url: string, worst?: boolean) => Framing
+}
+
+const hasAncestors = ({ value }: DeclaredHeader): boolean => frameAncestorsIn(value) !== null
+
+/** Whether zero knows for which requests the line is. */
+const isCertain = (line: OwnLine): boolean => line.start === undefined && line.conditional !== true
+
+/** Whether the line is for a URL of the kind of `url`, or may be. */
+const mayMatch = (line: OwnLine, url: string): boolean => (line.start === undefined ? line.on.test(url) : url.startsWith(line.start))
+
+/** `/a` and a condition for `https://a.example/a`, a rule for one host name. */
+const withoutHost = (line: DeclaredHeader): DeclaredHeader => {
+  const path = line.path.replace(/^https?:\/\/[^/]*/i, '')
+
+  return path === line.path ? line : { ...line, path: path || '/', conditional: true }
+}
+
+function combine(hostFiles: readonly OwnHostFile[], ours: ReadonlySet<string>, known: ReadonlySet<string> = new Set()): OwnHeaders {
+  const lines = hostFiles.flatMap((file) =>
+    file.declared
+      .filter(({ name }) => ours.has(name.toLowerCase()))
+      .map((line): OwnLine => {
+        const { conditional, path } = withoutHost(line)
+        const read = {
+          ...line,
+          ...(conditional === true ? { conditional } : {}),
+          name: line.name.toLowerCase(),
+          file,
+          on: file.pattern(decodedPath(path)),
+        }
+        // A known one is made of our globs, which are told apart anyway.
+        const parts = file.parts(decodedPath(path)) ?? (known.has(path) ? [] : null)
+
+        return parts === null ? { ...read, ...startOf(path) } : { ...read, parts }
+      }),
+  )
+  const setting = lines.filter(({ value }) => value !== null)
+  const policies = lines.filter(({ name }) => name === CSP)
+  const everywhere = new Set(setting.filter(({ parts, conditional }) => conditional !== true && parts.some(isEverything)).map(({ name }) => name))
+
+  return {
+    names: new Set(setting.map(({ name }) => name)),
+    everywhere,
+    framed: everywhere.has(CSP) && policies.every(hasAncestors),
+    lines,
+    valuesAt: (url, name) => {
+      let values: string[] = []
+      for (const line of lines) {
+        if (line.name !== name || line.conditional === true || !line.on.test(url)) continue
+        if (line.value === null) values = []
+        else values = line.file.lastWins === true ? [line.value] : [...values, line.value]
+      }
+
+      return values
+    },
+    framing: (url, worst = false) => {
+      let now: Framing = 'ours'
+      for (const line of policies) {
+        if (!(worst ? mayMatch(line, url) : line.on.test(url))) continue
+        if (hasAncestors(line)) now = line.conditional === true || (worst && !isCertain(line)) ? now : 'theirs'
+        else if (line.value === null || line.file.lastWins === true || now !== 'theirs') now = 'bare'
+      }
+
+      return now
+    },
+  }
+}
+
+export const NO_OWN_HEADERS: OwnHeaders = combine([], new Set())
+
+/** Whether `url` is a page of `glob`, which has no base. */
+const isUnder = (plan: SecurityPlan, glob: string, url: string): boolean =>
+  (url === plan.base || url.startsWith(`${plan.base}/`)) && matchesServedPath(glob, url.slice(plan.base.length))
+
+export interface OwnFilesOptions {
+  /** The host can give a header to every path or to none, so one the app sets for some is left to it on all. */
+  allOrNone?: boolean
+  /** Paths zero prints rules for that are expressions of our globs. */
+  known?: readonly string[]
+}
+
+/** Read the app's files. Stops the build for a frame list they may lose, and warns about what they overrule. */
+export function readOwnHeaders(plan: SecurityPlan, hostFiles: readonly OwnHostFile[], options: OwnFilesOptions = {}): OwnHeaders {
+  const ours = [...plan.common.map(([name]) => name), ...FRAMING, 'Content-Security-Policy-Report-Only']
+  const own = combine(hostFiles, new Set(ours.map((name) => name.toLowerCase())), new Set(options.known))
+  if (options.allOrNone === true) warnForSomePaths(own)
+  const framing = own.lines.filter(({ name }) => name === CSP || name === XFO)
+  if (framing.length === 0) return own
+  const fileNames = framing.some(({ file }) => file.fileNames)
+  const kinds = urlKinds([
+    ...['/**', ...plan.rules.map(({ glob }) => glob)].flatMap((glob) => globParts(`${plan.base}${glob}`, fileNames)),
+    ...framing.flatMap(({ parts }) => parts),
+  ])
+  // Least specific first, as the files read them.
+  const scopes = [
+    { glob: '/**', frame: plan.frame, key: '`security.frame`' },
+    ...plan.rules.map((rule) => ({ ...rule, key: `\`routeRules[${JSON.stringify(rule.glob)}].frame\`` })).reverse(),
+  ]
+  const under = scopes.map((scope): Scope => {
+    const urls = (kinds ?? []).filter((url) => isUnder(plan, scope.glob, url) && frameOf(plan, url.slice(plan.base.length)) === scope.frame)
+    const isOpen = (url: string): boolean => {
+      const now = own.framing(url, true)
+
+      return now === 'bare' || (options.allOrNone === true && own.names.has(CSP) && now === 'ours')
+    }
+
+    return { ...scope, urls, open: urls.filter(isOpen) }
+  })
+  stopForLostList(plan, own, kinds, under)
+  warnForLostRules(own, under)
+
+  return own
+}
+
+/** `policy` with the frame policy as its last directive. */
+const withAncestors = (policy: string, { ancestors }: FrameHeaders): string =>
+  [policy.replace(/[;\s]+$/, ''), ancestors === null ? '' : `frame-ancestors ${ancestors}`].filter(Boolean).join('; ')
+
+/** The paths of one frame policy. */
+interface Scope {
+  glob: string
+  frame: FrameHeaders
+  /** Its name in the config. */
+  key: string
+  /** One URL of every kind where it applies. */
+  urls: readonly string[]
+  /** Those that may end without `frame-ancestors` because of a policy of the app. */
+  open: readonly string[]
+}
+
+/** Throw when a list of origins may not reach a page, because the app's own file sets the header it goes in. */
+function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly string[] | null, scopes: readonly Scope[]): void {
+  const lists = scopes.filter(({ frame }) => frame.xfo === null && frame.ancestors !== null)
+  if (lists.length === 0) return
+  const policies = own.lines.filter(({ name }) => name === CSP)
+  const file = (policies[0] ?? own.lines[0])?.file as OwnHostFile
+  if (kinds === null) {
+    if (policies.every(hasAncestors)) return stopForFrameOptions(own, lists)
+    throw new HostConfigError(
+      `[Pyreon] ${file.name} sets a Content-Security-Policy, and ${listed(lists)}, which only \`frame-ancestors\` in that header can do. There are too many ` +
+        'rules with `**` or `*` to see whether the list is on every page. Use fewer of them, or say `frame-ancestors` in every policy there.',
+    )
+  }
+  stopForUnclearRules(policies, lists)
+  const lost = lists.filter(({ open }) => open.length > 0)
+  if (lost.length === 0) return stopForFrameOptions(own, lists)
+  // A rule inside a list's paths needs a line as well, or the list applies to it too.
+  const pasted = scopes.flatMap((scope): PastedPaths[] => {
+    const around = lost.filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url)))
+
+    return around.length === 0 ? [] : [{ scope, inner: around.some(({ glob }) => glob !== scope.glob) }]
+  })
+  const replaced = pasted.filter(({ inner }) => inner || file.lastWins === true).flatMap(({ scope }) => scope.urls)
+  const unclear = unclearAt(policies, replaced)
+  const rules = pasted.flatMap((paths) => pastedRules(plan, own, file, kinds, paths))
+  throw new HostConfigError(
+    `[Pyreon] ${file.name} ${own.names.has(CSP) ? 'sets a' : 'removes the'} Content-Security-Policy, which leaves that header to the file, and ${listed(lost)}, which only ` +
+      '`frame-ancestors` in that header can do. ' +
+      (unclear.length === 0
+        ? `Add at ${file.paste.at}:\n\n${rules.join(file.paste.between)}\n`
+        : `Add a rule for these pages at ${file.paste.at}, with the whole policy they need and this at its end: ${ancestorsOf(lost)}. ` +
+          `zero does not print it, because it takes the place of the policy for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for.`),
+  )
+}
+
+const listed = (lists: readonly Scope[]): string => `${lists.map(({ key }) => key).join(' and ')} lists origins`
+
+const ancestorsOf = (lists: readonly Scope[]): string =>
+  lists.map(({ key, frame }) => `\`; frame-ancestors ${frame.ancestors}\` for the pages of ${key}`).join(', ')
+
+const pathsOf = (lines: readonly OwnLine[]): string =>
+  lines.map(({ path, conditional }) => (conditional === true ? `${path} (for some requests only)` : path)).join(', ')
+
+/**
+ * The policies that may be the one of a page at `urls` while zero cannot tell
+ * on which requests: a rule with a condition, or with an expression in its path.
+ */
+function unclearAt(policies: readonly OwnLine[], urls: readonly string[]): OwnLine[] {
+  return policies.filter((line, i) => {
+    if (line.value === null || isCertain(line)) return false
+    const isReplaced = (url: string): boolean => line.file.lastWins === true && policies.some((other, k) => k > i && isCertain(other) && other.on.test(url))
+
+    return urls.some((url) => mayMatch(line, url) && !isReplaced(url))
+  })
+}
+
+/** An own `X-Frame-Options` and a list of ours would contradict each other. */
+function stopForFrameOptions(own: OwnHeaders, lists: readonly Scope[]): void {
+  const line = own.lines.find(({ name, value }) => name === XFO && value !== null)
+  const against = lists.filter(({ urls }) => urls.some((url) => own.framing(url, true) !== 'theirs'))
+  if (line === undefined || against.length === 0) return
+  throw new HostConfigError(
+    `[Pyreon] ${line.file.name} sets X-Frame-Options, which leaves framing to that file, and ${listed(against)}, which ` +
+      "X-Frame-Options cannot do. Remove it there and say it in the zero config: `security: { frame: 'same-origin' }` is SAMEORIGIN, `'deny'` is DENY " +
+      "(for some paths: `routeRules: { '/docs/**': { frame: … } }`).",
+  )
+}
+
+/** Stop for a policy without `frame-ancestors` that may take the place of one with a list. */
+function stopForUnclearRules(policies: readonly OwnLine[], lists: readonly Scope[]): void {
+  const unclear = unclearAt(policies, lists.flatMap(({ open }) => open)).filter((line) => !hasAncestors(line))
+  if (unclear.length === 0) return
+  throw new HostConfigError(
+    `[Pyreon] ${unclear[0]?.file.name} sets a Content-Security-Policy without \`frame-ancestors\` for ${pathsOf(unclear)}, and ${listed(lists)}, ` +
+      'which only `frame-ancestors` in that header can do. zero cannot tell which pages the rule is for, so say it there, at the end of its policy: ' +
+      `${ancestorsOf(lists)}.`,
+  )
+}
+
+/** The paths rules are printed for. `inner`: a printed rule for more paths sets a policy as well. */
+interface PastedPaths {
+  scope: Scope
+  inner: boolean
+}
+
+/**
+ * The rules that give the paths of one `frame` the policies the file has for
+ * them, and the frame: each of its rules again, in its order, for the part of
+ * its paths that is under the glob.
+ */
+function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kinds: readonly string[], { scope, inner }: PastedPaths): string[] {
+  const { glob, frame, open } = scope
+  const whole = `${plan.base}${glob}`
+  const written = new Map<string, string>()
+  const write = (path: string, policy: string, instead: boolean): void => {
+    // A later rule for the same path takes the place of the first, at the end.
+    written.delete(path)
+    if (policy !== '') written.set(path, file.rule(path, policy, instead))
+  }
+  const lines = own.lines.filter((line) => line.name === CSP && isCertain(line))
+  if (open.some((url) => !lines.some((line) => line.on.test(url)))) {
+    for (const path of file.paths(whole)) write(path, withAncestors(plan.csp, frame), inner)
+  }
+  for (const line of lines) {
+    const its = kinds.filter((url) => line.on.test(url))
+    const here = its.filter((url) => isUnder(plan, glob, url))
+    // One that loses nothing only where a printed rule would take its place.
+    const isReplaced = file.lastWins === true ? written.size > 0 : inner
+    if (here.length === 0 || !(isReplaced || (!hasAncestors(line) && here.some((url) => open.includes(url))))) continue
+    const both = line.parts.map((parts) => commonPaths(parts, whole, file.fileNames))
+    const paths =
+      here.length === its.length ? [line.path] : [...both.flatMap(({ globs }) => globs).flatMap(file.paths), ...both.flatMap((found) => found.paths).flatMap(file.exact)]
+    for (const path of paths) write(path, hasAncestors(line) ? (line.value ?? '') : withAncestors(line.value ?? plan.csp, frame), line.value === null)
+  }
+  if (!inner || file.lastWins === true) return [...written.values()]
+
+  // Each of these rules takes back what is above it, so each needs every policy of its paths, and the ones for more paths go first.
+  const partsOf = (path: string): readonly Parts[] => file.parts(decodedPath(path)) ?? []
+  const specificity = (path: string): number => ruleSpecificity(globOf(partsOf(path)[0] ?? []))
+  const rulesAt = (url: string): number => lines.filter((line) => line.on.test(url)).length
+
+  return [...written.keys()]
+    .sort((a, b) => specificity(a) - specificity(b))
+    .map((path) => {
+      const on = file.pattern(decodedPath(path))
+      const its = (urlKinds([...partsOf(path), ...lines.flatMap(({ parts }) => parts)]) ?? []).filter((url) => on.test(url))
+      // Where the fewest rules meet are the ones that are for all of its paths.
+      const url = its.sort((a, b) => rulesAt(a) - rulesAt(b))[0] ?? ''
+      const policy = own.valuesAt(url, CSP).join(', ')
+
+      return file.rule(path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
+    })
+}
+
+/** Say which headers the app's files set for some paths only, on a host where the other paths cannot get ours. */
+function warnForSomePaths(own: OwnHeaders): void {
+  for (const name of own.names) {
+    if (own.everywhere.has(name)) continue
+    const lines = own.lines.filter((line) => line.name === name && line.value !== null)
+    const paths = `${lines[0]?.file.name} sets ${name} for ${lines.map(({ path }) => path).join(', ')} only`
+    // oxlint-disable-next-line no-console
+    console.warn(
+      name === XFO
+        ? `[Pyreon] ${paths}. This build is one page for every path, and zero sends its own for all of them, so the two meet there. ` +
+            'Remove it and use `security.frame`.'
+        : `[Pyreon] ${paths}. This build is one page for every path, and zero leaves the header to your file, so your other paths go out ` +
+            'without it. Set it for every path there, or remove it and use `zero({ security })`.',
+    )
+  }
+}
+
+/** Say which `routeRules` frames the app's files overrule. */
+function warnForLostRules(own: OwnHeaders, scopes: readonly Scope[]): void {
+  for (const { key, frame, urls } of scopes.slice(1).reverse()) {
+    const overruled = urls.some((url) => {
+      // The most specific rule of a file is its last one.
+      if (own.framing(url) === 'theirs') return frameAncestorsIn(own.valuesAt(url, CSP).at(-1) ?? null) !== frame.ancestors
+      const xfo = own.valuesAt(url, XFO).at(-1)
+
+      return xfo !== undefined && xfo.toUpperCase() !== frame.xfo
+    })
+    if (!overruled) continue
+    const file = own.lines.find(({ name }) => name === CSP || name === XFO)?.file.name
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] ${file} has framing headers of its own, so ${key} does not decide who may frame ` +
+        'the static files there. Remove one of the two.',
+    )
+  }
+}

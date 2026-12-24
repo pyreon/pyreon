@@ -167,8 +167,8 @@ const visible = computed(() => {
 Put it together and add **delete** + **clear completed** (note the `<Show when={hasCompleted}>` — it mounts the button only when there's something to clear):
 
 ```tsx
-import { signal, computed, type Signal } from '@pyreon/reactivity'
-import { For, Show } from '@pyreon/core'
+import { computed } from '@pyreon/reactivity'
+import { Show } from '@pyreon/core'
 
 const remaining = computed(() => todos().filter((t) => !t.done()).length)
 const hasCompleted = computed(() => todos().some((t) => t.done()))

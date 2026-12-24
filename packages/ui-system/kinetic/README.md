@@ -68,7 +68,7 @@ Every method returns a new component (immutable). The tag generic flows through,
 .preset(preset)
 
 // Behaviour
-.config({ appear, unmount, timeout, ... })
+.config({ appear, unmount, timeoutMs: timeout, ... })
 .on({ onEnter, onAfterEnter, onLeave, onAfterLeave })
 
 // Mode switches
@@ -106,7 +106,7 @@ const FancyAccordion = kinetic('section').collapse({
 Staggered entrance/exit for child elements.
 
 ```tsx
-const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 75 })
+const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 75 })
 
 <StaggerList show={isVisible}>
   <li key="1">Item 1</li>
@@ -242,7 +242,7 @@ function Reveal(props) {
 ## Gotchas
 
 - **Animations run on the GPU compositor thread** only when you animate `transform` / `opacity` / `filter`. Animating `width` / `height` / `top` / `left` falls back to the main thread and may jank.
-- **Stagger `interval` is per-CHILD**, not total duration. Five children at 75ms = 375ms total stagger window.
+- **Stagger `intervalMs` is per-CHILD**, not total duration. Five children at 75ms = 375ms total stagger window.
 - **Group mode needs keyed children.** Without `key=`, a child is tracked by its position (dev warning), so a change animates the wrong row. Rows that stay keep their element, as `<For>` rows do: drive changing row content from signals.
 - **SSR initial-hidden Transitions break true-unmount semantics.** See SSR / SSG section above — opt out by driving mount/unmount yourself.
 - **Reduced-motion skips visuals but still fires callbacks.** Don't rely on the animation completing for state machine progression — use callbacks.

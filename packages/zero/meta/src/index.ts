@@ -24,6 +24,7 @@ export type {
 } from '@pyreon/form'
 export {
   FormProvider,
+  provideForm,
   useField,
   useFieldArray,
   useForm,
@@ -34,13 +35,14 @@ export {
 
 // ─── Validation ──────────────────────────────────────────────────────────────
 
-export type { SchemaAdapter, ValidationIssue } from '@pyreon/validation'
+export type { SchemaAdapter, FieldIssue } from '@pyreon/validation'
 export { zodField, zodSchema } from '@pyreon/validation'
 
 // ─── Query ───────────────────────────────────────────────────────────────────
 
 export type { UseMutationResult, UseQueryResult } from '@pyreon/query'
 export {
+  provideQueryClient,
   QueryClient,
   QueryClientProvider,
   useInfiniteQuery,
@@ -54,7 +56,7 @@ export {
 // ─── Table ───────────────────────────────────────────────────────────────────
 
 export type { UseTableOptions } from '@pyreon/table'
-export { flexRender, useTable } from '@pyreon/table'
+export { controlled, flexRender, useTable } from '@pyreon/table'
 
 // ─── Virtual ─────────────────────────────────────────────────────────────────
 
@@ -64,7 +66,7 @@ export { useVirtualizer, useWindowVirtualizer } from '@pyreon/virtual'
 // ─── i18n ────────────────────────────────────────────────────────────────────
 
 export type { I18nInstance, I18nOptions } from '@pyreon/i18n'
-export { createI18n, I18nProvider, Trans, useI18n } from '@pyreon/i18n'
+export { createI18n, I18nProvider, provideI18n, Trans, useI18n } from '@pyreon/i18n'
 
 // ─── Feature ─────────────────────────────────────────────────────────────────
 
@@ -132,7 +134,7 @@ export { createMachine } from '@pyreon/machine'
 
 // ─── Permissions ─────────────────────────────────────────────────────────────
 
-export { createPermissions, PermissionsProvider, usePermissions } from '@pyreon/permissions'
+export { createPermissions, PermissionsProvider, providePermissions, usePermissions } from '@pyreon/permissions'
 
 // ─── Styler ──────────────────────────────────────────────────────────────────
 
@@ -203,7 +205,7 @@ export { rocketstyle } from '@pyreon/rocketstyle'
 // Tree-shakeable via `sideEffects: false`; unused operators drop out at
 // bundle time.
 
-export type { KeyOf, ReadableSignal } from '@pyreon/rx'
+export type { KeyOf } from '@pyreon/rx'
 export { rx } from '@pyreon/rx'
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
@@ -224,11 +226,10 @@ export { Toaster, toast } from '@pyreon/toast'
 export type {
   ArrayFormat,
   Serializer,
-  UrlRouter,
   UrlStateOptions,
   UrlStateSignal,
 } from '@pyreon/url-state'
-export { setUrlRouter, useUrlState } from '@pyreon/url-state'
+export { useUrlState } from '@pyreon/url-state'
 
 // ─── DnD ─────────────────────────────────────────────────────────────────────
 
@@ -276,8 +277,8 @@ export {
 } from '@pyreon/document'
 
 // ─── UI Core (provider surface) ──────────────────────────────────────────────
-// Only the high-value consumer-app surface: `PyreonUI` (the unified provider)
-// + `useMode`. Framework-internal utilities (`init` / `compose` / `Provider`
+// Only the high-value consumer-app surface: `PyreonUI` (the unified provider).
+// The mode is read with `useColorMode` from `@pyreon/core`. Framework-internal utilities (`init` / `compose` / `Provider`
 // / `context` / `render` / generic `get`/`set`/`omit`/`pick`/`throttle`/
 // `merge`) are deliberately omitted — they target ui-system authors, not
 // app code, and several would collide with other meta entries.
@@ -286,7 +287,5 @@ export type {
   BreakpointKeys,
   Breakpoints,
   PyreonUIProps,
-  ThemeMode,
-  ThemeModeInput,
 } from '@pyreon/ui-core'
-export { PyreonUI, useMode } from '@pyreon/ui-core'
+export { PyreonUI } from '@pyreon/ui-core'

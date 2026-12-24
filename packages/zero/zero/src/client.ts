@@ -1,12 +1,19 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
-import type { RouteRecord } from '@pyreon/router'
-import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
+import { _appComponent } from '@pyreon/core/internal'
+import type { RouteRecord, Router } from '@pyreon/router'
+import { _resetState } from '@pyreon/reactivity/internal'
+import { hydrateLoaderData, lazyGuardNotFoundPages, RouterProvider } from '@pyreon/router'
+import { _hydrateStored, _lifeOf, _otherQuery } from '@pyreon/router/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
+import { followSignOuts } from './follow-sign-outs'
 import { islandsOnlyNavigation } from './islands-navigation'
 import { isObjectLiteral } from './object-literal'
+import { startSignedOut } from './signed-out'
+import { isSignedOut } from './signed-out-mark'
+import { signedOutNavigation } from './signed-out-navigation'
 
 export type { IslandRootLoader, IslandsOnlyOptions, IslandsRegistry } from './client-marker'
 
@@ -38,6 +45,24 @@ declare const __ZERO_HYDRATE__: boolean | undefined
 // exports `hydrate` (#4371), which compiles the islands-only page support out
 // of an app that cannot have such a page. Checked inline, like the one above.
 declare const __ZERO_ISLANDS_ONLY__: boolean | undefined
+// Build-time flag from `client-flags-plugin.ts`: `false` when the build finds
+// no page that is stored (`isr`, `ssg`), which compiles out the hydration of a
+// page at another query than the address bar's. Checked inline, like the others.
+declare const __ZERO_STORED_PAGES__: boolean | undefined
+// Build-time flag from `client-flags-plugin.ts`: `false` in an app that does
+// not use `@pyreon/zero/session`, which compiles the client half of a
+// sign-out (`signed-out.ts`) out. Checked inline, like the ones above.
+declare const __ZERO_SESSION__: boolean | undefined
+// Build-time flag from `client-flags-plugin.ts`: `false` in an app that signs
+// nobody out. Checked inline, like the ones above.
+declare const __ZERO_USERS__: boolean | undefined
+
+/** Whether a reset came since: never in an app that signs nobody out. */
+const lifeOf = (router: Router): (() => boolean) =>
+  typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__ ? _lifeOf(router) : () => true
+
+/** The markup in the document is of somebody who has signed out. */
+const isMarkupStale = (): boolean => (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__) && _resetState().stale === true
 
 // ─── Client entry factory ───────────────────────────────────────────────────
 
@@ -67,14 +92,17 @@ function startIfIslandsOnly(options: StartClientOptions): (() => void) | null {
 }
 
 /**
- * A client-side navigation to an islands-only route becomes a full page
- * load: that page is its server HTML plus islands, never a route this router
- * renders (its loader output is in the HTML, not shipped as data). Compiled
- * out like {@link startIfIslandsOnly}.
+ * The client-side navigations that load a document instead: one to an
+ * islands-only route (that page is its server HTML plus islands, never a route
+ * this router renders; its loader output is in the HTML, not shipped as data),
+ * and any after the session ended. Each compiled out like {@link startIfIslandsOnly}.
  */
-function guardIslandsOnlyRoutes(router: { beforeEach: (g: ReturnType<typeof islandsOnlyNavigation>) => unknown }, base: string): void {
+function guardDocumentLoads(router: { beforeEach: (g: ReturnType<typeof islandsOnlyNavigation>) => unknown }, base: string): void {
   if (typeof __ZERO_ISLANDS_ONLY__ === 'undefined' || __ZERO_ISLANDS_ONLY__) {
     router.beforeEach(islandsOnlyNavigation(base))
+  }
+  if (typeof __ZERO_SESSION__ === 'undefined' || __ZERO_SESSION__) {
+    router.beforeEach(signedOutNavigation(base))
   }
 }
 
@@ -113,7 +141,32 @@ function guardIslandsOnlyRoutes(router: { beforeEach: (g: ReturnType<typeof isla
  *
  * startClient({ routes })
  */
-export function startClient(options: StartClientOptions) {
+export function startClient(options: StartClientOptions): () => void {
+  // The answer that led here ended the session: what that user left in the
+  // browser goes before anything on this page can read it.
+  if ((typeof __ZERO_SESSION__ === 'undefined' || __ZERO_SESSION__) && isSignedOut()) return startSignedOut(() => start(options))
+
+  return start(options)
+}
+
+/**
+ * Seed @pyreon/store stores from the server snapshot BEFORE mounting, so the
+ * initial render (and any island sharing a store) reads server values, not
+ * defaults. Decoupled bridge: `__PYREON_HYDRATE_STORES__` is set by
+ * @pyreon/store on import; undefined when the app uses no stores. This is what
+ * makes cross-island shared state hydrate ONCE. `typeof` and a plain record,
+ * not truthiness: without @pyreon/store, markup with that `id` makes the
+ * bridge an element, and the same goes for the state.
+ */
+function hydrateStoreState(): void {
+  const hydrateStores = (globalThis as { __PYREON_HYDRATE_STORES__?: unknown }).__PYREON_HYDRATE_STORES__
+  if (typeof hydrateStores !== 'function') return
+  // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- client-only: `start` calls it in the browser
+  const ssrStoreState = (window as unknown as Record<string, unknown>).__PYREON_STORE_STATE__
+  if (isObjectLiteral(ssrStoreState)) hydrateStores(ssrStoreState)
+}
+
+function start(options: StartClientOptions): () => void {
   // `startClient` is the browser entry point — only ever called from a
   // user's `client.ts` mounted in the browser. Explicit guard documents
   // that contract and gives a clearer error than `document is not defined`.
@@ -126,6 +179,8 @@ export function startClient(options: StartClientOptions) {
   // is the entry that keeps it off such a page.
   const islandsOnly = startIfIslandsOnly(options)
   if (islandsOnly) return islandsOnly
+  // The sign-out may sit in a chunk this tab never loads.
+  if (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__) followSignOuts()
   const container = document.getElementById('app')
   if (!container) throw new Error('[Pyreon] Missing #app container element')
   // A static host serves the same 404.html at every missing URL. Its SSR tree
@@ -149,12 +204,15 @@ export function startClient(options: StartClientOptions) {
     ...(base ? { base } : {}),
     trailingSlash: options.trailingSlash,
     ...(options.onError ? { onError: options.onError } : {}),
+    // A guard's `notFound()` renders the not-found page in place (#5114). Its
+    // page selection loads on the first denial in the browser: hydrating a
+    // page the server rendered needs none of it.
+    guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
   })
 
-  // A client-side navigation to an islands-only route becomes a full page
-  // load: that page is its server HTML plus islands, never a route this
-  // router renders (its loader output is in the HTML, not shipped as data).
-  guardIslandsOnlyRoutes(router, base ?? '')
+  guardDocumentLoads(router, base ?? '')
+  // `resetScope` while the route's code loads: it shows the page again itself.
+  const isAlive = lifeOf(router)
 
   // ── Loader data hydration (SSR path) ───────────────────────────────────────
   // If the server embedded loader data, hydrate it BEFORE mounting so the
@@ -166,36 +224,33 @@ export function startClient(options: StartClientOptions) {
   // initial loaders, and the page rendered without its data.
   const ssrLoaderData = (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
   const hasSSRLoaderData = !isStaticFallback && isObjectLiteral(ssrLoaderData)
-  if (hasSSRLoaderData) {
+  // A stored page can be of another query than the address: that data is not
+  // this address's (`_hydrateStored` puts it in place for as long as the page
+  // shows that query).
+  const stated = typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__ ? _otherQuery() : null
+  /** The router has the data of the address: nothing is left to load. */
+  let isLoaded = hasSSRLoaderData && stated === null
+  if (isLoaded) {
     // `router` is the public Router<> type; hydrateLoaderData uses the
     // internal RouterInstance shape. The cast is safe because they're
     // the same object at runtime — just narrower/wider type views.
     hydrateLoaderData(router as never, ssrLoaderData)
   }
 
-  // ── Store-state hydration (SSR path) ───────────────────────────────────────
-  // Seed @pyreon/store stores from the server snapshot BEFORE mounting so the
-  // initial render (and any island sharing a store) reads server values, not
-  // defaults. Decoupled bridge — `__PYREON_HYDRATE_STORES__` is set by
-  // @pyreon/store on import; undefined when the app uses no stores. This is
-  // what makes cross-island shared state hydrate ONCE. `typeof` and a plain
-  // record, not truthiness: without @pyreon/store, markup with that `id` makes
-  // the bridge an element, and the same goes for the state.
-  const hydrateStores = (globalThis as { __PYREON_HYDRATE_STORES__?: unknown }).__PYREON_HYDRATE_STORES__
-  if (typeof hydrateStores === 'function') {
-    const ssrStoreState = (window as unknown as Record<string, unknown>).__PYREON_STORE_STATE__
-    if (isObjectLiteral(ssrStoreState)) hydrateStores(ssrStoreState)
-  }
+  hydrateStoreState()
 
   // PR-S1: App is router-AGNOSTIC; supply the RouterProvider at this call
   // site (mirrors server createHandler / dev renderSsr / SSG renderPath).
   // See app.ts:createApp for the full rationale.
-  const vnode = h(RouterProvider, { router }, h(App, null))
+  const vnode = h(RouterProvider, { router }, h(_appComponent(App), null))
 
   // ── Mount vs hydrate ───────────────────────────────────────────────────────
-  // Ignore comment nodes (Vite injects <!--app-html-->) — only real DOM
-  // elements or text nodes count as SSR content worth hydrating.
-  const hasSSRContent = !isStaticFallback && Array.from(container.childNodes).some(
+  /**
+   * The container has the markup of the page that is to be shown, and of nobody
+   * who has signed out. Comment nodes do not count (Vite injects
+   * <!--app-html-->): only elements and text are worth hydrating.
+   */
+  const hasPageMarkup = (): boolean => !isStaticFallback && !isMarkupStale() && Array.from(container.childNodes).some(
     (n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent!.trim().length > 0),
   )
 
@@ -206,7 +261,7 @@ export function startClient(options: StartClientOptions) {
   // pathname (search/hash stripped by `resolveRoute`). Passing only the
   // pathname makes `router.replace` write the bare URL via
   // `history.replaceState`, silently dropping query params present on the
-  // initial-load URL. Any `useUrlState` / `useTypedSearchParams` consumer
+  // initial-load URL. Any `useUrlState` / `useSearch` consumer
   // reading `window.location.search` later sees an empty string and falls back
   // to defaults — direct-link sharing of `/search?q=react` was structurally
   // broken on cold-start (W13 from #942 follow-up audit).
@@ -218,9 +273,7 @@ export function startClient(options: StartClientOptions) {
   // re-prepends inside `syncBrowserUrl` — producing a double-prefix URL like
   // `/blog//blog/about`. Using `_currentPath` keeps base handling centralised
   // in the router.
-  const internalCurrentPath = (router as unknown as { _currentPath?: () => string })._currentPath
-  const currentPath =
-    typeof internalCurrentPath === 'function' ? internalCurrentPath() : router.currentRoute().path
+  const currentPath = (router as unknown as { _currentPath: () => string })._currentPath()
 
   // ── Loader run (SPA cold-start path) ───────────────────────────────────────
   // If we had no SSR loader data AND no SSR content, this is a true SPA cold
@@ -244,8 +297,10 @@ export function startClient(options: StartClientOptions) {
   // `preloadComponents`), the router cancels the replay without a second
   // attempt.
   const runInitialLoadersIfNeeded = (): void => {
-    if (hasSSRLoaderData) return
-    router.replace(currentPath).catch((err: unknown) => {
+    if (isLoaded || !isAlive()) return
+    // The path has no fragment, and `replace` writes what it is given. It is
+    // the page that is open already: with a fragment it would scroll to the top.
+    router.replace(currentPath + window.location.hash, { scroll: false }).catch((err: unknown) => {
       // Loader failures are already reported via the route's error handling
       // pipeline. We swallow the promise rejection here to prevent unhandled
       // rejection warnings — the route's `errorComponent` (if any) already
@@ -265,16 +320,30 @@ export function startClient(options: StartClientOptions) {
     // `startClient`'s returned cleanup may be called before pre-resolution
     // settles; do not mount into a container the caller has abandoned.
     if (disposed) return
-    if (isStaticFallback) container.replaceChildren()
-    if (hasSSRContent && typeof __ZERO_HYDRATE__ !== 'undefined' && !__ZERO_HYDRATE__) {
-      // Built SPA-everywhere, yet the page carries markup (a stale shell, a
-      // proxy's error page): mounting beside it would duplicate the app.
-      container.replaceChildren()
+    if (hasPageMarkup() && (typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__)) {
+      const hydrate = (): (() => void) => hydrateRoot(container, vnode)
+      // A stored page is hydrated at the query it was rendered with; `null`
+      // when the address names another page than the one that is stored. A build
+      // that stores no page does not carry that code. It cannot see every page
+      // cache (`createISRHandler` around the built server), but the page says
+      // what it is: one of another query is rendered afresh.
+      if (stated === null) innerCleanup = hydrate()
+      else if (typeof __ZERO_STORED_PAGES__ === 'undefined' || __ZERO_STORED_PAGES__) {
+        innerCleanup = _hydrateStored(router as never, stated, ssrLoaderData, hydrate)
+        isLoaded = hasSSRLoaderData && innerCleanup !== null
+      } else if (process.env.NODE_ENV !== 'production') {
+        // oxlint-disable-next-line no-console
+        console.warn(
+          '[Pyreon] This page was rendered once for several addresses, and is rendered again in the browser for this one: ' +
+            'the build found no page that is stored. To keep its markup, say so where the build can see it: ' +
+            "`export const renderMode = 'isr'` in the route file, or `createISRHandler` in src/entry-server.ts.",
+        )
+      }
     }
-    innerCleanup =
-      hasSSRContent && (typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__)
-        ? hydrateRoot(container, vnode)
-        : mount(vnode, container)
+    // `mount` empties the container first: what is there is not this page's (the
+    // 404 page of a static host, the stale shell of an app built
+    // SPA-everywhere, a proxy's error page, the page before a reset).
+    innerCleanup ??= mount(vnode, container)
     runInitialLoadersIfNeeded()
 
     // ── Hydration barrier ────────────────────────────────────────────────────
@@ -297,7 +366,7 @@ export function startClient(options: StartClientOptions) {
     if (container instanceof HTMLElement) container.dataset.pyreonHydrated = ''
   }
 
-  if (hasSSRContent) {
+  if (hasPageMarkup()) {
     // ── Route pre-resolution (hydration path only) ───────────────────────────
     // fs-router emits every route as `lazy()`, so at this point NONE of the
     // matched components are in the router's cache. `RouterView` renders its

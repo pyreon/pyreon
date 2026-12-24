@@ -1,6 +1,7 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ResolvedConfig } from 'vite'
 import { describe, expect, it } from 'vitest'
 import {
   generateRobots,
@@ -16,6 +17,8 @@ import {
   stripLocalePrefix,
 } from '../internal-server'
 import { toRfc822 } from '../internal'
+import { setPrerenderedList } from '../prerendered-list'
+import { endBuild } from './end-build'
 
 describe('formatLoc (trailingSlash policy)', () => {
   const origin = 'https://example.com'
@@ -76,6 +79,13 @@ describe('generateSitemap — trailingSlash', () => {
 })
 
 describe('generateSitemap', () => {
+  it('lists pages, not API routes (#5415)', () => {
+    // A `.tsx` file under api/ and a nested api/ folder are pages.
+    const files = ['index.tsx', 'api/health.ts', 'api/users/index.ts', 'api/docs.tsx', 'posts/api/usage.ts']
+    const paths = [...generateSitemap(files, { origin: 'https://x.dev' }).matchAll(/<loc>https:\/\/x\.dev([^<]*)/g)].map((m) => m[1])
+    expect(paths).toEqual(['', '/api/docs', '/posts/api/usage'])
+  })
+
   const config = { origin: 'https://example.com' }
 
   it('generates sitemap from route files', () => {
@@ -105,7 +115,7 @@ describe('generateSitemap', () => {
     expect(sitemap.split('<url>').length - 1).toBe(3)
   })
 
-  it('applies `exclude` to additionalPaths too (the SSG manifest arrives that way)', () => {
+  it('applies `exclude` to additionalPaths too (the prerendered pages arrive that way)', () => {
     // Regression: `exclude` filtered only the route-file scan. With
     // `useSsgPaths` every prerendered page ALSO arrives as an additional
     // path, so an excluded page was listed anyway.
@@ -438,25 +448,25 @@ describe('generateSitemap — hreflang (PR K)', () => {
 })
 
 describe('resolveHreflangI18n (PR K)', () => {
-  const i18nFromManifest = { locales: ['en', 'de'], defaultLocale: 'en' } as const
+  const i18nFromBuild = { locales: ['en', 'de'], defaultLocale: 'en' } as const
   const userI18n = { locales: ['en', 'fr'], defaultLocale: 'en' } as const
 
   it('returns undefined when hreflang is false or omitted', () => {
-    expect(resolveHreflangI18n(false, i18nFromManifest)).toBeUndefined()
-    expect(resolveHreflangI18n(undefined, i18nFromManifest)).toBeUndefined()
+    expect(resolveHreflangI18n(false, i18nFromBuild)).toBeUndefined()
+    expect(resolveHreflangI18n(undefined, i18nFromBuild)).toBeUndefined()
   })
 
-  it('returns the manifest config when hreflang is true', () => {
-    expect(resolveHreflangI18n(true, i18nFromManifest)).toBe(i18nFromManifest)
+  it('returns the config of the build when hreflang is true', () => {
+    expect(resolveHreflangI18n(true, i18nFromBuild)).toBe(i18nFromBuild)
   })
 
-  it('returns undefined when hreflang is true but no manifest config exists', () => {
-    // File-scan path (no SSG manifest) with `hreflang: true` → no-op.
+  it('returns undefined when hreflang is true but nothing was prerendered', () => {
+    // File-scan path (no prerendered pages) with `hreflang: true` → no-op.
     expect(resolveHreflangI18n(true, undefined)).toBeUndefined()
   })
 
-  it('prefers explicit user config over manifest', () => {
-    expect(resolveHreflangI18n(userI18n, i18nFromManifest)).toBe(userI18n)
+  it('prefers explicit user config over that of the build', () => {
+    expect(resolveHreflangI18n(userI18n, i18nFromBuild)).toBe(userI18n)
   })
 })
 
@@ -549,23 +559,20 @@ describe('jsonLd', () => {
 // ─── PR F — useSsgPaths integration ─────────────────────────────────────────
 
 describe('seoPlugin — useSsgPaths (PR F)', () => {
-  // Each test writes a fresh dist dir with a `_pyreon-ssg-paths.json`
-  // manifest, runs the plugin's closeBundle, asserts the resulting
-  // sitemap.xml content. The plugin's `configResolved` captures
-  // `distDir`; mock the minimum shape Vite passes in.
+  // The SSG plugin hands over the pages it wrote by Vite's resolved config,
+  // which every plugin of a build gets in `configResolved`: here the minimum
+  // of it. The dist dir is a fresh one per test.
   function makeFixture(paths: string[] | null) {
     const root = mkdtempSync(join(tmpdir(), 'pyreon-seo-fixture-'))
     const distDir = join(root, 'dist')
     mkdirSync(distDir, { recursive: true })
-    if (paths !== null) {
-      writeFileSync(
-        join(distDir, '_pyreon-ssg-paths.json'),
-        JSON.stringify({ paths }, null, 2),
-      )
-    }
+    const build = { root, build: { outDir: 'dist' } } as unknown as ResolvedConfig
+    if (paths !== null) setPrerenderedList(build, { paths, unlisted: [] })
+
     return {
       root,
       distDir,
+      build,
       cleanup: () => rmSync(root, { recursive: true, force: true }),
     }
   }
@@ -575,26 +582,24 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
     // sitemap emits at generateBundle. With `useSsgPaths`, `enforce`
     // flips to 'post' AND closeBundle handles emission. Both contracts
     // matter — without enforce: 'post' the plugin might run BEFORE the
-    // SSG plugin's manifest-write at closeBundle.
+    // SSG plugin has its list of pages.
     const off = seoPlugin({ sitemap: { origin: 'https://example.com' } }) as any
     const on = seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }) as any
     expect(off.enforce).toBeUndefined()
     expect(on.enforce).toBe('post')
   })
 
-  it('reads the manifest at closeBundle + emits sitemap.xml with SSG paths', async () => {
+  it('emits sitemap.xml with the prerendered pages at closeBundle', async () => {
     const f = makeFixture(['/', '/about', '/blog/post-a', '/blog/post-b'])
     try {
       const plugin = seoPlugin({
         sitemap: { origin: 'https://example.com', useSsgPaths: true },
       }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
-      await plugin.closeBundle()
+      plugin.configResolved(f.build)
+      await endBuild(plugin)
 
-      const sitemapPath = join(f.distDir, 'sitemap.xml')
-      expect(existsSync(sitemapPath)).toBe(true)
-      const xml = readFileSync(sitemapPath, 'utf-8')
-      // Every manifest path appears as a <loc>.
+      const xml = readFileSync(join(f.distDir, 'sitemap.xml'), 'utf-8')
+      // Every page appears as a <loc>.
       expect(xml).toContain('<loc>https://example.com</loc>')
       expect(xml).toContain('<loc>https://example.com/about</loc>')
       expect(xml).toContain('<loc>https://example.com/blog/post-a</loc>')
@@ -604,34 +609,36 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
     }
   })
 
-  it('cleans up the manifest after reading (internal artifact)', async () => {
-    const f = makeFixture(['/', '/about'])
-    const manifestPath = join(f.distDir, '_pyreon-ssg-paths.json')
-    expect(existsSync(manifestPath)).toBe(true)
+  it('does not list the pages of another build', async () => {
+    const other = makeFixture(['/other-build'])
+    const f = makeFixture(null)
     try {
       const plugin = seoPlugin({
-        sitemap: { origin: 'https://example.com', useSsgPaths: true },
+        sitemap: { origin: 'https://example.com', useSsgPaths: true, additionalPaths: [{ path: '/mine' }] },
       }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
-      await plugin.closeBundle()
-      // Manifest is internal — must NOT remain in the published dist.
-      expect(existsSync(manifestPath)).toBe(false)
+      plugin.configResolved(f.build)
+      await endBuild(plugin)
+
+      const xml = readFileSync(join(f.distDir, 'sitemap.xml'), 'utf-8')
+      expect(xml).toContain('<loc>https://example.com/mine</loc>')
+      expect(xml).not.toContain('/other-build')
     } finally {
+      other.cleanup()
       f.cleanup()
     }
   })
 
-  it('falls back gracefully when manifest is missing (no SSG step ran)', async () => {
+  it('falls back gracefully when nothing was prerendered (no SSG step ran)', async () => {
     const f = makeFixture(null)
     try {
       const plugin = seoPlugin({
         sitemap: { origin: 'https://example.com', useSsgPaths: true },
       }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
+      plugin.configResolved(f.build)
       // Should not throw — sitemap may still emit from the file-scan
       // fallback (or be empty if no routes found). The contract is
       // "don't crash when ssgPlugin didn't run."
-      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+      await expect(endBuild(plugin)).resolves.toBeUndefined()
     } finally {
       f.cleanup()
     }
@@ -643,55 +650,11 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
       const plugin = seoPlugin({
         sitemap: { origin: 'https://example.com' },
       }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
-      await plugin.closeBundle()
+      plugin.configResolved(f.build)
+      await endBuild(plugin)
       // Without `useSsgPaths`, closeBundle must be a no-op — sitemap
       // emission stays at generateBundle for that path.
       expect(existsSync(join(f.distDir, 'sitemap.xml'))).toBe(false)
-    } finally {
-      f.cleanup()
-    }
-  })
-
-  it('ignores malformed manifest JSON (bad shape)', async () => {
-    const f = makeFixture(null)
-    // Hand-write a malformed manifest — wrong shape entirely.
-    writeFileSync(join(f.distDir, '_pyreon-ssg-paths.json'), '{"not-paths": "garbage"}')
-    try {
-      const plugin = seoPlugin({
-        sitemap: { origin: 'https://example.com', useSsgPaths: true },
-      }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
-      await plugin.closeBundle()
-      // Plugin must NOT crash on malformed manifest. It should fall
-      // back to file-scan-only behaviour.
-      // (Whether sitemap emits depends on whether the file-scan finds
-      // any routes — irrelevant to this assertion.)
-    } finally {
-      f.cleanup()
-    }
-  })
-
-  it('filters non-string entries from the manifest paths array', async () => {
-    const f = makeFixture(null)
-    writeFileSync(
-      join(f.distDir, '_pyreon-ssg-paths.json'),
-      // Mixed types — only strings should land in the sitemap.
-      JSON.stringify({ paths: ['/valid', 42, null, '/also-valid', { not: 'string' }] }),
-    )
-    try {
-      const plugin = seoPlugin({
-        sitemap: { origin: 'https://example.com', useSsgPaths: true },
-      }) as any
-      plugin.configResolved({ root: f.root, build: { outDir: 'dist' } })
-      await plugin.closeBundle()
-
-      const sitemapPath = join(f.distDir, 'sitemap.xml')
-      const xml = readFileSync(sitemapPath, 'utf-8')
-      expect(xml).toContain('<loc>https://example.com/valid</loc>')
-      expect(xml).toContain('<loc>https://example.com/also-valid</loc>')
-      // Non-string entries are dropped silently — sitemap stays clean.
-      expect(xml).not.toContain('<loc>https://example.com42</loc>')
     } finally {
       f.cleanup()
     }

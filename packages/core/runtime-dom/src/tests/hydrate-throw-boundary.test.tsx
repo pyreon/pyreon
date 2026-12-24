@@ -64,11 +64,11 @@ const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 30))
 
 async function streamed(app: core.ComponentFn): Promise<string> {
   let html = ''
-  const reader = server.renderToStream(core.h(app, null)).getReader()
+  const reader = server.renderToStream(core.h(app, null)).pipeThrough(new TextDecoderStream()).getReader()
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return html.replace(/<script[\s\S]*?<\/script>/g, '')
-    html += value as string
+    html += value
   }
 }
 

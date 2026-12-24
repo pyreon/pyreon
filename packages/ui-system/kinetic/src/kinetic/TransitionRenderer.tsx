@@ -1,7 +1,8 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, h, mergeProps, Show } from '@pyreon/core'
+import { h, mergeProps, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import type { TransitionCallbacks } from '../types'
+import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
@@ -29,7 +30,7 @@ type TransitionRendererProps = {
   /** Live: `<Show>` consults the fallback on every hide, so accept an accessor. */
   unmount?: boolean | (() => boolean | undefined) | undefined
   /** Live: the animation-end deadline is re-armed per cycle. */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
   /** A LIVE HOLDER — read each entry through `readLive` at the point of call. */
   callbacks: Partial<TransitionCallbacks>
   children: VNode | VNode[]
@@ -110,22 +111,25 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
     appear: props.appear ?? props.config.appear ?? false,
   })
 
-  const elementRef = createRef<HTMLElement>()
+  const shown = animatedElement(stage)
+  const elementRef = shown.ref
   // The consumer's own `ref` rides along: every `h()` below puts `mergedRef`
   // LAST over `props.htmlProps`, which would otherwise drop it.
-  const mergedRef = mergeRefs(elementRef, stateRef, consumerRef<HTMLElement>(props.htmlProps))
+  // The stand-in of `unmount={false}` is not the element that is animated: only the user's `ref` gets it.
+  const ownRef = consumerRef<HTMLElement>(props.htmlProps)
+  const mergedRef = mergeRefs(elementRef, stateRef, ownRef)
 
   // Accessors, not values: resolved at each point of USE so a prop that
   // arrived as a compiler `_rp` getter is re-read rather than frozen. The
-  // chain config (`.config({ timeout })`) is genuinely static and still
+  // chain config (`.config({ timeoutMs })`) is genuinely static and still
   // flows through `??` unchanged.
   const effectiveUnmount = () => resolveLive(props.unmount) ?? props.config.unmount ?? true
-  const effectiveTimeout = () => resolveLive(props.timeout) ?? props.config.timeout ?? 5000
+  const effectiveTimeout = () => resolveLive(props.timeoutMs) ?? props.config.timeoutMs ?? 5000
 
   useAnimationEnd({
     ref: elementRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout: effectiveTimeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: effectiveTimeout,
     onEnd: () => {
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}),
       // so the `else` is necessarily the leaving case — a plain `else` avoids
@@ -141,7 +145,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   })
 
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const el = elementRef.current
       if (!el) return
@@ -202,7 +206,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
             // subscribe the fallback to it and remount the hidden node whenever
             // the user's style moved.
             mergeProps(props.htmlProps, {
-              ref: mergedRef,
+              ref: ownRef,
               style: mergeStyles(
                 decorationStyle(props.htmlProps),
                 { display: 'none' },

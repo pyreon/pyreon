@@ -20,21 +20,19 @@
  * - {@link PipelineGate.pageMiddleware} is the page handler's ONLY middleware.
  *   For a carried request (a MISS, a preview bypass, a non-GET) it restores
  *   that state instead of running the chain again — middleware runs exactly
- *   once per request (rate limiters count once). For any other request it runs
- *   the chain itself: the endpoint paths routed around the cache, and the
- *   cache's own background REVALIDATION, which re-renders on behalf of the
- *   original requester (`createISRHandler` forwards their headers and socket
- *   address) and so passes the same gates that requester passed.
+ *   once per request (rate limiters count once). For any other request, the
+ *   endpoint paths routed around the cache, it runs the chain itself.
+ * - The cache's own background REVALIDATION goes through the same `wrap`
+ *   ({@link backgroundFront}): it re-renders on behalf of the original
+ *   requester (their headers and socket address) and so passes the same gates
+ *   that requester passed.
  * - A HIT / STALE / coalesced response was rendered for someone else: this
  *   request's middleware headers are applied on top of it, so security
  *   headers, cookies and per-request headers set by middleware reach it too.
- *
- * The gate is also `createServer`'s {@link CacheFront}: an outer
- * `createISRHandler(createServer(...))` runs it in front of its cache the
- * same way (#5072).
  */
 import type { Middleware, ServerErrorHandler } from '@pyreon/server'
 import type { CacheFront } from '@pyreon/server/internal'
+import { _withHandlerScope } from '@pyreon/runtime-server/internal'
 import { _bringsOwnPageGates, _createMiddlewareFront } from '@pyreon/server/internal'
 
 /**
@@ -62,6 +60,53 @@ export function storedHeaders(res: Response, req: Request, front: CacheFront | u
   return out
 }
 
+/**
+ * A background render runs the middleware of the app where a visitor's request
+ * runs it: in front of the cache, before the render. `null` when it answers
+ * itself (a rate limit, a gate): that says nothing about the page, so the
+ * stored one stays.
+ */
+export function backgroundFront(front: CacheFront | undefined): <T>(req: Request, render: () => Promise<T>) => Promise<T | null> {
+  // One line in the log per status, so at most as many as there are statuses.
+  const refusedWith = new Set<number>()
+
+  return async <T>(req: Request, render: () => Promise<T>): Promise<T | null> => {
+    if (front === undefined) return render()
+    let page: T | null = null
+    let isLetIn = false
+    const answer = await _withHandlerScope(front.wrap(async () => {
+      isLetIn = true
+      // Middleware that took longer than a render may: nobody waits for the page.
+      if (!req.signal.aborted) page = await render()
+
+      return new Response(null)
+    }))(req)
+    if (!isLetIn) {
+      answer.body?.cancel().catch(() => {})
+      if (!refusedWith.has(answer.status)) {
+        refusedWith.add(answer.status)
+        // oxlint-disable-next-line no-console
+        console.warn(`[Pyreon ISR] The middleware answered ${answer.status} to the background render of ${new URL(req.url).pathname}, so the stored page stays. By default that request has the headers of the visitor who found the page old; \`isr.revalidateRequest\` makes another one.`)
+      }
+    }
+
+    return page
+  }
+}
+
+const REDIRECTS = [301, 302, 303, 307, 308]
+
+/**
+ * The answer of a render says that the page is gone: its loader answered
+ * `notFound()` or `redirect()`, or no route has the address any more. A server
+ * error says nothing about the page. Nor does a redirect that no page handler
+ * had a part in (`isOfHandler`): the function in `createISRHandler()` may send
+ * this one visitor elsewhere (to a sign-in or a maintenance page).
+ */
+export function saysGone({ status }: Response, isOfHandler: boolean): boolean {
+  return status === 404 || status === 410 || (isOfHandler && REDIRECTS.includes(status))
+}
+
 /** zero's middleware phase as a {@link CacheFront}, shared by every page handler of one `createServer`. */
 export interface PipelineGate extends CacheFront {
   /** The page handler's only middleware — restore the carried state, or run the chain. */
@@ -73,7 +118,11 @@ export interface PipelineGate extends CacheFront {
  * the page handlers' only middleware, which hands them what the front
  * produced for the request (carried, or one run of the chain).
  */
-export function createPipelineGate(middleware: readonly Middleware[], onError?: ServerErrorHandler): PipelineGate {
+export function createPipelineGate(
+  middleware: readonly Middleware[],
+  onError: ServerErrorHandler | undefined,
+  pages: CacheFront['pages'],
+): PipelineGate {
   const front = _createMiddlewareFront(middleware, onError)
   const pageMiddleware = _bringsOwnPageGates(async (ctx) => {
     const ran = await front.enter(ctx.req)
@@ -85,5 +134,5 @@ export function createPipelineGate(middleware: readonly Middleware[], onError?: 
     ctx.headers = ran.headers
   })
 
-  return { wrap: front.wrap, middlewareHeaders: front.middlewareHeaders, pageMiddleware }
+  return { wrap: front.wrap, middlewareHeaders: front.middlewareHeaders, pages, pageMiddleware }
 }

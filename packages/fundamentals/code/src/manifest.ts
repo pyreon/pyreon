@@ -56,18 +56,18 @@ const binding = bindEditorToSignal({
 })
 // binding.dispose() on unmount
 
-// Lazy-load a language grammar:
-await loadLanguage('python')
+// Load a grammar ahead of time, so that the first editor has its colours at once:
+await loadLanguage('typescript')
 
 // Tabbed editor — build an instance with createTabbedEditor, then mount it
 // via the component's \`instance\` prop (each Tab uses \`name\`, not \`label\`):
 const tabbed = createTabbedEditor({
   tabs: [
     { id: 'main', name: 'main.ts', language: 'typescript', value: 'export {}' },
-    { id: 'styles', name: 'styles.css', language: 'css', value: 'body {}' },
+    { id: 'config', name: 'config.json', language: 'json', value: '{}' },
   ],
 })
-tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '# Hi' })
+tabbed.openTab({ id: 'notes', name: 'notes.txt', value: 'Hi' })
 <TabbedEditor instance={tabbed} style="height: 500px" />`,
   features: [
     'createEditor — reactive instance with writable Signal<string> value',
@@ -107,7 +107,8 @@ editor.insert('code')
         'Forgetting to declare @pyreon/runtime-dom in consumer app deps — <CodeEditor> JSX emits _tpl() which needs runtime-dom',
         'Hand-rolling the applyingFromExternal/applyingFromEditor flag pattern — use bindEditorToSignal instead',
         'Calling cursor-relative methods (insert / replaceSelection) before mount — the view is created by mount() after an async grammar load, so a pre-mount call has no cursor and is dropped (with a dev warning). Use editor.value.set(...) to set content independently of the view (it seeds the doc whenever the view is created)',
-        'Setting both vim: true and emacs: true — emacs wins',
+        'Setting `vim: true` without `@replit/codemirror-vim` in the app: the editor keeps its default keys, and says so in development',
+        'Setting `emacs: true`: it has no effect for now, because the Emacs package loses its key bindings in a production bundle',
         'Relying on a thrown error to debug a broken setup (a throwing extension / failed grammar import) — mount failures no longer surface as an unhandled rejection; pass onError to observe them, otherwise they log a [Pyreon] message in dev. Disposing the editor while it is still mounting (a fast navigate-away during the async grammar load) is also leak-safe',
       ],
       seeAlso: ['CodeEditor', 'bindEditorToSignal', 'loadLanguage'],
@@ -118,7 +119,7 @@ editor.insert('code')
       signature:
         '<T>(options: BindEditorToSignalOptions<T>) => EditorBinding',
       summary:
-        'Two-way binding between an editor instance and an external Signal<T> (or SignalLike<T>). Replaces the recurring loop-prevention flag-pair boilerplate. Round-trips through user-supplied `serialize`/`parse` functions. Internal flags break the format-on-input race; parse failures call `onParseError` and leave the external state at its last valid value. Returns `{ dispose }` for cleanup.',
+        'Two-way binding between an editor instance and an external `Signal<T>` (an object with only `()` and `set` works too). Replaces the recurring loop-prevention flag-pair boilerplate. Round-trips through user-supplied `serialize`/`parse` functions. Internal flags break the format-on-input race; parse failures call `onParseError` and leave the external state at its last valid value. Returns `{ dispose }` for cleanup.',
       example: `const data = signal<Doc>({ name: 'Alice', count: 1 })
 const editor = createEditor({ value: JSON.stringify(data(), null, 2), language: 'json' })
 
@@ -170,11 +171,11 @@ const binding = bindEditorToSignal({
       example: `const tabbed = createTabbedEditor({
   tabs: [
     { id: 'main', name: 'main.ts', language: 'typescript', value: 'export {}' },
-    { id: 'styles', name: 'styles.css', language: 'css', value: 'body {}' },
+    { id: 'config', name: 'config.json', language: 'json', value: '{}' },
   ],
 })
-tabbed.openTab({ name: 'README.md', language: 'markdown', value: '# Hi' })
-tabbed.switchTab('styles')
+tabbed.openTab({ name: 'notes.txt', value: 'Hi' })
+tabbed.switchTab('config')
 tabbed.activeTab()   // Computed<Tab | null>
 
 <TabbedEditor instance={tabbed} style="height: 500px" />`,
@@ -216,9 +217,9 @@ tabbed.activeTab()   // Computed<Tab | null>
       kind: 'function',
       signature: '(language: EditorLanguage) => Promise<Extension>',
       summary:
-        "Lazy-load a language grammar and return its CodeMirror `Extension`. All 19 non-plain identifiers ship a real grammar: json, typescript, javascript, jsx, tsx, python, css, html, markdown, rust, go, java, cpp, sql, xml, yaml, php from the modern `@codemirror/lang-*` packages, plus ruby and shell from `@codemirror/legacy-modes` (StreamLanguage). `plain` is intentionally empty. The result is cached per language; an uninstalled optional grammar package (or an unknown identifier) resolves to an empty `[]` extension (never throws). `createEditor` loads the grammar for its `language` on mount, so calling `loadLanguage` ahead of time just warms the cache.",
-      example: `const ext = await loadLanguage('python') // the CodeMirror Extension
-// createEditor({ language: 'python' }) now resolves instantly (cache warm)`,
+        "Load the grammar of a language and return its CodeMirror `Extension`. `javascript`, `typescript`, `jsx`, `tsx`, `json` and `plain` (no colours) work from the start. For `html`, `css`, `markdown`, `python`, `rust`, `sql`, `xml`, `yaml`, `cpp`, `java`, `go`, `php` (`@codemirror/lang-<name>`), `ruby` and `shell` (`@codemirror/legacy-modes`), install the package, then call `registerLanguage` or import `@pyreon/code/languages-all`. The result is cached per language. A language that is not registered or not installed resolves to an empty `[]` extension (it never throws), with a warning in development. `createEditor` loads the grammar for its `language` on mount, so calling `loadLanguage` ahead of time just warms the cache.",
+      example: `const ext = await loadLanguage('typescript') // the CodeMirror Extension
+// createEditor({ language: 'typescript' }) now resolves instantly (cache warm)`,
       seeAlso: ['createEditor', 'getAvailableLanguages'],
     },
     {
@@ -226,7 +227,7 @@ tabbed.activeTab()   // Computed<Tab | null>
       kind: 'function',
       signature: '(id: string, loader: () => Promise<Extension>) => void',
       summary:
-        "Register (or replace) a language loader in the grammar registry `loadLanguage` reads from. This is how `@pyreon/code/languages-all` installs the 13 built-in grammars NOT registered by default (the core registers only javascript/typescript/jsx/tsx/json/plain — the JS-framework default — because a single static map naming all 19 `@codemirror/lang-*` packages made a bundler's dependency scanner pull the whole language ecosystem into every consumer's pre-bundle step, even one that only ever shows TSX). It is also how you add a grammar this package does not ship at all (a community `@codemirror/lang-*` or `@replit/codemirror-lang-*` package). Re-registering an existing id replaces its loader AND evicts any already-cached extension for it, so a subsequent `loadLanguage` call re-resolves from the new loader.",
+        "Register a grammar, or replace one: `loader` runs when an editor first uses the language. `javascript`, `typescript`, `jsx`, `tsx`, `json` and `plain` are registered from the start. Call this for any other language, after you installed its package (`@codemirror/lang-python`, or a community one such as `@replit/codemirror-lang-svelte`). `import '@pyreon/code/languages-all'` registers the 14 other built-in languages with one import. Registering an id again replaces its loader and drops the cached grammar, so the next `loadLanguage` call loads the new one.",
       example: `import { registerLanguage } from '@pyreon/code'
 import type { EditorLanguage } from '@pyreon/code'
 
@@ -258,7 +259,7 @@ const editor = createEditor({ value: svelteSource, language: 'svelte' as EditorL
       kind: 'function',
       signature: 'useEditorSignal<T>(options: BindEditorToSignalOptions<T>) => void',
       summary:
-        "Component hook that two-way-binds an editor to a signal WITH automatic cleanup. It wraps `bindEditorToSignal` and registers `onUnmount(() => binding.dispose())`, so you do not manage the binding lifecycle yourself — unlike `bindEditorToSignal`, which returns a `{ dispose }` handle for user-owned lifecycles. Options: `{ editor, signal, serialize, parse, onParseError? }` — `signal` is any `SignalLike<T>`, `serialize` projects the value into editor text, `parse` reads it back.",
+        "Component hook that two-way-binds an editor to a signal WITH automatic cleanup. It wraps `bindEditorToSignal` and registers `onUnmount(() => binding.dispose())`, so you do not manage the binding lifecycle yourself — unlike `bindEditorToSignal`, which returns a `{ dispose }` handle for user-owned lifecycles. Options: `{ editor, signal, serialize, parse, onParseError? }` — `signal` is any `Signal<T>`, `serialize` projects the value into editor text, `parse` reads it back.",
       example: `function MyEditor() {
   const code = signal('console.log(1)')
   const editor = createEditor({ value: code(), language: 'javascript' })
@@ -277,11 +278,11 @@ const editor = createEditor({ value: svelteSource, language: 'svelte' as EditorL
       kind: 'function',
       signature: 'getAvailableLanguages() => EditorLanguage[]',
       summary:
-        "Return every supported language identifier (the keys of the internal grammar-loader registry) — for building a language picker. Pairs with `loadLanguage(id)`, which lazy-loads a grammar on demand. The set covers the bundled CodeMirror grammars plus `'plain'` (no highlighting).",
+        "Return every registered language identifier — for building a language picker. Six from the start, 20 after `import '@pyreon/code/languages-all'`, plus what `registerLanguage` added. Pairs with `loadLanguage(id)`, which loads a grammar on demand.",
       example: `const languages = getAvailableLanguages()
-// → ['javascript', 'typescript', 'python', 'plain', …]`,
+// → ['plain', 'javascript', 'typescript', 'jsx', 'tsx', 'json']`,
       mistakes: [
-        'Assuming a returned id is already loaded — `getAvailableLanguages()` lists what CAN be loaded; the grammar itself is lazy. Pass the id to `createEditor({ language })` (or `loadLanguage(id)`) to actually load it.',
+        'Assuming a returned id is already loaded — `getAvailableLanguages()` lists what is registered; the grammar itself loads on demand. Pass the id to `createEditor({ language })` (or `loadLanguage(id)`) to actually load it.',
       ],
       seeAlso: ['loadLanguage', 'createEditor'],
     },
@@ -325,8 +326,8 @@ const extensions = [darkTheme /* , ...other CM extensions */]`,
       note: '`<CodeEditor>` does NOT auto-dispose the instance on unmount — the instance is user-owned and may be remounted (TabbedEditor, route revisits). Call `editor.dispose()` yourself when the instance is done for good.',
     },
     {
-      label: 'ruby / shell grammars',
-      note: '`ruby` and `shell` highlighting come from `@codemirror/legacy-modes` (an optionalDependency). It installs by default; if your package manager skips optional deps, those two fall back to plain-text (empty extension) rather than throwing.',
+      label: 'Grammars',
+      note: 'The grammars of JavaScript, TypeScript, JSX, TSX and JSON install with the package. Every other language needs its own package and `registerLanguage`, or `@pyreon/code/languages-all`. A language without its grammar shows as plain text, with a warning in development.',
     },
   ],
 })

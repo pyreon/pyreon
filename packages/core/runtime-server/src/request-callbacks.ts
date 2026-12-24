@@ -8,8 +8,10 @@
  * through the binder below when it is created (see `_bound` there).
  *
  * - The whole run is in the request of the callback: clean-ups, the function,
- *   the report of an error, `onUpdate`. The frames of `provide()` are gone by
- *   then, so `useContext()` in it gives the default.
+ *   the report of an error, `onUpdate`. Of the renders of a request it is in the
+ *   one that created it ({@link CallbackPlace}), never in another that is open
+ *   too. Once that render has ended, the frames its components provided are
+ *   gone: `useContext()` gives what the request provides, or the default.
  * - An error is thrown at whatever called the callback when it was created
  *   outside every request (so a listener of startup can refuse an action) or
  *   belongs to the same visitor: an action or `patch()` throws it, and a signal
@@ -19,8 +21,8 @@
  *   `@pyreon/http`. An `AsyncLocalStorage` of the application is the writer's: a
  *   runtime may refuse to enter the whole async context of another request
  *   (Cloudflare does).
- * - A callback holds only its {@link CallbackHome}, which has nothing left once
- *   the request has ended.
+ * - A callback holds only its {@link CallbackPlace}, whose home has nothing left
+ *   once the request has ended.
  */
 import { _errorHandler, type CallbackBinder } from '@pyreon/reactivity/internal'
 
@@ -34,6 +36,16 @@ export interface CallbackHome<Req = unknown> {
   http: unknown
   /** What the requests opened for one visitor share: a handler and the page it renders. */
   visitor: object | undefined
+  /**
+   * The view each render that joined the request has of it, with a context stack
+   * of its own. Weak: one goes when no callback of that render is left.
+   */
+  views: WeakMap<CallbackPlace<Req>, Req> | undefined
+}
+
+/** Where a callback was created: in the code of a request, or in one of its renders (`views`). */
+export interface CallbackPlace<Req = unknown> {
+  readonly home: CallbackHome<Req>
 }
 
 /** The request has ended: from now on its callbacks run in no request. */
@@ -42,49 +54,54 @@ export function endCallbackHome(home: CallbackHome): void {
   home.bag = undefined
   home.http = undefined
   home.visitor = undefined
+  home.views = undefined
 }
 
 /** How the renderer knows its requests. */
 export interface CallbackHost<Req> {
-  current(): CallbackHome<Req> | undefined
-  /** Run `fn` in the request of `home`: in none without a home, or when it has ended. */
-  enter(home: CallbackHome<Req> | undefined, fn: () => void): void
+  current(): CallbackPlace<Req> | undefined
+  /** Run `fn` in `place`: in no request without one, or when its request has ended. */
+  enter(place: CallbackPlace<Req> | undefined, fn: () => void): void
 }
 
 export function callbackBinder<Req>(host: CallbackHost<Req>): CallbackBinder {
-  type Home = CallbackHome<Req> | undefined
+  type Place = CallbackPlace<Req> | undefined
   /** On what `bind` returns. */
   interface Bound {
-    home?: Home
+    place?: Place
   }
   /**
-   * What the sources call for a listener of the application, and the homes it was
-   * given in. One function stays one listener, however often it is given.
+   * What the sources call for a listener of the application, and where it was
+   * given: one place per request, the first. One function stays one listener,
+   * however often it is given.
    */
-  const listeners = new WeakMap<object, { run: unknown; homes: Home[] }>()
-  const hasEnded = (home: Home): boolean => home !== undefined && home.req === undefined
+  const listeners = new WeakMap<object, { run: unknown; places: Place[] }>()
+  const hasEnded = (place: Place): boolean => place !== undefined && place.home.req === undefined
   /** For a listener that more than one open request has given, and the writer is none of them. */
-  const nowhere: CallbackHome<Req> = { req: undefined, bag: undefined, http: undefined, visitor: undefined }
+  const nowhere: CallbackPlace<Req> = {
+    home: { req: undefined, bag: undefined, http: undefined, visitor: undefined, views: undefined },
+  }
 
   /** Where a listener runs that was given in each of `open`. */
-  function homeFor(writer: Home, open: Home[]): Home {
-    if (open.includes(writer)) return writer
+  function placeFor(writer: Place, open: Place[]): Place {
+    const own = open.find((place) => place?.home === writer?.home)
     // Given outside every request too: for everybody else it is that listener.
-    if (open.includes(undefined)) return undefined
+    if (own !== undefined || open.includes(undefined)) return own
 
     return open.length === 1 ? open[0] : nowhere
   }
 
-  function call<A extends unknown[]>(home: Home, fn: (...args: A) => void, args: A): void {
+  function call<A extends unknown[]>(place: Place, fn: (...args: A) => void, args: A): void {
     const writer = host.current()
-    if (writer === home && !hasEnded(home)) return fn(...args)
+    if (writer === place && !hasEnded(place)) return fn(...args)
     const run = (): void => fn(...args)
-    if (home === undefined || (home.visitor !== undefined && home.visitor === writer?.visitor)) return host.enter(home, run)
+    const visitor = place?.home.visitor
+    if (place === undefined || (visitor !== undefined && visitor === writer?.home.visitor)) return host.enter(place, run)
     try {
-      host.enter(home, run)
+      host.enter(place, run)
     } catch (err) {
       try {
-        host.enter(home, () => _errorHandler(err))
+        host.enter(place, () => _errorHandler(err))
       } catch (thrown) {
         console.error('[Pyreon SSR] An error handler threw:', thrown)
       }
@@ -93,24 +110,26 @@ export function callbackBinder<Req>(host: CallbackHost<Req>): CallbackBinder {
 
   return {
     bind(fn) {
-      const home = host.current()
-      const run = (...args: Parameters<typeof fn>): void => call(home, fn, args)
-      ;(run as Bound).home = home
+      const place = host.current()
+      const run = (...args: Parameters<typeof fn>): void => call(place, fn, args)
+      ;(run as Bound).place = place
 
       return run
     },
     listen<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
-      const home = host.current()
+      const place = host.current()
       const known = listeners.get(fn)
       if (known !== undefined) {
-        if (!known.homes.includes(home)) known.homes = [...known.homes.filter((other) => !hasEnded(other)), home]
+        if (!known.places.some((other) => other?.home === place?.home)) {
+          known.places = [...known.places.filter((other) => !hasEnded(other)), place]
+        }
 
         return known.run as (...args: A) => void
       }
       const listener = {
-        homes: [home],
+        places: [place],
         run(...args: A): void {
-          call(homeFor(host.current(), listener.homes.filter((other) => !hasEnded(other))), fn, args)
+          call(placeFor(host.current(), listener.places.filter((other) => !hasEnded(other))), fn, args)
         },
       }
       listeners.set(fn, listener)
@@ -118,11 +137,11 @@ export function callbackBinder<Req>(host: CallbackHost<Req>): CallbackBinder {
       return listener.run
     },
     leave(fn) {
-      listeners.set(fn, { run: fn, homes: [] })
+      listeners.set(fn, { run: fn, places: [] })
     },
     within(bound, fn) {
       // An effect created before this module was loaded is bound to nothing.
-      if ('home' in bound) call((bound as Bound).home, fn, [])
+      if ('place' in bound) call((bound as Bound).place, fn, [])
       else fn()
     },
   }

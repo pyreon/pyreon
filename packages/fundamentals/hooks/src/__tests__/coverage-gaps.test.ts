@@ -55,7 +55,7 @@ describe('useClipboard — onCleanup clears a pending reset timer', () => {
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
     try {
       const { useClipboard } = await import('../useClipboard')
-      const cb = useClipboard({ timeout: 5000 })
+      const cb = useClipboard({ timeoutMs: 5000 })
       // A successful copy arms the reset timer.
       await cb.copy('hi')
       expect(cb.copied()).toBe(true)

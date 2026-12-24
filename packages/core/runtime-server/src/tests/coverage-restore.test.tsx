@@ -22,7 +22,7 @@ type RawLike = { value: string }
 const raw = (html: string): RawLike => _ssr([html]) as RawLike
 
 async function drain(stream: ReadableStream<unknown>): Promise<string> {
-  const reader = stream.getReader()
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const dec = new TextDecoder()
   let out = ''
   for (;;) {
@@ -111,7 +111,7 @@ describe('stream consumer hang-up', () => {
       return h('div', null, 'late')
     }
     const stream = renderToStream(h('div', null, h(Slow as never, null))) as ReadableStream<unknown>
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     await reader.read() // first chunk (shell)
     await reader.cancel() // consumer hangs up — abort path
     // Give the abandoned async subtree time to resolve into the aborted

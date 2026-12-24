@@ -72,10 +72,10 @@ describe('useIndexedDB — debounced writes', () => {
     expect(sig()).toBe('updated')
   })
 
-  it('custom serializer/deserializer with IndexedDB', () => {
+  it('custom serialize/deserialize with IndexedDB', () => {
     const sig = useIndexedDB('date-idb', new Date('2025-01-01'), {
-      serializer: (d) => d.toISOString(),
-      deserializer: (s) => new Date(s),
+      serialize: (d) => d.toISOString(),
+      deserialize: (s) => new Date(s),
       debounceMs: 50,
     })
     const newDate = new Date('2025-06-15')

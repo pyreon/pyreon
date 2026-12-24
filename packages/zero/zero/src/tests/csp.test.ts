@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { CspDirectives } from '../csp'
 import { buildCspHeader, cspMiddleware, useNonce } from '../csp'
 
 describe('buildCspHeader', () => {
@@ -71,6 +72,12 @@ describe('buildCspHeader', () => {
     })
     expect(header).toContain('report-uri /csp-report')
   })
+
+  it('refuses a directive it does not know, and names the right one', () => {
+    const build = (directives: object) => () => buildCspHeader(directives as CspDirectives)
+    expect(build({ 'script-src': ["'self'"] })).toThrow(/does not know "script-src"\. Write `scriptSrc`/)
+    expect(build({ upgradeInsecure: true })).toThrow(/does not know "upgradeInsecure"\. Its names are camelCase/)
+  })
 })
 
 describe('cspMiddleware', () => {
@@ -99,6 +106,19 @@ describe('cspMiddleware', () => {
     mw({ headers, locals: {} } as any)
     expect(headers.get('Content-Security-Policy-Report-Only')).toBe("default-src 'self'")
     expect(headers.get('Content-Security-Policy')).toBeNull()
+  })
+
+  it('a misspelled directive fails when the middleware is created, with a nonce or without', () => {
+    expect(() => cspMiddleware({ directives: { 'script-src': ["'self'"] } as CspDirectives })).toThrow(/Write `scriptSrc`/)
+    expect(() => cspMiddleware({ directives: { scriptSrc: ["'nonce'"], 'img-src': [] } as CspDirectives })).toThrow(/Write `imgSrc`/)
+  })
+
+  it('no directives: no header, so the default policy is not displaced', () => {
+    const headers = new Headers()
+    const locals = {}
+    cspMiddleware({ directives: {} })({ headers, locals } as any)
+    expect([...headers]).toEqual([])
+    expect(locals).toEqual({})
   })
 
   it('generates nonce and attaches to locals', () => {

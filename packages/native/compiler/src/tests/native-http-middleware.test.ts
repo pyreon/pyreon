@@ -63,7 +63,7 @@ describe('the lowerable middleware reaches both native requests, in order', () =
 
   it('emits only the retry options that differ from the web defaults', () => {
     const r = kotlin(
-      app(`retry({ limit: 2, network: false, maxDelay: 5000, methods: ['GET', 'POST'] })`, 'retry'),
+      app(`retry({ limit: 2, network: false, maxDelayMs: 5000, methods: ['GET', 'POST'] })`, 'retry'),
     )
     expect(r.warnings).toEqual([])
     expect(r.code).toContain(

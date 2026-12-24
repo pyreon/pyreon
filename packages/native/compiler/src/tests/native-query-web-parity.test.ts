@@ -209,6 +209,8 @@ describe('invalidateQueries — what the native key cannot hold is refused BY NA
 
   it('every other client method is named, never emitted as a call nothing declares', () => {
     expect(invalidationWarnings("qc.setQueryData(['t'], 1)").join('\n')).toMatch(/`qc\.setQueryData\(…\)`.*only `invalidateQueries` lowers/)
+    // The form the docs recommend for a loader.
+    expect(invalidationWarnings("qc.query({ queryKey: ['t'], queryFn: load, staleTime: 'static' })").join('\n')).toMatch(/`qc\.query\(…\)`.*only `invalidateQueries` lowers/)
   })
 
   it('an `invalidates` key that cannot be held is named on the option', () => {

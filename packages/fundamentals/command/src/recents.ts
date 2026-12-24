@@ -8,6 +8,8 @@ const DEFAULT_MAX = 8
 export interface Recents {
   readonly ids: Signal<readonly string[]>
   readonly max: number
+  /** Counts the users of this page: a command that ends after its user signed out is not marked. */
+  user: number
   mark(id: string): void
   clear(): void
 }
@@ -42,6 +44,7 @@ export function createRecents(options?: { max?: number; storage?: RecentsStorage
   return {
     ids,
     max,
+    user: 0,
     mark(id) {
       if (max === 0) return
       const next = [id, ...ids.peek().filter((x) => x !== id)].slice(0, max)

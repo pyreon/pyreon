@@ -88,7 +88,7 @@ describe('an entering element has its start classes from the moment it is insert
         h(TransitionGroup, {
           name: 'start',
           items: () => items(),
-          keyFn: (id: number) => id,
+          by: (id: number) => id,
           render: child,
           onAfterEnter,
         }),
@@ -114,7 +114,7 @@ describe('an entering element has its start classes from the moment it is insert
       h(TransitionGroup, {
         name: 'start',
         items: () => items(),
-        keyFn: (id: number) => id,
+        by: (id: number) => id,
         render: () => h('p', { class: 'many' }, 'x'),
         onBeforeEnter,
         onAfterEnter: many,
@@ -144,7 +144,7 @@ describe('an entering element has its start classes from the moment it is insert
       h(TransitionGroup, {
         name: 'start',
         items: () => items(),
-        keyFn: (id: number) => id,
+        by: (id: number) => id,
         render: () => h('p', { class: 'many', ref: box }, 'x'),
         onAfterEnter: many,
       }),

@@ -29,27 +29,7 @@ yarn add @pyreon/vite-plugin
 
 :::
 
-You also need `vite` and `@pyreon/compiler` as dependencies:
-
-:::code-group
-
-```bash [npm]
-npm install vite @pyreon/compiler
-```
-
-```bash [bun]
-bun add vite @pyreon/compiler
-```
-
-```bash [pnpm]
-pnpm add vite @pyreon/compiler
-```
-
-```bash [yarn]
-yarn add vite @pyreon/compiler
-```
-
-:::
+The plugin needs Vite 8 or newer, and `"type": "module"` in your `package.json`. Without that line Vite reports that `@pyreon/vite-plugin` "is ESM only". The compiler comes with the plugin.
 
 ---
 
@@ -69,7 +49,7 @@ export default defineConfig({
 
 This is all you need. The plugin automatically:
 
-1. Configures Vite's esbuild to use `@pyreon/core` as the JSX import source with automatic JSX transform
+1. Sets `@pyreon/core` as the JSX import source, with the automatic JSX transform
 2. Transforms `.tsx`, `.jsx`, and `.pyreon` files through the Pyreon compiler (`@pyreon/compiler`)
 3. Applies reactive wrapping, static hoisting, and template emission optimizations
 4. Adds `"bun"` to Vite's resolve conditions for Bun-compatible module resolution
@@ -84,7 +64,7 @@ Here is a complete minimal SPA setup:
 my-app/
   src/
     App.tsx
-    main.ts
+    main.tsx
   index.html
   vite.config.ts
   package.json
@@ -186,6 +166,8 @@ interface PyreonPluginOptions {
   devErrorPrinter?: boolean
   /** Dev-server `.pyreon/context.json` project map for AI assistants. Default: true in dev. */
   projectContext?: boolean
+  /** Always keep what signing a user out needs. Unset: the build decides from the sources. */
+  users?: true
   /**
    * Compile-time rocketstyle wrapper collapse. OFF by default (zero
    * behaviour change). `true` enables it with defaults; pass an object
@@ -223,8 +205,6 @@ interface PyreonCollapseOptions {
   provider?: { name: string; source: string }
   /** Override the theme object. Default: `{ name: 'theme', source: '@pyreon/ui-theme' }`. */
   theme?: { name: string; source: string }
-  /** Override the live mode accessor. Default: `{ name: 'useMode', source: '@pyreon/ui-core' }`. */
-  mode?: { name: string; source: string }
 }
 ```
 
@@ -236,9 +216,10 @@ interface PyreonCollapseOptions {
 | `ssr`       | `object`  | No                    | Enable SSR dev middleware. When provided, the plugin adds middleware to Vite's dev server that handles server-rendered requests.                                                        |
 | `ssr.entry` | `string`  | Yes (if `ssr` is set) | Path to the server entry file, relative to the project root. This file must export a `handler` function (or a default export) with the signature `(req: Request) => Promise<Response>`. |
 | `islands`   | `boolean` | No                    | Auto-discover `island()` declarations + emit a virtual registry. Default: `true`. Set `false` to opt out of auto-registration (e.g., when using `hydrateIslands({ ... })` manually).    |
-| `lpih`      | `boolean \| object` | No          | Zero-config Live Program Inlay Hints dev-server bridge. Default: `true` in dev, no-op in production builds. See [`@pyreon/reactivity-lens`](/docs/lpih). |
+| `lpih`      | `boolean \| object` | No          | Zero-config Live Program Inlay Hints dev-server bridge. Default: `true` in dev, no-op in production builds. See [Live Program Inlay Hints](/docs/lpih). |
 | `devErrorPrinter` | `boolean` | No               | Print a foot-gun's cause + fix at throw time in dev, matched against the `@pyreon/compiler/diagnose` catalog. Default: `true` in dev; zero cost in production. |
 | `projectContext` | `boolean` | No                | Write `<root>/.pyreon/context.json` (a project map for AI coding assistants) when the dev server starts, and refresh it on save. Default: `true` in dev; never in a build. Set `false` for a dev server whose root is not the user's project (a tool that ships its own app). |
+| `users` | `true` | No | Whether the browser build carries what [signing a user out](/docs/guides/signing-out#an-app-without-users) needs. Unset, it does when the app's source or a package it depends on uses `resetScope`, `<UserScope>`, `perUser` or `@pyreon/auth`, when a module federation shares a `@pyreon/*` package, and whenever the build cannot tell; otherwise it is compiled out. It is about 7.5 KB gzipped with a call of `resetScope`, 8.2 KB with a zero session, and about 1.9 KB when only `perUser` or this option keeps it. The build fails with an error naming this option when `resetScope` or `<UserScope>` is in the finished files all the same, or when a file loads a `@pyreon/*` package from outside the build. A library build always leaves the choice to the app that uses it. In an app with `@pyreon/zero`, set `users` in the options of `zero()`. |
 | `collapse`  | `boolean \| object` | No          | Compile-time rocketstyle wrapper collapse. Default: `false` (off — zero behaviour change). `true` enables with defaults; an object scopes `sources` / `components` / `provider` / `theme` / `mode`. See [Compile-time rocketstyle collapse](#compile-time-rocketstyle-collapse).                                       |
 | `ssrTemplate` | `boolean` | No                 | Compile-to-string SSR fast path. Default: auto-detected (on when `@pyreon/runtime-server` is resolvable). See [`@pyreon/runtime-server`'s Compile-to-String SSR Fast Path](/docs/runtime-server#compile-to-string-ssr-fast-path-ssrtemplate). |
 | `templatizeComponentChildren` | `boolean` | No     | Absorb component children into the enclosing `_tpl()` template (client build only). Default: `true`. |
@@ -271,8 +252,8 @@ When `islands: true` (default), the plugin pre-scans the source tree at `buildSt
 Use it from `entry-client.ts`:
 
 ```ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module, provided by @pyreon/vite-plugin
 import * as islandsRegistry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islandsRegistry)
@@ -312,7 +293,6 @@ pyreon({
     components: ['Button', 'Card'],     // local-name allowlist, applied after the source scan
     provider: { name: 'PyreonUI', source: '@pyreon/ui-core' },
     theme: { name: 'theme', source: '@pyreon/ui-theme' },
-    mode: { name: 'useMode', source: '@pyreon/ui-core' },
   },
 })
 ```
@@ -331,7 +311,7 @@ The Pyreon compiler transform does three things:
 
 1. **Reactive wrapping** -- Dynamic JSX expressions (those that read reactive signals) are wrapped in `() =>` arrow functions for fine-grained reactivity. This is what makes Pyreon reactive without a virtual DOM diff.
 
-2. **Static hoisting** -- VNodes that are completely static (no dynamic props, no reactive children) are hoisted to module scope. This avoids re-creating the same VNode objects on every render, reducing GC pressure.
+2. **Static hoisting** -- DOM elements and fragments that are completely static (no dynamic props, no reactive children, no components) are hoisted to module scope. This avoids re-creating the same VNode objects on every render, reducing GC pressure.
 
 3. **Template emission** -- A JSX tree of DOM elements (no components) is compiled into a `_tpl()` call — including a SINGLE element like `<div>{x()}</div>`, not just multi-element trees. Templates use `cloneNode` internally, which is faster than creating elements one by one.
 
@@ -378,6 +358,8 @@ The plugin automatically configures Vite with these settings:
 ```
 
 This means you do not need to configure JSX settings manually in your `tsconfig.json` or `vite.config.ts` -- the plugin handles it.
+
+On the dev server, every `@pyreon/*` package of your app is left out of Vite's dependency pre-bundling (`optimizeDeps.exclude`). Vite then does not convert a CommonJS library that such a package brings to the browser, so the plugin names those in `optimizeDeps.include`: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`. Your own entries in both lists are kept.
 
 For SSR builds (when `env.isSsrBuild` is true and SSR config is provided), the plugin additionally configures:
 
@@ -526,7 +508,7 @@ When `--ssr` is passed to `vite build`, the plugin detects `env.isSsrBuild === t
 - `build.ssr: true` -- Tells Vite to build for the server instead of the browser
 - `build.rollupOptions.input` -- Uses your server entry as the input
 
-Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`). Their optional peer dependencies (`docx`, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `ws` for `@pyreon/sync`, the `@codemirror/lang-*` packages for `@pyreon/code`, `sharp` for `@pyreon/zero`) follow Vite's usual rules: one you installed in your app stays an external import that Node loads at runtime, one you did not install becomes a stub that throws when it is used, and one your `ssr.noExternal` names is bundled. A peer imported lazily (`await import(...)`) is needed only when its feature runs; one imported statically (`@pyreon/sync/server` imports `ws`) is needed when the server starts. The plugin adds one rule: in a production node SSR build, a peer that resolves only from inside the `@pyreon/*` package (a workspace or linked install, where the peer is that package's devDependency) also stays external instead of being bundled. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.
+Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`), and so is the drag library of `@pyreon/dnd`, whose folder imports Node cannot load. The optional peer dependencies of the `@pyreon/*` packages (`docx`, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `ws` for `@pyreon/sync`, the `@codemirror/lang-*` packages of further languages for `@pyreon/code`, `sharp` for `@pyreon/zero`) follow Vite's usual rules: one you installed in your app stays an external import that Node loads at runtime, one you did not install becomes a stub that throws when it is used, and one your `ssr.noExternal` names is bundled. A peer imported lazily (`await import(...)`) is needed only when its feature runs; one imported statically (`@pyreon/sync/server` imports `ws`) is needed when the server starts. The plugin adds one rule: in a production node SSR build, a peer that resolves only from inside the `@pyreon/*` package (a workspace or linked install, where the peer is that package's devDependency) also stays external instead of being bundled. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.
 
 ### Production Server
 
@@ -865,7 +847,7 @@ export const routes = [
 ]
 ```
 
-Keep `notFoundComponent`. With it, an unknown address gets the not-found page and status 404. Without it, the server answers 200 with an empty page.
+Keep `notFoundComponent`. With it, an unknown address gets the not-found page and status 404. Without it, the server answers 404 with an empty page.
 
 ### src/App.tsx
 
@@ -888,14 +870,14 @@ Keep `HeadProvider` around the pages. With it, `useHead` also changes the title 
 
 ```tsx title="src/Layout.tsx"
 import { useHead } from '@pyreon/head'
-import { RouterLink, RouterView } from '@pyreon/router'
+import { Link, RouterView } from '@pyreon/router'
 
 export function Layout() {
   return (
     <div class="app">
       <nav>
-        <RouterLink to="/">Home</RouterLink>
-        <RouterLink to="/about">About</RouterLink>
+        <Link to="/">Home</Link>
+        <Link to="/about">About</Link>
       </nav>
       <RouterView />
     </div>

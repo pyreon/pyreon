@@ -9,7 +9,7 @@ Lightweight CSS-in-JS engine — `styled` / `css` / `keyframes` / theme, ~3.8KB 
 ## Install
 
 ```bash
-bun add @pyreon/styler @pyreon/core @pyreon/reactivity
+bun add @pyreon/styler @pyreon/ui-core @pyreon/core @pyreon/reactivity
 ```
 
 ## Quick start
@@ -58,8 +58,10 @@ const StyledLink = styled(Link)`
 `
 const Wider = styled(Box)`
   padding: 24px;
-` // wrap an existing styled
+` // restyle an existing styled one
 ```
+
+`Wider` renders the element of `Box` with the class of `Box` and one of its own, whose rule comes later, so its own CSS wins. The props reach the CSS of both, `as` keeps the CSS of both, and with `shouldForwardProp` on both a prop has to pass each filter. `Link` is not a `styled()` component: it gets the class in its `class` prop.
 
 #### Dynamic interpolations
 
@@ -90,7 +92,7 @@ const Box = styled('div')`color: ${(p) => (p.$active ? 'blue' : 'gray')};`
 ```ts
 const Box = styled('div', {
   shouldForwardProp: (prop) => prop !== 'size',
-})`
+})<{ size: number }>`
   font-size: ${(p) => p.size}px;
 `
 ```

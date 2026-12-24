@@ -425,7 +425,7 @@ describe('the errors behind the first one', () => {
     const read = async (): Promise<void> => {
       const started = wait(5).then(() => Promise.reject(two))
       const content = _ssrDeferred(() => _ssr(['<main>', '', '</main>'], _ssrNode(thrower), started))
-      const reader = renderToStream(page(() => h('div', null, content as unknown as VNodeChild))).getReader()
+      const reader = renderToStream(page(() => h('div', null, content as unknown as VNodeChild))).pipeThrough(new TextDecoderStream()).getReader()
       while (!(await reader.read()).done);
     }
     await expect(read()).resolves.toBeUndefined()

@@ -1,29 +1,20 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
+import { waitForHydration } from './hydration-barrier'
+
 /**
- * Real-Chromium runtime gate for the `dashboard` template scaffolded by
- * create-pyreon-app. Boots the pre-scaffolded `examples/fixtures/cpa/dash`
- * fixture (no integrations — tests in-memory stub end-to-end so we
- * don't need a live Supabase backend) and exercises:
+ * Real-Chromium runtime gate for the `dashboard` template of
+ * `@pyreon/create-zero`. Boots the pre-scaffolded `examples/fixtures/cpa/dash`
+ * fixture (the template's default answers, which need no account anywhere)
+ * and exercises:
  *
- *   1. Marketing landing renders the hero + demo cred hint
- *   2. /login form is reachable with email + password fields
- *
- * **`/app/*` tests are blocked on a framework bug** — Pyreon's nested-
- * layout dev-SSR returns 404 for routes whose parent path requires a
- * subdirectory `_layout.tsx`. The dashboard template's `/app/dashboard`
- * is registered (visible in the dev-server route list) but serving the
- * URL responds 404 with no SSR error logged. The bug is unrelated to
- * the dashboard template content — it would block any user using a
- * nested-layout pattern. Filed as a follow-up; until then the auth-gate
- * + login-flow + PDF-export tests must wait.
- *
- * What this means in practice:
- *   - The marketing surface (landing + login form) IS regression-locked
- *     by this gate.
- *   - The auth-gated app + PDF export demo are NOT regression-locked
- *     yet. Both should be added back once the framework's nested-layout
- *     dev-SSR routing is fixed.
+ *   1. The landing page, with the demo login it names
+ *   2. Signing in and out: the /login form, the guard of `/app/*`, and the
+ *      Back button after signing out
+ *   3. Redirects thrown by a loader: their status, a chain of them, and a POST
+ *      to a page without an action
+ *   4. "Export to PDF" on an invoice
  */
 
 test.describe('cpa-dash — runtime', () => {
@@ -53,6 +44,16 @@ test.describe('cpa-dash — runtime', () => {
     await page.context().clearCookies()
     await page.goto('/app/dashboard')
     await page.waitForURL(/\/login$/, { timeout: 10_000 })
+  })
+
+  test('the sign-in page is filled in, and its button signs in', async ({ page }) => {
+    // What a new user does first: nothing typed, one click.
+    await page.context().clearCookies()
+    await page.goto('/login')
+    await expect(page.locator('input[type="email"]').first()).toHaveValue('demo@example.com')
+    await waitForHydration(page)
+    await page.locator('button[type="submit"]').first().click()
+    await page.waitForURL(/\/app\/dashboard$/, { timeout: 10_000 })
   })
 
   test('login with demo credentials → lands on /app/dashboard', async ({ page }) => {
@@ -90,10 +91,29 @@ test.describe('cpa-dash — runtime', () => {
     expect(page.url()).toMatch(/inv_1001/)
   })
 
+  test('"Export to PDF" on an invoice gives a PDF file', async ({ page }) => {
+    await page.context().clearCookies()
+    await page.goto('/login')
+    await page.locator('input[type="email"]').first().fill('demo@example.com')
+    await page.locator('input[type="password"]').first().fill('demo1234')
+    await page.locator('button[type="submit"]').first().click()
+    await page.waitForURL(/\/app\/dashboard$/, { timeout: 10_000 })
+
+    await page.goto('/app/invoices/inv_1001')
+    await waitForHydration(page)
+    // pdfmake and its fonts load on the click, about 3 MB.
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 20_000 }),
+      page.getByRole('button', { name: 'Export to PDF' }).click(),
+    ])
+    expect(download.suggestedFilename()).toBe('INV-1001.pdf')
+    expect(readFileSync(await download.path()).subarray(0, 5).toString('latin1')).toBe('%PDF-')
+  })
+
   test('CSR-side redirect: cleared cookies mid-session redirects on next nav', async ({ page }) => {
     // The SSR-redirect spec above covers initial navigation. This spec
     // covers the CSR loader-runner half of the contract: client-side
-    // navigation through `RouterLink` after the session is invalidated
+    // navigation through `Link` after the session is invalidated
     // mid-session. The `/app/_layout` loader exports a cookie-derived
     // `loaderKey`, so clearing cookies invalidates the cache; the next
     // navigation re-runs the loader → `getSession(undefined)` → null →

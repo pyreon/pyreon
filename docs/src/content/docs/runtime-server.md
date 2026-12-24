@@ -8,7 +8,7 @@ description: SSR and SSG renderer that walks VNode trees and produces HTML strin
 The four functions you call directly:
 
 - **`renderToString`** -- render a VNode tree to a complete HTML string
-- **`renderToStream`** -- render a VNode tree to a `ReadableStream<string>` with progressive streaming and out-of-order Suspense
+- **`renderToStream`** -- render a VNode tree to a `ReadableStream<Uint8Array>` with progressive streaming and out-of-order Suspense
 - **`runWithRequestContext`** -- run an async function with a fresh, isolated context and store registry
 - **`configureStoreIsolation`** -- kept for existing callers; store isolation per request is automatic
 
@@ -123,6 +123,8 @@ The renderer walks the VNode tree recursively and handles each node type:
 
 Each `renderToString` call runs in its own `AsyncLocalStorage` store with a fresh context stack. Concurrent requests never share context frames, making it safe for multi-request server environments.
 
+A call made while a request renders or loads (an e-mail in a loader, a preview in a component) joins that request: it sees the context provided so far, the stores and the `Request`, on a context stack of its own. Such a render is not the page, so a [query](/docs/query#what-is-sent) only it reads is not sent to the browser.
+
 ```tsx
 // These two renders run concurrently -- their contexts are completely isolated
 app.get('/page-a', async (req, res) => {
@@ -210,8 +212,6 @@ The `<!--pyreon-for-->` and `<!--/pyreon-for…-->` markers bracket the list, an
 Fragments render their children without any wrapper element:
 
 ```tsx
-import { Fragment, h } from '@pyreon/core'
-
 const html = await renderToString(
   <>
     <span>a</span>
@@ -259,7 +259,7 @@ If `props.children` is explicitly provided, it is not overridden by positional c
 
 ## renderToStream
 
-Render a VNode tree to a Web-standard `ReadableStream<string>` for progressive streaming. HTML is flushed to the client as soon as each node is ready.
+Render a VNode tree to a Web-standard `ReadableStream<Uint8Array>` for progressive streaming. The chunks are UTF-8 bytes, so the stream is the body of a `Response` in Node, Bun, Deno and edge runtimes. The server sends what is ready before each part that waits, and sends a large page in batches.
 
 ### Basic Usage
 
@@ -268,21 +268,17 @@ import { renderToStream } from '@pyreon/runtime-server'
 import { App } from './App'
 
 export function handler(_req: Request): Response {
-  const stream = renderToStream(<App />).pipeThrough(new TextEncoderStream())
-
-  return new Response(stream, {
+  return new Response(renderToStream(<App />), {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   })
 }
 ```
 
-`renderToStream` gives you text, and a `Response` sends bytes. `TextEncoderStream`, a web standard that Node and Bun have built in, turns one into the other.
-
 ### Streaming Behavior
 
 The streaming renderer has three distinct behaviors depending on the node type:
 
-1. **Synchronous subtrees** -- opening tags, text content, and attributes are enqueued to the stream immediately as they are encountered
+1. **Synchronous subtrees** -- opening tags, text and attributes are collected and sent in batches of about 4 KB, and always before a part that waits
 2. **Async component boundaries** -- awaited in document order; their output is enqueued as it resolves
 3. **Suspense boundaries** -- streamed out-of-order; the fallback is emitted immediately, and the resolved children are sent later without blocking the rest of the page
 
@@ -308,11 +304,11 @@ const stream = renderToStream(
 
 ### Progressive Chunk Delivery
 
-Each chunk is enqueued to the stream independently. The browser receives and renders content progressively:
+Each chunk is enqueued to the stream independently, as UTF-8 bytes. The browser receives and renders content progressively. Decoded, the chunks are:
 
 ```ts
 const chunks: string[] = []
-const reader = stream.getReader()
+const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
 
 while (true) {
   const { done, value } = await reader.read()
@@ -340,31 +336,37 @@ This is the most powerful feature of `renderToStream`. When a `Suspense` boundar
 
 **Step 1: Emit the swap helper script (once per stream)**
 
-The first time a Suspense boundary is encountered, a small inline `<script>` is emitted that defines the `__NS` (Node Swap) function. This function replaces a placeholder element with the content from a `<template>` element:
+The first time a Suspense boundary is encountered, a small inline `<script>` is emitted that defines the `__NS` (Node Swap) function. This function moves the styles that came with the content into the `<head>`, puts the content of a `<template>` element in place of the fallback, and removes the script that called it. In short:
 
 ```html
 <script>
   function __NS(s, t) {
-    var e = document.getElementById(s),
-      l = document.getElementById(t)
-    if (e && l) {
-      e.replaceWith(l.content.cloneNode(!0))
-      l.remove()
+    var place = document.getElementById(s),
+      late = document.getElementById(t),
+      script = document.currentScript
+    // … move every `<style data-pyreon-stream>` of the body into the head …
+    if (place && late) {
+      // … remove `place` and the fallback, up to the `<!--/$-->` of the boundary …
+      // … and put `late.content` there …
     }
+    late && late.remove()
+    script && script.remove()
   }
-  document.currentScript && document.currentScript.remove()
+  __NS()
 </script>
 ```
 
-**Step 2: Emit the fallback with a placeholder ID**
+**Step 2: Emit the fallback in its place**
 
-The fallback UI is wrapped in a `<div>` with a unique ID and emitted immediately:
+The fallback UI is emitted immediately, between the same two comments that mark the boundary in `string` mode. An empty `<template>` with a unique ID comes first:
 
 ```html
-<div id="pyreon-s-0">
-  <p>Loading...</p>
-</div>
+<!--$--><template id="pyreon-s-0"></template>
+<p>Loading...</p>
+<!--/$-->
 ```
+
+No element is put around the fallback, so a boundary can stand wherever its content can: between the rows of a `<table>`, the items of a list, the options of a `<select>` or the shapes of an `<svg>`. The fallback has to be markup that is allowed there too. In a `<tbody>` that is a row: the browser moves a `<div>` or a text out of the table, and it stays there when the content arrives.
 
 **Step 3: Continue streaming the rest of the page**
 
@@ -381,13 +383,25 @@ Once the async children resolve, their HTML is buffered and then emitted as a `<
 </script>
 ```
 
-The browser executes the swap script immediately, replacing the fallback placeholder with the real content. No client-side JavaScript framework is needed for this swap -- it is pure DOM manipulation.
+The browser executes the swap script immediately, replacing the fallback with the real content. The page is then the one that `string` mode sends. No client-side JavaScript framework is needed for this swap -- it is pure DOM manipulation. Inside an `<svg>` or a `<math>` the content comes in an element of that name, which the script takes off.
+
+### Suspense in a Title, a Textarea or a Template
+
+Some elements hold only text for the browser (`<title>`, `<textarea>`, `<iframe>`, `<noscript>`), and the content of a `<template>` is not part of the page. Nothing that arrives later could find its place in there. So the stream waits at a boundary in such an element and sends the element complete, as in `string` mode. If the content fails or takes longer than `suspenseTimeoutMs`, the fallback is sent instead.
+
+### Styles in a Stream
+
+With `@pyreon/styler`, the stream carries the styles of each part together with the part that uses them, as `<style data-pyreon-stream="…">`. For a boundary they come in front of its content, and the swap script moves them into the `<head>` before the content shows, so it keeps them until the code of its components has loaded. For the page itself they come before each wait of the server (an async component, a `lazy()` that is loading), so nothing stands there without them in the meantime. A large page goes out in batches while it renders, and the styles of a batch follow with the next of these points. Without JavaScript they apply where they are.
+
+The server does not put them inside an element that cannot hold a `<style>`, such as `<select>` or `<svg>`. If it waits there, they come with the next wait behind that element.
+
+`createHandler({ mode: 'stream' })` writes the styles that the page used up to its first flush straight into the `<head>`, at the place where a page in `string` mode has them. Your own stylesheet therefore wins or loses against a component's rule in the same way in both modes. If you call `renderToStream` yourself, all styles come in the body and move to the end of the `<head>`.
 
 ### Suspense Streaming Example
 
 ```tsx
 import { renderToStream } from '@pyreon/runtime-server'
-import { h, Suspense } from '@pyreon/core'
+import { Suspense } from '@pyreon/core'
 
 async function UserData() {
   const user = await fetchUser() // takes 500ms
@@ -408,8 +422,8 @@ const stream = renderToStream(
 The stream produces chunks in this order:
 
 1. `<div><h1>Dashboard</h1>` -- immediate
-2. `<script>function __NS(s,t)&#123;...&#125;</script>` -- swap helper (first Suspense)
-3. `<div id="pyreon-s-0"><p>Loading user...</p></div>` -- fallback placeholder
+2. `<script>function __NS(s,t){...}</script>` -- swap helper (first Suspense)
+3. `<!--$--><template id="pyreon-s-0"></template><p>Loading user...</p><!--/$-->` -- the fallback in its place
 4. `<p>Footer content</p></div>` -- sibling content (not blocked!)
 5. `<template id="pyreon-t-0"><div class="user">Alice</div></template>` -- resolved content
 6. `<script>__NS("pyreon-s-0","pyreon-t-0")</script>` -- swap execution
@@ -435,9 +449,9 @@ const stream = renderToStream(
 )
 ```
 
-- Placeholders: `pyreon-s-0` and `pyreon-s-1`
+- Places: `pyreon-s-0` and `pyreon-s-1`
 - Templates: `pyreon-t-0` and `pyreon-t-1`
-- The `__NS` swap script is emitted only once (before the first placeholder)
+- The `__NS` swap script is emitted only once (before the first place)
 - B may resolve before A -- each swap is independent
 
 ### Suspense in renderToString
@@ -484,7 +498,7 @@ function Card(props) {
 }
 ```
 
-`statics` is the array of literal HTML chunks (`statics.length === holes.length + 1`); each hole is PRE-STRINGIFIED by `_esc`/`_escSole`/`_ssrAttr` before `_ssr` ever sees it, so the concatenation itself does one type check per hole rather than a full `renderNode` dispatch. The whole family — `_esc` (a text-position value), `_escSole` (the same, for an element's SOLE child, which additionally elides the `<!--$-->…<!--/$-->` hydration-range markers the general path would add — see [Runtime-DOM's hydration adoption](/docs/runtime-dom#reactive-children-adopt-the-server-dom-they-dont-rebuild-it)), `_ssrAttr`/`_ssrAttrGen`/`_ssrAttrUrl` (a dynamic attribute fragment), `_ssrChildren`/`_ssrItem`/`_ssrForKeyed` (list rendering), `_ssrNode` (a nested VNode), `_ssrDeferred` (a Suspense-deferred fragment) — is engineered to be **byte-identical** to what the general `h()`-path renderer would have produced for the same input: `_esc` matches `renderNode`'s per-value output exactly, and `_ssrAttr` is `renderProp` called verbatim (the very same function the general element-attribute path uses), including its URL-injection guard, `cx()`/style-object normalization, and boolean/aria rules.
+`statics` is the array of literal HTML chunks (`statics.length === holes.length + 1`); each hole is PRE-STRINGIFIED by `_esc`/`_escSole`/`_ssrAttr` before `_ssr` ever sees it, so the concatenation itself does one type check per hole rather than a full `renderNode` dispatch. The whole family — `_esc` (a text-position value), `_escSole` (the same, for an element's SOLE child, which additionally elides the `<!--$-->…<!--/$-->` hydration-range markers the general path would add — see [Runtime-DOM's hydration adoption](/docs/runtime-dom#reactive-children-adopt-the-server-dom-they-dont-rebuild-it)), `_ssrAttr`/`_ssrAttrGen`/`_ssrAttrUrl` (a dynamic attribute fragment), `_ssrChildren`/`_ssrItem`/`_ssrForKeyed` (list rendering), `_ssrNode` (a nested VNode), `_ssrDeferred` (an element that is rendered where it is placed) — is engineered to be **byte-identical** to what the general `h()`-path renderer would have produced for the same input: `_esc` matches `renderNode`'s per-value output exactly, and `_ssrAttr` is `renderProp` called verbatim (the very same function the general element-attribute path uses), including its URL-injection guard, `cx()`/style-object normalization, and boolean/aria rules.
 
 This is default-on in `@pyreon/vite-plugin` and requires no application code changes — you'll see the `_ssr*` imports if you read compiled server output or a server-side stack trace, but you never call them directly. A subtree that doesn't qualify (contains a component, a spread on a non-root element, etc.) falls back to the ordinary `h()` render path exactly as on the client, with identical output either way.
 
@@ -642,7 +656,7 @@ The `class` attribute accepts three formats:
 **Object (truthy keys included):**
 
 ```tsx
-<div class={{ active: true, hidden: false, bold: 1 }} />
+<div class={{ active: true, hidden: false, bold: true }} />
 // => '<div class="active bold"></div>'
 ```
 
@@ -897,15 +911,18 @@ const shellEnd = `</div>
   </body>
 </html>`
 
+// The app comes as bytes, so the HTML around it is encoded too.
+const encoder = new TextEncoder()
+
 export function handler(_req: Request): Response {
   const page = renderToStream(<App />).pipeThrough(
-    new TransformStream<string, string>({
-      start: (controller) => controller.enqueue(shellStart),
-      flush: (controller) => controller.enqueue(shellEnd),
+    new TransformStream({
+      start: (controller) => controller.enqueue(encoder.encode(shellStart)),
+      flush: (controller) => controller.enqueue(encoder.encode(shellEnd)),
     }),
   )
 
-  return new Response(page.pipeThrough(new TextEncoderStream()), {
+  return new Response(page, {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   })
 }
@@ -1025,6 +1042,19 @@ app.use(async (_req, res) => {
   }
 })
 ```
+
+### Reading the Stream as Text
+
+To work with the HTML as strings, for example in a test, pipe the stream through a `TextDecoderStream`, or let a `Response` collect it:
+
+```ts
+const text = renderToStream(<App />).pipeThrough(new TextDecoderStream())
+for await (const html of text) process.stdout.write(html)
+
+const page = await new Response(renderToStream(<App />)).text()
+```
+
+Before 0.60 the chunks were strings, which `Response` accepts in Bun but not in Node. Code written for them can fail without an error: see [the upgrade note](/docs/upgrading-to-v1#rendertostream-yields-bytes).
 
 ### Stream Error Handling
 
@@ -1152,7 +1182,7 @@ Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never clos
 | Export                            | Type                                                           | Description                                           |
 | --------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------- |
 | `renderToString(root)`            | `(VNode \| null) => Promise<string>`                           | Render VNode tree to complete HTML string             |
-| `renderToStream(root, options?)`  | `(VNode \| null, RenderToStreamOptions?) => ReadableStream<string>` | Render VNode tree to progressive HTML stream          |
+| `renderToStream(root, options?)`  | `(VNode \| null, RenderToStreamOptions?) => ReadableStream<Uint8Array>` | Render VNode tree to progressive HTML stream          |
 | `runWithRequestContext(fn)`       | `<T>(fn: () => Promise<T>) => Promise<T>`                      | Run function with isolated context and store registry |
 | `configureStoreIsolation(setter)` | `(setter: (provider: () => Map<string, unknown> \| undefined) => void) => void` | Kept for existing callers; per-request store isolation is automatic |
 
@@ -1199,7 +1229,7 @@ SVG keeps the capital letters of some names, and browsers ignore any other spell
 SVG's presentation attributes are named like CSS properties, with dashes. Write them that way (`stroke-width`), as the JSX types do. The server also takes the camelCase spelling, except on a custom element, where `strokeWidth` is a name like any other:
 
 ```tsx
-<path strokeWidth={2} strokeLinecap="round" textAnchor="middle" />
+h('path', { strokeWidth: 2, strokeLinecap: 'round', textAnchor: 'middle' })
 // => <path stroke-width="2" stroke-linecap="round" text-anchor="middle"></path>
 ```
 

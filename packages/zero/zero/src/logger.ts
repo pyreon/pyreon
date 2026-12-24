@@ -19,7 +19,7 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { oncePerRequest } from '@pyreon/server/internal'
+import { oncePerRequest } from '@pyreon/server/internal-shared'
 import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'

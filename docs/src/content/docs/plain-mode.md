@@ -197,6 +197,10 @@ themselves) and lower to the plain value, so a plain shared-source file emits
 the same Swift and Compose as its classic twin — checked against every
 migrated `native-*` example.
 
+An object or an array in `state({ … })` is web only. For iOS and Android, write
+`let user = state.raw({ name: 'Ada', age: 3 })` and set a new object:
+`user = { ...user, age: 4 }`.
+
 ## Editor verdicts
 
 The Reactivity Lens understands plain files: structural live/static verdicts

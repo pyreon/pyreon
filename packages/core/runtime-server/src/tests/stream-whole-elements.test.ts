@@ -23,7 +23,7 @@ const later = (ms: number, content: VNodeChild = 'late'): ComponentFn =>
     return content
   }) as unknown as ComponentFn
 
-const flush = globalThis as { __PYREON_STYLER_FLUSH__?: () => string }
+const flush = globalThis as { __PYREON_STYLER_FLUSH__?: () => readonly [variables: string, rules: string] }
 
 afterEach(() => {
   _setStreamFlushBytes(4096)
@@ -134,15 +134,21 @@ export const Page = (props) => (
 
   it.each(Object.keys(CLOSED))('<%s>: a boundary and its styles land outside of it', async (name) => {
     const Page = pageOf(source(name, '<Suspense fallback={<i>wait</i>}><props.Data /></Suspense>'), compile)
-    const page = (awaits: number) => h(Page, { Data: dataAfter(awaits, h('b', null, 'data')), Part: () => WHOLE[name] ?? null })
+    let css = ''
+    const Styled = () => {
+      css = CSS
+
+      return h('b', null, 'data')
+    }
+    const page = (awaits: number) => h(Page, { Data: dataAfter(awaits, h(Styled, null)), Part: () => WHOLE[name] ?? null })
     let among = 0
     for (let awaits = 1; awaits <= 40; awaits++) {
-      let css = CSS
+      css = ''
       flush.__PYREON_STYLER_FLUSH__ = () => {
         const all = css
         css = ''
 
-        return all
+        return ['', all]
       }
       const html = await read(page(awaits))
       const [landing = ''] = LANDING.exec(html) ?? []
@@ -245,22 +251,65 @@ describe('a boundary in an <svg>', () => {
 
   it.each(cases)('is swapped in once the <svg> is on the page (%s)', async (_name, page) => {
     const html = await read(page(boundary()))
-    const target = html.indexOf('<div id="pyreon-s-0">')
+    const target = html.indexOf('<!--$--><template id="pyreon-s-0"></template>')
     const end = html.indexOf('</svg>')
     expect(target).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(target)
-    expect(html.indexOf('<template id="pyreon-t-0"><!--$-->')).toBeGreaterThan(end)
-    expect(html.split('data')).toHaveLength(2)
+    expect(html.indexOf('<template id="pyreon-t-0">')).toBeGreaterThan(end)
+    expect(html.split('<p>data</p>')).toHaveLength(2)
   })
 
   it.each(cases)('that is never ready keeps its fallback, and the page ends (%s)', async (_name, page) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const Never = (() => new Promise(() => {})) as unknown as ComponentFn
     const html = (await chunks(page(boundary(Never)), { suspenseTimeoutMs: 20 })).join('')
-    expect(html).toContain('<i>wait</i></div>')
+    expect(html).toContain('<i>wait</i><!--/$-->')
     expect(html).toContain('</svg><p>end</p></main>')
-    expect(html).not.toContain('<template')
+    expect(html).not.toContain('pyreon-t-0')
     warn.mockRestore()
+  })
+})
+
+// The parser reads their content as text, or keeps it out of the page: nothing late finds a place in there.
+describe.each(['iframe', 'noscript', 'template', 'textarea', 'title'])('a boundary in a <%s>', (name) => {
+  const page = (inner: VNodeChild): VNode => h('main', null, h(name, null, 'a ', inner, ' z'), h('p', null, 'end'))
+
+  it('that is never ready shows its fallback there, and the page ends', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const Never = (() => new Promise(() => {})) as unknown as ComponentFn
+    const html = (await chunks(page(h(Suspense, { fallback: 'wait' }, h(Never, null))), { suspenseTimeoutMs: 20 })).join('')
+    expect(html).toBe(await renderToString(page(h(Suspense, { fallback: null }, 'wait'))))
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+
+  it('that fails late (an <ErrorBoundary>) shows its fallback there', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const LateFailing = later(1, h(() => {
+      throw new Error('no data')
+    }, null))
+    const failing = (): VNode => page(h(ErrorBoundary, { fallback: () => 'failed' }, 'b', h(LateFailing, null)))
+    const html = await read(failing())
+    expect(html).toContain('failed')
+    expect(html).toBe(await renderToString(failing()))
+    error.mockRestore()
+  })
+})
+
+describe('the script that swaps a boundary in', () => {
+  const boundary = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(later(1), null))
+
+  // A script in most of these elements is text, or no part of the page.
+  it.each(Object.keys(CLOSED))('runs also when the first boundary is in a <%s>', async (name) => {
+    const element = h(name, null, boundary())
+    const html = await read(h('main', null, name === 'colgroup' ? h('table', null, element) : element, h('section', null, boundary())))
+    const scripts = elementsOf(html)
+      .filter((el) => el.tagName === 'script' && el.namespaceURI === 'http://www.w3.org/1999/xhtml')
+      .map((el) => (el.childNodes[0] as DefaultTreeAdapterTypes.TextNode).value)
+    const helper = scripts.findIndex((text) => text.startsWith('function __NS('))
+    expect(helper).toBeGreaterThan(-1)
+    expect(scripts.findLastIndex((text) => text.startsWith('__NS("pyreon-s-'))).toBeGreaterThan(helper)
+    expect(html.split('function __NS(')).toHaveLength(2)
   })
 })
 

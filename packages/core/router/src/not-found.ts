@@ -1,6 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
+import { _appComponent, _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
 import { _markFlowControl } from '@pyreon/reactivity/internal'
 
 // ─── NotFound symbol + throw ────────────────────────────────────────────────
@@ -78,7 +78,7 @@ export const NotFoundBoundary: ComponentFn<NotFoundBoundaryProps> = (props) => {
       fallback: (err: unknown, reset: () => void) => {
         const fb = props.fallback
         if (typeof fb === 'function' && fb.length <= 1) {
-          return h(fb as ComponentFn, { error: err, reset })
+          return h(_appComponent(fb as ComponentFn), { error: err, reset })
         }
         return fb as VNodeChild
       },

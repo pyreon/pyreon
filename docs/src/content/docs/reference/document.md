@@ -268,7 +268,7 @@ A paragraph / run of text with inline styling props (bold, italic, underline, st
 ### `Table` `component`
 
 ```ts
-(props: { columns: (string | TableColumn)[]; rows: (string | number)[][]; headerStyle?: { background?: string; color?: string; bold?: boolean }; striped?: boolean; bordered?: boolean; caption?: string; keepTogether?: boolean }) => DocNode
+(props: { columns: (string | DocTableColumn)[]; rows: (string | number)[][]; headerStyle?: { background?: string; color?: string; bold?: boolean }; striped?: boolean; bordered?: boolean; caption?: string; keepTogether?: boolean }) => DocNode
 ```
 
 A data table. `columns` (headers, each a string or &#123; header, width?, align? &#125;) and `rows` (a 2D array) are REQUIRED and live entirely in PROPS — Table has NO children. Every cell is a scalar `string | number`. Produces &#123; type: 'table', props, children: [] &#125;.
@@ -287,7 +287,7 @@ A data table. `columns` (headers, each a string or &#123; header, width?, align?
 
 - Putting rich content in a cell — cells are scalar `string | number` only; you cannot nest a Text/Link/Image DocNode inside a cell.
 - Passing rows as children — Table ignores children entirely (forced to []); all data goes in the `columns` + `rows` props.
-- `headerStyle` is its own 3-field shape (&#123; background?, color?, bold? &#125;) — not the full Text style object; per-column align lives on the `TableColumn` entries in `columns`.
+- `headerStyle` is its own 3-field shape (&#123; background?, color?, bold? &#125;) — not the full Text style object; per-column align lives on the `DocTableColumn` entries in `columns`.
 
 **See also:** `render`
 

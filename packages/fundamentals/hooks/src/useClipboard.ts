@@ -26,8 +26,8 @@ export interface UseClipboardResult {
  * </button>
  * ```
  */
-export function useClipboard(options?: { timeout?: number }): UseClipboardResult {
-  const timeout = options?.timeout ?? 2000
+export function useClipboard(options?: { timeoutMs?: number }): UseClipboardResult {
+  const timeout = options?.timeoutMs ?? 2000
   const copied = signal(false)
   const text = signal('')
   let timer: ReturnType<typeof setTimeout> | undefined

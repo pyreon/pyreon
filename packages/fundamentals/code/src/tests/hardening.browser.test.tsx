@@ -152,12 +152,12 @@ describe('@pyreon/code hardening', () => {
     editor.dispose()
   })
 
-  it('diagnoses both vim and emacs at once in dev', async () => {
+  it('uses Vim when both vim and emacs are set, and says so in development', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const editor = createEditor({ value: 'x', vim: true, emacs: true })
     await mounted(editor)
     await (editor as unknown as { _mount: (e: HTMLElement) => Promise<void> })._mount(document.createElement('div'))
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('vim') && String(c[0]).includes('emacs'))).toBe(true)
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/`emacs: true` has no effect.*The editor uses the Vim keys/))
     warn.mockRestore()
     editor.dispose()
   })

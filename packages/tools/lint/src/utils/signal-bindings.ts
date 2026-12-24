@@ -85,3 +85,34 @@ export function collectSignalBindings(program: any): SignalBindings {
 
   return { signals, otherBound }
 }
+
+/** Every name a node binds, also those that cannot be a signal: an enum, or a function expression inside itself. */
+function allBindingsOf(node: any): any[] {
+  switch (node.type) {
+    case 'VariableDeclaration':
+      return node.declarations.map((decl: any) => decl.id)
+    case 'FunctionExpression':
+    case 'ClassExpression':
+      return [node.id, ...otherBindingsOf(node)]
+    case 'TSEnumDeclaration':
+    case 'TSModuleDeclaration':
+    case 'TSImportEqualsDeclaration':
+      return [node.id]
+  }
+
+  return otherBindingsOf(node)
+}
+
+/** How many times the file binds `name`, in any scope. */
+export function countBindings(program: any, name: string): number {
+  let count = 0
+  walkSubtree(program, (node) => {
+    for (const pattern of allBindingsOf(node)) {
+      const names = new Set<string>()
+      addPatternNames(pattern, names)
+      if (names.has(name)) count++
+    }
+  })
+
+  return count
+}

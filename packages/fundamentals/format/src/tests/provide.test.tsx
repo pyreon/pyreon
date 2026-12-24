@@ -162,10 +162,18 @@ describe('provideLocale', () => {
     done()
   })
 
-  it('validates static tags and zones', () => {
+  it('a bad tag or zone, as a string or an accessor, formats with en and UTC instead of throwing', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(() => provideLocale('en_US')).toThrow(/\[Pyreon\] provideLocale\(\): "en_US" is not a valid BCP 47/)
-    expect(() => provideTimeZone('Nope/Zone')).toThrow(/\[Pyreon\] provideTimeZone\(\): .*IANA/)
+    const Bad = (props: { tag: string | (() => string); zone: string | (() => string) }) => {
+      provideLocale(props.tag)
+      provideTimeZone(props.zone)
+      return h('span', null, () => format.formatDate(Date.UTC(2026, 0, 1, 23, 30), { dateStyle: 'long' }))
+    }
+    const { root, done } = render(h('div', null, h(Bad, { tag: 'not a tag', zone: 'Nope/Zone' }), h(Bad, { tag: () => '', zone: () => '' })))
+
+    expect([...root.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['January 1, 2026', 'January 1, 2026'])
+    expect(warn).toHaveBeenCalledTimes(4)
+    done()
     warn.mockRestore()
   })
 

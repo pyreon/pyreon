@@ -13,7 +13,7 @@ import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateLoaderData, prefetchLoaderData, serializeLoaderData } from '../loader'
-import { queryReadKeys, RouterProvider, RouterView, useLoaderData } from '../index'
+import { defineSearch, queryReadKeys, RouterProvider, RouterView, useLoaderData } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { LoaderContext, RouteRecord, Router, RouterInstance } from '../types'
 
@@ -151,19 +151,22 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(cache().size).toBe(6)
   })
 
-  it('validated values are never serialised: a Set-valued search cannot collide', async () => {
+  it('a search JSON has no exact text for is keyed on the address: two Sets cannot collide', async () => {
     const seen: string[] = []
+    const search = (raw: Record<string, string>) => ({ tags: new Set((raw.tags ?? '').split(',')) })
     const routes: RouteRecord[] = [
       home,
       {
         path: '/tags',
         component: () => h('p', null, 'tags'),
-        validateSearch: (raw: Record<string, string>) => ({ tags: new Set((raw.tags ?? '').split(',')) }),
-        loader: async ({ query }) => {
-          seen.push(query.tags ?? '')
-          return query.tags
+        search: defineSearch(search),
+        loader: async (ctx: LoaderContext<typeof search>) => {
+          const tags = [...ctx.search.tags].join()
+          seen.push(tags)
+
+          return tags
         },
-      } as RouteRecord,
+      },
     ]
     start(routes, '/')
     await router!.push('/tags?tags=a')

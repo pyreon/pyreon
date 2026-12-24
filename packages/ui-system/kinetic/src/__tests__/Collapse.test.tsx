@@ -245,7 +245,7 @@ describe('Collapse', () => {
 
     setupCollapse({
       show,
-      timeout: 800,
+      timeoutMs: 800,
       onAfterLeave,
       children: h('div', null, 'Hello') as VNode,
     })
@@ -472,7 +472,7 @@ const setupCollapseRenderer = (props: {
     htmlProps: {},
     show: props.show,
     appear: props.appear,
-    timeout: props.timeout,
+    timeoutMs: props.timeout,
     transition: props.transition,
     callbacks: (props.callbacks ?? {}) as Record<string, () => void>,
     children: props.children ?? child,
@@ -668,10 +668,10 @@ describe('CollapseRenderer', () => {
     expect(wrapperEl.style.height).toBe('200px')
   })
 
-  it('uses config.timeout as fallback', () => {
+  it('uses config.timeoutMs as fallback', () => {
     const show = signal(false)
     const onAfterEnter = vi.fn()
-    const config = makeCollapseConfig({ timeout: 400 })
+    const config = makeCollapseConfig({ timeoutMs: 400 })
 
     setupCollapseRenderer({
       config,

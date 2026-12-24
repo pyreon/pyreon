@@ -4,7 +4,7 @@ import { sanitizeStyle } from '../sanitize'
  * The ONE sanitising funnel every style-position value in the `html` and
  * `email` renderers goes through.
  *
- * PR #3435 guarded `TableColumn.width` breaking out of a `style` attribute.
+ * PR #3435 guarded `DocTableColumn.width` breaking out of a `style` attribute.
  * The FIELD was fixed; the CLASS was not — every adjacent value in the same
  * template literals (`col.align`, `thickness`, `spacer.height`, the button's
  * `align`/`padding`/`borderRadius`, and in `email` the whole of `heading`,

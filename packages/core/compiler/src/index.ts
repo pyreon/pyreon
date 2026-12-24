@@ -50,5 +50,5 @@ export {
   stripRouteExtension,
 } from './fs-route-convention'
 // Island auto-name derivation — shared by `@pyreon/vite-plugin`'s
-// injectIslandNames / scanIslandDeclarations and the project scanner.
+// `island-calls.ts` and the project scanner.
 export { deriveIslandName, fnv1a6, islandRelPath } from './island-naming'

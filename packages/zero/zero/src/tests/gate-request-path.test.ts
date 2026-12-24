@@ -11,6 +11,7 @@
  * An endpoint the pipeline mounts without a row here fails twice: `ENDPOINTS`
  * is a `Record` over every kind (typecheck), and the mounted chain is counted.
  */
+import { brotliDecompressSync } from 'node:zlib'
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
@@ -283,9 +284,10 @@ describe('every endpoint the pipeline mounts is in the table', () => {
       config: { ...(base ? { base } : {}), i18n: { locales: ['en', 'de'], defaultLocale: 'en' } },
     })
     expect([...(pipeline.endpoints ?? [])].sort()).toEqual(Object.keys(ENDPOINTS).sort())
-    // The canonical path, the gates, and the base strip under a base. An
-    // endpoint pushed onto the chain without naming its page is one too many.
-    const fixed = base === '' ? 2 : 3
+    // Compression, the security headers, the canonical path, the gates, and the
+    // base strip under a base. An endpoint pushed onto the chain without naming
+    // its page is one too many.
+    const fixed = base === '' ? 4 : 5
     expect(pipeline.middleware).toHaveLength(fixed + Object.keys(ENDPOINTS).length)
   })
 })
@@ -597,8 +599,8 @@ describe('for more than one URL, only middleware that can depend on it runs agai
     expect(await chain([mark('path', (ctx) => ctx.url), consumes, mark('after')], action())).toEqual(['path', 'token', 'after', 'path', 'after'])
   })
 
-  it('an app that calls the built-in middleware itself reaches its own rule', async () => {
-    const [log, compress] = [loggerMiddleware({ format: () => null }), compressionMiddleware()]
+  it('an app that calls the built-in middleware itself reaches its own rule, and compresses once', async () => {
+    const [log, compress] = [loggerMiddleware({ format: () => null }), compressionMiddleware({ threshold: 0 })]
     const auth: Middleware = () => new Response('sign in', { status: 401 })
     const chains: Middleware[] = [
       (ctx) => log(ctx) ?? compress(ctx) ?? auth(ctx),
@@ -609,10 +611,31 @@ describe('for more than one URL, only middleware that can depend on it runs agai
         return auth(ctx)
       },
     ]
-    for (const middleware of chains) {
-      for (const req of [request('/admin/area'), action()]) {
-        expect((await createServer({ routes, middleware: [middleware], config: { mode: 'ssr', ssr: { mode: 'string' } } })(req)).status).toBe(401)
+    const headers = { 'accept-encoding': 'br' }
+    /** Status, coding, `Vary` and text of each answer; the text decoded once. */
+    const answers = async (own: ZeroConfig = {}) => {
+      const all: unknown[][] = []
+      for (const middleware of chains) {
+        const app = createServer({ routes, middleware: [middleware], config: { mode: 'ssr', ssr: { mode: 'string' }, ...own } })
+        for (const req of [request('/admin/area', { headers }), request('/_zero/actions/path_area_action', { ...json, headers: { ...json.headers, ...headers } })]) {
+          const res = await app(req)
+          const coding = res.headers.get('content-encoding')
+          const body = Buffer.from(await res.arrayBuffer())
+          all.push([res.status, coding, res.headers.get('vary'), (coding === 'br' ? brotliDecompressSync(body) : body).toString()])
+        }
       }
+
+      return all
+    }
+    const once = [401, 'br', 'Accept-Encoding', 'sign in']
+    // What the message says to do, which development gives when both compress.
+    expect(await answers({ compression: false })).toEqual([once, once, once, once])
+    // A deployed app that still has both: its own compression takes over.
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(await answers()).toEqual([once, once, once, once])
+    } finally {
+      vi.unstubAllEnvs()
     }
     expect(reached).toEqual([])
   })
@@ -892,7 +915,7 @@ describe("zero's own middleware agrees", () => {
       routes,
       apiRoutes,
       serverIslands: { secret: SECRET },
-      middleware: [rateLimitMiddleware({ max: 1, include, keyFn: () => 'one' })],
+      middleware: [rateLimitMiddleware({ max: 1, include, key: () => 'one' })],
       config: { mode: 'ssr', ssr: { mode: 'string' }, ...(base ? { base } : {}) },
     })
 
@@ -930,7 +953,7 @@ describe("zero's own middleware agrees", () => {
     const twice = async (exclude: string, req: () => Request) => {
       const handler = createServer({
         routes,
-        middleware: [rateLimitMiddleware({ max: 1, exclude: [exclude], keyFn: () => 'one' })],
+        middleware: [rateLimitMiddleware({ max: 1, exclude: [exclude], key: () => 'one' })],
         config: { mode: 'ssr', ssr: { mode: 'string' }, base: '/app' },
       })
 
@@ -956,7 +979,7 @@ describe("zero's own middleware agrees", () => {
     // Posted to another page, it is gated for both pages and counted once.
     const everywhere = createServer({
       routes,
-      middleware: [rateLimitMiddleware({ max: 1, keyFn: () => 'one' })],
+      middleware: [rateLimitMiddleware({ max: 1, key: () => 'one' })],
       config: { mode: 'ssr', ssr: { mode: 'string' } },
     })
     expect((await everywhere(post('/public?_action=path_area_action'))).status).toBe(200)
@@ -972,7 +995,7 @@ describe("zero's own middleware agrees", () => {
   ])('rateLimitMiddleware({ exclude }): %s', async (_label, rules, path, second) => {
     const handler = createServer({
       routes,
-      middleware: [rateLimitMiddleware({ max: 1, ...rules, keyFn: () => 'one' })],
+      middleware: [rateLimitMiddleware({ max: 1, ...rules, key: () => 'one' })],
       config: { mode: 'ssr', ssr: { mode: 'string' } },
     })
     const send = async () => (await handler(path.includes('?') ? post(path) : request(path, json))).status

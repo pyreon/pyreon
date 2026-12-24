@@ -134,7 +134,7 @@ const ApiBaseCtx = createContext('/api')
 
 export function ApiProvider(props: { base: string; children?: VNodeChild }) {
   provide(ApiBaseCtx, props.base)
-  return props.children
+  return () => props.children
 }
 nativeCompat(ApiProvider)
 

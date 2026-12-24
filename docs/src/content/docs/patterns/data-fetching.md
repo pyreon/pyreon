@@ -9,7 +9,7 @@ seeAlso: [signal-writes, form-fields]
 Pass query options as a **function** (not an object) so signal reads inside track automatically:
 
 ```tsx
-import { defineQueryClient, useQuery, useMutation, QueryClientProvider, QueryClient } from '@pyreon/query'
+import { defineQueryClient, useQuery, QueryClientProvider, QueryClient } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 
 // One client for the app; request-scoped on the server (see /docs/query).
@@ -64,7 +64,7 @@ function DeleteButton(props: { id: string }) {
 
 ## Key differences from TanStack Query
 
-- `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take options as a **function** — changing a tracked signal re-runs the observer options and refetches.
+- `useQuery` / `useInfiniteQuery` / `useQueries` take options as a **function** — changing a tracked signal re-runs the observer options and refetches.
 - `useMutation` options are a plain **object** — mutations fire imperatively via `.mutate(...)`, so there's nothing to track.
 - Every query field is a fine-grained `Signal<T>` — reading `user.data()` does not subscribe to `user.error()` or `user.isFetching()`.
 - `useMutation({ invalidates: [...] })` auto-invalidates keys on success, preserving user `onSuccess`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changesetBumps, changesetProblems } from '../../../../../scripts/check-breaking-changeset-codemod'
+import { changesetBumps, changesetProblems, undocumentedCodemods } from '../../../../../scripts/check-breaking-changeset-codemod'
 
 const CM = new Map<string, readonly string[]>([
   ['zero-remove-vite-option', ['@pyreon/zero']],
@@ -40,5 +40,10 @@ describe('check-breaking-changeset-codemod', () => {
     expect(changesetProblems('a.md', cs(z, 'Upgrade: manual — see docs'), CM)[0]).toContain('at least 20')
     expect(changesetProblems('a.md', cs(z, 'Upgrade: maybe'), CM)[0]).toContain('unrecognised')
     expect(changesetProblems('a.md', cs(z, 'Upgrade: none\nUpgrade: none'), CM)[0]).toContain('more than one')
+  })
+
+  it('names the codemods without a row in the docs table; a mention in a sentence is not a row', () => {
+    const page = '| Id | Since |\n| --- | --- |\n| `one-thing` | 0.52.0 |\n\nRun `other-thing` by hand.\n'
+    expect(undocumentedCodemods(['one-thing', 'other-thing'], page)).toEqual(['other-thing'])
   })
 })

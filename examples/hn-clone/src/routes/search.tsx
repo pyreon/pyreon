@@ -114,8 +114,7 @@ export default function SearchPage() {
   const uniqueAuthorCount = count(uniqueAuthors as never)
 
   // ── Keyboard shortcuts on the search input ─────────────────────────────
-  // useEventListener(event, handler, options, target) — target is the 4th
-  // positional arg; we default to window so DOM-level keydown is captured.
+  // Without a `target` in the options it listens on window, so DOM-level keydown is captured.
   useEventListener('keydown', (e) => {
     if (!focused()) return
     if (e.key === 'Escape') {

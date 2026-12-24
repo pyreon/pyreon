@@ -284,7 +284,7 @@ Features:
                            (explicit list — overrides --preset entirely)
   --with-<feature>         atomic add — e.g. --with-store --with-i18n
   --no-<feature>           atomic remove — e.g. --no-forms
-  --integrations <csv>     supabase,email
+  --integrations <csv>     supabase,email (each needs an account; leave it out for neither)
   --ai <csv>               mcp,claude,cursor,copilot,agents
 
 Other:

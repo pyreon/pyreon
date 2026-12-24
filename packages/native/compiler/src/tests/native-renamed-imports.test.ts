@@ -50,7 +50,7 @@ export function App() {
     }
   })
   // Swift renames a file binding that shadows a runtime name (`Text` → `Text_`, swift-reserved-rename.ts) before the
-  // parse, so the alias lowers. Kotlin has no such rename (#5301): the clash is named instead of emitted silently.
+  // parse, so the alias lowers. Kotlin has no such rename (#5301): the build stops at the element.
   it('a rename whose exported name the file binds to something else: lowered on Swift, named on Kotlin', () => {
     const src = `import { Text as Label } from '@pyreon/primitives'
 function Text() { return <Label>x</Label> }
@@ -58,6 +58,8 @@ export function App() { return <Text /> }`
     const swift = transform(src, { target: 'swift' })
     expect(swift.warnings).toEqual([])
     expect(swift.code).toContain('struct Text_: View {\n  var body: some View {\n    Text("x")')
-    expect(transform(src, { target: 'kotlin' }).warnings.join('\n')).toContain('`Text as Label` is imported from @pyreon/primitives, but this file also binds `Text`')
+    expect(() => transform(src, { target: 'kotlin' })).toThrow('`<Text>` is a component of this app with the name of a built-in element')
+    // No element uses the file's own `Text` here: a warning is enough.
+    expect(transform(src.replace('<Text />', '<Label>y</Label>'), { target: 'kotlin' }).warnings.join('\n')).toContain('`Text as Label` is imported from @pyreon/primitives, but this file also binds `Text`')
   })
 })

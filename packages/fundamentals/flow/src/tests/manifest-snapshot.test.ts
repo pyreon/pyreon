@@ -111,7 +111,7 @@ describe('gen-docs — flow snapshot', () => {
       >
       > **Effective dimensions**: Every geometry consumer (edges, layout(), fitView, snap lines, minimap, culling) resolves node size as explicit width/height → MEASURED rendered box → 150×40 default. Nodes need no explicit sizes in the browser; explicit sizes override the measurement, and headless \`computeLayout\` (no DOM) sees explicit-or-default only.
       >
-      > **Theming**: All renderer colors go through \`--pyreon-flow-*\` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; SVG colors are applied via \`style\` (never presentation attributes, where \`var()\` is invalid).
+      > **Theming**: All renderer colors go through \`--pyreon-flow-*\` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; accent, background, text and border follow the shared \`--pyreon-accent\`, \`--pyreon-bg\`, \`--pyreon-fg\` and \`--pyreon-border\` when the flow variable is not set; SVG colors are applied via \`style\` (never presentation attributes, where \`var()\` is invalid).
       "
     `)
   })

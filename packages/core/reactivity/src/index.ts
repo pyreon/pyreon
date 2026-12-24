@@ -80,6 +80,15 @@ export {
 } from './effect'
 export { reconcile } from './reconcile'
 export {
+  type RegisterResetOptions,
+  registerReset,
+  type ResetFn,
+  type ResetOptions,
+  resetScope,
+  resetSignal,
+} from './reset'
+export type { ResetScope } from './reset-kit'
+export {
   type LinkedOptions,
   type LinkedPrevious,
   type LinkedSignal,

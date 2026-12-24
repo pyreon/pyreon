@@ -73,6 +73,7 @@ import {
   _suspendSubscriber,
   _unbound,
 } from '@pyreon/reactivity/internal'
+import type { ActionContext, MutationInfo, OnActionCallback, StoreApi, StorePlugin, SubscribeCallback } from './types'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/store
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -94,73 +95,16 @@ import {
   extractParseFn,
   formatIssues,
   type InferSchema,
-  type SchemaIssue,
+  type FieldIssue,
 } from '@pyreon/validation'
 
 export { setRegistryProvider as setStoreRegistryProvider } from './registry'
 export { dehydrateStores, hydrateStores } from './hydration'
+export type { ActionContext, MutationInfo, OnActionCallback, StoreApi, StorePlugin, SubscribeCallback } from './types'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry } from './registry'
 import { consumeHydration, SSR } from './hydration'
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-export interface MutationInfo {
-  readonly storeId: string
-  readonly type: 'direct' | 'patch'
-  readonly events: { key: string; newValue: unknown; oldValue: unknown }[]
-  /**
-   * A plain snapshot of every state field. LAZY: built on first read and
-   * cached on the mutation, so a subscriber that only looks at `events` (or at
-   * nothing) never pays for it. Read it inside the callback — it reflects the
-   * store at the moment it is first read.
-   */
-  readonly state: Record<string, unknown>
-}
-
-export type SubscribeCallback = (mutation: MutationInfo) => void
-
-export interface ActionContext {
-  name: string
-  storeId: string
-  args: unknown[]
-  after: (cb: (result: unknown) => void) => void
-  onError: (cb: (error: unknown) => void) => void
-}
-
-export type OnActionCallback = (context: ActionContext) => void
-
-/**
- * Global store plugin. Runs once per store at first creation. May return a
- * cleanup function — it runs when that store's `dispose()` is called (for
- * tearing down external resources the plugin attached: sync loops, timers,
- * server connections). Reactive primitives (`effect`/`computed`) created
- * inside a plugin body are owned by the store's scope and disposed
- * automatically — no cleanup needed for those.
- */
-export type StorePlugin = (api: StoreApi<Record<string, unknown>>) => void | (() => void)
-
-/** The structured result returned by every store hook. */
-export interface StoreApi<T> {
-  /** The user-defined store state, computeds, and actions. */
-  store: T
-  /** Store identifier. */
-  id: string
-  /** Read-only snapshot of all signal values. */
-  readonly state: Record<string, unknown>
-  /** Batch-update multiple signals (object form) or direct access (function form). */
-  patch(partialState: Record<string, unknown>): void
-  patch(fn: (state: Record<string, any>) => void): void
-  /** Subscribe to state mutations. Returns an unsubscribe function. */
-  subscribe(callback: SubscribeCallback, options?: { immediate?: boolean }): () => void
-  /** Intercept action calls. Returns an unsubscribe function. */
-  onAction(callback: OnActionCallback): () => void
-  /** Reset all signals to their initial values. */
-  reset(): void
-  /** Teardown: unsubscribe all listeners and remove from registry. */
-  dispose(): void
-}
 
 // ─── Detection helpers ───────────────────────────────────────────────────────
 
@@ -180,10 +124,14 @@ function isSignalLike(v: unknown): v is SignalLike {
 
 // ─── Plugin system ───────────────────────────────────────────────────────────
 
-const _plugins: StorePlugin[] = []
+// Each registration has its own identity: removing one registration of a plugin
+// added twice removes exactly that one (identity-based removal, never
+// position-based — leak class A).
+const _plugins = new Set<{ readonly plugin: StorePlugin }>()
 
 /**
  * Register a global store plugin. Plugins run when a store is first created.
+ * One that a plugin registers also runs for the store that is being created.
  * Returns a function that unregisters THIS registration (idempotent) — stores
  * already created keep whatever the plugin attached; later stores skip it.
  *
@@ -192,14 +140,11 @@ const _plugins: StorePlugin[] = []
  * remove() // e.g. in a test's afterEach, or on HMR dispose
  */
 export function addStorePlugin(plugin: StorePlugin): () => void {
-  // Wrap so each registration has its own identity: removing one registration
-  // of a plugin added twice removes exactly that one (identity-based removal,
-  // never position-based — leak class A).
-  const entry: StorePlugin = (api) => plugin(api)
-  _plugins.push(entry)
+  const entry = { plugin }
+  _plugins.add(entry)
+
   return () => {
-    const i = _plugins.indexOf(entry)
-    if (i !== -1) _plugins.splice(i, 1)
+    _plugins.delete(entry)
   }
 }
 
@@ -217,6 +162,13 @@ export interface StoreOptions {
    * starts from its own `setup()` values.
    */
   readonly ssr?: boolean
+  /**
+   * Whether the store belongs to the signed-in user. Default `true`:
+   * `resetScope('user')` (from `@pyreon/reactivity`) ends it at sign-out, and
+   * the next user starts from `setup()`. Set `false` for state every user of
+   * the browser shares, such as a theme or a feature flag.
+   */
+  readonly perUser?: boolean
 }
 
 // ─── Schema-driven store types (Tier A.1 + A.2) ──────────────────────────────
@@ -224,7 +176,7 @@ export interface StoreOptions {
 // Schema-detection types + helpers live in `@pyreon/validation`. We
 // re-export the public types so consumers of `@pyreon/store` don't have
 // to add a second import line. Same shape, identical semantics.
-export type { InferSchema, SchemaIssue, SchemaParseResult } from '@pyreon/validation'
+export type { InferSchema, FieldIssue, SchemaParseResult } from '@pyreon/validation'
 
 /**
  * Map a parsed-output type to a record of per-field signals — what the
@@ -270,9 +222,11 @@ export interface SchemaStoreConfig<S, U extends Record<string, unknown> = Record
    * Custom validation-error handler. Called instead of throwing when set.
    * Receives the schema issues + which operation failed.
    */
-  readonly onValidationError?: (issues: SchemaIssue[], op: 'set' | 'patch' | 'init') => void
+  readonly onValidationError?: (issues: FieldIssue[], op: 'set' | 'patch' | 'init') => void
   /** Include this store in the SSR state payload. Default `true` — see `StoreOptions.ssr`. */
   readonly ssr?: boolean
+  /** Whether the store belongs to the signed-in user. Default `true` — see `StoreOptions.perUser`. */
+  readonly perUser?: boolean
 }
 
 /**
@@ -497,7 +451,7 @@ export function defineStore<T extends Record<string, unknown>>(
         'goes to defineSchemaStore(id, config) from @pyreon/store.',
     )
   }
-  return defineSetupStore(id, setup, options?.ssr !== false) as () => StoreApi<T>
+  return defineSetupStore(id, setup, options) as () => StoreApi<T>
 }
 
 /**
@@ -640,7 +594,7 @@ export function defineSchemaStore(
     }
 
     return { ...perFieldSignals, ...userResult }
-  }, config.ssr !== false)
+  }, config)
 
   // ── Validated `set` + `patch` wrappers ──────────────────────────────────
   let cachedInner: StoreApi<Record<string, unknown>> | null = null
@@ -768,7 +722,7 @@ const _warnedRedefinedIds = new Set<string>()
 function defineSetupStore<T extends Record<string, unknown>>(
   id: string,
   setup: () => T,
-  ssr = true,
+  { ssr = true, perUser }: StoreOptions = {},
 ): () => StoreApi<T> {
   return function useStore(): StoreApi<T> {
     const registry = getRegistry()
@@ -814,6 +768,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // ignores the server snapshot, and before any page writer can read the
     // registry (see `SSR` in hydration.ts).
     ;(api as { [SSR]?: boolean })[SSR] = ssr
+    api.perUser = perUser
     registry.set(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
@@ -914,6 +869,9 @@ class SetupStore<T extends Record<string, unknown>> {
   // Key → index for `patch`; LAZY — most stores never call object-form patch.
   declare _keyIndex: Map<string, number> | null | undefined
 
+  // `false`: `resetScope('user')` leaves the store alone (see `StoreOptions.perUser`).
+  declare perUser: boolean | undefined
+
   // ─── subscribe infrastructure (all lazy) ────────────────────────────────
   _subscribers: Set<SubscribeCallback> | null = null
   // The subscriber when there is exactly ONE (the common case: a devtools
@@ -946,6 +904,9 @@ class SetupStore<T extends Record<string, unknown>> {
   // sole-subscriber suspend fast path while it is UNCHANGED — a mid-patch side
   // effect that rewires the detectors falls back to the per-listener suspend.
   _detectorEpoch = 0
+
+  // How many emits are running (a subscriber may write, which emits again).
+  _emitting = 0
 
   _actionListeners: Set<OnActionCallback> | null = null
   declare _pluginCleanups: (() => void)[] | null | undefined
@@ -1003,12 +964,21 @@ class SetupStore<T extends Record<string, unknown>> {
     // Run plugins — errors in one plugin should not break store creation,
     // but they must be visible in dev mode so developers can diagnose.
     // Fast path: most apps register zero plugins.
-    if (_plugins.length > 0) {
+    if (_plugins.size > 0) {
       // Plugins run inside the store's scope too: effects/computeds a plugin
       // creates are disposed with the store, and a plugin-returned cleanup
       // function runs on `dispose()`.
       scope.runInScope(() => {
-        for (const plugin of _plugins) {
+        // A plugin may remove itself, or install another one: the walk of the
+        // live Set skips nobody, and runs the new one for this store too. A
+        // function that has run is not run again because it was added during the
+        // walk, so a plugin that installs itself again does not run without end.
+        const known = new Set(_plugins)
+        const ran = new Set<StorePlugin>()
+        for (const entry of _plugins) {
+          const { plugin } = entry
+          if (!known.has(entry) && ran.has(plugin)) continue
+          ran.add(plugin)
           // O(stores × plugins) is INHERENT: plugins are side-effecting
           // per-instance initializers (they attach behavior to THIS api
           // object), so each fresh store must run each plugin.
@@ -1068,6 +1038,18 @@ class SetupStore<T extends Record<string, unknown>> {
   // subscriber can never leak into the snapshot another one reads; a sole
   // subscriber gets it lazily (never built if never read).
   _emitToSubscribers(mutation: Mutation): void {
+    this._emitting++
+    try {
+      this._emit(mutation)
+    } finally {
+      // The unsubscribe function leaves the detectors in place during an emit: a
+      // sole subscriber that subscribes again would get new ones, which take the
+      // values a running batch has already written as the old values.
+      if (--this._emitting === 0 && this._subscribers?.size === 0) this._deactivateSignalSubs()
+    }
+  }
+
+  _emit(mutation: Mutation): void {
     const sole = this._sole
     if (sole !== null) {
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.subscribeNotify')
@@ -1076,7 +1058,11 @@ class SetupStore<T extends Record<string, unknown>> {
     }
     const subs = this._subscribers as Set<SubscribeCallback>
     mutation._snapshot()
-    for (const cb of subs) {
+    // A subscriber may change the set: one that is added waits for the next
+    // mutation (or a re-subscribe would be visited without end), one that is
+    // removed before its turn is not called.
+    for (const cb of [...subs]) {
+      if (!subs.has(cb)) continue
       // Fan-out per notification × subscriber. High count under stress means
       // user code is over-subscribing.
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.subscribeNotify')
@@ -1154,7 +1140,9 @@ class SetupStore<T extends Record<string, unknown>> {
         onError: (cb) => errorCbs.push(_bound(cb)),
       }
 
-      for (const listener of actionListeners) {
+      // Same rule as in `_emitToSubscribers`, from the next action on.
+      for (const listener of [...actionListeners]) {
+        if (!actionListeners.has(listener)) continue
         if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.actionListenerNotify')
         listener(context)
       }
@@ -1348,10 +1336,11 @@ class SetupStore<T extends Record<string, unknown>> {
         this._patchDepth--
         if (this._patchDepth === 0) {
           this._patchInProgress = false
-          if (this._patchEvents.length > 0) {
-            this._emitToSubscribers(new Mutation(this, 'patch', this._patchEvents))
-          }
+          // Take the buffer BEFORE the emit: a subscriber that patches again
+          // starts an empty one, and one that throws leaves nothing behind.
+          const events = this._patchEvents
           this._patchEvents = EMPTY_EVENTS
+          if (events.length > 0) this._emitToSubscribers(new Mutation(this, 'patch', events))
         }
       }
     }
@@ -1379,7 +1368,9 @@ class SetupStore<T extends Record<string, unknown>> {
       this._syncSole()
       // Tear the per-signal subscriptions back down once the last store
       // subscriber leaves, restoring the fast unsubscribed-write path.
-      if (subscribers === null || subscribers.size === 0) this._deactivateSignalSubs()
+      if (this._emitting === 0 && (subscribers === null || subscribers.size === 0)) {
+        this._deactivateSignalSubs()
+      }
     }
   }
 
@@ -1440,7 +1431,7 @@ class SetupStore<T extends Record<string, unknown>> {
     this._actionListeners?.clear()
     // Stop the store-owned scope — disposes every computed/effect created
     // inside setup() and plugin bodies (idempotent).
-    this._scope.stop()
+    this._scope.dispose()
     // Identity-checked: after `resetStore(id)` + a re-create, the registry
     // entry for `id` is a DIFFERENT, live store. A stale handle's `dispose()`
     // must not evict it.

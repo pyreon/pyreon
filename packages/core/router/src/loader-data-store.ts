@@ -13,7 +13,7 @@ import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 export function setLoaderData(
   router: RouterInstance,
   record: RouteRecord,
-  route: Pick<ResolvedRoute, 'params' | 'query'>,
+  route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>,
   value: unknown,
 ): void {
   router._loaderData.set(record, value)
@@ -30,7 +30,7 @@ export function setLoaderData(
 export function mayStorePrefetched(
   router: RouterInstance,
   record: RouteRecord,
-  route: Pick<ResolvedRoute, 'params' | 'query'>,
+  route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>,
 ): boolean {
   const shown = router.currentRoute()
 

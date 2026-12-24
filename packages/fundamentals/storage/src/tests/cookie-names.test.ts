@@ -14,7 +14,7 @@ function read(header: string, key: string): string {
   _resetRegistry()
   setCookieSource(() => header)
 
-  return useCookie(key, 'default', { deserializer: (raw) => raw })()
+  return useCookie(key, 'default', { deserialize: (raw) => raw })()
 }
 
 afterEach(() => {

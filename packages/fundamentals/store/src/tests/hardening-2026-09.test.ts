@@ -53,6 +53,14 @@ describe('defineStore({ ssr: false }) — excluded from the SSR payload', () => 
     expect(dehydrateStores()).toEqual({})
   })
 
+  it.each([['null', null], ['0', 0], ["''", '']])('nor is one whose untyped code says %s instead of false', (_name, ssr) => {
+    const options = { ssr: ssr as unknown as boolean }
+    defineStore('session', () => ({ token: signal('secret-token') }), options)()
+    defineSchemaStore('secret', { schema: z.object({ apiKey: z.string() }), initial: { apiKey: 'sk-live' }, ...options })()
+    defineStore('public', () => ({ n: signal(1) }), { ssr: undefined as unknown as boolean })()
+    expect(dehydrateStores()).toEqual({ public: { n: 1 } })
+  })
+
   it('an ALREADY-CREATED ssr:false store is not patched by hydrateStores', () => {
     const useLocal = defineStore('local2', () => ({ v: signal('client-default') }), {
       ssr: false,

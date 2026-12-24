@@ -43,8 +43,8 @@ export function withAnswerHeaders(response: Response, add: Headers): Response {
   return headers === undefined ? response : _copyResponse(response, headers)
 }
 
-/** `existing` with the `Vary` tokens of `add` it lacks (case-insensitive); `*` stays `*`. */
-function mergeVary(existing: string | null, add: string): string {
+/** @internal `existing` with the `Vary` tokens of `add` it lacks (case-insensitive); `*` stays `*`. */
+export function mergeVary(existing: string | null, add: string): string {
   if (existing === null || existing.trim() === '') return add
   const tokens = existing.split(',').map((t) => t.trim()).filter((t) => t !== '')
   if (tokens.includes('*')) return existing

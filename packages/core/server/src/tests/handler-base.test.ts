@@ -1,6 +1,6 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { RouterLink, RouterView } from '@pyreon/router'
+import { Link, RouterView } from '@pyreon/router'
 import { createHandler } from '../handler'
 
 // A subpath deploy (`base: '/app/'`): the handler built its per-request router
@@ -8,7 +8,7 @@ import { createHandler } from '../handler'
 // production while `/about` rendered.
 describe('createHandler — base', () => {
   const About: ComponentFn = () => h('h1', { id: 'about' }, 'About')
-  const Home: ComponentFn = () => h('div', null, h(RouterLink, { to: '/about' }, 'go'))
+  const Home: ComponentFn = () => h('div', null, h(Link, { to: '/about' }, 'go'))
   const routes = [
     { path: '/', component: Home },
     { path: '/about', component: About },

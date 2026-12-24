@@ -127,15 +127,15 @@ When the theme changes while the app runs, pass a signal: `theme={currentTheme()
 `'light'`, `'dark'` or `'system'`. It can come from a signal:
 
 ```tsx
-import type { ThemeModeInput } from '@pyreon/ui-core'
+import type { ColorModeInput } from '@pyreon/core'
 
-const mode = signal<ThemeModeInput>('system')
+const mode = signal<ColorModeInput>('system')
 
 const fixed = <PyreonUI theme={theme} mode="dark">…</PyreonUI>
 const live = <PyreonUI theme={theme} mode={mode()}>…</PyreonUI>
 ```
 
-Passing the signal itself, `mode={mode}`, works too. Without `mode`, the section has the mode of the nearest `PyreonUI` around it. At the root, that is `'light'`.
+Passing the signal itself, `mode={mode}`, works too. Without `mode`, the section has the mode of the nearest `PyreonUI` or `ColorModeProvider` around it. At the root, that is `'light'`.
 
 ### `inversed`
 
@@ -221,9 +221,15 @@ function ModeName() {
 }
 ```
 
-`mode()` works in JSX, in an effect and in an event handler. In JSX and in an effect it also follows every change.
+`mode()` works in JSX, in an effect and in an event handler. In JSX and in an effect it also follows every change. The hook itself belongs in the component: in an event handler it cannot find the `PyreonUI`, and development warns about it.
 
-Without a `PyreonUI` around the component, it follows the page and the device: see [Color Mode](/docs/core#color-mode).
+Charts, flow and the code editor read the same mode. Without a `PyreonUI` around the component, it follows the page and the device: see [Color Mode](/docs/core#color-mode).
+
+:::note{title="Upgrading from `useMode()`"}
+`useMode()` is gone. `pyreon upgrade` rewrites `useMode()` to `useColorMode()()` with the import from `@pyreon/core` where the call is directly in a component's body, its JSX or its `effect` and `onMount`. It lists every other use, and each `export *` of the two packages, with file and line and leaves it: in an event handler, a timer or after an `await`, `useMode()` always returned `'light'`, so there the function has to come from the component. A `computed` is listed too, because its first read may be in a handler.
+
+Without a provider, `useMode()` was always `'light'`; `useColorMode()` follows the page and the system, so on a dark system the first render in the browser can differ from the server's HTML ([#5474](https://github.com/pyreon/pyreon/issues/5474)).
+:::
 
 ## Read theme values
 
@@ -274,14 +280,18 @@ export function Root() {
 For the theme above, `color.accent` becomes `--px-color-accent`. What `PyreonUI` does in this mode:
 
 - The outermost `PyreonUI` keeps `data-theme="light"` or `data-theme="dark"` on `<html>` up to date in the browser.
-- A `PyreonUI` inside another one renders `<div style="display: contents" data-theme="…">` around its children. It does not change the layout.
+- A `PyreonUI` inside another one renders an element with `display: contents` and `data-theme="…"` around its children. It does not change the layout. With a `theme` of its own it also gets a class that sets the variables for this part of the page. The server writes no inline style for it, so a strict Content Security Policy does not block it.
+- A portal (a dialog, a menu, a tooltip) that is opened from inside a nested `PyreonUI` gets the same wrapper, so its content looks like the place it was opened from.
+- The variables stand in front of every other rule. A `createGlobalStyle` that sets one of them at `:root` therefore wins over the theme, also after the theme changes. To let the theme decide, put the value into the theme.
 
 Four rules for this mode:
 
 - **Call `init` before the first render**, and do not change the setting later. The packages keep results for it.
-- **Give the theme to the outermost `PyreonUI` only.** The page has one set of theme variables. A section can still have its own `mode` or `inversed`.
+- **Give all roots of a page the same theme.** An [island](/docs/island-architecture) with a `PyreonUI` of its own is a separate root. If the page has another `PyreonUI`, the island is a nested one in the HTML of the server and a root after it starts, so its theme then applies to the whole page.
 - **Theme values are text such as `var(--px-spacing-small)`**, so you cannot calculate with them in JavaScript. Use CSS: `` `calc(${t.spacing.small} * 2)` ``.
 - **Write the unit when a number needs one.** Numbers under `spacing`, `fontSize`, `headingSize`, `elementSize` and `borderRadius` become `rem`, and numbers under `borderWidth` become `px`. Under any other key, and in `mode(8, 12)`, a number stays without a unit. Write `radius: '6px'` and `mode('8px', '12px')`.
+
+Two places follow from how CSS works. A shadow root and an iframe do not have the stylesheet of the page, so a portal into one of them has no theme and no component styles there. And a portal that is opened under the outermost `PyreonUI` gets no wrapper: when its target is an element inside a nested one, its content takes the theme of that one.
 
 ### CSS-variables config options
 
@@ -317,30 +327,30 @@ export const page = (body: string, styles: string) => `<!doctype html>
 ```
 
 :::tip
-In a [zero](/docs/zero) app, set `theme: true` in the `zero()` options instead. Zero then adds its own script, which sets the same `data-theme` attribute.
+In a [zero](/docs/zero) app, set `colorMode: true` in the `zero()` options instead. Zero then adds its own script, which sets the same `data-theme` attribute.
 :::
 
 The script looks for the mode in this order:
 
 1. a saved choice, `'light'` or `'dark'`, in `localStorage` under `zero-theme`
-2. `'dark'`, when the device is set to dark
-3. `fallback`
+2. the setting of the device, `'dark'` or `'light'`
+3. `fallback`, in a browser that cannot tell the setting of the device
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `attribute` | the one from `init`, or `'data-theme'` | The attribute to set |
 | `storageKey` | `'zero-theme'` | The `localStorage` key of the saved choice |
-| `fallback` | `'light'` | The mode when nothing is saved and the device is not set to dark |
+| `fallback` | `'light'` | The mode when nothing is saved and the browser cannot tell the setting of the device |
 
 `PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and start your `mode` from it. Otherwise `PyreonUI` replaces the attribute when the app starts:
 
 ```ts title="src/mode.ts"
+import type { ColorModeInput } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
-import type { ThemeModeInput } from '@pyreon/ui-core'
 
 const saved = isClient ? localStorage.getItem('zero-theme') : null
 
-export const mode = signal<ThemeModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
+export const mode = signal<ColorModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
 
 export function chooseMode(next: 'light' | 'dark') {
   mode.set(next)
@@ -415,19 +425,18 @@ set({}, 'a.b', 1) // { a: { b: 1 } }
 - `omit` and `pick` work on component props: a prop that follows a signal still does so in the copy. `omit` also takes a `Set` of names.
 - `get`, `set` and `merge` ignore the keys `__proto__`, `prototype` and `constructor`, so a path from outside cannot change the prototype of all objects.
 
-### Comparison Helpers
+### Empty Check
 
 ```ts
-import { isEmpty, isEqual } from '@pyreon/ui-core'
+import { isEmpty } from '@pyreon/ui-core'
 
-isEqual({ a: [1, 2] }, { a: [1, 2] }) // true
 isEmpty({}) // true
 isEmpty([]) // true
 isEmpty(null) // true
 isEmpty({ a: 1 }) // false
 ```
 
-Use `isEqual` for plain objects, arrays and simple values, not for `Date`, `Map` or `Set`. Use `isEmpty` for objects and arrays. It returns `true` for everything else, such as a string.
+Use `isEmpty` for objects and arrays. It returns `true` for everything else, such as a string.
 
 ### Throttle
 
@@ -461,14 +470,13 @@ shout('hi') // 'HI!'
 
 ### Stable Values
 
-To keep one and the same object while its content stays equal, give `isEqual` to a computed:
+To keep one and the same object while its content stays equal, tell a computed what equal means:
 
 ```ts
 import { computed, signal } from '@pyreon/reactivity'
-import { isEqual } from '@pyreon/ui-core'
 
 const status = signal('open')
-const filter = computed(() => ({ status: status() }), { equals: isEqual })
+const filter = computed(() => ({ status: status() }), { equals: (a, b) => a.status === b.status })
 ```
 
 ### Slot & Component Helpers
@@ -513,7 +521,7 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | Prop | Type | Description |
 | --- | --- | --- |
 | `theme` | `PyreonTheme \| (() => PyreonTheme)` | The theme. Without it, the one of the nearest `PyreonUI` around. |
-| `mode` | `ThemeModeInput \| (() => ThemeModeInput)` | `'light'`, `'dark'` or `'system'`. Without it, the mode of the nearest `PyreonUI` around, or `'light'`. |
+| `mode` | `ColorModeInput \| (() => ColorModeInput)` | `'light'`, `'dark'` or `'system'`. Without it, the mode of the nearest `PyreonUI` or `ColorModeProvider` around, or `'light'`. |
 | `inversed` | `boolean` | Swap light and dark for this section. |
 | `children` | `VNodeChild` | The content. |
 
@@ -522,7 +530,6 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | Export | Type | Description |
 | --- | --- | --- |
 | `PyreonUI` | Component | Gives the theme and the mode to its content |
-| `useMode` | Hook | The mode as a string, for a call directly in JSX or in an effect. Everywhere else use [`useColorMode()`](#usecolormode-read-the-mode) |
 | `useThemeValue` | Hook | One theme value, by path |
 | `useRootSize` | Hook | The root font size, `pxToRem` and `remToPx` |
 | `useSpacing` | Hook | A function for spacing steps |
@@ -537,14 +544,12 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | `resolveSlot` | Function | Render a content prop inside a reactive function |
 | `isPyreonComponent` | Function | Tell a component from a function that returns content |
 | `hoistNonReactStatics` | Function | Copy extra properties between components |
-| `useStableValue` | Hook | Returns the value you pass. See [Stable Values](#stable-values) for a stable object. |
 | `merge` | Function | Merge nested objects into the first one |
 | `omit` | Function | Copy an object without some keys |
 | `pick` | Function | Copy only some keys of an object |
 | `get` | Function | Read a nested value by path |
 | `set` | Function | Write a nested value by path |
 | `throttle` | Function | Limit how often a function runs |
-| `isEqual` | Function | Compare plain objects and arrays by content |
 | `isEmpty` | Function | Check for an object or array without content |
 | `HTML_TAGS` | Array | HTML tags for page content |
 | `HTML_TEXT_TAGS` | Array | HTML tags that usually hold text |
@@ -555,8 +560,8 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | --- | --- |
 | `PyreonUIProps` | Props of `PyreonUI` |
 | `PyreonTheme` | A theme: `rootSize?`, `breakpoints?` and your own keys |
-| `ThemeMode` | `'light' \| 'dark'` |
-| `ThemeModeInput` | `'light' \| 'dark' \| 'system'` |
+| `ColorMode` | `'light' \| 'dark'` |
+| `ColorModeInput` | `'light' \| 'dark' \| 'system'` |
 | `CoreContextValue` | `{ theme, mode, isDark, isLight }` |
 | `CSSEngineConnector` | The CSS engine: `css`, `styled`, `keyframes` |
 | `CssVariablesConfig` | `{ prefix?, attribute? }` |

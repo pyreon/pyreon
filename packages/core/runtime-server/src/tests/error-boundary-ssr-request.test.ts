@@ -6,20 +6,22 @@
 import { ErrorBoundary, h, registerErrorHandler } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { createErrorBoundary, SERVER_RENDER_ERROR_MESSAGE } from '@pyreon/core/internal'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _ssrNode, renderToStream, renderToString } from '../index'
 import {
   _onRequestCaughtError,
   _openHandlerScope,
   _privateHeaders,
+  _requestCaughtError,
   _requestFallbackStatus,
   _requestReportedError,
   _setStreamFlushBytes,
 } from '../internal'
 import { serverFallback } from '../server-fallback'
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await reader.read()
@@ -73,6 +75,21 @@ describe('what a caught error tells the request', () => {
     expect((await inScope(h(Status404, { fallback }, h(thrower(new Error('nf')), null)), _requestFallbackStatus)).seen).toBe(404)
     expect((await inScope(h(ErrorBoundary, { fallback }, h(thrower(new Error('x')), null)), _requestFallbackStatus)).seen).toBeUndefined()
     expect(_requestFallbackStatus()).toBeUndefined()
+  })
+
+  it('the first real error a boundary caught; none for an answer like notFound(), whatever the status', async () => {
+    quiet()
+    const answer = new Error('Not Found')
+    _markFlowControl(answer)
+    const answered = h(createErrorBoundary({ status: 404, accepts: (err) => err === answer }), { fallback }, h(thrower(answer), null))
+    const crashed = h(ErrorBoundary, { fallback: () => 'crashed' }, h(thrower(undefined), null))
+    const seen = async (node: VNodeChild): Promise<unknown> =>
+      (await inScope(node, () => [_requestFallbackStatus(), _requestCaughtError()])).seen
+
+    expect(await seen(answered)).toEqual([404, undefined])
+    // Any value can be thrown, so the error is boxed.
+    expect(await seen(h('div', null, answered, crashed))).toEqual([404, { error: undefined }])
+    expect(_requestCaughtError()).toBeUndefined()
   })
 
   it("a status boundary inside a part an enclosing boundary dropped does not count", async () => {

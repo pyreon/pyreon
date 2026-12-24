@@ -3,8 +3,10 @@ import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { cacheControlRuntime } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
-import { bunStaticResponseRuntime, precompressStaticFiles } from './precompress'
-import { stageClientThenServer } from './stage'
+import { writeSecurityHeadersFile } from './host-headers'
+import { bunStaticResponseRuntime, precompressOptions, precompressStaticFiles } from './precompress'
+import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
+import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 
@@ -26,10 +28,9 @@ export interface BunAdapterOptions {
    */
   scheduler?: boolean
   /**
-   * Opt-in: write `.br` / `.gz` siblings of compressible client files at
-   * build time and serve the best one the client accepts (Bun does not
-   * compress responses). Cost and header effects as
-   * `NodeAdapterOptions.precompress`. Default: `false`.
+   * Write `.br` / `.gz` siblings of compressible client files at build time and
+   * serve the best one the client accepts (Bun does not compress responses).
+   * Cost, header effects and default as `NodeAdapterOptions.precompress`.
    */
   precompress?: boolean
 }
@@ -41,7 +42,8 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
     capabilities: { schedules: adapterOptions.scheduler === true },
     async build(options: AdapterBuildOptions) {
       if (options.kind === 'ssg') {
-        // Bun runner has nothing to add for prerendered SSG dist.
+        // No runner for a prerendered dist; the host that serves it may read `_headers`.
+        await writeSecurityHeadersFile({ dir: options.outDir, config: options.config, assetsDir: options.assetsDir, dialect: 'portable' })
         return
       }
       await validateBuildInputs(options)
@@ -59,9 +61,9 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
         serverDest: join(outDir, BUN_ADAPTER_OUTPUT.serverDir),
         preserve: [BUN_ADAPTER_OUTPUT.runnerEntry],
       })
-      if (adapterOptions.precompress === true) {
-        await precompressStaticFiles(join(outDir, BUN_ADAPTER_OUTPUT.clientDir))
-      }
+      await stagePrerenderedPaths(outDir, join(outDir, BUN_ADAPTER_OUTPUT.serverDir))
+      const precompress = precompressOptions(adapterOptions.precompress, options.config.compression)
+      if (precompress !== null) await precompressStaticFiles(join(outDir, BUN_ADAPTER_OUTPUT.clientDir), precompress)
 
       const port = options.config.port ?? 3000
       // Opt-in in-process cron for `export const schedule` API routes: each
@@ -85,12 +87,12 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${BUN_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
 
 // Phase 2 — hybrid static-first. Prerendered \`renderMode = 'ssg'\` routes are
-// listed in \`_pyreon-ssg-paths.json\`; serve their index.html straight from
+// listed in \`${BUN_ADAPTER_OUTPUT.serverDir}/_pyreon-ssg-paths.json\`; serve their index.html straight from
 // disk. Missing manifest/file → fall through to SSR (graceful). Loaded once
 // at boot (immutable per deploy).
 let prerenderedPaths = new Set()
 try {
-  const manifestFile = Bun.file(join(__dirname, "_pyreon-ssg-paths.json"))
+  const manifestFile = Bun.file(join(__dirname, "${BUN_ADAPTER_OUTPUT.serverDir}", "_pyreon-ssg-paths.json"))
   if (await manifestFile.exists()) {
     const parsed = await manifestFile.json()
     if (parsed && Array.isArray(parsed.paths)) prerenderedPaths = new Set(parsed.paths)
@@ -105,8 +107,8 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 ${REQUEST_RUNTIME}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${BUN_ADAPTER_OUTPUT.clientDir}"), realpath)
-${bunStaticResponseRuntime(adapterOptions.precompress === true)}
-${cacheControlRuntime(assetPrefix)}
+${bunStaticResponseRuntime(precompress !== null)}
+${securityRuntime(options.config)}${SECURED_ANSWERS_RUNTIME}${cacheControlRuntime(assetPrefix)}
 // \`base\` (e.g. "/app"), removed before any static lookup; a path outside it
 // is never a static file. Routing gets the full URL (the handler strips base).
 const BASE = ${JSON.stringify(basePrefix)}
@@ -152,11 +154,12 @@ const httpServer = Bun.serve({
   // its dev error page returns the error message and absolute server paths
   // to the client. A production runner is never a development server.
   development: false,
-  // One failing request answers 500 and is logged, whatever failed.
-  fetch: (req, server) => respond(req, server).catch((err) => {
+  // One failing request answers 500 and is logged, whatever failed. The answers
+  // built here carry the security headers, that one included.
+  fetch: __pyreonSecured((req, server) => respond(req, server).catch((err) => {
     console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
     return new Response("Internal Server Error", { status: 500 })
-  }),
+  }), FIXED_ORIGIN),
 })
 
 async function respond(req, server) {
@@ -192,7 +195,7 @@ async function respond(req, server) {
   // Request (read with remoteAddress(req) from @pyreon/server) for rate
   // limiting and logging — never a header, which a client could forge.
   req[Symbol.for("pyreon.remoteAddress")] = remoteAddress
-  return await handler(req)
+  return __pyreonFromApp(await handler(req))
 }
 
 // The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
@@ -206,11 +209,11 @@ ${schedulerBlock}`.trimStart()
       // nodeAdapter. See nodeAdapter.revalidate for full rationale.
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
-          '[Pyreon] bunAdapter.revalidate() is a no-op — self-hosted Bun has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
+          '[Pyreon] bunAdapter.revalidate() is a no-op — a self-hosted Bun server has no host to ask. Export the server from src/entry-server.ts and call its `revalidateNow(path)`, from an API route with `revalidateHandler`.',
         )
       }
 
-      return { regenerated: false }
+      return { accepted: false }
     },
   }
 }

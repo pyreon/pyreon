@@ -19,7 +19,7 @@
  */
 
 import type { AstNode, ParseContext } from './call-lowering'
-import type { DeclIR, ExprIR, ExtModuleItem, JsxElementIR } from './types'
+import type { DeclIR, ExprIR, ExtModuleItem, JsxElementIR, JsxFragmentIR } from './types'
 
 /** What a scanner may read and record while the file's top level is walked. */
 export interface ModuleScan {
@@ -122,13 +122,15 @@ export interface JsxRewriteContext {
 
 /**
  * Rewrite a JSX element the parser just built — for a tag that names a LOCAL binding the plugin recorded when it scanned the
- * file (`const Box = kinetic('div').preset('fade')`), which no import guard can claim. Returns the element that replaces
- * it, or `undefined` to leave it. Called for every element once a plugin registers one, so the first check must be cheap.
+ * file (`const Box = kinetic('div').preset('fade')`), which no import guard can claim. `el.tag` is the name as the file writes
+ * it: `Shell` for `import { UserScope as Shell } from '@pyreon/core'`. Returns the element that replaces
+ * it (a fragment: its children alone, in the same place), or `undefined` to leave it. Called for every element once a plugin
+ * registers one, so the first check must be cheap.
  */
 export type JsxElementRewrite = (
   el: JsxElementIR,
   ctx: JsxRewriteContext,
-) => JsxElementIR | undefined
+) => JsxElementIR | JsxFragmentIR | undefined
 
 /** A call of a plugin-known binding, lowered to a concrete request. */
 export interface ResolvedRequest {

@@ -59,6 +59,18 @@ describe('countRegexSteps', () => {
     expect(run()).toBe(run())
   })
 
+  it('counts the same with more patterns and characters than it remembers', () => {
+    const run = () => countRegexSteps(() => /^a+b$/.test('aaab')).steps
+    const steps = run()
+    const patterns = Array.from({ length: 300 }, (_, i) => new RegExp(`^a{${i}}$`))
+    const { result } = countRegexSteps(() => patterns.filter((re) => re.test('aaaa')).map(String))
+    const everyChar = String.fromCodePoint(...Array.from({ length: 1500 }, (_, i) => 0x4e00 + i))
+
+    expect(result).toEqual(['/^a{4}$/'])
+    expect(countRegexSteps(() => /^[^a]+$/.test(`${everyChar}${everyChar}`)).result).toBe(true)
+    expect(run()).toBe(steps)
+  })
+
   it('stops at the limit and names the pattern', () => {
     const { result, exceeded, steps } = countRegexSteps(() => /^(a+)+$/.test(`${'a'.repeat(64)}b`), 1000)
 

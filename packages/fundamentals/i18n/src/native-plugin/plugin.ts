@@ -110,7 +110,7 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
 
   if (!locale && !localeMatch) {
     ctx.report(
-      `createI18n declaration \`${name}\`: \`locale\` field is missing or not a string literal — required to seed PyreonI18n. Falling back to silent-drop.`,
+      `createI18n declaration \`${name}\`: \`locale\` field is missing or not a string literal — required to seed PyreonI18n. A bound signal (\`locale: routeLocale\`) is web-only: pass a literal tag or \`matchLocale(preferredLocales(), [...], 'en')\` in the native source. Falling back to silent-drop.`,
     )
 
     return undefined

@@ -187,3 +187,52 @@ describe('a live spread', () => {
     expect(emit('<b {..._wrapSpread(p, 1)} title="a">x</b>').client).toBe('<b {..._wrapSpread(p, 1)} title="a">x</b>')
   })
 })
+
+describe('a custom element', () => {
+  const line = (out: string, part: string) => out.split('\n').findIndex((l) => l.includes(part))
+
+  it('takes its live spread through a helper of its own', () => {
+    expect(emit('<x-el {...make()}>x</x-el>').client).toBe('_customSpread(<x-el _spread0={() => (make())}>x</x-el>)')
+    const once = '_customSpread(<x-el _spread0={() => (make())} title="a">x</x-el>)'
+    expect(emit(once).client).toBe(once)
+  })
+
+  it.each([
+    ['a path of a prop', 'p.a.b', '"st"'],
+    ['a signal', 'p.st()', '"st"'],
+    ['a call', 'id()', '"st"'],
+  ])('works a live attribute out in front of the content and writes it behind: %s', (_name, value) => {
+    for (const [content, line059] of [['{w}', '_setChild(__e0, w)'], ['<Kid />', '_mountChild(']] as const) {
+      const { client } = emit(`<p><x-el st={${value}}>${content}</x-el></p>`)
+      if (!client.includes('_tpl(')) continue
+      const order = ['_afterContent((v) => _setAttr(__e0, "st", v))', value.replace(/\(\)$/, ''), line059, '.r()'].map((part) => line(client, part))
+      expect(order).not.toContain(-1)
+      expect(order).toEqual(order.toSorted((a, b) => a - b))
+    }
+  })
+
+  it('writes a fixed value behind the content, without the helper', () => {
+    const { client } = emit('<p><x-el st={v}>{w}</x-el></p>')
+    expect(client).not.toContain('_afterContent')
+    expect(line(client, '"st"')).toBeGreaterThan(line(client, '_setChild(__e0, w)'))
+  })
+
+  it.each([
+    ['a class', '<p><x-el class={p.a.b}>{w}</x-el></p>', '(v) => _setClass(__e0, v)'],
+    ['a style', '<p><x-el style={p.a.b}>{w}</x-el></p>', '(v) => _setStyle(__e0, v)'],
+    ['a condition', '<p><x-el st={p.on() ? "a" : "b"}>{w}</x-el></p>', '(v) => _setAttr(__e0, "st", v)'],
+  ])('keeps the setter of the name: %s', (_name, jsx, setter) => {
+    expect(emit(jsx).client).toContain(`_afterContent(${setter})`)
+  })
+
+  it.each([
+    ['a listener: a child may call it while it mounts', '<p><x-el onClick={go}>{w}</x-el></p>', '__ev_click'],
+    ['HTML, which is the content', '<p><x-el dangerouslySetInnerHTML={v}>{w}</x-el></p>', '_setHtml'],
+    ['the attribute of any other element', '<p><b st={p.a.b}>{w}</b></p>', '"st"'],
+  ])('leaves in front: %s', (_name, jsx, attribute) => {
+    const { client } = emit(jsx)
+    expect(client).not.toContain('_afterContent')
+    expect(line(client, attribute)).toBeGreaterThan(-1)
+    expect(line(client, attribute)).toBeLessThan(line(client, '_setChild(__e0, w)'))
+  })
+})

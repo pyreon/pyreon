@@ -370,7 +370,7 @@ describe('a store that fails', () => {
   })
 
   it('a page it cannot delete rejects the purge, and the visitor still gets the page', async () => {
-    const { visitor, purging } = await purgeDuringWrite(2)
+    const { visitor, purging } = await purgeDuringWrite(Number.POSITIVE_INFINITY)
     await expect(purging).rejects.toThrow('store is down')
     expect(await visitor).toBe('v0 MISS')
   })
@@ -526,13 +526,15 @@ describe('a store that fails', () => {
 
   it('remembers 10,000 pages, forgets the oldest first, and says so once', async () => {
     const keys = Array.from({ length: 10_001 }, (_, index) => `/${index}`)
+    // Only these: a purge of a page also asks for the other spelling of its address.
+    const held = new Set([...keys, '/other'])
     let withTag = keys.slice(0, 9_999)
     const logged = () => vi.mocked(console.error).mock.calls.filter(([text]) => String(text).includes('10000 pages')).length
     const tried: string[] = []
     const state = { down: true }
     const page = site({
       store: {
-        get: () => ({ html: 'v0', headers: {}, timestamp: 0 }),
+        get: (key) => (held.has(key) ? { html: 'v0', headers: {}, timestamp: 0 } : undefined),
         set: () => {},
         delete: async (key) => {
           if (state.down) throw new Error('store is down')
@@ -582,7 +584,9 @@ describe('a custom store without `delete`', () => {
     await page.finish(0)
     landing[0]?.()
     await first
-    expect(await page.handler.revalidateNow('/p')).toEqual({ dropped: false })
+    expect(await page.handler.revalidateNow('/p')).toEqual({ dropped: false, problem: expect.stringContaining('no `delete`') })
+    // Nothing is stored here, so there is no problem.
+    expect(await page.handler.revalidateNow('/none')).toEqual({ dropped: false })
     expect(await page.visit()).toBe('v0 HIT')
 
     const other = page.visit('http://x/other')

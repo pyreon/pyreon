@@ -60,7 +60,7 @@ export function createFlowBinding(
 ): { value: string; setCookie: string } {
   const name = opts.name ?? DEFAULT_NAME
   const value = readCookie(cookieHeader, `__Host-${name}`) ?? randomToken(32)
-  return { value, setCookie: sessionCookie(name, value, FLOW_TTL_MS / 1000) }
+  return { value, setCookie: sessionCookie(name, value, { maxAge: FLOW_TTL_MS / 1000 }) }
 }
 
 /**

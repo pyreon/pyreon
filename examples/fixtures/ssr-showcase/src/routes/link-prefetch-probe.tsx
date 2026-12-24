@@ -20,7 +20,7 @@ export default function LinkPrefetchProbe() {
     <main data-testid="link-prefetch-probe">
       <h1>Link prefetch probe</h1>
       <p>Hover the link below — it must warm the route without a strict-MIME error.</p>
-      <Link href="/about">About (hover me)</Link>
+      <Link to="/about">About (hover me)</Link>
     </main>
   )
 }

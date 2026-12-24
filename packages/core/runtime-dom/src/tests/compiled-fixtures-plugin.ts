@@ -20,7 +20,8 @@ export function compiledFixtures(): Plugin {
     transform(code, id) {
       if (!id.endsWith('.fixture.tsx')) return null
       const source = id.endsWith('/attribute-table.fixture.tsx') ? attributeTableSource() : code
-      const compiled = transformJSX(source, id).code
+      // The option is on in `@pyreon/vite-plugin`: an element that ends with a component is a template too.
+      const compiled = transformJSX(source, id, { templatizeComponentChildren: true }).code
 
       return transformSync(compiled, {
         loader: 'tsx',

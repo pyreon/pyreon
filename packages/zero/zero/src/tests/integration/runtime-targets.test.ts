@@ -125,6 +125,7 @@ describe('vercel', () => {
       runtime: 'nodejs22.x',
       handler: 'index.js',
       launcherType: 'Nodejs',
+      supportsResponseStreaming: true,
     })
     const edgeDir = join(fn, `${VERCEL_ADAPTER_OUTPUT.edgeFunctionName}.func`)
     expect(JSON.parse(readFileSync(join(edgeDir, '.vc-config.json'), 'utf-8'))).toEqual({
@@ -158,7 +159,8 @@ describe('vercel', () => {
   }, T)
 
   it('an app with no declarations emits byte-identical output to before (config.json + .vc-config.json)', async () => {
-    await buildFixture({ mode: 'ssr', adapter: vercelAdapter() }, PLAIN_FIXTURE)
+    // The security headers are routes of their own (security-static.test.ts).
+    await buildFixture({ mode: 'ssr', adapter: vercelAdapter(), security: false }, PLAIN_FIXTURE)
     const out = join(PLAIN_FIXTURE, '.vercel', 'output')
     expect(readFileSync(join(out, 'config.json'), 'utf-8')).toBe(
       JSON.stringify(

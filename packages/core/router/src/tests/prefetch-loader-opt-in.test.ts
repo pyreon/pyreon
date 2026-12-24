@@ -16,7 +16,8 @@
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RouterLink, RouterProvider } from '../components'
+import { RouterProvider } from '../components'
+import { Link } from '../link'
 import { prefetchLoaderData } from '../loader'
 import { createRouter, setActiveRouter } from '../router'
 import { serverData } from '../server-data'
@@ -56,7 +57,7 @@ describe('browser: a prefetch runs only opted-in loaders, and no guard', () => {
     await router.push('/')
     const el = document.createElement('div')
     document.body.appendChild(el)
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/admin' }, 'go')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/admin' }, 'go')), el)
     el.querySelector('a')!.dispatchEvent(new MouseEvent('mouseenter'))
     await flushAll()
     expect(log).toEqual([])
@@ -110,7 +111,7 @@ describe('browser: a prefetch runs only opted-in loaders, and no guard', () => {
     await prefetchLoaderData(router as RouterInstance, '/admin')
     const el = document.createElement('div')
     document.body.appendChild(el)
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/admin' }, 'go')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/admin' }, 'go')), el)
     el.querySelector('a')!.dispatchEvent(new MouseEvent('mouseenter'))
     await flushAll()
     expect(fetchSpy).not.toHaveBeenCalled()

@@ -41,6 +41,7 @@ import { transformSync } from 'esbuild'
 import { parse } from 'parse5'
 import * as server from '../index'
 import { decodeKeyFromMarker, renderToStream, renderToString } from '../index'
+import { styleText } from '../style-text'
 
 // ─── Backends ────────────────────────────────────────────────────────────────
 
@@ -108,8 +109,8 @@ function load(code: string): App {
   return mod.exports.App as App
 }
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -302,7 +303,8 @@ const ESCAPED_SCRIPT = (x: string) =>
   x.replace(/<(\/?)(script|style|title|textarea|noscript|noembed|noframes|iframe|xmp)/gi, (m, sl: string, n: string) =>
     sl === '' && n.toLowerCase() !== 'script' ? m : `<${sl}\\u${n.charCodeAt(0).toString(16).padStart(4, '0')}${n.slice(1)}`,
   )
-const ESCAPED_STYLE = (x: string) => x.replace(/<(?=[A-Za-z/])/g, '\\3c ')
+// Its own tests are in `style-text.test.ts`.
+const ESCAPED_STYLE = styleText
 
 const CONTEXTS: Ctx[] = [
   // Text children.

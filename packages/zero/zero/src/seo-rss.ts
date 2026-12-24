@@ -6,10 +6,12 @@
 // dependencies into client bundles when consumers re-export RSS from
 // a client-runnable file.
 
+import { isFullUrl } from './join-base'
+
 export interface RssItem {
   /** Item title. */
   title: string
-  /** Relative URL — joined to `origin` at render time. */
+  /** A path, which is joined to `origin`, or a full URL, which stays as it is. */
   link: string
   /** ISO-8601 date string. Converted to RFC-822 in the output. */
   pubDate?: string
@@ -34,7 +36,10 @@ export interface RssItem {
 export interface RssConfig {
   /** Feed title (channel-level). */
   title: string
-  /** Site origin (no trailing slash). e.g. "https://example.com" */
+  /**
+   * The site's origin, e.g. "https://example.com". `seoPlugin` adds the app's base, unless it is there already. When you
+   * call `generateRssFeed` yourself, include the base: "https://example.com/app".
+   */
   origin: string
   /** Channel-level description. */
   description?: string
@@ -83,6 +88,7 @@ function escapeXmlRss(input: string): string {
 }
 
 function joinRssUrl(origin: string, path: string): string {
+  if (isFullUrl(path)) return path
   let end = origin.length
   while (end > 0 && origin.charCodeAt(end - 1) === 47) end--
   const cleanedOrigin = origin.slice(0, end)
@@ -128,9 +134,7 @@ export function generateRssFeed(config: RssConfig): string {
     lines.push(`    <language>${escapeXmlRss(config.language)}</language>`)
   }
   if (config.feedUrl) {
-    const self = /^https?:\/\//.test(config.feedUrl)
-      ? config.feedUrl
-      : joinRssUrl(config.origin, config.feedUrl)
+    const self = joinRssUrl(config.origin, config.feedUrl)
     lines.push(
       `    <atom:link href="${escapeXmlRss(self)}" rel="self" type="application/rss+xml" />`,
     )

@@ -85,9 +85,12 @@ describe('TanStack’s classes stay inside what the request wrappers cover', () 
     })
   }
 
-  it('own fields: none on a client (state is in #private fields); the caches’ are the reviewed ones', () => {
+  it('own fields: no request state on a client (it is in #private fields); the caches’ are the reviewed ones', () => {
     expect(Reflect.ownKeys(new CoreQueryClient()), WHAT_TO_DO).toEqual([])
-    expect(Reflect.ownKeys(new QueryClient()), 'Pyreon’s QueryClient adds no instance fields either').toEqual([])
+    // `_transferKey` is the `transferKey` of the config: a string or `false`, the same for every request.
+    const own = new QueryClient({ transferKey: 'admin' })
+    expect(Reflect.ownKeys(own), 'Pyreon’s QueryClient adds one instance field').toEqual(['_transferKey'])
+    expect(own._transferKey).toBe('admin')
     // `Reflect.ownKeys`: non-enumerable and symbol fields count too. These are
     // made fresh on each request's cache by TanStack's constructor, and none is
     // shared with the user's cache. A new one must be reviewed for sharing.

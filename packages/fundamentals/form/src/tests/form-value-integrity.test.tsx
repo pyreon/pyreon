@@ -238,7 +238,7 @@ describe('dynamic fields — unregister + re-register never reuses validation ve
     // (the stale write passed the `=== currentVersion` guard). Post-fix the
     // monotonic counter makes the old captured version unmatchable.
     expect(form.errors()).toEqual({})
-    expect(form.fields.tag!.error.peek()).toBeUndefined()
+    expect(form.fields.tag!.error()).toBeUndefined()
   })
 
   it('seeding invariant: a re-registered field validates correctly with its own validator', async () => {

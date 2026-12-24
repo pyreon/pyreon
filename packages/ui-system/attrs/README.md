@@ -9,7 +9,7 @@ Chainable HOC factory for default props, base swaps, composition, and statics.
 ## Install
 
 ```bash
-bun add @pyreon/attrs @pyreon/core @pyreon/ui-core
+bun add @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 ## Quick start

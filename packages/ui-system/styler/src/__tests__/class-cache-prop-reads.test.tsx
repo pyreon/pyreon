@@ -121,6 +121,25 @@ describe('classCache — props the styles read are part of the key', () => {
     expect(render(Sized, { $rocketstyle: rs, $rocketstate: state, $size: 32 }, theme).className).toBe(a.className)
   })
 
+  it('keeps the last 16 classes of one pair of keys, and resolves an older one anew', () => {
+    const Counted = styled('div')`
+      width: ${(p: P) => {
+        resolves++
+
+        return `${p.$size}px`
+      }};
+    ` as unknown as AnyComp
+    const draw = (size: number) => render(Counted, { $rocketstyle: rs, $rocketstate: state, $size: size })
+    const first = draw(0)
+    for (let size = 1; size <= 16; size++) draw(size)
+    expect(resolves).toBe(17)
+
+    for (let size = 1; size <= 16; size++) draw(size)
+    expect(resolves).toBe(17)
+    expect(draw(0).className).toBe(first.className)
+    expect(resolves).toBe(18)
+  })
+
   it('styles that enumerate the props are not cached at all', () => {
     const withClick = render(Spreads, { $rocketstyle: rs, $rocketstate: state, onClick: () => {} })
     const plain = render(Spreads, { $rocketstyle: rs, $rocketstate: state })

@@ -28,7 +28,7 @@ function textNodes(root: Node): Text[] {
 }
 
 async function streamed(vnode: VNode): Promise<string> {
-  const reader = renderToStream(vnode).getReader()
+  const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -140,7 +140,7 @@ describe('a plain object with the keys of a VNode is text', () => {
     mount(
       h(TransitionGroup, {
         items: () => [1],
-        keyFn: (n: unknown) => n as number,
+        by: (n: unknown) => n as number,
         render: () => data() as VNode,
       }),
       host,

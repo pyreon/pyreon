@@ -371,7 +371,7 @@ describe('createRanker', () => {
     const ranker = createRanker<string>((t) => {
       reads++
       return t
-    }, { cacheSize: 50 })
+    }, { maxCacheSize: 50 })
     ranker.rank('o', items)
     expect(reads).toBe(items.length)
     // a cache of 50 entries over 800 distinct texts still answers correctly, and never holds more than 50

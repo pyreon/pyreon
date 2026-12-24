@@ -134,7 +134,7 @@ test.describe('edge runtime deploy artifact', () => {
     // The bytes: the released content went out, then the swap's marker and script.
     const html = await (await request.get('/late-fail')).text()
     expect(html).toContain('EDGE_LATE_PARTIAL')
-    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script[^>]*>\(function\(i,k,s,h\)\{/)
+    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script[^>]*>\(function\(i,k,s\)\{/)
   })
 
   test('hashed client assets are served as JavaScript', async ({ request }) => {

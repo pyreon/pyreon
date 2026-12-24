@@ -406,6 +406,7 @@
         "@pyreon/preact-compat": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "zustand": "^5.1.0",
       },
       "devDependencies": {
         "@pyreon/tsconfig": "workspace:*",
@@ -422,6 +423,9 @@
         "@pyreon/react-compat": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "react-hook-form": "^7.92.0",
+        "use-sync-external-store": "^1.7.0",
+        "zustand": "^5.1.0",
       },
       "devDependencies": {
         "@pyreon/tsconfig": "workspace:*",
@@ -561,6 +565,7 @@
         "@pyreon/validation": "workspace:^",
         "@pyreon/zero": "workspace:^",
         "@tanstack/query-core": "^5.108.6",
+        "pdfmake": "^0.3.14",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -607,6 +612,29 @@
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "@pyreon/zero": "workspace:*",
+      },
+      "devDependencies": {
+        "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/vite-plugin": "workspace:*",
+        "@types/bun": "^1.4.5",
+        "typescript": "^6.0.3",
+        "vite": "^8.3.8",
+      },
+    },
+    "examples/fixtures/orders-page": {
+      "name": "@pyreon/example-orders-page",
+      "version": "0.50.2",
+      "dependencies": {
+        "@pyreon/core": "workspace:*",
+        "@pyreon/head": "workspace:*",
+        "@pyreon/query": "workspace:*",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/router": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
+        "@pyreon/table": "workspace:*",
+        "@pyreon/url-state": "workspace:*",
+        "@pyreon/validate": "workspace:*",
         "@pyreon/zero": "workspace:*",
       },
       "devDependencies": {
@@ -679,6 +707,36 @@
         "vite": "^8.3.8",
       },
     },
+    "examples/fixtures/sign-out": {
+      "name": "@pyreon/example-sign-out",
+      "version": "0.50.0",
+      "dependencies": {
+        "@pyreon/a11y": "workspace:*",
+        "@pyreon/command": "workspace:*",
+        "@pyreon/core": "workspace:*",
+        "@pyreon/head": "workspace:*",
+        "@pyreon/http": "workspace:*",
+        "@pyreon/permissions": "workspace:*",
+        "@pyreon/query": "workspace:*",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/router": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
+        "@pyreon/state-tree": "workspace:*",
+        "@pyreon/storage": "workspace:*",
+        "@pyreon/store": "workspace:*",
+        "@pyreon/sync": "workspace:*",
+        "@pyreon/toast": "workspace:*",
+        "@pyreon/upload": "workspace:*",
+        "@pyreon/zero": "workspace:*",
+      },
+      "devDependencies": {
+        "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/vite-plugin": "workspace:*",
+        "@types/bun": "^1.4.5",
+        "typescript": "^6.0.3",
+        "vite": "^8.3.8",
+      },
+    },
     "examples/fixtures/ssr-showcase": {
       "name": "@pyreon/example-ssr-showcase",
       "version": "0.50.0",
@@ -687,8 +745,12 @@
         "@pyreon/coolgrid": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/elements": "workspace:*",
+        "@pyreon/form": "workspace:*",
+        "@pyreon/format": "workspace:*",
         "@pyreon/head": "workspace:*",
         "@pyreon/hooks": "workspace:*",
+        "@pyreon/i18n": "workspace:*",
+        "@pyreon/query": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/rocketstyle": "workspace:*",
         "@pyreon/router": "workspace:*",
@@ -1170,7 +1232,6 @@
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
-        "@testing-library/jest-dom": "^7.0.1",
         "@types/bun": "^1.4.5",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
@@ -1181,7 +1242,7 @@
     },
     "packages/core/compiler": {
       "name": "@pyreon/compiler",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@jridgewell/sourcemap-codec": "^1.6.0",
         "magic-string": "^1.4.5",
@@ -1211,35 +1272,35 @@
     },
     "packages/core/compiler/npm/darwin-arm64": {
       "name": "@pyreon/compiler-darwin-arm64",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/darwin-x64": {
       "name": "@pyreon/compiler-darwin-x64",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/linux-arm64-gnu": {
       "name": "@pyreon/compiler-linux-arm64-gnu",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/linux-arm64-musl": {
       "name": "@pyreon/compiler-linux-arm64-musl",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/linux-x64-gnu": {
       "name": "@pyreon/compiler-linux-x64-gnu",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/linux-x64-musl": {
       "name": "@pyreon/compiler-linux-x64-musl",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/compiler/npm/win32-x64-msvc": {
       "name": "@pyreon/compiler-win32-x64-msvc",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/core/core": {
       "name": "@pyreon/core",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -1256,7 +1317,7 @@
     },
     "packages/core/head": {
       "name": "@pyreon/head",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/runtime-server": "workspace:*",
       },
@@ -1274,7 +1335,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1282,7 +1343,7 @@
     },
     "packages/core/primitives": {
       "name": "@pyreon/primitives",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1307,7 +1368,7 @@
     },
     "packages/core/reactivity": {
       "name": "@pyreon/reactivity",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -1324,7 +1385,7 @@
     },
     "packages/core/router": {
       "name": "@pyreon/router",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
       },
@@ -1350,7 +1411,7 @@
     },
     "packages/core/runtime-dom": {
       "name": "@pyreon/runtime-dom",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/compiler": "workspace:^",
@@ -1372,10 +1433,11 @@
     },
     "packages/core/runtime-server": {
       "name": "@pyreon/runtime-server",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/compiler": "workspace:^",
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "esbuild": "^0.28.2",
@@ -1388,10 +1450,10 @@
     },
     "packages/core/server": {
       "name": "@pyreon/server",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/head": "workspace:^",
-        "@pyreon/router": "workspace:^",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-server": "workspace:*",
       },
       "devDependencies": {
@@ -1411,7 +1473,7 @@
     },
     "packages/core/sized-map": {
       "name": "@pyreon/sized-map",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -1431,7 +1493,7 @@
     },
     "packages/fundamentals/a11y": {
       "name": "@pyreon/a11y",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1446,7 +1508,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/router": "workspace:^",
       },
       "optionalPeers": [
@@ -1456,7 +1518,7 @@
     },
     "packages/fundamentals/ambient": {
       "name": "@pyreon/ambient",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/core": "workspace:*",
@@ -1470,13 +1532,13 @@
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/core": "workspace:*",
+        "@pyreon/reactivity": "workspace:*",
       },
     },
     "packages/fundamentals/auth": {
       "name": "@pyreon/auth",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/storage": "workspace:*",
       },
@@ -1492,7 +1554,7 @@
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1500,7 +1562,7 @@
     },
     "packages/fundamentals/calendar": {
       "name": "@pyreon/calendar",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/ambient": "workspace:^",
         "@pyreon/format": "workspace:^",
@@ -1525,7 +1587,7 @@
     },
     "packages/fundamentals/charts": {
       "name": "@pyreon/charts",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/primitives": "workspace:^",
       },
@@ -1547,9 +1609,9 @@
         "typescript": "^6.0.3",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1557,7 +1619,7 @@
     },
     "packages/fundamentals/charts-maps": {
       "name": "@pyreon/charts-maps",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/charts": "workspace:*",
         "@pyreon/manifest": "workspace:*",
@@ -1570,10 +1632,12 @@
     },
     "packages/fundamentals/code": {
       "name": "@pyreon/code",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@codemirror/autocomplete": "^6.20.4",
         "@codemirror/commands": "^6.11.2",
+        "@codemirror/lang-javascript": "^6.2.5",
+        "@codemirror/lang-json": "^6.0.2",
         "@codemirror/language": "^6.13.1",
         "@codemirror/lint": "^6.9.8",
         "@codemirror/merge": "^6.13.0",
@@ -1607,6 +1671,7 @@
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "@replit/codemirror-vim": "^6.4.0",
         "@uiw/codemirror-theme-dracula": "^4.25.12",
         "@uiw/react-codemirror": "^4.25.14",
         "@vitest/browser-playwright": "^5.1.0",
@@ -1620,8 +1685,6 @@
         "@codemirror/lang-go": "^6.0.1",
         "@codemirror/lang-html": "^6.4.12",
         "@codemirror/lang-java": "^6.0.2",
-        "@codemirror/lang-javascript": "^6.2.5",
-        "@codemirror/lang-json": "^6.0.2",
         "@codemirror/lang-markdown": "^6.5.2",
         "@codemirror/lang-php": "^6.0.2",
         "@codemirror/lang-python": "^6.2.1",
@@ -1634,6 +1697,7 @@
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@replit/codemirror-vim": ">=6.0.0",
       },
       "optionalPeers": [
         "@codemirror/lang-cpp",
@@ -1641,8 +1705,6 @@
         "@codemirror/lang-go",
         "@codemirror/lang-html",
         "@codemirror/lang-java",
-        "@codemirror/lang-javascript",
-        "@codemirror/lang-json",
         "@codemirror/lang-markdown",
         "@codemirror/lang-php",
         "@codemirror/lang-python",
@@ -1652,11 +1714,12 @@
         "@codemirror/lang-yaml",
         "@codemirror/legacy-modes",
         "@pyreon/native-compiler",
+        "@replit/codemirror-vim",
       ],
     },
     "packages/fundamentals/command": {
       "name": "@pyreon/command",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/hotkeys": "workspace:^",
       },
@@ -1682,19 +1745,19 @@
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
     },
     "packages/fundamentals/dnd": {
       "name": "@pyreon/dnd",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
         "@atlaskit/pragmatic-drag-and-drop-auto-scroll": "^3.2.1",
-        "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
         "@pyreon/a11y": "workspace:^",
       },
       "devDependencies": {
+        "@atlaskit/pragmatic-drag-and-drop-hitbox": "^3.0.0",
         "@dnd-kit/dom": "0.5.3",
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1716,7 +1779,7 @@
     },
     "packages/fundamentals/document": {
       "name": "@pyreon/document",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1747,7 +1810,7 @@
     },
     "packages/fundamentals/feature": {
       "name": "@pyreon/feature",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/form": "workspace:^",
         "@pyreon/http": "workspace:^",
@@ -1778,7 +1841,7 @@
     },
     "packages/fundamentals/flow": {
       "name": "@pyreon/flow",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/primitives": "workspace:^",
       },
@@ -1794,7 +1857,7 @@
         "@vitest/browser-playwright": "^5.1.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
@@ -1805,19 +1868,22 @@
     },
     "packages/fundamentals/form": {
       "name": "@pyreon/form",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/validation": "workspace:^",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/http": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@tanstack/form-core": "^1.33.6",
+        "@vitest/browser-playwright": "^5.1.0",
         "arktype": "^3.0.4",
         "formik": "^2.4.9",
         "react": "^19.3.1",
@@ -1825,9 +1891,9 @@
         "react-hook-form": "^7.92.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1835,7 +1901,7 @@
     },
     "packages/fundamentals/format": {
       "name": "@pyreon/format",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/ambient": "workspace:^",
       },
@@ -1864,7 +1930,7 @@
     },
     "packages/fundamentals/hooks": {
       "name": "@pyreon/hooks",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/storage": "workspace:*",
       },
@@ -1883,7 +1949,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1891,7 +1957,7 @@
     },
     "packages/fundamentals/hotkeys": {
       "name": "@pyreon/hotkeys",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -1913,7 +1979,7 @@
     },
     "packages/fundamentals/http": {
       "name": "@pyreon/http",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/validation": "workspace:^",
       },
@@ -1952,7 +2018,7 @@
     },
     "packages/fundamentals/i18n": {
       "name": "@pyreon/i18n",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@formatjs/icu-messageformat-parser": "3.5.23",
         "@formatjs/intl": "6.2.1",
@@ -1972,7 +2038,7 @@
         "vue-i18n": "11.4.26",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
       },
@@ -1982,7 +2048,7 @@
     },
     "packages/fundamentals/machine": {
       "name": "@pyreon/machine",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -2002,7 +2068,7 @@
     },
     "packages/fundamentals/money": {
       "name": "@pyreon/money",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
@@ -2015,7 +2081,7 @@
     },
     "packages/fundamentals/permissions": {
       "name": "@pyreon/permissions",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@casl/ability": "^7.1.4",
         "@happy-dom/global-registrator": "21.0.4",
@@ -2026,9 +2092,9 @@
         "@pyreon/vitest-config": "workspace:*",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2036,7 +2102,7 @@
     },
     "packages/fundamentals/query": {
       "name": "@pyreon/query",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@tanstack/query-async-storage-persister": "^5.108.6",
         "@tanstack/query-core": "^5.108.6",
@@ -2057,6 +2123,7 @@
         "@pyreon/state-tree": "workspace:*",
         "@pyreon/storage": "workspace:*",
         "@pyreon/store": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@pyreon/zero": "workspace:*",
@@ -2064,6 +2131,7 @@
         "@tanstack/solid-query": "5.108.9",
         "@tanstack/vue-query": "5.108.9",
         "@vitest/browser-playwright": "^5.1.0",
+        "bun-types": "^1.4.5",
         "graphql": "17.1.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -2073,7 +2141,7 @@
         "vue": "^3.5.45",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
       },
@@ -2083,7 +2151,7 @@
     },
     "packages/fundamentals/rich-text": {
       "name": "@pyreon/rich-text",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/primitives": "workspace:^",
         "@tiptap/core": "^3.35.2",
@@ -2111,7 +2179,7 @@
     },
     "packages/fundamentals/rx": {
       "name": "@pyreon/rx",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -2131,7 +2199,7 @@
     },
     "packages/fundamentals/schedule": {
       "name": "@pyreon/schedule",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/time": "workspace:^",
       },
@@ -2155,7 +2223,7 @@
     },
     "packages/fundamentals/state-tree": {
       "name": "@pyreon/state-tree",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/validation": "workspace:^",
       },
@@ -2185,7 +2253,7 @@
     },
     "packages/fundamentals/storage": {
       "name": "@pyreon/storage",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
@@ -2212,7 +2280,7 @@
     },
     "packages/fundamentals/store": {
       "name": "@pyreon/store",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/validation": "workspace:^",
       },
@@ -2255,7 +2323,7 @@
     },
     "packages/fundamentals/sync": {
       "name": "@pyreon/sync",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "y-indexeddb": "^9.0.12",
         "y-protocols": "^1.0.7",
@@ -2275,7 +2343,7 @@
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "ws": "^8.21.3",
       },
       "optionalPeers": [
@@ -2285,7 +2353,7 @@
     },
     "packages/fundamentals/table": {
       "name": "@pyreon/table",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@tanstack/store": "^0.11.3",
         "@tanstack/table-core": "^9.3.1",
@@ -2294,8 +2362,10 @@
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/url-state": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@tanstack/react-table": "9.3.1",
         "bun-types": "^1.4.5",
@@ -2313,7 +2383,7 @@
     },
     "packages/fundamentals/time": {
       "name": "@pyreon/time",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/ambient": "workspace:^",
       },
@@ -2342,11 +2412,12 @@
     },
     "packages/fundamentals/toast": {
       "name": "@pyreon/toast",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
@@ -2358,7 +2429,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
       "optionalPeers": [
@@ -2367,7 +2438,7 @@
     },
     "packages/fundamentals/upload": {
       "name": "@pyreon/upload",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/form": "workspace:*",
@@ -2384,7 +2455,7 @@
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/core",
@@ -2392,7 +2463,7 @@
     },
     "packages/fundamentals/url-state": {
       "name": "@pyreon/url-state",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/core": "workspace:*",
@@ -2400,13 +2471,18 @@
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
+        "@pyreon/runtime-server": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "@vitest/browser-playwright": "^5.1.0",
         "nuqs": "^2.10.3",
+        "valibot": "^1.6.0",
+        "zod": "^4.6.7",
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2414,7 +2490,7 @@
     },
     "packages/fundamentals/validate": {
       "name": "@pyreon/validate",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/validation": "workspace:^",
       },
@@ -2447,7 +2523,7 @@
     },
     "packages/fundamentals/validation": {
       "name": "@pyreon/validation",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/core": "workspace:^",
@@ -2473,7 +2549,7 @@
     },
     "packages/fundamentals/virtual": {
       "name": "@pyreon/virtual",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@tanstack/virtual-core": "^3.19.17",
       },
@@ -2558,13 +2634,17 @@
       "name": "@pyreon/test-utils",
       "version": "0.50.9",
       "dependencies": {
+        "@pyreon/compiler": "workspace:^",
         "@pyreon/core": "workspace:^",
+        "@pyreon/reactivity": "workspace:^",
         "@pyreon/rocketstyle": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/ui-core": "workspace:^",
+        "esbuild": "^0.28.2",
+        "vite": "^8.4.0",
       },
       "devDependencies": {
-        "@pyreon/reactivity": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser": "^5.1.0",
@@ -2576,7 +2656,7 @@
     },
     "packages/internals/tsconfig": {
       "name": "@pyreon/tsconfig",
-      "version": "0.50.9",
+      "version": "0.50.10",
       "dependencies": {
         "@pyreon/typescript": "workspace:*",
       },
@@ -2600,7 +2680,7 @@
     },
     "packages/native/cli": {
       "name": "@pyreon/native-cli",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "pyreon-native": "./bin/pyreon-native.js",
       },
@@ -2617,7 +2697,7 @@
     },
     "packages/native/compiler": {
       "name": "@pyreon/native-compiler",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/compiler": "workspace:*",
         "oxc-parser": "^0.159.0",
@@ -2640,23 +2720,23 @@
     },
     "packages/native/router-kotlin": {
       "name": "@pyreon/native-router-kotlin",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/native/router-swift": {
       "name": "@pyreon/native-router-swift",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/native/runtime-kotlin": {
       "name": "@pyreon/native-runtime-kotlin",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/native/runtime-swift": {
       "name": "@pyreon/native-runtime-swift",
-      "version": "0.59.0",
+      "version": "0.59.1",
     },
     "packages/tools/atlas": {
       "name": "@pyreon/atlas",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "atlas": "./bin/atlas.js",
       },
@@ -2693,7 +2773,7 @@
         "@pyreon/vitest-config": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": "^21.0.4",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
         "zod": "^4.6.7",
       },
@@ -2706,7 +2786,7 @@
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/zero": "workspace:*",
         "happy-dom": ">=15",
-        "playwright-core": ">=1.40",
+        "playwright-core": ">=1.48",
         "vite": "^8.3.8",
       },
       "optionalPeers": [
@@ -2724,7 +2804,7 @@
     },
     "packages/tools/cli": {
       "name": "@pyreon/cli",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "pyreon": "./bin/pyreon.js",
       },
@@ -2738,10 +2818,10 @@
         "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "typescript": "^6.0.3",
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:*",
-        "typescript": ">=5.0.0 <7.0.0",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2749,7 +2829,7 @@
     },
     "packages/tools/config": {
       "name": "@pyreon/config",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
@@ -2773,7 +2853,7 @@
     },
     "packages/tools/lathe": {
       "name": "@pyreon/lathe",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "lathe": "./bin/lathe.js",
       },
@@ -2828,7 +2908,7 @@
     },
     "packages/tools/lint": {
       "name": "@pyreon/lint",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "pyreon-lint": "./bin/pyreon-lint.js",
       },
@@ -2847,7 +2927,7 @@
     },
     "packages/tools/loom": {
       "name": "@pyreon/loom",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "loom": "./bin/loom.js",
       },
@@ -2897,7 +2977,7 @@
     },
     "packages/tools/mcp": {
       "name": "@pyreon/mcp",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "pyreon-mcp": "./lib/index.js",
       },
@@ -2924,43 +3004,53 @@
     },
     "packages/tools/preact-compat": {
       "name": "@pyreon/preact-compat",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/attrs": "workspace:^",
+        "@pyreon/rocketstyle": "workspace:^",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/ui-core": "workspace:^",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
-        "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
     },
     "packages/tools/react-compat": {
       "name": "@pyreon/react-compat",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/attrs": "workspace:^",
+        "@pyreon/rocketstyle": "workspace:^",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/ui-core": "workspace:^",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
-        "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
     },
     "packages/tools/solid-compat": {
       "name": "@pyreon/solid-compat",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/runtime-server": "workspace:^",
@@ -2969,6 +3059,7 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
+        "solid-js": "^1.9.19",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
@@ -2978,9 +3069,9 @@
     },
     "packages/tools/storybook": {
       "name": "@pyreon/storybook",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
       },
@@ -2997,7 +3088,7 @@
     },
     "packages/tools/svelte-compat": {
       "name": "@pyreon/svelte-compat",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/runtime-server": "workspace:^",
@@ -3015,9 +3106,10 @@
     },
     "packages/tools/testing": {
       "name": "@pyreon/testing",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@testing-library/dom": "^10.4.2",
+        "@testing-library/jest-dom": "^6.0.0 || ^7.0.0",
       },
       "devDependencies": {
         "@pyreon/form": "workspace:*",
@@ -3032,7 +3124,6 @@
         "@pyreon/typescript": "workspace:^",
         "@pyreon/ui-core": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
-        "@testing-library/jest-dom": "^7.0.1",
         "@vitest/browser-playwright": "^5.1.0",
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
@@ -3044,10 +3135,8 @@
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
-        "@pyreon/store": "workspace:^",
         "@pyreon/toast": "workspace:*",
         "@pyreon/ui-core": "workspace:^",
-        "@testing-library/jest-dom": "^6.0.0 || ^7.0.0",
         "vitest": "^5.0.0",
       },
       "optionalPeers": [
@@ -3055,30 +3144,28 @@
         "@pyreon/i18n",
         "@pyreon/query",
         "@pyreon/router",
-        "@pyreon/store",
         "@pyreon/toast",
         "@pyreon/ui-core",
-        "@testing-library/jest-dom",
         "vitest",
       ],
     },
     "packages/tools/typescript": {
       "name": "@pyreon/typescript",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/core": "workspace:^",
       },
       "peerDependencies": {
-        "typescript": ">=5.9.0 <7.0.0",
+        "typescript": ">=5.9.0",
       },
     },
     "packages/tools/vite-plugin": {
       "name": "@pyreon/vite-plugin",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@jridgewell/trace-mapping": "^0.3.31",
         "@pyreon/compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "magic-string": "^1.4.5",
         "oxc-parser": "^0.159.0",
       },
@@ -3094,7 +3181,7 @@
     },
     "packages/tools/vue-compat": {
       "name": "@pyreon/vue-compat",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/runtime-server": "workspace:^",
@@ -3103,16 +3190,17 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
+        "vue": "^3.5.45",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
     },
     "packages/ui-system/attrs": {
       "name": "@pyreon/attrs",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/ui-core": "workspace:^",
       },
@@ -3125,7 +3213,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
       },
       "optionalPeers": [
@@ -3134,7 +3222,7 @@
     },
     "packages/ui-system/connector-document": {
       "name": "@pyreon/connector-document",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/document": "workspace:^",
       },
@@ -3156,7 +3244,7 @@
     },
     "packages/ui-system/coolgrid": {
       "name": "@pyreon/coolgrid",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/ui-core": "workspace:^",
         "@pyreon/unistyle": "workspace:^",
@@ -3184,7 +3272,7 @@
     },
     "packages/ui-system/document-primitives": {
       "name": "@pyreon/document-primitives",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/connector-document": "workspace:^",
         "@pyreon/document": "workspace:^",
@@ -3212,13 +3300,14 @@
     },
     "packages/ui-system/elements": {
       "name": "@pyreon/elements",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
         "@pyreon/ui-core": "workspace:^",
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/compiler": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
@@ -3242,7 +3331,7 @@
     },
     "packages/ui-system/kinetic": {
       "name": "@pyreon/kinetic",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
       },
@@ -3251,12 +3340,17 @@
         "@pyreon/hooks": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/preact-compat": "workspace:^",
+        "@pyreon/react-compat": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/solid-compat": "workspace:^",
+        "@pyreon/svelte-compat": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/typescript": "workspace:^",
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "@pyreon/vue-compat": "workspace:^",
         "@vitest/browser-playwright": "^5.1.0",
         "@vitus-labs/tools-rolldown": "^2.8.0",
         "esbuild": "^0.28.2",
@@ -3274,7 +3368,7 @@
     },
     "packages/ui-system/kinetic-presets": {
       "name": "@pyreon/kinetic-presets",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -3293,7 +3387,7 @@
     },
     "packages/ui-system/rocketstyle": {
       "name": "@pyreon/rocketstyle",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
         "@pyreon/styler": "workspace:^",
@@ -3309,22 +3403,19 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "@vitus-labs/tools-rolldown": "^2.8.0",
-        "oxc-parser": "^0.159.0",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
-        "oxc-parser": "^0.152.0",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
-        "oxc-parser",
       ],
     },
     "packages/ui-system/styler": {
       "name": "@pyreon/styler",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -3336,22 +3427,19 @@
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "@vitus-labs/tools-rolldown": "^2.8.0",
-        "oxc-parser": "^0.159.0",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
-        "oxc-parser": "^0.152.0",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
-        "oxc-parser",
       ],
     },
     "packages/ui-system/ui-core": {
       "name": "@pyreon/ui-core",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/styler": "workspace:*",
       },
@@ -3367,7 +3455,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
       },
@@ -3377,7 +3465,7 @@
     },
     "packages/ui-system/unistyle": {
       "name": "@pyreon/unistyle",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/styler": "workspace:^",
         "@pyreon/ui-core": "workspace:*",
@@ -3408,9 +3496,15 @@
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/attrs": "workspace:^",
+        "@pyreon/kinetic": "workspace:^",
         "@pyreon/perf-harness": "workspace:*",
+        "@pyreon/preact-compat": "workspace:^",
+        "@pyreon/react-compat": "workspace:^",
+        "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/server": "workspace:^",
         "@pyreon/styler": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
@@ -3464,7 +3558,7 @@
     },
     "packages/zero/cli": {
       "name": "@pyreon/zero-cli",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "zero": "./bin/zero.js",
       },
@@ -3486,7 +3580,7 @@
     },
     "packages/zero/create-multiplatform": {
       "name": "@pyreon/create-multiplatform",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "create-multiplatform": "./bin/create-multiplatform.js",
       },
@@ -3502,7 +3596,7 @@
     },
     "packages/zero/create-zero": {
       "name": "@pyreon/create-zero",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "bin": {
         "create-pyreon-app": "./bin/create-pyreon-app.js",
         "create-zero": "./bin/create-zero.js",
@@ -3520,7 +3614,7 @@
     },
     "packages/zero/meta": {
       "name": "@pyreon/meta",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/attrs": "workspace:^",
         "@pyreon/charts": "workspace:^",
@@ -3564,24 +3658,26 @@
     },
     "packages/zero/zero": {
       "name": "@pyreon/zero",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@capsizecss/metrics": "^4.5.0",
         "@capsizecss/unpack": "^4.0.1",
         "@pyreon/compiler": "workspace:^",
         "@pyreon/head": "workspace:^",
         "@pyreon/i18n": "workspace:^",
-        "@pyreon/router": "workspace:^",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-server": "workspace:*",
         "@pyreon/server": "workspace:*",
         "@pyreon/sized-map": "workspace:*",
         "@pyreon/validation": "workspace:^",
-        "@pyreon/vite-plugin": "workspace:^",
+        "@pyreon/vite-plugin": "workspace:*",
         "oxc-parser": "^0.159.0",
       },
       "devDependencies": {
         "@capsizecss/core": "^4.1.3",
         "@pyreon/ansi": "workspace:*",
+        "@pyreon/form": "workspace:*",
+        "@pyreon/format": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
@@ -3593,7 +3689,7 @@
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
         "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",
         "vite": "^8.3.8",
@@ -3604,7 +3700,7 @@
     },
     "packages/zero/zero-content": {
       "name": "@pyreon/zero-content",
-      "version": "0.59.0",
+      "version": "0.59.1",
       "dependencies": {
         "@pyreon/head": "workspace:^",
         "@pyreon/router": "workspace:^",
@@ -3636,12 +3732,18 @@
         "vite": "^8.3.8",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/zero": "workspace:^",
+        "katex": ">=0.15.0",
+        "mermaid": ">=10.0.0",
         "vite": "^8.3.8",
       },
+      "optionalPeers": [
+        "katex",
+        "mermaid",
+      ],
     },
   },
   "overrides": {
@@ -4518,6 +4620,8 @@
 
     "@pyreon/example-native-todomvc": ["@pyreon/example-native-todomvc@workspace:examples/native-todomvc"],
 
+    "@pyreon/example-orders-page": ["@pyreon/example-orders-page@workspace:examples/fixtures/orders-page"],
+
     "@pyreon/example-perf-dashboard": ["@pyreon/example-perf-dashboard@workspace:examples/fixtures/perf-dashboard"],
 
     "@pyreon/example-playground": ["@pyreon/example-playground@workspace:examples/fixtures/playground"],
@@ -4529,6 +4633,8 @@
     "@pyreon/example-react-compat": ["@pyreon/example-react-compat@workspace:examples/compat/react"],
 
     "@pyreon/example-real-bench": ["@pyreon/example-real-bench@workspace:examples/real-bench"],
+
+    "@pyreon/example-sign-out": ["@pyreon/example-sign-out@workspace:examples/fixtures/sign-out"],
 
     "@pyreon/example-solid-compat": ["@pyreon/example-solid-compat@workspace:examples/compat/solid"],
 
@@ -4693,6 +4799,10 @@
     "@reduxjs/toolkit": ["@reduxjs/toolkit@2.16.0", "", { "dependencies": { "@standard-schema/spec": "^1.0.0", "@standard-schema/utils": "^0.3.0", "immer": "^11.2.14", "redux": "^5.0.1", "redux-thunk": "^3.1.0", "reselect": "^5.1.0" }, "peerDependencies": { "@types/react": "*", "react": "^16.9.0 || ^17.0.0 || ^18 || ^19", "react-redux": "^7.2.1 || ^8.1.3 || ^9.0.0" }, "optionalPeers": ["@types/react", "react", "react-redux"] }, "sha512-MZAZNNvsNJrMttw/+rfBhay3+/zxPZNmuK/lFmahE+SAJTemxW643i+USptYg69guUohrtUu/4/XXbocOxVFIA=="],
 
     "@remix-run/route-pattern": ["@remix-run/route-pattern@0.22.1", "", {}, "sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w=="],
+
+    "@replit/codemirror-vim": ["@replit/codemirror-vim@6.4.0", "", { "dependencies": { "@replit/codemirror-vim-core": "^0.1.0" }, "peerDependencies": { "@codemirror/commands": "6.x.x", "@codemirror/language": "6.x.x", "@codemirror/search": "6.x.x", "@codemirror/state": "6.x.x", "@codemirror/view": "6.x.x" } }, "sha512-t9UMDNhkmeAkl0uRbiJVotv97bGD6mf4GyJJoEbrjUqa/Pov0s9eL+4AaI0Xto3OGri17i9qwIpT0JbVlVXt8A=="],
+
+    "@replit/codemirror-vim-core": ["@replit/codemirror-vim-core@0.1.0", "", {}, "sha512-1i6EBKpcNfDKvTmTh6N6g9lL6udD5t+uFNh4JCqozRnVlvUGOps7h/QzS2ne4zcvPUjvApKpmcP7Grc3fNbZiQ=="],
 
     "@ripple-ts/adapter": ["@ripple-ts/adapter@0.4.7", "", {}, "sha512-kbCNpgtERqDd5PHLZ/FdpNngI+pL7STCsUqotGQCO87AAJc/AZ3NR7iZUICpB+dKFzCHv8C1dJvq+STbIU36UA=="],
 
@@ -5666,7 +5776,7 @@
 
     "docx": ["docx@9.16.2", "", { "dependencies": { "@types/node": "^26.6.2", "fflate": "^0.8.3", "nanoid": "^6.0.1" } }, "sha512-fAfSwHxuZMad4f3c8A58mATZIv9SV4bm2rDBoFHvUaGdeT06SvJpLY0Q+eJAvCNCnIISQr1Hmu740y83WJa77w=="],
 
-    "dom-accessibility-api": ["dom-accessibility-api@0.6.3", "", {}, "sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w=="],
+    "dom-accessibility-api": ["dom-accessibility-api@0.5.16", "", {}, "sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg=="],
 
     "dom-serializer": ["dom-serializer@3.2.0", "", { "dependencies": { "domelementtype": "^3.0.0", "domhandler": "^6.0.0", "entities": "^9.0.0" } }, "sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg=="],
 
@@ -6968,6 +7078,10 @@
 
     "@pyreon/query/vue": ["vue@3.5.48", "", { "dependencies": { "@vue/compiler-dom": "3.5.48", "@vue/compiler-sfc": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/server-renderer": "3.5.48", "@vue/shared": "3.5.48" }, "peerDependencies": { "typescript": "*" }, "optionalPeers": ["typescript"] }, "sha512-gKZNTRN5XnjUZsCxzP8FmJPh2CjeyQhigwnmCFugna0DrXhPFm6MQJvq2VBaE5sFcargITTOkpExdhUXzn6SOQ=="],
 
+    "@pyreon/solid-compat/solid-js": ["solid-js@1.9.21", "", { "dependencies": { "csstype": "^3.1.0", "seroval": "~1.6.11", "seroval-plugins": "~1.6.8" } }, "sha512-KN9H1aPHJHJG3si1y1PUJVohSellzJ2U2ls7HyfaRgYhBuVcXt7djyrLrEShDERfF1V0KfRvNa/QoMowawQbVQ=="],
+
+    "@pyreon/vue-compat/vue": ["vue@3.5.48", "", { "dependencies": { "@vue/compiler-dom": "3.5.48", "@vue/compiler-sfc": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/server-renderer": "3.5.48", "@vue/shared": "3.5.48" }, "peerDependencies": { "typescript": "*" }, "optionalPeers": ["typescript"] }, "sha512-gKZNTRN5XnjUZsCxzP8FmJPh2CjeyQhigwnmCFugna0DrXhPFm6MQJvq2VBaE5sFcargITTOkpExdhUXzn6SOQ=="],
+
     "@rolldown/binding-wasm32-wasi/@emnapi/core": ["@emnapi/core@2.0.0-beta.2", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A=="],
 
     "@rolldown/binding-wasm32-wasi/@emnapi/runtime": ["@emnapi/runtime@2.0.0-beta.2", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JcrSPzPvZuNZvJqPTF9Fw25LbOJ8avzFVlaf2grmH4Cku0oGP47tRgqPZadcfj3YoZMHkFVnCYFbQM8I+i5QEw=="],
@@ -6990,9 +7104,9 @@
 
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
-    "@testing-library/dom/dom-accessibility-api": ["dom-accessibility-api@0.5.16", "", {}, "sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg=="],
-
     "@testing-library/jest-dom/aria-query": ["aria-query@5.3.2", "", {}, "sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw=="],
+
+    "@testing-library/jest-dom/dom-accessibility-api": ["dom-accessibility-api@0.6.3", "", {}, "sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w=="],
 
     "@tsrx/core/magic-string": ["magic-string@0.30.21", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 
@@ -7478,6 +7592,12 @@
 
     "@pyreon/query/vue/@vue/server-renderer": ["@vue/server-renderer@3.5.48", "", { "dependencies": { "@vue/compiler-ssr": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-8g8cj+B4v4FpusFq9GUSfK4MVEelMAo+0KW1Qb9T4MghAAfl1HL7QkvdsQWHoxcSwpSQrwXiniqJiuifSb9rKg=="],
 
+    "@pyreon/vue-compat/vue/@vue/compiler-dom": ["@vue/compiler-dom@3.5.48", "", { "dependencies": { "@vue/compiler-core": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-KDOIgoJuUh6kyFpNLG7My2dqSZqlPetdjT7sFXa5WjVgWK07DlBDK17gqhb7uct/OEaxDJ9+CbQKVFbmDZiGEQ=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom": ["@vue/runtime-dom@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/runtime-core": "3.5.48", "@vue/shared": "3.5.48", "csstype": "^3.2.4" } }, "sha512-vypjP3sRZAfzfIjLjeFp2u7qwtQpuQFaML1fuXt6lRuYl5L5ssuJESHLO/nO9i5L5vBr3brf0Cd+7gqImeYu+A=="],
+
+    "@pyreon/vue-compat/vue/@vue/server-renderer": ["@vue/server-renderer@3.5.48", "", { "dependencies": { "@vue/compiler-ssr": "3.5.48", "@vue/runtime-dom": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-8g8cj+B4v4FpusFq9GUSfK4MVEelMAo+0KW1Qb9T4MghAAfl1HL7QkvdsQWHoxcSwpSQrwXiniqJiuifSb9rKg=="],
+
     "@rolldown/binding-wasm32-wasi/@emnapi/core/@emnapi/wasi-threads": ["@emnapi/wasi-threads@2.2.0", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw=="],
 
     "@tanstack/react-form/@tanstack/form-core/@tanstack/devtools-event-client": ["@tanstack/devtools-event-client@0.4.4", "", { "bin": { "intent": "./bin/intent.js" } }, "sha512-6T5Yop/793YI+H+5J8Hsyj4kCih9sl4t3ElLgKioW5hk3ocn+ZdSJ94tT7vL7uabxSugWYBZlOTMPzEw2puvQw=="],
@@ -7586,6 +7706,8 @@
 
     "storybook/@testing-library/jest-dom/aria-query": ["aria-query@5.3.2", "", {}, "sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw=="],
 
+    "storybook/@testing-library/jest-dom/dom-accessibility-api": ["dom-accessibility-api@0.6.3", "", {}, "sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w=="],
+
     "storybook/oxc-parser/@oxc-parser/binding-android-arm-eabi": ["@oxc-parser/binding-android-arm-eabi@0.127.0", "", { "os": "android", "cpu": "arm" }, "sha512-0LC7ye4hvqbIKxAzThzvswgHLFu2AURKzYLeSVvLdu2TBOYWQDmHnTqPLeA597BcUCxiLqLsS4CJ5uoI5WYWCQ=="],
 
     "storybook/oxc-parser/@oxc-parser/binding-android-arm64": ["@oxc-parser/binding-android-arm64@0.127.0", "", { "os": "android", "cpu": "arm64" }, "sha512-b5jtVTH6AU5CJXHNdj7Jj9IEiR9yVjjnwHzPJhGyHGPdcsZSzBCkS9GBbV33niRMvKthDwQRFRJfI4a+k4PvYg=="],
@@ -7667,6 +7789,10 @@
     "@pyreon/query/vue/@vue/runtime-dom/@vue/reactivity": ["@vue/reactivity@3.5.48", "", { "dependencies": { "@vue/shared": "3.5.48" } }, "sha512-WRxdFLPq8nEx7/jMx69G36OE42K5eTqTYu/2j0Bq+CnaCnMWluWRrFTLCKzu5hVC/tTBwVvAElhR2weLnViY/g=="],
 
     "@pyreon/query/vue/@vue/runtime-dom/@vue/runtime-core": ["@vue/runtime-core@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-aYR0CwrCpmObCzv/zAVmXTHGYmwANgobZohLw7AHP8Ixctcm3pIv62P8FgYgn0SiZfqFQeXURYQckf0sBbIyWg=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom/@vue/reactivity": ["@vue/reactivity@3.5.48", "", { "dependencies": { "@vue/shared": "3.5.48" } }, "sha512-WRxdFLPq8nEx7/jMx69G36OE42K5eTqTYu/2j0Bq+CnaCnMWluWRrFTLCKzu5hVC/tTBwVvAElhR2weLnViY/g=="],
+
+    "@pyreon/vue-compat/vue/@vue/runtime-dom/@vue/runtime-core": ["@vue/runtime-core@3.5.48", "", { "dependencies": { "@vue/reactivity": "3.5.48", "@vue/shared": "3.5.48" } }, "sha512-aYR0CwrCpmObCzv/zAVmXTHGYmwANgobZohLw7AHP8Ixctcm3pIv62P8FgYgn0SiZfqFQeXURYQckf0sBbIyWg=="],
 
     "@visx/vendor/d3-scale/d3-interpolate/d3-color": ["d3-color@3.1.1", "", {}, "sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA=="],
 

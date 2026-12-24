@@ -27,8 +27,7 @@ export function toHttpResponse(raw: Response, request: HttpRequest): HttpRespons
  * Build a `fetch`-backed transport.
  *
  * `fetchImpl` is injectable so tests, SSR, and a future in-process
- * dispatcher can substitute it — the same `fetchFn: typeof fetch` seam
- * `@pyreon/zero-content`'s search runtime already uses.
+ * dispatcher can substitute it.
  */
 /**
  * Internal marks `fetchTransport` leaves on the response it built: the raw

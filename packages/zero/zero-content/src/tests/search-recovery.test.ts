@@ -40,7 +40,7 @@ function site(...words: string[]) {
 
       return open
     },
-    fetchFn: (async (url: string) => {
+    fetch: (async (url: string) => {
       asked.push(url)
       await gate
       if (down.has(url)) throw new TypeError('Failed to fetch')
@@ -266,9 +266,9 @@ describe('useSearch — two components at the same time', () => {
     const server = site('alpha')
     const other = site('other')
     const fetchFn = ((url: string) =>
-      (url.startsWith('/v2/') ? other : server).fetchFn(url)) as unknown as typeof fetch
-    const a = mountSearch({ fetchFn }).state
-    const b = mountSearch({ fetchFn, catalogUrl: '/v2/search-index.json' }).state
+      (url.startsWith('/v2/') ? other : server).fetch(url)) as unknown as typeof fetch
+    const a = mountSearch({ fetch: fetchFn }).state
+    const b = mountSearch({ fetch: fetchFn, catalogUrl: '/v2/search-index.json' }).state
     for (const text of ['al', 'alp', 'alpha']) {
       a.query.set(text)
       b.query.set(text === 'alpha' ? 'other' : `oth${text}`)
@@ -296,8 +296,8 @@ describe('the index cache', () => {
   it('shares one load between parallel calls', async () => {
     const server = site('alpha')
     const [a, b] = await Promise.all([
-      loadSearchIndex(CATALOG, server.fetchFn),
-      loadSearchIndex(CATALOG, server.fetchFn),
+      loadSearchIndex(CATALOG, { fetch: server.fetch }),
+      loadSearchIndex(CATALOG, { fetch: server.fetch }),
     ])
     expect(a).toBe(b)
     expect(server.asked).toEqual([CATALOG, CHUNK])
@@ -306,7 +306,7 @@ describe('the index cache', () => {
   it('rejects for every caller of a failed load', async () => {
     const server = site('alpha')
     server.down.add(CATALOG)
-    const calls = [loadSearchIndex(CATALOG, server.fetchFn), loadSearchIndex(CATALOG, server.fetchFn)]
+    const calls = [loadSearchIndex(CATALOG, { fetch: server.fetch }), loadSearchIndex(CATALOG, { fetch: server.fetch })]
     const settled = await Promise.allSettled(calls)
     expect(settled.map((s) => s.status)).toEqual(['rejected', 'rejected'])
     expect(server.asked).toEqual([CATALOG])
@@ -324,7 +324,7 @@ describe('the index cache', () => {
       visitor.unmount()
     }
     expect(_cachedIndexCountForTesting()).toBe(1)
-    for (let i = 0; i < 5; i++) await loadSearchIndex(`/v${i}/search-index.json`, site('beta').fetchFn)
+    for (let i = 0; i < 5; i++) await loadSearchIndex(`/v${i}/search-index.json`, { fetch: site('beta').fetch })
     expect(_cachedIndexCountForTesting(), 'the one that stays and the latest direct load').toBe(2)
   })
 })
@@ -334,7 +334,7 @@ describe('<Search> — a load that fails once', () => {
 
   it('shows a message, and results after the next search', async () => {
     const server = site('alpha')
-    vi.stubGlobal('fetch', server.fetchFn)
+    vi.stubGlobal('fetch', server.fetch)
     server.down.add(CATALOG)
     const { root, type } = mountBox({})
     type('alp')
@@ -348,7 +348,7 @@ describe('<Search> — a load that fails once', () => {
 
   it('takes the message from errorText', async () => {
     const server = site('alpha')
-    vi.stubGlobal('fetch', server.fetchFn)
+    vi.stubGlobal('fetch', server.fetch)
     server.down.add(CATALOG)
     const { root, type } = mountBox({ errorText: (q) => `Suche nach ${q} nicht möglich` })
     type('alpha')

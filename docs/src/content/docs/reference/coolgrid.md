@@ -22,7 +22,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Custom column counts and breakpoints via theme (Bootstrap-4 defaults: 12 columns, xs–xl)
 - size 0 hides a column at that breakpoint
 - contentAlignX alignment: center / left / right / spaceAround / spaceBetween / spaceEvenly
-- component prop swaps the rendered element at any layer; css / colCss / rowCss extension points
+- as sets the tag and component a component of your own at any layer; css / colCss / rowCss extension points
 - CSS-variables theming compatible — var()-aware grid math via native calc()
 
 ## Complete example
@@ -103,7 +103,7 @@ Outermost grid boundary. Renders a centered flex column (`width: 100%`, auto hor
 | `padding?` | `ValueType` | Column inner padding (responsive) — halved per side on each Col. |
 | `contentAlignX?` | `ContentAlignX` | Horizontal alignment of columns within rows: 'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'. |
 | `width?` | `ContainerWidth` | Container max-width override — value, responsive array/object, or a function of the theme-resolved container-width record. |
-| `component?` | `ComponentFn` | Custom root element or component (e.g. 'main', a wrapper component). |
+| `component?` | `ComponentFn` | A component of your own as the container. For another tag, use `as`: `as="main"`. |
 | `css?` | `ExtraStyles` | Extra CSS merged into the container styles (responsive-capable). |
 
 **Example**
@@ -122,7 +122,7 @@ import { Container, Row, Col } from '@pyreon/coolgrid'
 <Container width={(widths) => ({ ...widths, xl: 1320 })}>…</Container>
 
 // Swap the underlying element:
-<Container component="main">…</Container>
+<Container as="main">…</Container>
 ```
 
 **Common mistakes**
@@ -154,7 +154,7 @@ Flex-wrap row. Reads the Container config from context, merges its own props ove
 | `gutter?` | `ValueType` | Vertical inter-row spacing (responsive) — Row vertical margin = gutter − gap/2. |
 | `padding?` | `ValueType` | Default inner padding for Cols inside this Row (responsive). |
 | `contentAlignX?` | `ContentAlignX` | Horizontal alignment (justify-content) of the columns: 'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'. |
-| `component?` | `ComponentFn` | Custom row element or component (e.g. 'section'). Falls back to the Container's `rowComponent`. |
+| `component?` | `ComponentFn` | A component of your own as the row. For another tag, use `as`: `as="section"`. Falls back to the Container's `rowComponent`. |
 | `css?` | `ExtraStyles` | Extra CSS for this Row. Falls back to the Container's `rowCss`. |
 
 **Example**
@@ -172,7 +172,7 @@ Flex-wrap row. Reads the Container config from context, merges its own props ove
 </Row>
 
 // Swap the rendered element:
-<Row component="section">…</Row>
+<Row as="section">…</Row>
 ```
 
 **Common mistakes**
@@ -200,7 +200,7 @@ Individual column. Reads `columns` / `gap` / default `size` / `padding` from the
 | --- | --- | --- |
 | `size?` | `ValueType` | Column span as a fraction of the total columns (responsive). 0 hides the column; omitted = auto column. |
 | `padding?` | `ValueType` | Inner padding override (responsive) — halved per side. |
-| `component?` | `ComponentFn` | Custom column element or component. Falls back to the cascade's `colComponent`. |
+| `component?` | `ComponentFn` | A component of your own as the column. For another tag, use `as`: `as="article"`. Falls back to the cascade's `colComponent`. |
 | `css?` | `ExtraStyles` | Extra CSS for this Col. Falls back to the cascade's `colCss`. |
 
 **Example**
@@ -211,7 +211,7 @@ Individual column. Reads `columns` / `gap` / default `size` / `padding` from the
 <Col size={[12, 6, 4]}>Mobile-first array</Col>
 <Col size={{ xs: 0, md: 6 }}>Hidden on xs</Col>
 <Col>Auto column — shares leftover space</Col>
-<Col component="article" css="text-align: center;">Custom element + extra CSS</Col>
+<Col as="article" css="text-align: center;">Custom tag + extra CSS</Col>
 ```
 
 **Common mistakes**
@@ -220,6 +220,7 @@ Individual column. Reads `columns` / `gap` / default `size` / `padding` from the
 - A mobile-first array is positional `[xs, sm, md, lg, xl]` and values CASCADE upward — `size={[12, 6, 4]}` leaves lg/xl at the md value (4), it does not reset them
 - Expecting `padding={16}` to render 16px of padding — grid padding (like gap) is halved per side, so it renders `padding: 8px`
 - Setting `size` greater than the resolved `columns` — the width math produces &gt;100% and the column overflows its row
+- Expecting `size={wide() ? 12 : 6}` to follow the signal — the layout props of Container, Row and Col are read once; build the Col in an accessor: `{() => <Col size={wide() ? 12 : 6}>…</Col>}`. `class`, `title`, `id` and `aria-*` do follow
 
 **See also:** `Row` · `Container`
 

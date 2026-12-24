@@ -2,10 +2,10 @@
  * @pyreon/server — SSR, SSG, and island architecture for Pyreon.
  *
  * Server-side:
- *   import { createHandler, prerender, island } from "@pyreon/server"
+ *   import { createHandler, prerender } from "@pyreon/server"
  *
- * Client-side (tree-shakeable, separate entry):
- *   import { startClient, hydrateIslands } from "@pyreon/server/client"
+ * What the browser loads too (tree-shakeable, separate entry):
+ *   import { island, startClient, hydrateIslands } from "@pyreon/server/client"
  *
  * ## Quick start — SSR
  *
@@ -42,8 +42,8 @@
  * ## Quick start — Islands
  *
  * ```tsx
- * // Server
- * import { island } from "@pyreon/server"
+ * // In the page
+ * import { island } from "@pyreon/server/client"
  * const Counter = island(() => import("./Counter"), { name: "Counter" })
  *
  * // Client (entry-client.ts)
@@ -91,7 +91,7 @@ export type {
 } from './middleware'
 export { useIslandLocals, useRequestLocals } from './middleware'
 export { oncePerRequest } from './once-per-request'
-export { keepCacheFront } from './cache-front'
+export { wrapServer } from './server-parts'
 export { provideRequestLocals } from './locals'
 // Shared string-mode page renderer (handler + zero SSG + zero dev SSR)
 export type {

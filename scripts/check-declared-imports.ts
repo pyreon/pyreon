@@ -6,7 +6,7 @@
  * condition, else `default`; never the `bun` source condition), follow its STATIC relative imports through the package's own
  * `lib/` chunks, and collect every bare specifier it reaches. Each one must be in `dependencies`, in a NON-optional
  * `peerDependencies`, a Node builtin, or the package's own name. A package listed as an OPTIONAL peer (or `optionalDependencies`)
- * may be imported statically only by a NON-ROOT subpath (`@pyreon/testing/store` needs `@pyreon/store`; a consumer who never
+ * may be imported statically only by a NON-ROOT subpath (`@pyreon/testing/toast` needs `@pyreon/toast`; a consumer who never
  * imports that subpath never needs it) or through a dynamic `import()`. The ROOT entry (`.`) must not statically import one:
  * a static import of a package the consumer did not install crashes on load. This is the packed-tarball failure that `@pyreon/ambient` shipped: `@pyreon/core` was an optional peer, yet the
  * built chunk imported it unconditionally, so `import '@pyreon/ambient'` threw ERR_MODULE_NOT_FOUND in a project without core.
@@ -37,17 +37,6 @@ export interface Offender {
   file: string
   specifier: string
   reason: string
-}
-
-/**
- * Dynamic imports of modules the USER supplies, deliberately not declared anywhere: the component loads them inside a try/catch
- * and renders nothing when they are missing. Each entry needs a reason; adding one is a decision, not a workaround.
- */
-export const USER_SUPPLIED: Record<string, Record<string, string>> = {
-  '@pyreon/zero-content': {
-    katex: 'the math renderer is loaded on demand inside a try/catch; apps that use <Math> install it',
-    mermaid: 'the diagram renderer is loaded on demand inside a try/catch; apps that use <Mermaid> install it',
-  },
 }
 
 const BUILTINS = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]))
@@ -129,7 +118,6 @@ function problemWith(specifier: string, subpath: string, dynamic: boolean, decla
       ? undefined
       : `${name} is an OPTIONAL peer but the root entry imports it statically (the import throws when it is not installed): make it a required peer, move the import behind a subpath, or load it with a dynamic import()`
   }
-  if (dynamic && USER_SUPPLIED[declared.pkg.name]?.[name] !== undefined) return undefined
 
   return `${name} is not in dependencies or peerDependencies`
 }

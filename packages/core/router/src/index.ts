@@ -50,9 +50,12 @@ import { registerSingleton } from '@pyreon/reactivity'
 // aid, not a load-bearing identity check.
 registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
-export type { RouterLinkProps, RouterProviderProps, RouterViewProps } from './components'
+export type { RouterProviderProps, RouterViewProps } from './components'
 // Components
-export { RouterLink, RouterProvider, RouterView } from './components'
+export { provideRouter, RouterProvider, RouterView } from './components'
+// The one link
+export type { LinkProps, UseLinkReturn } from './link'
+export { Link, useLink } from './link'
 // Typed routes + external-link classification
 export type {
   CheckHref,
@@ -61,6 +64,8 @@ export type {
   LinkConfig,
   LinkKind,
   RegisteredRoutes,
+  RouteHref,
+  RouteParams,
   RoutePath,
 } from './typed-routes'
 export { classifyHref, toRouterPath } from './typed-routes'
@@ -109,10 +114,8 @@ export {
   useRoute,
   useRouter,
   useMiddlewareData,
-  useSearchParams,
+  useSearch,
   useTransition,
-  useTypedSearchParams,
-  useValidatedSearch,
 } from './router'
 // Types
 // Data loaders
@@ -141,12 +144,17 @@ export type {
   ScrollBehaviorFn,
 } from './types'
 // Lazy helper
-export { lazy, lazyValidateSearch } from './types'
+export { lazy } from './types'
+export { defineSearch, lazySearch } from './search'
 export { serverData } from './server-data'
+// A guard's notFound() page (#5114), a value so only apps that pass it bundle it
+export { lazyGuardNotFoundPages } from './guard-not-found-lazy'
+export type { GuardNotFoundModule } from './guard-not-found-lazy'
 export type { LoaderKeys } from './query-read-keys'
 export { queryReadKeys } from './query-read-keys'
 export type { ServerData } from './server-data'
-export type { SearchValidator } from './types'
+export type { GuardNotFoundPages, InferSearch, RouteSearch, SearchReader } from './types'
 // Per-tab back stacks (a function, so the tab engine is bundled only when used)
+export type { UseIsActiveOptions } from './router'
 export type { RouterTabs } from './tabs'
 export { routerTabs } from './tabs'

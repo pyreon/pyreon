@@ -1,10 +1,14 @@
 import { popContext, pushContext } from '../context'
+import { _entered } from '../place-count'
 import {
   _inStillIsland,
   _IslandIds,
   _nextIslandIdPrefix,
+  _Page,
+  _renderFrame,
   _requestIdFrame,
   _resetIdCounter,
+  _runsInBrowser,
   createUniqueId,
 } from '../unique-id'
 
@@ -80,5 +84,72 @@ describe('createUniqueId — scopes', () => {
     _IslandIds({ prefix: 'pyreon-i7-' })
     expect(_inStillIsland()).toBe(false)
     popContext()
+    // A page that runs only its islands runs them.
+    _Page({ islandsOnly: true })
+    expect(_inStillIsland()).toBe(false)
+    popContext()
+    popContext()
+  })
+})
+
+it('the root of a page on the server does not move the count of components, which the browser makes without it', () => {
+  expect(_entered(_Page, 0)).toBe(0)
+  expect(_entered(_Page, 3)).toBe(3)
+})
+
+describe('_runsInBrowser: does the browser run what renders now', () => {
+  /** What it says inside `islands`, one in the other, from the outermost. */
+  function inside(islandsOnly: boolean, ...islands: Array<'hydrates' | 'never'>): boolean {
+    pushContext(_requestIdFrame())
+    _Page({ islandsOnly })
+    // As `island()` does: an island inside one the browser does not run is still too.
+    for (const island of islands) _IslandIds({ prefix: 'x', still: island === 'never' || _inStillIsland() })
+    try {
+      return _runsInBrowser()
+    } finally {
+      for (let i = 0; i < islands.length + 3; i++) popContext() // `_Page` provides twice.
+    }
+  }
+
+  it.each<[string, islandsOnly: boolean, islands: Array<'hydrates' | 'never'>, runs: boolean]>([
+    ['a page', false, [], true],
+    ['an island on it', false, ['hydrates'], true],
+    ["a `hydrate: 'never'` island", false, ['never'], false],
+    ['an island inside a never island', false, ['never', 'hydrates'], false],
+    ['a never island inside an island', false, ['hydrates', 'never'], false],
+    ['a page that loads only islands', true, [], false],
+    ['an island on that page', true, ['hydrates'], true],
+    ['an island inside that island', true, ['hydrates', 'hydrates'], true],
+    ['a never island on that page', true, ['never'], false],
+    ['an island inside a never island on that page', true, ['never', 'hydrates'], false],
+  ])('%s', (_name, islandsOnly, islands, runs) => {
+    expect(inside(islandsOnly, ...islands)).toBe(runs)
+  })
+
+  it('only the page counts, not another render of the request', () => {
+    // No request, then a request before its page: a loader.
+    expect(_runsInBrowser()).toBe(false)
+    pushContext(_requestIdFrame())
+    expect(_runsInBrowser()).toBe(false)
+    _Page({ islandsOnly: false })
+    expect(_runsInBrowser()).toBe(true)
+    // A render that a component of the page starts, and an island in it.
+    pushContext(_renderFrame())
+    expect(_runsInBrowser()).toBe(false)
+    _IslandIds({ prefix: 'x' })
+    expect(_runsInBrowser()).toBe(false)
+    popContext()
+    popContext()
+    expect(_runsInBrowser()).toBe(true)
+    for (let i = 0; i < 3; i++) popContext()
+    expect(_runsInBrowser()).toBe(false)
+  })
+
+  it('the page counts its ids from 1, whatever rendered before it in the request', () => {
+    pushContext(_requestIdFrame())
+    createUniqueId() // An e-mail a loader rendered.
+    _Page({ islandsOnly: false })
+    expect(createUniqueId()).toBe('pyreon-1')
+    for (let i = 0; i < 3; i++) popContext()
   })
 })

@@ -125,21 +125,21 @@ Inside a form, this button sends the form when it is pressed, as every HTML butt
 
 ## 4. Give the app its theme
 
-`PyreonUI` goes around the content of your layout. In an app from create-zero, `resolvedTheme()` connects it with the light and dark switch in the header:
+`PyreonUI` goes around the content of your layout. In an app from create-zero, `resolvedColorMode()` connects it with the light and dark switch in the header:
 
 ```tsx title="src/routes/_layout.tsx"
 import { RouterView } from '@pyreon/router'
 import { init, PyreonUI } from '@pyreon/ui-core'
-import { resolvedTheme, ThemeToggle } from '@pyreon/zero/theme'
+import { resolvedColorMode, ColorModeToggle } from '@pyreon/zero/color-mode'
 import { theme } from '../design/theme'
 
 init({ cssVariables: true })
 
 export function layout() {
   return (
-    <PyreonUI theme={theme} mode={resolvedTheme()}>
+    <PyreonUI theme={theme} mode={resolvedColorMode()}>
       <header class="app-header">
-        <ThemeToggle class="theme-toggle" />
+        <ColorModeToggle class="theme-toggle" />
       </header>
       <main class="app-main">
         <RouterView />
@@ -149,7 +149,7 @@ export function layout() {
 }
 ```
 
-`init({ cssVariables: true })` writes the theme as CSS variables. The page then comes from the server in the right colours for every visitor, and a switch between light and dark changes one attribute on `<html>`.
+`init({ cssVariables: true })` writes the theme as CSS variables. Together with `colorMode: true` in your `vite.config.ts`, which create-zero writes for you, the page appears in the right colours for every visitor, and a switch between light and dark changes one attribute on `<html>`.
 
 Without zero, write `mode="system"` to follow the device, or pass a signal of your own.
 

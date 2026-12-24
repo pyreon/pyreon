@@ -1,10 +1,13 @@
+import { escapeRegExp } from '../route-globs'
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { assetUrlPrefix } from './cache-headers'
 import { NETLIFY_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
+import { writeSecurityHeadersFile } from './host-headers'
 import { materialize, stageClientThenServer } from './stage'
-import { escapeRegExp, listStaticFiles } from './static-files'
+import { securityRuntime } from './security-runtime'
+import { listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -83,6 +86,15 @@ export function netlifyAdapter(adapterOptions: NetlifyAdapterOptions = {}): Adap
     Cache-Control = "public, max-age=31536000, immutable"
 `
         await writeFile(join(options.outDir, 'netlify.toml'), toml)
+        // In `_headers`, not the file above: Netlify reads a `_headers` in the
+        // publish directory whichever `netlify.toml` it uses.
+        await writeSecurityHeadersFile({
+          dir: options.outDir,
+          config: options.config,
+          assetsDir: options.assetsDir,
+          dialect: 'portable',
+          projectRoot: options.projectRoot,
+        })
         return
       }
       await validateBuildInputs(options)
@@ -120,6 +132,14 @@ export function netlifyAdapter(adapterOptions: NetlifyAdapterOptions = {}): Adap
       // `renderMode = 'ssg'`) has its placeholder filled, so it is kept and
       // keeps being served statically.
       await dropUnrenderedTemplate(join(publishDir, 'index.html'))
+      // The files Netlify's CDN serves; the functions' answers carry their own.
+      await writeSecurityHeadersFile({
+        dir: publishDir,
+        config: options.config,
+        assetsDir: options.assetsDir,
+        dialect: 'portable',
+        projectRoot: options.projectRoot,
+      })
 
       // Generate Netlify Function (v2 format — ESM, Web-standard Request/Response).
       // When Netlify BUNDLES the function into one module (`netlify dev` does;
@@ -146,6 +166,7 @@ ${platformCompressionLine('netlify')}`
       const funcEntry = `
 ${serverImports}
 
+${securityRuntime(options.config)}
 export default async function(req, context) {
   try {
     return await handler(req)
@@ -156,7 +177,7 @@ export default async function(req, context) {
     // bare "Internal Server Error". \`console.error\` lands in
     // Netlify's function runtime logs panel + \`netlify functions:log\`.
     console.error("[Pyreon SSR] handler failed:", err)
-    return new Response("Internal Server Error", { status: 500 })
+    return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(req.url)) })
   }
 }
 
@@ -209,7 +230,7 @@ export const config = {
           `import "./${EDGE_INIT_FILE}"
 import handler from "./entry-server.js"
 
-${SENDABLE_RESPONSE_RUNTIME}
+${securityRuntime(options.config)}${SENDABLE_RESPONSE_RUNTIME}
 export default async function netlifyEdgeHandler(request) {
 ${EDGE_HANDLER_BODY}
 }
@@ -291,14 +312,14 @@ ${hasEdge ? `  edge_functions = "${NETLIFY_ADAPTER_OUTPUT.edgeFunctionsDir}"\n` 
         const res = await fetch(`${hookUrl}?trigger_title=${encodeURIComponent(triggerTitle)}`, {
           method: 'POST',
         })
-        return { regenerated: res.ok }
+        return { accepted: res.ok }
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] netlifyAdapter.revalidate(${path}) failed: ${err instanceof Error ? err.message : String(err)}`,
           )
         }
-        return { regenerated: false }
+        return { accepted: false }
       }
     },
   }

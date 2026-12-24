@@ -394,7 +394,7 @@ createDocument().list(['First step', 'Second step'], { ordered: true })
 
 ## Tables
 
-The most-used primitive. Columns accept either bare strings or `TableColumn` objects with `header`, `width`, and `align`; rows are arrays of strings or numbers.
+The most-used primitive. Columns accept either bare strings or `DocTableColumn` objects with `header`, `width`, and `align`; rows are arrays of strings or numbers.
 
 ```tsx
 <Table
@@ -716,7 +716,7 @@ type OutputFormat =
 
 ### Exported types
 
-`DocNode`, `DocChild`, `NodeType`, `DocPrimitive`, `OptionalPropsDocPrimitive`, `BinaryOutputFormat` (`'pdf' | 'docx' | 'xlsx' | 'pptx'`), `TextOutputFormat`, `DocumentProps`, `DocumentBuilder`, `DocumentRenderer`, `RenderOptions`, `RenderResult`, `ResolvedStyles`, `OutputFormat`, `PageSize`, `PageOrientation`, and the per-primitive prop interfaces (`PageProps`, `SectionProps`, `RowProps`, `ColumnProps`, `HeadingProps`, `TextProps`, `LinkProps`, `ImageProps`, `TableProps`, `TableColumn`, `ListProps`, `ListItemProps`, `CodeProps`, `DividerProps`, `SpacerProps`, `ButtonProps`, `QuoteProps`).
+`DocNode`, `DocChild`, `NodeType`, `DocPrimitive`, `OptionalPropsDocPrimitive`, `BinaryOutputFormat` (`'pdf' | 'docx' | 'xlsx' | 'pptx'`), `TextOutputFormat`, `DocumentProps`, `DocumentBuilder`, `DocumentRenderer`, `RenderOptions`, `RenderResult`, `ResolvedStyles`, `OutputFormat`, `PageSize`, `PageOrientation`, and the per-primitive prop interfaces (`PageProps`, `SectionProps`, `RowProps`, `ColumnProps`, `HeadingProps`, `TextProps`, `LinkProps`, `ImageProps`, `TableProps`, `DocTableColumn`, `ListProps`, `ListItemProps`, `CodeProps`, `DividerProps`, `SpacerProps`, `ButtonProps`, `QuoteProps`).
 
 ## Multiplatform
 
