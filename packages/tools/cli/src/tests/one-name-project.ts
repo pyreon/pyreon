@@ -5,8 +5,17 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { vi } from 'vitest'
 import { oneName } from '../codemods/one-name'
 import type { ProjectFile } from '../codemods/types'
+
+vi.mock('../typescript', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../typescript')>()
+  const { sharingLibraries } = await import('./shared-libraries')
+  const shared = sharingLibraries(real.loadTs('the test'))
+
+  return { ...real, loadTs: () => shared }
+})
 
 const TYPES: Readonly<Record<string, string>> = {
   '@pyreon/core': `

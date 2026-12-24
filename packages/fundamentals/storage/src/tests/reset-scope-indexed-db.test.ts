@@ -1,11 +1,12 @@
 /** `resetScope()` and `useIndexedDB`: deleted by its note, and nothing on its way brings it back. */
 // happy-dom's IndexedDB never answers: use a real one in memory.
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { effectScope, resetScope } from '@pyreon/reactivity'
 import { _holdsUntil } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useIndexedDB } from '../index'
 import { _resetDBCache, _resetRegistry } from '../internal'
+import { signedOutElsewhereDuring } from './fixtures/other-tab'
 
 const before = globalThis.indexedDB
 
@@ -150,6 +151,39 @@ describe('useIndexedDB and resetScope()', () => {
     await draft.whenReady()
     expect(draft()).toBe('')
     expect(await onDisk()).toEqual([])
+  })
+
+  it('what lies there is deleted when another tab signs the user out during a write', async () => {
+    await store('draft', 'first')
+    localStorage.removeItem('pyreon:user-data:["db","pyreon-storage","kv","draft"]')
+    await signedOutElsewhereDuring(() => store('draft', 'second'))
+    await vi.waitFor(async () => expect(await onDisk()).toEqual([]))
+  })
+
+  it('a value of an earlier user that cannot be deleted keeps its note, so nobody reads it', async () => {
+    const note = 'pyreon:user-data:["db","pyreon-storage","kv","draft"]'
+    await store('draft', 'of Ada')
+    localStorage.setItem(note, 'an earlier sign-out')
+    nextPage()
+    const { delete: remove } = IDBObjectStore.prototype
+    const failed = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const request = remove.call(this, key)
+      this.transaction.abort()
+
+      return request
+    })
+    const onError = vi.fn()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const draft = open('draft', { onError })
+    await draft.whenReady()
+    expect([draft(), await onDisk(), localStorage.getItem(note)]).toEqual(['', ['"of Ada"'], 'an earlier sign-out'])
+    expect(onError).toHaveBeenCalledTimes(1)
+    failed.mockRestore()
+    nextPage()
+    const again = open('draft')
+    await again.whenReady()
+    expect([again(), await onDisk(), localStorage.getItem(note)]).toEqual(['', [], null])
+    vi.restoreAllMocks()
   })
 
   it('a tab whose user was signed out in another tab stores nothing any more', async () => {
