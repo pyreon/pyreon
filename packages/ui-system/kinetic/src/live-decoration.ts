@@ -2,7 +2,7 @@ import type { ClassValue } from '@pyreon/core'
 import { cx } from '@pyreon/core'
 import { _isHydrationActive } from '@pyreon/runtime-dom/internal'
 import { isDynamicProp, readLiveValue } from './live-prop'
-import { attach, entries } from './live-track'
+import { attach, parsed } from './live-track'
 import type { CSSProperties } from './types'
 import { layers, mergeRefs, mergeStyles } from './utils'
 
@@ -84,9 +84,27 @@ export const decoratedProps = (
   return extra
 }
 
+/**
+ * Takes the declarations `written`, which kinetic put on the element, off
+ * again: each one gets the user's own value back, as it is now and with its
+ * `!important`, or goes.
+ *
+ * One that has another value by now was written by someone else and stays. The
+ * comparison is with what the browser reads (units, shorthands, `--x`).
+ */
+export const giveBack = (el: HTMLElement, holder: object, written: CSSProperties | undefined): void => {
+  const theirs = parsed(el, written)
+  const own = parsed(el, decorationStyle(holder))
+  for (let i = 0; i < theirs.length; i++) {
+    const name = theirs[i] as string
+    if (el.style.getPropertyValue(name) !== theirs.getPropertyValue(name)) continue
+    el.style.setProperty(name, own.getPropertyValue(name), own.getPropertyPriority(name))
+  }
+}
+
 /** Kinetic's own class and style on an element that is hidden. */
 export interface HiddenState {
-  readonly class: string | undefined
+  readonly class?: string | undefined
   readonly style: CSSProperties | undefined
 }
 
@@ -103,8 +121,7 @@ export interface HiddenState {
  * - The hidden class goes only when all of it is at the end, where the server
  *   adds it: one name of it may be the element's own. A `class` the user gives
  *   is written in full by the renderer and needs nothing.
- * - A declaration goes only when it has the hidden value as the browser reads
- *   it (units, shorthands, `--x`), and the user's own comes back for it.
+ * - A declaration goes only when it has the hidden value (`giveBack`).
  */
 export const shownRef = (
   holder: object,
@@ -115,16 +132,12 @@ export const shownRef = (
 
   return (el) => {
     if (el) {
-      const { classList, style } = el
+      const { classList } = el
       const added = 'class' in holder ? undefined : hidden.class
       if (added && ` ${classList.value}`.endsWith(` ${added}`)) {
         classList.value = classList.value.slice(0, -added.length - 1)
       }
-
-      const own = entries(el, 'style', decorationStyle(holder))
-      for (const [name, value] of entries(el, 'style', hidden.style)) {
-        if (style.getPropertyValue(name) === value) style.setProperty(name, own.get(name) ?? '')
-      }
+      giveBack(el, holder, hidden.style)
     }
     ref(el)
   }

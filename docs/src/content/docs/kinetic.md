@@ -236,7 +236,7 @@ const Panel = kinetic('div').preset(fade).config({ unmount: false })
 
 ## Collapse Mode
 
-`.collapse()` switches to a height animation between `0` and `auto`, ideal for accordions and disclosure widgets. The `tag` becomes an `overflow: hidden` wrapper; kinetic measures the content's `scrollHeight` to compute the target height, animates to it, then sets `height: auto` so the content stays responsive.
+`.collapse()` switches to a height animation between `0` and `auto`, ideal for accordions and disclosure widgets. The `tag` becomes an `overflow: hidden` wrapper; kinetic measures the content's `scrollHeight` to compute the target height, animates to it, then sets `height: auto` so the content stays responsive. An open wrapper has your own `overflow` and `transition`.
 
 ```tsx
 const Accordion = kinetic('div').collapse()
