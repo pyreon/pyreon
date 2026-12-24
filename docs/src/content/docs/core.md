@@ -859,6 +859,8 @@ Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/
 
 Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
 
+In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
+
 ### onMount
 
 Runs once, in the browser, when the elements of the component exist. It can return a function that runs when the component is removed:

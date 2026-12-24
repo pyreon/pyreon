@@ -768,6 +768,7 @@ function mountComponent(
     const placeholder = document.createComment('async')
     parent.insertBefore(placeholder, anchor)
     let resolvedCleanup: Cleanup = noop
+    let mountCleanups: Cleanup[] | null = null
     output
       .then((resolved) => {
         const owners = underOwners
@@ -777,30 +778,36 @@ function mountComponent(
         const liveParent = placeholder.parentNode
         if (owners === null || liveParent === null) return
         try {
-          if (resolved != null) {
-            // The resolved subtree mounts in a microtask, outside both the
-            // owner and the batch every other mount runs in, so re-enter both:
-            //  - the owner: this component's scope, so descendants'
-            //    `useContext()` reach the ancestors' providers AND anything
-            //    this component `provide()`d before its first await — the
-            //    owner the synchronous path gives `mountChild` (#4377);
-            //  - a batch: an effect-driven mount (`<Show>`, a route swap)
-            //    already runs inside the effect flush, so what it notifies
-            //    applies AFTER it finishes. Without one, a still-loading
-            //    `lazy()` in the subtree registers with the enclosing
-            //    `<Suspense>`, which moves its content off-screen
-            //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
-            //    through this mount (`insertBefore` NotFoundError, empty page).
-            batch(() => {
-              resolvedCleanup = owners(() =>
-                _call(_rootAt(liveParent), () =>
+          // The resolved subtree mounts in a microtask, outside both the
+          // owner and the batch every other mount runs in, so re-enter both:
+          //  - the owner: this component's scope, so descendants'
+          //    `useContext()` reach the ancestors' providers AND anything
+          //    this component `provide()`d before its first await — the
+          //    owner the synchronous path gives `mountChild` (#4377);
+          //  - a batch: an effect-driven mount (`<Show>`, a route swap)
+          //    already runs inside the effect flush, so what it notifies
+          //    applies AFTER it finishes. Without one, a still-loading
+          //    `lazy()` in the subtree registers with the enclosing
+          //    `<Suspense>`, which moves its content off-screen
+          //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
+          //    through this mount (`insertBefore` NotFoundError, empty page).
+          batch(() =>
+            owners(() => {
+              if (resolved != null) {
+                resolvedCleanup = _call(_rootAt(liveParent), () =>
                   mountOwned(resolved as VNodeChild, liveParent, placeholder),
-                ),
-              )
-              // Unmounted while it was built: nobody else will end it.
-              if (!underOwners) resolvedCleanup()
-            })
-          }
+                )
+                // Unmounted while it was built: nobody else will end it.
+                if (!underOwners) resolvedCleanup()
+              }
+              // Only now: `onMount` runs when the elements of the component exist.
+              if (underOwners && hooks.mount) {
+                mountCleanups = runMountHooks(hooks.mount, scope, componentName)
+                // Unmounted by one of them.
+                if (!underOwners) runUnmountHooks(mountCleanups, componentName)
+              }
+            }),
+          )
         } catch (err) {
           // Under the component's owner: the boundary is resolved through the
           // owner chain, and this microtask runs outside it.
@@ -843,8 +850,10 @@ function mountComponent(
       if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
       underOwners = null
       resolvedCleanup()
-      if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder)
+      placeholder.remove()
       scope.dispose()
+      runUnmountHooks(hooks.unmount, componentName)
+      runUnmountHooks(mountCleanups, componentName)
     }
   }
 

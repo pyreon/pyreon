@@ -158,7 +158,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
       kind: 'function',
       signature: 'onMount(fn: () => CleanupFn | void): void',
       summary:
-        'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.',
+        'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements exist, and not at all when the component is removed before that.',
       example: `const Timer = () => {
   const count = signal(0)
 
