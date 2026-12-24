@@ -7,6 +7,7 @@ import { PyreonUI } from '@pyreon/ui-core'
 import { describe, expect, it } from 'vitest'
 import { barChartOf } from '../kit/bar-chart'
 import { BarList } from '../kit/bars'
+import { StatCard } from '../kit/stat'
 import { Diagram } from '../kit/story'
 import { siteTheme } from '../theme'
 
@@ -64,5 +65,12 @@ describe('a bar chart of the asset set', () => {
   it('stands beside the drawing in a figure, and any other drawing stands alone', async () => {
     expect(await render(<Diagram svg={read('why/performance.svg')} />)).toContain('data-bars')
     expect(await render(<Diagram svg={read('migrate/react.svg')} />)).not.toContain('data-bars')
+  })
+
+  it('is read out in a stat card, where some of its figures stand nowhere else', async () => {
+    const html = await render(<StatCard stat="8.7×" label="faster charts" chart={{ svg: read('home/proof-charts.svg'), file: 'home/proof-charts.svg' }} />)
+    const list = html.slice(0, html.indexOf('data-bars'))
+    expect(textOf(html)).toContain('37.95 ms')
+    expect(list).not.toContain('aria-hidden')
   })
 })

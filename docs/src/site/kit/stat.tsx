@@ -134,7 +134,7 @@ export interface StatProps {
   lines?: readonly string[] | undefined
   /** The run condition ("one run"). Shown once: dropped when the chart's footnote already carries it. */
   note?: string | undefined
-  /** A chart of the same figures (decorative: the figures are printed here). */
+  /** A chart of the same figures. A bar chart is a list that is read out; any other drawing is decorative. */
   chart?: StatChartSource | undefined
   /** Rendered after the note, before the chart (a "See the row →" link). */
   extra?: VNodeChild
@@ -165,7 +165,7 @@ export function StatBody(props: StatProps & { size: StatSize; numeral: NumeralSi
       {note ? <Detail size={props.size}>{keepRanges(note)}</Detail> : null}
       {props.extra ?? null}
       {chart ? (
-        <ChartSlot aria-hidden="true">
+        <ChartSlot aria-hidden={bars ? undefined : 'true'}>
           {bars ? <BarList chart={bars} /> : <AnimatedSvg file={chart.file} markup={chart.svg} decorative />}
         </ChartSlot>
       ) : null}
