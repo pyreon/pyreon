@@ -51,9 +51,15 @@ it.each(['spa', 'ssg', 'ssr', 'isr', 'auto'] as const)("mode '%s': the build sto
   await expect(build({ cacheDir: testCacheDir(), ...config(mode) })).rejects.toThrow(BOTH)
 }, DEV_SERVER_TEST_TIMEOUT_MS)
 
-it('the dev server names both files, and serves the page once one is gone', async () => {
+// Without a watcher (`null`) the server is not told that a file is gone, as in some containers and on network drives.
+it.each([
+  ['with a file watcher', {}],
+  ['without a file watcher', { watch: null }],
+] as const)('the dev server names both files, and serves the page once one is gone, %s', async (_, watched) => {
+  const second = 'src/routes/admin/_layout.ts'
+  writeFileSync(join(root, second), FILES[second])
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const server = await createServer({ cacheDir: testCacheDir(), ...config(), optimizeDeps: { noDiscovery: true }, server: { port: 0 } })
+  const server = await createServer({ cacheDir: testCacheDir(), ...config(), optimizeDeps: { noDiscovery: true }, server: { port: 0, ...watched } })
   try {
     await server.listen()
     const { port } = server.httpServer!.address() as { port: number }
@@ -66,7 +72,7 @@ it('the dev server names both files, and serves the page once one is gone', asyn
     expect(refused.status).toBe(500)
     expect(refused.body.replaceAll('&quot;', '"')).toContain(BOTH)
 
-    rmSync(join(root, 'src/routes/admin/_layout.ts'))
+    rmSync(join(root, second))
     await vi.waitFor(async () => expect(await page()).toMatchObject({ status: 200, body: expect.stringContaining('the admin page') }), { timeout: 10_000, interval: 200 })
   } finally {
     await server.close()

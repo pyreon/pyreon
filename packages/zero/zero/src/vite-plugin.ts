@@ -357,7 +357,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		} catch (err) {
 			// A [Pyreon] diagnostic (invalid route file, loader + server
 			// loader conflict, …) names the fix — surface it instead of
-			// silently serving an app with no routes.
+			// silently serving an app with no routes. The next request reads the
+			// folder again, also when it comes before the watcher's event.
+			invalidateRouteScanCache(routesDir);
 			if (err instanceof Error && err.message.startsWith("[Pyreon]")) throw err;
 			return `export const routes = []`;
 		}
@@ -875,10 +877,10 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				}
 			});
 
-			// Watch routes directory for changes
-			server.watcher.add(`${routesDir}/**/*.{tsx,jsx,ts,js}`);
-
-			// Invalidate virtual modules when route files change
+			// Invalidate virtual modules when route files change. Vite watches the
+			// whole root already. Never add a path that does not exist, such as a
+			// pattern: Vite reads it as a name, and without macOS's file events
+			// (Linux, polling) no event of the folder above it arrives any more.
 			server.watcher.on("all", (event, path) => {
 				// Any change under the routes dir (content edits change the
 				// detected exports too) drops the memoized scan.

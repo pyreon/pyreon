@@ -17,7 +17,10 @@ afterEach(() => {
 
 it('every listener reads the address of the entry Back went to, also one added before the refusal', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  history.replaceState(null, '', '?x=1')
+  // Back goes to a pushed entry, not to a replaced one. Every test file is a frame
+  // of one page, and once a frame that pushed was removed, WebKit's Back gives a
+  // replaced entry the address it had before.
+  history.pushState(null, '', '?x=1')
   history.pushState(null, '', '?x=1')
   const seen: string[] = []
 
