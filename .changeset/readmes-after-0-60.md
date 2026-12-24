@@ -1,5 +1,4 @@
 ---
-"@pyreon/cli": patch
 "@pyreon/mcp": patch
 "@pyreon/zero": patch
 "@pyreon/zero-cli": patch

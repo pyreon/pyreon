@@ -228,8 +228,8 @@ Reports the Pyreon CLI version, runtime (node/bun/platform), the project name (a
 
 ```text
   ! Version skew — 2 versions installed:
-      0.60.0: @pyreon/core, @pyreon/router
-      0.59.1: @pyreon/query
+      0.51.0: @pyreon/core, @pyreon/router
+      0.30.0: @pyreon/query
 ```
 
 Self-contained — reads the project's `package.json` + `node_modules/@pyreon/*` only; no framework packages required.
@@ -239,16 +239,16 @@ Self-contained — reads the project's `package.json` + `node_modules/@pyreon/*`
 ```bash
 pyreon upgrade              # dry-run: show how to align @pyreon/* to one version
 pyreon upgrade --write      # rewrite package.json ranges, and print the step that installs them
-pyreon upgrade --to 0.60.0  # target a specific version
-pyreon upgrade --exact      # pin without the caret (0.60.0, not ^0.60.0)
+pyreon upgrade --to 0.51.0  # target a specific version
+pyreon upgrade --exact      # pin without the caret (0.51.0, not ^0.51.0)
 ```
 
 The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in `package.json` to one target — by default the **highest** version already present (aligning laggards up), or an explicit `--to`. **Dry-run by default**:
 
 ```text
-  pyreon upgrade → align 1 package(s) to 0.60.0
+  pyreon upgrade → align 1 package(s) to 0.51.0
 
-    @pyreon/core  ^0.59.1 → ^0.60.0
+    @pyreon/core  ^0.30.0 → ^0.51.0
 ```
 
 In a workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
