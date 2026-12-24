@@ -19,7 +19,9 @@ let app: string
 
 beforeEach(() => {
   // Inside the package, so that `@pyreon/zero-content` is the package itself.
-  app = mkdtempSync(join(PACKAGE, '.tmp-types-'))
+  const folder = join(PACKAGE, 'src/tests/__tmp__')
+  mkdirSync(folder, { recursive: true })
+  app = mkdtempSync(join(folder, 'types-'))
 })
 
 afterEach(() => {
@@ -32,7 +34,7 @@ function put(file: string, text: string): void {
 }
 
 /** The errors of `tsc` in the app's own files. */
-function errorsWith(include: string): string[] {
+function errorsWith(include: string, options: Record<string, unknown> = {}): string[] {
   put(
     'tsconfig.json',
     JSON.stringify({
@@ -47,6 +49,7 @@ function errorsWith(include: string): string[] {
         skipLibCheck: true,
         noEmit: true,
         types: ['node'],
+        ...options,
       },
       include: ['src', include],
     }),
@@ -56,7 +59,7 @@ function errorsWith(include: string): string[] {
     encoding: 'utf8',
   })
 
-  return stdout.split('\n').filter((line) => /^(?:src\/|tsconfig)/.test(line))
+  return stdout.split('\n').filter((line) => /^(?:src\/|\.pyreon\/|content\.config|tsconfig)/.test(line))
 }
 
 describe('the generated types in an app that is not the blog starter', () => {
@@ -86,6 +89,9 @@ import { getCollection } from '@pyreon/zero-content'
 export async function titles(): Promise<string[]> {
   const guides = await getCollection('guides')
 
+  // @ts-expect-error -- the schema has no such field; the data is not \`any\`
+  guides[0]?.data.nothing
+
   return guides.map((guide) => guide.data.title)
 }
 `,
@@ -101,5 +107,62 @@ export async function titles(): Promise<string[]> {
     expect(errorsWith('.pyreon/content-types.d.ts')).toEqual([])
     // And they are read: without them the title has no type.
     expect(errorsWith('nothing-there.d.ts').join('\n')).toMatch(/TS2882[\s\S]*TS\d+/)
+  }, 60_000)
+
+  it('types a collection that a config has only under a condition', async () => {
+    put(
+      'content.config.ts',
+      `import { defineCollection, defineConfig } from '@pyreon/zero-content'
+import type { StandardSchemaV1 } from '@pyreon/validation'
+
+declare const schema: StandardSchemaV1<unknown, { title: string }>
+declare const withDrafts: boolean
+
+export default defineConfig({
+  collections: {
+    guides: defineCollection({ type: 'pages', schema }),
+    ...(withDrafts ? { drafts: defineCollection({ type: 'pages', schema }) } : {}),
+  },
+})
+`,
+    )
+    put(
+      'src/page.ts',
+      `import { getCollection } from '@pyreon/zero-content'
+
+export const titles = async (): Promise<string[]> => (await getCollection('drafts')).map((draft) => draft.data.title)
+`,
+    )
+    await writeContentTypes({
+      root: app,
+      configFile: join(app, 'content.config.ts'),
+      collectionNames: ['guides', 'drafts'],
+    })
+
+    expect(errorsWith('.pyreon/**/*', { skipLibCheck: false })).toEqual([])
+  }, 60_000)
+
+  it('keeps a config open for more collections, and closed for a mistyped option', () => {
+    put(
+      'src/config.ts',
+      `import { defineCollection, defineConfig } from '@pyreon/zero-content'
+import type { StandardSchemaV1 } from '@pyreon/validation'
+
+declare const schema: StandardSchemaV1<unknown, { title: string }>
+declare const name: string
+
+const guides = defineCollection({ type: 'pages', schema })
+const config = defineConfig({ collections: { guides } })
+config.collections['drafts'] = guides
+config.collections.archive = guides
+export const one = config.collections[name]?.path
+export const typed: StandardSchemaV1<unknown, { title: string }> = config.collections.guides.schema
+export const none = defineConfig({ mdxDir: 'src/mdx' }).collections[name]
+// @ts-expect-error -- the option is called \`mdxDir\`
+export const wrong = defineConfig({ mdxDirectory: 'src/mdx' })
+`,
+    )
+
+    expect(errorsWith('src')).toEqual([])
   }, 60_000)
 })

@@ -65,7 +65,7 @@ export function renderContentTypes(args: EmitTypesArgs): string {
     .map(
       (name) =>
         `    ${JSON.stringify(name)}: InferSchemaOutput<\n` +
-        `      (typeof import(${importPathLit}))['default']['collections'][${JSON.stringify(name)}]['schema']\n` +
+        `      NonNullable<(typeof import(${importPathLit}))['default']['collections'][${JSON.stringify(name)}]>['schema']\n` +
         `    >`,
     )
     .join('\n')

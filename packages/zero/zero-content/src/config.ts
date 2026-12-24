@@ -21,19 +21,21 @@ import {
 // All zero-cost at runtime; only `defineComponents` validates in dev.
 
 
+/** The collections of a config by name, each with the type of its own schema. */
+type CollectionsOf<TSchemas> = { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> }
+
 /**
  * Top-level config entrypoint. Users put this in `content.config.ts`
  * and export the result as default. The plugin reads it at build time.
  */
-export function defineConfig<TCollections extends ContentConfig['collections'] = {}>(
-  config: Omit<ContentConfig, 'collections'> & { collections?: TCollections },
-): Omit<ContentConfig, 'collections'> & { collections: TCollections } {
+export function defineConfig<TSchemas extends Record<string, unknown> = {}>(
+  config: Omit<ContentConfig, 'collections'> & { collections?: CollectionsOf<TSchemas> },
+): ContentConfig & { collections: CollectionsOf<TSchemas> } {
   // A config may set only `components` / `mdxDir` (markdown rendering with no
   // collection to query).
-  return (config.collections === undefined ? { ...config, collections: {} } : config) as Omit<
-    ContentConfig,
-    'collections'
-  > & { collections: TCollections }
+  return (config.collections === undefined ? { ...config, collections: {} } : config) as ContentConfig & {
+    collections: CollectionsOf<TSchemas>
+  }
 }
 
 /**
