@@ -944,6 +944,9 @@ struct Ctx<'a> {
     /// Inliner hygiene: every identifier name an alias's inlined text mentions,
     /// keyed by its initializer's start. Mirrors jsx.ts `aliasFreeNames`.
     alias_free_names: FxHashMap<u32, FxHashSet<String>>,
+    /// For a const made from props, by the start of its initializer: is it a
+    /// handler that can change? Mirrors jsx.ts `constHandlerSources`.
+    const_handler_sources: FxHashMap<u32, HandlerSource>,
     /// Undo log for lexical scoping of `prop_derived_vars` (issue #3815).
     prop_derived_log: Vec<ScopeLog>,
     /// Prop-derived consts whose initializer is a function expression — see the
@@ -964,6 +967,8 @@ struct Ctx<'a> {
     /// share its parent's start).
     suspension_cache: FxHashMap<(u32, u32), bool>,
     callback_depth: u32,
+    /// The functions that `ComponentsInCalls` finds in the file, by span.
+    components_in_calls: FxHashSet<(u32, u32)>,
 
     /// Whether the current JSX element's parent is another JSX element/fragment.
     parent_is_jsx: bool,
@@ -1209,6 +1214,7 @@ impl<'a> Ctx<'a> {
             fold_decl_name: None,
             prop_derived_vars: FxHashMap::default(),
             alias_free_names: FxHashMap::default(),
+            const_handler_sources: FxHashMap::default(),
             prop_derived_log: Vec::new(),
             prop_derived_fn_inits: FxHashSet::default(),
             resolved_cache: FxHashMap::default(),
@@ -1218,6 +1224,7 @@ impl<'a> Ctx<'a> {
             is_dynamic_cache: FxHashMap::default(),
             suspension_cache: FxHashMap::default(),
             callback_depth: 0,
+            components_in_calls: FxHashSet::default(),
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
             client_tpl_components: false,
@@ -1811,15 +1818,23 @@ fn bare_signal_callee(expr: &Expression, ctx: &Ctx) -> Option<String> {
     None
 }
 
+/// The value of an accessor `() => value`. A function with parameters or an
+/// `async` one is no accessor: its body means nothing without the function
+/// around it. Mirrors `accessorValue` in ast.ts.
+fn accessor_value<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match expr {
+        Expression::ArrowFunctionExpression(a) if !a.r#async && a.params.items.is_empty() && a.params.rest.is_none() => {
+            a.get_expression()
+        }
+        _ => None,
+    }
+}
+
 /// `props.key` (or `() => props.key`) on a component's props param with a
 /// plain identifier key — the shape `_bindProp` binds by descriptor. Mirrors
 /// jsx.ts `propMemberRead`.
 fn prop_member_read(expr: &Expression, ctx: &Ctx) -> Option<(String, String)> {
-    let mut inner = expr;
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        inner = arrow.get_expression()?;
-    }
-    let inner = unwrap_type_layers(inner);
+    let inner = unwrap_type_layers(accessor_value(expr).unwrap_or(expr));
     if let Expression::StaticMemberExpression(m) = inner {
         if let Expression::Identifier(obj) = &m.object {
             if ctx.props_names.contains(obj.name.as_str()) {
@@ -1926,12 +1941,7 @@ fn try_direct_selector_ternary(
     // Unwrap a leading arrow function expression body (`() => sel(k) ? a : b`).
     // oxc represents `(x) => expr` with the expression hanging off `body`
     // body's single statement wrapping the expression.
-    let mut inner: &Expression = expr_node;
-    if let Expression::ArrowFunctionExpression(arrow) = expr_node {
-        if let Some(e) = arrow.get_expression() {
-            inner = e;
-        }
-    }
+    let mut inner: &Expression = accessor_value(expr_node).unwrap_or(expr_node);
     while let Expression::ParenthesizedExpression(p) = inner {
         inner = &p.expression;
     }
@@ -1991,12 +2001,7 @@ fn try_direct_signal_method_call(
     expr_node: &Expression,
     ctx: &mut Ctx,
 ) -> Option<SignalMethodCall> {
-    let mut inner: &Expression = expr_node;
-    if let Expression::ArrowFunctionExpression(arrow) = expr_node {
-        if let Some(e) = arrow.get_expression() {
-            inner = e;
-        }
-    }
+    let mut inner: &Expression = accessor_value(expr_node).unwrap_or(expr_node);
     while let Expression::ParenthesizedExpression(p) = inner {
         inner = &p.expression;
     }
@@ -2186,6 +2191,9 @@ fn collect_statement_binding<'a, 'b>(stmt: &'b Statement<'a>, out: &mut Vec<Func
             if let Some(id) = &class.id {
                 out.push(FunctionBinding { name: id.name.to_string(), init: None });
             }
+        }
+        Statement::TSEnumDeclaration(e) => {
+            out.push(FunctionBinding { name: e.id.name.to_string(), init: None });
         }
         Statement::BlockStatement(block) => collect_statement_bindings(&block.body, out),
         Statement::IfStatement(if_stmt) => {
@@ -2400,13 +2408,7 @@ fn is_jsx_collection_init(init: &Expression) -> bool {
 /// transparent). Member calls and block-body arrows bail. Mirrors JS
 /// `isJsxHelperCall` 1:1.
 fn is_jsx_helper_call(expr: &Expression, ctx: &Ctx) -> bool {
-    let mut inner = expr;
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        match arrow.get_expression() {
-            Some(body) => inner = unwrap_type_layers(body),
-            None => return false,
-        }
-    }
+    let inner = accessor_value(expr).map_or(expr, unwrap_type_layers);
     if let Expression::CallExpression(call) = inner {
         if let Expression::Identifier(id) = &call.callee {
             return is_active_jsx_fn(id.name.as_str(), ctx);
@@ -2589,23 +2591,8 @@ fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return false,
         _ => {}
     }
-    // Props access: member expression on props name
-    if let Expression::StaticMemberExpression(m) = expr {
-        if let Expression::Identifier(obj) = &m.object {
-            if ctx.props_names.contains(obj.name.as_str()) {
-                return true;
-            }
-        }
-    }
-    // Props access via optional chaining
-    if let Expression::ChainExpression(c) = expr {
-        if let ChainElement::StaticMemberExpression(m) = &c.expression {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-        }
+    if is_props_read(expr, &ctx.props_names) {
+        return true;
     }
     // Prop-derived variable reference
     if let Expression::Identifier(id) = expr {
@@ -2777,15 +2764,11 @@ fn has_fixed_deps(expr: &Expression, cond: bool, ctx: &mut Ctx) -> bool {
             false
         }
         Expression::StaticMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return false;
-                }
-            }
-            has_fixed_deps(&m.object, cond, ctx)
+            !is_props_object(&m.object, &ctx.props_names) && has_fixed_deps(&m.object, cond, ctx)
         }
         Expression::ComputedMemberExpression(m) => {
-            has_fixed_deps(&m.object, cond, ctx)
+            !is_props_object(&m.object, &ctx.props_names)
+                && has_fixed_deps(&m.object, cond, ctx)
                 && has_fixed_deps(&m.expression, cond || m.optional, ctx)
         }
         Expression::ConditionalExpression(c) => {
@@ -2837,15 +2820,12 @@ fn has_fixed_deps(expr: &Expression, cond: bool, ctx: &mut Ctx) -> bool {
         Expression::ChainExpression(c) => match &c.expression {
             ChainElement::CallExpression(call) => call_has_fixed_deps(call, cond, ctx),
             ChainElement::StaticMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return false;
-                    }
-                }
-                has_fixed_deps(&m.object, cond, ctx)
+                !is_props_object(&m.object, &ctx.props_names)
+                    && has_fixed_deps(&m.object, cond, ctx)
             }
             ChainElement::ComputedMemberExpression(m) => {
-                has_fixed_deps(&m.object, cond, ctx)
+                !is_props_object(&m.object, &ctx.props_names)
+                    && has_fixed_deps(&m.object, cond, ctx)
                     && has_fixed_deps(&m.expression, cond || m.optional, ctx)
             }
             ChainElement::TSNonNullExpression(e) => has_fixed_deps(&e.expression, cond, ctx),
@@ -2875,12 +2855,12 @@ fn call_has_fixed_deps(call: &CallExpression, cond: bool, ctx: &mut Ctx) -> bool
 
 /// Entry point: classify the attr value the way `unwrap_accessor` slices it.
 fn attr_has_fixed_deps(expr: &Expression, ctx: &mut Ctx) -> bool {
+    if let Some(value) = accessor_value(expr) {
+        return has_fixed_deps(value, false, ctx);
+    }
     match expr {
-        Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-            Some(body) => has_fixed_deps(body, false, ctx),
-            None => false, // block body is emitted as an IIFE — an opaque call
-        },
-        Expression::FunctionExpression(_) => false,
+        // emitted as an IIFE — an opaque call
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
         _ => has_fixed_deps(expr, false, ctx),
     }
 }
@@ -2931,259 +2911,35 @@ fn is_dynamic_property_key(key: &PropertyKey, ctx: &mut Ctx) -> bool {
     }
 }
 
-/// accessesProps — checks if expression reads from props names or prop-derived vars.
-/// Used by sliceExpr to decide if resolution is needed.
+/// Does the text of this expression need `resolve_expr_with_props`? Asked of all
+/// of it, nested functions included: a const made from props is put in wherever it
+/// is read, also inside `items.filter((item) => item.tag === tag)`. Mirrors jsx.ts
+/// `accessesProps`.
 fn accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    match expr {
-        Expression::StaticMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-            accesses_props(&m.object, ctx)
-        }
-        Expression::ComputedMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-            accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-        }
+    reads_from_props(expr, &ctx.props_names) || references_prop_derived(expr, &ctx.prop_derived_vars)
+}
+
+/// `props.x`, `props['data-x']`, `props[key]`, `(props as Props).x`: a read of
+/// whatever holds live props, however the key and the object are written. Mirrors
+/// jsx.ts `isPropsRead`.
+fn is_props_read(expr: &Expression, props_names: &FxHashSet<String>) -> bool {
+    let object = match expr {
         Expression::ChainExpression(c) => match &c.expression {
-            ChainElement::StaticMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return true;
-                    }
-                }
-                accesses_props(&m.object, ctx)
-            }
-            ChainElement::ComputedMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return true;
-                    }
-                }
-                accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-            }
-            ChainElement::CallExpression(call) => {
-                accesses_props(&call.callee, ctx)
-                    || call.arguments.iter().any(|a| {
-                        a.as_expression().map_or(false, |e| accesses_props(e, ctx))
-                    })
-            }
-            ChainElement::PrivateFieldExpression(p) => accesses_props(&p.object, ctx),
-            ChainElement::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
+            ChainElement::StaticMemberExpression(m) => &m.object,
+            ChainElement::ComputedMemberExpression(m) => &m.object,
+            ChainElement::PrivateFieldExpression(m) => &m.object,
+            _ => return false,
         },
-        Expression::Identifier(id) => ctx.prop_derived_vars.contains_key(id.name.as_str()),
-        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
-        _ => expr_children_any_accesses_props(expr, ctx),
-    }
-}
-
-fn jsx_element_accesses_props(el: &JSXElement, ctx: &Ctx) -> bool {
-    el.opening_element.attributes.iter().any(|attr| match attr {
-        JSXAttributeItem::Attribute(a) => match &a.value {
-            Some(JSXAttributeValue::ExpressionContainer(c)) => {
-                jsx_expr_as_expression(&c.expression).map_or(false, |e| accesses_props(e, ctx))
-            }
-            _ => false,
-        },
-        JSXAttributeItem::SpreadAttribute(s) => accesses_props(&s.argument, ctx),
-    }) || el.children.iter().any(|c| jsx_child_accesses_props(c, ctx))
-}
-
-fn jsx_child_accesses_props(child: &JSXChild, ctx: &Ctx) -> bool {
-    match child {
-        JSXChild::ExpressionContainer(c) => {
-            jsx_expr_as_expression(&c.expression).map_or(false, |e| accesses_props(e, ctx))
-        }
-        JSXChild::Element(el) => jsx_element_accesses_props(el, ctx),
-        JSXChild::Fragment(frag) => frag.children.iter().any(|c| jsx_child_accesses_props(c, ctx)),
-        _ => false,
-    }
-}
-
-fn expr_children_any_accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    match expr {
-        Expression::BinaryExpression(b) => accesses_props(&b.left, ctx) || accesses_props(&b.right, ctx),
-        Expression::LogicalExpression(l) => accesses_props(&l.left, ctx) || accesses_props(&l.right, ctx),
-        Expression::ConditionalExpression(c) => {
-            accesses_props(&c.test, ctx)
-                || accesses_props(&c.consequent, ctx)
-                || accesses_props(&c.alternate, ctx)
-        }
-        Expression::UnaryExpression(u) => accesses_props(&u.argument, ctx),
-        Expression::ParenthesizedExpression(p) => accesses_props(&p.expression, ctx),
-        Expression::TemplateLiteral(t) => t.expressions.iter().any(|e| accesses_props(e, ctx)),
-        // Mirror the shapes `collect_prop_derived_idents` resolves: this gate
-        // only decides WHETHER the inliner runs, so it must be a superset of
-        // the collector or a prop-derived read in that position is silently
-        // left as the stale setup-time binding (JS `accessesProps` is generic
-        // over every child kind).
-        Expression::TaggedTemplateExpression(t) => {
-            accesses_props(&t.tag, ctx) || t.quasi.expressions.iter().any(|e| accesses_props(e, ctx))
-        }
-        Expression::NewExpression(n) => {
-            accesses_props(&n.callee, ctx)
-                || n.arguments.iter().any(|a| match a {
-                    Argument::SpreadElement(s) => accesses_props(&s.argument, ctx),
-                    _ => a.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-                })
-        }
-        Expression::AwaitExpression(a) => accesses_props(&a.argument, ctx),
-        Expression::YieldExpression(y) => y.argument.as_ref().map_or(false, |a| accesses_props(a, ctx)),
-        Expression::AssignmentExpression(a) => accesses_props(&a.right, ctx),
-        Expression::UpdateExpression(u) => match &u.argument {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                ctx.prop_derived_vars.contains_key(id.name.as_str())
-            }
-            SimpleAssignmentTarget::StaticMemberExpression(m) => accesses_props(&m.object, ctx),
-            SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-            }
-            SimpleAssignmentTarget::TSAsExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSSatisfiesExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSTypeAssertion(e) => accesses_props(&e.expression, ctx),
-            _ => false,
-        },
-        // JSX produced inside an expression (`cond && <b>{h.c()}</b>`): the
-        // collector walks its attrs + children, so the gate must too.
-        Expression::JSXElement(el) => jsx_element_accesses_props(el, ctx),
-        Expression::JSXFragment(frag) => frag.children.iter().any(|c| jsx_child_accesses_props(c, ctx)),
-        Expression::TSAsExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSSatisfiesExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSTypeAssertion(e) => accesses_props(&e.expression, ctx),
-        Expression::SequenceExpression(s) => s.expressions.iter().any(|e| accesses_props(e, ctx)),
-        Expression::CallExpression(call) => {
-            accesses_props(&call.callee, ctx)
-                || call.arguments.iter().any(|a| match a {
-                    Argument::SpreadElement(s) => accesses_props(&s.argument, ctx),
-                    _ => a.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-                })
-        }
-        Expression::ObjectExpression(obj) => obj.properties.iter().any(|p| match p {
-            ObjectPropertyKind::ObjectProperty(prop) => {
-                accesses_props(&prop.value, ctx)
-                    || (prop.computed
-                        && prop.key.as_expression().is_some_and(|e| accesses_props(e, ctx)))
-            }
-            ObjectPropertyKind::SpreadProperty(s) => accesses_props(&s.argument, ctx),
-        }),
-        Expression::ArrayExpression(arr) => arr.elements.iter().any(|el| match el {
-            ArrayExpressionElement::SpreadElement(s) => accesses_props(&s.argument, ctx),
-            _ => el.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-        }),
-        _ => false,
-    }
-}
-
-/// Mirror JS `accessesProps` when the node IS a function passed DIRECTLY as a
-/// binding (an event handler / accessor-fn): descend ONE level into the
-/// function's own body and report whether it references a prop-derived ident.
-///
-/// `accesses_props` keeps its `Arrow|Function => false` arm so a function that
-/// appears as a CHILD (`foo(() => send(a))`) stays skipped — exactly JS's
-/// `forEachChildFast` child-skip. This helper is the other half of that
-/// asymmetry: it is called ONLY at the `slice_expr` gate, so when the function
-/// is the binding expr itself (`onClick={() => send(a)}`) its body IS
-/// descended. Nested functions inside the body stay skipped because the body
-/// walk recurses through `accesses_props` (whose arrow/fn arm is `false`), and
-/// nested function/class declarations are dropped by `stmt_accesses_props`.
-///
-/// Over-approximation is intentional and JS-faithful: this only decides WHETHER
-/// to run the inliner; `resolve_expr_with_props` → `collect_prop_derived_idents`
-/// is the precise pass that applies `pd_minus` shadow filtering (a locally
-/// shadowed name resolves to nothing → emit is unchanged → still correct). JS's
-/// `accessesProps` ignores local shadowing the same way.
-fn fn_body_accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    let stmts = match expr {
-        Expression::ArrowFunctionExpression(a) => match a.get_expression() {
-            // Concise `(p) => p.x`. Under oxc 0.126 this arrived as a synthetic
-            // ExpressionStatement and flowed through `stmt_accesses_props`; 0.147
-            // exposes the expression directly, so check it here or every concise
-            // arrow silently stops counting as a props access.
-            Some(e) => return accesses_props(e, ctx),
-            None => a.get_function_body().map_or(&[][..], |b| &b.statements),
-        },
-        Expression::FunctionExpression(f) => match &f.body {
-            Some(b) => &b.statements[..],
-            None => return false,
-        },
+        Expression::StaticMemberExpression(m) => &m.object,
+        Expression::ComputedMemberExpression(m) => &m.object,
+        Expression::PrivateFieldExpression(m) => &m.object,
         _ => return false,
     };
-    stmts.iter().any(|s| stmt_accesses_props(s, ctx))
+    is_props_object(object, props_names)
 }
 
-/// Statement-level companion to `fn_body_accesses_props` — mirrors the shape of
-/// `collect_pd_in_stmt` (the inliner's body walker) but as a boolean check that
-/// calls `accesses_props` on contained expressions. Nested function/class
-/// declarations fall through to `_ => false` (skipped, matching JS).
-fn stmt_accesses_props(stmt: &Statement, ctx: &Ctx) -> bool {
-    match stmt {
-        Statement::ExpressionStatement(s) => accesses_props(&s.expression, ctx),
-        Statement::ReturnStatement(s) => {
-            s.argument.as_ref().map_or(false, |a| accesses_props(a, ctx))
-        }
-        Statement::ThrowStatement(s) => accesses_props(&s.argument, ctx),
-        Statement::VariableDeclaration(d) => d
-            .declarations
-            .iter()
-            .any(|decl| decl.init.as_ref().map_or(false, |i| accesses_props(i, ctx))),
-        Statement::IfStatement(s) => {
-            accesses_props(&s.test, ctx)
-                || stmt_accesses_props(&s.consequent, ctx)
-                || s.alternate.as_ref().map_or(false, |a| stmt_accesses_props(a, ctx))
-        }
-        Statement::BlockStatement(b) => b.body.iter().any(|s| stmt_accesses_props(s, ctx)),
-        Statement::ForStatement(f) => {
-            (match &f.init {
-                Some(ForStatementInit::VariableDeclaration(d)) => d
-                    .declarations
-                    .iter()
-                    .any(|decl| decl.init.as_ref().map_or(false, |i| accesses_props(i, ctx))),
-                _ => false,
-            }) || f.test.as_ref().map_or(false, |t| accesses_props(t, ctx))
-                || f.update.as_ref().map_or(false, |u| accesses_props(u, ctx))
-                || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::ForInStatement(f) => {
-            accesses_props(&f.right, ctx) || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::ForOfStatement(f) => {
-            accesses_props(&f.right, ctx) || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::WhileStatement(w) => {
-            accesses_props(&w.test, ctx) || stmt_accesses_props(&w.body, ctx)
-        }
-        Statement::DoWhileStatement(d) => {
-            stmt_accesses_props(&d.body, ctx) || accesses_props(&d.test, ctx)
-        }
-        Statement::SwitchStatement(s) => {
-            accesses_props(&s.discriminant, ctx)
-                || s.cases.iter().any(|case| {
-                    case.test.as_ref().map_or(false, |t| accesses_props(t, ctx))
-                        || case.consequent.iter().any(|st| stmt_accesses_props(st, ctx))
-                })
-        }
-        Statement::TryStatement(t) => {
-            t.block.body.iter().any(|s| stmt_accesses_props(s, ctx))
-                || t
-                    .handler
-                    .as_ref()
-                    .map_or(false, |h| h.body.body.iter().any(|s| stmt_accesses_props(s, ctx)))
-                || t
-                    .finalizer
-                    .as_ref()
-                    .map_or(false, |f| f.body.iter().any(|s| stmt_accesses_props(s, ctx)))
-        }
-        Statement::LabeledStatement(l) => stmt_accesses_props(&l.body, ctx),
-        _ => false,
-    }
+fn is_props_object(expr: &Expression, props_names: &FxHashSet<String>) -> bool {
+    matches!(unwrap_type_layers(expr), Expression::Identifier(id) if props_names.contains(id.name.as_str()))
 }
 
 fn should_wrap(expr: &Expression, ctx: &mut Ctx) -> bool {
@@ -3421,37 +3177,25 @@ fn is_children_expression(expr: &Expression, expr_text: &str) -> bool {
 
 // ─── Prop-derived variable resolution ────────────────────────────────────────
 
-/// Locate the prop-derived declarator whose INITIALIZER has span `target` and
-/// return the identifier references to other prop-derived vars inside it.
+/// The free names of the INITIALIZER with span `target` (see `free_names`).
 ///
-/// A generic `oxc_ast_visit::Visit` walk, not a hand-rolled arm-by-arm match:
-/// the initializer can sit in ANY container a component can live in (object
-/// literal methods and properties, higher-order wrappers, class fields, array
-/// elements, ternary branches, `export default {…}`), and a hand-enumerated
-/// walk misses some of them. A miss used to fall through to the raw source and
-/// close over a captured const, silently losing reactivity (native emitted
-/// `_rp(() => (a + 1))` where JS emitted `_rp(() => ((props.s) + 1))`).
+/// A generic `oxc_ast_visit::Visit` walk: the initializer can sit in ANY container
+/// a component can live in (object literal methods and properties, higher-order
+/// wrappers, class fields, array elements, ternary branches, `export default {…}`).
 ///
 /// Subtrees that cannot contain the target are pruned by span. Returning the
 /// init expression itself would need a `'a` lifetime the visitor's `&mut self`
 /// methods do not carry, so the visitor computes what the caller needs.
-fn find_init_prop_derived_idents(
-    program: &Program,
-    target: Span,
-    prop_derived_vars: &FxHashMap<String, Span>,
-) -> Option<(Vec<(u32, u32, String, bool)>, FxHashSet<String>)> {
-    struct InitFinder<'b> {
+fn find_init_free_names(program: &Program, target: Span) -> Option<FreeNames> {
+    struct InitFinder {
         target: Span,
-        vars: &'b FxHashMap<String, Span>,
-        out: Option<(Vec<(u32, u32, String, bool)>, FxHashSet<String>)>,
+        out: Option<FreeNames>,
     }
-    impl<'a, 'b> Visit<'a> for InitFinder<'b> {
+    impl<'a> Visit<'a> for InitFinder {
         fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
             if let Some(init) = &it.init {
                 if init.span() == self.target {
-                    let mut idents = Vec::new();
-                    collect_prop_derived_idents(init, self.vars, &mut idents);
-                    self.out = Some((idents, span_bound_names(init)));
+                    self.out = Some(free_names(init));
                     return;
                 }
             }
@@ -3468,7 +3212,7 @@ fn find_init_prop_derived_idents(
             }
         }
     }
-    let mut finder = InitFinder { target, vars: prop_derived_vars, out: None };
+    let mut finder = InitFinder { target, out: None };
     finder.visit_program(program);
     finder.out
 }
@@ -3574,105 +3318,61 @@ fn resolve_var_to_string(var_name: &str, ctx: &mut Ctx) -> String {
 
     // Copy the shared program reference before mutable operations
     let program = ctx.program;
-    let found = find_init_prop_derived_idents(program, span, &ctx.prop_derived_vars);
-    let resolved = if let Some((mut idents, bound)) = found {
-        // AST-based resolution: `idents` are the prop-derived references
-        // inside the initializer (collected by the span-matching visitor).
-        // Hygiene (jsx.ts `propDerivedEdits`): not inlined where a name the
-        // alias's text mentions is bound inside this initializer.
-        if !bound.is_empty() {
-            idents.retain(|(_, _, name, _)| {
-                let sp = ctx.prop_derived_vars.get(name.as_str()).map(|sp| sp.start).unwrap_or(u32::MAX);
-                !alias_captured_by(ctx, sp, bound.iter().map(|n| n.as_str()))
-            });
-        }
-        if idents.is_empty() {
-            ctx.source[span.start as usize..span.end as usize].to_string()
-        } else {
-            // Sort by position, deduplicate overlapping
-            idents.sort_by_key(|i| i.0);
-            let mut deduped: Vec<(u32, u32, String, bool)> = Vec::new();
-            for ident in idents {
-                if deduped.last().map_or(true, |last| ident.0 >= last.1) {
-                    deduped.push(ident);
-                }
-            }
-
-            // Build replacement string using absolute source offsets
-            let mut result = String::new();
-            let mut last = span.start;
-            for (start, end, ref ident_name, is_shorthand) in &deduped {
-                result.push_str(&ctx.source[last as usize..*start as usize]);
-                let resolved_ident = resolve_var_to_string(ident_name, ctx);
-                // A shorthand-property ident expands to `name: (value)`; a
-                // normal reference substitutes `(value)` in place.
-                if *is_shorthand {
-                    result.push_str(&format!("{}: ({})", ident_name, resolved_ident));
-                } else if needs_leading_semicolon(ctx, *start) {
-                    result.push_str(&format!(";({})", resolved_ident));
-                } else {
-                    result.push_str(&format!("({})", resolved_ident));
-                }
-                last = *end;
-            }
-            result.push_str(&ctx.source[last as usize..span.end as usize]);
-            result
-        }
-    } else {
-        // Fallback: return raw source text unchanged (shouldn't happen in practice)
-        ctx.source[span.start as usize..span.end as usize].to_string()
-    };
+    let edits = find_init_free_names(program, span).map_or_else(Vec::new, |names| alias_edits(names, ctx));
+    let resolved = splice_source(&ctx.source, span, edits);
 
     ctx.resolving.remove(var_name);
     ctx.resolved_cache.insert(cache_key, resolved.clone());
     resolved
 }
 
-/// Compose prop-derived substitutions and signal calls against original AST spans.
 /// The inlining edits for every prop-derived reference in `expr`, in ORIGINAL
 /// source positions. Mirrors the JS backend's `propDerivedEdits`.
 fn prop_derived_edits(expr: &Expression, ctx: &mut Ctx) -> Vec<(u32, u32, String)> {
-    // Collect identifier references to prop-derived vars in this expression subtree
-    let mut idents: Vec<(u32, u32, String, bool)> = Vec::new(); // (start, end, var_name)
-    collect_prop_derived_idents(expr, &ctx.prop_derived_vars, &mut idents);
-    // Hygiene (jsx.ts `propDerivedEdits`): an alias whose inlined text mentions
-    // a name bound anywhere inside this span is not inlined here.
-    if !idents.is_empty() {
-        let bound = span_bound_names(expr);
-        if !bound.is_empty() {
-            idents.retain(|(_, _, name, _)| {
-                let sp = ctx.prop_derived_vars.get(name.as_str()).map(|sp| sp.start).unwrap_or(u32::MAX);
-                !alias_captured_by(ctx, sp, bound.iter().map(|n| n.as_str()))
-            });
-        }
+    if ctx.prop_derived_vars.is_empty() {
+        return Vec::new();
     }
+    alias_edits(free_names(expr), ctx)
+}
 
-
-    // Sort by position, deduplicate overlapping
-    idents.sort_by_key(|i| i.0);
-    let mut deduped: Vec<(u32, u32, String, bool)> = Vec::new();
-    for ident in idents {
-        if deduped.last().map_or(true, |last| ident.0 >= last.1) {
-            deduped.push(ident);
-        }
-    }
-
-    // Apply prop expansion and signal auto-calls against the same source span.
+fn alias_edits(names: FreeNames, ctx: &mut Ctx) -> Vec<(u32, u32, String)> {
+    let FreeNames { free, bound } = names;
     let mut edits: Vec<(u32, u32, String)> = Vec::new();
-    for (start, end, var_name, is_shorthand) in deduped {
-        let resolved = resolve_var_to_string(&var_name, ctx);
-        let text = if is_shorthand {
-            format!("{}: ({})", var_name, resolved)
-        } else if needs_leading_semicolon(ctx, start) {
+    for id in free {
+        let Some(alias) = ctx.prop_derived_vars.get(id.name.as_str()).copied() else { continue };
+        // Hygiene (jsx.ts `propDerivedEdits`): an alias whose inlined text mentions
+        // a name bound anywhere inside this span is not inlined here.
+        if id.written || alias_captured_by(ctx, alias.start, bound.iter().map(|n| n.as_str())) {
+            continue;
+        }
+        let resolved = resolve_var_to_string(&id.name, ctx);
+        let text = if id.shorthand {
+            format!("{}: ({})", id.name, resolved)
+        } else if needs_leading_semicolon(ctx, id.start) {
             format!(";({})", resolved)
         } else {
             format!("({})", resolved)
         };
-        edits.push((start, end, text));
+        edits.push((id.start, id.end, text));
     }
     edits
 }
 
+/// The source of `span` with `edits` (original positions, none overlapping) put in.
+fn splice_source(source: &str, span: Span, mut edits: Vec<(u32, u32, String)>) -> String {
+    edits.sort_by_key(|edit| edit.0);
+    let mut result = String::new();
+    let mut last = span.start;
+    for (start, end, text) in edits {
+        result.push_str(&source[last as usize..start as usize]);
+        result.push_str(&text);
+        last = end;
+    }
+    result.push_str(&source[last as usize..span.end as usize]);
+    result
+}
+
+/// Compose prop-derived substitutions and signal calls against original AST spans.
 fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
     let span = expr.span();
     let mut edits = prop_derived_edits(expr, ctx);
@@ -3684,533 +3384,187 @@ fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
             edits.push((start, end, format!("{}{}", &ctx.source[start as usize..end as usize], suffix)));
         }
     }
-    if edits.is_empty() {
-        return ctx.source[span.start as usize..span.end as usize].to_string();
-    }
-    edits.sort_by_key(|edit| edit.0);
-    let mut result = String::new();
-    let mut last = span.start;
-    for (start, end, text) in edits {
-        result.push_str(&ctx.source[last as usize..start as usize]);
-        result.push_str(&text);
-        last = end;
-    }
-    result.push_str(&ctx.source[last as usize..span.end as usize]);
-    result
+    splice_source(&ctx.source, span, edits)
 }
 
-/// Names a binding pattern introduces, defaults and rest included.
-fn collect_bind_pattern_names(p: &BindingPattern, out: &mut FxHashSet<String>) {
+/// A variable that an expression uses.
+struct FreeName {
+    start: u32,
+    end: u32,
+    name: String,
+    /// `{ color }`: key and value in one.
+    shorthand: bool,
+    /// `x = 1`, `x++`, `[x] = list`, `for (x of list)`.
+    written: bool,
+}
+
+struct FreeNames {
+    free: Vec<FreeName>,
+    /// Every name that a scope inside of the expression binds.
+    bound: FxHashSet<String>,
+}
+
+/// The variables that `expr` uses and that no scope inside of it binds, and every
+/// name those scopes bind. A name position (a property, a key, a label, a JSX tag)
+/// is no variable, and neither is a type. oxc's exhaustive walk, so a node kind
+/// that is new is walked too. Mirrors jsx.ts `freeNames`.
+fn free_names(expr: &Expression) -> FreeNames {
+    struct Finder {
+        names: FreeNames,
+        shadowed: Vec<String>,
+    }
+    impl Finder {
+        fn add(&mut self, it: &IdentifierReference, shorthand: bool, written: bool) {
+            if !self.shadowed.iter().any(|n| n == it.name.as_str()) {
+                let (start, end) = (it.span.start, it.span.end);
+                self.names.free.push(FreeName { start, end, name: it.name.to_string(), shorthand, written });
+            }
+        }
+        fn in_scope(&mut self, names: Vec<String>, walk: impl FnOnce(&mut Self)) {
+            let mark = self.shadowed.len();
+            self.names.bound.extend(names.iter().cloned());
+            self.shadowed.extend(names);
+            walk(self);
+            self.shadowed.truncate(mark);
+        }
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.add(it, false, false);
+        }
+        fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+            match &it.value {
+                Expression::Identifier(id) if it.shorthand => self.add(id, true, false),
+                _ => oxc_ast_visit::walk::walk_object_property(self, it),
+            }
+        }
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            match plain::simple_target_identifier(it) {
+                Some(id) => self.add(id, false, true),
+                None => oxc_ast_visit::walk::walk_simple_assignment_target(self, it),
+            }
+        }
+        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
+            self.add(&it.binding, false, true);
+            if let Some(init) = &it.init {
+                self.visit_expression(init);
+            }
+        }
+        fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+            let names = function_names(it.id.as_ref(), &it.params);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_function(s, it, flags));
+        }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            let names = function_names(None, &it.params);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_arrow_function_expression(s, it));
+        }
+        fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+            self.in_scope(body_names(&it.statements), |s| oxc_ast_visit::walk::walk_function_body(s, it));
+        }
+        fn visit_class(&mut self, it: &Class<'a>) {
+            let names = it.id.iter().map(|id| id.name.to_string()).collect();
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_class(s, it));
+        }
+        fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+            self.in_scope(body_names(&it.body), |s| oxc_ast_visit::walk::walk_static_block(s, it));
+        }
+        fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+            let mut names = Vec::new();
+            block_decl_names(&it.body, &mut names);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_block_statement(s, it));
+        }
+        fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
+            let mut names = Vec::new();
+            block_decl_names(&it.body, &mut names);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_ts_module_block(s, it));
+        }
+        fn visit_ts_enum_body(&mut self, it: &TSEnumBody<'a>) {
+            self.in_scope(enum_member_names(it), |s| oxc_ast_visit::walk::walk_ts_enum_body(s, it));
+        }
+        fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+            let mut names = Vec::new();
+            if let Some(param) = &it.param {
+                collect_pattern_names(&param.pattern, &mut names);
+            }
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_catch_clause(s, it));
+        }
+        // The value a `switch` compares is read outside of the scope of its cases.
+        fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
+            self.visit_expression(&it.discriminant);
+            let mut names = Vec::new();
+            for case in &it.cases {
+                block_decl_names(&case.consequent, &mut names);
+            }
+            self.in_scope(names, |s| {
+                for case in &it.cases {
+                    s.visit_switch_case(case);
+                }
+            });
+        }
+        fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+            let names = match &it.init {
+                Some(ForStatementInit::VariableDeclaration(d)) => declared_names(d),
+                _ => Vec::new(),
+            };
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_for_statement(s, it));
+        }
+        fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+            self.in_scope(loop_names(&it.left), |s| oxc_ast_visit::walk::walk_for_in_statement(s, it));
+        }
+        fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+            self.in_scope(loop_names(&it.left), |s| oxc_ast_visit::walk::walk_for_of_statement(s, it));
+        }
+        // JSX names are `JSXIdentifier`s in the JS AST, never `Identifier`s.
+        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
+        // Types (the JS walk's `TYPE_ONLY_CHILD_KEYS` and `TYPE_ONLY_STATEMENTS`).
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+        fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+        fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+        fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+        fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
+        fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
+    }
+    let mut finder =
+        Finder { names: FreeNames { free: Vec::new(), bound: FxHashSet::default() }, shadowed: Vec::new() };
+    finder.visit_expression(expr);
+    finder.names
+}
+
+fn declared_names(d: &VariableDeclaration) -> Vec<String> {
     let mut names = Vec::new();
-    collect_pattern_names(p, &mut names);
-    out.extend(names);
+    for decl in &d.declarations {
+        collect_pattern_names(&decl.id, &mut names);
+    }
+    names
 }
 
-/// The names a function binds: its own (an expression), its parameters and every `var` in its body.
-fn function_bound_names(id: Option<&BindingIdentifier>, params: &FormalParameters, body: &[Statement]) -> FxHashSet<String> {
-    let mut names = collect_hoisted_var_names(body);
-    fn_param_names(params, &mut names);
-    names.extend(id.map(|id| id.name.to_string()));
-    names.into_iter().collect()
+/// `enum E { a = 1, b = a }`: a member is a name for the members after it.
+fn enum_member_names(body: &TSEnumBody) -> Vec<String> {
+    body.members.iter().filter_map(|m| m.id.static_name().as_str().map(str::to_string)).collect()
 }
 
 /// The names that the head of a `for…in` or `for…of` declares.
-fn loop_bound_names(left: &ForStatementLeft) -> FxHashSet<String> {
-    let mut bound = FxHashSet::default();
-    if let ForStatementLeft::VariableDeclaration(d) = left {
-        for decl in &d.declarations {
-            collect_bind_pattern_names(&decl.id, &mut bound);
-        }
-    }
-    bound
-}
-
-/// prop-derived map minus a set of scope-bound names. R2 parity: a name a
-/// nested scope binds shadows the top-level prop-derived const within that
-/// subtree, so it must not be substituted there. Byte-equivalent to the JS
-/// pass's enter/leave `shadowed` set. Map is tiny (component-body consts) so
-/// the clone is cheap; identity is irrelevant (values are Spans).
-fn pd_minus(
-    pd: &FxHashMap<String, Span>,
-    bound: &FxHashSet<String>,
-) -> FxHashMap<String, Span> {
-    if bound.is_empty() {
-        return pd.clone();
-    }
-    pd.iter()
-        .filter(|(k, _)| !bound.contains(k.as_str()))
-        .map(|(k, v)| (k.clone(), *v))
-        .collect()
-}
-
-/// Recurse a JSX element's attributes + children collecting prop-derived
-/// idents. JSX introduces no bindings, so `pd` passes through unchanged.
-fn collect_pd_in_jsx_element(el: &JSXElement, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    for attr in &el.opening_element.attributes {
-        match attr {
-            JSXAttributeItem::Attribute(a) => {
-                if let Some(JSXAttributeValue::ExpressionContainer(c)) = &a.value {
-                    if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                        collect_prop_derived_idents(e, pd, out);
-                    }
-                }
-            }
-            JSXAttributeItem::SpreadAttribute(s) => {
-                collect_prop_derived_idents(&s.argument, pd, out);
-            }
-        }
-    }
-    for c in &el.children {
-        collect_pd_in_jsx_child(c, pd, out);
+fn loop_names(left: &ForStatementLeft) -> Vec<String> {
+    match left {
+        ForStatementLeft::VariableDeclaration(d) => declared_names(d),
+        _ => Vec::new(),
     }
 }
 
-fn collect_pd_in_jsx_child(child: &JSXChild, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    match child {
-        JSXChild::ExpressionContainer(c) => {
-            if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                collect_prop_derived_idents(e, pd, out);
-            }
-        }
-        JSXChild::Element(el) => collect_pd_in_jsx_element(el, pd, out),
-        JSXChild::Fragment(frag) => {
-            for c in &frag.children {
-                collect_pd_in_jsx_child(c, pd, out);
-            }
-        }
-        _ => {}
-    }
+/// A function's own name and its parameters.
+fn function_names(own: Option<&BindingIdentifier>, params: &FormalParameters) -> Vec<String> {
+    let mut names: Vec<String> = own.iter().map(|id| id.name.to_string()).collect();
+    fn_param_names(params, &mut names);
+    names
 }
 
-/// Walk a block body's statements collecting prop-derived idents. First
-/// computes the block's own bound names (declarations) and filters `pd` for
-/// the whole block — byte-equivalent to the JS `bindingsIntroducedBy`
-/// (BlockStatement) + enter/leave discipline.
-fn collect_pd_in_body(stmts: &[Statement], pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    let mut bound = FxHashSet::default();
-    for s in stmts {
-        match s {
-            Statement::VariableDeclaration(d) => {
-                for decl in &d.declarations {
-                    collect_bind_pattern_names(&decl.id, &mut bound);
-                }
-            }
-            Statement::FunctionDeclaration(f) => {
-                if let Some(id) = &f.id {
-                    bound.insert(id.name.to_string());
-                }
-            }
-            Statement::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    bound.insert(id.name.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    let filtered = pd_minus(pd, &bound);
-    for s in stmts {
-        collect_pd_in_stmt(s, &filtered, out);
-    }
-}
-
-fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    match stmt {
-        Statement::ExpressionStatement(s) => collect_prop_derived_idents(&s.expression, pd, out),
-        Statement::ReturnStatement(s) => {
-            if let Some(a) = &s.argument {
-                collect_prop_derived_idents(a, pd, out);
-            }
-        }
-        Statement::VariableDeclaration(d) => {
-            for decl in &d.declarations {
-                if let Some(init) = &decl.init {
-                    collect_prop_derived_idents(init, pd, out);
-                }
-            }
-        }
-        Statement::IfStatement(s) => {
-            collect_prop_derived_idents(&s.test, pd, out);
-            collect_pd_in_stmt(&s.consequent, pd, out);
-            if let Some(a) = &s.alternate {
-                collect_pd_in_stmt(a, pd, out);
-            }
-        }
-        Statement::BlockStatement(b) => collect_pd_in_body(&b.body, pd, out),
-        // R13: #687's walker skipped these — a prop-derived const used inside
-        // a callback whose body is a while/switch/try/labeled/for shape lost
-        // reactivity in the native backend (JS inlined, Rust did not). Same
-        // pd_minus/collect_bind_pattern_names shadow-filter discipline as the
-        // Block/If arms — byte-equivalent to the JS pass; loop/catch-param
-        // bindings shadow correctly (no R2 over-substitution regression).
-        Statement::ForStatement(f) => {
-            let mut bound = FxHashSet::default();
-            if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init {
-                for decl in &d.declarations {
-                    collect_bind_pattern_names(&decl.id, &mut bound);
-                }
-            }
-            let inner = pd_minus(pd, &bound);
-            if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init {
-                for decl in &d.declarations {
-                    if let Some(i) = &decl.init {
-                        collect_prop_derived_idents(i, &inner, out);
-                    }
-                }
-            }
-            if let Some(t) = &f.test {
-                collect_prop_derived_idents(t, &inner, out);
-            }
-            if let Some(u) = &f.update {
-                collect_prop_derived_idents(u, &inner, out);
-            }
-            collect_pd_in_stmt(&f.body, &inner, out);
-        }
-        Statement::ForInStatement(f) => {
-            let inner = pd_minus(pd, &loop_bound_names(&f.left));
-            collect_prop_derived_idents(&f.right, &inner, out);
-            collect_pd_in_stmt(&f.body, &inner, out);
-        }
-        Statement::ForOfStatement(f) => {
-            let inner = pd_minus(pd, &loop_bound_names(&f.left));
-            collect_prop_derived_idents(&f.right, &inner, out);
-            collect_pd_in_stmt(&f.body, &inner, out);
-        }
-        Statement::WhileStatement(w) => {
-            collect_prop_derived_idents(&w.test, pd, out);
-            collect_pd_in_stmt(&w.body, pd, out);
-        }
-        Statement::DoWhileStatement(d) => {
-            collect_pd_in_stmt(&d.body, pd, out);
-            collect_prop_derived_idents(&d.test, pd, out);
-        }
-        Statement::SwitchStatement(s) => {
-            collect_prop_derived_idents(&s.discriminant, pd, out);
-            // All cases are one scope; the value above is read outside of it.
-            let mut names = Vec::new();
-            for case in &s.cases {
-                block_decl_names(&case.consequent, &mut names);
-            }
-            let inner = pd_minus(pd, &names.into_iter().collect());
-            for case in &s.cases {
-                if let Some(t) = &case.test {
-                    collect_prop_derived_idents(t, &inner, out);
-                }
-                for st in &case.consequent {
-                    collect_pd_in_stmt(st, &inner, out);
-                }
-            }
-        }
-        Statement::TryStatement(t) => {
-            collect_pd_in_body(&t.block.body, pd, out);
-            if let Some(h) = &t.handler {
-                let mut bound = FxHashSet::default();
-                if let Some(p) = &h.param {
-                    collect_bind_pattern_names(&p.pattern, &mut bound);
-                }
-                let inner = pd_minus(pd, &bound);
-                collect_pd_in_body(&h.body.body, &inner, out);
-            }
-            if let Some(f) = &t.finalizer {
-                collect_pd_in_body(&f.body, pd, out);
-            }
-        }
-        Statement::LabeledStatement(l) => collect_pd_in_stmt(&l.body, pd, out),
-        _ => {}
-    }
-}
-
-/// Walk an expression AST subtree, collecting IdentifierReference nodes whose
-/// name matches a prop-derived var. Skips property-name positions (static member
-/// `.property`) and shorthand object property keys. Recurses into nested
-/// function/JSX scopes with R2-parity shadow filtering (1:1 with the JS pass).
-fn collect_prop_derived_idents(
-    expr: &Expression,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    match expr {
-        Expression::Identifier(id) => {
-            if prop_derived_vars.contains_key(id.name.as_str()) {
-                out.push((id.span.start, id.span.end, id.name.to_string(), false));
-            }
-        }
-        // Static member: only recurse into .object, NOT .property
-        Expression::StaticMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-        }
-        // Computed member: both object and expression
-        Expression::ComputedMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
-        }
-        // Binary / logical
-        Expression::BinaryExpression(b) => {
-            collect_prop_derived_idents(&b.left, prop_derived_vars, out);
-            collect_prop_derived_idents(&b.right, prop_derived_vars, out);
-        }
-        Expression::LogicalExpression(l) => {
-            collect_prop_derived_idents(&l.left, prop_derived_vars, out);
-            collect_prop_derived_idents(&l.right, prop_derived_vars, out);
-        }
-        // Conditional (ternary)
-        Expression::ConditionalExpression(c) => {
-            collect_prop_derived_idents(&c.test, prop_derived_vars, out);
-            collect_prop_derived_idents(&c.consequent, prop_derived_vars, out);
-            collect_prop_derived_idents(&c.alternate, prop_derived_vars, out);
-        }
-        // Unary / update
-        Expression::UnaryExpression(u) => {
-            collect_prop_derived_idents(&u.argument, prop_derived_vars, out);
-        }
-        Expression::UpdateExpression(u) => {
-            collect_prop_derived_idents_in_assignment_target(&u.argument, prop_derived_vars, out);
-        }
-        // Call expression: callee + args
-        Expression::CallExpression(call) => {
-            collect_prop_derived_idents(&call.callee, prop_derived_vars, out);
-            for arg in &call.arguments {
-                match arg {
-                    Argument::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = arg.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // New expression: callee + args
-        Expression::NewExpression(n) => {
-            collect_prop_derived_idents(&n.callee, prop_derived_vars, out);
-            for arg in &n.arguments {
-                match arg {
-                    Argument::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = arg.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // Array expression
-        Expression::ArrayExpression(arr) => {
-            for el in &arr.elements {
-                match el {
-                    ArrayExpressionElement::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = el.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // Object expression: recurse into values and computed keys only
-        Expression::ObjectExpression(obj) => {
-            for prop in &obj.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        // Only recurse into key if computed
-                        if p.computed {
-                            collect_prop_derived_idents_in_prop_key(&p.key, prop_derived_vars, out);
-                        }
-                        if p.shorthand {
-                            // Shorthand `{ color }`: the value IS the key ident.
-                            // A bare substitution would emit a keyless
-                            // `{ (pick(props.v)) }` (a syntax error). Record it
-                            // with the shorthand marker so substitution expands it
-                            // to `{ color: (pick(props.v)) }` — byte-identical to
-                            // the JS backend + the explicit `{ color: color }` form.
-                            if let Expression::Identifier(id) = &p.value {
-                                if prop_derived_vars.contains_key(id.name.as_str()) {
-                                    out.push((
-                                        id.span.start,
-                                        id.span.end,
-                                        id.name.to_string(),
-                                        true,
-                                    ));
-                                }
-                            }
-                        } else {
-                            collect_prop_derived_idents(&p.value, prop_derived_vars, out);
-                        }
-                    }
-                    ObjectPropertyKind::SpreadProperty(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                }
-            }
-        }
-        // Template literal: only expressions (quasis are static text)
-        Expression::TemplateLiteral(t) => {
-            for e in &t.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Tagged template
-        Expression::TaggedTemplateExpression(t) => {
-            collect_prop_derived_idents(&t.tag, prop_derived_vars, out);
-            for e in &t.quasi.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Sequence expression
-        Expression::SequenceExpression(s) => {
-            for e in &s.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Parenthesized
-        Expression::ParenthesizedExpression(p) => {
-            collect_prop_derived_idents(&p.expression, prop_derived_vars, out);
-        }
-        // Assignment: only right side (left is a target, not a reference)
-        Expression::AssignmentExpression(a) => {
-            collect_prop_derived_idents(&a.right, prop_derived_vars, out);
-        }
-        // TypeScript expression wrappers
-        Expression::TSAsExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSSatisfiesExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSNonNullExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSTypeAssertion(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        // Optional chaining
-        Expression::ChainExpression(c) => match &c.expression {
-            ChainElement::StaticMemberExpression(m) => {
-                collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            }
-            ChainElement::ComputedMemberExpression(m) => {
-                collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-                collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
-            }
-            ChainElement::CallExpression(call) => {
-                collect_prop_derived_idents(&call.callee, prop_derived_vars, out);
-                for arg in &call.arguments {
-                    match arg {
-                        Argument::SpreadElement(s) => {
-                            collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                        }
-                        _ => {
-                            if let Some(e) = arg.as_expression() {
-                                collect_prop_derived_idents(e, prop_derived_vars, out);
-                            }
-                        }
-                    }
-                }
-            }
-            ChainElement::PrivateFieldExpression(p) => {
-                collect_prop_derived_idents(&p.object, prop_derived_vars, out);
-            }
-            ChainElement::TSNonNullExpression(e) => {
-                collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-            }
-        },
-        // Yield (generator expression)
-        Expression::YieldExpression(y) => {
-            if let Some(arg) = &y.argument {
-                collect_prop_derived_idents(arg, prop_derived_vars, out);
-            }
-        }
-        // Await
-        Expression::AwaitExpression(a) => {
-            collect_prop_derived_idents(&a.argument, prop_derived_vars, out);
-        }
-        // Recurse into nested function scopes with R2-parity shadow filtering
-        // (1:1 with the JS pass, which walks the whole program AST). A param /
-        // body binding that reuses a prop-derived name is removed from `pd`
-        // for that subtree so it is NOT substituted there (no clobber); a
-        // non-shadowed prop-derived ident used inside a callback IS collected
-        // (closes the R7 native divergence — `items.map(i => <li class={cls}/>)`
-        // now inlines `cls` like JS).
-        Expression::ArrowFunctionExpression(arrow) => {
-            let body = arrow.get_function_body().map_or(&[][..], |b| &b.statements);
-            let filtered = pd_minus(prop_derived_vars, &function_bound_names(None, &arrow.params, body));
-            if let Some(e) = arrow.get_expression() {
-                collect_prop_derived_idents(e, &filtered, out);
-            } else {
-                collect_pd_in_body(body, &filtered, out);
-            }
-        }
-        Expression::FunctionExpression(func) => {
-            let statements = func.body.as_ref().map_or(&[][..], |b| &b.statements);
-            let filtered = pd_minus(prop_derived_vars, &function_bound_names(func.id.as_ref(), &func.params, statements));
-            if let Some(body) = &func.body {
-                collect_pd_in_body(&body.statements, &filtered, out);
-            }
-        }
-        // JSX produced by an expression (e.g. a concise arrow body
-        // `i => <li class={cls}>`): recurse attrs + children. No bindings.
-        Expression::JSXElement(el) => collect_pd_in_jsx_element(el, prop_derived_vars, out),
-        Expression::JSXFragment(frag) => {
-            for c in &frag.children {
-                collect_pd_in_jsx_child(c, prop_derived_vars, out);
-            }
-        }
-        // Literals, ThisExpression, etc. — no identifiers to find
-        _ => {}
-    }
-}
-
-/// Helper to recurse into a computed property key expression.
-fn collect_prop_derived_idents_in_prop_key(
-    key: &PropertyKey,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    if let Some(expr) = key.as_expression() {
-        collect_prop_derived_idents(expr, prop_derived_vars, out);
-    }
-}
-
-/// Helper to collect prop-derived idents from a SimpleAssignmentTarget
-/// (used by UpdateExpression.argument).
-fn collect_prop_derived_idents_in_assignment_target(
-    target: &SimpleAssignmentTarget,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    match target {
-        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-            if prop_derived_vars.contains_key(id.name.as_str()) {
-                out.push((id.span.start, id.span.end, id.name.to_string(), false));
-            }
-        }
-        SimpleAssignmentTarget::StaticMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSAsExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSSatisfiesExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSNonNullExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSTypeAssertion(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        _ => {}
-    }
+/// What the body of a function (or a static block) declares, every `var` in it
+/// included: it belongs to the whole body, however deep it stands.
+fn body_names(body: &[Statement]) -> Vec<String> {
+    let mut names = collect_hoisted_var_names(body);
+    block_decl_names(body, &mut names);
+    names
 }
 
 /// Slice source text for an expression, resolving prop-derived vars if needed.
@@ -4232,14 +3586,7 @@ fn slice_expr(expr: &Expression, ctx: &mut Ctx) -> String {
 
 fn slice_expr_text(expr: &Expression, ctx: &mut Ctx) -> String {
     let span = expr.span();
-    // A function passed DIRECTLY as a binding (an event handler / accessor-fn)
-    // has its OWN body descended one level (`fn_body_accesses_props`) so a
-    // prop-derived ref inside reads the LIVE prop, matching JS. `accesses_props`
-    // keeps `Arrow|Function => false`, so a function appearing as a CHILD stays
-    // skipped — JS's `forEachChildFast` child-skip asymmetry, faithfully.
-    let mut result = if !ctx.prop_derived_vars.is_empty()
-        && (accesses_props(expr, ctx) || fn_body_accesses_props(expr, ctx))
-    {
+    let mut result = if !ctx.prop_derived_vars.is_empty() && accesses_props(expr, ctx) {
         return resolve_expr_with_props(expr, ctx);
     } else {
         ctx.source[span.start as usize..span.end as usize].to_string()
@@ -4438,6 +3785,26 @@ fn collect_signal_pattern_reads(
     }
 }
 
+/// The defaults and computed keys in a function's parameters.
+fn collect_signal_param_reads(
+    params: &FormalParameters,
+    ctx: &Ctx,
+    out: &mut Vec<(u32, u32)>,
+    start: u32,
+    end: u32,
+    shadows: &mut Vec<String>,
+) {
+    for p in &params.items {
+        collect_signal_pattern_reads(&p.pattern, ctx, out, start, end, shadows);
+        if let Some(init) = &p.initializer {
+            collect_signal_idents(init, ctx, out, start, end, shadows);
+        }
+    }
+    if let Some(rest) = &params.rest {
+        collect_signal_pattern_reads(&rest.rest.argument, ctx, out, start, end, shadows);
+    }
+}
+
 fn collect_signal_body_idents(
     body: &[Statement],
     ctx: &Ctx,
@@ -4469,7 +3836,7 @@ fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<Str
             Statement::VariableDeclaration(decl) => {
                 collect_variable_declaration(decl, &mut bindings)
             }
-            Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_) => {
+            Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_) | Statement::TSEnumDeclaration(_) => {
                 collect_statement_binding(stmt, &mut bindings)
             }
             _ => {}
@@ -4496,12 +3863,7 @@ fn collect_signal_function_idents(
             shadows.push(name);
         }
     }
-    for p in &func.params.items {
-        collect_signal_pattern_reads(&p.pattern, ctx, out, start, end, shadows);
-        if let Some(init) = &p.initializer {
-            collect_signal_idents(init, ctx, out, start, end, shadows);
-        }
-    }
+    collect_signal_param_reads(&func.params, ctx, out, start, end, shadows);
     if let Some(body) = &func.body {
         collect_signal_body_idents(&body.statements, ctx, out, start, end, shadows, true);
     }
@@ -4738,12 +4100,7 @@ fn collect_signal_idents(
             }
         }
         // Param default values evaluate inside the function scope.
-        for param in &arrow.params.items {
-            collect_signal_pattern_reads(&param.pattern, ctx, out, range_start, range_end, shadows);
-            if let Some(init) = &param.initializer {
-                collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
-            }
-        }
+        collect_signal_param_reads(&arrow.params, ctx, out, range_start, range_end, shadows);
         if let Some(e) = arrow.get_expression() {
             // Concise body — 0.126's synthetic ExpressionStatement recursed here.
             collect_signal_idents(e, ctx, out, range_start, range_end, shadows);
@@ -4871,6 +4228,15 @@ fn collect_signal_idents_rest(
 ) {
     // Generic recursion for other expression types
     match expr {
+        Expression::ImportExpression(e) => {
+            collect_signal_idents(&e.source, ctx, out, range_start, range_end, shadows);
+            if let Some(options) = &e.options {
+                collect_signal_idents(options, ctx, out, range_start, range_end, shadows);
+            }
+        }
+        Expression::PrivateInExpression(e) => {
+            collect_signal_idents(&e.right, ctx, out, range_start, range_end, shadows);
+        }
         Expression::BinaryExpression(b) => {
             collect_signal_idents(&b.left, ctx, out, range_start, range_end, shadows);
             collect_signal_idents(&b.right, ctx, out, range_start, range_end, shadows);
@@ -5044,6 +4410,14 @@ fn collect_signal_idents_stmt(
                     collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
                 }
             }
+        }
+        Statement::TSEnumDeclaration(e) => {
+            let mark = shadows.len();
+            shadows.extend(enum_member_names(&e.body));
+            for init in e.body.members.iter().filter_map(|m| m.initializer.as_ref()) {
+                collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
+            }
+            shadows.truncate(mark);
         }
         Statement::ReturnStatement(r) => {
             if let Some(arg) = &r.argument {
@@ -5498,6 +4872,9 @@ pub fn transform_jsx(
 // ─── Walk functions ──────────────────────────────────────────────────────────
 
 fn walk_program(program: &Program, ctx: &mut Ctx) {
+    let mut components = ComponentsInCalls { found: FxHashSet::default() };
+    components.visit_program(program);
+    ctx.components_in_calls = components.found;
     for stmt in &program.body {
         walk_statement(stmt, ctx);
     }
@@ -5519,13 +4896,6 @@ fn walk_block_stmts(stmts: &[Statement], ctx: &mut Ctx) {
         walk_statement(stmt, ctx);
     }
     pop_prop_derived_scope(ctx, mark);
-}
-
-/// A function or class expression knows itself by its own name.
-fn pd_hide_own_name(ctx: &mut Ctx, id: Option<&BindingIdentifier>) {
-    if let Some(id) = id {
-        pd_hide(ctx, &[id.name.to_string()]);
-    }
 }
 
 /// Hide each named alias for the current lexical scope (un-done by
@@ -5563,72 +4933,18 @@ fn alias_captured_by<'n>(ctx: &Ctx, init_start: u32, mut names: impl Iterator<It
     }
 }
 
-/// Every identifier name an alias's INLINED text mentions: the initializer's
-/// identifiers (all but a non-computed member property, JSX names and types —
-/// the JS walk's `Identifier` nodes) plus, transitively, those of the aliases it
-/// references. Mirrors jsx.ts `collectAliasFreeNames`.
+/// Every variable an alias's INLINED text mentions: those of its initializer plus,
+/// transitively, those of the aliases it references. Mirrors jsx.ts
+/// `collectAliasFreeNames`.
 fn collect_alias_free_names(init: &Expression, ctx: &Ctx) -> FxHashSet<String> {
-    struct FreeNames<'c, 'p> {
-        ctx: &'c Ctx<'p>,
-        out: FxHashSet<String>,
+    let mut out = FxHashSet::default();
+    for id in free_names(init).free {
+        if let Some(names) = ctx.prop_derived_vars.get(id.name.as_str()).and_then(|sp| ctx.alias_free_names.get(&sp.start)) {
+            out.extend(names.iter().cloned());
+        }
+        out.insert(id.name);
     }
-    impl<'c, 'p> FreeNames<'c, 'p> {
-        fn add(&mut self, name: &str) {
-            self.out.insert(name.to_string());
-            if let Some(sp) = self.ctx.prop_derived_vars.get(name) {
-                if let Some(t) = self.ctx.alias_free_names.get(&sp.start) {
-                    self.out.extend(t.iter().cloned());
-                }
-            }
-        }
-    }
-    impl<'a, 'c, 'p> Visit<'a> for FreeNames<'c, 'p> {
-        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_label_identifier(&mut self, it: &LabelIdentifier<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            self.visit_expression(&it.object);
-        }
-        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
-        fn visit_jsx_member_expression(&mut self, _: &JSXMemberExpression<'a>) {}
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
-    }
-    let mut f = FreeNames { ctx, out: FxHashSet::default() };
-    f.visit_expression(init);
-    f.out
-}
-
-/// Every name bound anywhere inside `expr` (params, declarators, catch,
-/// function and class names) — the inliner's hygiene check. Mirrors the
-/// `spanBound` set of jsx.ts `propDerivedEdits`.
-fn span_bound_names(expr: &Expression) -> FxHashSet<String> {
-    struct Bound {
-        out: FxHashSet<String>,
-    }
-    impl<'a> Visit<'a> for Bound {
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.out.insert(it.name.to_string());
-        }
-        // Type-level bindings are not in the JS walk.
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
-        fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
-        fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
-        fn visit_ts_enum_declaration(&mut self, _: &TSEnumDeclaration<'a>) {}
-    }
-    let mut b = Bound { out: FxHashSet::default() };
-    b.visit_expression(expr);
-    b.out
+    out
 }
 
 /// Undo-log entry for the lexical scoping of the prop-derived registry AND
@@ -5672,6 +4988,7 @@ fn block_decl_names(stmts: &[Statement], out: &mut Vec<String>) {
                     out.push(id.name.to_string());
                 }
             }
+            Statement::TSEnumDeclaration(e) => out.push(e.id.name.to_string()),
             _ => {}
         }
     }
@@ -5686,25 +5003,18 @@ fn fn_param_names(params: &oxc_ast::ast::FormalParameters, out: &mut Vec<String>
     }
 }
 
-/// A function body: parameters shadow for the whole function (their own
-/// defaults included), the parameters are walked, then the body is its own
-/// block scope.
-fn walk_fn_body(params: &oxc_ast::ast::FormalParameters, stmts: &[Statement], ctx: &mut Ctx) {
+/// A function body: its own name and its parameters shadow for the whole function
+/// (their own defaults included), the parameters are walked, then the body is its
+/// own block scope.
+fn walk_fn_body(own: Option<&BindingIdentifier>, params: &FormalParameters, stmts: &[Statement], ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
-    let mut names = Vec::new();
-    fn_param_names(params, &mut names);
-    pd_hide(ctx, &names);
+    pd_hide(ctx, &function_names(own, params));
     walk_params(params, ctx);
-    pd_hide_hoisted_vars(ctx, stmts);
+    if !ctx.prop_derived_vars.is_empty() {
+        pd_hide(ctx, &collect_hoisted_var_names(stmts));
+    }
     walk_block_stmts(stmts, ctx);
     pop_prop_derived_scope(ctx, mark);
-}
-
-/// A `var` belongs to the whole body of its function or static block.
-fn pd_hide_hoisted_vars(ctx: &mut Ctx, body: &[Statement]) {
-    if !ctx.prop_derived_vars.is_empty() {
-        pd_hide(ctx, &collect_hoisted_var_names(body));
-    }
 }
 
 fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
@@ -5786,7 +5096,7 @@ impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
     }
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
         let mark = self.ctx.prop_derived_log.len();
-        pd_hide_hoisted_vars(self.ctx, &it.body);
+        pd_hide(self.ctx, &collect_hoisted_var_names(&it.body));
         walk_block_stmts(&it.body, self.ctx);
         pop_prop_derived_scope(self.ctx, mark);
     }
@@ -5836,8 +5146,8 @@ fn walk_binding_pattern(pattern: &BindingPattern, ctx: &mut Ctx) {
 /// static blocks). Methods reach `walk_function` through the visitor.
 fn walk_class(class: &Class, ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
-    if class.r#type == ClassType::ClassExpression {
-        pd_hide_own_name(ctx, class.id.as_ref());
+    if let Some(id) = &class.id {
+        pd_hide(ctx, &[id.name.to_string()]);
     }
     oxc_ast_visit::walk::walk_class(&mut GenericWalk { ctx }, class);
     pop_prop_derived_scope(ctx, mark);
@@ -5897,32 +5207,16 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
         // A for-head's declarations shadow for the whole loop (head included).
         Statement::ForStatement(for_stmt) => {
             if let Some(ForStatementInit::VariableDeclaration(d)) = &for_stmt.init {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
+                pd_hide(ctx, &declared_names(d));
             }
             walk_statement_children(stmt, ctx);
         }
         Statement::ForInStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
+            pd_hide(ctx, &loop_names(&f.left));
             walk_statement_children(stmt, ctx);
         }
         Statement::ForOfStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
+            pd_hide(ctx, &loop_names(&f.left));
             walk_statement_children(stmt, ctx);
         }
         // The case bodies' declarations shadow for the whole switch body.
@@ -6072,7 +5366,7 @@ fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
         s
     } else { vec![] };
     let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
-    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
@@ -6108,12 +5402,78 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
         s
     } else { vec![] };
     let outer_depth = enter_component_body(is_component, ctx);
-    pd_hide_own_name(ctx, func.id.as_ref());
-    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
     ctx.parent_is_jsx = old;
+}
+
+/// A component that is written inside a call: `defineComponent((props) => …)`,
+/// `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`.
+/// It is the first argument, and what the calls around it give is a component. A
+/// function that `map()` and the like call with an item is none. Mirrors jsx.ts
+/// `isComponentInCall`, which looks from the function outwards.
+struct ComponentsInCalls {
+    found: FxHashSet<(u32, u32)>,
+}
+
+impl ComponentsInCalls {
+    /// `expr` gives a component: if it is a call, which function does the innermost one get?
+    fn look(&mut self, expr: &Expression) {
+        if let Expression::CallExpression(call) = unwrap_type_layers(expr) {
+            self.look_into(call);
+        }
+    }
+
+    fn look_into(&mut self, call: &CallExpression) {
+        if let Expression::StaticMemberExpression(m) = unwrap_type_layers(&call.callee) {
+            if calls_with_item(m.property.name.as_str()) {
+                return;
+            }
+        }
+        let Some(first) = call.arguments.first().and_then(|a| a.as_expression()) else { return };
+        let first = unwrap_type_layers(first);
+        if matches!(first, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) {
+            let span = first.span();
+            self.found.insert((span.start, span.end));
+        }
+        self.look(first);
+    }
+}
+
+impl<'a> Visit<'a> for ComponentsInCalls {
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            if is_capitalized(id.name.as_str()) {
+                self.look(init);
+            }
+        }
+        oxc_ast_visit::walk::walk_variable_declarator(self, it);
+    }
+    fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
+        if let Some(e) = it.declaration.as_expression() {
+            self.look(e);
+        }
+        oxc_ast_visit::walk::walk_export_default_declaration(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if matches!(unwrap_type_layers(&it.callee), Expression::Identifier(id) if id.name.as_str() == "defineComponent") {
+            self.look_into(it);
+        }
+        oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+}
+
+/// They call their argument with an item, a value or an error, whatever name the
+/// result gets. Mirrors jsx.ts `ITEM_METHODS`.
+fn calls_with_item(method: &str) -> bool {
+    matches!(
+        method,
+        "map" | "flatMap" | "forEach" | "filter" | "find" | "findIndex" | "findLast" | "findLastIndex"
+            | "some" | "every" | "reduce" | "reduceRight" | "sort" | "toSorted" | "from" | "then"
+            | "catch" | "finally"
+    )
 }
 
 /// Walk a call's arguments, flagging each DIRECT function argument as a
@@ -6132,14 +5492,18 @@ fn walk_call_arguments(arguments: &[Argument], ctx: &mut Ctx) {
                         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
                     );
                     let old_cb_arg = ctx.in_callback_argument;
+                    let span = e.span();
+                    let is_component =
+                        is_fn && ctx.components_in_calls.contains(&(span.start, span.end));
+                    let outer_depth = enter_component_body(is_component, ctx);
                     if is_fn {
+                        ctx.in_callback_argument = !is_component;
+                    }
+                    if is_fn && !is_component {
                         ctx.callback_depth += 1;
-                        ctx.in_callback_argument = true;
                     }
                     walk_expression(e, ctx);
-                    if is_fn {
-                        ctx.callback_depth -= 1;
-                    }
+                    ctx.callback_depth = outer_depth;
                     ctx.in_callback_argument = old_cb_arg;
                 }
             }
@@ -6158,9 +5522,7 @@ fn in_callback_scope<T>(
     f: impl FnOnce(&mut Ctx) -> T,
 ) -> T {
     let mark = ctx.prop_derived_log.len();
-    let mut names = Vec::new();
-    fn_param_names(&cb.params, &mut names);
-    pd_hide(ctx, &names);
+    pd_hide(ctx, &function_names(None, &cb.params));
     let shadows =
         if !ctx.signal_vars.is_empty() { find_shadowing_names_arrow(cb, ctx) } else { vec![] };
     for name in &shadows {
@@ -6189,6 +5551,7 @@ fn walk_arrow_body(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
         return;
     }
     walk_fn_body(
+        None,
         &arrow.params,
         arrow.get_function_body().map_or(&[][..], |b| &b.statements),
         ctx,
@@ -6425,9 +5788,10 @@ fn handle_jsx_attribute(
     };
     // `ref` / `on*`: sliced like the template path's `emit_ref` /
     // `emit_event_listener` (see `slice_unwrapped_attr_value`).
-    if name == "ref" || is_event_handler(name) {
+    let is_handler = is_event_handler(name);
+    if name == "ref" || (is_handler && !(is_component && is_read_handler(expr, ctx))) {
         let sp = expr.span();
-        let sliced = slice_handler_value(expr, ctx);
+        let sliced = if is_handler { slice_listener(expr, ctx) } else { slice_handler_value(expr, ctx) };
         if sliced != ctx.source[sp.start as usize..sp.end as usize] {
             ctx.add_replacement(sp.start, sp.end, sliced);
         }
@@ -6454,7 +5818,7 @@ fn handle_jsx_attribute(
         }
 
         // A prop value that builds JSX: walked, not sliced (see `wrap_walked`).
-        if should_wrap(expr, ctx) && contains_jsx_in_expr(expr) {
+        if !is_handler && should_wrap(expr, ctx) && contains_jsx_in_expr(expr) {
             ctx.needs_rp_import = true;
             wrap_walked(expr, "_rp(() => (", "))", ctx);
             let sp = expr.span();
@@ -6468,7 +5832,7 @@ fn handle_jsx_attribute(
         }
         // Wrap with _rp() if dynamic
         if should_wrap(expr, ctx) {
-            let sliced = slice_expr(expr, ctx);
+            let sliced = if is_handler { slice_handler_value(expr, ctx) } else { slice_expr(expr, ctx) };
             // Parenthesize an expression that STARTS with `{` (see jsx.ts wrap).
             let inner = if sliced.starts_with('{') {
                 format!("({})", sliced)
@@ -6546,8 +5910,7 @@ fn slice_unsliced(expr: &Expression, ctx: &mut Ctx) {
     }
     let call_signals =
         !ctx.signal_vars.is_empty() && ctx.signal_vars.len() > ctx.shadowed_signals.len();
-    let inline = !ctx.prop_derived_vars.is_empty()
-        && (accesses_props(expr, ctx) || fn_body_accesses_props(expr, ctx));
+    let inline = !ctx.prop_derived_vars.is_empty() && accesses_props(expr, ctx);
     if !call_signals && !inline {
         return;
     }
@@ -6939,9 +6302,10 @@ fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
     ctx.parent_is_jsx = false;
     // Flag a DIRECT arrow/function child as a render callback so its first
     // parameter is not registered as reactive component props — see the
-    // `in_jsx_child_callback` field doc.
+    // `in_jsx_child_callback` field doc. Parentheses and type layers around it
+    // change nothing.
     let is_render_cb = matches!(
-        expr,
+        unwrap_type_layers(expr),
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
     );
     let old_cb = ctx.in_jsx_child_callback;
@@ -7244,6 +6608,138 @@ fn slice_handler_value(expr: &Expression, ctx: &mut Ctx) -> String {
     out
 }
 
+/// Where a handler comes from: `Made` by the expression (`debounce(save)`, or
+/// anything this does not know), a `Fixed` function (written here, or a plain
+/// name), or `Read` from something that can change (`props.onSave`, `on() ? save :
+/// undefined`). Mirrors `HandlerSource` in jsx.ts.
+#[derive(Clone, Copy, PartialEq)]
+enum HandlerSource {
+    Made,
+    Fixed,
+    Read,
+}
+
+/// Mirrors `handlerSource` in jsx.ts.
+fn handler_source(expr: &Expression, ctx: &mut Ctx) -> HandlerSource {
+    let source = source_of(expr, ctx);
+    if source == HandlerSource::Read && reads_variable(expr, ctx) {
+        HandlerSource::Made
+    } else {
+        source
+    }
+}
+
+/// Mirrors `readsVariable` in jsx.ts.
+fn reads_variable(expr: &Expression, ctx: &mut Ctx) -> bool {
+    struct Finder {
+        facts: std::rc::Rc<LateFacts>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.found |= self.facts.written.contains(it.name.as_str());
+        }
+    }
+    let mut finder = Finder { facts: late_facts(ctx), found: false };
+    finder.visit_expression(expr);
+    finder.found
+}
+
+/// Mirrors `sourceOf` in jsx.ts.
+fn source_of(expr: &Expression, ctx: &mut Ctx) -> HandlerSource {
+    let node = unwrap_type_layers(expr);
+    if is_props_read(node, &ctx.props_names) {
+        return HandlerSource::Read;
+    }
+    match node {
+        Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_) => HandlerSource::Fixed,
+        Expression::Identifier(id) => {
+            if let Some(init) = ctx.prop_derived_vars.get(id.name.as_str()) {
+                return ctx.const_handler_sources.get(&init.start).copied().unwrap_or(HandlerSource::Made);
+            }
+            if is_signal_read(id, ctx) {
+                HandlerSource::Read
+            } else {
+                HandlerSource::Fixed
+            }
+        }
+        Expression::CallExpression(call) => called_handler_source(call, ctx),
+        Expression::StaticMemberExpression(m) => handler_source(&m.object, ctx),
+        Expression::ComputedMemberExpression(m) => handler_source(&m.object, ctx),
+        Expression::PrivateFieldExpression(m) => handler_source(&m.object, ctx),
+        Expression::ChainExpression(c) => match &c.expression {
+            ChainElement::CallExpression(call) => called_handler_source(call, ctx),
+            ChainElement::TSNonNullExpression(e) => handler_source(&e.expression, ctx),
+            ChainElement::StaticMemberExpression(m) => handler_source(&m.object, ctx),
+            ChainElement::ComputedMemberExpression(m) => handler_source(&m.object, ctx),
+            ChainElement::PrivateFieldExpression(m) => handler_source(&m.object, ctx),
+        },
+        Expression::ConditionalExpression(c) => {
+            let (a, b) = (handler_source(&c.consequent, ctx), handler_source(&c.alternate, ctx));
+            chosen_source(Some(&c.test), a, b, ctx)
+        }
+        // Of `on() && save` the left side is only the condition.
+        Expression::LogicalExpression(l) if l.operator == LogicalOperator::And => {
+            let right = handler_source(&l.right, ctx);
+            chosen_source(Some(&l.left), HandlerSource::Fixed, right, ctx)
+        }
+        Expression::LogicalExpression(l) => {
+            let (a, b) = (handler_source(&l.left, ctx), handler_source(&l.right, ctx));
+            chosen_source(None, a, b, ctx)
+        }
+        _ => HandlerSource::Made,
+    }
+}
+
+/// `handler()` of a signal or a computed is a read; any other call makes its result.
+fn called_handler_source(call: &CallExpression, ctx: &Ctx) -> HandlerSource {
+    match &call.callee {
+        Expression::Identifier(id) if call.arguments.is_empty() && is_active_signal(id.name.as_str(), ctx) => {
+            HandlerSource::Read
+        }
+        _ => HandlerSource::Made,
+    }
+}
+
+fn chosen_source(test: Option<&Expression>, a: HandlerSource, b: HandlerSource, ctx: &mut Ctx) -> HandlerSource {
+    if a == HandlerSource::Made || b == HandlerSource::Made {
+        return HandlerSource::Made;
+    }
+    if a == HandlerSource::Read || b == HandlerSource::Read || test.is_some_and(|t| is_dynamic(t, ctx)) {
+        HandlerSource::Read
+    } else {
+        HandlerSource::Fixed
+    }
+}
+
+/// A handler that is read from something that can change is read when the event
+/// fires, so the next event runs the one of then. One that the expression makes
+/// keeps its one function: `onClick={debounce(save)}`. Mirrors `isReadHandler` in
+/// jsx.ts.
+fn is_read_handler(expr: &Expression, ctx: &mut Ctx) -> bool {
+    handler_source(expr, ctx) == HandlerSource::Read && is_dynamic(expr, ctx)
+}
+
+/// A handler of an ELEMENT as the listener that is attached. A component gets a
+/// live prop. Mirrors `sliceListener` in jsx.ts.
+fn slice_listener(expr: &Expression, ctx: &mut Ctx) -> String {
+    let handler = slice_handler_value(expr, ctx);
+    if is_read_handler(expr, ctx) {
+        format!("(__ev) => (({}) || undefined)?.(__ev)", handler)
+    } else {
+        handler
+    }
+}
+
 /// A spread argument that builds JSX, property by property: an `on*` / `ref`
 /// property's value is a handler (`slice_handler_value`), every other part is
 /// walked like a render prop (`walk_h_path`). A non-object argument is walked
@@ -7303,7 +6799,8 @@ fn walk_h_path(expr: &Expression, ctx: &mut Ctx) {
 /// attribute spelling compiles like the child spelling (#4797). Mirrors the
 /// JSXAttribute / spread-property skip in JS `maybeRegisterComponentProps`.
 fn walk_h_path_value(expr: &Expression, ctx: &mut Ctx) {
-    let is_fn = matches!(expr, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
+    let is_fn =
+        matches!(unwrap_type_layers(expr), Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
     walk_h_path_as(expr, ctx, is_fn);
 }
 
@@ -8458,18 +7955,7 @@ fn fuse_text_children_impl(
                 if contains_suspension(u, ctx) {
                     return None;
                 }
-                let (text, reactive) = match u {
-                    Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-                        Some(body) => (slice_expr(body, ctx), true),
-                        None => (format!("({})()", slice_expr(u, ctx)), true),
-                    },
-                    Expression::FunctionExpression(_) => (format!("({})()", slice_expr(u, ctx)), true),
-                    _ => {
-                        let t = slice_expr(u, ctx);
-                        let r = is_dynamic(u, ctx);
-                        (t, r)
-                    }
-                };
+                let (text, reactive) = unwrap_accessor(u, ctx);
                 // The `_mountSlot` shapes of `process_one_child`, verbatim.
                 if is_children_expression(u, &text) {
                     return None;
@@ -11542,7 +11028,7 @@ fn emit_event_listener(
         }
         _ => return,
     };
-    let handler = slice_handler_value(expr, ctx);
+    let handler = slice_listener(expr, ctx);
     let handler = tb.take_early(handler, Part::Expr(expr), false, ctx);
     if is_delegated_event(&event_name) {
         tb.bind_lines
@@ -11675,15 +11161,8 @@ fn try_direct_signal_ref(
     allow_bare_signal: bool,
     ctx: &mut Ctx,
 ) -> Option<(String, bool, Option<String>)> {
-    let mut inner = expr;
-    // Unwrap concise arrow: () => signal()
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        if let Some(body_expr) = arrow.get_expression() {
-            inner = body_expr;
-        } else {
-            return None;
-        }
-    }
+    // `() => signal()`
+    let inner = accessor_value(expr).unwrap_or(expr);
     // Bare signal/computed identifier — the un-called form (e.g. class={active},
     // style={styleSig}). Semantically identical to the accessor form
     // `class={() => active()}` (the compiler auto-calls bare signals), so bind
@@ -11790,26 +11269,13 @@ fn try_direct_signal_ref(
 }
 
 fn unwrap_accessor(expr: &Expression, ctx: &mut Ctx) -> (String, bool) {
+    if let Some(value) = accessor_value(expr) {
+        return (slice_expr(value, ctx), true);
+    }
+    let text = slice_expr(expr, ctx);
     match expr {
-        Expression::ArrowFunctionExpression(arrow) => {
-            if let Some(body_expr) = arrow.get_expression() {
-                // Concise arrow: () => expr
-                let text = slice_expr(body_expr, ctx);
-                return (text, true);
-            }
-            // Block arrow
-            let text = slice_expr(expr, ctx);
-            return (format!("({})()", text), true);
-        }
-        Expression::FunctionExpression(_) => {
-            let text = slice_expr(expr, ctx);
-            return (format!("({})()", text), true);
-        }
-        _ => {
-            let text = slice_expr(expr, ctx);
-            let reactive = is_dynamic(expr, ctx);
-            (text, reactive)
-        }
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => (format!("({text})()"), true),
+        _ => (text, is_dynamic(expr, ctx)),
     }
 }
 
@@ -12667,7 +12133,8 @@ fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
             Some(JSXAttributeValue::ExpressionContainer(c)) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
                     let name = jsx_attr_name(&a.name);
-                    let always_eager = name == "key" || name == "ref" || is_event_handler(&name);
+                    let always_eager =
+                        name == "key" || name == "ref" || (is_event_handler(&name) && !is_read_handler(e, ctx));
                     if !cond_value_pure(e, always_eager, ctx) {
                         return false;
                     }
@@ -12828,14 +12295,8 @@ fn find_cond_arm_by_span<'a>(children: &'a [JSXChild<'a>], start: u32, end: u32)
         match child {
             JSXChild::ExpressionContainer(c) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                    let mut body = unwrap_type_layers(e);
-                    if let Expression::ArrowFunctionExpression(arrow) = body {
-                        if arrow.params.items.is_empty() && arrow.params.rest.is_none() {
-                            if let Some(b) = arrow.get_expression() {
-                                body = unwrap_type_layers(b);
-                            }
-                        }
-                    }
+                    let e = unwrap_type_layers(e);
+                    let body = accessor_value(e).map_or(e, unwrap_type_layers);
                     let arms: [Option<&Expression>; 2] = match body {
                         Expression::ConditionalExpression(ce) => [Some(&ce.consequent), Some(&ce.alternate)],
                         Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => {
@@ -13087,17 +12548,7 @@ fn process_one_child(
                 // `{() => (T ? A : B)}`, the documented reactive idiom, is the
                 // same conditional: its body is lowered when it is exactly one.
                 // Mirrors jsx.ts `condExpr`.
-                let cond_expr: &Expression = match expr {
-                    Expression::ArrowFunctionExpression(arrow)
-                        if !arrow.r#async && arrow.params.items.is_empty() && arrow.params.rest.is_none() =>
-                    {
-                        match arrow.get_expression() {
-                            Some(body) => unwrap_type_layers(body),
-                            None => expr,
-                        }
-                    }
-                    _ => expr,
-                };
+                let cond_expr: &Expression = accessor_value(expr).map_or(expr, unwrap_type_layers);
                 if is_reactive
                     && !ctx.foreign_holes.contains(&raw_expr.span().start)
                     && emit_cond_child(cond_expr, parent_ref, child_node_idx, sole, tb, ctx)
@@ -13578,6 +13029,17 @@ fn init_mints_state(init: &Expression) -> bool {
     finder.found
 }
 
+/// Is this the props themselves, under another name? Mirrors jsx.ts `holdsProps`.
+fn holds_props(init: &Expression, ctx: &Ctx) -> bool {
+    if is_props_object(init, &ctx.props_names) {
+        return true;
+    }
+    let Expression::CallExpression(call) = unwrap_type_layers(init) else { return false };
+    let Expression::Identifier(callee) = &call.callee else { return false };
+    matches!(callee.name.as_str(), "mergeProps" | "splitProps")
+        && (ctx.callback_depth > 0 || !accesses_props(unwrap_type_layers(init), ctx))
+}
+
 fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
     // Handle splitProps regardless of kind
     for declarator in &decl.declarations {
@@ -13638,12 +13100,16 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
     if decl.kind != VariableDeclarationKind::Const {
         return;
     }
-    if ctx.callback_depth > 0 {
-        return;
-    }
     for declarator in &decl.declarations {
         if let BindingPattern::BindingIdentifier(id) = &declarator.id {
             if let Some(init) = &declarator.init {
+                if holds_props(init, ctx) {
+                    register_props_name(ctx, id.name.as_str());
+                    continue;
+                }
+                if ctx.callback_depth > 0 {
+                    continue;
+                }
                 if is_stateful_call_expr(init) {
                     // Track signal() and computed() declarations for auto-call
                     if is_signal_call_expr(init) && ctx.signal_vars.insert(id.name.to_string()) {
@@ -13672,17 +13138,19 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
                 if init_mints_state(init) {
                     continue;
                 }
-                // A factory call or `new` ANYWHERE in the initializer (not only
-                // at its root, checked above): inlining would mint fresh state
-                // per use site. Mirrors the JS backend's `initMintsState`.
-                if init_mints_state(init) {
-                    continue;
-                }
-                if reads_from_props(init, &ctx.props_names)
-                    || references_prop_derived(init, &ctx.prop_derived_vars)
+                // A function that reads the props itself reads them when it is called:
+                // it stays one function, and no copy of it is put in where it is used.
+                let is_function = matches!(
+                    unwrap_type_layers(init),
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                );
+                if references_prop_derived(init, &ctx.prop_derived_vars)
+                    || (!is_function && reads_from_props(init, &ctx.props_names))
                 {
                     let free = collect_alias_free_names(init, ctx);
                     ctx.alias_free_names.insert(init.span().start, free);
+                    let source = handler_source(init, ctx);
+                    ctx.const_handler_sources.insert(init.span().start, source);
                     let prev = ctx
                         .prop_derived_vars
                         .insert(id.name.to_string(), init.span());
@@ -13722,8 +13190,7 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
 fn fn_body_any_expr<F: Fn(&Expression) -> bool>(expr: &Expression, check: &F) -> bool {
     let stmts = match expr {
         Expression::ArrowFunctionExpression(a) => match a.get_expression() {
-            // Concise arrow — see `fn_body_accesses_props` for why this arm is
-            // load-bearing rather than a convenience.
+            // A concise arrow has an expression in place of statements.
             Some(e) => return check(e),
             None => a.get_function_body().map_or(&[][..], |b| &b.statements),
         },
@@ -13802,7 +13269,7 @@ fn reads_from_props(expr: &Expression, props_names: &FxHashSet<String>) -> bool 
     }
     impl<'n> PropsReadFinder<'n> {
         fn is_props(&self, obj: &Expression) -> bool {
-            matches!(obj, Expression::Identifier(id) if self.names.contains(id.name.as_str()))
+            is_props_object(obj, self.names)
         }
     }
     impl<'a, 'n> Visit<'a> for PropsReadFinder<'n> {
@@ -13841,58 +13308,10 @@ fn reads_from_props(expr: &Expression, props_names: &FxHashSet<String>) -> bool 
     finder.found
 }
 
-/// Does the initializer mention a prop-derived name anywhere? Mirrors the JS
-/// backend's `referencesPropDerived`: membership-only (NO shadow filtering — a
-/// function-valued const whose body rebinds the name still registers; the
-/// precise lexical substitution happens at the use site), every identifier
-/// except a non-computed member property, at any depth. A generic `Visit`
-/// walk for the same reason as `reads_from_props`.
+/// Does an expression use a variable made from the props? Mirrors jsx.ts
+/// `referencesPropDerived`.
 fn references_prop_derived(expr: &Expression, prop_derived: &FxHashMap<String, Span>) -> bool {
-    struct RefFinder<'n> {
-        vars: &'n FxHashMap<String, Span>,
-        found: bool,
-    }
-    impl<'n> RefFinder<'n> {
-        fn hit(&mut self, name: &str) {
-            if self.vars.contains_key(name) {
-                self.found = true;
-            }
-        }
-    }
-    impl<'a, 'n> Visit<'a> for RefFinder<'n> {
-        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_label_identifier(&mut self, it: &LabelIdentifier<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            // The property name is not a reference.
-            self.visit_expression(&it.object);
-        }
-        fn visit_expression(&mut self, it: &Expression<'a>) {
-            if !self.found {
-                oxc_ast_visit::walk::walk_expression(self, it);
-            }
-        }
-        // JSX names are `JSXIdentifier`s in the JS AST, never `Identifier`s.
-        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
-        fn visit_jsx_member_expression(&mut self, _: &JSXMemberExpression<'a>) {}
-        // Type-only subtrees are not children in the JS walk (TYPE_ONLY_CHILD_KEYS).
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-    }
-    if prop_derived.is_empty() {
-        return false;
-    }
-    let mut finder = RefFinder { vars: prop_derived, found: false };
-    finder.visit_expression(expr);
-    finder.found
+    !prop_derived.is_empty() && free_names(expr).free.iter().any(|id| prop_derived.contains_key(id.name.as_str()))
 }
 
 #[cfg(test)]
@@ -14231,7 +13650,7 @@ fn collapse_attr_expr_text(el: &JSXElement, start: u32, end: u32, ctx: &mut Ctx)
         let sp = e.span();
         // The whole value is a peeled `on*` handler.
         if sp.start == start && sp.end == end {
-            return slice_handler_value(e, ctx);
+            return slice_listener(e, ctx);
         }
         if let Expression::ConditionalExpression(ce) = e {
             let tsp = ce.test.span();

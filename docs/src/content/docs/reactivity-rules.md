@@ -115,7 +115,9 @@ A spread behaves like the same props written by name, on an element and on a com
 // ✓ the call is read again when a signal it read changes; names may come and go
 ```
 
-A handler written by name is evaluated once, when the element is created (`onClick={debounce(save)}` keeps its one debounced function). A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
+A handler follows where it comes from. `onClick={props.onSave}` and `onClick={on() ? save : undefined}` are read when the event fires, so the next event runs the function of that moment, and `undefined` does nothing. A handler from a spread works the same way.
+
+A handler that a call makes is made once, when the element is created: `onClick={debounce(save)}` keeps its one debounced function.
 
 `children` that a call hands on stay in place when its other values change. JSX or a `ref` function written inside the call is new on every read: the JSX is built again, and the `ref` is called again.
 
@@ -173,7 +175,10 @@ function MyComponent(props) {
 
 - Only `const` declarations are inlined (`let`/`var` are mutable, unsafe to inline)
 - Transitive resolution: `const a = props.x; const b = a + 1` inlines `b` as `((props.x) + 1)`
-- Works with `splitProps` results: `const [own] = splitProps(props, ['x']); const v = own.x`
+- Works with `splitProps` and `mergeProps` results: `const [own] = splitProps(props, ['x']); const v = own.x`
+- However the prop is read: `props.x`, `props['data-id']`, `props[key]`, `props?.x`, `(props as CardProps).x`, or `const p = props` and `p.x`
+- Also inside a function that reads the `const`: `{items.filter((item) => item.tag === tag).length}`
+- A `const` that holds a function (`const save = () => props.onSave(props.id)`) reads the props when it is called; it stays one function and is not copied to where it is used
 - Non-JSX usage stays static: `console.log(name)` uses the captured value (correct behavior)
 
 ## What Is NOT Reactive
@@ -321,8 +326,12 @@ libraries elsewhere route everything through a config object instead.
 | `<Comp title={name()} />` | ✓ | Compiler wraps with `_rp()` |
 | `<div {...props} />`, `<Comp {...props} />` | ✓ | Compiler hands the getters over as live values |
 | `<div {...getProps()} />` | ✓ | Compiler reads the call again when its signals change |
+| `<Comp {...getProps()} />` | ✗ | Read once; getters in the result stay live |
+| `onClick={on() ? save : stop}` | ✓ | Compiler reads the choice when the event fires |
+| `onClick={debounce(save)}` | ✗ | A call makes the handler once, with the element |
 | `const copy = { ...props }` | ✗ | A plain JavaScript spread copies values |
 | `props.title` in JSX | ✓ | Getter property (from `_rp`) |
+| `props['data-id']` in JSX | ✓ | The same getter, whatever way the key is written |
 | `const x = props.title` in JSX | ✓ | Compiler inlines `props.title` at use site |
 | `let x = props.title` | ✗ | `let` not inlined (mutable) |
 | `const { title } = props` | ✗ | Destructured = static |

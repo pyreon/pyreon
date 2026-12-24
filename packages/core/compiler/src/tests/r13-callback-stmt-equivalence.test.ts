@@ -1,26 +1,8 @@
 /**
- * Compiler hardening — Round 13 (REAL JS↔Rust divergence, FIXED + bisect).
- *
- * R7 (#687) taught the native `collect_prop_derived_idents` to recurse into
- * callback bodies — but its `collect_pd_in_stmt` only handled
- * Expression/Return/VarDecl/If/Block, with `_ => {}` skipping
- * For/While/DoWhile/Switch/Try/Labeled. So a prop-derived const used inside a
- * callback whose body is one of those shapes still lost reactivity in the
- * NATIVE backend (preferred in prod) while the JS backend inlined it — the
- * exact R7 reactivity-loss class, narrower shapes (e.g. `try { return <li
- * class={c}/> } catch …` in a render callback — plausible defensive render).
- *
- * Fix: native/src/lib.rs `collect_pd_in_stmt` now also handles
- * For/ForIn/ForOf/While/DoWhile/Switch/Try/Labeled, with the SAME
- * `pd_minus`/`collect_bind_pattern_names` shadow-filter discipline as the
- * Block/If arms (so loop/catch-param bindings shadow correctly and the
- * over-substitution clobber is NOT re-introduced — verified by the
- * catch-param spec).
- *
- * Bisect: replace the new arms with `_ => {}` + `bun scripts/build-native.ts`
- * → these specs fail (Rust emits `class={c}`, JS `class={(p.x+'-b')}`).
- * Restore + rebuild → all pass. The 180 native-equivalence tests + full
- * suite remain green (no regression).
+ * A const made from the props is put in inside every kind of statement of a
+ * callback (`for`, `while`, `do`, `switch`, `try`, a label), and what a loop or a
+ * `catch` binds under the same name stays as written. The two backends agree.
+ * All the places in an expression: `names-in-expressions.test.ts`.
  *
  * The sources use a COMPONENT parent (`<List>`): its `.map` child is walked
  * with its JSX kept on the h() path (`wrapWalked` / `wrap_walked`), so the

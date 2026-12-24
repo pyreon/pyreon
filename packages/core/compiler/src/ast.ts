@@ -18,6 +18,19 @@ export const TYPE_LAYERS: ReadonlySet<string> = new Set([
 /** Function nodes: their body runs only when called. */
 export const FUNCTION_NODE_TYPES: ReadonlySet<string> = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'])
 
+/** Statements that declare the one name in their `id`. */
+export const NAMED_DECLARATIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'ClassDeclaration', 'TSEnumDeclaration'])
+
+/**
+ * The value of an accessor `() => value`. A function with parameters or an `async`
+ * one is no accessor: its body means nothing without the function around it.
+ */
+export function accessorValue(node: N): N | null {
+  return node.type === 'ArrowFunctionExpression' && !node.async && !node.params?.length && node.body?.type !== 'BlockStatement'
+    ? node.body
+    : null
+}
+
 /** `node` without the parentheses and TS type layers around it. */
 export function unwrapTypeLayers(node: N): N {
   let cur = node
@@ -56,9 +69,35 @@ export function eachPatternIdentifier(p: N | null | undefined, cb: (id: N) => vo
   }
 }
 
+/**
+ * Does the identifier `node` only NAME something? The property of `a.b`, the key
+ * of an object or class member, a label, the own name of a declaration, `meta` in
+ * `import.meta`. Every other identifier stands for a variable.
+ */
+export function isNamePosition(node: N, parent: N | null | undefined): boolean {
+  if (!parent) return false
+  if (parent.id === node || parent.label === node) return true
+
+  return !parent.computed && (parent.property === node || parent.key === node)
+}
+
 /** The names of `eachPatternIdentifier`, added to `out`. */
 export function collectPatternNames(p: N | null | undefined, out: string[] | Set<string>): void {
   eachPatternIdentifier(p, (id) => (Array.isArray(out) ? out.push(id.name) : out.add(id.name)))
+}
+
+/** The variables that `node` itself writes: an assignment, an update, the head of a `for…in` or `for…of`. */
+export function eachWriteTarget(node: N, cb: (id: N) => void): void {
+  switch (node.type) {
+    case 'AssignmentExpression':
+    case 'ForInStatement':
+    case 'ForOfStatement':
+      eachPatternIdentifier(node.left, cb)
+      break
+    case 'UpdateExpression':
+      eachPatternIdentifier(node.argument, cb)
+      break
+  }
 }
 
 /** Children a value walk leaves out: they hold types only. */

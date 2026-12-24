@@ -31,12 +31,15 @@
 
 import MagicString, { SourceMap } from 'magic-string'
 import {
+  accessorValue,
   collectPatternNames,
-  eachPatternIdentifier,
+  eachWriteTarget,
   FUNCTION_NODE_TYPES,
+  NAMED_DECLARATIONS,
   isComponentElement,
   isComponentTag,
   isLowerCase,
+  isNamePosition,
   TYPE_LAYERS,
   unwrapTypeLayers,
 } from './ast'
@@ -440,8 +443,24 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'predicate',
 ])
 
+/** Nodes that open a scope of names (`scopeBindingNames`). */
+const SCOPES = new Set([
+  ...FUNCTION_NODE_TYPES,
+  'ClassDeclaration',
+  'ClassExpression',
+  'CatchClause',
+  'StaticBlock',
+  'BlockStatement',
+  'TSModuleBlock',
+  'SwitchStatement',
+  'TSEnumBody',
+  'ForStatement',
+  'ForInStatement',
+  'ForOfStatement',
+])
+
 /** Declarations that hold types only. */
-const TYPE_DECLARATIONS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
+const TYPE_ONLY_STATEMENTS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 
 /**
  * The block-comment closes and line terminators of a source, found once (each
@@ -1683,6 +1702,8 @@ export function transformJSX_JS(
 
   // ── Parent + children maps (built once, eliminates repeated Object.keys) ──
   const parentMap = new WeakMap<object, N>()
+  /** Without the word nothing is hoisted, so no body has to be searched for a `var`. */
+  const hasVars = /\bvar\b/.test(code)
   const childrenMap = new WeakMap<object, N[]>()
 
   // A `<select value>` (or `<select {...spread}>`) anywhere in the module: the client emit turns on the
@@ -1708,7 +1729,7 @@ export function transformJSX_JS(
       if (Array.isArray(val)) {
         for (let j = 0; j < val.length; j++) {
           const item = val[j]
-          if (item && typeof item === 'object' && item.type) kids.push(item)
+          if (item && typeof item === 'object' && item.type && !TYPE_ONLY_STATEMENTS.has(item.type)) kids.push(item)
         }
       } else if (val && typeof val === 'object' && val.type) {
         kids.push(val)
@@ -1724,13 +1745,6 @@ export function transformJSX_JS(
 
   function findParent(node: N): N | undefined {
     return parentMap.get(node)
-  }
-
-  /** A `var` belongs to the whole body of its function or static block. */
-  function collectBodyVars(node: N, out: string[]): void {
-    if (propDerivedVars.size > 0 && (node.type === 'StaticBlock' || FUNCTION_NODE_TYPES.has(findParent(node)?.type))) {
-      collectHoistedVarNames(node, out)
-    }
   }
 
   /** Fast child iteration using pre-computed children array. */
@@ -1888,7 +1902,7 @@ export function transformJSX_JS(
       const e = attr.value.expression
       if (!e || e.type === 'JSXEmptyExpression') continue
       // The whole value is a peeled `on*` handler.
-      if (e.start === start && e.end === end) return sliceHandlerValue(e)
+      if (e.start === start && e.end === end) return sliceListener(e)
       if (e.type === 'ConditionalExpression' && e.test.start === start && e.test.end === end) {
         return sliceExpr(e.test)
       }
@@ -3409,8 +3423,9 @@ export function transformJSX_JS(
       if (containsSuspension(u)) return null
       let text: string
       let reactive: boolean
-      if (u.type === 'ArrowFunctionExpression' && u.body?.type !== 'BlockStatement') {
-        text = sliceExpr(u.body)
+      const value = accessorValue(u)
+      if (value) {
+        text = sliceExpr(value)
         reactive = true
       } else if (u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') {
         text = `(${sliceExpr(u)})()`
@@ -4275,72 +4290,138 @@ export function transformJSX_JS(
     }
   }
 
+  /**
+   * Where a handler comes from: MADE by the expression (`debounce(save)`, or
+   * anything this does not know), a FIXED function (written here, or a plain
+   * name), or READ from something that can change (`props.onSave`, `on() ? save :
+   * undefined`). Mirrored by `handler_source` in the Rust backend.
+   */
+  function handlerSource(expr: N): HandlerSource {
+    const source = sourceOf(expr)
+
+    return source === READ && readsVariable(expr) ? MADE : source
+  }
+
+  function sourceOf(expr: N): HandlerSource {
+    const node = unwrapTypeLayers(expr)
+    switch (node.type) {
+      case 'ChainExpression':
+        return handlerSource(node.expression)
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+      case 'Literal':
+        return FIXED
+      case 'Identifier': {
+        const init = propDerivedVars.get(node.name)
+        if (init) return constHandlerSources.get(init.start) ?? MADE
+
+        return isSignalRead(node) ? READ : FIXED
+      }
+      case 'CallExpression':
+        return bareSignalCallee(node) === null ? MADE : READ
+      case 'MemberExpression':
+        return isPropsRead(node) ? READ : handlerSource(node.object)
+      case 'ConditionalExpression':
+        return chosenSource(node.test, handlerSource(node.consequent), handlerSource(node.alternate))
+      case 'LogicalExpression':
+        // Of `on() && save` the left side is only the condition.
+        return node.operator === '&&'
+          ? chosenSource(node.left, FIXED, handlerSource(node.right))
+          : chosenSource(null, handlerSource(node.left), handlerSource(node.right))
+    }
+
+    return MADE
+  }
+
+  /**
+   * Does it read a variable that gets other values, such as the counter of a loop?
+   * The event would find the last one. A function in it reads when it runs anyway.
+   */
+  function readsVariable(node: N): boolean {
+    if (FUNCTION_NODE_TYPES.has(node.type)) return false
+    if (node.type === 'Identifier') return !isNamePosition(node, findParent(node)) && allBindingNames().written.has(node.name)
+
+    return (childrenMap.get(node) ?? []).some(readsVariable)
+  }
+
+  function chosenSource(test: N | null, a: HandlerSource, b: HandlerSource): HandlerSource {
+    if (a === MADE || b === MADE) return MADE
+
+    return a === READ || b === READ || (test && isDynamic(test)) ? READ : FIXED
+  }
+
+  /**
+   * A handler that is read from something that can change is read when the event
+   * fires, so the next event runs the one of then. One that the expression makes
+   * keeps its one function: `onClick={debounce(save)}`.
+   */
+  function isReadHandler(expr: N): boolean {
+    return handlerSource(expr) === READ && isDynamic(expr)
+  }
+
+  /** A handler of an ELEMENT as the listener that is attached. A component gets a live prop. */
+  function sliceListener(expr: N): string {
+    const handler = sliceHandlerValue(expr)
+
+    return isReadHandler(expr) ? `(__ev) => ((${handler}) || undefined)?.(__ev)` : handler
+  }
+
   function handleJsxAttribute(node: N, parentElement: N): void {
     const name = jsxAttrName(node)
     if (name === 'key') return
     if (!node.value || node.value.type !== 'JSXExpressionContainer') return
     const expr = node.value.expression
     if (!expr || expr.type === 'JSXEmptyExpression') return
-    if (name === 'ref' || EVENT_RE.test(name)) {
-      pushSlice(expr, sliceHandlerValue(expr))
+    const isComponent = isComponentElement(parentElement)
+    const isHandler = EVENT_RE.test(name)
+    if (name === 'ref' || (isHandler && !(isComponent && isReadHandler(expr)))) {
+      pushSlice(expr, isHandler ? sliceListener(expr) : sliceHandlerValue(expr))
 
       return
     }
 
-    const isComponent = isComponentElement(parentElement)
-
-    if (isComponent) {
-      const isSingleJsx = expr.type === 'JSXElement' || expr.type === 'JSXFragment'
-      if (isSingleJsx) {
-        walkNode(expr)
-        return
-      }
-      const hoistName = maybeHoist(expr)
-      if (hoistName) {
-        replacements.push({ start: expr.start as number, end: expr.end as number, text: hoistName })
-      } else if (shouldWrap(expr)) {
-        if (containsJsx(expr)) {
-          wrapWalkedProp(expr)
-          return
-        }
-        const start = expr.start as number
-        const end = expr.end as number
-        const sliced = sliceExpr(expr)
-        const inner = sliced.startsWith('{') ? `(${sliced})` : sliced
-        // A bare signal/computed call — `value={sig()}` — wraps with `_rpd`,
-        // which carries the signal's direct-tier surface so a `_bindProp`
-        // consumer can skip the tracked effect (see core `_rpd`). Same
-        // value semantics as `_rp(() => sig())`; both backends agree.
-        const bareSig = bareSignalCallee(expr)
-        const folded = bareSig === null ? foldPropEmit(expr, inner) : null
-        if (bareSig !== null) {
-          replacements.push({ start, end, text: `_rpd(${bareSig})` })
-          needsRpdImport = true
-        } else if (folded !== null) {
-          replacements.push({ start, end, text: folded })
-        } else {
-          replacements.push({ start, end, text: `_rp(() => ${inner})` })
-          needsRpImport = true
-        }
-        lens(
-          start,
-          end,
-          'reactive-prop',
-          'live prop — signal reads here are tracked into the component',
-        )
-      } else {
-        sliceUnwrappedAttrValue(expr)
-      }
-    } else {
-      const hoistName = maybeHoist(expr)
-      if (hoistName) {
-        replacements.push({ start: expr.start as number, end: expr.end as number, text: hoistName })
-      } else if (shouldWrap(expr)) {
-        wrap(expr)
-      } else {
-        sliceUnwrappedAttrValue(expr)
-      }
+    if (isComponent && (expr.type === 'JSXElement' || expr.type === 'JSXFragment')) {
+      walkNode(expr)
+      return
     }
+    const hoistName = maybeHoist(expr)
+    if (hoistName) {
+      replacements.push({ start: expr.start as number, end: expr.end as number, text: hoistName })
+    } else if (!shouldWrap(expr)) {
+      sliceUnwrappedAttrValue(expr)
+    } else if (isComponent) {
+      emitLiveProp(expr, isHandler)
+    } else {
+      wrap(expr)
+    }
+  }
+
+  /** The value of a component's prop that can change: the component reads it anew each time. */
+  function emitLiveProp(expr: N, isHandler: boolean): void {
+    if (!isHandler && containsJsx(expr)) {
+      wrapWalkedProp(expr)
+      return
+    }
+    const start = expr.start as number
+    const end = expr.end as number
+    const sliced = isHandler ? sliceHandlerValue(expr) : sliceExpr(expr)
+    const inner = sliced.startsWith('{') ? `(${sliced})` : sliced
+    // A bare signal/computed call — `value={sig()}` — wraps with `_rpd`,
+    // which carries the signal's direct-tier surface so a `_bindProp`
+    // consumer can skip the tracked effect (see core `_rpd`). Same
+    // value semantics as `_rp(() => sig())`; both backends agree.
+    const bareSig = bareSignalCallee(expr)
+    const folded = bareSig === null ? foldPropEmit(expr, inner) : null
+    if (bareSig !== null) {
+      replacements.push({ start, end, text: `_rpd(${bareSig})` })
+      needsRpdImport = true
+    } else if (folded !== null) {
+      replacements.push({ start, end, text: folded })
+    } else {
+      replacements.push({ start, end, text: `_rp(() => ${inner})` })
+      needsRpImport = true
+    }
+    lens(start, end, 'reactive-prop', 'live prop — signal reads here are tracked into the component')
   }
 
   // ── SSR range markers for client placeholders (#4385 case D) ───────────────
@@ -4554,9 +4635,7 @@ export function transformJSX_JS(
         // non-reactive sources, so props-backed refs get the `() => expr`
         // accessor. Plain stable refs keep the bare carve-out. Both branches
         // operate on the type-UNWRAPPED expression.
-        const propBacked =
-          readsFromProps(unwrapTypeLayers(expr)) || referencesPropDerived(unwrapTypeLayers(expr))
-        if (propBacked) {
+        if (accessesProps(unwrapTypeLayers(expr))) {
           const start = expr.start as number
           const end = expr.end as number
           const unwrapped = unwrapTypeLayers(expr)
@@ -4798,6 +4877,8 @@ export function transformJSX_JS(
   // ── Prop-derived variable tracking (collected during the single walk) ─────
   const propsNames = new Set<string>()
   const propDerivedVars = new Map<string, { start: number; end: number }>()
+  /** For a const made from props, by the start of its initializer: is it a handler that can change? */
+  const constHandlerSources = new Map<number, HandlerSource>()
   /**
    * Hygiene for the inliner: every identifier name an alias's INLINED text
    * mentions (its initializer's identifiers plus, transitively, those of the
@@ -4812,19 +4893,12 @@ export function transformJSX_JS(
   const aliasFreeNames = new Map<number, Set<string>>()
   function collectAliasFreeNames(init: N): Set<string> {
     const out = new Set<string>()
-    const visit = (n: N): void => {
-      if (n.type === 'Identifier') {
-        const p = findParent(n)
-        if (!(p && p.type === 'MemberExpression' && p.property === n && !p.computed)) {
-          out.add(n.name)
-          const alias = propDerivedVars.get(n.name)
-          const transitive = alias ? aliasFreeNames.get(alias.start) : undefined
-          if (transitive) for (const x of transitive) out.add(x)
-        }
-      }
-      forEachChildFast(n, visit)
+    for (const id of freeNames(init, init.start as number, init.end as number).free) {
+      out.add(id.node.name)
+      const alias = propDerivedVars.get(id.node.name)
+      const transitive = alias ? aliasFreeNames.get(alias.start) : undefined
+      if (transitive) for (const x of transitive) out.add(x)
     }
-    visit(init)
 
     return out
   }
@@ -5037,10 +5111,8 @@ export function transformJSX_JS(
    * — they keep their existing classification.
    */
   function isJsxHelperCall(node: N): boolean {
-    let inner = node
-    if (inner.type === 'ArrowFunctionExpression' && inner.body?.type !== 'BlockStatement') {
-      inner = unwrapTypeLayers(inner.body)
-    }
+    const value = accessorValue(node)
+    const inner = value ? unwrapTypeLayers(value) : node
     if (inner.type !== 'CallExpression') return false
     const callee = inner.callee
 
@@ -5131,9 +5203,7 @@ export function transformJSX_JS(
    * descriptor. Deeper chains and computed keys return null.
    */
   function propMemberRead(node: N): { obj: string; key: string } | null {
-    let inner = node
-    if (inner.type === 'ArrowFunctionExpression' && inner.body?.type !== 'BlockStatement') inner = inner.body
-    inner = unwrapTypeLayers(inner)
+    const inner = unwrapTypeLayers(accessorValue(node) ?? node)
     if (inner.type !== 'MemberExpression' || inner.computed) return null
     if (inner.object?.type !== 'Identifier' || !propsNames.has(inner.object.name)) return null
     if (inner.property?.type !== 'Identifier') return null
@@ -5141,10 +5211,23 @@ export function transformJSX_JS(
     return { obj: inner.object.name, key: inner.property.name }
   }
 
+  /**
+   * `props.x`, `props['data-x']`, `props[key]`, `(props as Props).x`: a read of
+   * whatever holds live props, however the key and the object are written. Every
+   * question about such a read asks here. Mirrored by `is_props_read` in Rust.
+   */
+  function isPropsRead(node: N): boolean {
+    return node.type === 'MemberExpression' && isPropsObject(node.object)
+  }
+
+  function isPropsObject(node: N | undefined): boolean {
+    const object = node && unwrapTypeLayers(node)
+
+    return object?.type === 'Identifier' && propsNames.has(object.name)
+  }
+
   function readsFromProps(node: N): boolean {
-    if (node.type === 'MemberExpression' && node.object?.type === 'Identifier') {
-      if (propsNames.has(node.object.name)) return true
-    }
+    if (isPropsRead(node)) return true
     const kids = childrenMap.get(node)
     if (kids) for (let i = 0; i < kids.length; i++) {
       if (readsFromProps(kids[i]!)) return true
@@ -5245,22 +5328,26 @@ export function transformJSX_JS(
     return visit(init, false)
   }
 
-  /** Check if an expression references any prop-derived variable.
-   *  Membership-only by design (NO shadow filtering — a function-valued const
-   *  whose body rebinds the name still registers; the precise lexical
-   *  substitution happens at the use site). Native mirrors this exactly. */
+  /** Does an expression use a variable made from the props? */
   function referencesPropDerived(node: N): boolean {
-    if (node.type === 'Identifier' && propDerivedVars.has(node.name)) {
-      const p = findParent(node)
-      if (p && p.type === 'MemberExpression' && p.property === node && !p.computed) return false
-      return true
-    }
-    const kids = childrenMap.get(node)
-    if (kids) for (let i = 0; i < kids.length; i++) {
-      if (referencesPropDerived(kids[i]!)) return true
-    }
+    if (propDerivedVars.size === 0) return false
 
-    return false
+    return freeNames(node, node.start as number, node.end as number).free.some((id) => propDerivedVars.has(id.node.name))
+  }
+
+  /**
+   * Is this the props themselves, under another name? `props`, `mergeProps({ size: 's' }, props)`,
+   * `splitProps(props, ['id'])` (`parts[0].id`). A call that reads a prop for an argument is put in
+   * where its result is read, like every other const made from props: that read has to stay live too.
+   */
+  function holdsProps(init: N | null | undefined, callbackDepth: number): boolean {
+    if (!init) return false
+    if (isPropsObject(init)) return true
+    const call = unwrapTypeLayers(init)
+    if (call.type !== 'CallExpression' || call.callee?.type !== 'Identifier') return false
+    if (call.callee.name !== 'mergeProps' && call.callee.name !== 'splitProps') return false
+
+    return callbackDepth > 0 || !accessesProps(call)
   }
 
   /** Collect prop-derived variable info from a VariableDeclaration node.
@@ -5276,6 +5363,10 @@ export function transformJSX_JS(
             if (el?.type === 'Identifier') registerPropsName(el.name)
           }
         }
+      }
+      if (node.kind === 'const' && decl.id?.type === 'Identifier' && holdsProps(decl.init, callbackDepth)) {
+        registerPropsName(decl.id.name)
+        continue
       }
       // Round 9: track element-valued bindings (`const`/`let`, any depth) so
       // a bare `{x}` child routes to _mountSlot instead of createTextNode.
@@ -5330,10 +5421,14 @@ export function transformJSX_JS(
         // its root, checked above): inlining would mint fresh state per use
         // site. The const keeps the value it captured at setup.
         if (initMintsState(decl.init)) continue
-        // Direct prop read OR transitive (references another prop-derived var)
-        if (readsFromProps(decl.init) || referencesPropDerived(decl.init)) {
+        // Direct prop read OR transitive (references another prop-derived var).
+        // A function that reads the props itself reads them when it is called: it
+        // stays one function, and no copy of it is put in where it is used.
+        const isFunction = FUNCTION_NODE_TYPES.has(unwrapTypeLayers(decl.init).type)
+        if (referencesPropDerived(decl.init) || (!isFunction && readsFromProps(decl.init))) {
           aliasFreeNames.set(decl.init.start as number, collectAliasFreeNames(decl.init))
           propDerivedLog.push({ name: decl.id.name, prev: propDerivedVars.get(decl.id.name) })
+          constHandlerSources.set(decl.init.start as number, handlerSource(decl.init))
           propDerivedVars.set(decl.id.name, {
             start: decl.init.start as number,
             end: decl.init.end as number,
@@ -5351,16 +5446,48 @@ export function transformJSX_JS(
     }
   }
 
+  /**
+   * A component that is written inside a call: `defineComponent((props) => …)`,
+   * `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`.
+   * It is the first argument, and what the calls around it give is a component: the
+   * call is `defineComponent`, or the result gets a capitalized name or is the
+   * default export. A function that `map()` and the like call with an item is none.
+   * Mirrored by `ComponentsInCalls` in Rust.
+   */
+  function isComponentInCall(fn: N): boolean {
+    let node = fn
+    let parent = findParent(node)
+    while (parent) {
+      if (parent.type === 'CallExpression' && parent.arguments?.[0] === node) {
+        const callee = unwrapTypeLayers(parent.callee)
+        if (callee.type === 'Identifier' && callee.name === 'defineComponent') return true
+        if (callee.type === 'MemberExpression' && !callee.computed && ITEM_METHODS.has(callee.property.name)) return false
+      } else if (!TYPE_LAYERS.has(parent.type)) {
+        break
+      }
+      node = parent
+      parent = findParent(node)
+    }
+    if (node === fn || !parent) return false
+
+    return parent.type === 'ExportDefaultDeclaration' || isNamedComponent(node, parent)
+  }
+
+  /** `const Card = <node>`. */
+  function isNamedComponent(node: N, parent: N): boolean {
+    return (
+      parent.type === 'VariableDeclarator' &&
+      parent.init === node &&
+      parent.id?.type === 'Identifier' &&
+      isCapitalized(parent.id.name)
+    )
+  }
+
   /** `function Card(…)` / `const Card = (…) => …` / `const Card = function (…) {…}`. */
   function isCapitalizedComponent(node: N, parent: N | undefined): boolean {
-    let name: string | undefined
-    if (node.type === 'FunctionDeclaration') name = node.id?.name
-    else if (parent?.type === 'VariableDeclarator' && parent.init === node && parent.id?.type === 'Identifier')
-      name = parent.id.name
-    if (!name) return false
-    const c = name.charCodeAt(0)
+    if (node.type === 'FunctionDeclaration') return !!node.id && isCapitalized(node.id.name)
 
-    return c >= 65 && c <= 90
+    return !!parent && isNamedComponent(node, parent)
   }
 
   /** `_pp(props, "k")` for an exact pass-through, `_pk(…) ? e : _rp(() => e)` for a foldable expression. */
@@ -5423,6 +5550,11 @@ export function transformJSX_JS(
     return `${reads.map((r) => `_pk(${r})`).join(' && ')} ? (${inner}) : _rp(() => ${inner})`
   }
 
+  /** A function given to a call, `items.map((item) => …)`, that is not a component written there. */
+  function isCallbackArg(node: N, parent: N | undefined): boolean {
+    return parent?.type === 'CallExpression' && (parent.arguments ?? []).includes(node) && !isComponentInCall(node)
+  }
+
   /** Detect component functions and register their first param as a props name.
    *  Called inline during the walk when entering a function. */
   /** Is `prop` a property of an object literal that is a JSX spread argument? */
@@ -5441,8 +5573,7 @@ export function transformJSX_JS(
     ) {
       const parent = findParent(node)
       // Skip callback functions (arguments to calls like .map, .filter)
-      if (parent && parent.type === 'CallExpression' && (parent.arguments ?? []).includes(node))
-        return
+      if (isCallbackArg(node, parent)) return
       // Skip JSX-child render callbacks (`<For>{(row) => <tr>…}</For>`,
       // `<Show>{() => …}</Show>`, `<Index>`, `<Switch>`). The parameter is a
       // runtime ITEM the framework passes in — NOT reactive component props.
@@ -5455,8 +5586,15 @@ export function transformJSX_JS(
       // …}`) or a property value of a spread object: the receiving component
       // calls it, so its parameter is whatever that component passes, and the
       // attribute spelling must compile like the child spelling (#4797).
-      if (parent && parent.type === 'JSXExpressionContainer') {
-        const grandparent = findParent(parent)
+      // Parentheses and type layers around it change nothing.
+      let value = node
+      let place = parent
+      while (place && TYPE_LAYERS.has(place.type)) {
+        value = place
+        place = findParent(place)
+      }
+      if (place && place.type === 'JSXExpressionContainer') {
+        const grandparent = findParent(place)
         if (
           grandparent &&
           (grandparent.type === 'JSXElement' ||
@@ -5465,7 +5603,7 @@ export function transformJSX_JS(
         )
           return
       }
-      if (parent && parent.type === 'Property' && parent.value === node && isSpreadObjectProperty(parent)) return
+      if (place && place.type === 'Property' && place.value === value && isSpreadObjectProperty(place)) return
       // A defaulted props param (`function C(props = {})`) is an
       // AssignmentPattern in ESTree; the identifier is its `.left`. The Rust
       // backend (oxc) keeps the BindingIdentifier and an initializer, so the
@@ -5619,163 +5757,25 @@ export function transformJSX_JS(
     endOffset: number,
     sourceNode?: N,
   ): { start: number; end: number; text: string }[] {
-    const idents: {
-      start: number
-      end: number
-      name: string
-      shorthand?: boolean
-    }[] = []
-
-    // ── Scope-aware shadow tracking ──────────────────────────────────────────
-    // Prop-derived consts are only COLLECTED at component top level, so ANY
-    // same-named binding in a deeper lexical scope necessarily shadows one.
-    // Substituting a shadowed reference (or a binding occurrence) miscompiles
-    // idiomatic code: `const a = props.x; items.map(a => <li>{a}</li>)` would
-    // rewrite the arrow PARAMETER `a` into `(props.x)`, an invalid arrow head.
-    const shadowed = new Set<string>()
-    /** Every name bound anywhere inside the span (params, declarators, catch,
-     *  function and class names) — the hygiene check below. */
-    const spanBound = new Set<string>()
-    function collectSpanBindings(node: N): void {
-      const t = node.type
-      const out: string[] = []
-      if (t === 'ArrowFunctionExpression' || t === 'FunctionExpression' || t === 'FunctionDeclaration') {
-        for (const p of node.params ?? []) collectPatternNames(p, out)
-        if (node.id?.type === 'Identifier') out.push(node.id.name)
-      } else if (t === 'ClassExpression' || t === 'ClassDeclaration') {
-        if (node.id?.type === 'Identifier') out.push(node.id.name)
-      } else if (t === 'VariableDeclarator') {
-        collectPatternNames(node.id, out)
-      } else if (t === 'CatchClause') {
-        collectPatternNames(node.param, out)
-      }
-      for (const n of out) spanBound.add(n)
+    if (propDerivedVars.size === 0) return []
+    const { free, bound } = freeNames(program, baseOffset, endOffset)
+    const edits: { start: number; end: number; text: string }[] = []
+    for (const { node, written } of free) {
+      const alias = propDerivedVars.get(node.name)
+      // Hygiene (see `aliasFreeNames`): an alias whose inlined text mentions a
+      // name bound anywhere inside this span is not inlined here. Coarser than
+      // per-scope on purpose — the native backend applies the identical rule.
+      if (!alias || written || aliasCapturedBy(alias, bound)) continue
+      const value = `(${resolveVarToString(node.name, sourceNode)})`
+      const start = node.start as number
+      const parent = findParent(node)
+      // `{ color }` is key and value in one: `{ color: (props.color) }`.
+      const prefix =
+        parent?.type === 'Property' && parent.shorthand ? `${node.name}: ` : needsLeadingSemicolon(start) ? ';' : ''
+      edits.push({ start, end: node.end as number, text: prefix + value })
     }
 
-    /**
-     * Prop-derived names bound by `node` FOR ITS OWN SUBTREE (block-accurate
-     * lexical scoping). Excludes the prop-derived const's own defining
-     * declaration (matched by init span) so the binding we inline FROM is
-     * never mistaken for a shadow of itself.
-     */
-    function scopeBoundPropDerived(node: N): string[] {
-      const out: string[] = []
-      const t = node.type
-      const declNames = (declNode: N): void => {
-        for (const d of declNode.declarations ?? []) {
-          // The prop-derived defining declaration is NOT a shadow.
-          if (d.id?.type === 'Identifier' && propDerivedVars.has(d.id.name)) {
-            const span = propDerivedVars.get(d.id.name)!
-            if (d.init && (d.init.start as number) === span.start) continue
-          }
-          collectPatternNames(d.id, out)
-        }
-      }
-      if (FUNCTION_NODE_TYPES.has(t) || t === 'ClassExpression') {
-        collectOwnNames(node, out)
-      } else if (t === 'CatchClause') {
-        collectPatternNames(node.param, out)
-      } else if (t === 'ForStatement') {
-        if (node.init?.type === 'VariableDeclaration') declNames(node.init)
-      } else if (t === 'ForInStatement' || t === 'ForOfStatement') {
-        if (node.left?.type === 'VariableDeclaration') declNames(node.left)
-      } else if (t === 'BlockStatement' || t === 'Program' || t === 'StaticBlock' || t === 'SwitchStatement') {
-        collectBodyVars(node, out)
-        // All cases of a `switch` are one scope.
-        const stmts = t === 'SwitchStatement' ? node.cases.flatMap((c: N) => c.consequent) : (node.body ?? node.statements)
-        if (Array.isArray(stmts)) {
-          for (const s of stmts) {
-            if (s.type === 'VariableDeclaration') declNames(s)
-            else if (s.type === 'FunctionDeclaration' && s.id?.type === 'Identifier')
-              out.push(s.id.name)
-            else if (s.type === 'ClassDeclaration' && s.id?.type === 'Identifier')
-              out.push(s.id.name)
-          }
-        }
-      }
-      if (out.length === 0) return out
-
-      return out.filter((n) => propDerivedVars.has(n))
-    }
-
-    // Walk the AST to find identifiers in the span, passing parent context
-    // to skip non-reference positions (property names, declarations, etc.)
-    // and a lexical shadow set so a same-named inner binding is never inlined.
-    function findIdents(node: N, parent: N | null): void {
-      const nodeStart = node.start as number
-      const nodeEnd = node.end as number
-      if (nodeStart >= endOffset || nodeEnd <= baseOffset || TYPE_DECLARATIONS.has(node.type)) return
-      if (
-        node.type === 'Identifier' &&
-        propDerivedVars.has(node.name) &&
-        !shadowed.has(node.name)
-      ) {
-        if (parent) {
-          if (parent.id === node || parent.label === node || (!parent.computed && (parent.property === node || parent.key === node))) {
-            /* A name only: a declaration, a label, a property, a key. */
-          } else if (parent.type === 'Property' && parent.shorthand) {
-            // Shorthand object property `{ color }` whose value is a
-            // prop-derived const. The identifier is BOTH key and value, so a
-            // bare substitution would emit a keyless `{ (pick(props.v)) }`
-            // (a syntax error). Collect it with a shorthand marker so the
-            // substitution below expands it to `{ color: (pick(props.v)) }` —
-            // byte-identical to the explicit `{ color: color }` form, and
-            // reactive (the inlined value reads props inside the accessor).
-            if (nodeStart >= baseOffset && nodeEnd <= endOffset) {
-              idents.push({
-                start: nodeStart,
-                end: nodeEnd,
-                name: node.name,
-                shorthand: true,
-              })
-            }
-          } else if (nodeStart >= baseOffset && nodeEnd <= endOffset) {
-            idents.push({ start: nodeStart, end: nodeEnd, name: node.name })
-          }
-        } else if (nodeStart >= baseOffset && nodeEnd <= endOffset) {
-          idents.push({ start: nodeStart, end: nodeEnd, name: node.name })
-        }
-      }
-      // Names this node binds for its subtree shadow the top-level prop-derived
-      // const within that subtree (and the binding occurrence itself).
-      // ONLY scopes lying inside the span being rewritten count: a scope that
-      // ENCLOSES the span is already modelled by the lexical registry (the
-      // single walk un-registers/hides aliases at scope boundaries —
-      // `enterPropDerivedScope`), and counting it here too made an unrelated
-      // module-level `const label` declared AFTER a component shadow that
-      // component's own alias (#3815).
-      const inSpan = nodeStart >= baseOffset && nodeEnd <= endOffset
-      if (inSpan) collectSpanBindings(node)
-      // The value a `switch` compares is read outside of the scope of its cases.
-      const outside = node.type === 'SwitchStatement' ? node.discriminant : null
-      if (outside) findIdents(outside, node)
-      const introduced = inSpan ? scopeBoundPropDerived(node).filter((n) => !shadowed.has(n)) : []
-      for (const n of introduced) shadowed.add(n)
-      forEachChildFast(node, (child) => {
-        if (child !== outside) findIdents(child, node)
-      })
-      for (const n of introduced) shadowed.delete(n)
-    }
-    findIdents(program, null)
-
-    // Hygiene (see `aliasFreeNames`): an alias whose inlined text mentions a
-    // name bound anywhere inside this span is not inlined here. Coarser than
-    // per-scope on purpose — the native backend applies the identical rule.
-    const kept =
-      spanBound.size === 0
-        ? idents
-        : idents.filter((id) => !aliasCapturedBy(propDerivedVars.get(id.name)!, spanBound))
-
-    return kept.map((id) => {
-      const resolved = resolveVarToString(id.name, sourceNode)
-      return {
-        start: id.start,
-        end: id.end,
-        text: id.shorthand
-          ? `${id.name}: (${resolved})`
-          : `${needsLeadingSemicolon(id.start) ? ';' : ''}(${resolved})`,
-      }
-    })
+    return edits
   }
 
   function resolveIdentifiersInText(
@@ -5875,25 +5875,6 @@ export function transformJSX_JS(
     return result
   }
 
-  /** An identifier in a non-computed object/class member KEY position is a name,
-   *  not a reference. Shorthand `{ name }` is EXCLUDED — it evaluates the binding
-   *  and must keep counting as a read (same contract as referencesSignalVar). */
-  function isNonComputedKeyPosition(node: N, parent: N | null | undefined): boolean {
-    if (!parent) return false
-    if (parent.type === 'Property' || parent.type === 'ObjectProperty') {
-      return parent.key === node && !parent.computed && !parent.shorthand
-    }
-    if (
-      parent.type === 'MethodDefinition' ||
-      parent.type === 'PropertyDefinition' ||
-      parent.type === 'AccessorProperty'
-    ) {
-      return parent.key === node && !parent.computed
-    }
-
-    return false
-  }
-
   let builtInCalls: BuiltInCalls | null = null
 
   /**
@@ -5953,39 +5934,16 @@ export function transformJSX_JS(
     }
     if (node.type === 'TaggedTemplateExpression') return true
     // Props access
-    if (node.type === 'MemberExpression' && !node.computed && node.object?.type === 'Identifier') {
-      if (propsNames.has(node.object.name)) return true
-    }
+    if (isPropsRead(node)) return true
     // Prop-derived variable reference
-    if (node.type === 'Identifier' && propDerivedVars.has(node.name)) {
-      const parent = findParent(node)
-      if (
-        parent &&
-        parent.type === 'MemberExpression' &&
-        parent.property === node &&
-        !parent.computed
-      ) {
-        // This is a property name position, not a reference — fall through
-      } else if (isNonComputedKeyPosition(node, parent)) {
-        // `{ r: 1 }` / `{ r() {} }` — the key names a property, it is not a read
-      } else {
-        return true
-      }
-    }
+    if (node.type === 'Identifier' && propDerivedVars.has(node.name) && !isNamePosition(node, findParent(node))) return true
     // Signal variable reference — treated as dynamic (will be auto-called)
     if (isSignalRead(node)) {
       const parent = findParent(node)
-      if (
-        parent &&
-        parent.type === 'MemberExpression' &&
-        parent.property === node &&
-        !parent.computed
-      ) {
-        // Property name position — not a reference
+      if (isNamePosition(node, parent)) {
+        // `{ source: 1 }`, `o.source` — a name, not a read
       } else if (parent && parent.type === 'CallExpression' && parent.callee === node) {
         // Already being called: signal() — don't double-flag
-      } else if (isNonComputedKeyPosition(node, parent)) {
-        // `{ source: 1 }` / `class { source = 1 }` — a NAME, not a read
       } else if (isSignalMethodRef(node)) {
         // `sig.set` by reference — a stable function, not a reactive read
       } else {
@@ -6004,31 +5962,13 @@ export function transformJSX_JS(
     return found
   }
 
-  /** accessesProps — kept for sliceExpr's quick check (does this need resolution?) */
+  /**
+   * Does the text of this expression need `resolveIdentifiersInText`? Asked of
+   * all of it, nested functions included: a const made from props is put in
+   * wherever it is read, also inside `items.filter((item) => item.tag === tag)`.
+   */
   function accessesProps(node: N): boolean {
-    if (node.type === 'MemberExpression' && !node.computed && node.object?.type === 'Identifier') {
-      if (propsNames.has(node.object.name)) return true
-    }
-    if (node.type === 'Identifier' && propDerivedVars.has(node.name)) {
-      const parent = findParent(node)
-      if (
-        parent &&
-        parent.type === 'MemberExpression' &&
-        parent.property === node &&
-        !parent.computed
-      )
-        return false
-
-      return true
-    }
-    const kids = childrenMap.get(node)
-    if (kids) for (let i = 0; i < kids.length; i++) {
-      const child = kids[i]!
-      if (child.type === 'ArrowFunctionExpression' || child.type === 'FunctionExpression') continue
-      if (accessesProps(child)) return true
-    }
-
-    return false
+    return readsFromProps(node) || referencesPropDerived(node)
   }
 
   function shouldWrap(node: N): boolean {
@@ -6088,9 +6028,7 @@ export function transformJSX_JS(
         return false
       }
       case 'MemberExpression': {
-        if (!node.computed && node.object?.type === 'Identifier' && propsNames.has(node.object.name)) {
-          return false
-        }
+        if (isPropsRead(node)) return false
         if (!hasFixedDeps(node.object, cond)) return false
         // `x?.[k()]` evaluates the key only when `x` is non-nullish.
         return node.computed ? hasFixedDeps(node.property, cond || node.optional === true) : true
@@ -6139,11 +6077,10 @@ export function transformJSX_JS(
 
   /** Entry point: classify the attr value the way `unwrapAccessor` slices it. */
   function attrHasFixedDeps(exprNode: N): boolean {
-    if (exprNode.type === 'ArrowFunctionExpression' && exprNode.body?.type !== 'BlockStatement') {
-      return hasFixedDeps(exprNode.body, false)
-    }
+    const value = accessorValue(exprNode)
+    if (value) return hasFixedDeps(value, false)
     if (exprNode.type === 'ArrowFunctionExpression' || exprNode.type === 'FunctionExpression') {
-      return false // block body is emitted as an IIFE — an opaque call
+      return false // emitted as an IIFE — an opaque call
     }
 
     return hasFixedDeps(exprNode, false)
@@ -6163,33 +6100,37 @@ export function transformJSX_JS(
    * a module/imported name all resolve to themselves. Un-done by the caller
    * via `propDerivedLog` on exit. Returns whether the node is a scope boundary.
    */
-  function scopeBindingNames(node: N): string[] | null {
+  function scopeBindingNames(node: N, withVars = true, isIgnored?: (decl: N) => boolean): string[] | null {
+    if (!SCOPES.has(node.type)) return null
     const names: string[] = []
     const declNames = (d: N): void => {
-      for (const decl of d.declarations ?? []) collectPatternNames(decl.id, names)
+      for (const decl of d.declarations ?? []) if (!isIgnored?.(decl)) collectPatternNames(decl.id, names)
     }
     const stmtNames = (stmts: N[] | undefined): void => {
       for (const st of stmts ?? []) {
         if (st.type === 'VariableDeclaration') declNames(st)
-        else if (
-          (st.type === 'FunctionDeclaration' || st.type === 'ClassDeclaration') &&
-          st.id?.type === 'Identifier'
-        ) names.push(st.id.name)
+        else if (NAMED_DECLARATIONS.has(st.type)) collectPatternNames(st.id, names)
       }
     }
     switch (node.type) {
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
+        collectPatternNames(node.id, names)
+        for (const p of node.params ?? []) collectPatternNames(p, names)
+        break
+      case 'ClassDeclaration':
       case 'ClassExpression':
-        collectOwnNames(node, names)
+        collectPatternNames(node.id, names)
         break
       case 'CatchClause':
         collectPatternNames(node.param, names)
         break
-      case 'BlockStatement':
       case 'StaticBlock':
-        collectBodyVars(node, names)
+      case 'BlockStatement':
+        // A `var` belongs to the whole body, however deep it stands.
+        if (withVars && hasVars && (node.type === 'StaticBlock' || FUNCTION_NODE_TYPES.has(findParent(node)?.type)))
+          collectHoistedVarNames(node, names)
         stmtNames(node.body)
         break
       // A `namespace` / `module` body is a lexical scope: a `const s =
@@ -6201,6 +6142,10 @@ export function transformJSX_JS(
       case 'SwitchStatement':
         for (const c of node.cases ?? []) stmtNames(c.consequent)
         break
+      // `enum E { a = 1, b = a }`: a member is a name for the members after it.
+      case 'TSEnumBody':
+        for (const { id } of node.members ?? []) names.push(id.name ?? id.value ?? id.quasis[0].value.cooked)
+        break
       case 'ForStatement':
         if (node.init?.type === 'VariableDeclaration') declNames(node.init)
         break
@@ -6208,15 +6153,55 @@ export function transformJSX_JS(
       case 'ForOfStatement':
         if (node.left?.type === 'VariableDeclaration') declNames(node.left)
         break
-      default:
-        return null
     }
 
     return names
   }
 
+  /** The part of `node` that is read outside of the scope it opens: the value that a `switch` compares. */
+  function outsideOwnScope(node: N): N | null {
+    return node.type === 'SwitchStatement' ? node.discriminant : null
+  }
+
+  /**
+   * The variables that the code in `[start, end)` under `root` uses and that no
+   * scope inside of it binds, and every name those scopes bind (`bound`). A name
+   * that is `written` (`x = 1`, `x++`, `[x] = list`, `for (x of list)`) is in the
+   * list too. What a scope binds is `scopeBindingNames`; mirrored by `free_names`
+   * in Rust.
+   */
+  function freeNames(root: N, start: number, end: number): { free: { node: N; written: boolean }[]; bound: Set<string> } {
+    const free: { node: N; written: boolean }[] = []
+    const bound = new Set<string>()
+    const shadowed = new Set<string>()
+    const targets = new Set<N>()
+    const addTarget = (id: N): void => void targets.add(id)
+    const visit = (node: N): void => {
+      if ((node.start as number) >= end || (node.end as number) <= start) return
+      // A scope around the code is the registry's matter (`enterPropDerivedScope`).
+      const inside = (node.start as number) >= start && (node.end as number) <= end
+      if (inside && node.type === 'Identifier' && !shadowed.has(node.name) && !isNamePosition(node, findParent(node)))
+        free.push({ node, written: targets.has(node) })
+      eachWriteTarget(node, addTarget)
+      const outside = outsideOwnScope(node)
+      if (outside) visit(outside)
+      const names = inside ? scopeBindingNames(node)?.filter((name) => !shadowed.has(name)) : undefined
+      if (names) {
+        for (const name of names) {
+          bound.add(name)
+          shadowed.add(name)
+        }
+      }
+      forEachChildFast(node, outside ? (child) => child !== outside && visit(child) : visit)
+      if (names) for (const name of names) shadowed.delete(name)
+    }
+    visit(root)
+
+    return { free, bound }
+  }
+
   function enterPropDerivedScope(node: N): boolean {
-    const names = scopeBindingNames(node)
+    const names = scopeBindingNames(node, propDerivedVars.size > 0)
     if (names === null) return false
     for (const name of names) {
       const prev = propDerivedVars.get(name)
@@ -6285,6 +6270,9 @@ export function transformJSX_JS(
     let scopeJsxFnShadows: string[] | null = null
     // Callback depth to restore on leaving a component nested in a callback.
     let outerCallbackDepth = -1
+    let isCallback = false
+    const outside = outsideOwnScope(node)
+    if (outside) walkNode(outside)
     // Block-scope frame for the prop-derived registry (see `propDerivedLog`).
     // A `const` is scoped to its enclosing block / for-head / switch body.
     const propDerivedMark = propDerivedLog.length
@@ -6292,10 +6280,9 @@ export function transformJSX_JS(
     if (isFunction) {
       // Track callback nesting for prop-derived var exclusion
       const parent = findParent(node)
-      const isCallbackArg =
-        parent && parent.type === 'CallExpression' && (parent.arguments ?? []).includes(node)
-      if (isCallbackArg) _callbackDepth++
-      else if (_callbackDepth > 0 && isCapitalizedComponent(node, parent)) {
+      isCallback = isCallbackArg(node, parent)
+      if (isCallback) _callbackDepth++
+      else if (_callbackDepth > 0 && (isCapitalizedComponent(node, parent) || isComponentInCall(node))) {
         // A component declared inside a callback (`test('…', () => { function
         // Page() {…} })`, a factory passed to a call) is a component body like
         // any other: its `const s = signal()` / prop-derived consts are tracked
@@ -6355,15 +6342,13 @@ export function transformJSX_JS(
     }
 
     // Generic descent
-    forEachChildFast(node, walkNode)
+    forEachChildFast(node, outside ? (child) => child !== outside && walkNode(child) : walkNode)
 
     // Leave the block: un-register every prop-derived const it declared.
     if (opensPropDerivedScope) leavePropDerivedScope(propDerivedMark)
     // Restore callback depth after leaving function
     if (isFunction) {
-      const parent = findParent(node)
-      if (parent && parent.type === 'CallExpression' && (parent.arguments ?? []).includes(node))
-        _callbackDepth--
+      if (isCallback) _callbackDepth--
       else if (outerCallbackDepth >= 0) _callbackDepth = outerCallbackDepth
     }
     // Restore signal shadowing
@@ -7003,7 +6988,7 @@ export function transformJSX_JS(
     if (!e || e.type === 'JSXEmptyExpression') return true
     const nm = jsxAttrName(a)
 
-    return condValuePure(e, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))
+    return condValuePure(e, nm === 'key' || nm === 'ref' || (EVENT_RE.test(nm) && !isReadHandler(e)))
   }
 
   /**
@@ -7374,7 +7359,7 @@ export function transformJSX_JS(
       if (!attr.value || attr.value.type !== 'JSXExpressionContainer') return
       const expr = attr.value.expression
       if (!expr || expr.type === 'JSXEmptyExpression') return
-      const handler = takeEarly(sliceHandlerValue(expr), expr)
+      const handler = takeEarly(sliceListener(expr), expr)
       if (DELEGATED_EVENTS.has(eventName)) {
         bindLines.push(`${varName}.__ev_${eventName} = ${handler}`)
       } else {
@@ -7491,10 +7476,7 @@ export function transformJSX_JS(
       exprNode: N,
       allowBareSignal = false,
     ): { ref: string; isMember: boolean; receiver: string | null } | null {
-      let inner = exprNode
-      if (inner.type === 'ArrowFunctionExpression' && inner.body?.type !== 'BlockStatement') {
-        inner = inner.body
-      }
+      let inner = accessorValue(exprNode) ?? exprNode
       // Bare signal/computed identifier — the un-called form (e.g.
       // `class={active}`, `style={styleSig}`). Semantically identical to the
       // accessor form `class={() => active()}` (the compiler auto-calls bare
@@ -7634,10 +7616,7 @@ export function transformJSX_JS(
       consequent: string
       alternate: string
     } | null {
-      let inner = exprNode
-      if (inner.type === 'ArrowFunctionExpression' && inner.body?.type !== 'BlockStatement') {
-        inner = inner.body
-      }
+      let inner = accessorValue(exprNode) ?? exprNode
       // Unwrap a leading parenthesized expression (e.g. `() => (sel(k) ? a : b)`)
       while (inner?.type === 'ParenthesizedExpression') inner = inner.expression
       if (inner?.type !== 'ConditionalExpression') return null
@@ -7699,10 +7678,7 @@ export function transformJSX_JS(
       signalRef: string
       methodCall: string
     } | null {
-      let inner = exprNode
-      if (inner.type === 'ArrowFunctionExpression' && inner.body?.type !== 'BlockStatement') {
-        inner = inner.body
-      }
+      let inner = accessorValue(exprNode) ?? exprNode
       while (inner?.type === 'ParenthesizedExpression') inner = inner.expression
       if (inner?.type !== 'CallExpression') return null
       const methodCallee = inner.callee
@@ -7737,9 +7713,8 @@ export function transformJSX_JS(
     }
 
     function unwrapAccessor(exprNode: N): { expr: string; isReactive: boolean } {
-      if (exprNode.type === 'ArrowFunctionExpression' && exprNode.body?.type !== 'BlockStatement') {
-        return { expr: sliceExpr(exprNode.body), isReactive: true }
-      }
+      const value = accessorValue(exprNode)
+      if (value) return { expr: sliceExpr(value), isReactive: true }
       if (exprNode.type === 'ArrowFunctionExpression' || exprNode.type === 'FunctionExpression') {
         return { expr: `(${sliceExpr(exprNode)})()`, isReactive: true }
       }
@@ -8658,10 +8633,9 @@ export function transformJSX_JS(
      * expression body is lowered by its body. Mirrors the Rust `cond_expr`.
      */
     function condChildExpr(childExpr: N): N {
-      // An `async` arrow returns a promise, not the conditional (main's emit).
-      return childExpr.type !== 'ArrowFunctionExpression' || childExpr.body?.type === 'BlockStatement' || childExpr.async || childExpr.params?.length
-        ? childExpr
-        : unwrapTypeLayers(childExpr.body)
+      const value = accessorValue(childExpr)
+
+      return value ? unwrapTypeLayers(value) : childExpr
     }
 
     function emitCondChild(expr: N, parentRef: string, childNodeIdx: number, sole: boolean): boolean {
@@ -9154,13 +9128,7 @@ export function transformJSX_JS(
   function referencesSignalVar(node: N): boolean {
     if (isSignalRead(node)) {
       const parent = findParent(node)
-      if (
-        parent &&
-        parent.type === 'MemberExpression' &&
-        parent.property === node &&
-        !parent.computed
-      )
-        return false
+      if (isNamePosition(node, parent)) return false
       // signal.X(...) — operating on the signal object (calling a method).
       // Mirrors the same narrow skip in findSignalIdents below.
       if (parent && parent.type === 'MemberExpression' && parent.object === node) {
@@ -9170,23 +9138,6 @@ export function transformJSX_JS(
       if (parent && parent.type === 'CallExpression' && parent.callee === node) return false // already called
       // `sig.set` by reference — the signal's method, not a read of its value.
       if (isSignalMethodRef(node)) return false
-      // Object-literal / class member KEY named like a signal (`{ source: 1 }`,
-      // `class { source = 1 }`) is a name, not a read. Mirrors the key skips in
-      // findSignalIdents below. Shorthand `{ source }` stays a READ: it
-      // evaluates the binding, so it must still count.
-      if (parent && (parent.type === 'Property' || parent.type === 'ObjectProperty')) {
-        if (parent.key === node && !parent.computed && !parent.shorthand) return false
-      }
-      if (
-        parent &&
-        (parent.type === 'MethodDefinition' ||
-          parent.type === 'PropertyDefinition' ||
-          parent.type === 'AccessorProperty') &&
-        parent.key === node &&
-        !parent.computed
-      )
-        return false
-
       return true
     }
     const kids = childrenMap.get(node)
@@ -9201,65 +9152,15 @@ export function transformJSX_JS(
 
   /** Auto-insert () after signal variable references in the expression source.
    *  Uses the AST to find exact Identifier positions — never scans raw text. */
-  // Signal names a scope-introducing node binds FOR ITS OWN SUBTREE
-  // (block-accurate lexical scoping). Mirrors scopeBoundPropDerived but
-  // against `signalVars` — a same-named inner binding (callback param,
+  // Signal names a scope binds: a same-named inner binding (callback param,
   // nested const, catch/loop var) shadows the signal and must NOT be
   // auto-called (doing so emits `paramValue()` → runtime TypeError).
   function scopeBoundSignals(node: N): string[] {
-    const out: string[] = []
-    const t = node.type
-    const declNames = (declNode: N): void => {
-      for (const d of declNode.declarations ?? []) {
-        // A `const x = signal(...)` re-declaration is itself a signal, not a
-        // shadow — leave it for the normal signalVars path.
-        if (d.id?.type === 'Identifier' && d.init && isSignalCall(d.init)) continue
-        collectPatternNames(d.id, out)
-      }
-    }
-    if (
-      t === 'ArrowFunctionExpression' ||
-      t === 'FunctionExpression' ||
-      t === 'FunctionDeclaration'
-    ) {
-      if (node.id?.type === 'Identifier') out.push(node.id.name)
-      for (const p of node.params ?? []) collectPatternNames(p, out)
-    } else if (t === 'ClassExpression' || t === 'ClassDeclaration') {
-      if (node.id?.type === 'Identifier') out.push(node.id.name)
-    } else if (t === 'CatchClause') {
-      collectPatternNames(node.param, out)
-    } else if (t === 'ForStatement') {
-      if (node.init?.type === 'VariableDeclaration') declNames(node.init)
-    } else if (t === 'ForInStatement' || t === 'ForOfStatement') {
-      if (node.left?.type === 'VariableDeclaration') declNames(node.left)
-    } else if (t === 'BlockStatement' || t === 'StaticBlock' || t === 'SwitchStatement') {
-      const parent = findParent(node)
-      if (
-        t === 'StaticBlock' ||
-        (t === 'BlockStatement' &&
-          parent?.body === node &&
-          (parent.type === 'FunctionExpression' ||
-            parent.type === 'FunctionDeclaration' ||
-            parent.type === 'ArrowFunctionExpression'))
-      ) {
-        collectHoistedVarNames(node, out)
-      }
-      const stmts =
-        t === 'SwitchStatement'
-          ? node.cases.flatMap((c: N) => c.consequent)
-          : node.body ?? node.statements
-      if (Array.isArray(stmts)) {
-        for (const s of stmts) {
-          if (s.type === 'VariableDeclaration') declNames(s)
-          else if (s.type === 'FunctionDeclaration' && s.id?.type === 'Identifier')
-            out.push(s.id.name)
-          else if (s.type === 'ClassDeclaration' && s.id?.type === 'Identifier') out.push(s.id.name)
-        }
-      }
-    }
-    if (out.length === 0) return out
+    // A `const x = signal(...)` re-declaration is itself a signal, not a
+    // shadow — leave it for the normal signalVars path.
+    const isSignal = (decl: N): boolean => decl.id?.type === 'Identifier' && !!decl.init && isSignalCall(decl.init)
 
-    return out.filter((n) => signalVars.has(n))
+    return scopeBindingNames(node, true, isSignal)?.filter((name) => signalVars.has(name)) ?? []
   }
 
   /**
@@ -9393,7 +9294,6 @@ export function transformJSX_JS(
     // written, never read: auto-calling it emits `i() = 2` / `i()++`, a syntax
     // error. Member-target objects and computed keys (`a[i] = 1`) stay reads.
     const assignTargets = new Set<N>()
-    const markAssignTarget = (t: N | null | undefined): void => eachPatternIdentifier(t, (id) => assignTargets.add(id))
 
     function findSignalIdents(node: N): void {
       if ((node.start as number) >= end || (node.end as number) <= start) return
@@ -9405,23 +9305,10 @@ export function transformJSX_JS(
           introduced.push(n)
         }
       }
-      if (node.type === 'AssignmentExpression') markAssignTarget(node.left)
-      else if (node.type === 'UpdateExpression') markAssignTarget(node.argument)
-      else if (
-        (node.type === 'ForInStatement' || node.type === 'ForOfStatement') &&
-        node.left.type !== 'VariableDeclaration'
-      )
-        markAssignTarget(node.left)
+      eachWriteTarget(node, (id) => assignTargets.add(id))
       if (isSignalRead(node) && !shadowed.has(node.name) && !assignTargets.has(node)) {
         const parent = findParent(node)
-        // Skip property name positions (obj.name)
-        if (
-          parent &&
-          parent.type === 'MemberExpression' &&
-          parent.property === node &&
-          !parent.computed
-        )
-          return
+        if (isNamePosition(node, parent)) return
         // Preserve called signal references through type and optional-chain
         // wrappers; computed keys and call arguments still read signal values.
         if (isSignalCallTarget(node)) return
@@ -9433,22 +9320,8 @@ export function transformJSX_JS(
           idents.push({ start: node.start as number, end: methodRef.end as number })
           return
         }
-        // Skip declaration positions
-        if (parent && parent.type === 'VariableDeclarator' && parent.id === node) return
-        // Skip object property keys and shorthand properties ({ name } or { name: val })
-        // Inserting () after a shorthand key produces name() which is a method shorthand — invalid
-        if (parent && (parent.type === 'Property' || parent.type === 'ObjectProperty')) {
-          if (parent.shorthand) return // { name } — can't auto-call without breaking syntax
-          if (parent.key === node && !parent.computed) return // { name: val } — key position
-        }
-        if (
-          parent &&
-          (parent.type === 'MethodDefinition' ||
-            parent.type === 'PropertyDefinition' ||
-            parent.type === 'AccessorProperty') &&
-          parent.key === node &&
-          !parent.computed
-        ) return
+        // `{ name }` is key and value in one: `name()` there would be a method.
+        if (parent?.type === 'Property' && parent.shorthand) return
         // Exactly-bare DOM attr/child — leave bare for the runtimes'
         // fine-grained accessor treatment (see isBareDomBinding).
         if (isBareDomBinding(node, start, end)) return
@@ -9872,6 +9745,23 @@ const DOM_PROPS = new Set([
  */
 const STATEFUL_CALLS = new Set(['signal', 'computed', 'effect', 'batch', 'defineStore'])
 
+const MADE = 0
+const FIXED = 1
+const READ = 2
+type HandlerSource = typeof MADE | typeof FIXED | typeof READ
+
+/** They call their argument with an item, a value or an error, whatever name the result gets. */
+const ITEM_METHODS: ReadonlySet<string> = new Set([
+  'map', 'flatMap', 'forEach', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every',
+  'reduce', 'reduceRight', 'sort', 'toSorted', 'from', 'then', 'catch', 'finally',
+])
+
+function isCapitalized(name: string): boolean {
+  const c = name.charCodeAt(0)
+
+  return c >= 65 && c <= 90
+}
+
 /**
  * A callee name that follows the framework-wide HOOK / FACTORY naming
  * convention — `useX` or `createX`.
@@ -10009,12 +9899,6 @@ function containsJSXInExpr(node: N): boolean {
   return found
 }
 
-/** What a function or a class expression binds for itself: its own name and its parameters. */
-function collectOwnNames(node: N, out: string[]): void {
-  collectPatternNames(node.id, out)
-  for (const p of node.params ?? []) collectPatternNames(p, out)
-}
-
 /** `var` belongs to the enclosing function even when declared in a block. */
 function collectHoistedVarNames(node: N | undefined, out: string[]): void {
   if (!node) return
@@ -10079,6 +9963,7 @@ function forEachBindingAndWrite(
       case 'ArrowFunctionExpression':
       case 'ClassDeclaration':
       case 'ClassExpression':
+      case 'TSEnumDeclaration':
         each(n.id, bound)
         for (const p of n.params ?? []) each(p, bound)
         break
@@ -10088,15 +9973,8 @@ function forEachBindingAndWrite(
       case 'CatchClause':
         each(n.param, bound)
         break
-      case 'AssignmentExpression':
-      case 'ForInStatement':
-      case 'ForOfStatement':
-        each(n.left, written)
-        break
-      case 'UpdateExpression':
-        each(n.argument, written)
-        break
     }
+    eachWriteTarget(n, (id) => written(id.name))
     forEachChildFast(n, visit)
   }
   visit(root)
@@ -10155,6 +10033,7 @@ function collectStatementBinding(stmt: N | null | undefined, out: FunctionBindin
       return
     case 'FunctionDeclaration':
     case 'ClassDeclaration':
+    case 'TSEnumDeclaration':
       if (stmt.id?.type === 'Identifier') out.push({ name: stmt.id.name, init: null })
       return
     case 'BlockStatement':
