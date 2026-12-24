@@ -3,7 +3,9 @@
  * drops the `value` of a `<select>` whose option is not there yet, and cuts the one
  * of an `<input>` whose limits come later. The runtime puts both right, but only
  * after a call of `trackSelectOptions()` or `trackInputLimits()`, so an app without
- * such a control does not carry the code. The compiler writes the call:
+ * such a control does not carry the code. And what a visitor typed before the page was
+ * hydrated is kept after a call of `trackVisitorChanges()`, for any field. The compiler
+ * writes the call:
  *
  *  - for an element whose props are in the source: `<select value={v()}>`,
  *    `h('select', { value: 'b' })`, `<Element tag="select" value={v()}>`. The props
@@ -17,6 +19,10 @@
  * does not count: `type: 'range'` has to stand beside it, or `type="range"` where the
  * component is used, `<Volume type="range" max={max()} value={v()} />`.
  *
+ * For `trackVisitorChanges()` an `<input>`, a `<textarea>` or a `<select>` is enough,
+ * whatever its props are and however it is made: a field needs no `value` to be filled
+ * in, and the app wants to hear of it.
+ *
  * Any other `'select'` is a word: `emit('select')`, `{ kind: 'select' }`.
  *
  * Mirrored by `controls.rs`, with the same result.
@@ -24,7 +30,7 @@
 import { isComponentElement, unwrapTypeLayers } from './ast'
 
 type N = any
-type Control = 'select' | 'input'
+type Control = 'select' | 'input' | 'textarea'
 
 /** A prop as it is written: its name, `null` for a spread, and its value, `null` without one. */
 interface Written {
@@ -37,6 +43,8 @@ const TAKES_TAG: ReadonlySet<string> = new Set(['h', 'styled', 'kinetic'])
 
 /** The props and options that hold a tag. */
 const HOLDS_TAG: ReadonlySet<string> = new Set(['tag', 'as', 'component'])
+
+const FIELDS: readonly Control[] = ['select', 'input', 'textarea']
 
 /** The attributes of an `<input>` by which the browser changes its value. */
 const INPUT_LIMITS: ReadonlySet<string> = new Set(['type', 'min', 'max', 'step'])
@@ -158,14 +166,17 @@ export function findControls(program: N): Controls {
   const functions = namesOfTagFunctions(program)
   let needsOptions = false
   let needsLimits = false
+  let hasField = false
 
   /** An element or a component with all its props. A component with `type="range"` is taken for an `<input>`. */
   const element = (isTag: (control: Control) => boolean, isComponent: boolean, props: Written[]): void => {
+    hasField ||= FIELDS.some(isTag)
     needsOptions ||= isTag('select') && props.some((p) => p.name === null || p.name === 'value')
     needsLimits ||= (isTag('input') || (isComponent && isRange(props, false))) && hasLimits(props)
   }
   /** A component that is made from a tag and gets its props, or more of them, later. */
   const component = (isTag: (control: Control) => boolean, props: Written[]): void => {
+    hasField ||= FIELDS.some(isTag)
     needsOptions ||= isTag('select')
     needsLimits ||= isTag('input') && isRange(props, true)
   }
@@ -201,7 +212,11 @@ export function findControls(program: N): Controls {
 
   return {
     see,
-    hooks: () => [...(needsOptions ? ['trackSelectOptions'] : []), ...(needsLimits ? ['trackInputLimits'] : [])],
+    hooks: () => [
+      ...(needsOptions ? ['trackSelectOptions'] : []),
+      ...(needsLimits ? ['trackInputLimits'] : []),
+      ...(hasField ? ['trackVisitorChanges'] : []),
+    ],
   }
 }
 

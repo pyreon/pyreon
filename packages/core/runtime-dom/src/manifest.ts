@@ -90,7 +90,7 @@ dispose()`,
       kind: 'function',
       signature: 'hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void',
       summary:
-        'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.',
+        'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. What a visitor typed, ticked or chose in a form field before that is kept, and the app hears of it (`trackVisitorChanges`). Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.',
       example: `import { hydrateRoot } from "@pyreon/runtime-dom"
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
@@ -312,6 +312,31 @@ names.set(["a", "b"]) // selects "b"`,
       ],
       seeAlso: ['trackInputLimits', 'mount'],
       since: '0.60.0',
+    },
+    {
+      name: 'trackVisitorChanges',
+      kind: 'function',
+      signature: 'trackVisitorChanges(): void',
+      summary:
+        'Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its `input` and `change` events once the handlers are attached. The compiler emits the call for a module with an `<input>`, a `<textarea>` or a `<select>`, also in `h()`, as `tag="input"`, or for one that makes a component of it: `styled(\'input\')`. The `hydrate()` of a compat package turns it on as well. Call it yourself, once before `hydrateRoot()`, only in an app that is not compiled. An app that only mounts does not carry the code.',
+      example: `import { h } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { hydrateRoot, trackVisitorChanges } from "@pyreon/runtime-dom"
+
+const name = signal("")
+
+trackVisitorChanges()
+hydrateRoot(
+  document.getElementById("app")!,
+  h("input", { value: name, onInput: (e: InputEvent) => name.set((e.target as HTMLInputElement).value) }),
+)
+name() // what the visitor had typed by now`,
+      mistakes: [
+        'Calling it in an app that writes `<input>` in JSX: the compiler does that already',
+        'Expecting a `click` handler to run for a box that was ticked before hydration: listen to `change`',
+      ],
+      seeAlso: ['hydrateRoot', 'trackSelectOptions'],
+      since: '0.62.0',
     },
     {
       name: '__PYREON_DEVTOOLS__',

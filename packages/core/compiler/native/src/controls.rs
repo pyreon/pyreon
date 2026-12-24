@@ -26,6 +26,9 @@ struct Written<'b, 'a> {
 
 const SPREAD: Written<'static, 'static> = Written { name: None, value: Value::Absent };
 
+/// Mirrors `FIELDS`.
+const FIELDS: [&str; 3] = ["select", "input", "textarea"];
+
 /// Mirrors `TAKES_TAG`.
 fn takes_tag(name: &str) -> Option<&'static str> {
     ["h", "styled", "kinetic"].into_iter().find(|f| *f == name)
@@ -179,6 +182,7 @@ pub(crate) struct Controls<'a> {
     functions: FxHashMap<&'a str, &'static str>,
     needs_options: bool,
     needs_limits: bool,
+    has_field: bool,
 }
 
 impl<'a> Controls<'a> {
@@ -200,10 +204,14 @@ impl<'a> Controls<'a> {
 
     /// The functions of `@pyreon/runtime-dom` the module has to call.
     pub(crate) fn hooks(&self) -> Vec<&'static str> {
-        [(self.needs_options, "trackSelectOptions"), (self.needs_limits, "trackInputLimits")]
-            .into_iter()
-            .filter_map(|(is_needed, hook)| is_needed.then_some(hook))
-            .collect()
+        [
+            (self.needs_options, "trackSelectOptions"),
+            (self.needs_limits, "trackInputLimits"),
+            (self.has_field, "trackVisitorChanges"),
+        ]
+        .into_iter()
+        .filter_map(|(is_needed, hook)| is_needed.then_some(hook))
+        .collect()
     }
 
     fn function(&self, name: &str) -> Option<&'static str> {
@@ -212,12 +220,14 @@ impl<'a> Controls<'a> {
 
     /// An element or a component with all its props.
     fn element(&mut self, is_tag: impl Fn(&str) -> bool, is_component: bool, props: &[Written]) {
+        self.has_field |= FIELDS.into_iter().any(&is_tag);
         self.needs_options |= is_tag("select") && props.iter().any(|p| matches!(p.name.as_deref(), None | Some("value")));
         self.needs_limits |= (is_tag("input") || (is_component && is_range(props, false))) && has_limits(props);
     }
 
     /// A component that is made from a tag and gets its props, or more of them, later.
     fn component(&mut self, is_tag: impl Fn(&str) -> bool, props: &[Written]) {
+        self.has_field |= FIELDS.into_iter().any(&is_tag);
         self.needs_options |= is_tag("select");
         self.needs_limits |= is_tag("input") && is_range(props, true);
     }

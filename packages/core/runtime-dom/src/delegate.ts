@@ -57,8 +57,9 @@ const _delegated = new WeakSet<Element | ShadowRoot>()
 
 // Per-dispatch tag for cross-root dedup (see the listener below). Keyed on the
 // (single, shared) event object so every delegation root on the propagation
-// path reads the same set.
-const DELEGATED_ELEMENTS = Symbol('pyreonDelegatedElements')
+// path reads the same set. An event that is sent with a set of its own skips the
+// handlers of the elements in it (`visitor-changes.ts`).
+export const DELEGATED_ELEMENTS = Symbol('pyreonDelegatedElements')
 
 /**
  * Install delegation listeners on a container element or shadow root.

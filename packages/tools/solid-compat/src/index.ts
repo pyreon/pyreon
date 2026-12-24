@@ -53,7 +53,7 @@ import {
   setCurrentScope,
 } from '@pyreon/reactivity'
 import { _disposeAll, _hasSubscribers, _isPlainRecord, _ownerScope, _requestOwner, _t } from '@pyreon/reactivity/internal'
-import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
+import { hydrateRoot, mount as pyreonMount, trackVisitorChanges } from '@pyreon/runtime-dom'
 import {
   getCurrentCtx,
   getHookIndex,
@@ -1676,6 +1676,9 @@ export function render(code: () => VNodeChild, element: MountableElement): () =>
  * const dispose = hydrate(() => <App />, document.getElementById("app")!)
  */
 export function hydrate(code: () => VNodeChild, element: MountableElement): () => void {
+  // The compiler, which writes this call elsewhere, does not see an app in Solid mode.
+  trackVisitorChanges()
+
   return hydrateRoot(element, code as VNodeChildAccessor)
 }
 

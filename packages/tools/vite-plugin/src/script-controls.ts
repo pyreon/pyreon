@@ -7,8 +7,8 @@
 import { controlSetup } from '@pyreon/compiler'
 import type { ModuleSyntax } from './module-syntax'
 
-/** `'select'`, `"input"`, `styled.select`: without one of them there is nothing to look for. */
-const NAMES_CONTROL = /['"`.](?:select|input)\b/
+/** `'select'`, `"input"`, `styled.textarea`: without one of them there is nothing to look for. */
+const NAMES_CONTROL = /['"`.](?:select|input|textarea)\b/
 
 /** The lines to put at the end of `module`, `''` for most scripts. */
 export function scriptControls(module: ModuleSyntax): string {
