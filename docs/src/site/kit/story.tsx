@@ -1,6 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { For, Show } from '@pyreon/core'
-import { breakpoints, font, media, radius, text, touch, weight } from '../theme'
+import { breakpoints, font, media, radius, space, text, touch, weight } from '../theme'
 import { el, focusRing, tone, txt, type LinkAttrs } from './bases'
 import { CodeBlock } from './code'
 import { GlowCard } from './cards'
@@ -68,7 +68,7 @@ const Figure = el
     extendCss: `
       & > [data-svg] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; overflow: hidden; }
       & > [data-svg] svg { display: block; width: 100%; height: auto; }
-      & > [data-bars] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; padding: 18px; }
+      & > [data-bars] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; padding: ${space[225]}px; }
       ${media.down.md} { & > [data-svg]:has(+ [data-bars]) { display: none; } }
       ${media.up.md} { & > [data-bars] { display: none; } }
     `,
