@@ -671,7 +671,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // Lazily created on first client-graph transform; one Vite SSR server
   // reused for every resolve in the build. Disposed in closeBundle.
   let collapseResolver: Promise<CollapseResolver | null> | null = null
-  // An opted-in collapse that can collapse NOTHING says so once per build.
+  // An opted-in collapse that can collapse NOTHING says so once, not again in each watch build.
   let collapseUnavailableWarned = false
 
   /**

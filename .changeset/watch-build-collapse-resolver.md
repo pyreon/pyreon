@@ -2,4 +2,4 @@
 '@pyreon/vite-plugin': patch
 ---
 
-With `pyreon({ collapse })`, every build of `vite build --watch` has a collapse resolver of its own. A build that starts while the one before it is still closing collapses its components too, a resolver that did not start is tried again by the next build, and one that is still starting when a build ends is closed.
+With `pyreon({ collapse })` and `vite build --watch`, a build that starts while the one before it is closing its collapse resolver gets a new one, so its components are collapsed too. A resolver whose code failed to load is tried again by the next build, and one that is still starting when a build ends is closed.
