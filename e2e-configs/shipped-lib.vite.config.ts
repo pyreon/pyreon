@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type ConfigEnv, loadConfigFromFile, type Plugin, type UserConfig } from 'vite'
-import { exportedFiles, shippedLib } from './shipped-lib-plugin'
+import { builtFile, shippedLib } from './shipped-lib-plugin'
+
+const JSX_PACKAGES = ['core/core', 'tools/preact-compat', 'tools/react-compat', 'tools/solid-compat', 'tools/svelte-compat', 'tools/vue-compat']
 
 /**
  * Vite config wrapper for the "shipped lib" e2e projects
@@ -45,9 +47,9 @@ export default async (env: ConfigEnv): Promise<UserConfig> => {
   if (!loaded) throw new Error(`[Pyreon] shipped-lib e2e: no vite.config.ts in ${root}`)
   // No page loads this entry of a compat layer, because the plugin sends the JSX of the app to `jsx-runtime`, also in
   // development. A file with `@jsxImportSource @pyreon/react-compat` does. Read, not run: two layers in one process disagree.
-  for (const { import: file = '' } of exportedFiles().values()) {
-    if (!file.endsWith('jsx-dev-runtime.js') || /\bexport \{[^}]*\bjsxDEV\b/.test(readFileSync(file, 'utf8'))) continue
-    throw new Error(`[Pyreon] shipped-lib e2e: ${file} exports no jsxDEV`)
+  for (const name of JSX_PACKAGES) {
+    const file = builtFile(name, './jsx-dev-runtime')
+    if (!/\bexport \{[^}]*\bjsxDEV\b/.test(readFileSync(file, 'utf8'))) throw new Error(`[Pyreon] shipped-lib e2e: ${file} exports no jsxDEV`)
   }
   const own = loaded.config
   return {

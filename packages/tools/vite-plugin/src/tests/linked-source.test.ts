@@ -77,6 +77,8 @@ beforeAll(() => {
     'node_modules/uses-moved/package.json': manifest('uses-moved', { exports: './index.js' }),
     'node_modules/uses-moved/index.js': `export { text } from '@acme/moved'\n`,
     'moved.js': `export { text } from 'uses-moved'\n`,
+    'node_modules/uses-node/package.json': manifest('uses-node', { exports: './index.js' }),
+    'node_modules/uses-node/index.js': `export { sep as text } from 'path'\n`,
     'one.js': `export { one } from '@acme/built'\nexport { used } from 'uses-linked'\nexport { required, usual } from 'requires-linked'\n`,
     'required.js': `import { text } from '@acme/two'\nconsole.log(text, require('@acme/two').text)\n`,
     'own/own.txt': 'FILE own: text',
@@ -271,38 +273,101 @@ describe('a linked package', () => {
       })
     })
 
-    it.each(['client', 'ssr'] as const)('is bundled ahead anew when that import leads to another file at the next start: %s', async (name) => {
-      const pkg = (file: string) => manifest('@acme/moved', { exports: { bun: `./src/${file}.ts`, import: './dist/index.js' } })
-      const cacheDir = join(work, `.vite-moved-${name}`)
-      const kept = join(cacheDir, name === 'client' ? 'deps' : 'deps_ssr', 'uses-moved.js')
-      const include = { [name]: ['uses-moved'] }
-      const optimizeDeps = { noDiscovery: true, include: include.client ?? [] }
-      const ssr = { noExternal: true, optimizeDeps: { include: include.ssr ?? [] } } as const
-      // The browser keeps the module under its URL, which ends in Vite's hash.
-      const start = async () => {
-        let answer = { url: '', code: '' }
-        await dev(app, { cacheDir, optimizeDeps, ssr }, async ({ environments: { [name]: side } }) => {
-          const url = (await side.transformRequest('/moved.js'))?.code.match(/"(\/[^"]+uses-moved\.js[^"]*)"/)?.[1] ?? ''
-          answer = { url, code: (await side.transformRequest(url))?.code ?? '' }
-        })
+    describe('is bundled ahead anew at the next start', () => {
+      const link = join(app, 'node_modules/@acme/moved')
 
-        return answer
+      /** `@acme/moved` as it is now: with its source in `src/<source>.ts`, or built only. */
+      const moved = (source?: string) => {
+        const entry = { ...(source ? { bun: `./src/${source}.ts` } : {}), import: './dist/index.js' }
+        write(linked, { 'moved/package.json': manifest('@acme/moved', { exports: entry }), 'moved/dist/index.js': says('moved: dist') })
+        if (source) write(linked, { [`moved/src/${source}.ts`]: says(`moved: ${source}`) })
       }
-      write(linked, { 'moved/package.json': pkg('old'), 'moved/src/old.ts': says('moved: old') })
-      const first = await start()
-      expect(first.code).toContain('/moved/src/old.ts"')
 
-      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\n// kept`)
-      expect(await start()).toEqual({ url: first.url, code: expect.stringContaining('// kept') })
+      /** A dev server that bundles `uses-moved` ahead, for the browser (`client`) or the server. */
+      function devServer(name: 'client' | 'ssr', cache: string) {
+        const cacheDir = join(work, `.vite-${cache}-${name}`)
+        const deps = join(cacheDir, name === 'client' ? 'deps' : 'deps_ssr')
+        const include = { [name]: ['uses-moved'] }
+        const optimizeDeps = { noDiscovery: true, include: include.client ?? [] }
+        const ssr = { noExternal: true, optimizeDeps: { include: include.ssr ?? [] } } as const
+        // The browser keeps the module under its URL, which ends in Vite's hash.
+        const start = async () => {
+          let answer = { url: '', code: '' }
+          await dev(app, { cacheDir, optimizeDeps, ssr }, async ({ environments: { [name]: side } }) => {
+            const url = (await side.transformRequest('/moved.js'))?.code.match(/"(\/[^"]+uses-moved\.js[^"]*)"/)?.[1] ?? ''
+            answer = { url, code: (await side.transformRequest(url))?.code ?? '' }
+          })
 
-      write(linked, { 'moved/package.json': pkg('new') })
-      renameSync(join(linked, 'moved/src/old.ts'), join(linked, 'moved/src/new.ts'))
-      const renamed = await start()
-      expect(renamed.code).toContain('/moved/src/new.ts"')
-      expect(renamed.url).not.toBe(first.url)
+          return answer
+        }
+        /** The next start takes what the last one bundled. */
+        const isKept = async ({ url }: { url: string }) => {
+          const file = join(deps, 'uses-moved.js')
+          writeFileSync(file, `${readFileSync(file, 'utf8')}\n// kept`)
+          expect(await start()).toEqual({ url, code: expect.stringContaining('// kept') })
+        }
 
-      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\n// kept`)
-      expect(await start()).toEqual({ url: renamed.url, code: expect.stringContaining('// kept') })
+        return { start, isKept, answers: join(deps, 'pyreon-linked-source.json') }
+      }
+
+      it.each(['client', 'ssr'] as const)('when that import leads to another file: %s', async (name) => {
+        const { start, isKept } = devServer(name, 'renamed')
+        moved('old')
+        const first = await start()
+        expect(first.code).toContain('/moved/src/old.ts"')
+        await isKept(first)
+
+        moved('new')
+        const renamed = await start()
+        expect(renamed.code).toContain('/moved/src/new.ts"')
+        expect(renamed.url).not.toBe(first.url)
+        await isKept(renamed)
+      })
+
+      it.each(['client', 'ssr'] as const)('when the package gets a source, loses it, or is installed: %s', async (name) => {
+        const { start, isKept } = devServer(name, 'source')
+        moved()
+        const without = await start()
+        expect(without.code).toContain('moved: dist')
+        await isKept(without)
+
+        moved('old')
+        const source = await start()
+        expect(source.code).toContain('/moved/src/old.ts"')
+        await isKept(source)
+
+        moved()
+        const lost = await start()
+        expect(lost.code).toContain('moved: dist')
+        await isKept(lost)
+
+        moved('old')
+        const back = await start()
+        renameSync(link, `${link}-link`)
+        write(link, { 'package.json': manifest('@acme/moved', { exports: './index.js' }), 'index.js': says('moved: installed') })
+        const installed = await start()
+        expect(installed.code).toContain('moved: installed')
+        await isKept(installed)
+        renameSync(link, `${link}-${name}`)
+        renameSync(`${link}-link`, link)
+        expect(new Set([without, source, lost, back, installed].map(({ url }) => url)).size).toBe(5)
+      })
+
+      it('when nobody can read what it holds', async () => {
+        const { start, isKept, answers } = devServer('client', 'damaged')
+        moved('old')
+        let last = await start()
+        const { key, answers: [answer] } = JSON.parse(readFileSync(answers, 'utf8'))
+        const other = [{ key }, { key, answers: [null] }, { key, answers: [{}] }, { answers: [answer] }, { key: 'text', answers: [answer] }]
+        for (const text of ['', '{"key":', 'null', ...other.map((value) => JSON.stringify(value))]) {
+          writeFileSync(answers, text)
+          const next = await start()
+          expect(next.code, text).toContain('/moved/src/old.ts"')
+          expect(next.url, text).not.toBe(last.url)
+          await isKept(next)
+          last = next
+        }
+      })
     })
   })
 
@@ -319,6 +384,17 @@ describe('an installed package', () => {
   it('gives the browser its browser file, and the server the one for `import`', async () => {
     expect(await built('installed.js')).toEqual(['no-browser: import', 'with-browser: browser'])
     expect(await built('installed.js', SERVER)).toEqual(['no-browser: import', 'with-browser: import'])
+  })
+
+  it('leaves nothing in the pre-bundle to ask again', async () => {
+    const include = ['with-browser', 'uses-node']
+    await dev(app, { optimizeDeps: { noDiscovery: true, include }, ssr: { noExternal: true, optimizeDeps: { include } } }, async ({ environments }) => {
+      for (const { depsOptimizer } of [environments.client, environments.ssr]) await depsOptimizer?.scanProcessing
+    })
+    for (const deps of ['deps', 'deps_ssr']) {
+      expect(readdirSync(join(work, '.vite', deps))).toContain('uses-node.js')
+      expect(readdirSync(join(work, '.vite', deps))).not.toContain('pyreon-linked-source.json')
+    }
   })
 
   it('that has a file for Bun only stops the build', async () => {

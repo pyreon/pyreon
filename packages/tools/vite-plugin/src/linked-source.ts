@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { type Argument, Visitor } from 'oxc-parser'
 import { createIdResolver, type Environment, normalizePath, type Plugin, type Rollup } from 'vite'
 import { isInstalled } from './installed-packages'
@@ -23,8 +23,10 @@ type Kind = keyof typeof RULES
 
 /** The answers that a pre-bundle of the dev server holds: a file next to it. */
 interface Answers {
-  key: string | undefined
-  answers: { id: string; importer: string; kind: Kind; file: string }[]
+  /** A number that Vite hashes for the pre-bundle, or 0 for none. */
+  key: number
+  /** No `file` for a linked package that gave no source. */
+  answers: { id: string; importer: string; kind: Kind; file?: string | undefined }[]
 }
 
 const ANSWERS = 'pyreon-linked-source.json'
@@ -74,18 +76,21 @@ export function linkedSource(): LinkedSource {
     resolvers = new WeakMap()
   }
 
-  /** The source `file` of a linked package, and the `usual` one that Vite would take: none when the package is not built. */
+  /**
+   * What a linked package gives: its source `file`, if it has one, and the `usual` one that Vite would take, if it is built.
+   * Undefined for an installed package.
+   */
   const sourceOf = async (environment: Environment, id: string, importer: string | undefined, kind: Kind) => {
     if (!(id.startsWith('#') || bareSpecifierPackage(id))) return undefined
     const { plain, source } = resolversOf(environment, kind)
     // Vite throws for a file that is not there.
     const usual = await plain(environment, id, importer).catch(() => undefined)
     if (usual && !isLinked(usual, environment)) return undefined
-    const file = await source(environment, id, importer).catch(() => undefined)
+    const found = await source(environment, id, importer).catch(() => undefined)
     // The file may be written later, and Vite does not watch for new ones outside its root.
-    if (!file && !usual) forget()
+    if (!found && !usual) forget()
 
-    return file && file !== usual && isLinked(file, environment) ? { file, usual } : undefined
+    return { file: found && found !== usual && isLinked(found, environment) ? found : undefined, usual }
   }
 
   return {
@@ -93,7 +98,7 @@ export function linkedSource(): LinkedSource {
       const { environment } = context
       if (!environment) return undefined
       const source = await sourceOf(environment, id, importer, kindOf(options?.kind))
-      if (!source) return undefined
+      if (!source?.file) return undefined
 
       // An import that stays outside the bundle, or that another plugin answers, is not ours. What the dev server bundled
       // ahead (`optimizeDeps.include`) comes from the built files, so it is no answer.
@@ -111,7 +116,7 @@ export function linkedSource(): LinkedSource {
       const edits: TextEdit[] = []
       for (const { url, start, end } of moduleUrls(syntax)) {
         const source = await sourceOf(environment, url, importer, 'url')
-        if (source) edits.push({ start, end, text: JSON.stringify(`./${normalizePath(relative(dirname(importer), source.file))}`) })
+        if (source?.file) edits.push({ start, end, text: JSON.stringify(`./${normalizePath(relative(dirname(importer), source.file))}`) })
       }
 
       return edits
@@ -126,15 +131,15 @@ export function linkedSource(): LinkedSource {
           const own = environment()
           if (!own || !importer || !isInstalled(importer)) return undefined
           const kind = kindOf(importKind)
-          const file = (await sourceOf(own, id, importer, kind))?.file
-          if (file) answers.set(`${kind} ${id} ${importer}`, { id, importer, kind, file })
+          const source = await sourceOf(own, id, importer, kind)
+          if (source) answers.set(`${kind} ${id} ${importer}`, { id, importer, kind, file: source.file })
 
-          return file
+          return source?.file
         }),
         generateBundle() {
-          const key = environment()?.config.optimizeDeps.rolldownOptions?.transform?.define?.[KEY]
-          const source = JSON.stringify({ key, answers: [...answers.values()] })
-          if (answers.size > 0) this.emitFile({ type: 'asset', fileName: ANSWERS, source })
+          const key = Number(environment()?.config.optimizeDeps.rolldownOptions?.transform?.define?.[KEY] ?? 0)
+          const source = JSON.stringify({ key, answers: [...answers.values()] } satisfies Answers)
+          if (answers.size > 0 || key) this.emitFile({ type: 'asset', fileName: ANSWERS, source })
         },
       }
     },
@@ -145,12 +150,18 @@ export function linkedSource(): LinkedSource {
       const { cacheDir, optimizeDeps } = environment.config
       const kept = join(cacheDir, environment.name === 'client' ? 'deps' : `deps_${environment.name}`, ANSWERS)
       if (!existsSync(kept)) return
-      const { key, answers } = JSON.parse(readFileSync(kept, 'utf8')) as Answers
-      const files = await Promise.all(answers.map(({ id, importer, kind }) => sourceOf(environment, id, importer, kind)))
-      const current = files.every((source, i) => source?.file === answers[i]!.file) ? key : JSON.stringify(Date.now())
-      if (!current) return
+      let key = Date.now()
+      try {
+        const last = JSON.parse(readFileSync(kept, 'utf8')) as Answers
+        const sources = await Promise.all(last.answers.map(({ id, importer, kind }) => sourceOf(environment, id, importer, kind)))
+        const same = sources.every((source, i) => source?.file === last.answers[i]!.file)
+        if (same && typeof last.key === 'number') key = last.key
+      } catch {
+        // Not readable, so nobody knows what the pre-bundle holds. Vite builds it anew too when its own file there is damaged.
+      }
+      if (!key) return
       const options = (optimizeDeps.rolldownOptions ??= {})
-      options.transform = { ...options.transform, define: { ...options.transform?.define, [KEY]: current } }
+      options.transform = { ...options.transform, define: { ...options.transform?.define, [KEY]: String(key) } }
     },
 
     forget,
@@ -179,11 +190,12 @@ const kindOf = (kind: string | undefined): Kind => (kind === 'require-call' ? 'r
 
 /** By the real path. With `resolve.preserveSymlinks`, Vite answers with the link, which is in `node_modules` for each package. */
 function isLinked(file: string, { config }: Environment): boolean {
+  if (!isAbsolute(file)) return false // a module of the runtime, as `fs`
   if (!config.resolve.preserveSymlinks) return !isInstalled(file)
   try {
     return !isInstalled(realpathSync(file.split('?')[0]!))
   } catch {
-    return false // a module of the runtime, as `node:fs`
+    return false // An alias can name a file that is not there.
   }
 }
 

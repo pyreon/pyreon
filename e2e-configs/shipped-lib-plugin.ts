@@ -10,18 +10,34 @@ interface Exports {
   import?: string
 }
 
+function exportsOf(dir: string): Record<string, Exports | string> {
+  const { exports = {} } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+    exports?: Record<string, Exports | string>
+  }
+
+  return exports
+}
+
+/** The built file that a package (`tools/react-compat`) exports as `entry` (`./jsx-runtime`). */
+export function builtFile(name: string, entry: string): string {
+  const dir = join(PACKAGES, name)
+  const found = exportsOf(dir)[entry]
+  if (typeof found !== 'object' || !found.import) {
+    throw new Error(`[Pyreon] shipped-lib: packages/${name}/package.json names no built file for "${entry}".`)
+  }
+
+  return join(dir, found.import)
+}
+
 /** Each source file that a `@pyreon/*` package of this repository exports, with the built files next to it. */
-export function exportedFiles(): Map<string, Exports> {
+function exportedFiles(): Map<string, Exports> {
   const files = new Map<string, Exports>()
   for (const category of readdirSync(PACKAGES, { withFileTypes: true })) {
     if (!category.isDirectory()) continue
     for (const name of readdirSync(join(PACKAGES, category.name))) {
       const dir = join(PACKAGES, category.name, name)
       if (!existsSync(join(dir, 'package.json'))) continue
-      const { exports = {} } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
-        exports?: Record<string, Exports | string>
-      }
-      for (const entry of Object.values(exports)) {
+      for (const entry of Object.values(exportsOf(dir))) {
         if (typeof entry === 'string' || !entry.bun || !entry.import) continue
         files.set(join(dir, entry.bun), {
           import: join(dir, entry.import),
