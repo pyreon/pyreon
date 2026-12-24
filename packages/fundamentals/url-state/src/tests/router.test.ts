@@ -186,6 +186,39 @@ describe('one tick, one history entry', () => {
     expect([q(), page()]).toEqual(['', 1])
   })
 
+  it('an older navigation that ends later does not take back what a newer one still brings', async () => {
+    const loaded: (() => void)[] = []
+    const slow = { path: '/slow', component: () => null, loader: () => new Promise<void>((resolve) => loaded.push(resolve)) }
+    const router = start({ mode: 'memory', routes: [slow], initialEntries: ['/slow'] })
+    const q = useUrlState('q', '')
+    const page = useUrlState('page', 1)
+    q.set('a')
+    await settle()
+    const older = loaded.splice(0)
+    page.set(2)
+    await settle()
+    for (const end of older) end()
+    await settle()
+    expect(router.currentRoute().query).toEqual({})
+    expect([q(), page()]).toEqual(['a', 2])
+    for (const end of loaded) end()
+    await settle()
+    expect(router.currentRoute().query).toEqual({ q: 'a', page: '2' })
+  })
+
+  it('an edit that still waits for its delay outlives the end of the navigation before it', async () => {
+    const router = start({ mode: 'history' })
+    const page = useUrlState('page', 1)
+    const q = useUrlState('q', '', { debounceMs: 500 }) // Long enough for `settle` on a slow machine.
+    page.set(2)
+    await tick() // On its way.
+    q.set('typed')
+    await settle()
+    expect(router.currentRoute().query).toEqual({ page: '2' })
+    expect(q()).toBe('typed')
+    await vi.waitFor(() => expect(router.currentRoute().query).toEqual({ page: '2', q: 'typed' }), 5_000)
+  })
+
   it('a value set back before the address followed leaves the address alone', async () => {
     const router = start({ mode: 'history' })
     const replace = vi.spyOn(router, 'replace')

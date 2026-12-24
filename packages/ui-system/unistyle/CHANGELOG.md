@@ -1,5 +1,13 @@
 # @pyreon/unistyle
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/styler@0.60.1
+  - @pyreon/ui-core@0.60.1
+
 ## 0.60.0
 
 ### Patch Changes

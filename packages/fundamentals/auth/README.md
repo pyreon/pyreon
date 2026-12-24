@@ -178,7 +178,7 @@ The lower-level steps are exported too (`discover`, `beginAuthorization`, `parse
 
 ## Sign-out clears the app
 
-In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): stores, queries, storage and the rest of the user's state in every Pyreon package. Await it, then navigate. If something cannot be cleared it rejects, after everything else ran, and loads the page again as a document.
+In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): stores, queries, storage and the rest of the user's state in every Pyreon package. The other open tabs of the app start over. Await it, then navigate. If something cannot be cleared it rejects, after everything else ran, and loads the page again as a document.
 
 ```ts
 await auth.signOut()

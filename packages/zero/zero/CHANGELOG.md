@@ -1,5 +1,27 @@
 # @pyreon/zero
 
+## 0.60.1
+
+### Patch Changes
+
+- [#5616](https://github.com/pyreon/pyreon/pull/5616) [`3b0466a`](https://github.com/pyreon/pyreon/commit/3b0466a82a05b19fd3d7e77f2d2f98b92c6b69fa) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Any text may be on the OG card of a route. Characters that SVG does not have are left out, there and in the texts of OG templates, feeds and sitemaps. A text of more than 500 characters is cut, all texts of a card together are at most 2,000 characters long, and a card has at most 30 emoji.
+
+  The endpoint for the cards of a running server answers 503 with `Retry-After` when 100 requests wait already, or when one has waited for ten seconds.
+
+- [#5609](https://github.com/pyreon/pyreon/pull/5609) [`e9977cf`](https://github.com/pyreon/pyreon/commit/e9977cf2dc267b5a93ab40680f4582b0a4c0eb02) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The READMEs and the reference that the MCP server answers from say what a route's `revalidate` does, what `zero preview` runs for each kind of build, which seven deploy adapters there are, and which `include` TypeScript needs for the generated content types.
+- Updated dependencies [[`5c393da`](https://github.com/pyreon/pyreon/commit/5c393daea0f7e5445dc2408d2d005b43e10d0c15)]:
+  - @pyreon/vite-plugin@0.60.1
+  - @pyreon/compiler@0.60.1
+  - @pyreon/core@0.60.1
+  - @pyreon/head@0.60.1
+  - @pyreon/reactivity@0.60.1
+  - @pyreon/router@0.60.1
+  - @pyreon/runtime-server@0.60.1
+  - @pyreon/server@0.60.1
+  - @pyreon/sized-map@0.60.1
+  - @pyreon/i18n@0.60.1
+  - @pyreon/validation@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

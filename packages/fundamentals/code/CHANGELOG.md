@@ -1,5 +1,12 @@
 # @pyreon/code
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/primitives@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

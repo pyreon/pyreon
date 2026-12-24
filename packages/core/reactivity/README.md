@@ -252,7 +252,7 @@ const res = await fetch('/api/profile', { signal: resetSignal() })
 
 - What is in flight ends at the call; everything is cleared one task later, so what an aborted request still wrote in a `catch` goes too. Await it before you store anything for the next user.
 - Every reset runs, also when one throws. What the failed one holds may still be there, so the page is then loaded again as a document, and the promise rejects with an `AggregateError`.
-- The other tabs of the browser start over. Put `<UserScope>` (from `@pyreon/core`), or an import of `resetScope`, into the part of the app that every page loads; then every open tab follows a sign-out. `{ tabs: false }` tells none.
+- The other tabs of the browser start over. Put `<UserScope>` (from `@pyreon/core`), or an import of `resetScope`, into the part of the app that every page loads; then every open tab follows a sign-out. `resetScope('user', { tabs: false })` tells none. A page with `useOidc` or `createAuth` (`@pyreon/auth`) follows too.
 - What every user of the browser shares stays when you mark it `perUser: false`: a store, a query, a stored value, a permission set.
 - `resetScope('test')` clears all of it between tests, `perUser: false` included. The `@pyreon/testing/vitest` setup file runs it.
 - On a server it clears the state of the request it is called in, never that of another.

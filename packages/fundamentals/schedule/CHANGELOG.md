@@ -1,5 +1,12 @@
 # @pyreon/schedule
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/time@0.60.1
+
 ## 0.60.0
 
 ### Patch Changes

@@ -4,6 +4,7 @@ import { _holdsUntil } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStorage, useCookie, useMemoryStorage, useSessionStorage, useStorage } from '../index'
 import { _resetRegistry, _resetStorageListener } from '../internal'
+import { signedOutElsewhereDuring } from './fixtures/other-tab'
 
 /** A page load: what is in memory is gone, what is on disk stays. */
 const nextPage = (): void => {
@@ -239,6 +240,13 @@ describe('writes on their way', () => {
     expect(localStorage.getItem('cart')).toBeNull()
     expect(document.cookie).toBe('')
   })
+})
+
+it.each(Object.entries({ useStorage, useSessionStorage, useCookie, useCustom }))('%s: what is stored while another tab signs the user out is taken away again', async (_, hook) => {
+  custom.clear()
+  const cart = hook('cart', '')
+  await signedOutElsewhereDuring(() => cart.set('of Ada'))
+  expect([localStorage.getItem('cart'), sessionStorage.getItem('cart'), document.cookie, custom.get('cart')]).toEqual([null, null, '', undefined])
 })
 
 describe('values stored before the update to 0.60, without a note', () => {

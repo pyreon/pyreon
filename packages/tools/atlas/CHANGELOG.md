@@ -1,5 +1,33 @@
 # @pyreon/atlas
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies [[`3b0466a`](https://github.com/pyreon/pyreon/commit/3b0466a82a05b19fd3d7e77f2d2f98b92c6b69fa), [`e9977cf`](https://github.com/pyreon/pyreon/commit/e9977cf2dc267b5a93ab40680f4582b0a4c0eb02), [`5c393da`](https://github.com/pyreon/pyreon/commit/5c393daea0f7e5445dc2408d2d005b43e10d0c15)]:
+  - @pyreon/zero@0.60.1
+  - @pyreon/vite-plugin@0.60.1
+  - @pyreon/compiler@0.60.1
+  - @pyreon/core@0.60.1
+  - @pyreon/head@0.60.1
+  - @pyreon/reactivity@0.60.1
+  - @pyreon/router@0.60.1
+  - @pyreon/runtime-dom@0.60.1
+  - @pyreon/runtime-server@0.60.1
+  - @pyreon/server@0.60.1
+  - @pyreon/code@0.60.1
+  - @pyreon/feature@0.60.1
+  - @pyreon/hooks@0.60.1
+  - @pyreon/permissions@0.60.1
+  - @pyreon/store@0.60.1
+  - @pyreon/validation@0.60.1
+  - @pyreon/config@0.60.1
+  - @pyreon/elements@0.60.1
+  - @pyreon/rocketstyle@0.60.1
+  - @pyreon/styler@0.60.1
+  - @pyreon/ui-core@0.60.1
+  - @pyreon/unistyle@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

@@ -1,5 +1,15 @@
 # zero-cli
 
+## 0.60.1
+
+### Patch Changes
+
+- [#5609](https://github.com/pyreon/pyreon/pull/5609) [`e9977cf`](https://github.com/pyreon/pyreon/commit/e9977cf2dc267b5a93ab40680f4582b0a4c0eb02) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The READMEs and the reference that the MCP server answers from say what a route's `revalidate` does, what `zero preview` runs for each kind of build, which seven deploy adapters there are, and which `include` TypeScript needs for the generated content types.
+- Updated dependencies [[`d0a3a74`](https://github.com/pyreon/pyreon/commit/d0a3a74491aefd60d676e55e9683c81fc280cbfe), [`3b0466a`](https://github.com/pyreon/pyreon/commit/3b0466a82a05b19fd3d7e77f2d2f98b92c6b69fa), [`e9977cf`](https://github.com/pyreon/pyreon/commit/e9977cf2dc267b5a93ab40680f4582b0a4c0eb02)]:
+  - @pyreon/create-zero@0.60.1
+  - @pyreon/zero@0.60.1
+  - @pyreon/cli@0.60.1
+
 ## 0.60.0
 
 ### Patch Changes

@@ -225,9 +225,9 @@ A language is not the user's. So a component that provides one, such as `<I18nPr
 
 The tabs of a browser share the session cookie and the storage. If one signs out and another user signs in, the others would show the first user's page and act as the second. So every other tab starts over: it loads its page again, like a tab that was closed and opened. A page in the back/forward cache does the same when it is shown again. After two such loads within half a minute of each other the tab waits: it is empty, the console says why, and the next click or key press loads it. Without a network it is empty as well, and loads as soon as there is one.
 
-Put `<UserScope>` (or an import of `resetScope`) into the part of the app that every page loads; then every open tab follows a sign-out. In zero this is done, on a page of islands too, and also when the code for it could not be loaded.
+Put `<UserScope>` (or an import of `resetScope`) into the part of the app that every page loads; then every open tab follows a sign-out. In zero this is done, on a page of islands too, and also when the code for it could not be loaded. A page that has loaded `useOidc` or `createAuth` of `@pyreon/auth` follows too. A store, a query or a permission set alone does not follow.
 
-If each tab of your app has a session of its own, tell none: `resetScope('user', { tabs: false })`.
+If each tab of your app has a session of its own, tell none: `resetScope('user', { tabs: false })`. `auth.signOut()` always tells them.
 
 ## Signing out with a mutation
 

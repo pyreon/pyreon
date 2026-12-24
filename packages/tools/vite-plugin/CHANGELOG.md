@@ -1,5 +1,14 @@
 # @pyreon/vite-plugin
 
+## 0.60.1
+
+### Patch Changes
+
+- [#5608](https://github.com/pyreon/pyreon/pull/5608) [`5c393da`](https://github.com/pyreon/pyreon/commit/5c393daea0f7e5445dc2408d2d005b43e10d0c15) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `pyreon({ collapse })` and `vite build --watch`, a build that starts while the one before it is closing its collapse resolver gets a new one, so its components are collapsed too. A resolver whose code failed to load is tried again by the next build, and one that is still starting when a build ends is closed.
+- Updated dependencies []:
+  - @pyreon/compiler@0.60.1
+  - @pyreon/reactivity@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

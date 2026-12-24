@@ -71,6 +71,10 @@ Code that handles the mock's rejection (`router.push(to).catch(report)`) handles
 
 An error in a binding, a listener or an effect goes to the error handler, never to the code that writes the signal, so the write returns while the page is broken. Use `expectCleanUpdate(() => s.set(x))` from `@pyreon/test-utils`: it runs the update and throws the first error that anything had in it. A test that expects the error collects it with `setErrorHandler`. 23 cases in runtime-dom had the empty form.
 
+## A test never names the current version
+
+An expected text such as `'^0.60.0'` for something that follows the package's own version is right on every PR and wrong on the Version PR, the one that raises it. Take the value from the function or the `package.json` that decides it, and give a version as fixed text only where the test passes that version in itself. To check a suite, raise `version` in its `package.json` for one run and put it back.
+
 ## Timeouts and CI-only failures
 
 - Tests of timing helpers must exercise policy with an injected monotonic clock and deterministic work, rather than run microbenchmarks inside the required coverage pool. `measureComplexity` accepts `clock`; its controls count real linear/nested-loop work, calibration, fastest samples, resampling and flat-growth stops. The default clock is `cpuClock` (this process's CPU time), so waiting for a core under load is not counted. Ratios reduce sensitivity to machine speed, but cache and allocation contention can still skew them; do not claim load independence or retry the helper's own unit tests into passing.

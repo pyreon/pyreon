@@ -263,7 +263,7 @@ function Compare(props: { s: SectionOf<'compare'> }) {
       <Wrap>
         <SectionHead label={s.eyebrow} title={s.title} text={s.lede} level="landing" />
         <Visible from="split">
-          <TableBox tag="section" tabIndex={0} aria-label={s.title}>
+          <TableBox tag="section" data-scroll-x="" tabIndex={0} aria-label={s.title}>
             <CompareTable>
               <thead>
                 <tr>

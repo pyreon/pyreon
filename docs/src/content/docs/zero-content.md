@@ -269,7 +269,7 @@ A claim with a footnote.[^1]
 [^1]: The footnote definition.
 ```
 
-Tables emit `<table>` with per-column `text-align` from the alignment row. Task-list items emit disabled `<input type="checkbox">`. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
+A table is a `<table>` in a `<div class="table-scroll">`, with per-column `text-align` from the alignment row; give that box `overflow-x: auto`, so that a wide table scrolls in it and not the whole page. A task-list item is `<li class="task-list-item">` in a list with the class `contains-task-list`, the names GitHub uses, and its text is the `<label>` of a disabled checkbox. Browsers draw a bullet beside the box; `.task-list-item { list-style: none }` takes it away. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
 
 ### Internal links
 

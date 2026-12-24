@@ -76,7 +76,10 @@ export const resetScope: (scope: ResetScope, options?: ResetOptions) => Promise<
   (scope, options = {}) => clearAll(scope, options, 'app'),
 )
 
-/** Loading `resetScope` makes the page follow a sign-out in another tab (./reset-tabs) and remember what is broken on it (./reset-broken). */
+/**
+ * Loading one of the two that sign a user out makes the page follow a sign-out in another tab (./reset-tabs) and remember what is
+ * broken on it (./reset-broken). On both, because a bundler drops the one an app does not use.
+ */
 function following<T>(reset: T): T {
   _followSignOuts()
   if ((globalThis as WithUsers).__PYREON_USERS__ !== false) hearErrors()
@@ -93,9 +96,7 @@ export function _resetBeforeStart(): Promise<void> {
 }
 
 /** @internal `resetScope('user')` for a sign-out that has to do more before the page goes: when it rejects, the caller loads the document. */
-export function _resetUser(): Promise<void> {
-  return clearAll('user', {}, 'held')
-}
+export const _resetUser: () => Promise<void> = /* @__PURE__ */ following(() => clearAll('user', {}, 'held'))
 
 /** Counts the calls: the last one brings the pages back. */
 let turns = 0
