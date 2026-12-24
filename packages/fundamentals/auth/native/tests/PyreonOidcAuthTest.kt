@@ -1268,10 +1268,11 @@ fun testSignOutWhileASignInIsStored() {
     val s = MemStore()
     val outs = ArrayList<Thread>()
     lateinit var auth: PyreonOidcAuth
-    // Read after the check that the attempt still counts and before the flow is stored: a sign-out starts here,
-    // and gets as far as the lock lets it.
+    // Read first after the check that the attempt still counts and before the flow is stored: a sign-out starts
+    // there, and gets as far as the lock lets it. One only: a later one would find what this one left.
     val params = object : AbstractMap<String, String>() {
         override val entries: Set<Map.Entry<String, String>> get() {
+            if (outs.isNotEmpty()) return emptySet()
             val out = Thread { auth.signOutNow() }.also { outs.add(it) }
             out.start()
             while (out.state != Thread.State.BLOCKED && out.state != Thread.State.TERMINATED) Thread.yield()
