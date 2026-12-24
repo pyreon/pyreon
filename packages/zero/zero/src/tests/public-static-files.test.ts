@@ -9,7 +9,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cloudflareAdapter } from '../adapters/cloudflare'
 import { CLOUDFLARE_ADAPTER_OUTPUT, NETLIFY_ADAPTER_OUTPUT, VERCEL_ADAPTER_OUTPUT } from '../adapters/contract'
 import { denoAdapter } from '../adapters/deno'
@@ -102,11 +102,12 @@ const HOSTS = {
   },
 }
 
-async function cloudflareRoutes(): Promise<{ include: string[]; exclude: string[]; worker: string }> {
+async function cloudflareRoutes(): Promise<{ include: string[]; exclude: string[]; worker: string; outDir: string }> {
   const outDir = await mkdtemp(join(root, 'cf-'))
   await cloudflareAdapter().build(ssr(outDir))
 
   return {
+    outDir,
     ...(JSON.parse(await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.routesFile), 'utf-8')) as { include: string[]; exclude: string[] }),
     worker: await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8'),
   }
@@ -160,16 +161,29 @@ describe('adapters route public files to the static layer', () => {
     expect(worker).toContain('return secured(await env.ASSETS.fetch(request), new URL(request.url))')
   })
 
-  it('cloudflare: stays within the 100-rule _routes.json limit, leaving the overflow to the worker', async () => {
+  it('cloudflare: stays within the 100-rule _routes.json limit, says so, and leaves the overflow to the worker', async () => {
     for (let i = 0; i < 150; i++) await writeFile(join(client, `f${String(i).padStart(3, '0')}.txt`), '')
     await writeFile(join(client, 'sitemap.xml'), '')
-    const { include, exclude, worker } = await cloudflareRoutes()
+    const said: string[] = []
+    const warn = vi.spyOn(console, 'warn').mockImplementation((text: string) => void said.push(text))
+    const { include, exclude, outDir } = await cloudflareRoutes().finally(() => warn.mockRestore())
     expect(include.length + exclude.length).toBe(100)
-    // Past the limit the file is not excluded — but the worker still knows it.
-    expect(exclude).not.toContain('/f149.txt')
-    expect(worker).toContain('"/f149.txt"')
     // The files that are asked for most are no part of the overflow.
     expect(exclude).toEqual(expect.arrayContaining(['/assets/*', '/robots.txt', '/sitemap.xml', '/f000.txt']))
+    // 150 files, the sitemap and the four of `PUBLIC`, for 98 rules.
+    expect(said).toEqual([expect.stringContaining('100 rules in _routes.json. 57 of the 155 ')])
+
+    // Past the limit the worker is asked. It has the file, and the app has the page.
+    expect(exclude).not.toContain('/f149.txt')
+    const { default: worker } = (await import(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile))) as { default: { fetch: (request: Request, env: object) => Promise<Response> } }
+    const answer = async (path: string) => {
+      const response = await worker.fetch(new Request(`https://example.com${path}`), { ASSETS: { fetch: async () => new Response('the file') } })
+
+      return [response.status, await response.text()]
+    }
+    expect(await answer('/f149.txt')).toEqual([200, 'the file'])
+    // `node` is what the server bundle in this test answers.
+    expect(await answer('/posts/149')).toEqual([200, 'node'])
   })
 })
 

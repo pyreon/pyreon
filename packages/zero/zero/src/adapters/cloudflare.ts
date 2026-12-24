@@ -45,7 +45,7 @@ import { warnMissingEnv } from './warn-missing-env'
  * }
  * ```
  */
-/** Cloudflare Pages rejects a `_routes.json` with more include and exclude rules. The worker serves what is past it. */
+/** Cloudflare Pages rejects a `_routes.json` with more include and exclude rules. The worker answers what is past it. */
 const CLOUDFLARE_ROUTES_RULE_LIMIT = 100
 
 /** The files that a browser or a crawler asks for by itself: first in line for a rule, which saves a call of the worker. */
@@ -247,12 +247,20 @@ export default {
         // No hybrid prerender pass ran — nothing to exclude.
       }
       const isAskedOften = (path: string): boolean => ASKED_OFTEN.test(path)
-      const exclude = [
+      const wanted = [
         `${assetPrefix}/*`,
         ...staticFiles.filter(isAskedOften),
         ...prerenderedExcludes,
         ...staticFiles.filter((path) => !isAskedOften(path)),
-      ].slice(0, CLOUDFLARE_ROUTES_RULE_LIMIT - 1)
+      ]
+      const exclude = wanted.slice(0, CLOUDFLARE_ROUTES_RULE_LIMIT - 1)
+      const rest = wanted.length - exclude.length
+      if (rest > 0) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+          `[Pyreon] Cloudflare accepts ${CLOUDFLARE_ROUTES_RULE_LIMIT} rules in _routes.json. ${rest} of the ${wanted.length - 1} prerendered pages and static files have no rule: the worker answers them, a page by rendering it. They work, and each request for one is a call of the worker.`,
+        )
+      }
       const routesConfig = { version: 1, include: ['/*'], exclude }
 
       await writeFile(

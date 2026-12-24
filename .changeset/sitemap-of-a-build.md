@@ -8,4 +8,4 @@ The `sitemap.xml` of a build names each page at its own address, in every langua
 - The page of `posts/index.tsx` is `/posts`, as in the links of the app. It used to be `/posts/`, which has no file with `ssg.format: 'file'`. For a host that redirects `/posts` to `/posts/`, `trailingSlash: 'always'` writes every address with the slash.
 - When there is no `src/routes` below the `root` of Vite, the build says that it wrote no `sitemap.xml`, or that it has only the `additionalPaths`. It used to say nothing.
 - With `useSsgPaths` it is written before the adapter takes the output. It used to come after that: `vercelAdapter()` deployed no `sitemap.xml`, and in the output for Cloudflare it was not in the list of files.
-- `cloudflareAdapter()` keeps `_routes.json` within the 100 rules that Cloudflare accepts, also when the build has more than 99 prerendered pages. The worker serves the rest.
+- `cloudflareAdapter()` keeps `_routes.json` within the 100 rules that Cloudflare accepts, also when the build has more than 98 prerendered pages, and says how many pages and files have no rule. The worker answers those: a file from the assets, a page by rendering it.

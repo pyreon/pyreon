@@ -101,6 +101,7 @@ describe('_routes.json excludes the pages the SSG pass already rendered', () => 
     // has to be asked: the app may answer it.
     const names = ['favicon.ico', 'robots.txt', 'site.webmanifest', 'sitemap.xml']
     expect((await buildAndReadRoutes()).exclude).toEqual(['/assets/*'])
+    expect(console.warn).not.toHaveBeenCalled()
     expect((await buildAndReadRoutes(undefined, names)).exclude).toEqual(['/assets/*', ...names.map((name) => `/${name}`)])
   })
 
@@ -109,6 +110,8 @@ describe('_routes.json excludes the pages the SSG pass already rendered', () => 
     const { include, exclude } = await buildAndReadRoutes({ paths }, ['robots.txt', 'humans.txt'])
     expect(include.length + exclude.length).toBe(100)
     expect(exclude.slice(0, 3)).toEqual(['/assets/*', '/robots.txt', '/posts/0'])
+    expect(console.warn).toHaveBeenCalledTimes(1)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('54 of the 152 prerendered pages and static files'))
   })
 
   it('DROPS an entry that is not an absolute path', async () => {
