@@ -398,12 +398,12 @@ describe('deep state — literal object/array initializers lower to signal(creat
     expect(r.code).toContain(`effect(() => { try { user() } catch {} if (flag()) user().n = 1 })`)
   })
 
-  it('a computed key follows the root and the key; `?.` is a step like `.`', () => {
+  it('a computed key and `?.` follow the root and the key, no path', () => {
     const r = P(
       `${HEADER}let m = state({ a: 1 })\nlet k = state('a')\nlet flag = state(false)\neffect(() => { if (flag) log(m[k], m?.a) })\n`,
     )!
     expect(r.code).toContain(`m()[k()]`)
-    expect(r.code).toContain(`{ try { k() } catch {} try { m().a } catch {} if (flag())`)
+    expect(r.code).toContain(`{ try { m() } catch {} try { k() } catch {} if (flag())`)
   })
 
   it('deep state is live in every JSX position (root reads become tracked calls)', () => {

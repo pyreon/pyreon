@@ -481,10 +481,9 @@ impl<'a> P<'a> {
         loop {
             let Some(s) = step else { return false };
             path.push(s);
-            cur = unwrap_ts(cur);
             (step, cur) = match cur {
-                Expression::StaticMemberExpression(m) => (Some(format!(".{}", m.property.name)), &m.object),
-                Expression::ComputedMemberExpression(m) => (self.static_key(&m.expression), &m.object),
+                Expression::StaticMemberExpression(m) => (Self::static_step(m), &m.object),
+                Expression::ComputedMemberExpression(m) => (self.computed_step(m), &m.object),
                 _ => break,
             };
         }
@@ -497,10 +496,15 @@ impl<'a> P<'a> {
         true
     }
 
-    /// `['a']` / `[0]` as a step of a path; None when the key is not static.
-    fn static_key(&self, key: &Expression<'a>) -> Option<String> {
-        let sp = key.span();
-        matches!(key, Expression::NumericLiteral(_) | Expression::StringLiteral(_))
+    /// `.a` as a step of a path; None behind `?.`.
+    fn static_step(m: &StaticMemberExpression<'a>) -> Option<String> {
+        (!m.optional).then(|| format!(".{}", m.property.name))
+    }
+
+    /// `['a']` / `[0]` as a step of a path; None behind `?.` or when the key is not static.
+    fn computed_step(&self, m: &ComputedMemberExpression<'a>) -> Option<String> {
+        let sp = m.expression.span();
+        (!m.optional && matches!(m.expression, Expression::NumericLiteral(_) | Expression::StringLiteral(_)))
             .then(|| format!("[{}]", self.slice(sp.start, sp.end)))
     }
 
@@ -2527,11 +2531,11 @@ impl<'a> P<'a> {
     }
 
     fn walk_static_member(&mut self, m: &StaticMemberExpression<'a>) {
-        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, Some(format!(".{}", m.property.name))));
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, Self::static_step(m)));
         self.walk_member(&m.object, None, recorded);
     }
     fn walk_computed_member(&mut self, m: &ComputedMemberExpression<'a>) {
-        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, self.static_key(&m.expression)));
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, self.computed_step(m)));
         self.walk_member(&m.object, Some(&m.expression), recorded);
     }
     /// Mirror of JS `walkMember`. `recorded`: the path as a whole is, so its

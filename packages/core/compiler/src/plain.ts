@@ -403,8 +403,9 @@ function plainPass(
    * without end. A path of a prop would also run what getters and libraries do
    * on the way (`sdk.editor.mount()`, `el.offsetHeight`).
    *
-   * False when nothing is recorded, or when a step is not static (a computed
-   * key): what it starts with is recorded on its own then.
+   * False when nothing is recorded, or when a step is not a plain static one (a
+   * computed key, `?.`, `user!`, `(user as User)`): what it starts with is
+   * recorded on its own then.
    */
   function recordPath(node: N): boolean {
     if (trackStack.length === 0) return false
@@ -412,11 +413,12 @@ function plainPass(
     let cur = node
     while (cur?.type === 'MemberExpression') {
       const key = cur.property
+      if (cur.optional) return false
       if (!cur.computed && key?.type === 'Identifier') path.unshift(`.${key.name}`)
       else if (cur.computed && key?.type === 'Literal' && (typeof key.value === 'number' || typeof key.value === 'string')) {
         path.unshift(`[${code.slice(key.start, key.end)}]`)
       } else return false
-      cur = unwrapTypeLayers(cur.object)
+      cur = cur.object
     }
     const kind = cur?.type === 'Identifier' ? lookup(cur.name)?.kind : undefined
     if (kind !== 'store') return false

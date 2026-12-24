@@ -148,7 +148,10 @@ async function run(code: string, world: (log: (v: unknown) => void) => World): P
   const inc: { run?: () => void } = {}
   const names = { signal, computed, effect, createStore, __plainSplitProps: splitProps, log, props, inc, ...own }
   // the JSX of an inner component only marks it as one; it is not rendered
-  const js = code.replace(/^import .*$/gm, '').replace(/return <i>.*?<\/i>/g, 'return null')
+  const js = code
+    .replace(/^import .*$/gm, '')
+    .replace(/return <i>.*?<\/i>/g, 'return null')
+    .replace(/!(?=\.)| as any/g, '')
   new Function(...Object.keys(names), `'use strict';\n${js}`)(...Object.values(names))
   await settle()
   for (const step of steps) {
@@ -256,6 +259,22 @@ const WRITES: Array<[string, string]> = [
   ['an await in the write itself', `function C({ cart }) { effect(async () => { log('run'); cart.n = (await tick(1)) + cart.n }) }`],
   ['state of another file: writes in one branch, reads in the other', `function C({ open }) { effect(() => { log('run'); if (open) shop.items = []; else show(shop.items.length) }) }`],
   ['state of another file: appends after an await', `function C({ id }) { effect(async () => { log('run'); const page = await tick(id); shop.items = [...shop.items, page] }) }`],
+  // Deep state of the file, spelled with `?.`, `!` or `as`: followed as a whole.
+  ...(
+    [
+      ['own?.items', 'open ? (own.items = []) : show(own?.items)'],
+      ['own?.items?.length', 'open ? (own.items = []) : show(own?.items?.length)'],
+      ['own!.items', 'open ? (own.items = []) : show(own!.items)'],
+      ['(own as any).items', 'open ? (own.items = []) : show((own as any).items)'],
+      ['own!.n, after an await', 'await tick(); own.n = own!.n + 1'],
+      ['own?.n, after an await', 'await tick(); own.n = own?.n + 1'],
+      ['(own as any).n, after an await', 'await tick(); own.n = (own as any).n + 1'],
+      ['own?.items ?? [], after an await', 'await tick(); own.items = [...(own?.items ?? []), 1]'],
+    ] as const
+  ).map(([label, body]): [string, string] => [
+    label,
+    `function C({ open, cart }) { let own = state({ n: 0, items: [] }); effect(async () => { log('run'); show(cart); ${body} }) }`,
+  ]),
   ['a derived that holds a store: appends after an await', `function C({ id, cart }) { const d = derived(cart); effect(async () => { log('run'); const page = await tick(id); d.items = [...d.items, page] }) }`],
 ]
 
@@ -295,9 +314,9 @@ describe('Plain Mode — the tracking prologue only reads', () => {
 
   for (const [label, component] of WRITES) {
     it(`never starts the effect again by what it writes: ${label}`, async () => {
-      const js = transformPlain(program(component), 'c.jsx', { knownSignals: ['shop'] })!
+      const js = transformPlain(program(component), 'c.tsx', { knownSignals: ['shop'] })!
       expect(await run(js.code, cartWorld)).toEqual(['run', 'run'])
-      if (nativePlain) expect(nativePlain(program(component), 'c.jsx', ['shop'])?.code).toBe(js.code)
+      if (nativePlain) expect(nativePlain(program(component), 'c.tsx', ['shop'])?.code).toBe(js.code)
     })
   }
 

@@ -101,7 +101,7 @@ Two escapes, both static and visible at the declaration:
 
 Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch or an `await` is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding and destructured prop the callback **statically mentions** in its own body: a conditional read is hoisted into a prologue read, so the subscription exists from the first run. A prop read behind a condition (`if (user) log(name)`) is followed from the start: the prologue reads it, never fails where your condition would have kept the read from running, and never calls a function, so a default like `size = measure()` runs only where you read it. A read in a nested function stays where it is; it belongs to whoever calls that function. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
 
-Deep state of the same file is followed by the key you read (`cart.items`). A prop, state from another file and a `derived` are followed as a whole: when `cart` is a prop and `cart.n` is read behind a condition or after an `await`, a change of `cart.n` alone does not start the effect. Read it at the top, before the condition or the `await`:
+Deep state of the same file is followed by the key you read (`cart.items`). A prop, state from another file and a `derived` are followed as a whole: when `cart` is a prop and `cart.n` is read after an `await`, or behind a condition that did not hold in the last run, a change of `cart.n` alone does not start the effect. Read it at the top, before the condition or the `await`:
 
 ```tsx
 effect(async () => {
