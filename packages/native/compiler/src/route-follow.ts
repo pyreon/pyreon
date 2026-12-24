@@ -447,13 +447,22 @@ export class Follower {
     const own = declaredAt(name, node, file)
     if (own?.parameter === true) {
       const values = valueOf(node, file)
-      if (values !== undefined) return values.forEach((it) => it.made === undefined && this.follow(it.node, it.file, use))
+      if (values !== undefined) {
+        for (const it of values) if (it.made === undefined) this.follow(it.node, it.file, use)
+
+        return rest(use) === use ? undefined : this.handed(node, file, use)
+      }
       // What a `catch` names is an error.
       if (isFunctionNode(own.node)) this.parameter(own.node, name, file, use)
 
       return
     }
-    if (own !== undefined) return this.declared(own.node, name, file, use)
+    if (own !== undefined) {
+      // What a pattern takes is known by its value: `const { list } = kit`, and `kit.list.push(f)` elsewhere.
+      if (rest(use) !== use && (own.node.id as AnyNode | undefined)?.type === 'ObjectPattern') this.handed(node, file, use)
+
+      return this.declared(own.node, name, file, use)
+    }
     const from = file.imported.get(name)
     if (from === undefined) return name === 'arguments' && !isCreated(use) ? this.cannotTell() : givenToGlobal(name, file).forEach((one) => this.heldUnder(one, use))
     const { home, unread } = exportHome(from, file)

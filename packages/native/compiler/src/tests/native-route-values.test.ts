@@ -49,6 +49,15 @@ describe('what `import()` gives a function through `then` is the module', () => 
     'of a file that exports `then`': ["() => import('./later').then((m: any) => m.go())", '', { '/app/later.ts': "import { need } from './api'\nconst calm = () => 1\nexport const then = (done: any) => done({ go: () => OWN() })" }],
   })
 
+  // What the file puts into it later counts too, as for a member read by its name.
+  const FILLED: Files = { '/app/rules.ts': "import { signal } from '@pyreon/reactivity'\nimport { need } from './api'\nconst calm = () => 1\nexport const list: any[] = []\nlist.push(OWN)\nexport const kit: any = { go: () => 1 }\nkit[String(1)] = OWN\nexport const current: any = signal(null)\ncurrent.set(OWN)" }
+  bothWays({
+    'a list that a pattern takes': ["() => import('./rules').then(({ list }) => { for (const act of list) act() })", '', FILLED],
+    'an object that a pattern takes': ["() => import('./rules').then(({ kit }) => kit[String(2)]())", '', FILLED],
+    'a signal that a pattern takes': ["() => import('./rules').then(({ current }) => current()())", '', FILLED],
+    'a list that a pattern takes from what `await` gives': ["async () => { const { list } = await import('./rules'); for (const act of list) act(); return 1 }", '', FILLED],
+  })
+
   it.each([
     ['is handed on', "() => import('./rules').then((m) => start(m))", 'const start = (m: any) => m.other()'],
     ['goes to a package', "() => import('./rules').then((m) => run(m))", "import { run } from 'runner'"],
