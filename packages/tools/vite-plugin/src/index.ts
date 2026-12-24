@@ -55,7 +55,7 @@ import {
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
-import { linkedSource, linkedSourcePlugin } from './linked-source'
+import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
 import {
@@ -797,7 +797,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // package's `browser` build: see `./server-condition`.
     configEnvironment(name, config, env) {
       const server = serverConditionFor(name, config, env)
-      if (name !== 'ssr' || !compatServer || isBuild) return server
+      if (isBuild) return server
+      const prebundle = linked.prebundle(() => _devServer?.environments[name])
+      if (name !== 'ssr' || !compatServer) return { ...server, optimizeDeps: { rolldownOptions: { plugins: [prebundle] } } }
       // Here the export conditions are known, the app's own ones too.
       const conditions = [...(config.resolve?.conditions ?? []), ...(server?.resolve?.conditions ?? [])]
 
@@ -806,7 +808,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         optimizeDeps: {
           include: compatServer.commonjs(conditions),
           exclude: Object.keys(COMPAT_ALIASES[compat!]),
-          rolldownOptions: { plugins: [requireToImport(compat!)] },
+          rolldownOptions: { plugins: [prebundle, requireToImport(compat!)] },
         },
       }
     },
@@ -933,7 +935,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         ssr: {
           noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
         },
-        worker: { plugins: () => [linkedSourcePlugin()] },
+        worker: { plugins: () => [linkedSourcePlugin(linked)] },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
           include: clientCommonjs(projectRoot),
@@ -1007,8 +1009,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // existing transform-time `recordSignalExports` /
     // `recordIslands` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
-    // stale entry. So watchChange only needs to handle `'delete'`.
+    // stale entry. So for these caches watchChange only needs to handle
+    // `'delete'`. What a linked package gives depends on every file.
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }) {
+      linked.forget()
       if (change.event !== 'delete') return
 
       // Leak-class C diagnostic — emit per handled delete event. Bounded
@@ -1103,7 +1107,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // @pyreon/compiler/diagnose" in any app that doesn't declare the compiler.
       if (importer === DEV_ERROR_PRINTER_ID && id === '@pyreon/compiler/diagnose') {
         const self = fileURLToPath(import.meta.url)
-        const resolved = (await linked(this, id, self)) ?? (await this.resolve(id, self, { skipSelf: true }))
+        const resolved = (await linked.resolve(this, id, self)) ?? (await this.resolve(id, self, { skipSelf: true }))
 
         return resolved?.id
       }
@@ -1120,7 +1124,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         importer &&
         _isPyreonWorkspaceFile(importer, pyreonWorkspaceDirCache)
       ) {
-        return linked(this, id, importer, how) // the real `@pyreon/core/jsx-runtime`
+        return linked.resolve(this, id, importer, how) // the real `@pyreon/core/jsx-runtime`
       }
 
       const target = _getCompatTarget(compat, id)
@@ -1130,10 +1134,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           this.warn(_unaliasedImportWarning(compat, id))
         }
 
-        return linked(this, id, importer, how)
+        return linked.resolve(this, id, importer, how)
       }
 
-      const resolved = (await linked(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
+      const resolved = (await linked.resolve(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
 
       return resolved?.id
     },
@@ -1228,6 +1232,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
           if (mod) _devServer.moduleGraph.invalidateModule(mod)
         }
+      }
+      // ── The files of linked packages in `new URL('…', import.meta.url)` ──
+      if ((isScript || isJsx) && mayHaveModuleUrl(code)) {
+        chain.edit(await linked.urls(this.environment, syntax))
+        code = chain.code
+        syntax = syntax.withCode(code)
       }
       // What an exit without further passes hands back.
       const output = (): { code: string; map: SourceMapLike | null } | undefined =>

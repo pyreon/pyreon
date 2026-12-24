@@ -1,12 +1,36 @@
-import { createIdResolver, type Environment, type Plugin, type Rollup } from 'vite'
-import { _isTruthyEnv } from './env'
+import { realpathSync } from 'node:fs'
+import { dirname, relative } from 'node:path'
+import { type Argument, Visitor } from 'oxc-parser'
+import { createIdResolver, type Environment, normalizePath, type Plugin, type Rollup } from 'vite'
 import { isInstalled } from './installed-packages'
+import { ModuleSyntax } from './module-syntax'
 import { bareSpecifierPackage } from './optional-peers'
+import { keepOutside, type PrebundlePlugin } from './prebundle-outside'
+import { SourceMapChain, type TextEdit } from './source-map-chain'
 
 type Resolver = ReturnType<typeof createIdResolver>
 type Options = Parameters<Rollup.PluginContext['resolve']>[2]
 type Context = Pick<Rollup.PluginContext, 'resolve'> & { environment?: Environment | undefined }
-type Resolve = (context: Context, id: string, importer: string | undefined, options?: Options) => Promise<Rollup.ResolvedId | null | undefined>
+
+/** Vite looks up the file of a `require()`, and that of a `new URL()`, by rules of its own. */
+const RULES = {
+  import: {},
+  require: { isRequire: true },
+  url: { extensions: [], tryIndex: false, preferRelative: true },
+}
+
+type Kind = keyof typeof RULES
+
+export interface LinkedSource {
+  /** The answer to an import. None means that Vite resolves it as ever. */
+  resolve(context: Context, id: string, importer: string | undefined, options?: Options): Promise<Rollup.ResolvedId | null | undefined>
+  /** `new URL('@acme/ui/work', import.meta.url)`: Vite looks this file up without asking a plugin, so its path is written in. */
+  urls(environment: Environment | undefined, syntax: ModuleSyntax): Promise<TextEdit[]>
+  /** An installed package that imports a linked one reads the file that the app reads: the dev server does not bundle it ahead. */
+  prebundle(environment: () => Environment | undefined): PrebundlePlugin
+  /** For each file that comes, changes or goes. */
+  forget(): void
+}
 
 /**
  * A package that is linked from a workspace gives the file that it exports under `bun`, its source by convention:
@@ -17,55 +41,133 @@ type Resolve = (context: Context, id: string, importer: string | undefined, opti
  * it that need the Bun runtime, as `react-dom/server` does, and would give them to a browser or to Node. So no environment
  * has the condition, and only a linked package is asked a second time, with it. That holds for the browser, the dev server
  * and each server bundle alike: all of them read one and the same file.
- *
- * No answer means that Vite resolves the import as ever. With `PYREON_DISABLE_LINKED_SOURCE` set, that is every import: a check
- * of what a workspace publishes reads the built files.
  */
-export function linkedSource(): Resolve {
-  const resolvers = new WeakMap<Environment, { plain: Resolver; source: Resolver }>()
-  const resolversOf = (environment: Environment) => {
-    let found = resolvers.get(environment)
-    if (!found) {
-      const { config } = environment
-      const conditions = [...config.resolve.conditions, 'bun']
-      found = { plain: createIdResolver(config), source: createIdResolver(config, { conditions }) }
-      resolvers.set(environment, found)
-    }
+export function linkedSource(): LinkedSource {
+  type Pair = { plain: Resolver; source: Resolver }
+  let resolvers = new WeakMap<Environment, Partial<Record<Kind, Pair>>>()
 
-    return found
+  const resolversOf = (environment: Environment, kind: Kind): Pair => {
+    const { config } = environment
+    const known = resolvers.get(environment) ?? {}
+    resolvers.set(environment, known)
+
+    return (known[kind] ??= {
+      plain: createIdResolver(config, RULES[kind]),
+      source: createIdResolver(config, { ...RULES[kind], conditions: [...config.resolve.conditions, 'bun'] }),
+    })
   }
 
-  return async (context, id, importer, options) => {
-    const { environment } = context
-    if (!environment || !(id.startsWith('#') || bareSpecifierPackage(id))) return undefined
-    // pyreon-lint-disable-next-line pyreon/no-secret-in-shared-module -- a Vite plugin runs only in Node; this file is never bundled for a client
-    if (_isTruthyEnv(process.env.PYREON_DISABLE_LINKED_SOURCE)) return undefined
-    const { plain, source } = resolversOf(environment)
-    // Vite throws for a file that is not there: a linked package need not be built.
+  // Vite's resolvers remember what they have looked up, also what was not there.
+  const forget = (): void => {
+    resolvers = new WeakMap()
+  }
+
+  /** The source `file` of a linked package, and the `usual` one that Vite would take: none when the package is not built. */
+  const sourceOf = async (environment: Environment, id: string, importer: string | undefined, kind: Kind) => {
+    if (!(id.startsWith('#') || bareSpecifierPackage(id))) return undefined
+    const { plain, source } = resolversOf(environment, kind)
+    // Vite throws for a file that is not there.
     const usual = await plain(environment, id, importer).catch(() => undefined)
-    if (usual && isInstalled(usual)) return undefined
+    if (usual && !isLinked(usual, environment)) return undefined
     const file = await source(environment, id, importer).catch(() => undefined)
-    if (!file || file === usual || isInstalled(file)) return undefined
+    // The file may be written later, and Vite does not watch for new ones outside its root.
+    if (!file && !usual) forget()
 
-    // An import that stays outside the bundle, or that another plugin answers, is not ours. What the dev server bundled ahead
-    // (`optimizeDeps.include`) comes from the built files, so it is no answer.
-    const skipSelf = { ...options, skipSelf: true }
-    const found = await context.resolve(id, importer, skipSelf).catch(() => null)
-    const ahead = environment.mode === 'dev' && found && environment.depsOptimizer?.isOptimizedDepFile(found.id)
+    return file && file !== usual && isLinked(file, environment) ? { file, usual } : undefined
+  }
 
-    return found && !ahead && (found.external || found.id !== usual) ? found : context.resolve(file, importer, skipSelf)
+  return {
+    async resolve(context, id, importer, options) {
+      const { environment } = context
+      if (!environment) return undefined
+      const source = await sourceOf(environment, id, importer, kindOf(options?.kind))
+      if (!source) return undefined
+
+      // An import that stays outside the bundle, or that another plugin answers, is not ours. What the dev server bundled
+      // ahead (`optimizeDeps.include`) comes from the built files, so it is no answer.
+      const skipSelf = { ...options, skipSelf: true }
+      const found = await context.resolve(id, importer, skipSelf).catch(() => null)
+      const ahead = environment.mode === 'dev' && found && environment.depsOptimizer?.isOptimizedDepFile(found.id)
+
+      return found && !ahead && (found.external || found.id !== source.usual) ? found : context.resolve(source.file, importer, skipSelf)
+    },
+
+    async urls(environment, syntax) {
+      // Vite leaves these URLs alone on a server.
+      if (environment?.config.consumer !== 'client') return []
+      const importer = syntax.id.split('?')[0]!
+      const edits: TextEdit[] = []
+      for (const { url, start, end } of moduleUrls(syntax)) {
+        const source = await sourceOf(environment, url, importer, 'url')
+        if (source) edits.push({ start, end, text: JSON.stringify(`./${normalizePath(relative(dirname(importer), source.file))}`) })
+      }
+
+      return edits
+    },
+
+    prebundle: (environment) =>
+      keepOutside('pyreon-linked-source', `Object.defineProperty({ ...all }, '__esModule', { value: true })`, async (id, importer, kind) => {
+        const own = environment()
+        if (!own || !importer || !isInstalled(importer)) return undefined
+
+        return (await sourceOf(own, id, importer, kindOf(kind)))?.file
+      }),
+
+    forget,
   }
 }
 
 /** The same for the bundle of a web worker, which has plugins of its own. */
-export function linkedSourcePlugin(): Plugin {
-  const resolve = linkedSource()
-
+export function linkedSourcePlugin(linked: LinkedSource): Plugin {
   return {
     name: 'pyreon-linked-source',
     enforce: 'pre',
     resolveId(id, importer, options) {
-      return resolve(this, id, importer, options)
+      return linked.resolve(this, id, importer, options)
+    },
+    async transform(code, id) {
+      if (!mayHaveModuleUrl(code)) return undefined
+      const chain = new SourceMapChain(code, id)
+      chain.edit(await linked.urls(this.environment, new ModuleSyntax(code, id)))
+
+      return chain.code === code ? undefined : { code: chain.code, map: chain.map() }
     },
   }
+}
+
+const kindOf = (kind: string | undefined): Kind => (kind === 'require-call' ? 'require' : 'import')
+
+/** By the real path. With `resolve.preserveSymlinks`, Vite answers with the link, which is in `node_modules` for each package. */
+function isLinked(file: string, { config }: Environment): boolean {
+  if (!config.resolve.preserveSymlinks) return !isInstalled(file)
+  try {
+    return !isInstalled(realpathSync(file.split('?')[0]!))
+  } catch {
+    return false // a module of the runtime, as `node:fs`
+  }
+}
+
+/** Whether `moduleUrls` can find something: a `new URL()` whose text starts like the name of a package. */
+export const mayHaveModuleUrl = (code: string): boolean => /\bnew\s+URL\s*\([^'"`]*['"`][^./'"`]/.test(code)
+
+/** The text of each `new URL('…', import.meta.url)`, but for the ones that `@vite-ignore` keeps as they are. */
+function moduleUrls({ code, program }: ModuleSyntax): { url: string; start: number; end: number }[] {
+  const urls: { url: string; start: number; end: number }[] = []
+  if (!program) return urls
+  new Visitor({
+    NewExpression({ callee, arguments: [first, base], start }) {
+      if (callee.type !== 'Identifier' || callee.name !== 'URL' || !first || !base) return
+      if (code.slice(base.start, base.end) !== 'import.meta.url' || code.slice(start, first.start).includes('@vite-ignore')) return
+      const url = textOf(first)
+      if (url) urls.push({ url, start: first.start, end: first.end })
+    },
+  }).visit(program)
+
+  return urls
+}
+
+function textOf(node: Argument): string | undefined {
+  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : undefined
+
+  return node.type === 'TemplateLiteral' && node.expressions.length === 0 ? (node.quasis[0]?.value.cooked ?? undefined) : undefined
 }

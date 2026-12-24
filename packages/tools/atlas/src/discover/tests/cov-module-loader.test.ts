@@ -8,7 +8,7 @@
  * here is that the project's own pipeline ran — and that the workspace
  * resolution tiers answer for the two callers that need them.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -75,6 +75,21 @@ describe('a Vite-backed loader', () => {
     const loader = await loaderFor(root, new Map(), [{ find: '~', replacement: join(root, 'src') }])
     const mod = await loader.load(file)
     expect((mod.Button as () => string)()).toBe('#333')
+  })
+
+  it('reads a linked framework package from the file that Node takes, not from its source', async () => {
+    const root = tempDir()
+    const exports = { bun: './src/index.ts', import: './lib/index.js' }
+    write(root, 'packages/reactivity/package.json', JSON.stringify({ name: '@pyreon/reactivity', type: 'module', exports }))
+    write(root, 'packages/reactivity/src/index.ts', "export const file: string = 'src'\n")
+    write(root, 'packages/reactivity/lib/index.js', "export const file = 'lib'\n")
+    mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
+    symlinkSync(join(root, 'packages/reactivity'), join(root, 'node_modules/@pyreon/reactivity'), 'dir')
+    const component = write(root, 'src/Button.tsx', "import { file } from '@pyreon/reactivity'\nexport const Button = () => file\n")
+    const loader = await loaderFor(root)
+
+    expect((await loader.load('@pyreon/reactivity')).file).toBe('lib')
+    expect(((await loader.load(component)).Button as () => string)()).toBe('lib')
   })
 
   it('resolves a WORKSPACE package by name, for any importer', async () => {

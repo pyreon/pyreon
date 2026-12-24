@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { build, createServer, type InlineConfig, type Plugin, type Rollup, type ViteDevServer } from 'vite'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import pyreon from '../index'
 
 const REPO = resolve(import.meta.dirname, '../../../../..')
@@ -25,17 +25,39 @@ const says = (text: string): string => `export const text = 'FILE ${text}'\n`
 
 beforeAll(() => {
   const entry = { bun: './src/index.ts', import: './dist/index.js' }
-  const exports = { '.': entry, './part': { bun: './src/part.ts' } }
+  const exports = {
+    '.': entry,
+    './part': { bun: './src/part.ts' },
+    './work': { bun: './src/work.ts', import: './dist/work.js' },
+    './text': { bun: './src/text.txt', import: './dist/text.txt' },
+  }
   write(linked, {
     'built/package.json': manifest('@acme/built', { exports }),
     'built/src/part.ts': `export const text: string = 'FILE part: src'\n`,
-    'built/src/index.ts': `export const text: string = 'FILE built: src'\n`,
-    'built/dist/index.js': says('built: dist'),
+    'built/src/index.ts': `export const text: string = 'FILE built: src'\nexport const one = { from: 'src' }\nexport default 'the default'\n`,
+    'built/src/work.ts': `const text: string = 'FILE work: src'\npostMessage(text)\n`,
+    'built/src/text.txt': 'FILE text: src',
+    'built/dist/index.js': `${says('built: dist')}export const one = { from: 'dist' }\n`,
+    'built/dist/work.js': `postMessage('FILE work: dist')\n`,
+    'built/dist/text.txt': 'FILE text: dist',
     'unbuilt/package.json': manifest('@acme/unbuilt', { exports, imports: { '#part': { bun: './src/part.ts', import: './dist/part.js' } } }),
     'unbuilt/src/index.ts': `import { part } from '#part'\nexport const text: string = part\n`,
     'unbuilt/src/part.ts': `export const part: string = 'FILE unbuilt: src'\n`,
     'no-source/package.json': manifest('@acme/no-source', { exports: { import: './dist/index.js' } }),
     'no-source/dist/index.js': says('no-source: dist'),
+    'two/package.json': manifest('@acme/two', { exports: { bun: './src/index.ts', import: './dist/index.js', require: './dist/index.cjs' } }),
+    'two/src/index.ts': `export const text: string = 'FILE two: src'\n`,
+    'two/dist/index.js': says('two: import'),
+    'two/dist/index.cjs': `exports.text = 'FILE two: require'\n`,
+    'wild/package.json': manifest('@acme/wild', { exports: { './*': { bun: './src/*.ts', import: './dist/*.js' } } }),
+    'wild/src/first.ts': says('first: src'),
+    'wild/dist/built.js': says('built: dist'),
+    'own/package.json': manifest('own', { exports: { './own.txt': { bun: './own.txt' } } }),
+    'own/own.txt': 'FILE own: package',
+    'deep/package.json': manifest('@acme/deep', { exports: { bun: './index.ts' } }),
+    'deep/index.ts': `export { text } from 'needed'\n`,
+    'deep/node_modules/needed/package.json': manifest('needed', { exports: './index.js' }),
+    'deep/node_modules/needed/index.js': says('needed: import'),
   })
   write(app, {
     'package.json': manifest('app', {}),
@@ -48,19 +70,33 @@ beforeAll(() => {
     'node_modules/no-browser/import.js': says('no-browser: import'),
     'node_modules/only-bun/package.json': manifest('only-bun', { exports: { bun: './bun.js' } }),
     'node_modules/only-bun/bun.js': says('only-bun: bun'),
+    'node_modules/uses-linked/package.json': manifest('uses-linked', { exports: './index.js' }),
+    'node_modules/uses-linked/index.js': `import { one } from '@acme/built'\n${says('uses-linked: import')}export const used = one\n`,
+    'node_modules/requires-linked/package.json': JSON.stringify({ name: 'requires-linked', version: '1.0.0', main: 'index.js' }),
+    'node_modules/requires-linked/index.js': `exports.text = 'FILE requires-linked: require'\nconst built = require('@acme/built')\nexports.required = built.one\nexports.usual = (built.__esModule ? built : { default: built }).default\n`,
+    'one.js': `export { one } from '@acme/built'\nexport { used } from 'uses-linked'\nexport { required, usual } from 'requires-linked'\n`,
+    'required.js': `import { text } from '@acme/two'\nconsole.log(text, require('@acme/two').text)\n`,
+    'own/own.txt': 'FILE own: text',
+    'deep.js': `export { text } from '@acme/deep'\n`,
+    'query.js': `import url from '@acme/built/text?url'\nconsole.log(url)\n`,
+    'url.js': [
+      `new Worker(new URL('@acme/built/work', import.meta.url), { type: 'module' })`,
+      'console.log(new URL(`@acme/built/text`, import.meta.url), new URL("own/own.txt", import.meta.url))',
+      `console.log(new URL(/* @vite-ignore */ '@acme/built/part', import.meta.url))`,
+    ].join('\n'),
     'part.js': `import { text } from '@acme/built/part'\nconsole.log(text)\n`,
     'only-bun.js': `import { text } from 'only-bun'\nconsole.log(text)\n`,
     'answered.js': `import { text as a } from '@acme/built'\nimport { text as b } from 'with-browser/not-there'\nconsole.log(a, b)\n`,
     'linked.js': `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'\nimport { text as c } from '@acme/no-source'\nconsole.log(a, b, c)\n`,
     'installed.js': `import { text as a } from 'with-browser'\nimport { text as b } from 'no-browser'\nconsole.log(a, b)\n`,
-    'worker.js': `import { text as a } from '@acme/built'\nimport { text as b } from 'with-browser'\npostMessage([a, b])\n`,
+    'worker.js': `import { text as a } from '@acme/built'\nimport { text as b } from 'with-browser'\npostMessage([a, b, new URL('@acme/built/text', import.meta.url).href])\n`,
     'page.js': `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })\n`,
   })
   mkdirSync(join(app, 'node_modules/@acme'))
-  for (const name of ['built', 'unbuilt', 'no-source']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  symlinkSync(join(linked, 'own'), join(app, 'node_modules/own'), 'dir')
 })
 
-afterEach(() => vi.unstubAllEnvs())
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 
 const marksIn = (code: string): string[] => [...new Set(code.match(/(?<=FILE )[\w-]+: \w+/g) ?? [])].sort()
@@ -73,10 +109,10 @@ async function built(entry: string, { plugins = [], ...config }: InlineConfig = 
     logLevel: 'silent',
     ...config,
     plugins: [pyreon(), ...plugins],
-    build: { write: false, rollupOptions: { input: join(app, entry) }, ...config.build },
+    build: { write: false, assetsInlineLimit: 0, rollupOptions: { input: join(app, entry) }, ...config.build },
   })) as Rollup.RollupOutput
 
-  return marksIn(output.map((file) => (file.type === 'chunk' ? file.code : String(file.source))).join('\n'))
+  return marksIn(output.map((file) => (file.type === 'chunk' ? file.code : Buffer.from(file.source).toString())).join('\n'))
 }
 
 const SERVER = { build: { ssr: true }, ssr: { noExternal: true } } as const
@@ -128,7 +164,7 @@ describe('a linked package', () => {
   })
 
   it('gives it to a web worker, which has a bundle of its own', async () => {
-    expect(await built('page.js')).toEqual(['built: src', 'with-browser: browser'])
+    expect(await built('page.js')).toEqual(['built: src', 'text: src', 'with-browser: browser'])
   })
 
   it('gives a path that it exports for its source only', async () => {
@@ -152,10 +188,92 @@ describe('a linked package', () => {
     expect(await built('answered.js', { plugins: [other] })).toEqual(['other: file'])
   })
 
-  it('gives its built files with PYREON_DISABLE_LINKED_SOURCE', async () => {
-    vi.stubEnv('PYREON_DISABLE_LINKED_SOURCE', '1')
-    await dev(app, {}, async ({ environments }) => {
-      expect((await environments.client.pluginContainer.resolveId('@acme/built', join(app, 'linked.js')))?.id).toBe(join(linked, 'built/dist/index.js'))
+  it('gives another file when the app names it in an alias', async () => {
+    const alias = { '@acme/built': join(linked, 'built/dist/index.js') }
+    expect(await built('linked.js', { ...SERVER, resolve: { alias } })).toEqual(['built: dist', 'no-source: dist', 'unbuilt: src'])
+  })
+
+  it('gives it to `require()` too, also when that has a built file of its own', async () => {
+    expect(await built('required.js')).toEqual(['two: src'])
+  })
+
+  it('gives it to `new URL()`, for a worker and for any other file', async () => {
+    expect(await built('url.js')).toEqual(['own: text', 'text: src', 'work: src'])
+    await dev(app, {}, async ({ environments: { client } }) => {
+      const code = (await client.transformRequest('/url.js'))?.code
+      expect(code).toContain(`/@fs${join(linked, 'built/src/work.ts')}?worker_file`)
+      expect(code).toContain(`/@fs${join(linked, 'built/src/text.txt')}`)
+      expect(code).toContain(`'@acme/built/part'`)
+    })
+  })
+
+  it('leaves `new URL()` as it is on a server', async () => {
+    await dev(app, {}, async ({ environments: { ssr } }) => {
+      expect((await ssr.transformRequest('/url.js'))?.code).toContain(`new URL('@acme/built/work', `)
+    })
+  })
+
+  it('is one with `resolve.preserveSymlinks` too', async () => {
+    const resolve = { preserveSymlinks: true }
+    expect(await built('linked.js', { resolve })).toEqual(SOURCE)
+    expect(await built('linked.js', { ...SERVER, resolve })).toEqual(SOURCE)
+    expect(await built('query.js', { resolve })).toEqual(['text: src'])
+    expect(await built('installed.js', { resolve })).toEqual(['no-browser: import', 'with-browser: browser'])
+  })
+
+  it('gives a source file that is written while the dev server runs', async () => {
+    // Without a watcher, Vite remembers no look-up. This one reports nothing by itself.
+    const watch = { ignored: ['**'] }
+    await dev(app, { server: { middlewareMode: true, hmr: false, ws: false, watch } }, async ({ environments: { client } }) => {
+      const fileOf = async (id: string) => (await client.pluginContainer.resolveId(id, join(app, 'main.js')).catch(() => null))?.id
+      expect(await fileOf('@acme/wild/first')).toBe(join(linked, 'wild/src/first.ts'))
+
+      // Vite reports no new file outside its root.
+      expect(await fileOf('@acme/wild/later')).toBeUndefined()
+      write(linked, { 'wild/src/later.ts': says('later: src') })
+      expect(await fileOf('@acme/wild/later')).toBe(join(linked, 'wild/src/later.ts'))
+
+      // One that it does report, and that has a built file.
+      expect(await fileOf('@acme/wild/built')).toBe(join(linked, 'wild/dist/built.js'))
+      write(linked, { 'wild/src/built.ts': says('built: src') })
+      await client.pluginContainer.watchChange(join(linked, 'wild/src/built.ts'), { event: 'create' })
+      expect(await fileOf('@acme/wild/built')).toBe(join(linked, 'wild/src/built.ts'))
+    })
+  })
+
+  // What the dev server bundles ahead reads the file that the app reads, so there is one copy.
+  describe('that an installed package imports', () => {
+    const include = ['uses-linked', 'requires-linked']
+
+    it('stays outside the pre-bundle for the browser', async () => {
+      await dev(app, { optimizeDeps: { noDiscovery: true, include } }, async ({ environments: { client } }) => {
+        await client.depsOptimizer?.scanProcessing
+        const deps = join(work, '.vite/deps')
+        const code = readdirSync(deps).filter((file) => file.endsWith('.js')).map((file) => readFileSync(join(deps, file), 'utf8')).join('\n')
+        expect(code).toContain('uses-linked: import')
+        expect(marksIn(code)).toEqual(['requires-linked: require', 'uses-linked: import'])
+        const urls = await Promise.all(['uses-linked.js', 'requires-linked.js'].map(async (file) => (await client.transformRequest(join(deps, file)))?.code))
+        for (const text of urls) expect(text).toContain(`"/@fs${join(linked, 'built/src/index.ts')}"`)
+        expect((await client.transformRequest('/linked.js'))?.code).toContain(`"/@fs${join(linked, 'built/src/index.ts')}"`)
+      })
+    })
+
+    it('and on the server, where the code runs', async () => {
+      await dev(app, { ssr: { noExternal: true, optimizeDeps: { include } } }, async (server) => {
+        const { one, used, required, usual } = await server.ssrLoadModule('/one.js')
+        expect(one).toEqual({ from: 'src' })
+        expect(used).toBe(one)
+        expect(required).toBe(one)
+        expect(usual).toBe('the default')
+      })
+    })
+  })
+
+  it('is searched for the packages that it needs, before the first request', async () => {
+    await dev(app, { optimizeDeps: { entries: ['deep.js'] } }, async ({ environments: { client } }) => {
+      await client.depsOptimizer?.scanProcessing
+      const { discovered = {}, optimized = {} } = client.depsOptimizer?.metadata ?? {}
+      expect(Object.keys({ ...discovered, ...optimized })).toContain('needed')
     })
   })
 })

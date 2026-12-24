@@ -370,9 +370,22 @@ A package of your own monorepo can export its source under `bun`, beside the bui
 }
 ```
 
-The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
+The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. The `url()` and `@import` of a stylesheet take the built file. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
 
-To build with the built files of your own packages instead, set the environment variable `PYREON_DISABLE_LINKED_SOURCE=1`.
+If a package of yours keeps a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example, a server that runs in Node gets that file too. Name the file that you want in an alias:
+
+```ts
+import { fileURLToPath } from 'node:url'
+
+export default defineConfig({
+  plugins: [pyreon()],
+  resolve: {
+    alias: { '@acme/db': fileURLToPath(new URL('../db/dist/node.js', import.meta.url)) },
+  },
+})
+```
+
+The real path of a package decides: one is linked when that path has no `node_modules` in it. In a workspace that lies below a folder of that name, each package counts as installed.
 
 On the dev server, every `@pyreon/*` package of your app is left out of Vite's dependency pre-bundling (`optimizeDeps.exclude`). Vite then does not convert a CommonJS library that such a package brings to the browser, so the plugin names those in `optimizeDeps.include`: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`. Your own entries in both lists are kept.
 

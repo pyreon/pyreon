@@ -175,18 +175,18 @@ export async function createModuleLoader(
         }
       : undefined
 
-  // Node takes the built files of `@pyreon/*`, and this process holds them already. The Pyreon plugin reads a package that is
-  // linked from a workspace from its source, which would be a second copy of the framework, so this answers before it. Under
-  // Bun both take the source.
-  let asHost: ReturnType<ViteModule['createIdResolver']> | undefined
-  const hostCopy = {
-    name: 'atlas:host-copy',
+  // The framework is the copy of the project, in the files that Node takes: the built ones. The Pyreon plugin reads a package
+  // that is linked from a workspace from its source. Atlas runs with the built files, so in that workspace this would be the
+  // framework twice, and the answer comes from here. Under Bun both take the source.
+  let asNode: ReturnType<ViteModule['createIdResolver']> | undefined
+  const projectCopy = {
+    name: 'atlas:project-copy',
     enforce: 'pre' as const,
     resolveId(this: { environment: Environment }, id: string, importer?: string): Promise<string | undefined> | undefined {
       if (!id.startsWith('@pyreon/')) return undefined
-      asHost ??= createIdResolver(this.environment.config)
+      asNode ??= createIdResolver(this.environment.config)
 
-      return asHost(this.environment, id, importer)
+      return asNode(this.environment, id, importer)
     },
   }
 
@@ -250,7 +250,7 @@ export async function createModuleLoader(
     //      a `bun` export resolves exactly as before.
     // The workspace resolver is `enforce: 'pre'`, so it answers before Vite's
     // own resolution reaches `node_modules` and finds nothing.
-    plugins: [workspaceResolver, isBun ? undefined : hostCopy, plugin],
+    plugins: [workspaceResolver, isBun ? undefined : projectCopy, plugin],
   })
 
   return {
