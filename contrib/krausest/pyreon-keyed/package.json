@@ -22,12 +22,12 @@
     "url": "https://github.com/krausest/js-framework-benchmark.git"
   },
   "dependencies": {
-    "@pyreon/core": "0.59.0",
-    "@pyreon/reactivity": "0.59.0",
-    "@pyreon/runtime-dom": "0.59.0"
+    "@pyreon/core": "0.59.1",
+    "@pyreon/reactivity": "0.59.1",
+    "@pyreon/runtime-dom": "0.59.1"
   },
   "devDependencies": {
-    "@pyreon/vite-plugin": "0.59.0",
+    "@pyreon/vite-plugin": "0.59.1",
     "vite": "8.3.8"
   }
 }

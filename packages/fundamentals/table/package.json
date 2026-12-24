@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/table",
-  "version": "0.59.1",
+  "version": "0.60.0",
   "description": "Pyreon adapter for TanStack Table",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/table#readme",
