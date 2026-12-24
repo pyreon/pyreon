@@ -459,7 +459,10 @@ export class Follower {
     }
     if (own !== undefined) {
       // What a pattern takes is known by its value: `const { list } = kit`, and `kit.list.push(f)` elsewhere.
-      if (rest(use) !== use && (own.node.id as AnyNode | undefined)?.type === 'ObjectPattern') this.handed(node, file, use)
+      if ((own.node.id as AnyNode | undefined)?.type === 'ObjectPattern') {
+        for (const it of valueOf(node, file) ?? []) if (it.made === undefined) this.follow(it.node, it.file, use)
+        if (rest(use) !== use) this.handed(node, file, use)
+      }
 
       return this.declared(own.node, name, file, use)
     }

@@ -108,7 +108,7 @@ function withScope<T>(fn: () => T): { result: T; empty: boolean; stop: () => voi
   const prev = getCurrentScope()
   setCurrentScope(scope)
   try {
-    return { result: fn(), empty: scope._isEmpty(), stop: () => scope.stop() }
+    return { result: fn(), empty: scope._isEmpty(), stop: () => scope.dispose() }
   } finally {
     setCurrentScope(prev)
   }

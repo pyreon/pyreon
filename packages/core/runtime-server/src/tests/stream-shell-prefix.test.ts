@@ -156,6 +156,20 @@ describe('renderToStream interleave', () => {
     expect(calls[0]).toBe('prefix')
   })
 
+  it('is told which call is the last one, once everything has rendered', async () => {
+    const Child = (async () => h('p', null, 'late')) as unknown as ComponentFn
+    const last: boolean[] = []
+    const stream = renderToStream(h('main', null, h(Suspense, { fallback: 'fb' }, h(Child, null))), {
+      interleave: (isLast) => {
+        last.push(isLast)
+        return ''
+      },
+    })
+    for await (const _ of stream) void _
+    expect(last.length).toBeGreaterThan(1)
+    expect(last.indexOf(true)).toBe(last.length - 1)
+  })
+
   it('unset hooks leave the stream byte- and chunk-identical', async () => {
     const read = async (s: ReadableStream<Uint8Array<ArrayBuffer>>) => {
       const r = s.pipeThrough(new TextDecoderStream()).getReader()

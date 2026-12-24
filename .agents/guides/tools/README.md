@@ -126,17 +126,16 @@ OpenAPI 3.x in; `@pyreon/validate` schemas, `@pyreon/http` endpoints, `@pyreon/q
 - Testing-Library parity: `render` / `screen` / `cleanup`, the full query families, `fireEvent`, `waitFor` / `waitForElementToBeRemoved`, `renderHook`.
 - `fireEvent` dispatches real bubbling events through Pyreon's delegation root.
 - `renderHook` runs the hook once; `rerender` updates the reactive props signal.
-- jest-dom matchers via `@pyreon/testing/matchers`; the `/vitest` setup file adds auto-cleanup + matchers.
+- jest-dom matchers via `@pyreon/testing/matchers`; the `/vitest` setup file adds the matchers and, after each test, `cleanup()` + `resetScope('test')` (every loaded package drops its state, `@pyreon/ambient/testing` included).
+- `render(ui, { wrap: [...] })` / `renderHook(hook, { wrap })`: one list of `Wrapper`s, `(children) => VNodeChild`, first one outermost. The `withX()` helpers return one that also carries its handles (`router`, `client`, `setMode`).
 - Pyreon-specific matchers: `expectSignal` / `expectEffect` (fire counts, re-runs) and `expectGarbageCollected` / `expectNoReactiveLeak`.
 - Subpaths gated on optional peers, not re-exported from the main entry:
   - `/form` — `renderForm`, `fillForm` / `submitForm` by accessible label through real events, `expectForm`;
-  - `/ui` — `renderWithTheme` + reactive `setMode`, `expectComputedStyle` (real-browser territory);
-  - `/router` — `renderWithRouter` is async and settles the initial route via `router.preload`; its router defaults to `mode: 'memory'` (no `location` writes between tests), so `useLoaderData` is populated on first render; `navigate()` resolves post-commit; `expectRouter.toBeAt` matches a pattern or a concrete path;
-  - `/store` — `installStoreReset` / `withFreshStore`;
-  - `/i18n` — `renderWithI18n` + `setLocale`;
-  - `/toast` — `expectToast` / `findToast` / `clearToasts` (store-level, string messages only);
-  - `/query` — `renderWithQueryClient` / `createTestQueryClient` (retry off, `gcTime: Infinity`).
-- Every harness takes `wrapper` for provider composition.
+  - `/ui` — `withTheme` + reactive `setMode`, `expectComputedStyle` (real-browser territory);
+  - `/router` — `withRouter` is async and settles the initial route via `router.preload`; its router defaults to `mode: 'memory'` (no `location` writes between tests), so `useLoaderData` is populated on first render; `navigate()` resolves post-commit; `expectRouter.toBeAt` matches a pattern or a concrete path;
+  - `/i18n` — `withI18n` + `setLocale`;
+  - `/toast` — `expectToast` / `findToast` (store-level, string messages only);
+  - `/query` — `withQueryClient` / `createTestQueryClient` (retry off, `gcTime: Infinity`).
 - Conventions: fluent assertions (`expectForm(form).toBeValid()`), never `expect.extend`; wraps `@testing-library/dom` + `jest-dom`.
 - Browser package. Distinct from the private `@pyreon/test-utils` (framework-internal helpers).
 
@@ -158,7 +157,7 @@ A new tool or command that reports "clean" for source text must do the same.
 - `pyreon new [name] [--native]` — delegates to `npx @pyreon/create-zero@latest` (or `@pyreon/create-multiplatform@latest` with `--native`); other args pass through; `--dry-run` prints the command.
 - `pyreon mcp [args]` — delegates to `npx @pyreon/mcp` without `@latest`, so a project-local `@pyreon/mcp` (matching the installed Pyreon version) wins. Inherits stdio. `--dry-run` passes through.
 - `pyreon plain [paths] [--write] [--json]` — Plain Mode readiness report (per-file convertibility, each declined shape named, histogram). `--write` applies the classic → plain codemod. No paths → whole tree under cwd.
-- `pyreon lint` (forwards every `pyreon-lint` flag via `runCli`), `pyreon info` (env + `@pyreon/*` version skew), `pyreon upgrade` (align versions, then run the versioned codemods the upgrade crosses — `packages/tools/cli/src/codemods`; a `@pyreon/zero` minor changeset must carry `Upgrade: none | codemod <id> | manual — <reason>`, gated by `check-breaking-changeset-codemod`).
+- `pyreon lint` (forwards every `pyreon-lint` flag via `runCli`), `pyreon info` (env + `@pyreon/*` version skew), `pyreon upgrade` (align versions, then run the versioned codemods the upgrade crosses — `packages/tools/cli/src/codemods`; a `@pyreon/zero` minor changeset must carry `Upgrade: none | codemod <id> | manual — <reason>`, and every codemod needs a row in the table of `docs/src/content/docs/cli.md`; `check-breaking-changeset-codemod` checks both).
 - `pyreon atlas`, `pyreon lathe`, `pyreon loom` forward to those tools.
 - A command that takes paths names the ones that do not exist with `reportMissing` (`@pyreon/ansi`), and with `missingAnnotations` for GitHub. A command that gates (`check`, `lint`) also ends with exit code 1; a report (`plain`) does not.
 - Every command exits through `exitAfterFlush(code)` (`@pyreon/ansi`), never a bare `process.exit` after printing: on a pipe that cut `--json` reports off at 64 KiB (#4799). Reports (`--json`, doctor, check, plain, lint) print through `writeOut(text)`, not `console.log`, which Bun truncates on a full pipe; tests that capture with a `console.log` spy add `stdoutToConsoleLog()` (`cli/src/tests/stdout-to-console.ts`). Hand-written bins (`pyreon-lint`, `atlas`, `pyreon-native`) import it from their own `lib/`. Locked by `cli/src/tests/no-bare-exit-after-output.test.ts`.

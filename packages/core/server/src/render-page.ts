@@ -36,7 +36,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _appComponent } from '@pyreon/core/internal'
+import { _appComponent, _Page } from '@pyreon/core/internal'
 import { renderWithHead } from '@pyreon/head/ssr'
 import type { Router } from '@pyreon/router'
 import {
@@ -49,9 +49,11 @@ import {
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
-import { _requestFallbackStatus, _requestShowedFallback } from '@pyreon/runtime-server/internal'
+import { _requestCaughtError, _requestShowedFallback } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals } from './locals'
+import { navigationAnswer, pageRenderedWhole, pageStatus } from './page-status'
 import { markGatedPage } from './route-gate'
+import { queryOf, storedQueryTag } from './stored-query'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 
 /**
@@ -150,6 +152,12 @@ export interface RenderPageOptions {
    */
   bailOnUnmatched?: boolean
   /**
+   * The page is stored and answered for every address of its path (a
+   * prerender, a page cache): it states the query of `path` in its head, so
+   * the browser hydrates it at that query and then goes to the address bar's.
+   */
+  stored?: boolean
+  /**
    * Called once the preload (lazy route components and loaders) has settled,
    * just before the render. Zero's dev SSR uses it to tell a loader failure
    * from a render failure.
@@ -164,7 +172,9 @@ export type RenderPageResult =
   | { kind: 'unmatched' }
   /**
    * A guard or route middleware threw `notFound()` during preload (the
-   * initial navigation). Nothing rendered; callers answer a bare 404
+   * initial navigation) and the app has no not-found page for it (with one,
+   * the not-found page above the denier renders, status 404: #5114).
+   * Nothing rendered; callers answer a bare 404
    * (`createHandler`), record the path as not prerendered (SSG). A loader's
    * `notFound()` never produces this (it renders the not-found page), and a
    * `notFound()` thrown while RENDERING is an ordinary render failure.
@@ -191,13 +201,20 @@ export type RenderPageResult =
        */
       loaderScript: string
       /**
-       * 404 when the router resolved via the `notFoundComponent` fallback —
-       * an unmatched URL, or a matched route whose loader threw `notFound()` —
-       * or when a `NotFoundBoundary` caught a component's `notFound()`; 500
+       * 403 when a guard or route middleware refused the page (`false`): the
+       * router view is empty. 404 when no route has the address, with or
+       * without a not-found page to show for it, when a loader threw
+       * `notFound()`, or when a `NotFoundBoundary` caught a component's; 500
        * when a route's `errorComponent` stands in for the page because it
-       * threw (`_requestFallbackStatus`); else 200.
+       * threw; else 200 (`page-status.ts`).
        */
       status: number
+      /**
+       * A guard or route middleware decided this answer: it refused the page
+       * (403), or threw `notFound()` and the not-found page above it rendered
+       * (404). It is for this visitor and this moment: send it `no-store`.
+       */
+      denied: boolean
       /**
        * An `<ErrorBoundary>` rendered its fallback in place of a child that
        * threw (#5185). The page is complete and answers its status, but it
@@ -205,6 +222,12 @@ export type RenderPageResult =
        * reads the request's mark) does not store it.
        */
       showedFallback: boolean
+      /**
+       * The first error a boundary caught while the page rendered, or `null`.
+       * With `showedFallback` it says why the page shows a fallback: `null`
+       * means that the app answered `notFound()`.
+       */
+      caughtError: { error: unknown } | null
       /**
        * Source-module ids (`component._hmrId`) of the matched chain's lazy
        * components — the SSG plugin maps these onto the client manifest for
@@ -275,7 +298,7 @@ export async function renderPage(
     ) {
       return { kind: 'unmatched' as const }
     }
-    const status: 200 | 404 = resolved?.isNotFound === true ? 404 : 200
+    const { status, denied } = navigationAnswer(router)
 
     const app = h(
       RouterProvider as unknown as ComponentFn,
@@ -294,9 +317,13 @@ export async function renderPage(
       = typeof rawNonce === 'string' && rawNonce ? rawNonce.replace(/["'<>\s]/g, '') : undefined
     const nonceAttr = cspNonce ? ` nonce="${cspNonce}"` : ''
 
+    // An islands-only page is static HTML plus its islands: the browser never
+    // starts the app on it. What only a hydrating app reads is left out below.
+    const islandsOnly = isIslandsOnlyMeta(resolved?.meta)
+
     let rendered: Awaited<ReturnType<typeof renderWithHead>>
     try {
-      rendered = await renderWithHead(app, { nonce: cspNonce })
+      rendered = await renderWithHead(h(_Page, { islandsOnly }, app), { nonce: cspNonce })
     } catch (err) {
       // A `redirect()` thrown by a component while it renders (no
       // `<ErrorBoundary>` takes one) is answered like a loader's.
@@ -307,11 +334,10 @@ export async function renderPage(
       throw err
     }
     const { html: appHtml, head: renderedHead, htmlAttrs, bodyAttrs } = rendered
-    // An islands-only page is static HTML plus its islands: the browser never
-    // starts the app on it. Mark it (the client entry reads the marker before
-    // loading anything) and leave out what only a hydrating app reads.
-    const islandsOnly = isIslandsOnlyMeta(resolved?.meta)
-    const head = islandsOnly ? `${ISLANDS_ONLY_MARKER}\n${renderedHead}` : renderedHead
+    // Mark an islands-only page: the client entry reads the marker before
+    // loading anything.
+    const marker = islandsOnly ? ISLANDS_ONLY_MARKER : options.stored ? storedQueryTag(queryOf(path)) : ''
+    const head = marker ? `${marker}\n${renderedHead}` : renderedHead
 
     // Styler (or any CSS-in-JS) tag goes BEFORE @pyreon/head's tags so the
     // cascade orders correctly against user-added <style>/<link> tags. An
@@ -344,13 +370,18 @@ export async function renderPage(
         ? `<script${nonceAttr}>window.__PYREON_LOADER_DATA__=${stringifyLoaderDataForScript(loaderData)}</script>`
         : ''
 
-    // Server-to-browser state (`@pyreon/store` today): what the request's
-    // transfer producers hold once the render is done, inside the request's
-    // context so it can only be this request's, and only for a chain the
-    // guards approved (as loader data). Nothing registered (an app without
-    // stores) → `''`. Appended to loaderScript so every consumer
-    // (handler / SSG / dev) writes it with no caller change.
-    if (routeChainApproved(router)) loaderScript += createTransferWriter(nonceAttr, false)()
+    // Server-to-browser state (`@pyreon/store`, `@pyreon/query`): what the
+    // transfer producers hold for this request once the render is done, inside
+    // the request's context so it can only be this request's, and only for a
+    // chain the guards approved (as loader data). Nothing registered (an app
+    // without those packages) → `''`. Appended to loaderScript so every
+    // consumer (handler / SSG / dev) writes it with no caller change.
+    if (routeChainApproved(router)) {
+      loaderScript += createTransferWriter(nonceAttr)({
+        complete: pageRenderedWhole(status),
+        loaderData,
+      })
+    }
 
     // Store state stays on an islands-only page (above): islands that share
     // a store read it. The route's modules do not: nothing loads them.
@@ -368,21 +399,11 @@ export async function renderPage(
       bodyAttrs,
       loaderScript,
       status: pageStatus(status),
+      denied,
       showedFallback: _requestShowedFallback(),
+      caughtError: _requestCaughtError() ?? null,
       routeModules,
       hydrate: islandsOnly ? ('islands' as const) : ('app' as const),
     }
   }, { request: options.request })
-}
-
-/**
- * The page's status once it rendered: the router's (`404` for its not-found
- * state), raised by a boundary that showed its fallback and asks for one (a
- * route's error page 500, a `NotFoundBoundary` 404). Exported for the stream
- * handler, which decides it once the shell rendered.
- */
-export function pageStatus(routerStatus: number): number {
-  const fallback = _requestFallbackStatus()
-
-  return fallback !== undefined && fallback > routerStatus ? fallback : routerStatus
 }

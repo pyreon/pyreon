@@ -597,7 +597,7 @@ is followed only through `subscribe`.
 import { effect } from '@pyreon/reactivity'
 import { untrack } from '@pyreon/svelte-compat'
 
-effect(() => save(document(), untrack(() => user()))) // runs again for `document` only
+effect(() => save(draft(), untrack(() => user()))) // runs again for `draft` only
 ```
 
 ## Context
@@ -859,7 +859,9 @@ Runes are compiler syntax, so there is nothing to import. For state that a compa
 let count = $state(0)
 let doubled = $derived(count * 2)
 $effect(() => console.log(doubled))
+```
 
+```ts
 // Here
 const count = writable(0)
 const doubled = derived(count, (n) => n * 2)

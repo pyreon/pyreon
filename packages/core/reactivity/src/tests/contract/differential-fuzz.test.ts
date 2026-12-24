@@ -343,7 +343,7 @@ interface Stats {
    */
   extraEffectRuns: number
   /**
-   * Subscriptions left after `scope.stop()` in a case that had an extra run:
+   * Subscriptions left after `scope.dispose()` in a case that had an extra run:
    * a nested duplicate first run of an effect overwrites its inner-effect list
    * and the first inner effect is never disposed (B3).
    */
@@ -1294,7 +1294,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
     }
   }
 
-  // ─── teardown: scope.stop() disposes everything it owns (C12) ───
+  // ─── teardown: scope.dispose() disposes everything it owns (C12) ───
   try {
     for (const rec of recs.values()) {
       if (!rec.alive) continue
@@ -1312,7 +1312,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
         rec.inner.pending = []
       }
     }
-    scope.stop()
+    scope.dispose()
     for (const rec of recs.values()) {
       if (rec.log.join() !== rec.expectLog.join())
         fail(
@@ -1338,7 +1338,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
           if (!STRICT && extraInCase) stats.leakAfterExtraRun++
           else
             fail(
-              `seed ${c.seed} teardown: signal ${i} keeps ${count} subscriber(s) after scope.stop()`,
+              `seed ${c.seed} teardown: signal ${i} keeps ${count} subscriber(s) after scope.dispose()`,
             )
         }
       }

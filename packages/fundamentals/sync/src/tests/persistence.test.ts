@@ -5,7 +5,7 @@
 // `IndexeddbPersistence` class to a minimal stub and assert the WRAPPER's own
 // logic: it constructs the provider with (dbName, yDoc), exposes a `whenSynced`
 // that resolves to `undefined` (mapped off the provider's), and forwards
-// `destroy()`. This exercises the real `persistViaIndexedDB` + both inline
+// `dispose()`. This exercises the real `persistViaIndexedDB` + both inline
 // closures — the only Pyreon code in the module.
 import { describe, expect, it, vi } from 'vitest'
 
@@ -43,15 +43,15 @@ describe('persistViaIndexedDB', () => {
     const synced = await persist.whenSynced
     expect(synced).toBeUndefined()
 
-    doc.destroy()
+    doc.dispose()
   })
 
   it('forwards destroy() to the provider', async () => {
     const doc = createYjsDoc()
     const before = destroyCalls
     const persist = persistViaIndexedDB(doc, 'doc-2')
-    await persist.destroy()
+    await persist.dispose()
     expect(destroyCalls).toBe(before + 1)
-    doc.destroy()
+    doc.dispose()
   })
 })

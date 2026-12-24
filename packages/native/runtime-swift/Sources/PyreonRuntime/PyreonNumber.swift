@@ -318,6 +318,14 @@ public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String {
     return pyreonNumberString(v)
 }
 
+/// A text made of several parts, `a + "|" + b + "|" + c` on the web.
+///
+/// Every part is an argument of a fixed type, so the type checker solves each one alone. As operands of `+` they are one
+/// expression, and with a closure in one of them it gives up ("unable to type-check this expression in reasonable time").
+public func pyreonText(_ parts: String...) -> String {
+    parts.joined()
+}
+
 /// A value that is always absent — the result of a helper whose every return is `null` / `undefined`, typed `Never?` —
 /// as an optional of the type its position needs (`pyreonAbsent(maybe(1)) ?? "none"`, an optional argument or prop, a
 /// ternary arm). The helper call has already run: its result is the argument.

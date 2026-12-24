@@ -53,7 +53,7 @@
     "./json-schema": {
       "bun": "./src/json-schema.ts",
       "import": "./lib/json-schema.js",
-      "types": "./lib/json-schema.d.ts"
+      "types": "./lib/types/json-schema.d.ts"
     },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",

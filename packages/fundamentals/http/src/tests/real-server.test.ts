@@ -255,7 +255,7 @@ describe('real HTTP — the failure paths', () => {
 
   it('reports a connection failure to a dead port as NetworkError', async () => {
     // Port 1 on loopback refuses immediately on every platform we target.
-    const dead = createHttp({ baseUrl: 'http://127.0.0.1:1', timeout: 2000 })
+    const dead = createHttp({ baseUrl: 'http://127.0.0.1:1', timeoutMs: 2000 })
     const error = await dead.get('/x').catch((e: unknown) => e)
     expect((error as Error).name).toBe('NetworkError')
   })
@@ -263,13 +263,13 @@ describe('real HTTP — the failure paths', () => {
 
 describe('real HTTP — cancellation and deadlines', () => {
   it('times out a genuinely slow endpoint', async () => {
-    const error = await api().get('/slow', { timeout: 50 }).catch((e: unknown) => e)
+    const error = await api().get('/slow', { timeoutMs: 50 }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TimeoutError)
   })
 
   it('aborts an in-flight request through the caller signal', async () => {
     const controller = new AbortController()
-    const promise = api().get('/slow', { signal: controller.signal, timeout: 5000 })
+    const promise = api().get('/slow', { signal: controller.signal, timeoutMs: 5000 })
     setTimeout(() => controller.abort(), 20)
 
     const error = await promise.catch((e: unknown) => e)
@@ -278,7 +278,7 @@ describe('real HTTP — cancellation and deadlines', () => {
   })
 
   it('completes normally when the deadline is generous', async () => {
-    expect(await api().get('/slow', { timeout: 5000 }).json()).toEqual({ slow: true })
+    expect(await api().get('/slow', { timeoutMs: 5000 }).json()).toEqual({ slow: true })
   })
 })
 
@@ -354,14 +354,14 @@ describe('real HTTP — endpoints end to end', () => {
 
 describe('real HTTP — abort and timeout cover the BODY, not just the headers', () => {
   it('a timeout that fires while the body streams rejects with TimeoutError', async () => {
-    await expect(api({ timeout: 150 }).get('/slow-body').json()).rejects.toBeInstanceOf(
+    await expect(api({ timeoutMs: 150 }).get('/slow-body').json()).rejects.toBeInstanceOf(
       TimeoutError,
     )
   })
 
   it('aborting while the body streams rejects with AbortError', async () => {
     const controller = new AbortController()
-    const body = api({ timeout: false }).get('/slow-body', { signal: controller.signal }).text()
+    const body = api({ timeoutMs: false }).get('/slow-body', { signal: controller.signal }).text()
     setTimeout(() => controller.abort(), 50)
     await expect(body).rejects.toBeInstanceOf(AbortError)
   })

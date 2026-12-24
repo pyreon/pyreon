@@ -791,7 +791,7 @@ describe('TransitionGroup — FLIP move animation', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h('span', { class: 'flip-item' }, item.label),
       }),

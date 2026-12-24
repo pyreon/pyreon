@@ -1400,7 +1400,7 @@ export function nativeLoweredHooks(
  * Control-flow components from `@pyreon/core` that do NOT lower to native.
  *
  * `<Show>`, `<For>`, `<Suspense>` and `<ErrorBoundary>` do — they type-check
- * against the Swift stubs today. These four do not: they fall through to the
+ * against the Swift stubs today. These do not: they fall through to the
  * generic component emit, which reproduces the tag verbatim as
  * `Switch { Match(when: …) { … } }` or `Portal { … }`. SwiftUI has no such
  * view and neither does PyreonRuntime, so the native build fails with
@@ -1424,6 +1424,10 @@ const UNLOWERED_CONTROL_FLOW: ReadonlyMap<string, string> = new Map([
   ],
   ['Portal', 'native uses sheets/dialogs, a different model — use `<Modal>`'],
   ['Index', 'use `<For each={…} by={…}>`, which lowers to ForEach/LazyColumn'],
+  [
+    'Async',
+    'read the source yourself: `<Show when={() => q.data() !== undefined} fallback={…}>`, and `q.error()` in the fallback for a failure',
+  ],
 ])
 
 /**
@@ -4860,7 +4864,10 @@ function tryPluginTopLevel(node: AnyNode, ctx: ParseCtx): ExtModuleItem | undefi
     const spec = runPluginHook(owner, 'topLevel', () =>
       recognize(node as AstNode, moduleParseContextFor(ctx, owner, node as AstNode)),
     )
-    if (spec !== undefined) return stampModuleItem(registry, owner, spec)
+    if (spec === undefined) continue
+    if (spec.noValue !== undefined) ctx.refusals.push({ names: [spec.name], message: `\`${spec.name}\` is read here, and nothing declares it natively:`, reasons: [spec.noValue] })
+
+    return stampModuleItem(registry, owner, spec)
   }
 
   return undefined
@@ -6249,13 +6256,14 @@ const ownSource = (ctx: ParseCtx): RouteSource => (ctx.routeSource ??= routeSour
 const EXIT_FIELDS: ReadonlyMap<string, string> = new Map([
   ['loader', 'a native page opens whatever its loader does'],
   ['serverLoader', 'no server runs beside a native app, so the page opens without it'],
-  ['validateSearch', 'it does not run on iOS/Android, so the page opens with the query as it is in the URL'],
+  ['search', 'it does not run on iOS/Android, so the page opens with the query as it is in the URL'],
 ])
 
 /** Fields of a route that change what it shows and have no native form, each with what to do about it. */
 const LEFT_OUT_FIELDS: ReadonlyMap<string, string> = new Map([
   ['serverLoader', 'no server runs beside a native app. Fetch the data in the page instead.'],
-  ['validateSearch', 'the page reads the query as it is in the URL. Check the values where the page reads them.'],
+  ['search', 'the page reads the query as it is in the URL. Check the values where the page reads them.'],
+  ['validateSearch', 'no router reads it, on the web neither. Write `search: defineSearch(…)`, or run `pyreon upgrade`.'],
   ['alias', 'only `path` opens the route. Write a second route for the other path.'],
 ])
 
@@ -10003,6 +10011,7 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   else if (tagNode.type === 'JSXMemberExpression') {
     tag = `${tagNode.object.name}.${tagNode.property.name}`
   }
+  const written = tag
   tag = ctx.typedComponentAliases.get(tag) ?? tag
 
   const attrs: AttrIR[] = []
@@ -10050,7 +10059,6 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   // means both targets pick the replacement up through their existing handling with no emitter change.
   const { elementRewriters } = activeRegistries().scan
   if (elementRewriters.length > 0) {
-    const element: JsxElementIR = { kind: 'jsx-element', tag, attrs, children }
     const rewriteCtx: JsxRewriteContext = {
       fileState: <T>(key: string, init: () => T): T => {
         if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
@@ -10064,9 +10072,13 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
         })
       },
     }
-    for (const { owner, rewrite } of elementRewriters) {
-      const replaced = runPluginHook(owner, 'rewriteElement', () => rewrite(element, rewriteCtx))
-      if (replaced !== undefined) return replaced
+    // Under the name the file gives it, which is the one `scanModule` saw, then under the one it stands for (`const Row = Box<Item>`).
+    for (const name of new Set([written, tag])) {
+      const element: JsxElementIR = { kind: 'jsx-element', tag: name, attrs, children }
+      for (const { owner, rewrite } of elementRewriters) {
+        const replaced = runPluginHook(owner, 'rewriteElement', () => rewrite(element, rewriteCtx))
+        if (replaced !== undefined) return replaced.kind === 'jsx-element' && replaced.tag === name ? { ...replaced, tag } : replaced
+      }
     }
   }
 

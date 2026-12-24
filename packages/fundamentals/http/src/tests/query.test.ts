@@ -12,7 +12,7 @@ function setup(): {
   const handle = createMock([
     { path: '/users/1', json: { id: '1' } },
     { path: '/users', json: [{ id: '1' }] },
-    { path: '/slow', delay: 200, json: {} },
+    { path: '/slow', delayMs: 200, json: {} },
   ])
   return {
     api: createHttp({ baseUrl: '/api', use: [handle.middleware], schema: standardSchema }),

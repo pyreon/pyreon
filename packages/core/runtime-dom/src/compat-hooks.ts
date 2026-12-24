@@ -17,6 +17,7 @@ import { _createVNode, _isFlowControl, _isVNode, ErrorBoundaryContext } from '@p
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
 import {
+  ANSWER,
   compatComponent,
   type CompatEffect,
   type CompatInstance,
@@ -25,8 +26,8 @@ import {
   INSERTION,
   LAYOUT,
   PASSIVE,
-  rootKids,
 } from './compat-instance'
+import { rootKids } from './compat-kind'
 import { endRun } from './compat-run'
 import type {
   ComponentType,
@@ -38,12 +39,15 @@ import type {
   RefAttributes,
   RefCallback,
 } from './compat-types'
+import { noop } from './mount'
 import { suspenseAttachOf } from './suspense-boundary'
 
 // ─── The instance that renders ───────────────────────────────────────────────
 
 let current: CompatInstance | null = null
 let index = 0
+/** How many promises `use` got in this run. */
+let promises = 0
 
 export function getCurrentInstance(): CompatInstance | null {
   return current
@@ -76,13 +80,31 @@ export function keepLast<T extends VNodeChild>(x: CompatInstance, shown: T): T {
   return shown
 }
 
+/** React stops a body that sets state every time it runs. */
+export function tooOften(): never {
+  throw new Error('[Pyreon] Too many re-renders. Set state in a body only when its value changes.')
+}
+
+/**
+ * On a server: a state that the last run set starts a new one, which asks its own promises. No layer shows the answer for an
+ * earlier state, so a body that sets one each time it has its answer is stopped after 50, as in a browser.
+ */
+function startAfresh(x: CompatInstance): void {
+  if (x.asks && x.asked.length) {
+    if (x.pass++ === 50) tooOften()
+    x.asks = []
+  }
+  x.asked = []
+}
+
 /** Run a component body with its hooks bound to `x`. */
 export function renderBody(type: Function, x: CompatInstance, props: Props): VNodeChild {
   const outer = current
   const outerIndex = index
+  const outerPromises = promises
   const first = x.hooks.length === 0
   current = x
-  index = 0
+  index = promises = 0
   if (process.env.NODE_ENV !== 'production') x.type = type
   try {
     const out = (type as ComponentFn)(props)
@@ -97,6 +119,7 @@ export function renderBody(type: Function, x: CompatInstance, props: Props): VNo
   } finally {
     current = outer
     index = outerIndex
+    promises = outerPromises
   }
 }
 
@@ -111,13 +134,13 @@ const givens = new WeakMap<Function, ComponentFn>()
 
 /**
  * The component the renderer mounts for a component of the layer. A server runs
- * a body that sets state again, at most `reruns` times: then `tooOften` is
+ * a body that sets state again, at most `reruns` times: then `stop` is
  * called, or the last run counts.
  *
  * `given`: the framework mounts it (a page, a `lazy()` chunk, a slot), not JSX
  * of the app. Without a hook of the layer such a component runs once.
  */
-export function wrapComponent(type: Function, reruns = 24, tooOften?: () => void, given = false): ComponentFn {
+export function wrapComponent(type: Function, reruns = 24, stop?: () => void, given = false): ComponentFn {
   const cache = given ? givens : wrappers
   let wrapped = cache.get(type)
   if (!wrapped) {
@@ -130,11 +153,11 @@ export function wrapComponent(type: Function, reruns = 24, tooOften?: () => void
         // answer, so the body runs again until it sets none.
         if (!_requestOwner() || !x.asked.length) return out
         if (again === reruns) {
-          tooOften?.()
+          stop?.()
 
           return out
         }
-        x.asked = []
+        startAfresh(x)
         x.self = true
       }
     }, given && !classBody)
@@ -511,9 +534,14 @@ interface Answer<T> extends PromiseLike<T> {
  */
 export function use<T>(resource: CompatContext<T> | Context<T> | PromiseLike<T>): T {
   if (!('then' in resource)) return useContext(resource)
-  // Also when the answer is there already: the component is one of the layer.
-  noteHook()
-  const answer: Answer<T> = resource
+  // Also when the answer is there already: the component is one of the layer, and a browser may not have the answer.
+  const asks = noteHook()
+  let answer: Answer<T> = resource
+  if (asks) {
+    answer = ((asks.asks ??= [])[promises++] ??= resource) as Answer<T>
+    // The body has made another one, and nobody waits for it.
+    if (answer !== resource) resource.then(noop, noop)
+  }
   if (answer.status === 'fulfilled') return answer.value as T
   if (answer.status === 'rejected') throw answer.reason
   const x = requireInstance()
@@ -533,10 +561,14 @@ export function use<T>(resource: CompatContext<T> | Context<T> | PromiseLike<T>)
   x.waits = true
   if (_requestOwner()) x.out = answer.then(() => bodyAgain(x), () => bodyAgain(x)) as unknown as VNodeChild
   else {
-    const again = (): void => x.scheduleRerender()
+    const again = (): void => x.scheduleRerender(ANSWER)
     // Settles after that render: a second promise it finds joins the first, and the fallback stays.
     const rendered = Promise.resolve(answer.then(again, again))
-    coreUseContext(SuspenseBoundaryContext)?.register(rendered)
+    // The body caught the error of an earlier `use` in it: this one waits in its place.
+    const before = x.wait
+    // What the server sent stays on the page meanwhile, not the fallback.
+    x.wait = x.slot.t ? undefined : coreUseContext(SuspenseBoundaryContext)?.register(rendered, null)
+    before?.()
   }
   throw answer
 }
@@ -544,6 +576,7 @@ export function use<T>(resource: CompatContext<T> | Context<T> | PromiseLike<T>)
 /** On a server the output of a body that waits is the promise of the next one. */
 function bodyAgain(x: CompatInstance): VNodeChild {
   x.waits = false
+  startAfresh(x)
   let out: VNodeChild
   const hooks = _hooksOfRun(() => {
     try {

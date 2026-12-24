@@ -382,7 +382,7 @@ describe('D9: what else can happen in the first run', () => {
       effect(() => {
         runs++
         s.set(s() + 1)
-        scope.stop()
+        scope.dispose()
       }),
     )
     s.set(50)

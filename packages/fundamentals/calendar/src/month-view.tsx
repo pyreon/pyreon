@@ -136,13 +136,13 @@ const SAFE_COLOR = /^[#\w(),.%\s-]{1,64}$/
 
 /** An event's colour as a style fragment, or nothing when it is not a plain CSS colour. */
 export function colorStyle(color: string | undefined): string {
-  return color !== undefined && SAFE_COLOR.test(color) ? `;--pcal-event:${color}` : ''
+  return color !== undefined && SAFE_COLOR.test(color) ? `;--pyreon-calendar-event:${color}` : ''
 }
 
 function segmentStyle(segment: EventSegment, color: string | undefined): string {
   const span = segment.endColumn - segment.startColumn + 1
 
-  return `--pcal-span:${span};--pcal-lane:${segment.lane}${colorStyle(color)}`
+  return `--pyreon-calendar-span:${span};--pyreon-calendar-lane:${segment.lane}${colorStyle(color)}`
 }
 
 /** One event segment of a month week, inside the cell it starts in. */
@@ -190,7 +190,7 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
   const capacity = (): number => layout().lanes.length
 
   return (
-    <div class="pcal-week" role="row" style={() => `--pcal-lanes:${lanesCount()}`}>
+    <div class="pcal-week" role="row" style={() => `--pyreon-calendar-lanes:${lanesCount()}`}>
       {week.days.map((cell, column) => (
         <div
           class="pcal-day"
@@ -229,7 +229,7 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
                 type="button"
                 class="pcal-more"
                 dir="auto"
-                style={`--pcal-lane:${capacity()}`}
+                style={`--pyreon-calendar-lane:${capacity()}`}
                 onClick={(e: MouseEvent) => {
                   e.stopPropagation()
                   ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
@@ -274,7 +274,7 @@ export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChi
       aria-label={() => `${calendar.messages().monthGrid}, ${calendar.title()}`}
       aria-multiselectable="true"
       data-view="month"
-      style={() => `--pcal-days:${calendar.month().weekdays.length};--pcal-capacity:${calendar.month().capacity}`}
+      style={() => `--pyreon-calendar-days:${calendar.month().weekdays.length};--pyreon-calendar-capacity:${calendar.month().capacity}`}
       ref={(el: HTMLElement | null) => {
         root = el
       }}

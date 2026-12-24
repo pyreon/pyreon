@@ -397,17 +397,18 @@ describe('the workflows are wired to the decision (a skipped job still reports s
       expect(at, `step ${name}`).toBeGreaterThan(-1)
       return job.slice(at, job.indexOf('\n      - name:', at + 1))
     }
-    const nativeOnly = "if: needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false'"
-    for (const name of [
-      'Run native-compiler tests',
-      'Native coverage',
-      'Scaffold + example iOS projects',
-      'Co-located native sources',
-    ]) {
-      expect(step(name)).toContain(nativeOnly)
+    const nativeOnly = "needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false'"
+    expect(step('Run native-compiler tests')).toContain(`        if: ${nativeOnly}\n`)
+    // The steps after it also run when an earlier one failed, so one run shows
+    // every fault. `!cancelled()` must not widen WHICH changes start them.
+    const alsoAfterAFailure = (condition: string): string => `        if: \${{ !cancelled() && (${condition}) }}\n`
+    for (const name of ['Native coverage', 'Scaffold + example iOS projects', 'Co-located native sources']) {
+      expect(step(name)).toContain(alsoAfterAFailure(nativeOnly))
     }
     const lathe = step('Lathe — Swift tests')
-    expect(lathe).toContain("if: needs.decide.outputs.lathe != 'false' || needs.decide.outputs.macos != 'false'")
+    expect(lathe).toContain(
+      alsoAfterAFailure("needs.decide.outputs.lathe != 'false' || needs.decide.outputs.macos != 'false'"),
+    )
     expect(lathe).toContain("git grep -l -E 'isSwiftcAvailable|isSwiftUIAvailable'")
   })
   it('the Linux validate job keeps the old whole-file rule', () => {

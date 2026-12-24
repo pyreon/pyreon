@@ -67,7 +67,7 @@ Pass `mode: 'auto'` to `zero()` and every route's mode is **inferred** from what
 - `loader` on the page or a layout, or a `serverLoader` → `'ssr'`
 - otherwise → `'ssg'`
 
-An explicit `renderMode` export (on the page or a parent `_layout`) or a `routeRules` match still wins. Every route that resolves to `'ssg'` (shown as `○ ssg` in the build's mode table) is prerendered, whether its mode was declared, rule-matched or inferred. Middleware does not run when a prerendered page is served as a file, and its `guard` runs once, during the build; when the build wrote such a page, it [warns and names the files](/docs/zero). `mode: 'auto'` widens only `zero()`'s own parameter — `ZeroConfig.mode` (what `resolveConfig`/`defineConfig` accept) never carries `'auto'`; it's resolved to a concrete app-level mode (`'ssr'` if any page needs server rendering, else `'ssg'`) once, up front, at plugin-factory time. The build's per-route mode table shows `'auto'` as the app mode plus each route's inferred value, so the inference is always visible, never silent.
+An explicit `renderMode` export (on the page or a parent `_layout`) or a `routeRules` match still wins. Every route that resolves to `'ssg'` (shown as `○ ssg` in the build's mode table) is prerendered, whether its mode was declared, rule-matched or inferred. Middleware does not run when a prerendered page is served as a file, and its `guard` runs during the build, without a visitor. A page the guard lets through is written for everybody. A page it refuses or sends elsewhere is not in the output: the server, or in a static app the browser, asks the guard again. When the build wrote a page with middleware or a guard, it [warns and names the files](/docs/zero). `mode: 'auto'` widens only `zero()`'s own parameter — `ZeroConfig.mode` (what `resolveConfig`/`defineConfig` accept) never carries `'auto'`; it's resolved to a concrete app-level mode (`'ssr'` if any page needs server rendering, else `'ssg'`) once, up front, at plugin-factory time. The build's per-route mode table shows `'auto'` as the app mode plus each route's inferred value, so the inference is always visible, never silent.
 
 ## SSG: static paths
 
@@ -85,63 +85,63 @@ Catch-all routes use `{ params: { slug: 'a/b' } }` → `/blog/a/b`. A `_404.tsx`
 
 ## ISR caching
 
-There are **two separate ISR mechanisms**, both named `revalidate` — different enforcement points, deliberately the same word ("how stale may this page get"):
+ISR renders a page on the first request, keeps it, and renders it again in the background when it is too old. It needs a server.
 
-1. **Build-time, per-route `export const revalidate`** — a route file export. It feeds a build-time `dist/_pyreon-revalidate.json` manifest that a platform adapter (Vercel/Netlify/Cloudflare) reads for its own rebuild-on-stale primitive. Must be a pure literal — inlining a variable or expression is silently dropped (see pitfalls below).
+- A route sets its own time with `export const revalidate = 3600` (seconds). It must be a plain literal, see the pitfalls below.
+- `zero({ isr: { revalidate } })` is the time for every other route.
 
-   ```ts
-   // src/routes/posts/[id].tsx
-   export const revalidate = 3600 // seconds
-   ```
+The pages are kept in memory, or in a store of yours:
 
-2. **Runtime `mode: 'isr'` + `zero({ isr })`** — an in-memory (or pluggable-store) stale-while-revalidate cache the request goes through on every hit:
+```ts
+zero({
+  mode: 'isr',
+  isr: { revalidate: 60, maxEntries: 1000 },
+})
+```
 
-   ```ts
-   zero({
-     mode: 'isr',
-     isr: { revalidate: 60, maxEntries: 1000 },
-   })
-   ```
+ISR keys the cache by `pathname + search` by default. Cookies/Authorization are **not** part of the key — a request that arrives WITH credentials is fail-safe by default (not cached, re-rendered every time) unless the response marks itself `Cache-Control: public`.
 
-   ISR keys the cache by `pathname + search` by default. Cookies/Authorization are **not** part of the key — a request that arrives WITH credentials is fail-safe by default (not cached, re-rendered every time) unless the response marks itself `Cache-Control: public`.
+**A page that reads the visitor is never cached, under any key.** A render that reads the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or receives visitor data through `ctx.locals` is per-visitor: ISR neither stores nor serves it, and a `cacheKey` does not change that (the framework cannot know the key covers everything the render read). Gate on the visitor in route middleware, which runs in front of the cache for every request, and keep the page's loaders to `params` / `query`; serve pages that render per-user data with `mode: 'ssr'`.
 
-   **A page that reads the visitor is never cached, under any key.** A render that reads the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or receives visitor data through `ctx.locals` is per-visitor: ISR neither stores nor serves it, and a `cacheKey` does not change that (the framework cannot know the key covers everything the render read). Gate on the visitor in route middleware, which runs in front of the cache for every request, and keep the page's loaders to `params` / `query`; serve pages that render per-user data with `mode: 'ssr'`.
+A `cacheKey` decides which entry a request uses — for example, stripping analytics parameters:
 
-   A `cacheKey` decides which entry a request uses — for example, stripping analytics parameters:
+```ts title="src/entry-server.ts"
+export default createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: {
+    isr: {
+      revalidate: 60,
+      cacheKey: (req) => new URL(req.url).pathname,
+    },
+  },
+})
+```
 
-   ```ts title="src/entry-server.ts"
-   export default createServer({
-     routes,
-     routeMiddleware,
-     apiRoutes,
-     config: {
-       isr: {
-         revalidate: 60,
-         cacheKey: (req) => new URL(req.url).pathname,
-       },
-     },
-   })
-   ```
+A `cacheKey` function goes in the server entry, because `vite.config.ts` is not part of the server: the build stops when it finds one in `zero({ ... })` that the entry does not have. The shorthand for this key, `isr: { cacheKey: 'path-only' }`, is data and works in `zero({ ... })` too.
 
-   A `cacheKey` function goes in the server entry, because `vite.config.ts` is not part of the server: the build stops when it finds one in `zero({ ... })` that the entry does not have. The shorthand for this key, `isr: { cacheKey: 'path-only' }`, is data and works in `zero({ ... })` too.
+To purge a page before its window ends, call `revalidateNow`, `revalidateTag` or `revalidateAll` on the server that `createServer` returns, see [Imperative invalidation](/docs/ssr#imperative-invalidation).
 
-   The same `ISRConfig` shape drives `createISRHandler` directly (`@pyreon/zero/server`) if you're wiring the cache around your own handler outside `mode: 'isr'`:
+`createISRHandler` (`@pyreon/zero/server`) is the same cache around a handler of your own that is not `createServer`'s:
 
-   ```ts
-   import { createISRHandler } from '@pyreon/zero/server'
+```ts
+import { createHandler } from '@pyreon/server'
+import { createISRHandler } from '@pyreon/zero/server'
 
-   const handler = createISRHandler(
-     async (req) => new Response(await renderPage(req)),
-     { revalidate: 60, cacheKey: (req) => new URL(req.url).pathname },
-   )
-   ```
+const handler = createISRHandler(createHandler({ App, routes, template }), {
+  revalidate: 60,
+  cacheKey: (req) => new URL(req.url).pathname,
+})
+```
 
 ## Common pitfalls
 
 - **`mode: 'ssr'`/`'isr'` route in an SSG app.** Build error by design — a static deploy has no server.
 - **Dynamic route without `getStaticPaths` under SSG.** No page is emitted for it — the build prints a `` [Pyreon] SSG: dynamic route "…" has no `getStaticPaths` `` warning naming the fix (enumerate it, hand-list it in `ssg.paths`, or declare `renderMode = 'spa'` if the client shell is intended). Also caught earlier, at edit time, by `pyreon doctor --only ssg-audit` and the `pyreon/missing-get-static-paths` lint rule.
 - **`revalidate` as a non-literal.** `export const revalidate = TTL` is a `[Pyreon]` build error naming the route (zero reads the value without running the module) — inline the number: `export const revalidate = 3600` (`3_600`, `3_600 as const` work too). The `pyreon/revalidate-not-pure-literal` lint rule reports it at edit time with the same wording.
-- **Confusing the two `revalidate` knobs.** A route file's `export const revalidate` is build-time-only (the platform-manifest signal) and does NOT set the runtime ISR TTL — `zero({ isr: { revalidate } })` is the separate runtime knob.
+- **Confusing the two `revalidate` knobs.** `zero({ isr: { revalidate } })` is the app's window at runtime. A route file's `export const revalidate` overrides it for that route.
+- **A `revalidate` time on a prerendered page.** It has no effect, because the page is a file, and the build says so. Use `renderMode = 'isr'`, or start a new deployment when the content changes. See [Keeping prerendered pages fresh](/docs/ssg#keeping-prerendered-pages-fresh).
 - **ISR on an auth-reading page.** It does not leak (a render that reads the request is per-visitor and never stored, and a credentialed request is not cached under the default key), but it silently degrades to uncached SSR, and the build warns when it finds a cookie/Authorization read on an ISR route. A `cacheKey` does not make it cacheable: move the visitor check to route middleware, or declare the route `renderMode = 'ssr'`.
 
 ## Related

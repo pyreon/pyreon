@@ -48,7 +48,7 @@ beforeAll(async () => {
   // What the layout imports to draw itself; the tests below only call its middleware.
   vi.doMock('@pyreon/router', () => ({ redirect: vi.fn(), RouterView: 'RouterView', useLoaderData: vi.fn() }))
   vi.doMock('@pyreon/zero/link', () => ({ Link: 'Link' }))
-  vi.doMock('@pyreon/zero/theme', () => ({ ThemeToggle: 'ThemeToggle' }))
+  vi.doMock('@pyreon/zero/color-mode', () => ({ ColorModeToggle: 'ColorModeToggle' }))
 })
 
 afterAll(() => {

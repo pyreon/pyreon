@@ -242,7 +242,9 @@ function flatten(value: NestedChildren, out: VNodeChild[]): void {
     flatten((value as () => NestedChildren)(), out)
     return
   }
-  if (Array.isArray(value)) {
+  // The children of a component that one of Pyreon's shows are one live position.
+  if (_isVNode(value) && '_mount' in value) flatten(value.children, out)
+  else if (Array.isArray(value)) {
     for (const child of value) {
       flatten(child, out)
     }

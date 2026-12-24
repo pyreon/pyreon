@@ -34,7 +34,7 @@ export function applyCodemod(codemod: Codemod, source: string, path: string): Ap
 
 /** Why a codemod failed, in one line. An `UpgradeStopped` is about the whole project, so that one is thrown again. */
 export function failure(err: unknown): string {
-  if (err instanceof UpgradeStopped) throw new UpgradeStopped(`${err.message} Nothing was changed.`)
+  if (err instanceof UpgradeStopped) throw new UpgradeStopped(`${err.message} Nothing was changed.`, err.command)
   const message = err instanceof Error ? err.message : String(err)
 
   return `the codemod failed: ${message.split('\n')[0]}`

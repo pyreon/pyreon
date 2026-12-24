@@ -6,7 +6,7 @@ seeAlso: [signal-writes, controllable-state]
 
 ## The pattern
 
-Use `splitProps` to take out the props your component needs, and pass the rest on with a spread:
+Use `splitProps` to take out the props your component needs, and pass the rest on with a spread. This is web only; on iOS and Android, read and pass each prop by name:
 
 ```tsx
 import { splitProps } from '@pyreon/core'

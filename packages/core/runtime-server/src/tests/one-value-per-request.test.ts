@@ -195,6 +195,85 @@ describe('context', () => {
   })
 })
 
+describe('two renders open in one request', () => {
+  /** Renders `name` once `go()` is called; `end` after that. */
+  const open = (user: string, name: () => string) => {
+    const gates: (() => void)[] = []
+    const gate = [0, 1].map((i) => new Promise<void>((resolve) => (gates[i] = resolve)))
+    const Page = (async () => {
+      await gate[0]
+      const first = name()
+      await gate[1]
+
+      return h('p', null, () => `${first} ${name()}`)
+    }) as unknown as ComponentFn
+    const html = renderToString(h(As, { user }, h(Page, null)))
+    const step = async (i: number): Promise<void> => (gates[i]!(), tick())
+
+    return { read: () => step(0), end: async () => (await step(1), text(await html)) }
+  }
+
+  test.each([false, true])('each has its own value, whichever reads first and whoever writes (eager: %s)', async (eager) => {
+    for (const olderFirst of [true, false]) {
+      const n = signal(0)
+      const name = computed(() => `${useContext(User)}${n()}`, eager ? { equals: Object.is } : undefined)
+      const shown = await runWithRequestContext(async () => {
+        const [older, newer] = [open('page', name), open('mail', name)]
+        await (olderFirst ? older : newer).read()
+        await (olderFirst ? newer : older).read()
+        // Another request refreshes both.
+        await runWithRequestContext(async () => n.set(1))
+
+        return olderFirst ? [await older.end(), await newer.end()] : [await newer.end(), await older.end()].reverse()
+      })
+      expect(shown).toEqual(['page0 page1', 'mail0 mail1'])
+    }
+  })
+
+  test('one after the other share the value of the request with its own code', async () => {
+    let runs = 0
+    const profile = computed(() => ({ user: useContext(User), run: ++runs }))
+    const seen: unknown[] = []
+    const Read = (): VNodeChild => (seen.push(profile()), h('p', null, profile().user))
+    const shown = await runWithRequestContext(async () => {
+      provide(User, 'anna')
+      seen.push(profile())
+      const html = [await renderToString(h(Read, null)), await renderToString(h(Read, null))]
+      seen.push(profile())
+
+      return html.map(text)
+    })
+    expect(shown).toEqual(['anna', 'anna'])
+    expect(new Set(seen).size).toBe(1)
+    expect(runs).toBe(1)
+  })
+
+  test('the code of the request refreshes it in the page that is open', async () => {
+    const n = signal(0)
+    const name = computed(() => `${useContext(User)}${n()}`)
+    const shown = await runWithRequestContext(async () => {
+      const older = open('page', name)
+      await older.read()
+      n.set(1)
+      const here = name()
+
+      return [here, await older.end()]
+    })
+    expect(shown).toEqual(['page1', 'page0 page1'])
+  })
+
+  test('a render inside a page has a value of its own, and the page keeps its own', async () => {
+    const name = computed(() => useContext(User))
+    const Mail = (async () => {
+      const mail = await renderToString(h(As, { user: 'mail' }, h('p', null, () => name())))
+      return h('p', null, () => `${text(mail)} ${name()}`)
+    }) as unknown as ComponentFn
+    // Without a request around it, and in one.
+    const render = (): Promise<string> => renderToString(h(As, { user: 'page' }, h(Mail, null)))
+    expect([text(await render()), text(await runWithRequestContext(render))]).toEqual(['mail page', 'mail page'])
+  })
+})
+
 describe('evaluations', () => {
   test('once per request, with a stable value within it', async () => {
     let runs = 0
@@ -280,7 +359,7 @@ describe('every way to reach the current request', () => {
   test('is listed here', async () => {
     const { readFileSync } = await import('node:fs')
     const source = readFileSync(new URL('../index.ts', import.meta.url), 'utf8')
-    const published = new Set([...source.matchAll(/\)\.(__PYREON_[A-Z_]+__) =/g)].map((m) => m[1]!))
+    const published = new Set([...source.matchAll(/(?:\)\.|_setServerGlobal\(__pkgName, ')(__PYREON_[A-Z_]+__)(?: =|',)/g)].map((m) => m[1]!))
     expect([...published].sort()).toEqual([...Object.keys(readers), ...publishes].sort())
   })
 
@@ -376,7 +455,7 @@ describe('after the request, or outside its scope', () => {
     })
     const html = await runWithRequestContext(async () => {
       const own = _requestOwner()!
-      end = () => own.stop()
+      end = () => own.dispose()
       return renderToString(h(As, { user: 'anna' }, h('p', null, () => `${c.name()} ${c.name()}`)))
     })
     expect(text(html)).toBe('anna anna')
@@ -417,7 +496,7 @@ describe('after the request, or outside its scope', () => {
   test.each([false, true])('first read in a scope that has already stopped (in a request: %s)', async (inRequest) => {
     const c = counted()
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
     const read = (): string => scope.runInScope(() => c.name())
     expect(inRequest ? await page('anna', read) : read()).toBe(inRequest ? 'anna' : 'nobody')
     expect(c.runs).toBe(1)
@@ -429,7 +508,7 @@ describe('after the request, or outside its scope', () => {
     const run = (): string => {
       const scope = effectScope()
       const first = scope.runInScope(() => c.name())
-      scope.stop()
+      scope.dispose()
       n.set(n.peek() + 1)
 
       return `${first} ${c.name()}`

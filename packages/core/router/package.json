@@ -30,10 +30,20 @@
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
     },
+    "./guard-not-found": {
+      "bun": "./src/guard-not-found.ts",
+      "import": "./lib/guard-not-found.js",
+      "types": "./lib/types/guard-not-found.d.ts"
+    },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",
       "import": "./lib/native-plugin.js",
       "types": "./lib/types/native-plugin.d.ts"
+    },
+    "./internal": {
+      "bun": "./src/internal.ts",
+      "import": "./lib/internal.js",
+      "types": "./lib/types/internal.d.ts"
     }
   },
   "engines": {

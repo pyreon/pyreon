@@ -211,7 +211,7 @@ Permissions are reactive end-to-end — every `can()` read updates automatically
 
 ### `can.set(map)` — Replace All
 
-`set` discards the entire current map and installs a new one. Use it on login, logout, or any wholesale role change.
+`set` discards the entire current map and installs a new one. Use it on login or any wholesale role change.
 
 ```tsx
 // After login — install permissions from the server response
@@ -245,11 +245,13 @@ can.patch({ 'feature.new-editor': false })
 
 ### `can.clear()` — Deny Everything
 
-`clear` empties the map. With no entries, every key falls through to "denied". Use it on logout.
+`clear` empties the map. With no entries, every key falls through to "denied".
 
 ```tsx
-can.clear() // user logged out — every can() check is now false
+can.clear() // every can() check is now false
 ```
+
+At a sign-out `resetScope('user')` (from `@pyreon/reactivity`) does this for every permission set, the initial grants included, and clears the rest of the user's state with it. A set every user of the browser shares, such as feature flags, stays with `createPermissions(flags, { perUser: false })`. See [Signing out](/docs/guides/signing-out).
 
 It is equivalent to `can.set({})`.
 
@@ -646,6 +648,7 @@ Resolution is **most-specific-first**: exact → `prefix.*` → `prefix.**` (nea
 | API                                    | Returns       | Description                                                                              |
 | -------------------------------------- | ------------- | ---------------------------------------------------------------------------------------- |
 | `<PermissionsProvider value={can}>`    | `VNodeChild`  | Provide a `Permissions` instance to descendants. The prop is **`value`**.                |
+| `providePermissions(can)`             | `void`        | The same from the body of a component.                                                   |
 | `usePermissions()`                     | `Permissions` | Read the nearest provided instance. **Throws** if no `<PermissionsProvider>` is mounted. |
 | `usePermissions(grants)`               | `Permissions` | Self-contained instance seeded with `grants` (`readonly string[]`); needs no provider. Works on all three targets. |
 

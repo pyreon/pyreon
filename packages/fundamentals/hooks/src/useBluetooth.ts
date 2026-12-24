@@ -13,7 +13,7 @@ export interface BluetoothDevice {
 
 export interface UseBluetoothResult {
   /** Whether this platform can scan at all (no adapter → false). */
-  available: () => boolean
+  supported: () => boolean
   /** True between `scan()` and `stopScan()`. */
   scanning: () => boolean
   /** Devices discovered so far, in FIRST-SEEN order, deduped by `id`. */
@@ -116,7 +116,7 @@ export function useBluetooth(): UseBluetoothResult {
   })
 
   return {
-    available: () => {
+    supported: () => {
       const ok = available()
       if (!ok) warnIfInsecureContext('useBluetooth')
       return ok

@@ -1,3 +1,6 @@
+import { _claimUserData, _localStorage, _removeUserKey, _userStamp } from '@pyreon/reactivity/internal'
+import { fingerprint } from './fingerprint'
+
 /** The part of `localStorage` (or `@pyreon/storage`, or any key-value store) that resume state needs. */
 export interface ResumeStorage {
   getItem(key: string): string | null
@@ -17,30 +20,24 @@ export interface ResumeStoreOptions {
   /** Key prefix. Default `pyreon-upload:`. */
   prefix?: string
   /** Milliseconds a saved state stays valid (servers forget unfinished uploads). Default seven days. */
-  maxAge?: number
+  maxAgeMs?: number
   now?: () => number
 }
 
 /**
- * What identifies a file across page loads: name, size, type and last-modified time. Two different files with all four equal
- * would share a state, which is why the saved state is also checked by the server (an unknown upload id starts over).
- *
- * @example fingerprint({ name: 'a.mp4', size: 10, type: 'video/mp4', file: new File([], 'a.mp4', { lastModified: 5 }) }) // => 'a.mp4|10|video/mp4|5'
- */
-export function fingerprint(file: { name: string; size: number; type: string; file: Blob }): string {
-  return `${file.name}|${file.size}|${file.type}|${(file.file as File).lastModified ?? ''}`
-}
-
-/**
- * A resume store on a key-value storage such as `localStorage` (or an `@pyreon/storage` adapter). Entries expire after `maxAge`;
+ * A resume store on a key-value storage such as `localStorage` (or an `@pyreon/storage` adapter). Entries expire after `maxAgeMs`;
  * a corrupt entry is removed; a storage that throws (private mode, quota) makes saving a no-op rather than an error, because a
- * missing resume state only costs a restart.
+ * missing resume state only costs a restart. An entry belongs to the user who was signed in when it was saved:
+ * `resetScope('user')` deletes those in `localStorage` and `sessionStorage`, and none is loaded for another user.
  *
  * @example createResumeStore({ getItem: () => null, setItem: () => {}, removeItem: () => {} }).load({ name: 'a', size: 1, type: '', file: new Blob(['a']) }) // => undefined
  */
 export function createResumeStore(storage: ResumeStorage, options: ResumeStoreOptions = {}): ResumeStore {
+  _userStamp(_localStorage()) // From now on this page knows its user.
+  // A lifetime under its former name would not apply, and the state would be kept for the default seven days.
+  if ('maxAge' in options) throw new Error(process.env.NODE_ENV !== 'production' ? '[Pyreon] createResumeStore: `maxAge` is `maxAgeMs` (still milliseconds): rename the option.' : '[Pyreon] maxAge')
   const prefix = options.prefix ?? 'pyreon-upload:'
-  const maxAge = options.maxAge ?? 7 * 24 * 3600 * 1000
+  const maxAge = options.maxAgeMs ?? 7 * 24 * 3600 * 1000
   const now = options.now ?? (() => Date.now())
   const key = (file: Parameters<ResumeStore['load']>[0]): string => `${prefix}${fingerprint(file)}`
   const attempt = (fn: () => void): void => {
@@ -51,8 +48,18 @@ export function createResumeStore(storage: ResumeStorage, options: ResumeStoreOp
     }
   }
 
+  /** Web storage: a note next to the entry lets a sign-out on any page find it. */
+  const notes = typeof Storage !== 'undefined' && storage instanceof Storage ? storage : null
+  const remove = (name: string): void =>
+    attempt(() => {
+      if (notes) _removeUserKey(notes, name)
+      else storage.removeItem(name)
+    })
+
   return {
     load(file) {
+      const user = _userStamp(_localStorage())
+      if (user === undefined) return undefined
       let raw: string | null = null
 
       attempt(() => {
@@ -60,21 +67,25 @@ export function createResumeStore(storage: ResumeStorage, options: ResumeStoreOp
       })
       if (raw === null) return undefined
       try {
-        const saved = JSON.parse(raw) as { at?: unknown; state?: unknown }
+        const saved = JSON.parse(raw) as { at?: unknown; state?: unknown; user?: unknown }
 
-        if (typeof saved.at === 'number' && now() - saved.at <= maxAge && saved.state !== undefined) return saved.state
+        if ((saved.user ?? '') === user && typeof saved.at === 'number' && now() - saved.at <= maxAge && saved.state !== undefined) return saved.state
       } catch {
         // fall through: a corrupt entry is removed
       }
-      attempt(() => storage.removeItem(key(file)))
+      remove(key(file))
 
       return undefined
     },
     save(file, state) {
-      attempt(() => storage.setItem(key(file), JSON.stringify({ at: now(), state })))
+      const name = key(file)
+      const user = _userStamp(_localStorage())
+      if (user === undefined) return
+      const write = (): void => storage.setItem(name, JSON.stringify({ at: now(), state, user: user || undefined }))
+      attempt(() => (notes ? _claimUserData(notes, _localStorage(), ['key', name], () => _removeUserKey(notes, name), write) : write()))
     },
     clear(file) {
-      attempt(() => storage.removeItem(key(file)))
+      remove(key(file))
     },
   }
 }

@@ -144,7 +144,7 @@ const a = rx.filter(users, (u) => u.active)
 ```
 
 ```tsx
-import { filter, sortBy, take } from '@pyreon/rx'
+import { filter } from '@pyreon/rx'
 const a = filter(users, (u) => u.active)
 ```
 
@@ -442,7 +442,7 @@ Five signal-to-signal operators. Unlike the collection transforms, several of th
 
 ### `distinct`
 
-Skip **consecutive** duplicate emissions from a signal. Uses `Object.is` by default, or a custom `equals`. Returns a `ReadableSignal<T> & { dispose }` — like the timing operators, `distinct` owns an eager `effect()` that is auto-torn-down inside a component / `effectScope`; call `.dispose()` for standalone use.
+Skip **consecutive** duplicate emissions from a signal. Uses `Object.is` by default, or a custom `equals`. Returns a `ReadonlySignal<T> & { dispose }` — like the timing operators, `distinct` owns an eager `effect()` that is auto-torn-down inside a component / `effectScope`; call `.dispose()` for standalone use.
 
 ```tsx
 const status = signal('idle')
@@ -452,7 +452,7 @@ const byId = rx.distinct(item, (a, b) => a.id === b.id) // custom equality
 
 ### `scan`
 
-A running accumulator over a signal's changes — like `reduce`, but it **emits the accumulated value on every source change**. Returns a `ReadableSignal<U> & { dispose }`. The reducer runs on the current source value immediately (the initial `source()` is the first emission), and like `distinct` it is scope-aware — auto-torn-down in a component, `.dispose()` for standalone use.
+A running accumulator over a signal's changes — like `reduce`, but it **emits the accumulated value on every source change**. Returns a `ReadonlySignal<U> & { dispose }`. The reducer runs on the current source value immediately (the initial `source()` is the first emission), and like `distinct` it is scope-aware — auto-torn-down in a component, `.dispose()` for standalone use.
 
 ```tsx
 const clicks = signal(0)
@@ -497,7 +497,7 @@ const all = rx.merge(a, b) // Computed<number[]> → [1, 2, 3, 4]
 
 ## Timing
 
-Two operators that delay or rate-limit a signal's **value** (the whole emitted value, not individual array items). Both return a `ReadableSignal<T>` with an extra `.dispose()` method, and both **seed synchronously** with the current `source()`.
+Two operators that delay or rate-limit a signal's **value** (the whole emitted value, not individual array items). Both return a `ReadonlySignal<T>` with an extra `.dispose()` method, and both **seed synchronously** with the current `source()`.
 
 ### `debounce`
 
@@ -505,7 +505,7 @@ Emit the latest value only after the source has been quiet for `ms` milliseconds
 
 ```tsx
 const raw = signal('')
-const debounced = rx.debounce(raw, 300) // ReadableSignal<string> & { dispose }
+const debounced = rx.debounce(raw, 300) // ReadonlySignal<string> & { dispose }
 
 effect(() => {
   fetchResults(debounced()) // fires 300ms after the user stops typing
@@ -599,11 +599,11 @@ Each step is a plain `(value) => newValue` function — write the array operatio
 The package exports its two supporting types:
 
 ```ts
-import type { KeyOf, ReadableSignal } from '@pyreon/rx'
+import type { KeyOf } from '@pyreon/rx'
 
 // KeyOf<T> = keyof T | ((item: T) => string | number)
 //   — the key/key-selector accepted by sortBy, groupBy, keyBy, uniqBy, sum, min, max, average
-// ReadableSignal<T> = (() => T) & { peek?: () => T }
+// ReadonlySignal<T> = () => T
 //   — any callable that returns a value (a signal, computed, or accessor)
 ```
 
@@ -663,8 +663,8 @@ Reactive returns are typed as the `Computed` produced by `@pyreon/reactivity`'s 
 
 | Function                       | Signature                                                                                  | Returns                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------ | -------------------------------- |
-| `distinct(source, equals?)`    | `(Signal<T>, (a: T, b: T) => boolean = Object.is)` — skips consecutive dupes               | `ReadableSignal<T> & { dispose }` |
-| `scan(source, reducer, init)`  | `(Signal<T>, (acc: U, value: T) => U, U)` — running accumulator                            | `ReadableSignal<U> & { dispose }` |
+| `distinct(source, equals?)`    | `(Signal<T>, (a: T, b: T) => boolean = Object.is)` — skips consecutive dupes               | `ReadonlySignal<T> & { dispose }` |
+| `scan(source, reducer, init)`  | `(Signal<T>, (acc: U, value: T) => U, U)` — running accumulator                            | `ReadonlySignal<U> & { dispose }` |
 | `combine(a, b[, c], fn)`       | `(Signal<A>, Signal<B>[, Signal<C>], (a, b[, c]) => R)` — 2 or 3 signals, combiner last    | `Computed<R>`                    |
 | `zip(a, b[, c])`               | `(Signal<A[]> \| A[], …)` — tuples, truncated to shortest; reactive if any input is signal | `Computed<[A, B(, C)][]>` / `[…]` |
 | `merge(a, …rest)`              | `(Signal<T[]> \| T[], …)` — concatenate; reactive if any input is signal                   | `Computed<T[]>` / `T[]`          |
@@ -673,8 +673,8 @@ Reactive returns are typed as the `Computed` produced by `@pyreon/reactivity`'s 
 
 | Function                | Signature                  | Returns                                            |
 | ----------------------- | -------------------------- | -------------------------------------------------- |
-| `debounce(source, ms)`  | `(Signal<T>, number)`      | `ReadableSignal<T> & { dispose: () => void }`      |
-| `throttle(source, ms)`  | `(Signal<T>, number)`      | `ReadableSignal<T> & { dispose: () => void }`      |
+| `debounce(source, ms)`  | `(Signal<T>, number)`      | `ReadonlySignal<T> & { dispose: () => void }`      |
+| `throttle(source, ms)`  | `(Signal<T>, number)`      | `ReadonlySignal<T> & { dispose: () => void }`      |
 
 Both seed synchronously with `source()`. Created inside a component or `effectScope`, both are torn down with it; a standalone one must be `.dispose()`-d to release its internal effect and timer (see the note above).
 
@@ -699,11 +699,13 @@ Composes left-to-right into **one** computed; signal source → `Computed`, plai
 | Type                | Definition                                                          |
 | ------------------- | ------------------------------------------------------------------- |
 | `KeyOf<T>`          | `keyof T \| ((item: T) => string \| number)`                        |
-| `ReadableSignal<T>` | `(() => T) & { peek?: () => T }`                                    |
+| `ReadonlySignal<T>` | `() => T`, from `@pyreon/reactivity`                                |
 
 ## Multiplatform
 
-On iOS and Android (PMTC), the `rx` namespace functions and their standalone forms lower to native collection operations (import aliases included); an unsupported function warns by name at compile time.
+On iOS and Android (PMTC), the `rx` namespace functions and their standalone forms lower to native collection operations (import aliases included); the compiler names a function that it does not support.
+
+Web only: `chunk`, `combine`, `countBy`, `debounce`, `difference`, `distinct`, `flatMap`, `groupBy`, `intersection`, `keyBy`, `mapValues`, `merge`, `partition`, `pipe`, `sample`, `scan`, `search`, `sortBy`, `throttle`, `union`, `uniqBy`, `zip`.
 
 <BenchCallout id="rx" />
 

@@ -684,7 +684,7 @@ graph TD
 
 **Common mistakes**
 
-- Not installing the `mermaid` peer dependency and expecting a rendered diagram — without it, every `<Mermaid>` falls back to plain source text (by design, not a bug)
+- Not installing the `mermaid` peer dependency and expecting a rendered diagram — without it, every `<Mermaid>` falls back to plain source text, and the browser console says in development what to install
 
 **See also:** `Math`
 
@@ -712,7 +712,7 @@ E = mc^2
 
 **Common mistakes**
 
-- Not installing the `katex` peer dependency and expecting a rendered formula — without it, every `<Math>` falls back to a plain `<code>` element
+- Not installing the `katex` peer dependency and expecting a rendered formula — without it, every `<Math>` falls back to a plain `<code>` element, and the browser console says in development what to install
 
 **See also:** `Mermaid`
 
@@ -841,7 +841,7 @@ DEPRECATED in favor of `<Example>` — flagged by the `pyreon/no-playground-in-d
 useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2 noResultsText? errorText?> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready'|'error', toggle, close }
 ```
 
-`useSearch` is the headless search state — build a custom search UI on top of it. `<Search />` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via `loadSearchIndex` (a module-level cache per `catalogUrl` and `fetchFn`, reference-counted across mounts so it is not re-fetched per component instance; a failed load is not kept) and debounce the query (`debounceMs`, default 150ms) before searching. `status` exists specifically to avoid a "No results" flash: `'idle'` (query empty or below `minQueryLength`), `'searching'` (in flight), `'ready'` (a search COMPLETED for the current query — only then is an empty `results` a genuine "no matches"), `'error'` (the index could not be loaded; the next search or the next opening loads it again, and the cause is logged to the console). `<Search />` shows `noResultsText(query)` when nothing matches and `errorText(query)` on `'error'`. `minQueryLength` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).
+`useSearch` is the headless search state — build a custom search UI on top of it. `<Search />` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via `loadSearchIndex` (a module-level cache per `catalogUrl` and `fetch`, reference-counted across mounts so it is not re-fetched per component instance; a failed load is not kept) and debounce the query (`debounceMs`, default 150ms) before searching. `status` exists specifically to avoid a "No results" flash: `'idle'` (query empty or below `minQueryLength`), `'searching'` (in flight), `'ready'` (a search COMPLETED for the current query — only then is an empty `results` a genuine "no matches"), `'error'` (the index could not be loaded; the next search or the next opening loads it again, and the cause is logged to the console). `<Search />` shows `noResultsText(query)` when nothing matches and `errorText(query)` on `'error'`. `minQueryLength` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).
 
 **Example**
 

@@ -1632,12 +1632,8 @@ describe('detectPyreonPatterns', () => {
       )
     })
 
-    it('flags useInfiniteQuery / useQueries / useSuspenseQuery too', () => {
-      for (const hook of [
-        'useInfiniteQuery',
-        'useQueries',
-        'useSuspenseQuery',
-      ]) {
+    it('flags useInfiniteQuery / useQueries too', () => {
+      for (const hook of ['useInfiniteQuery', 'useQueries']) {
         const diags = detectPyreonPatterns(`const r = ${hook}({ queryKey: ['k'] })`)
         expect(
           diags.some((d) => d.code === 'query-options-as-function'),

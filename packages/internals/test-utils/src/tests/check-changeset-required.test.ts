@@ -478,7 +478,7 @@ describe('isConsumerAffectingFile', () => {
     it('rejects a *.stories.tsx', () => {
       expect(
         isConsumerAffectingFile(
-          'packages/core/router/src/RouterLink.stories.tsx',
+          'packages/core/router/src/Link.stories.tsx',
           PACKAGES,
           IGNORED,
           REPO,

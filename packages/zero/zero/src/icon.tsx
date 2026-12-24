@@ -27,7 +27,7 @@ import { _appComponent } from '@pyreon/core/internal'
 //     `font-size`) controls the size.
 //   • `fill="currentColor"` → CSS `color` themes it (dark mode for free).
 //
-// Two layers (mirrors createLink/Link, createImage/Image):
+// Two layers (mirrors createImage/Image):
 //   1. createIcon(source) — factory: one component per loaded glyph
 //   2. Icon               — generic shell for a one-off loaded svg
 //

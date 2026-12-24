@@ -77,6 +77,12 @@ describe('a value the dimension does not have', () => {
     ])
   })
 
+  it('reads a value that is a function', () => {
+    const list = () => JSON.parse('["info", "danger"]') as 'info'
+    render(defineBadge(), { state: list as unknown as 'info' })
+    expect(messages).toEqual(['[Pyreon] Badge: a list for state applies nothing. Use one of: info, danger.'])
+  })
+
   it('is quiet for known values and for no value', () => {
     const Component = defineBadge()
     render(Component, { state: 'info', multiple: ['wide'] })

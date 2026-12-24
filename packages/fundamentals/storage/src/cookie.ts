@@ -1,7 +1,8 @@
-import { signal, wrapSignal } from '@pyreon/reactivity'
-import { _ownRequestSource } from '@pyreon/reactivity/internal'
-import { getEntry, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
+import { signal } from '@pyreon/reactivity'
+import { _ownRequestSource, type UserDataEntry } from '@pyreon/reactivity/internal'
+import { addSignal, getEntry, hasEnded, releaseWithOwner, retainEntry, warnIfOptionsDiffer } from './registry'
 import type { CookieOptions, StorageSignal } from './types'
+import { forgetElsewhere, isLeftCookie, mayReadElsewhere, storeElsewhere } from './user-data'
 import { attempt, deserialize, isBrowser, serialize } from './utils'
 
 // ─── Server-side cookie source ───────────────────────────────────────────────
@@ -118,6 +119,7 @@ function getCookieString(): string {
   return request?.headers.get('cookie') ?? ''
 }
 
+/** The value of the cookie as the browser gives it, undecoded. */
 function readCookie(key: string): string | null {
   let cookieString: string
   try {
@@ -132,7 +134,7 @@ function readCookie(key: string): string | null {
   // more specific one (longer path) first.
   for (const pair of cookieString.split(';')) {
     const eqIndex = pair.indexOf('=')
-    if (eqIndex > 0 && isNameOf(stripBlanks(pair.slice(0, eqIndex)), key)) return decode(stripBlanks(pair.slice(eqIndex + 1)))
+    if (eqIndex > 0 && isNameOf(stripBlanks(pair.slice(0, eqIndex)), key)) return stripBlanks(pair.slice(eqIndex + 1))
   }
 
   return null
@@ -145,6 +147,24 @@ const COOKIE_SIZE_LIMIT = 4096
 
 function isHttpsPage(): boolean {
   return globalThis.location?.protocol === 'https:'
+}
+
+/** How `resetScope()` finds the cookie: a browser deletes it only with the path and domain it was set with. */
+function noteOf<T>(key: string, { path = '/', domain }: CookieOptions<T>): UserDataEntry {
+  const name = encodeURIComponent(key)
+
+  return domain ? ['cookie', name, path, domain] : ['cookie', name, path]
+}
+
+/** Whether the cookie is of the user of this page. One of an earlier user is deleted. */
+function isOwn<T>(key: string, raw: string, options: CookieOptions<T>): boolean {
+  const remove = (): boolean => {
+    deleteCookie(key, options)
+
+    return readCookie(key) !== raw
+  }
+
+  return !isLeftCookie(encodeURIComponent(key), raw, options, remove) && mayReadElsewhere(noteOf(key, options), options, remove)
 }
 
 function writeCookie<T>(key: string, value: T, options: CookieOptions<T>): void {
@@ -199,8 +219,15 @@ function writeCookie<T>(key: string, value: T, options: CookieOptions<T>): void 
     }
   }
 
-  document.cookie = cookie
-  verifyStored(key, pair, options)
+  storeElsewhere(
+    noteOf(key, options),
+    options,
+    () => {
+      document.cookie = cookie
+      verifyStored(key, pair, options)
+    },
+    () => deleteCookie(key, options),
+  )
 }
 
 // `document.cookie = …` never throws when the browser REFUSES a cookie: one
@@ -247,11 +274,13 @@ function deleteCookie<T>(key: string, options: CookieOptions<T>): void {
   /* v8 ignore next — SSR/isBrowser guard */
   if (!isBrowser()) return
 
-  let cookie = `${encodeURIComponent(key)}=; max-age=0`
+  let cookie = `${encodeURIComponent(key)}=; max-age=-1`
   cookie += `; path=${options.path ?? '/'}`
   if (options.domain) {
     cookie += `; domain=${options.domain}`
   }
+  // A cookie named `__Host-…` or `__Secure-…` goes only with it.
+  if (isHttpsPage()) cookie += '; secure'
 
   document.cookie = cookie
 }
@@ -297,32 +326,24 @@ export function useCookie<T>(
 
   // Read initial value from cookie
   const raw = readCookie(key)
-  const initialValue =
-    raw !== null ? deserialize(raw, defaultValue, options) : defaultValue
+  const own = raw !== null && (isBrowser() ? isOwn(key, raw, options) : options.perUser === false || !hasEnded())
+  const sig = signal<T>(own ? deserialize(decode(raw), defaultValue, options) : defaultValue)
 
-  const sig = signal<T>(initialValue)
-
-  // `wrapSignal` delegates reads (incl. `.direct` + `_v`) to the shared base
-  // `sig` and routes writes through our cookie writer; `.update` defaults.
-  // A cookie write the browser refuses (`document.cookie` throws in a
-  // sandboxed document) must not escape `.set()` / `.remove()` after the signal
-  // already moved: it goes to `onError`, like every other backend (#4812).
-  const storageSig = wrapSignal(sig, {
-    set: (value: T) => {
-      sig.set(value)
-      attempt(options, () => writeCookie(key, value, options))
+  const entry = addSignal('cookie', key, sig, defaultValue, options, {
+    // A cookie write the browser refuses (`document.cookie` throws in a
+    // sandboxed document) must not escape `.set()` / `.remove()` after the signal
+    // already moved: it goes to `onError`, like every other backend (#4812).
+    write: (value) => attempt(options, () => writeCookie(key, value, options)),
+    remove: () => {
+      sig.set(defaultValue)
+      attempt(options, () => {
+        deleteCookie(key, options)
+        forgetElsewhere(noteOf(key, options))
+      })
     },
-  }) as unknown as StorageSignal<T>
-
-  // Deletes the cookie and resets to the default. The binding stays live: a
-  // later `.set()` writes the cookie again (see `createStorageSignal`).
-  storageSig.remove = () => {
-    sig.set(defaultValue)
-    attempt(options, () => deleteCookie(key, options))
-  }
-
-  setEntry('cookie', key, storageSig, defaultValue, options)
+    applyExternal: (value) => sig.set(value),
+  })
   releaseWithOwner('cookie', key)
 
-  return storageSig
+  return entry.signal
 }

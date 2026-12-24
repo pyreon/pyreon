@@ -18,13 +18,13 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 ## Features
 
 - Native compiler tooling: routerPlugin from @pyreon/router/native-plugin owns hook recognition and Swift/Kotlin lowering; the native CLI discovers it through pyreon.native.plugin, and direct compiler callers install it explicitly
-- Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation; a `{ document: true }` envelope (zero: a refusing gate, 401/403), a non-JSON answer or a fetch that followed a redirect loads the page as a DOCUMENT instead of parsing it (history mode; a hash/memory router fails the navigation with the reason); a 403/404 JSON answer without `document` (the server's router guards refused) CANCELS the navigation, and a 5xx or network failure rejects it without committing
-- Loader cache: the default key is path + params + the WHOLE query; with `queryReadKeys()` (zero passes it for apps with client loaders) it is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides either. Entries belong to the loader function: a layout and its index page, or two loaders with one `loaderKey`, each keep their own data, and `invalidateLoader(key)` drops the key for every loader that uses it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen (one canonical form) and never another origin. The data-endpoint client is a separate value, `serverData()` (router option or per record), so apps without server loaders do not bundle it
+- Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation; a `{ document: true }` envelope (zero: a refusing gate, 401/403), a non-JSON answer or a fetch that followed a redirect loads the page as a DOCUMENT instead of parsing it (history mode; a hash/memory router fails the navigation with the reason); a 403/404 JSON answer without `document` (the server's router guards refused) CANCELS the navigation, and a 5xx or network failure rejects it without committing. A record with `hasServerMiddleware` (zero: a route file with `middleware`) makes that request without a server loader too, so the middleware decides a client navigation as it decides a page load
+- Loader cache: a route with a `search` is keyed on path + params + its checked search. Without one the key is path + params + the WHOLE query; with `queryReadKeys()` (zero passes it for apps with client loaders) it is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides either. A loader that reads `ctx.path` (the routed path of the page it runs for, the only correct source while the previous page is still on screen) gets its own entry per path, a layout loader included. Entries belong to the loader function: a layout and its index page, or two loaders with one `loaderKey`, each keep their own data, and `invalidateLoader(key)` drops the key for every loader that uses it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen (one canonical form) and never another origin. The data-endpoint client is a separate value, `serverData()` (router option or per record), so apps without server loaders do not bundle it
 - createRouter() — factory with routes, guards, middleware, loaders, hash/history/memory mode
-- RouterProvider / RouterView / RouterLink — context-based rendering components
+- RouterProvider / RouterView / Link — context-based rendering components
 - useRouter / useRoute — programmatic navigation and typed route access
 - useIsActive — reactive boolean for path matching (segment-aware prefix)
-- useTypedSearchParams — typed search params with auto-coercion
+- `search` of a route: `defineSearch` of a synchronous Standard Schema or a function reads the address once for guards, loader and component, typed; `useSearch()` reads it, a URL cell of @pyreon/url-state writes it
 - useTransition — reactive signal for route transition state
 - useMiddlewareData — read data set by route middleware chain
 - useLoaderData — access route loader results
@@ -32,13 +32,14 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Named routes — typed navigation via &#123; name, params &#125;
 - Nested routes — recursive matching with child RouterView
 - Navigation guards — per-route and global beforeEnter/afterEach hooks
+- resetScope('user') takes the page off, drops loader data, caches and prefetches, and loads the page again as on a first visit
 
 ## Complete example
 
 A full, end-to-end usage of the package:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink, useRouter, useRoute, useIsActive, useTypedSearchParams, useTransition, useLoaderData, useMiddlewareData } from "@pyreon/router"
+import { createRouter, defineSearch, RouterProvider, RouterView, Link, useRouter, useRoute, useIsActive, useSearch, useTransition, useLoaderData, useMiddlewareData } from "@pyreon/router"
 import { mount } from "@pyreon/runtime-dom"
 
 // Define routes with typed params, guards, loaders, and middleware
@@ -46,6 +47,7 @@ const router = createRouter({
   routes: [
     { path: "/", component: Home, name: "home" },
     { path: "/user/:id", component: User, name: "user",
+      search: defineSearch((raw) => ({ tab: raw.tab === "posts" ? "posts" : "about" })), // or any synchronous Standard Schema
       loader: ({ params }) => fetchUser(params.id),
       meta: { title: "User Profile" } },
     { path: "/admin", component: AdminLayout,
@@ -64,8 +66,8 @@ const router = createRouter({
 mount(
   <RouterProvider router={router}>
     <nav>
-      <RouterLink to="/" activeClass="nav-active">Home</RouterLink>
-      <RouterLink to="/user/42">Profile</RouterLink>
+      <Link to="/" activeClass="nav-active">Home</Link>
+      <Link to="/user/42">Profile</Link>
     </nav>
     <RouterView />
   </RouterProvider>,
@@ -79,11 +81,11 @@ const User = () => {
   const router = useRouter()
   const isAdmin = useIsActive("/admin")
   const isTransitioning = useTransition()
-  const [search, setSearch] = useTypedSearchParams({ tab: "string", page: "number" })
+  const search = useSearch<{ tab: "posts" | "about" }>()
 
   return (
     <div>
-      <h1>{data().name} (ID: {route().params.id})</h1>
+      <h1>{data().name} (ID: {route().params.id}, {search().tab})</h1>
       <Show when={isTransitioning()}>
         <ProgressBar />
       </Show>
@@ -102,33 +104,36 @@ const User = () => {
 | [`routerTabs`](#routertabs-function) | function | The `tabs` option of `createRouter`: one back stack per tab for a tab-bar app… |
 | [`createRouter`](#createrouter-function) | function | Create a router instance with route records, guards, middleware, and mode configuration. |
 | [`RouterProvider`](#routerprovider-component) | component | Provide the router instance to the component tree via `RouterContext`. |
+| [`provideRouter`](#providerouter-function) | function | The function form of `<RouterProvider>`: called in the body of a component, it makes `router` the router of everything… |
 | [`RouterView`](#routerview-component) | component | Render the matched route's component. |
-| [`RouterLink`](#routerlink-component) | component | Declarative navigation link that renders an `<a>` element. |
+| [`Link`](#link-component) | component | Declarative navigation link that renders an `<a>` element. |
+| [`useLink`](#uselink-hook) | hook | Everything `<Link>` puts on its `<a>`, for your own link component: `ref`, the accessors `href()`, `target()`, `rel()`,… |
 | [`useRouter`](#userouter-hook) | hook | Access the router instance for programmatic navigation. |
 | [`useRoute`](#useroute-hook) | hook | Access the current resolved route as a reactive accessor. |
 | [`useIsActive`](#useisactive-hook) | hook | Returns a reactive boolean for whether a path matches the current route. |
-| [`useTypedSearchParams`](#usetypedsearchparams-hook) | hook | Type-safe search params with auto-coercion from URL strings. |
 | [`useTransition`](#usetransition-hook) | hook | Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above… |
 | [`useMiddlewareData`](#usemiddlewaredata-hook) | hook | Returns a reactive accessor for data set by `RouteMiddleware` in the middleware chain. |
 | [`useLoaderData`](#useloaderdata-hook) | hook | The current route's loader data as a reactive accessor (like `useRoute()`). |
 | [`redirect`](#redirect-function) | function | Throw inside a route loader to redirect the navigation BEFORE the layout renders. |
 | [`isRedirectError`](#isredirecterror-function) | function | Type guard for errors thrown by `redirect()`. |
 | [`getRedirectInfo`](#getredirectinfo-function) | function | Extract the redirect URL and status from a thrown RedirectError. |
-| [`useSearchParams`](#usesearchparams-hook) | hook | Access and update URL search params as a reactive tuple. |
 | [`useBlocker`](#useblocker-hook) | hook | Block navigations while a condition holds. |
 | [`onBeforeRouteLeave`](#onbeforerouteleave-function) | function | Register a per-component navigation guard that fires when leaving the current route. |
 | [`onBeforeRouteUpdate`](#onbeforerouteupdate-function) | function | Register a per-component navigation guard that fires when the route updates but the same component stays mounted (e.g.,… |
 | [`useNavigate`](#usenavigate-function) | function | Returns an imperative navigate function. |
 | [`useParams`](#useparams-function) | function | Returns a SNAPSHOT map of the current route's path params (`{ id: '42' }` for `/user/:id`). |
-| [`useValidatedSearch`](#usevalidatedsearch-function) | function | Returns a REACTIVE ACCESSOR `() => T` for the current route's VALIDATED search params. |
+| [`useSearch`](#usesearch-hook) | hook | The search of the current page, as the `search` of its route reads the address: checked and typed. |
 | [`notFound / NotFoundBoundary`](#notfound-notfoundboundary-function) | function | The Next.js-style 404 pair. |
 | [`lazy`](#lazy-function) | function | Code-split a route component. |
-| [`serverData`](#serverdata-function) | function | The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data… |
+| [`serverData`](#serverdata-function) | function | The client side of server loaders (`hasServerLoader` records) and of middleware on the server (`hasServerMiddleware`):… |
+| [`guardNotFoundPages`](#guardnotfoundpages-function) | function | From `@pyreon/router/guard-not-found`. |
+| [`lazyGuardNotFoundPages`](#lazyguardnotfoundpages-function) | function | The `guardNotFound` option for a BROWSER router (#5114): the page selection of `guardNotFoundPages` loaded on the first… |
 | [`queryReadKeys`](#queryreadkeys-function) | function | Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the… |
-| [`lazyValidateSearch`](#lazyvalidatesearch-function) | function | A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). |
+| [`defineSearch`](#definesearch-function) | function | Makes the `search` of a route, the field of a record in a table written by hand or the export of a zero route file, from… |
+| [`lazySearch`](#lazysearch-function) | function | A route `search` that lives in a lazily loaded module (the route's own chunk). |
 | [`LoaderData`](#loaderdata-type) | type | Derive a route loader's RESOLVED data type from the loader function itself — pair with… |
 | [`getActiveRouter / setActiveRouter`](#getactiverouter-setactiverouter-function) | function | The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. |
-| [`classifyHref / toRouterPath`](#classifyhref-torouterpath-function) | function | The classification `<RouterLink>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for… |
+| [`classifyHref / toRouterPath`](#classifyhref-torouterpath-function) | function | The classification `<Link>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for code… |
 | [`classifyRedirectTarget / safeRedirectLocation`](#classifyredirecttarget-saferedirectlocation-function) | function | The open-redirect guard `redirect()` runs its target through. |
 | [`serializeLoaderData / stringifyLoaderDataForScript / stringifyLoaderData / hydrateLoaderData`](#serializeloaderdata-stringifyloaderdataforscript-stringifyloaderdata-hydrateloaderdata-function) | function | The SSR ⇄ client loader-data transit pipeline `@pyreon/server`/`@pyreon/zero` build on. |
 | [`resolveRoute / buildPath / findRouteByName / parseQuery / parseQueryMulti / stringifyQuery`](#resolveroute-buildpath-findroutebyname-parsequery-parsequerymulti-stringifyquery-function) | function | Match utilities re-exported for SSR route pre-fetching and custom tooling that needs to match a path against a route… |
@@ -163,10 +168,10 @@ const html = await renderToString(h(RouterProvider, { router }, h(App, null)))
 ### `runServerLoaders` `function`
 
 ```ts
-runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404 } | { kind: 'guardError'; error: unknown } | { kind: 'prepareError'; error: unknown }>
+runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown>; at?: string } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404 } | { kind: 'guardError'; error: unknown } | { kind: 'prepareError'; error: unknown }>
 ```
 
-The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (its preparation — the route's lazy `validateSearch` — then route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`), so the guards see the validated search (the server loaders read the raw `query`: `LoaderContext` has no `search`): a preparation that fails (the validator's chunk did not load) returns `{ kind: 'prepareError', error }`, a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'denied', status: 404 }` (zero answers a bare 404), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all five no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
+The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (its preparation — the route's lazy `search` — then route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`), so guards and server loaders see the search as the route's `search` reads it: a preparation that fails (the chunk of the `search` did not load) returns `{ kind: 'prepareError', error }`, a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'denied', status: 404 }` (zero answers a bare 404), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all five no server loader runs, because the endpoint is reachable directly. With the router option `guardNotFound: guardNotFoundPages()` (zero's endpoint passes it) a guard's `notFound()` that has a not-found page above the denier, whose own guards approve it (#5114), returns that page chain's server-loader data with `at`, the path the page is looked up for: zero answers it with status 404 and the client applies it only when its own guards chose the same page (it cancels otherwise, as for the bare 404). A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
 
 **Example**
 
@@ -210,7 +215,7 @@ const router = createRouter({
 
 **Common mistakes**
 
-- Passing a plain array (`tabs: [{ name, root }]`, the pre-0.54 shape) — `createRouter` throws; wrap it in `routerTabs(...)` (`pyreon upgrade` rewrites it)
+- Passing a plain array (`tabs: [{ name, root }]`) — `createRouter` throws; wrap it in `routerTabs(...)` (`pyreon upgrade` rewrites it)
 - A `<Tab value>` that names no configured tab — it has no stack; `selectTab` cancels and native drops the tab with a warning
 
 ---
@@ -221,7 +226,7 @@ const router = createRouter({
 createRouter(options: RouterOptions | RouteRecord[]): Router
 ```
 
-Create a router instance with route records, guards, middleware, and mode configuration. Accepts either an array of route records (shorthand) or a full `RouterOptions` object with `routes`, `mode` (`"hash"` default | `"history"` | `"memory"`), `scrollBehavior`, and global `beforeEach` / `afterEach` guard arrays (which run before any added later with `router.beforeEach()` / `router.afterEach()`, and are the form the native targets lower). Middleware is per-route (`RouteRecord.middleware`), not a router option. The returned `Router` is generic over route names for typed programmatic navigation. `tabs: routerTabs([{ name, root }])` gives a tab-bar app one back stack per tab: `push` acts on the ACTIVE tab (a path under another tab's root selects that tab and pushes there; a tab root pops it to the root), `selectTab(name)` switches and keeps every stack (re-selecting the active tab pops to root), and `<Tabs router={router}>` from `@pyreon/primitives` binds the tab bar. Web: the URL is the active tab's top entry and every history entry is stamped with its tab + stack, so Back/Forward restore both through the full pipeline. iOS: a `NavigationStack` per tab inside the `TabView`; Android: per-tab stacks with the system Back popping the active tab first. `mode: "memory"` keeps the location in an entry stack inside the router (start it with `initialEntries` / `initialIndex`; default `[url ?? "/"]`, last entry): `push` / `replace` / `back` / `forward` / `go` run the full pipeline against the stack (a cancelled traversal keeps the position; a step past either end is a no-op), nothing touches `window.history` / `location` / `document.title`, no window listener is attached, and it never takes over the page router's cancelled-traversal restores, so it embeds in a page that already has a router and runs with no `window`. `<RouterLink>` renders the plain route path as `href`. The native routers are in-memory stacks already, so `mode` needs no lowering there; `initialEntries` / `initialIndex` are ignored on iOS/Android with a named compiler warning.
+Create a router instance with route records, guards, middleware, and mode configuration. Accepts either an array of route records (shorthand) or a full `RouterOptions` object with `routes`, `mode` (`"hash"` default | `"history"` | `"memory"`), `scrollBehavior`, and global `beforeEach` / `afterEach` guard arrays (which run before any added later with `router.beforeEach()` / `router.afterEach()`, and are the form the native targets lower). Middleware is per-route (`RouteRecord.middleware`), not a router option. The returned `Router` is generic over route names for typed programmatic navigation. `tabs: routerTabs([{ name, root }])` gives a tab-bar app one back stack per tab: `push` acts on the ACTIVE tab (a path under another tab's root selects that tab and pushes there; a tab root pops it to the root), `selectTab(name)` switches and keeps every stack (re-selecting the active tab pops to root), and `<Tabs router={router}>` from `@pyreon/primitives` binds the tab bar. Web: the URL is the active tab's top entry and every history entry is stamped with its tab + stack, so Back/Forward restore both through the full pipeline. iOS: a `NavigationStack` per tab inside the `TabView`; Android: per-tab stacks with the system Back popping the active tab first. `mode: "memory"` keeps the location in an entry stack inside the router (start it with `initialEntries` / `initialIndex`; default `[url ?? "/"]`, last entry): `push` / `replace` / `back` / `forward` / `go` run the full pipeline against the stack (a cancelled traversal keeps the position; a step past either end is a no-op), nothing touches `window.history` / `location` / `document.title`, no window listener is attached, and it never takes over the page router's cancelled-traversal restores, so it embeds in a page that already has a router and runs with no `window`. `<Link>` renders the plain route path as `href`. The native routers are in-memory stacks already, so `mode` needs no lowering there; `initialEntries` / `initialIndex` are ignored on iOS/Android with a named compiler warning.
 
 **Example**
 
@@ -262,20 +267,46 @@ const router = createRouter([
 <RouterProvider router={router}>{children}</RouterProvider>
 ```
 
-Provide the router instance to the component tree via `RouterContext`. Must wrap the entire app (or the routed section). Sets up the context stack so `useRouter()`, `useRoute()`, and other hooks can access the router.
+Provide the router instance to the component tree via `RouterContext`. Must wrap the entire app (or the routed section). Sets up the context stack so `useRouter()`, `useRoute()`, and other hooks can access the router. `router` is read once, when the provider is mounted: an app has one router for its whole life.
 
 **Example**
 
 ```tsx
 const App = () => (
   <RouterProvider router={router}>
-    <nav><RouterLink to="/">Home</RouterLink></nav>
+    <nav><Link to="/">Home</Link></nav>
     <RouterView />
   </RouterProvider>
 )
 ```
 
-**See also:** `createRouter` · `RouterView` · `RouterLink`
+**See also:** `provideRouter` · `createRouter` · `RouterView` · `Link`
+
+---
+
+### `provideRouter` `function`
+
+```ts
+(router: Router) => void
+```
+
+The function form of `<RouterProvider>`: called in the body of a component, it makes `router` the router of everything below, and disposes it when the component unmounts. In source that is also compiled for iOS and Android use the component.
+
+**Example**
+
+```tsx
+function App() {
+  provideRouter(router)
+
+  return <RouterView />
+}
+```
+
+**Common mistakes**
+
+- Calling it in a component that unmounts while the router is still in use: like `<RouterProvider>`, it disposes the router on unmount
+
+**See also:** `RouterProvider` · `createRouter` · `useRouter`
 
 ---
 
@@ -285,7 +316,7 @@ const App = () => (
 <RouterView />
 ```
 
-Render the matched route's component. For nested routes, the parent route component includes a `<RouterView />` that renders the matched child. Each `<RouterView>` renders one level of the route tree. The page component receives `params`, `query` and `meta` as live props (the page being replaced keeps its own params until it unmounts). It is remounted when its matched record, its params or its explicit `loaderKey` (else path + params — the search part of the default CACHE key does not remount) change, and kept mounted through a navigation that changes only the query or the hash, so a search box or a filter written to the URL with `router.replace`, `useSearchParams().set` or `@pyreon/url-state` keeps its focus and local state. Loader data that changes while it stays mounted (a query-only navigation under the default key, `revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) is delivered in place through the `useLoaderData()` accessor, never by a remount; the page being replaced never sees the next page's data. A route error boundary's `errorComponent` receives `error` and `reset`. A route error boundary showing its `errorComponent` is remounted on any navigation, so it recovers. A `replace()` that changes only the query neither scrolls nor starts a view transition; pass `{ scroll, viewTransition }` to `push`/`replace` to decide explicitly.
+Render the matched route's component. For nested routes, the parent route component includes a `<RouterView />` that renders the matched child. Each `<RouterView>` renders one level of the route tree. The page component receives `params`, `query` and `meta` as live props (the page being replaced keeps its own params until it unmounts). It is remounted when its matched record, its params or its explicit `loaderKey` (else path + params — the search part of the default CACHE key does not remount) change, and kept mounted through a navigation that changes only the query or the hash, so a search box or a filter written to the URL with `router.replace` or `@pyreon/url-state` keeps its focus and local state. Loader data that changes while it stays mounted (a query-only navigation under the default key, `revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) is delivered in place through the `useLoaderData()` accessor, never by a remount; the page being replaced never sees the next page's data. A route error boundary's `errorComponent` receives `error` and `reset`. A route error boundary showing its `errorComponent` is remounted on any navigation, so it recovers. A `replace()` that changes only the query neither scrolls nor starts a view transition; pass `{ scroll, viewTransition }` to `push`/`replace` to decide explicitly.
 
 **Example**
 
@@ -306,8 +337,8 @@ const Admin = () => (
 
 - SSR renders a BLANK page for a lazy route when the handler only ran `prefetchLoaderData` — that runs LOADERS ONLY, it does NOT resolve `lazy()` route components. `renderToString` is synchronous, so an unresolved lazy component falls back to its empty loading state. The SSR handler must call `preloadRoute(router, path, req)` (resolves lazy components into `_componentCache` AND runs the loaders) before rendering.
 - Forgetting the inner `<RouterView />` inside a LAYOUT component — nested child routes render by placing a SECOND `<RouterView />` in the layout body, one per depth level. Without it the layout renders but its children never appear (they have no mount point).
-- Expecting a param-only navigation (`/user/1 → /user/2`) to re-run the layout body — it does NOT. Each depth is a single atomic `computed` keyed on (matched record, component, its own loader key); the leaf is ALSO keyed on the route params. It re-emits only when the matched RECORD or that depth's loader key changes, plus a param change at the leaf. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders. A query- or hash-only navigation (same records, same params) does not remount the page unless its explicit `loaderKey` changes (one that reads the query) or its route error boundary is showing the error page; new loader data (a loader that read a changed parameter re-runs) arrives in place through the `useLoaderData()` accessor. The page reads the new query through its live `props.query` (in an accessor or effect — a value read once in the body is NOT refreshed), `useRoute()` or `useSearchParams()` (#4814). Do not put per-navigation side effects in a layout body expecting them to re-fire.
-- Passing the route component as a prop or child to `<RouterView>` — it takes none except `router?` (explicit router override; defaults to the context/active router) and `announceRouteChanges` (a11y live-region opt-out). It reads the matched chain from `RouterContext`; configure routes in `createRouter`, never on RouterView.
+- Expecting a param-only navigation (`/user/1 → /user/2`) to re-run the layout body — it does NOT. Each depth is a single atomic `computed` keyed on (matched record, component, its own loader key); the leaf is ALSO keyed on the route params. It re-emits only when the matched RECORD or that depth's loader key changes, plus a param change at the leaf. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders. A query- or hash-only navigation (same records, same params) does not remount the page unless its explicit `loaderKey` changes (one that reads the query) or its route error boundary is showing the error page; new loader data (a loader that read a changed parameter re-runs) arrives in place through the `useLoaderData()` accessor. The page reads the new query through its live `props.query` (in an accessor or effect — a value read once in the body is NOT refreshed), `useRoute()` or `useSearch()` (#4814). Do not put per-navigation side effects in a layout body expecting them to re-fire.
+- Passing the route component as a prop or child to `<RouterView>` — it takes none except `router?` (explicit router override, read once when the view is mounted; defaults to the context/active router) and `announceRouteChanges` (a11y live-region opt-out). It reads the matched chain from `RouterContext`; configure routes in `createRouter`, never on RouterView.
 - In a `*-compat` app, wrapping `<RouterView>` in your OWN layout helper that uses `provide()`/`onMount()`/`effect()` at body scope without marking it `nativeCompat()` — the compat jsx runtime relocates its setup into a wrapper accessor. RouterView itself ships `nativeCompat`-marked; your helpers around it must be too.
 - Passing `layout` to `@pyreon/zero`'s `createApp`/`startClient` when fs-router already emits `_layout.tsx` — the layout is a parent route in the matched chain that RouterView renders, so the explicit `layout` mounts it a SECOND time (two navbars / two providers). Let `_layout.tsx` be the canonical registration; do not also pass `layout`.
 
@@ -315,31 +346,61 @@ const Admin = () => (
 
 ---
 
-### `RouterLink` `component`
+### `Link` `component`
 
 ```ts
-<RouterLink to={path} activeClass={cls} exactActiveClass={cls}>{children}</RouterLink>
+<Link to={path} activeClass={cls} exactActiveClass={cls}>{children}</Link>
 ```
 
-Declarative navigation link that renders an `<a>` element. Applies `activeClass` when the current route matches the link path (prefix), and `exactActiveClass` for exact matches. Only INTERNAL navigations are intercepted (`router.push()` + `preventDefault`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `to` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. Resolves its router like every hook does (context ?? active router), so links outside the provider subtree still client-navigate; with NO router resolvable it degrades to a plain anchor (plain-path `href`, no click interception → full-load navigation) and warns once per `to` in dev. `to` is generic (`CheckHref<T>`): with routes registered via the `RegisteredRoutes` augmentation, a mistyped internal path is a compile error, while dynamic `string`s and external URLs are always accepted. `prefetch` (`"intent"` default: hover and focus; `"hover"`, `"viewport"`, `"none"`) loads the route's CODE (lazy components, lazy `validateSearch`) and runs only the loaders whose record set `prefetchLoader: true`; a prefetch never runs a guard, never asks the data endpoint, and never runs a loader on its own authority.
+Declarative navigation link that renders an `<a>` element. The only navigation link: `@pyreon/zero` re-exports it. Applies `activeClass` when the current page is the link's page or one below it, compared by whole path segments (`/users` is active on `/users/1`, not on `/users-admin`), and `exactActiveClass` plus `aria-current="page"` for an exact match. Only INTERNAL navigations are intercepted (`router.push()` + `preventDefault`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `to` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. A script URL (`javascript:`, `data:`, `vbscript:`) renders without an `href` and never navigates, whatever `external` says. Resolves its router like every hook does (context ?? active router), so links outside the provider subtree still client-navigate; with NO router resolvable it degrades to a plain anchor (plain-path `href`, no click interception → full-load navigation) and warns once per `to` in dev. `to` is generic (`CheckHref<T>`): with routes registered via the `RegisteredRoutes` augmentation, a mistyped internal path is a compile error, while dynamic `string`s and external URLs are always accepted. `prefetch` (`"intent"` default: hover, focus and touch start; `"viewport"`; `"none"`) loads the route's CODE (lazy components, lazy `search`) and runs only the loaders whose record set `prefetchLoader: true`; a prefetch never runs a guard, never asks the data endpoint, and never runs a loader on its own authority.
 
 **Example**
 
 ```tsx
-<RouterLink to="/" activeClass="nav-active">Home</RouterLink>
-<RouterLink to="https://github.com/pyreon">GitHub</RouterLink>{/* auto target=_blank + secure rel */}
+<Link to="/" activeClass="nav-active">Home</Link>
+<Link to="https://github.com/pyreon">GitHub</Link>{/* auto target=_blank + secure rel */}
 ```
 
 **Common mistakes**
 
-- `<a href="/about" onClick={() => router.push("/about")}>` — use `<RouterLink to="/about">` instead; it handles the anchor element, active class, and click interception
-- Plain internal `<a href="/about">` in a router app — triggers a FULL page reload (dev warns at the document level with the RouterLink replacement). Deliberate full-load links opt out via `target`, `download`, or `data-allow-reload` (on the anchor, or on an ancestor to opt out a whole region — embedded content, a component preview).
-- Rendering `<RouterLink>` with no `<RouterProvider>` ancestor (and no `setActiveRouter`) — the link degrades to a plain anchor: plain-path `href`, full page load on click (dev warns once per `to`). Wrap the tree in `<RouterProvider router={…}>` for client-side navigation.
-- Wrapping an external URL in a plain `<a>` to avoid router interception — unnecessary: `<RouterLink to="https://x.com">` already detects it as external, renders `target="_blank" rel="noopener noreferrer"`, and does NOT client-navigate. Override with `external` / `target` / `rel` props or the `createRouter({ links })` config.
+- `<a href="/about" onClick={() => router.push("/about")}>` — use `<Link to="/about">` instead; it handles the anchor element, active class, and click interception
+- Plain internal `<a href="/about">` in a router app — triggers a FULL page reload (dev warns at the document level with the Link replacement). Deliberate full-load links opt out via `target`, `download`, or `data-allow-reload` (on the anchor, or on an ancestor to opt out a whole region — embedded content, a component preview).
+- Rendering `<Link>` with no `<RouterProvider>` ancestor (and no `setActiveRouter`) — the link degrades to a plain anchor: plain-path `href`, full page load on click (dev warns once per `to`). Wrap the tree in `<RouterProvider router={…}>` for client-side navigation.
+- Wrapping an external URL in a plain `<a>` to avoid router interception — unnecessary: `<Link to="https://x.com">` already detects it as external, renders `target="_blank" rel="noopener noreferrer"`, and does NOT client-navigate. Override with `external` / `target` / `rel` props or the `createRouter({ links })` config.
 - Expecting `prefetch` to warm a route's loader data: it runs a loader only when the route record sets `prefetchLoader: true` (zero: `export const prefetchLoader = true`), which states the loader is safe to run for a visitor who may never open the page or whom its guards refuse (idempotent, no side effects, access checked at the data source)
-- `<RouterLink to={dynamicPath}>` without calling the signal — must call: `<RouterLink to={dynamicPath()}>` (or let the compiler handle it via `_rp()`)
+- `<Link to={dynamicPath}>` without calling the signal — must call: `<Link to={dynamicPath()}>` (or let the compiler handle it via `_rp()`)
 
-**See also:** `useRouter` · `useIsActive` · `createRouter`
+**See also:** `useLink` · `useRouter` · `useIsActive` · `createRouter`
+
+---
+
+### `useLink` `hook`
+
+```ts
+useLink(props: LinkProps): UseLinkReturn
+```
+
+Everything `<Link>` puts on its `<a>`, for your own link component: `ref`, the accessors `href()`, `target()`, `rel()`, `classes()`, `isInternal()`, `isActive()`, `isExactActive()`, and the handlers `navigate(e)` (runs `props.onClick`, then navigates unless the browser should) and `prefetch()`. `<Link>` is built on it, so a custom link classifies URLs, prefetches and navigates the same way.
+
+**Example**
+
+```tsx
+const CardLink = (props: LinkProps) => {
+  const link = useLink(props)
+  return (
+    <a ref={link.ref} href={link.href()} class={link.classes()} onClick={link.navigate} onMouseEnter={link.prefetch}>
+      <Card active={link.isActive()}>{props.children}</Card>
+    </a>
+  )
+}
+```
+
+**Common mistakes**
+
+- Destructuring or copying the props before the call (`useLink({ to: props.to })`) — it reads `to` once, so a reactive destination goes stale. Pass `props` itself.
+- Forgetting `ref={link.ref}` — `prefetch="viewport"` watches that element, so without it nothing is prefetched.
+
+**See also:** `Link` · `classifyHref / toRouterPath`
 
 ---
 
@@ -372,7 +433,7 @@ router.go(-2)
 - `await router.push("/path")` expecting animation completion — `push` resolves after DOM commit (`updateCallbackDone`), not after View Transition animation finishes. Use the returned transition object's `.finished` if you need to wait for animation
 - Calling `useRouter()` outside a `<RouterProvider>` — throws because no router context exists
 
-**See also:** `useRoute` · `RouterLink` · `createRouter`
+**See also:** `useRoute` · `Link` · `createRouter`
 
 ---
 
@@ -403,14 +464,14 @@ route().meta
 - Treating the `<TPath>` type param as validated — `useRoute<"/user/:id">()` is your ASSERTION about the mounted path (the impl casts `as never`). A wrong literal gives wrong param types with no runtime error.
 - Calling `useRoute()` with no `<RouterProvider>` ancestor and no active router — throws `[Pyreon] No router installed`.
 
-**See also:** `useRouter` · `useSearchParams` · `useLoaderData`
+**See also:** `useRouter` · `useSearch` · `useLoaderData`
 
 ---
 
 ### `useIsActive` `hook`
 
 ```ts
-useIsActive(path: string, exact?: boolean): () => boolean
+useIsActive(path: string, options?: { exact?: boolean }): () => boolean
 ```
 
 Returns a reactive boolean for whether a path matches the current route. Segment-aware prefix matching: `/admin` matches `/admin/users` but NOT `/admin-panel`. Pass `exact=true` for exact-only matching. Updates reactively when the route changes.
@@ -420,7 +481,7 @@ Returns a reactive boolean for whether a path matches the current route. Segment
 ```tsx
 const isHome = useIsActive("/")
 const isAdmin = useIsActive("/admin")          // prefix match
-const isExactAdmin = useIsActive("/admin", true)  // exact only
+const isExactAdmin = useIsActive("/admin", { exact: true })  // exact only
 
 // Reactive — updates when route changes:
 <a class={{ active: isAdmin() }} href="/admin">Admin</a>
@@ -432,34 +493,7 @@ const isExactAdmin = useIsActive("/admin", true)  // exact only
 - `if (useIsActive("/settings")())` at component top level — the outer call returns an accessor; make sure to read it inside a reactive scope for updates
 - Using `useIsActive` for complex route matching — it only does path prefix/exact matching. For query-param-aware or meta-aware checks, use `useRoute()` directly
 
-**See also:** `useRoute` · `RouterLink`
-
----
-
-### `useTypedSearchParams` `hook`
-
-```ts
-useTypedSearchParams<T extends SearchParamSchema>(schema: T): [get: () => InferSearchParams<T>, set: (updates: Partial<InferSearchParams<T>>) => Promise<NavigationResult>]
-```
-
-Type-safe search params with auto-coercion from URL strings. Schema keys define parameter names, values define types (`"string"`, `"number"`, `"boolean"`). Returns a `[get, set]` TUPLE (like `useSearchParams`): `get()` reads the coerced values reactively; `set()` changes only the params it is given (every other query param and the hash are kept; an `undefined` value removes the key) and navigates via `router.replace` (resolving with the navigation's `NavigationResult`). An absent or non-numeric number reads `undefined` (default it with `?? 1`), an absent string `""`, an absent boolean `false`; booleans accept `"true"`/`"1"`.
-
-**Example**
-
-```tsx
-const [params, setParams] = useTypedSearchParams({ page: "number", q: "string", active: "boolean" })
-params().page ?? 1  // number | undefined (auto-coerced; undefined when absent)
-params().q          // string
-setParams({ page: 2 })  // ?page=2 — other params kept, via router.replace
-```
-
-**Common mistakes**
-
-- Destructuring an object (`params.page()`) — the hook returns a TUPLE: `const [params, setParams] = useTypedSearchParams(...)`, read via `params().page`
-- Expecting `set()` to bypass navigation — it navigates via `router.replace`, so guards/blockers apply (check the resolved `NavigationResult` if you need to know it committed)
-- Reading a `number` param without a default — it is `undefined` when absent from the URL, not `0`: `params().page ?? 1`
-
-**See also:** `useSearchParams` · `useRoute`
+**See also:** `useRoute` · `Link`
 
 ---
 
@@ -559,7 +593,7 @@ const Search = () => {
 redirect(url: string, status?: 301 | 302 | 303 | 307 | 308): never
 ```
 
-Throw inside a route loader to redirect the navigation BEFORE the layout renders. On SSR (initial nav), the thrown error is converted by `@pyreon/server`'s handler into a real HTTP `302`/`307` `Location:` response — no layout HTML leaves the server. On CSR (subsequent nav), the redirect propagates through the navigate flow and triggers `router.replace()` before any matched route's component mounts. Replaces the fragile `onMount + router.push()` workaround for auth-gates under nested-layout dev SSR + hydration. Default status is `307` (Temporary Redirect, method-preserving).
+Throw inside a route loader to redirect the navigation BEFORE the layout renders. On SSR (initial nav), the thrown error is converted by `@pyreon/server`'s handler into a real HTTP `302`/`307` `Location:` response — no layout HTML leaves the server. On CSR (subsequent nav), the redirect propagates through the navigate flow and triggers `router.replace()` before any matched route's component mounts. A target is a path of the app, without the router's `base`, on the server as in the browser: under `base: '/app'`, `redirect('/login')` leads to `/app/login`. Replaces the fragile `onMount + router.push()` workaround for auth-gates under nested-layout dev SSR + hydration. Default status is `307` (Temporary Redirect, method-preserving).
 
 **Example**
 
@@ -583,6 +617,7 @@ export async function loader(ctx: LoaderContext) {
 
 - Calling `redirect()` outside a loader (in a component body, an event handler, etc.) — the helper expects to be caught by the loader-runner. For imperative redirects from event handlers, use `router.replace(target)` instead. (A string-mode server render does answer one thrown from a component as a redirect, and no `ErrorBoundary` swallows it, but a stream has already sent its status and the browser does not navigate.)
 - Forgetting to make `LoaderContext.request` access optional. It's populated only on SSR; CSR loaders see `request: undefined`. Read both: `ctx.request?.headers.get('cookie') ?? document.cookie`. Reading it on the server makes the page per-visitor (never ISR-cached).
+- Reading `location`, `useRoute()` or another ambient value of the page (its locale) in a loader: in the browser the PREVIOUS page is still on screen while the loader runs. Read `ctx.path`, `ctx.params` and `ctx.query`.
 - Using `redirect()` for control-flow that should be a `<Match>` / `<Show>` conditional — the helper is for redirecting the URL, not for branching the rendered output.
 - Returning `redirect()` instead of throwing it. The helper has return type `never` and throws — `return redirect(...)` is misleading and may suppress the throw under TS strict-null checks.
 - Picking the wrong status. Default `307` preserves the request method (POST stays POST after redirect). Use `302`/`303` to force GET on the target. Use `301`/`308` for PERMANENT moves (browsers cache them aggressively).
@@ -598,20 +633,23 @@ export async function loader(ctx: LoaderContext) {
 isRedirectError(err: unknown): boolean
 ```
 
-Type guard for errors thrown by `redirect()`. Used internally by the router (CSR) and `@pyreon/server` (SSR) to distinguish redirect-control-flow errors from real failures. Useful in custom error boundaries that should let redirects pass through to the framework instead of catching them.
+Type guard for errors thrown by `redirect()`. Used internally by the router (CSR) and `@pyreon/server` (SSR) to distinguish redirect-control-flow errors from real failures. Use it in your own `try`/`catch` around code that may redirect, and throw the error on. An `<ErrorBoundary>` needs no such check: redirects pass through it.
 
 **Example**
 
 ```tsx
-import { ErrorBoundary } from "@pyreon/core"
-import { isRedirectError } from "@pyreon/router"
+import { isRedirectError, redirect, type LoaderContext } from "@pyreon/router"
 
-<ErrorBoundary fallback={(err, reset) => {
-  if (isRedirectError(err)) throw err  // let the framework handle it
-  return <ErrorPage error={err} onReset={reset} />
-}}>
-  <App />
-</ErrorBoundary>
+export const loader = async ({ params }: LoaderContext) => {
+  try {
+    const order = await getOrder(params.id ?? "")
+    if (order.archived) redirect("/orders")
+    return { order }
+  } catch (err) {
+    if (isRedirectError(err)) throw err  // the router follows it
+    return { order: null }
+  }
+}
 ```
 
 **See also:** `redirect` · `isNotFoundError` · `getRedirectInfo`
@@ -629,47 +667,18 @@ Extract the redirect URL and status from a thrown RedirectError. Returns `null` 
 **Example**
 
 ```tsx
-import { getRedirectInfo } from "@pyreon/router"
+import { getRedirectInfo, safeRedirectLocation } from "@pyreon/router"
 
 try {
   await preloadRoute(router, path, request)
 } catch (err) {
   const info = getRedirectInfo(err)
-  if (info) return new Response(null, { status: info.status, headers: { Location: info.url } })
+  if (info) return new Response(null, { status: info.status, headers: { Location: safeRedirectLocation(info.url) } })
   throw err
 }
 ```
 
 **See also:** `redirect` · `isRedirectError`
-
----
-
-### `useSearchParams` `hook`
-
-```ts
-useSearchParams<T>(defaults?: T): [get: () => T, set: (updates: Partial<T>) => Promise<NavigationResult>]
-```
-
-Access and update URL search params as a reactive tuple. Returns `[get, set]` where `get()` reads the current params and `set()` updates them via `replaceState`. For typed params with auto-coercion, prefer `useTypedSearchParams`.
-
-**Example**
-
-```tsx
-const [search, setSearch] = useSearchParams({ page: "1", sort: "name" })
-
-// Read:
-search().page  // "1"
-
-// Write:
-setSearch({ page: "2" })
-```
-
-**Common mistakes**
-
-- Object-destructuring the return (`params.page()`) — it is a `[get, set]` TUPLE like `useTypedSearchParams`: `const [search, setSearch] = useSearchParams(...)`, read via `search().page`.
-- Expecting auto-coerced types — `useSearchParams` values are RAW strings (`search().page` is `"1"`, not `1`). For typed, auto-coerced params (`"number"`/`"boolean"`), use `useTypedSearchParams`.
-
-**See also:** `useTypedSearchParams` · `useRoute`
 
 ---
 
@@ -679,7 +688,7 @@ setSearch({ page: "2" })
 useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker
 ```
 
-Block navigations while a condition holds. `fn(to, from)` is called before EVERY navigation — including browser Back/Forward, which route through the full pipeline — and returning `true` (or resolving to `true`; async blockers are supported, e.g. `confirm()` dialogs) cancels it. A cancelled browser traversal restores the URL/history position. Returns `{ remove() }` to unregister (auto-removed on component unmount). Closing or reloading the tab shows the browser's "Leave site?" prompt only when a blocker says to block: the shared `beforeunload` handler calls each blocker synchronously with the current route as `to` and `from` (a blocker returning a Promise counts as blocking, since the browser cannot wait). `options.beforeUnload` overrides that: `true` / `false` always / never prompt, or a function such as `() => form.isDirty()` (use it for an async blocker).
+Block navigations while a condition holds. `fn(to, from)` is called before EVERY navigation — including browser Back/Forward, which route through the full pipeline — and returning `true` (or resolving to `true`; async blockers are supported, e.g. `confirm()` dialogs) cancels it. A cancelled browser traversal restores the URL/history position. Returns `{ dispose() }` to unregister (auto-removed on component unmount). Closing or reloading the tab shows the browser's "Leave site?" prompt only when a blocker says to block: the shared `beforeunload` handler calls each blocker synchronously with the current route as `to` and `from` (a blocker returning a Promise counts as blocking, since the browser cannot wait). `options.beforeUnload` overrides that: `true` / `false` always / never prompt, or a function such as `() => form.isDirty()` (use it for an async blocker).
 
 **Example**
 
@@ -688,12 +697,12 @@ const blocker = useBlocker((to, from) => {
   return form.isDirty() && !confirm('Discard unsaved changes?')
 })
 // later, e.g. after save:
-blocker.remove()
+blocker.dispose()
 ```
 
 **Common mistakes**
 
-- Expecting `proceed()` / `reset()` methods (React Router shape) — Pyreon's blocker is a predicate: return `true` to block, `false` to allow; `remove()` unregisters it
+- Expecting `proceed()` / `reset()` methods (React Router shape) — Pyreon's blocker is a predicate: return `true` to block, `false` to allow; `dispose()` unregisters it
 - Returning `false` to block — inverted: `true` means BLOCK (it answers "should this navigation be blocked?")
 - Assuming the Back button bypasses blockers — browser traversals run the same pipeline; a blocked Back restores the URL
 - An async blocker without `beforeUnload` — the tab-close prompt cannot await it, so it always prompts; pass `{ beforeUnload: () => isDirty() }`
@@ -772,7 +781,7 @@ const goHome = () => navigate('/')
 - Calling `navigate()` synchronously in the component body — that fires during render and infinite-loops. Defer it (event handler, `onMount`, `effect`); the `pyreon/no-imperative-navigate-in-render` lint rule catches this.
 - Calling `useNavigate()` before a router exists (outside a `<RouterProvider>` with no module router set) — it throws `[Pyreon] No router installed`.
 
-**See also:** `useRouter` · `RouterLink`
+**See also:** `useRouter` · `Link`
 
 ---
 
@@ -803,30 +812,41 @@ const route = useRoute<'/user/:id'>()
 
 ---
 
-### `useValidatedSearch` `function`
+### `useSearch` `hook`
 
 ```ts
-useValidatedSearch<T extends Record<string, unknown> = Record<string, unknown>>() => () => T
+useSearch<S = Record<string, unknown>>(): () => InferSearch<S>
 ```
 
-Returns a REACTIVE ACCESSOR `() => T` for the current route's VALIDATED search params. It takes NO argument — validation is configured on the ROUTE record via `validateSearch(raw)` (run during navigation; supports arbitrary validators like Zod / Valibot), and this hook surfaces its result off `currentRoute().search` (an empty `{}` when no `validateSearch` is set). Structural sharing (shallow-equal caching) means unrelated query-param changes do not re-trigger downstream reads.
+The search of the current page, as the `search` of its route reads the address: checked and typed. A route in a table declares it with `search: defineSearch(schema)`, a route file of zero with `export const search = defineSearch(schema)`; the schema is any synchronous Standard Schema (Pyreon's `s`, Zod, Valibot, ArkType) or a function `(raw) => object`. The router reads it ONCE per navigation, before middleware, guards, the loader and the component; none of them sees the text of the address. A value it refuses counts as absent: the key is left out and the search is read once more, so `?page=abc` is the page of the default. When it refuses the search even then, a required key is missing and the address is answered like a path without a route: by the nearest catch-all route (`/files/:rest*`, then `*`; not by a `/:slug` beside it), else by the nearest `notFoundComponent` with status 404; no loader and no component runs (in development the console and the not-found page of the dev server name the key). A value over 8192 characters is refused before it is read. Nested routes each read their own keys: a loader gets the search of its own record (`LoaderContext<typeof search>`, as `ctx.search`, and no `query`), and `useSearch()` gives all of them together, the page over its layout. The loader key follows the checked search, so `utm_source` never refetches. A change of the search on one page keeps the page mounted: focus, scroll and typed text stay, and new loader data arrives through `useLoaderData()`. The hook only reads: write a key with a URL cell (`useUrlState(search)` of @pyreon/url-state), or go to another search with a `<Link>` or `router.push`.
 
 **Example**
 
 ```tsx
-// route config: { path: '/search', validateSearch: (raw) => schema.parse(raw) }
-const search = useValidatedSearch<{ q: string; page: number }>()
-// read the accessor inside a reactive scope:
-const page = () => search().page
+// src/routes/orders.tsx (zero); by hand: { path: '/orders', component: Orders, search, loader }
+export const search = defineSearch(
+  s.object({
+    q: s.string().default(''),
+    page: s.coerce.number().int().min(1).default(1),
+  }),
+)
+export const loader = (ctx: LoaderContext<typeof search>) => listOrders(ctx.search)
+
+export default function Orders() {
+  const current = useSearch<typeof search>()
+  return <p>Page {current().page}</p>
+}
 ```
 
 **Common mistakes**
 
-- Passing a schema to the hook — it takes NO argument. The schema goes on the route record's `validateSearch` config; `useValidatedSearch()` only READS the already-validated result.
-- Confusing it with the other two search hooks: `useTypedSearchParams(schema)` takes a `{ key: 'string' | 'number' | 'boolean' }` shape, coerces primitives itself, and returns a `[get, set]` tuple; `useSearchParams(defaults?)` returns raw strings with no coercion. `useValidatedSearch` is READ-ONLY (no setter), argument-less, and defers to the route validator (arbitrary shapes).
-- Reading the accessor once and caching the value — call `search()` inside a reactive scope so it re-reads on navigation.
+- A required key without a default (`s.string()` instead of `s.string().default("")`): an address without it is the not-found page. That is right for `/reset?token=…` and wrong for a list.
+- Naming the result or the loader parameter `search` next to `export const search` and then writing `typeof search`: TypeScript reads the inner name. Write `const current = useSearch<typeof search>()` and `(ctx: LoaderContext<typeof search>) => … ctx.search`.
+- Reading `ctx.query` in the loader of a route with a `search`: it is not there, because the loader key covers only what the `search` reads. Add the key to the `search`.
+- Reading the accessor once in the component body (`const { page } = current()`): call it inside JSX, an effect or a computed, so it follows the address.
+- Expecting a setter: `useSearch()` only reads. `useUrlState(search)` of @pyreon/url-state gives a writable signal per key.
 
-**See also:** `useTypedSearchParams` · `useSearchParams`
+**See also:** `lazySearch` · `useLoaderData` · `useRoute`
 
 ---
 
@@ -836,7 +856,7 @@ const page = () => search().page
 notFound(message?: string) => never · NotFoundBoundary(props: { fallback: ComponentFn | VNodeChild; children?: VNodeChild }) => VNodeChild
 ```
 
-The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware on the server it answers a bare 404 (nothing of the app renders; the data endpoint answers 404 too); on the client it cancels the navigation. To show a not-found PAGE, throw it from the route's loader. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary` (in the browser and during a server render, where the page then answers HTTP 404 in string mode and in stream mode before the headers go out, and `onError` is not called; hydration adopts the fallback the server rendered without running the children again), an error boundary that takes `notFound()` only: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). Any other error goes on to the error boundary outside it, and a plain `ErrorBoundary` between the two passes the `notFound()` on.
+The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware (#5114) it renders the app's not-found page inside the layouts ABOVE the record that denied: the page a loader's `notFound()` renders (the deepest `notFoundComponent`, inside its layouts; a catch-all route is never chosen), looked up for the deepest layout above the denier whose not-found chain runs only through layouts above it, else for `/`. A denied navigation is ONE run: every guard and middleware step runs at most once (server, data endpoint and browser), the denier never again. The page renders only if nothing ran before the denial but the steps of the page's own layouts: no middleware or `beforeEnter` of another matched record, and no other global guard. Otherwise the answer is the bare 404, because what that step loaded could be in the page. The middleware of the whole matched chain runs before any `beforeEnter`, so load protected data in the route's loader and refuse in its first step; an approved layout with steps of its own, between the page and the refusing route, needs its own `notFoundComponent`. What the page's layouts' steps and the denying step itself wrote stays: decide before you write protected data. The steps of the page's chain that had not run yet run once with the not-found route as `to` (`to.isNotFound`): the `beforeEnter` of its layouts when a middleware denied, and the global guards after the denier. A redirect from them is followed (one to the URL being asked for gives the bare denial), a second `notFound()` falls to the next page further out (or the bare denial), a cancel refuses the page so the denial stays bare (the server's bare 404, a cancelled client navigation), and a thrown error is the navigation's error as on any route (the server answers 500, the browser reports it to `onError`). Nothing of the denying route or below renders and none of its meta or loaders apply; the loaders of the layouts above run. It takes the router option `guardNotFound`: on a server `guardNotFoundPages()` from `@pyreon/router/guard-not-found`, in a browser `lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found'))`, which loads the page selection on the first denial in the browser (hydrating a page the server rendered does not need it). `@pyreon/server` (`createHandler`; `startClient`, lazily) and zero (server render, dev server, data endpoint; browser client, lazily) pass them; a hand-built SPA or SSR setup passes them itself, on both sides; without it a guard's `notFound()` gives a bare 404 on the server and a cancelled navigation in the browser, never a blank page. In the browser a client navigation renders the page in place (the URL moves, no document load) in every router mode, and so does a client-rendered app's first navigation. On the server: status 404, `Cache-Control: private, no-store`; the page sends the state its layouts' steps and the denying step wrote; a hydrating browser runs no guard and none of the denied route's steps, only the page's own layout middleware once, as on every hydrated page (#5350); and the loader-data blob carries the path the page was looked up for, which a hydrating browser resolves with the same resolver (a hand-edited blob can only make that browser render another not-found chain of the app, without data). SSG does not pass it: the path is not prerendered, as before. The bare 404 (and, in the browser, a cancelled navigation) remains when another step of the refused part of the route ran, when no not-found page sits above the denier, when a pathless group that denies has its own `notFoundComponent` (it shadows the root page), and when a global `beforeEach` denies while the not-found page sits on the root layout: put the `notFoundComponent` on a layout above the guarded one. A `lazy()` value is not a `notFoundComponent` (the lookup skips it everywhere), so it gives the bare 404 too. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary` (in the browser and during a server render, where the page then answers HTTP 404 in string mode and in stream mode before the headers go out, and `onError` is not called; hydration adopts the fallback the server rendered without running the children again), an error boundary that takes `notFound()` only: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). Any other error goes on to the error boundary outside it, and a plain `ErrorBoundary` between the two passes the `notFound()` on.
 
 **Example**
 
@@ -903,7 +923,7 @@ const routes = [
 serverData() => ServerData
 ```
 
-The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data from the data endpoint in ONE request and applies `{ data }`, `{ redirect }`, `{ notFound }` or `{ document: true }`; a 403/404 JSON answer WITHOUT `document` (the server's router guards refused: `navigation denied`, or a guard's `notFound()`) cancels the navigation, and any other failed answer (5xx, network) rejects it without committing; an answer that is a page (followed redirect, not JSON, `{ document: true }`) loads the page as a document through one funnel that refuses the page already on screen, other origins, and (on a fresh document's cold-start chain) a URL this tab just loaded that way. A separate VALUE like `routerTabs()`: pass it as `createRouter({ serverData: serverData() })` or put it on the `hasServerLoader` records (zero's generated routes do), and an app without server loaders does not bundle it.
+The client side of server loaders (`hasServerLoader` records) and of middleware on the server (`hasServerMiddleware`): on a client navigation it fetches the whole chain's data from the data endpoint in ONE request and applies `{ data }`, `{ redirect }`, `{ notFound }` or `{ document: true }`; a 403/404 JSON answer WITHOUT `document` (the server's router guards refused: `navigation denied`, or a guard's `notFound()`) cancels the navigation, and any other failed answer (5xx, network) rejects it without committing; an answer that is a page (followed redirect, not JSON, `{ document: true }`) loads the page as a document through one funnel that refuses the page already on screen, other origins, and (on a fresh document's cold-start chain) a URL this tab just loaded that way. A separate VALUE like `routerTabs()`: pass it as `createRouter({ serverData: serverData() })` or put it on those records (zero's generated routes do), and an app without them does not bundle it.
 
 **Example**
 
@@ -913,9 +933,61 @@ const router = createRouter({ routes, mode: 'history', serverData: serverData() 
 
 **Common mistakes**
 
-- A hand-written `hasServerLoader` route with no `serverData` client: the navigation fails with a message naming `serverData()`.
+- A hand-written `hasServerLoader` or `hasServerMiddleware` route with no `serverData` client: the navigation fails with a message naming `serverData()`.
 
 **See also:** `createRouter` · `runServerLoaders`
+
+---
+
+### `guardNotFoundPages` `function`
+
+```ts
+guardNotFoundPages() => GuardNotFoundPages
+```
+
+From `@pyreon/router/guard-not-found`. The `guardNotFound` option of `createRouter` (#5114) for a SERVER router (and an app that wants it bundled): a guard's or route middleware's `notFound()` renders the app's not-found page inside the layouts above the record that denied, in one run of the navigation: no guard or middleware step runs twice, and the page renders only if nothing ran before the denial but the steps of the page's own layouts (else the bare 404; see `notFound`). `@pyreon/server` (`createHandler`) and zero (server render, dev server, data endpoint) pass it for you; a browser router takes `lazyGuardNotFoundPages`. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. A separate VALUE on a subpath, like `serverData()` and `routerTabs()`, so an app that does not pass it does not bundle the page selection. SSG does not pass it: a guard-denied path is not prerendered.
+
+**Example**
+
+```tsx
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+
+const router = createRouter({ routes, url, mode: 'history', guardNotFound: guardNotFoundPages() })
+```
+
+**Common mistakes**
+
+- Passing it on the server only in a hand-built SSR setup: a client navigation into a denied route is then cancelled instead of rendering the page (hydrating the server page still works). Pass `lazyGuardNotFoundPages` to the browser router.
+- Passing `guardNotFound: true` (the option takes the value, not a flag) — a type error.
+- Importing it into a browser bundle statically: the page selection then ships on every page. Use `lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found'))`.
+
+**See also:** `lazyGuardNotFoundPages` · `notFound` · `createRouter` · `runServerLoaders`
+
+---
+
+### `lazyGuardNotFoundPages` `function`
+
+```ts
+lazyGuardNotFoundPages(load: () => Promise<{ guardNotFoundPages: () => GuardNotFoundPages }>) => GuardNotFoundPages
+```
+
+The `guardNotFound` option for a BROWSER router (#5114): the page selection of `guardNotFoundPages` loaded on the first guard denial that happens in the browser, so a guard-less app's first-load JS carries only this wrapper. Hydrating a guard page the server rendered never loads it (the loader-data blob names the page). The chunk loads with a route chunk's retries; one that still cannot load fails the navigation as a route chunk does: a stale deploy loads the target as a document (once per path), any other failure is reported to `onError` and cancels, with no unhandled rejection, and the next denial tries again; a navigation that starts while the chunk loads wins. On the first load of a page the refusal does not wait for that code: the page the server sent leaves the screen as soon as the guard has answered, the not-found page appears when its code is there, and when it cannot load, the place stays empty and the failure is reported (no reload). `@pyreon/server`'s `startClient` and zero's browser client pass it for you.
+
+**Example**
+
+```tsx
+const router = createRouter({
+  routes,
+  mode: 'history',
+  guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
+})
+```
+
+**Common mistakes**
+
+- Passing a `load` that imports a different copy of the router than the app's: the page is resolved against another module instance. Import `@pyreon/router/guard-not-found` from the same install.
+
+**See also:** `guardNotFoundPages` · `notFound` · `createRouter`
 
 ---
 
@@ -935,7 +1007,7 @@ const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys
 
 **Common mistakes**
 
-- Expecting a layout loader not to re-run on a child page's search without `queryReadKeys()`: the default key is the whole query.
+- Expecting a layout loader not to re-run on a child page's search without `queryReadKeys()` or a `search` of its own: the default key is the whole query.
 - Reading the query through `location.search` instead of `ctx.query`: it is not tracked; read `ctx.query`, or give the route a `loaderKey`.
 - Returning a Proxy in loader data: it cannot be detected by the scan; return plain data or set a `loaderKey`.
 
@@ -943,31 +1015,64 @@ const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys
 
 ---
 
-### `lazyValidateSearch` `function`
+### `defineSearch` `function`
 
 ```ts
-lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator
+defineSearch<S extends SearchSchema | SearchReader>(schema: S) => RouteSearch<InferSearch<S>>
 ```
 
-A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read `to.search`, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (`router._resolve`, an active-link check, another loaded route reading `useRoute()`) carries the RAW query as `search`; a component of the route itself never observes it. Every pipeline (a navigation, a deep link's initial navigation on the server and the hydrating client) resolves it in ONE preparation step before route middleware and guards, so `to.search` is the same either way. A chunk that fails to load fails the navigation and commits NOTHING (the route on screen stays, `onError` hears of it, the next attempt runs the whole pipeline again); a stale chunk after a deploy loads the target as a document so the server gates it; on a deep link the initial gate stays shut and SSR answers with an error. A failure of this preparation step never commits and never opens the initial gate. Blockers run before it and see the raw search. zero's file-system router emits it for a lazy page that exports `validateSearch`.
+Makes the `search` of a route, the field of a record in a table written by hand or the export of a zero route file, from any synchronous Standard Schema (`s` of `@pyreon/validate`, Zod, Valibot, ArkType) or a function `(raw) => object` that throws to refuse. The router reads the address with it once per navigation, before middleware, guards, the loader and the component; the loader then gets the checked `ctx.search` and no `ctx.query`, and its data is keyed on it. A refused value counts as absent; an address refused even then is answered like a path without a route. A schema that throws or answers with a promise refuses the value, it never fails the request. The value brings the code that reads an address, so an app without a `search` bundles none of it. It is a Standard Schema itself: give it to `useUrlState`, `LoaderContext<typeof search>` and `useSearch<typeof search>()`. In zero a route file exports it, `export const search = defineSearch(s.object({ … }))`; the name is common, so nothing else counts as the search of the route.
 
 **Example**
 
 ```tsx
+const search = defineSearch(s.object({ page: s.coerce.number().int().min(1).default(1) }))
+
 const routes = [
   {
-    path: '/search',
-    component: lazy(() => import('./search')),
-    validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)),
+    path: '/orders',
+    component: Orders,
+    search,
+    loader: (ctx: LoaderContext<typeof search>) => listOrders(ctx.search.page),
   },
 ]
 ```
 
 **Common mistakes**
 
-- Reading `route.search` of a route that has not been navigated to or preloaded and expecting validated values — before its module loads, `search` is the raw query.
+- `search: schema` in a route table: a type error (`Property '_defineSearch' is missing`) and a console error in development, and the route throws when it is resolved. Write `search: defineSearch(schema)`.
+- A plain schema or function as the `export const search` of a zero route file: write `defineSearch(…)` around it. For a function the route scan fails; for a schema the page is not found at every address, and the text names the fix.
+- An asynchronous schema or function: `defineSearch(async …)` is a type error, and a schema that answers with a promise refuses every address. Do the async check in the loader.
 
-**See also:** `useValidatedSearch` · `lazy` · `createRouter`
+**See also:** `useSearch` · `lazySearch` · `createRouter`
+
+---
+
+### `lazySearch` `function`
+
+```ts
+lazySearch<S extends SearchSchema | SearchReader>(load: () => Promise<S>) => RouteSearch<InferSearch<S>>
+```
+
+A route `search` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it reads the address synchronously. Matching is synchronous, so a route resolved before that (an active-link check, another loaded route reading `useRoute()`) has an empty `search`; a component of the route itself never observes it. Every pipeline (a navigation, a deep link's initial navigation on the server and the hydrating client) resolves it in ONE preparation step before route middleware and guards, so `to.search` is the same either way. A chunk that fails to load fails the navigation and commits NOTHING (the route on screen stays, `onError` hears of it, the next attempt runs the whole pipeline again); a stale chunk after a deploy loads the target as a document so the server gates it; on a deep link the initial gate stays shut and SSR answers with an error. zero's file-system router does the same for a lazy page that exports `search`.
+
+**Example**
+
+```tsx
+const routes = [
+  {
+    path: '/orders',
+    component: lazy(() => import('./orders')),
+    search: lazySearch(() => import('./orders').then((m) => m.search)),
+  },
+]
+```
+
+**Common mistakes**
+
+- Reading `route.search` of a route that has not been navigated to or preloaded: before its module loads there is nothing to read the address with.
+
+**See also:** `defineSearch` · `useSearch` · `lazy` · `createRouter`
 
 ---
 
@@ -1006,7 +1111,7 @@ function PostsPage() {
 getActiveRouter(): RouterInstance | null · setActiveRouter(router: RouterInstance | null): void
 ```
 
-The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. Every router hook (`useRouter`, `useRoute`, `RouterLink`'s internal resolution, …) reads `useContext(RouterContext) ?? _activeRouter` — the context wins when present, and `setActiveRouter(router)` (called once by app setup code — `createApp`/`startClient` in `@pyreon/zero`, or by hand in a non-JSX-provider app) supplies the fallback for code that runs OUTSIDE any component tree (a route loader, a plain utility module). `getActiveRouter()` reads the SAME resolution a hook would, without throwing when nothing is installed — useful for "is a router active at all?" checks in framework-adjacent code. The fallback is CLIENT-ONLY: on a server one process serves every request, so `setActiveRouter` stores nothing there and the hooks resolve through `<RouterProvider>` context alone (a render with no provider above it gets the "no router installed" error, never another request's router).
+The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. Every router hook (`useRouter`, `useRoute`, `Link`'s internal resolution, …) reads `useContext(RouterContext) ?? _activeRouter` — the context wins when present, and `setActiveRouter(router)` (called once by app setup code — `createApp`/`startClient` in `@pyreon/zero`, or by hand in a non-JSX-provider app) supplies the fallback for code that runs OUTSIDE any component tree (a route loader, a plain utility module). `getActiveRouter()` reads the SAME resolution a hook would, without throwing when nothing is installed — useful for "is a router active at all?" checks in framework-adjacent code. The fallback is CLIENT-ONLY: on a server one process serves every request, so `setActiveRouter` stores nothing there and the hooks resolve through `<RouterProvider>` context alone (a render with no provider above it gets the "no router installed" error, never another request's router).
 
 **Example**
 
@@ -1032,10 +1137,10 @@ if (router) router.push('/dashboard')
 ### `classifyHref / toRouterPath` `function`
 
 ```ts
-classifyHref(to: string, config?: LinkConfig) => 'internal' | 'external' | 'hash' | 'protocol' · toRouterPath(to: string) => string
+classifyHref(to: string, config?: LinkConfig) => 'internal' | 'external' | 'hash' | 'protocol' | 'unsafe' · toRouterPath(to: string) => string
 ```
 
-The classification `<RouterLink>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for building CUSTOM link components without re-deriving the logic. `classifyHref` returns `'internal'` (client-side router navigation), `'external'` (full browser navigation — a different origin, OR a protocol-relative/authority-delimiter-prefixed value like `//host`, `\\host` — all resolve to a HOST per the URL parser and are treated as external for safety), `'hash'` (`#section` same-page anchor), or `'protocol'` (`mailto:`/`tel:`/`sms:`/other scheme — plain `<a>`). Pure and SSR-safe (falls back to treating an origin-undecidable absolute URL as external when there's no `location`). `toRouterPath` strips an absolute same-origin URL down to a router-relative path (`https://example.com/about?x#y` → `/about?x#y`); a relative value passes through unchanged.
+The classification `<Link>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for code that must classify a URL without rendering a link (a custom link component uses `useLink`). `classifyHref` returns `'internal'` (client-side router navigation), `'external'` (full browser navigation — a different origin, OR a protocol-relative/authority-delimiter-prefixed value like `//host`, `\\host` — all resolve to a HOST per the URL parser and are treated as external for safety), `'hash'` (`#section` same-page anchor), `'protocol'` (`mailto:`/`tel:`/`sms:`/other scheme — plain `<a>`), or `'unsafe'` (a script URL such as `javascript:` — never put it in an `href`). Pure and SSR-safe (falls back to treating an origin-undecidable absolute URL as external when there's no `location`). `toRouterPath` strips an absolute same-origin URL down to a router-relative path (`https://example.com/about?x#y` → `/about?x#y`); a relative value passes through unchanged.
 
 **Example**
 
@@ -1050,19 +1155,19 @@ toRouterPath('https://example.com/about?tab=1')  // '/about?tab=1'
 **Common mistakes**
 
 - Building a custom link component that only checks `to.startsWith('http')` — misses protocol-relative (`//host`) and other-scheme (`mailto:`) values, which need different handling (external navigation / plain anchor) than a router push
-- Assuming `classifyHref` decides based on a CLICK — it is a pure string classifier; the actual navigation choice (`preventDefault` + `router.push` vs letting the browser handle it) is the caller's job, exactly what `RouterLink` does with the result
+- Assuming `classifyHref` decides based on a CLICK — it is a pure string classifier; the actual navigation choice (`preventDefault` + `router.push` vs letting the browser handle it) is the caller's job, exactly what `Link` does with the result
 
-**See also:** `RouterLink` · `LinkKind`
+**See also:** `Link` · `LinkKind`
 
 ---
 
 ### `classifyRedirectTarget / safeRedirectLocation` `function`
 
 ```ts
-classifyRedirectTarget(target: string, outcome?: string) => RedirectClass · safeRedirectLocation(target: string) => string
+classifyRedirectTarget(target: string, outcome?: string) => RedirectClass · safeRedirectLocation(target: string, base?: string) => string
 ```
 
-The open-redirect guard `redirect()` runs its target through. `classifyRedirectTarget` returns a `{ kind: 'internal' | 'external' | 'block', url }` verdict: a root-relative path or a genuine `http(s)://` URL passes as `'internal'`/`'external'`; anything that could trick the URL parser into resolving to an attacker-controlled host — a protocol-relative/authority-delimiter prefix (`//host`, `\\host`, `/\host`, `\/host`, all of which the parser reads as introducing a HOST exactly like `//host` does), or an explicit non-http(s) scheme (`javascript:`, `data:`, …) — is `'block'`ed to `/` (with a dev warning naming why; `outcome` replaces its closing sentence (the router redirects to `/`) when the caller does something else with a blocked target). `safeRedirectLocation` is the convenience wrapper: `'block'` collapses to `/`, everything else passes through as a plain string that is always a valid `Location` header: a control character, a space or a non-ASCII character is percent-encoded, as the browser's URL parser encodes it. Exported for anyone building their OWN redirect helper outside `redirect()`/loaders (a webhook handler validating a `returnTo` query param, for instance).
+The open-redirect guard `redirect()` runs its target through. `classifyRedirectTarget` returns a `{ kind: 'internal' | 'external' | 'block', url }` verdict: a root-relative path or a genuine `http(s)://` URL passes as `'internal'`/`'external'`; anything that could trick the URL parser into resolving to an attacker-controlled host — a protocol-relative/authority-delimiter prefix (`//host`, `\\host`, `/\host`, `\/host`, all of which the parser reads as introducing a HOST exactly like `//host` does), or an explicit non-http(s) scheme (`javascript:`, `data:`, …) — is `'block'`ed to `/` (with a dev warning naming why; `outcome` replaces its closing sentence (the router redirects to `/`) when the caller does something else with a blocked target). `safeRedirectLocation` is the convenience wrapper: `'block'` collapses to `/`, everything else passes through as a plain string that is always a valid `Location` header: a control character, a space or a non-ASCII character is percent-encoded, as the browser's URL parser encodes it. With `base` (the app's base path) a path of the app gets the base in front, as the router does in the browser: `/login` is `/app/login`, a blocked target is `/app/`, and a path that has the base already or another origin stays as it is. Exported for anyone building their OWN redirect helper outside `redirect()`/loaders (a webhook handler validating a `returnTo` query param, for instance).
 
 **Example**
 
@@ -1071,12 +1176,14 @@ safeRedirectLocation('/dashboard')           // '/dashboard'
 safeRedirectLocation('https://good.com/x')   // 'https://good.com/x' (external)
 safeRedirectLocation('//evil.com')           // '/' — blocked, dev-warns why
 safeRedirectLocation('javascript:alert(1)')  // '/' — blocked
+safeRedirectLocation('/dashboard', '/app')   // '/app/dashboard' — an app served under /app
 ```
 
 **Common mistakes**
 
 - Validating a redirect target with `target.startsWith('http')` or `!target.startsWith('//')` by hand instead of this — the authority-delimiter class (`\\host`, `/\host`, `\/host`) resolves to a host exactly like `//host` and is easy to miss when hand-rolling the check
-- Using `classifyRedirectTarget` result's `.url` directly for a `'block'` verdict — it is undefined for that kind; use `safeRedirectLocation` (which always returns a safe string) unless you specifically need to branch on WHY something was blocked
+- Passing a value that a visitor can write (`?next=`) through `safeRedirectLocation` and redirecting to it — an `https://` address of another site passes, because your own code may redirect there. For such a value accept only `classifyRedirectTarget(value).kind === 'internal'`
+- Reading only the `.url` of a `classifyRedirectTarget` result: for a `'block'` verdict it is `/`, which looks like a target the caller asked for. Read `kind`, or use `safeRedirectLocation` when you do not need to know that a target was blocked
 
 **See also:** `redirect` · `isRedirectError` · `getRedirectInfo`
 
@@ -1121,7 +1228,7 @@ mount(h(App, null), document.getElementById('app')!)
 resolveRoute(rawPath, routes) => ResolvedRoute · buildPath(pattern, params) => string · findRouteByName(name, routes) => RouteRecord | null · parseQuery(qs) => Record<string, string> · parseQueryMulti(qs) => Record<string, string | string[]> · stringifyQuery(query) => string
 ```
 
-Match utilities re-exported for SSR route pre-fetching and custom tooling that needs to match a path against a route TREE outside a live router instance (a build-time route inspector, a link-checker script, a test harness). `resolveRoute(rawPath, routes)` runs the SAME matcher `createRouter` uses internally (WHATWG-ordered: fragment split first, then query) and returns the full `ResolvedRoute` (matched chain, params, query, hash). `buildPath(pattern, params)` is the inverse — fills a route pattern's `:param`/`:param?`/`:splat*` placeholders from a params object (optional params omit their whole segment when absent; splat params are joined unencoded, since they legitimately contain `/`). `findRouteByName` does an O(n) recursive name search (prefer building a `Map` yourself for repeated lookups in a hot path — the router does this internally via `buildNameIndex`). `parseQuery`/`parseQueryMulti`/`stringifyQuery` are the query-string codec: `parseQuery` keeps the FIRST value for a repeated key (as `URLSearchParams.get()` does, so a guard reading `to.query` and a loader reading `request.url` agree), `parseQueryMulti` collects repeats into an array, both drop a small denylist of dangerous keys (`__proto__` etc.) to keep the result prototype-pollution-safe.
+Match utilities re-exported for SSR route pre-fetching and custom tooling that needs to match a path against a route TREE outside a live router instance (a build-time route inspector, a link-checker script, a test harness). `resolveRoute(rawPath, routes)` runs the SAME matcher `createRouter` uses internally (WHATWG-ordered: fragment split first, then query) and returns the full `ResolvedRoute` (matched chain, params, query, hash). It says which records serve the PATH, whatever its query says: a query the `search` of a route refuses gives an empty `search`, not another chain (only the router then shows the not-found page). `buildPath(pattern, params)` is the inverse — fills a route pattern's `:param`/`:param?`/`:splat*` placeholders from a params object (optional params omit their whole segment when absent; splat params are joined unencoded, since they legitimately contain `/`). `findRouteByName` does an O(n) recursive name search (prefer building a `Map` yourself for repeated lookups in a hot path — the router does this internally via `buildNameIndex`). `parseQuery`/`parseQueryMulti`/`stringifyQuery` are the query-string codec: `parseQuery` keeps the FIRST value for a repeated key (as `URLSearchParams.get()` does, so a guard reading `to.query` and a loader reading `request.url` agree), `parseQueryMulti` collects repeats into an array, both drop a small denylist of dangerous keys (`__proto__` etc.) to keep the result prototype-pollution-safe.
 
 **Example**
 
@@ -1156,3 +1263,5 @@ parseQueryMulti('color=red&color=blue')          // { color: ['red', 'blue'] }
 > **Hook ordering with View Transitions:** `afterEach` hooks and scroll restoration fire AFTER the View Transition callback completes — not before. This means hooks see the NEW route state, which is the correct per-spec behavior but a subtle change from pre-VT versions.
 
 > **For uses by, not key:** `<For>` in route lists uses `by` not `key`. `<For each={routes()} key={r => r.path}>` silently passes the key to VNode reconciliation instead of the list reconciler. Use `by={r => r.path}`.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) unmounts what `<RouterView>` shows, cancels a navigation in flight, drops loader data, the loader cache and prefetches of the user, and then loads the page at the current URL as on a first visit (guards with an empty `from`, loaders, the error page when one throws), unless the app navigates first. A guard, middleware or loader that finds the session gone does `await resetScope('user')` and returns (a loader: redirects to) `/login`: that is followed. Without it the same page is loaded again, ten times at most. After a reset that failed every navigation is `'cancelled'`, and its address is loaded as a document. History entries stay: they are URLs, and going back loads the page as whoever is signed in then.

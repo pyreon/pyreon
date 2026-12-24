@@ -5,9 +5,8 @@ import { isProjectDependency } from '../../utils/project-deps'
 /**
  * Opt-in, dependency-gated `@pyreon/query` best-practice rule.
  *
- * `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery`
- * take their options as a FUNCTION (not an object) so `queryKey` and
- * other fields can read Pyreon signals — changing a tracked signal
+ * `useQuery` / `useInfiniteQuery` / `useQueries` take their options as a
+ * FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals — changing a tracked signal
  * re-runs the observer options and refetches automatically. Passing a
  * plain object literal evaluates `queryKey` exactly once at setup and
  * silently breaks reactive refetching.
@@ -35,7 +34,6 @@ const REACTIVE_OPTION_HOOKS = new Set([
   'useQuery',
   'useInfiniteQuery',
   'useQueries',
-  'useSuspenseQuery',
 ])
 
 /** What the options function must not do: the query runs it again when a signal in it changes. */
@@ -68,7 +66,7 @@ export const queryOptionsAsFunction: Rule = {
     id: 'pyreon/query-options-as-function',
     category: 'query',
     description:
-      'In @pyreon/query projects, pass useQuery/useInfiniteQuery/useQueries/useSuspenseQuery options as a function, not an object literal.',
+      'In @pyreon/query projects, pass useQuery/useInfiniteQuery/useQueries options as a function, not an object literal.',
     severity: 'error',
     requiresDependency: '@pyreon/query',
     fixable: true,

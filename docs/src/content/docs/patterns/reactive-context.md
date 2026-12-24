@@ -6,7 +6,7 @@ seeAlso: [signal-writes]
 
 ## The pattern
 
-Two context kinds in `@pyreon/core`, pick by whether the value changes over time:
+Two context kinds in `@pyreon/core`, pick by whether the value changes over time. Both are web only. On iOS and Android, share a value with [`defineStore`](/docs/store).
 
 ### Static context — `createContext`
 

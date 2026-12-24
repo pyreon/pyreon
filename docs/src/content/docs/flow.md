@@ -1081,7 +1081,7 @@ A `style` replaces the default stroke entirely, as on any SVG element: a style t
 Pass the node's id and `<NodeToolbar>` leaves the node: it renders in the canvas's toolbar layer, follows the node through pan and zoom **without being scaled**, is never clipped by the node's `overflow`, and sits above every node. `position` (`top` | `bottom` | `left` | `right`), `offset` and `align` (`start` | `center` | `end`) place it.
 
 ```tsx
-function EditableNode(props: NodeComponentProps) {
+function EditableNode(props: NodeComponentProps<{ label: string }>) {
   return (
     <div class="node">
       <NodeToolbar nodeId={props.id} selected={props.selected} position="top" align="end">
@@ -1117,6 +1117,8 @@ Every color the flow renderer emits goes through a `--pyreon-flow-*` CSS custom 
   --pyreon-flow-accent: #818cf8;
 }
 ```
+
+The accent, the selected node, and the background, text and border of nodes, panels and toolbars follow [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-accent`, `--pyreon-bg`, `--pyreon-fg`, `--pyreon-border`) when a flow variable is not set.
 
 The full vocabulary:
 
@@ -1177,7 +1179,7 @@ It provides: the `animated` edge dash animation, node drag/selected shadows, han
 Pure functions for generating SVG edge paths. Each takes a params object and returns an `EdgePathResult` **object** — `{ path, labelX, labelY }`.
 
 ```tsx
-import { getBezierPath, getSmoothStepPath, getStraightPath, getStepPath } from '@pyreon/flow'
+import { getBezierPath } from '@pyreon/flow'
 
 const { path, labelX, labelY } = getBezierPath({
   sourceX: 0,

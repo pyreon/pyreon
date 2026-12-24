@@ -110,7 +110,7 @@ describe('C12 — inner-effect ownership', () => {
     // inner#0 was created while the scope was current, so the scope owns it.
     // (The inner#1 created during the re-run is not asserted on: today it is
     // registered with whatever scope is current at re-run time — see the PR.)
-    scope.stop()
+    scope.dispose()
     innerSeen.length = 0
     inner.set(2)
     expect(innerSeen.filter((x) => x.startsWith('0:'))).toEqual([])
@@ -130,7 +130,7 @@ describe('C12 — inner-effect ownership', () => {
     expect(innerRuns).toBe(1)
   })
 
-  test('C12: effects and computeds created in scope.runInScope are disposed by scope.stop()', () => {
+  test('C12: effects and computeds created in scope.runInScope are disposed by scope.dispose()', () => {
     const s = signal(0)
     const scope = effectScope()
     let runs = 0
@@ -146,20 +146,20 @@ describe('C12 — inner-effect ownership', () => {
         runs++
       })
     })
-    scope.stop()
+    scope.dispose()
     s.set(1)
     expect(runs).toBe(1)
     expect(evals).toBe(1)
   })
 
-  test('C12: onCleanup inside scope.runInScope (outside any effect) runs on scope.stop()', () => {
+  test('C12: onCleanup inside scope.runInScope (outside any effect) runs on scope.dispose()', () => {
     const scope = effectScope()
     const log: string[] = []
     scope.runInScope(() => {
       onCleanup(() => log.push('scope-cleanup'))
     })
     expect(log).toEqual([])
-    scope.stop()
+    scope.dispose()
     expect(log).toEqual(['scope-cleanup'])
   })
 })
@@ -248,7 +248,7 @@ describe('C17 — dead bindings return the shared _noopDispose', () => {
       renderEffect(() => {})
       _bind(() => {})
     })
-    expect(() => scope.stop()).not.toThrow()
+    expect(() => scope.dispose()).not.toThrow()
   })
 })
 
@@ -315,7 +315,7 @@ describe('C20 — onUpdate hooks fire in a microtask after re-runs, never after 
     expect(hooks).toBe(0) // not synchronous
     await Promise.resolve()
     expect(hooks).toBe(1)
-    scope.stop()
+    scope.dispose()
     s.set(3)
     await Promise.resolve()
     expect(hooks).toBe(1)

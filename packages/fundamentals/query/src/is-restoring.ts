@@ -2,6 +2,8 @@ import type { VNodeChild } from '@pyreon/core'
 import { createReactiveContext, nativeCompat, provide, useContext } from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
 import { effect } from '@pyreon/reactivity'
+import type { QueryClient } from '@tanstack/query-core'
+import { _onHookEnd } from './query-client'
 
 /**
  * Reactive flag: is the QueryClient cache currently being restored from a
@@ -39,8 +41,8 @@ function IsRestoringProvider(props: IsRestoringProviderProps): VNodeChild {
   provide(IsRestoringContext, () =>
     typeof props.value === 'function' ? (props.value as () => boolean)() : props.value,
   )
-  const ch = props.children
-  return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNodeChild
+
+  return props.children
 }
 
 // Marked native so provide() runs in Pyreon's setup frame under compat runtimes.
@@ -52,6 +54,7 @@ function IsRestoringProvider(props: IsRestoringProviderProps): VNodeChild {
 // returns the SAME fn with the marker applied.
 const _IsRestoringProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(IsRestoringProvider))
 export { _IsRestoringProvider as IsRestoringProvider }
+
 /**
  * Subscribe `observer` via `listener`, DEFERRING the subscription until
  * `isRestoring()` is `false`. The faithful-to-TanStack gate that keeps a query
@@ -65,19 +68,20 @@ export { _IsRestoringProvider as IsRestoringProvider }
  * once `isRestoring` flips to `false` the effect re-runs and subscribes (the
  * observer then reconciles against the now-restored cache).
  *
- * Returns an unsubscribe. Subscribes at most once (`isRestoring` only ever
- * transitions `true → false`).
+ * Subscribes at most once (`isRestoring` only ever transitions `true → false`)
+ * and unsubscribes when the hook ends (`_onHookEnd`).
  */
 export function subscribeWhenRestored<TResult>(
+  client: QueryClient,
   observer: { subscribe(listener: (result: TResult) => void): () => void },
-  isRestoring: () => boolean,
   listener: (result: TResult) => void,
-): () => void {
+): void {
+  const isRestoring = useIsRestoring()
   let unsub: (() => void) | null = null
   effect(() => {
     if (unsub) return
     if (isRestoring()) return
     unsub = observer.subscribe(listener)
   })
-  return () => unsub?.()
+  _onHookEnd(client, () => unsub?.(), observer)
 }

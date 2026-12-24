@@ -15,10 +15,10 @@
 // FIELD NAMES AND SEMANTICS MIRROR `PyreonWebSocket` EXACTLY, because the whole
 // point is that one component body reads the same members on three targets:
 //
-//   lastMessage   String?   -> string | null
-//   messages      [String]  -> string[]
-//   isConnected   Bool      -> boolean
-//   error         Error?    -> string | null   (rendered, so a string)
+//   lastMessage   String?   -> () => string | null
+//   messages      [String]  -> () => string[]
+//   isConnected   Bool      -> () => boolean
+//   error         Error?    -> () => string | undefined   (rendered, so a string)
 //   connect / send / close
 //
 // `error` is a STRING rather than an Error to match what the native side can
@@ -27,10 +27,10 @@
 // the exact defect that bit `useGeolocation`'s `Double?`. Keeping the web type
 // narrower than JS would allow is what keeps one source valid on all three.
 //
-// Getters over signals, not plain values: a component body runs ONCE, so
-// returning `{ isConnected: isConnected() }` would freeze at its mount value.
-// The getters make `ws.isConnected` re-read the signal at each access, which is
-// how the native `@Observable` / `mutableStateOf` fields behave.
+// Every field is an accessor: a component body runs ONCE, so a plain value
+// would freeze at its mount value. `ws.isConnected()` reads the signal; the
+// compiler drops the call where the native `@Observable` / `mutableStateOf`
+// field is read.
 //
 // HONEST LIMITS, stated because a socket that silently stops delivering is
 // worse than one that never connected:
@@ -49,13 +49,13 @@ import { onHookCleanup } from './lifecycle'
 /** Live socket handle. Mirrors the native `PyreonWebSocket` container. */
 export interface UseWebSocketResult {
   /** Most recent inbound text frame, or `null` before the first message. */
-  readonly lastMessage: string | null
+  lastMessage: () => string | null
   /** Every inbound text frame in arrival order. */
-  readonly messages: string[]
+  messages: () => string[]
   /** True between open and close/failure. */
-  readonly isConnected: boolean
-  /** Most recent failure, or `null` on success / before first connect. */
-  readonly error: string | null
+  isConnected: () => boolean
+  /** Most recent failure, or `undefined` on success / before first connect. */
+  error: () => string | undefined
   /** Open the socket. No-op when already open — matches the native guard. */
   connect(): void
   /** Send a text frame. No-op when not connected. */
@@ -88,11 +88,11 @@ export function useWebSocket(
   const lastMessage = signal<string | null>(null)
   const messages = signal<string[]>([])
   const isConnected = signal(false)
-  const error = signal<string | null>(null)
+  const error = signal<string | undefined>(undefined)
 
   // Lifecycle flag, deliberately SEPARATE from `isConnected` — the same split
   // the Swift container makes between `_connected` and `isConnected`. After a
-  // failure the socket is dead (`isConnected === false`) but the lifecycle is
+  // failure the socket is dead (`isConnected()` is `false`) but the lifecycle is
   // still open until `close()` cleans up, so guarding `connect` on the
   // reactive flag would allow a double-open.
   let open = false
@@ -120,7 +120,7 @@ export function useWebSocket(
     ws.onopen = () => {
       batch(() => {
         isConnected.set(true)
-        error.set(null) // cleared on open, matching Swift's `opened()`
+        error.set(undefined) // cleared on open, matching Swift's `opened()`
       })
     }
     ws.onmessage = (event: MessageEvent) => {
@@ -194,18 +194,10 @@ export function useWebSocket(
   onHookCleanup(close)
 
   return {
-    get lastMessage() {
-      return lastMessage()
-    },
-    get messages() {
-      return messages()
-    },
-    get isConnected() {
-      return isConnected()
-    },
-    get error() {
-      return error()
-    },
+    lastMessage,
+    messages,
+    isConnected,
+    error,
     connect,
     send,
     close,

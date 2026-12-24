@@ -63,7 +63,7 @@ function rowsOrFallback<T, R extends ShownRow<unknown>>(
 }
 
 /** Solid's `<For>`: an item keeps its row while it is in the list, and `index()` is its place. */
-export const For = nativeCompat(function For<T>(props: ForProps<T>): VNodeChild {
+export const For = /* @__PURE__ */ nativeCompat(function For<T>(props: ForProps<T>): VNodeChild {
   type ItemRow = ShownRow<number> & { item: T }
   let rows: ItemRow[] = []
   let made = 0
@@ -91,7 +91,7 @@ export const For = nativeCompat(function For<T>(props: ForProps<T>): VNodeChild 
  * Solid's `<Index>`: a place keeps its row while the list is long enough, and
  * `item()` is what is there. Only a row whose item changed is rendered again.
  */
-export const Index = nativeCompat(function Index<T>(props: IndexProps<T>): VNodeChild {
+export const Index = /* @__PURE__ */ nativeCompat(function Index<T>(props: IndexProps<T>): VNodeChild {
   type PlaceRow = ShownRow<T> & { id: number }
   let rows: PlaceRow[] = []
   const update = (items: readonly T[]): PlaceRow[] => {
@@ -139,7 +139,7 @@ function branch(props: MatchProps<unknown>, children: () => unknown) {
 }
 
 /** Solid's `<Show>`. `when` may also be a function, which keeps it live. */
-export const Show = nativeCompat(function Show<T>(props: ShowProps<T>): VNodeChild {
+export const Show = /* @__PURE__ */ nativeCompat(function Show<T>(props: ShowProps<T>): VNodeChild {
   const { shown, content } = branch(props as MatchProps<unknown>, () => props.children)
 
   return () => (shown() ? content() : (props.fallback ?? null)) as VNode | null
@@ -149,7 +149,7 @@ export const Show = nativeCompat(function Show<T>(props: ShowProps<T>): VNodeChi
 export const Match = CoreMatch as unknown as <T>(props: MatchProps<T>) => VNodeChild
 
 /** Solid's `<Switch>`: the first `<Match>` with a value, or the fallback. */
-export const Switch = nativeCompat(function Switch(props: {
+export const Switch = /* @__PURE__ */ nativeCompat(function Switch(props: {
   fallback?: VNodeChild
   children?: VNodeChild
 }): VNodeChild {

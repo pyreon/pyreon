@@ -1,89 +1,28 @@
-import { createRouter } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inferSerializer } from '../serializers'
-import { setUrlRouter } from '../url'
 import { useUrlState } from '../use-url-state'
+import { ownScope, tick } from './helpers'
 
-const settle = () => new Promise<void>((r) => setTimeout(r, 0))
+ownScope()
+
 const setSearch = (s: string) => history.replaceState(null, '', `/${s}`)
 
-let dispose: (() => void) | undefined
 beforeEach(() => {
   history.replaceState(null, '', '/')
-  setUrlRouter(null)
 })
 afterEach(() => {
-  setUrlRouter(null)
-  dispose?.()
-  dispose = undefined
   vi.restoreAllMocks()
-})
-
-// ─── 1. Router navigations refresh the signal ──────────────────────────────
-
-describe('a navigation through the registered router updates the signal', () => {
-  const routes = [
-    { path: '/', component: () => null },
-    { path: '/products', component: () => null },
-  ]
-
-  it('history mode: router.push("/products?page=2") is reflected', async () => {
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const page = useUrlState('page', 1)
-    const onChange = vi.fn()
-    const page2 = useUrlState('page', 1, { onChange })
-    expect(page()).toBe(1)
-    await router.push('/products?page=2')
-    await settle()
-    expect(page()).toBe(2)
-    expect(page2()).toBe(2)
-    expect(onChange).toHaveBeenCalledWith(2)
-  })
-
-  it('hash mode: router.push("/products?page=4") is reflected', async () => {
-    history.replaceState(null, '', '#/')
-    const router = createRouter({ routes })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const page = useUrlState('page', 1)
-    await router.push('/products?page=4')
-    await settle()
-    expect(page()).toBe(4)
-  })
-
-  it('a router registered AFTER the signal was created is still followed', async () => {
-    const page = useUrlState('page', 1)
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    await router.push('/?page=7')
-    await settle()
-    expect(page()).toBe(7)
-  })
-
-  it("a signal's own write does not report itself as an external change", async () => {
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const onChange = vi.fn()
-    const page = useUrlState<number>('page', 1, { onChange })
-    page.set(3)
-    await settle()
-    expect(page()).toBe(3)
-    expect(onChange).not.toHaveBeenCalled()
-  })
 })
 
 // ─── 2. Typed, separator-safe arrays ────────────────────────────────────────
 
 describe('array params keep their element type and survive commas', () => {
-  it('number[] round-trips as numbers', () => {
+  it('number[] round-trips as numbers', async () => {
     setSearch('?ids=1,2,30')
     const ids = useUrlState('ids', [0])
     expect(ids()).toEqual([1, 2, 30])
     ids.set([4, 5])
+    await tick()
     expect(new URLSearchParams(location.search).get('ids')).toBe('4,5')
     expect(useUrlState('ids', [0])()).toEqual([4, 5])
   })
@@ -124,9 +63,10 @@ describe('a custom serialize OR deserialize alone is honoured', () => {
     expect(d()).toBe('parsed:2024-01-02')
   })
 
-  it('serialize alone is used for writing', () => {
+  it('serialize alone is used for writing', async () => {
     const n = useUrlState('n', 0, { serialize: (v) => `n${v}` })
     n.set(5)
+    await tick()
     expect(new URLSearchParams(location.search).get('n')).toBe('n5')
   })
 
@@ -181,12 +121,13 @@ describe('element codec edge cases', () => {
     expect(useUrlState('b', [false])()).toEqual([false])
   })
 
-  it('repeat format: a custom serialize is applied per element', () => {
+  it('repeat format: a custom serialize is applied per element', async () => {
     const t = useUrlState('t', [0], {
       arrayFormat: 'repeat',
       serialize: ((v: number) => `#${v}`) as never,
     })
     t.set([1, 2])
+    await tick()
     expect(new URLSearchParams(location.search).getAll('t')).toEqual(['#1', '#2'])
   })
 

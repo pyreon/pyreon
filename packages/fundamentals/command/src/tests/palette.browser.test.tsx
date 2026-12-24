@@ -381,7 +381,7 @@ describe('announcements', () => {
   it('announces loading and then the results of an async source, and an error', async () => {
     const waits: ((c: Command[]) => void)[] = []
     const commands = registry(cmd('s', { title: 'Search customers…', children: () => new Promise<Command[]>((r) => waits.push(r)) }))
-    await openWith(commands, { debounce: 0 })
+    await openWith(commands, { debounceMs: 0 })
     await userEvent.keyboard('{Enter}')
     await sleep()
     expect(live()).toBe('Loading…')
@@ -395,7 +395,7 @@ describe('announcements', () => {
   // #4932: a failed request drops the rows of the older query; <CommandError> says why, the live region announces it.
   it('a failed request lists no stale rows, shows the error (hidden from assistive technology) and announces it', async () => {
     const commands = registry(cmd('s', { title: 'Search customers…', children: (q) => (q === '' ? Promise.resolve([cmd('c1', { title: 'Acme' })]) : Promise.reject(new Error('offline'))) }))
-    await openWith(commands, { debounce: 0 })
+    await openWith(commands, { debounceMs: 0 })
     await userEvent.keyboard('{Enter}')
     await sleep()
     expect(titles()).toEqual(['Acme'])
@@ -431,7 +431,7 @@ describe('retry (#4976)', () => {
         },
       }),
     )
-    await openWith(commands, { debounce: 0 })
+    await openWith(commands, { debounceMs: 0 })
     await userEvent.keyboard('{Enter}')
     await sleep()
     expect(live()).toBe('Failed: offline')
@@ -455,7 +455,7 @@ describe('retry (#4976)', () => {
   it('Space activates it too; a source that fails again synchronously is announced again; no axe violations', async () => {
     let calls = 0
     const commands = registry(cmd('s', { title: 'Search…', children: () => { calls++; throw new Error('offline') } }))
-    await openWith(commands, { debounce: 0 })
+    await openWith(commands, { debounceMs: 0 })
     await userEvent.keyboard('{Enter}')
     await sleep(250) // the open animation (120 ms) blends the colours while it runs
     const results = await axe.run(dialog()!, { rules: { region: { enabled: false } } })
@@ -482,7 +482,7 @@ describe('an inline source', () => {
       cmd('settings', { title: 'Acme settings' }),
       cmd('customers', { title: 'Customers', inline: true, children: () => new Promise<Command[]>((r) => wait.push(r)) }),
     )
-    await openWith(commands, { debounce: 0 })
+    await openWith(commands, { debounceMs: 0 })
     await userEvent.keyboard('acme')
     await sleep()
     expect(titles()).toEqual(['Acme settings'])
@@ -598,6 +598,20 @@ describe('touch and motion, through the browser protocol', () => {
     await userEvent.keyboard(KEY)
     await sleep(20)
     expect(getComputedStyle(dialog()!).animationName).toBe('pcmd-in')
+  })
+})
+
+describe('the shared CSS variables', () => {
+  it('style the palette from the root, and its own variable wins', async () => {
+    const root = document.documentElement.style
+    root.setProperty('--pyreon-bg', 'rgb(1, 2, 3)')
+    root.setProperty('--pyreon-border', 'rgb(4, 5, 6)')
+    root.setProperty('--pyreon-radius', '3px')
+    await openWith(registry(cmd('a')))
+    const { backgroundColor, borderTopColor, borderTopLeftRadius } = getComputedStyle(dialog()!)
+    expect([backgroundColor, borderTopColor, borderTopLeftRadius]).toEqual(['rgb(1, 2, 3)', 'rgb(4, 5, 6)', '3px'])
+    dialog()!.style.setProperty('--pyreon-command-bg', 'rgb(7, 8, 9)')
+    expect(getComputedStyle(dialog()!).backgroundColor).toBe('rgb(7, 8, 9)')
   })
 })
 

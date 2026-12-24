@@ -23,6 +23,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { _setServerGlobal } from '@pyreon/reactivity/internal'
 
 /** A request's handler scope, as opened by a server entry. */
 export interface HandlerScope {
@@ -41,7 +42,8 @@ export interface HandlerScope {
    */
   readonly showedFallback: boolean
   /**
-   * The response this entry sends, finished: when the request is per-visitor,
+   * The response this entry sends, finished: when the request used the
+   * session, for its visitor only (`_sessionAnswer`); when it is per-visitor,
    * with no shared-cache permission in any header ({@link _privateResponse});
    * when a render showed an `<ErrorBoundary>` fallback before this point, with
    * `Cache-Control: no-store` and the same headers removed; then this opener's
@@ -64,6 +66,8 @@ export interface AwaitedRender {
   readonly marks: ReadonlySet<{ readonly perVisitor: boolean; readonly showedFallback: boolean }>
   /** Whether its code gave a handler another request, one that no cache waits for: the page may be that one's. */
   readonly calledOther: boolean
+  /** Whether middleware of the app ran in the render: behind the cache, so not for a visitor who gets a stored page. */
+  readonly ranMiddleware: boolean
   /** The answer ended, or nobody waits for it any more. Idempotent. */
   end(): void
 }
@@ -76,12 +80,29 @@ export interface RequestScopeImpl {
   awaitRender(request: Request, mayBeCopied: boolean, onHandler: () => void, signal: AbortSignal | undefined): AwaitedRender
   /** See {@link _renderSignal}. */
   renderSignal(request: Request): AbortSignal | undefined
+  /** See {@link _awaitedRequest}. */
+  awaitedRequest(request: Request): Request | undefined
+  /** See {@link _noteAppMiddleware}. */
+  noteAppMiddleware(): void
   /** One more hold on the ACTIVE handler scope, or `undefined` outside one. */
   holdActive(): HandlerScope | undefined
   /** Mark the active request (handler or render frame) per-visitor. */
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
+  /** See {@link _contextOfRequest}. */
+  contextOfRequest(ctx: object): void
+  /**
+   * What marks the request of a middleware's `ctx` (else the active one) as one
+   * that used the session, called when it is used: from any async context, and
+   * also after middleware gave the request another `Request`. Zero's
+   * `utils/signed-cookie.ts` calls it by the name of the registry
+   * ({@link IMPL}): its preview module runs in the browser too, and cannot
+   * import this one.
+   */
+  sessionMarker(ctx?: object): () => void
+  /** See {@link _requestUsedSession}. */
+  usedSession(): boolean
   /** See {@link _requestShowedFallback}. */
   showedFallback(): boolean
   /** The status the shown fallbacks of the active request ask for (see `_requestFallbackStatus`). */
@@ -90,6 +111,8 @@ export interface RequestScopeImpl {
   onCaughtError(listener: (err: unknown) => void): void
   /** Whether a boundary of the active request caught and reported `err`. */
   reportedError(err: unknown): boolean
+  /** The first real error a boundary of the active request caught (see `_requestCaughtError`). */
+  caughtError(): { error: unknown } | undefined
   /** The active request's `Request` (see {@link _currentRequest}). */
   currentRequest(): Request | undefined
   /** Run `fn` outside every request: no handler or render frame, no styler bag. */
@@ -112,7 +135,7 @@ function getImpl(): RequestScopeImpl | undefined {
 
 /** @internal Installed once by the renderer, which owns the request context. */
 export function _setRequestScopeImpl(next: RequestScopeImpl): void {
-  ;(globalThis as unknown as Record<symbol, RequestScopeImpl | undefined>)[IMPL] = next
+  _setServerGlobal('@pyreon/runtime-server', IMPL, next)
 }
 
 /**
@@ -144,7 +167,7 @@ export function _openHandlerScope(request: Request): HandlerScope {
  */
 export function _awaitRender(request: Request, mayBeCopied: boolean, onHandler: () => void, signal?: AbortSignal): AwaitedRender {
   /* v8 ignore next -- the renderer installs `impl` when it loads; every caller loads it */
-  return getImpl()?.awaitRender(request, mayBeCopied, onHandler, signal) ?? { request, marks: new Set(), calledOther: false, end: () => {} }
+  return getImpl()?.awaitRender(request, mayBeCopied, onHandler, signal) ?? { request, marks: new Set(), calledOther: false, ranMiddleware: false, end: () => {} }
 }
 
 /**
@@ -154,6 +177,25 @@ export function _awaitRender(request: Request, mayBeCopied: boolean, onHandler: 
 export function _renderSignal(request: Request): AbortSignal | undefined {
   /* v8 ignore next -- the renderer installs `impl` when it loads; every caller loads it */
   return getImpl()?.renderSignal(request) ?? request.signal
+}
+
+/**
+ * The `Request` a cache gave to {@link _awaitRender} when it waits for the
+ * answer to `request`: the same one, or the one `request` is a copy of.
+ */
+export function _awaitedRequest(request: Request): Request | undefined {
+  return getImpl()?.awaitedRequest(request)
+}
+
+/**
+ * Middleware of the app is about to run for the active request. A cache that
+ * waits for the render of that request hears of it (`AwaitedRender.ranMiddleware`):
+ * it cannot run it for the next visitor, so it stores no such page. Middleware
+ * that a cache runs in front of itself runs before the render starts, and is
+ * not heard. What a framework adds itself does not say it. No-op outside a request.
+ */
+export function _noteAppMiddleware(): void {
+  getImpl()?.noteAppMiddleware()
 }
 
 /**
@@ -194,13 +236,33 @@ export function _requestPerVisitor(): boolean {
 }
 
 /**
+ * `ctx` is the middleware context of the active request. Whoever runs the
+ * middleware says so before the first one: an app may run one through a queue,
+ * and there another request is the active one.
+ */
+export function _contextOfRequest(ctx: object): void {
+  getImpl()?.contextOfRequest(ctx)
+}
+
+/**
+ * Whether the active request read or wrote the visitor's session, or has the
+ * mark of a preview: its answer is for that visitor only (`_sessionAnswer`).
+ * False outside a request.
+ */
+export function _requestUsedSession(): boolean {
+  return getImpl()?.usedSession() === true
+}
+
+/**
  * Whether a render of the active request gave a page that is not whole: an
  * `<ErrorBoundary>` rendered its fallback in place of a child that threw
  * (#5185), a streamed `<Suspense>` kept its fallback (its content failed or
  * did not come in time), or the render ended early (its signal was aborted).
  * The page answers 200, but it is a degraded page: ISR never stores it (a revalidation keeps the
  * good page it has) and a prerender fails that path, as the 500 did before
- * boundaries worked on the server. No-op outside a request (false).
+ * boundaries worked on the server. The same goes for a stream that left a
+ * failing component out, or a `<Suspense>` boundary on its fallback because it
+ * failed or timed out. No-op outside a request (false).
  */
 export function _requestShowedFallback(): boolean {
   return getImpl()?.showedFallback() === true
@@ -239,6 +301,17 @@ export function _requestReportedError(err: unknown): boolean {
 }
 
 /**
+ * The first error a boundary caught during the active request, boxed because
+ * any value can be thrown. A `notFound()` or `redirect()` a boundary took is
+ * the app's answer and not an error, so a page that shows a fallback for one
+ * has none here. This is what tells the two apart: the status cannot, because
+ * a page can answer 404 and hold a crashed part as well.
+ */
+export function _requestCaughtError(): { error: unknown } | undefined {
+  return getImpl()?.caughtError()
+}
+
+/**
  * The incoming `Request` of the active server request, or `undefined` outside
  * one (a browser, a script, an SSG build, a bare `renderToString` with no
  * request). A handler frame knows the `Request` it serves; a render frame
@@ -263,7 +336,7 @@ export function _currentRequest(): Request | undefined {
 /**
  * Load a module OUTSIDE the active request: `load()` (a dynamic `import()`)
  * runs with no request frame active, so whatever the module does while it
- * first evaluates (a top-level `registerErrorHandler`, `setSSRThemeDefault`,
+ * first evaluates (a top-level `registerErrorHandler`, `setSSRColorModeDefault`,
  * any startup registration) belongs to the process, not to the request that
  * happened to load it. On Node a module first imported during a request
  * evaluates inside that request's async context, so without this a lazily

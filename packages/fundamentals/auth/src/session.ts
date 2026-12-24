@@ -1,6 +1,6 @@
 import { numberOption } from './number-option'
 import { base64url, decodeBase64url, randomToken } from './pkce'
-import { timingSafeEqual } from './oidc'
+import { optionsObject, timingSafeEqual } from './oidc'
 
 const MAX_COOKIE_BYTES = 4096
 const enc = new TextEncoder()
@@ -18,6 +18,11 @@ export interface SessionOptions {
    * Store revoked ids until their session's `exp`, then drop them.
    */
   isRevoked?: (jti: string, payload: SessionPayload) => boolean | Promise<boolean>
+}
+
+/** The time of ONE call, in epoch milliseconds (default: now). Not part of `SessionOptions`, which one app shares. */
+interface AtTime {
+  now?: number | undefined
 }
 
 export interface SessionPayload {
@@ -53,7 +58,8 @@ const hmac = async (secret: string, data: string) =>
   base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(data))))
 
 /** Sign a session into a cookie-safe `payload.signature` string (HMAC-SHA256, expiry inside the signed body). */
-export async function signSession(payload: SessionPayload, opts: SessionOptions, now = Date.now()): Promise<string> {
+export async function signSession(payload: SessionPayload, opts: SessionOptions & AtTime): Promise<string> {
+  const { now = Date.now() } = opts
   checkSecrets(opts.secrets)
   const exp = Math.floor(numberOption(now, 'now') / 1000) + numberOption(opts.maxAge ?? 28_800, 'maxAge')
   const body = base64url(enc.encode(JSON.stringify({ ...payload, exp, jti: randomToken(8) })))
@@ -64,7 +70,8 @@ export async function signSession(payload: SessionPayload, opts: SessionOptions,
 }
 
 /** Verify and decode. Returns null for a tampered, expired or malformed value — never throws on bad input. */
-export async function verifySession(value: string, opts: SessionOptions, now = Date.now()): Promise<SessionPayload | null> {
+export async function verifySession(value: string, opts: SessionOptions & AtTime): Promise<SessionPayload | null> {
+  const { now = Date.now() } = opts
   checkSecrets(opts.secrets)
   numberOption(now, 'now')
   const dot = value.indexOf('.')
@@ -96,9 +103,10 @@ const COOKIE_VALUE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/
 /**
  * `Set-Cookie` with secure defaults: HttpOnly, Secure, SameSite=Lax, host-prefixed. Throws on a
  * name or value that is not a valid cookie token (it would inject attributes) and on a negative or
- * fractional `maxAge`.
+ * fractional `maxAge`, and on options that are not an object.
  */
-export function sessionCookie(name: string, value: string, maxAge = 28_800): string {
+export function sessionCookie(name: string, value: string, opts: { maxAge?: number | undefined } = {}): string {
+  const { maxAge = 28_800 } = optionsObject(opts, '{ maxAge }')
   if (!COOKIE_NAME.test(name)) throw new Error(`[Pyreon] auth: invalid cookie name ${JSON.stringify(name)} — use letters, digits and -_.`)
   if (!COOKIE_VALUE.test(value)) {
     throw new Error('[Pyreon] auth: invalid cookie value — no spaces, quotes, commas, semicolons or backslashes (signSession output is always valid)')

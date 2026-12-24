@@ -32,7 +32,16 @@
  *   vite build --ssr src/entry-server.ts --outDir dist/server   # server bundle
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  type Dirent,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -45,8 +54,9 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
+import { clientCommonjs } from './client-commonjs'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
-import { compatAttributeEdits, foldNodeEnvProduction, islandCallOffsets } from './ast-rewrite'
+import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
 import {
   componentModuleSignals,
   hotSignalEdits,
@@ -66,8 +76,8 @@ import { isBuildOutput } from '@pyreon/compiler/build-output'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
-  DEV_ERROR_PRINTER_SCRIPT_TAG,
   DEV_ERROR_PRINTER_SOURCE,
+  devErrorPrinterScriptTag,
 } from './dev-error-printer'
 import {
   configuredOutputDirs,
@@ -77,7 +87,7 @@ import {
   recordOutputDir,
 } from './build-output-dirs'
 import { mayPassInnerHtml } from './inner-html'
-import { injectIslandNames, islandNameEdits } from './island-auto-name'
+import { type IslandCall, islandCalls } from './island-calls'
 import { createPrimitiveImports } from './jsx-imports'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { ModuleSyntax } from './module-syntax'
@@ -85,10 +95,11 @@ import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
-import { SourceMapChain } from './source-map-chain'
+import { SourceMapChain, type SourceMapLike } from './source-map-chain'
+import { checkUsers, checkWritten, defineUsers } from './users-flag'
 import type { CollapseResolver } from './rocketstyle-collapse'
 import { createFilter, defaultClientConditions } from 'vite'
-import type { FilterPattern, Plugin, ViteDevServer } from 'vite'
+import type { FilterPattern, IndexHtmlTransformContext, Plugin, ViteDevServer } from 'vite'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -129,6 +140,13 @@ export type { CompatFramework }
 export interface PyreonPluginApi {
   /** Exactly the options the instance was constructed with. */
   pyreonOptions: PyreonPluginOptions
+  /**
+   * The `define` this instance has written into its browser build: whether the
+   * app has users (`users`). A server build that follows it takes the same.
+   * Empty when the build leaves that open: a library, the dev server, a server
+   * build.
+   */
+  told: Record<string, string>
 }
 
 export interface PyreonPluginOptions {
@@ -176,6 +194,18 @@ export interface PyreonPluginOptions {
    * pyreon({ compat: "preact" })  // preact + hooks + signals → @pyreon/preact-compat
    */
   compat?: CompatFramework
+
+  /**
+   * The app has users that sign out: keep what `resetScope()` and
+   * `<UserScope>` need in the browser build.
+   *
+   * The build finds that out from the sources of the app and of the packages it
+   * uses, and leaves this code out of an app that signs nobody out.
+   * Set it when neither shows a sign-out that happens all the same, for example
+   * in another app on the same origin. In an app with `@pyreon/zero`, set
+   * `users` in the options of `zero()`.
+   */
+  users?: true | undefined
 
   /**
    * Enable SSR dev middleware.
@@ -695,12 +725,15 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let configOutputDirs: string[] = []
   let viteCacheDir: string | undefined
   // Vite's resolved (realpath'd) root. `projectRoot` is the user's spelling,
-  // which may go through a symlink (macOS `/var` → `/private/var`), so the
-  // skip set is kept RELATIVE to the root to compare across the two.
+  // which may go through a symlink (macOS `/var` → `/private/var`). Vite's
+  // module ids start with the resolved one, so whatever is compared with an id
+  // starts there too: the prescanned files and the path in an island's name.
   let viteRoot: string | undefined
+  const sourceRoot = (): string => viteRoot ?? projectRoot
+  let keepsLinks = false
   // App script modules whose top-level signals hot reload keeps (#5097): the
   // root is read on first use, after `configResolved` set it.
-  const isAppScript = createAppScriptFilter(() => viteRoot ?? projectRoot)
+  const isAppScript = createAppScriptFilter(sourceRoot)
   // `include`/`exclude` — see the option docs. The default `exclude` keeps
   // third-party `node_modules` out of the transform while letting the
   // `@pyreon/*` packages (resolved via the `bun` condition to their `.tsx`
@@ -742,6 +775,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let _devServer: ViteDevServer | undefined
   let disposeDevWork: (() => void) | undefined
 
+  const api: PyreonPluginApi = { pyreonOptions: options ?? {}, told: {} }
+
   return {
     name: 'pyreon',
     enforce: 'pre',
@@ -764,7 +799,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
      * `ssr.entry` would replace the synthetic entry); see
      * `inner-pyreon-options.ts` for that split.
      */
-    api: { pyreonOptions: options ?? {} } satisfies PyreonPluginApi,
+    api,
 
     // Server environments (and test runs) resolve `pyreon-server` before a
     // package's `browser` build: see `./server-condition`.
@@ -788,15 +823,20 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       isProductionBuild = resolved.command === 'build' && resolved.isProduction
       configOutputDirs = configuredOutputDirs(resolved)
       viteRoot = resolved.root
+      keepsLinks = resolved.resolve.preserveSymlinks
       viteCacheDir = resolved.cacheDir
+      api.told = defineUsers(resolved, options?.users)
     },
+
+    generateBundle: checkUsers,
 
     // Record where this build wrote, so a LATER build of the same project
     // (a separate `vite build --ssr --outDir dist-ssr`, or zero's nested SSR
     // pass) knows that directory is output and never prescans it as source.
-    writeBundle(outputOptions) {
+    writeBundle(outputOptions, bundle) {
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
+      checkWritten(this, bundle)
     },
 
     config(userConfig, env) {
@@ -895,11 +935,16 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // user-side `@pyreon/*` import. Internal `@pyreon/*` resolution
         // chains (zero → runtime-server → core; user `_layout.tsx` →
         // ui-core → core) all converge on the same module instance.
+        //
+        // The drag library of `@pyreon/dnd` goes with it. Its entries are folders with a package.json of their own, which
+        // Node's loader refuses (ERR_UNSUPPORTED_DIR_IMPORT). npm puts the library at the app's root, where Vite would
+        // keep it outside the bundle, and the built server would not start.
         ssr: {
-          noExternal: [/@pyreon\//, ...(compatServer?.noExternal ?? [])],
+          noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
         },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
+          include: clientCommonjs(projectRoot),
         },
         // Vite 8 uses oxc for JSX transform (not esbuildOptions or rolldownOptions)
         oxc: {
@@ -928,11 +973,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // is complete before any transforms run. This solves the build
       // ordering problem where component.tsx is transformed before
       // store.ts — without pre-scanning, the registry would be empty.
-      const skipDirs = outputDirsToSkip(viteRoot ?? projectRoot, [
+      const skipDirs = outputDirsToSkip(sourceRoot(), [
         ...configOutputDirs,
         ...(viteCacheDir ? recordedOutputDirs(viteCacheDir) : []),
       ])
-      await prescanSignalExports(projectRoot, signalExportRegistry, skipDirs)
+      const files = collectSourceFiles(sourceRoot(), skipDirs, keepsLinks)
+      prescanSignalExports(files, signalExportRegistry)
 
       // Mirror prescan for `island()` declarations. The result populates
       // `virtual:pyreon/islands-registry`, consumed by `hydrateIslandsAuto()`
@@ -940,7 +986,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // `island()` source-of-truth and the client `hydrateIslands({ ... })`
       // call — the #1 author foot-gun for islands.
       if (islandsEnabled) {
-        await prescanIslandDeclarations(projectRoot, islandRegistry, skipDirs)
+        prescanIslandDeclarations(files, sourceRoot(), islandRegistry)
       }
     },
 
@@ -967,7 +1013,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     //
     // `'create' | 'update'` events are handled implicitly by the
     // existing transform-time `recordSignalExports` /
-    // `scanIslandDeclarations` calls — they re-populate the registry
+    // `recordIslands` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
     // stale entry. So watchChange only needs to handle `'delete'`.
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }) {
@@ -1109,6 +1155,19 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         return HMR_RUNTIME_SOURCE
       }
       if (id === ISLANDS_REGISTRY_ID) {
+        // Only an app that starts its islands from the registry loads it. In
+        // any other one an island brings its own loader, whatever that does.
+        for (const [file, decls] of islandRegistry) {
+          for (const { name, hydrate, loaderAbsPath } of decls) {
+            if (loaderAbsPath || hydrate === 'never') continue
+            this.warn(
+              `[Pyreon] The islands registry has no loader for the island "${name}" (${pathRelative(sourceRoot(), file)}), ` +
+                'so hydrateIslandsAuto() does not start it. Write its loader as `() => import(\'…\')` and nothing ' +
+                'else, and export the component as the default of that module.',
+            )
+          }
+        }
+
         return renderIslandsRegistry(islandRegistry, islandsEnabled)
       }
       if (id === DEV_ERROR_PRINTER_ID) {
@@ -1120,9 +1179,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (!moduleFilter(id)) return
       // The text Vite handed us: the source map this hook returns maps to it.
       const hookInput = code
-      // True once the NODE_ENV fold below rewrote `code`: every later
-      // "nothing to do" exit must then hand the folded code back, not `undefined`.
-      let folded = false
 
       // ── Fold Pyreon's own `process.env.NODE_ENV` in production SSR builds ──
       // Vite replaces `process.env.NODE_ENV` in CLIENT builds but deliberately
@@ -1154,11 +1210,41 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         const foldedCode = foldNodeEnvProduction(code, id)
         if (foldedCode !== null) {
           code = foldedCode
-          folded = true
           // A built `lib/*.js` module has nothing else for this plugin to do.
           if (/\.[cm]?js$/.test(id.split('?')[0]!)) return { code, map: null }
         }
       }
+
+      // Every pass from here on records how it moved text, so the hook
+      // returns ONE map from Vite's input to its output (see
+      // `source-map-chain.ts`). The NODE_ENV fold above is same-length and
+      // needs no step.
+      const chain = new SourceMapChain(code, id, hookInput)
+      let syntax = new ModuleSyntax(code, id)
+      const ext = getExt(id)
+      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
+      const isJsx = ext === '.tsx' || ext === '.jsx' || ext === '.pyreon'
+
+      // ── island() calls: their names and the browser's registry ─────────
+      // In every script and in every mode, so before the exits below: the
+      // prescan has put the islands of a plain `src/islands.ts` into the
+      // registry, and the call needs the same name when it runs. A registry
+      // that changed is loaded again with the next request. (It is known by
+      // the id that `resolveId` returns, not by the one an app imports.)
+      if (islandsEnabled && (isScript || isJsx)) {
+        const calls = islandCalls(syntax, sourceRoot())
+        chain.edit(calls.flatMap((c) => c.nameEdit ?? []))
+        code = chain.code
+        syntax = syntax.withCode(code)
+        if (recordIslands(calls, id, islandRegistry) && _devServer) {
+          const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
+          if (mod) _devServer.moduleGraph.invalidateModule(mod)
+        }
+      }
+      // What an exit without further passes hands back.
+      const output = (): { code: string; map: SourceMapLike | null } | undefined =>
+        chain.code === hookInput ? undefined : { code: chain.code, map: chain.map() }
+
       // ── Validator tree-shake rewrite (opt-in, build-only) ──────────────
       // Rewrite chainable `const X = s.<chain>` schemas to the lean
       // `@pyreon/validate/mini` form so the bundle prunes unused checks — the
@@ -1168,7 +1254,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (
         optimizeValidatorsEnabled &&
         isBuild &&
-        getExt(id) === '.ts' &&
+        ext === '.ts' &&
         code.includes('@pyreon/validate')
       ) {
         // Lazy: `optimize-validators` imports `@pyreon/compiler/validate`
@@ -1177,9 +1263,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         const { optimizeValidatorEdits } = await import('./optimize-validators')
         const edits = optimizeValidatorEdits(code, id)
         if (edits !== null) {
-          const chain = new SourceMapChain(code, id, hookInput)
           chain.edit(edits)
-          return { code: chain.code, map: chain.map() }
+
+          return output()
         }
       }
 
@@ -1190,21 +1276,23 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // keeps every original line position intact → the source map stays exact.
       let verdictTail = ''
       if (compileValidatorsEnabled && isBuild) {
-        const e0 = getExt(id)
-        if ((e0 === '.ts' || e0 === '.tsx') && code.includes('@pyreon/validate')) {
+        if ((ext === '.ts' || ext === '.tsx') && code.includes('@pyreon/validate')) {
           // Lazy for the same reason as `optimizeValidators` above.
           const { buildCompiledVerdicts } = await import('./compiled-verdicts')
           const v = buildCompiledVerdicts(code, id)
           if (v) {
             // `.ts` isn't JSX-compiled by this plugin — inject + hand back to
             // esbuild. `.tsx` falls through to the JSX compile, then appends.
-            if (e0 === '.ts') return { code: code + v, map: null }
+            if (ext === '.ts') {
+              chain.append(v)
+
+              return output()
+            }
             verdictTail = v
           }
         }
       }
 
-      const ext = getExt(id)
       // Plain Mode: a `.ts` module carrying the `'use plain'` directive or a
       // `@pyreon/core/plain` import (the store-module shape — no JSX, so it
       // would never match the JSX extensions) must still run through
@@ -1229,10 +1317,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // file (created later, outside the walked root) — so a `.ts` module's
       // exported signals are registered every time it is transformed, the
       // same way a `.tsx` one's are. Parsed only when the text may export one.
-      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
-      let syntax = new ModuleSyntax(code, id)
       if (isScript) recordSignalExports(syntax, signalExportRegistry)
-      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs) {
+      if (!isJsx && !isPlainTs) {
         // ── Dev: keep a script module's top-level signals across hot reload ──
         // A store in `src/stores/app.ts` is the state a developer most
         // expects an edit to keep, and it never reaches the JSX compile
@@ -1253,15 +1339,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         ) {
           const signals = storeSignals(readReactiveCalls(syntax))
           if (signals.length > 0) {
-            const chain = new SourceMapChain(code, id, hookInput)
             chain.edit(hotSignalEdits(signals, id))
             chain.append(hmrFooter(id, true))
-
-            return { code: chain.code, map: chain.map() }
           }
         }
 
-        return folded ? { code, map: null } : undefined
+        return output()
       }
 
       // In compat mode, skip Pyreon's reactive JSX transform but apply
@@ -1275,15 +1358,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         compat === 'svelte'
       ) {
         if (compat === 'react' || compat === 'preact') {
-          const edits = compatAttributeEdits(code, id)
-          if (edits.length > 0) {
-            const chain = new SourceMapChain(code, id, hookInput)
-            chain.edit(edits)
-            return { code: chain.code, map: chain.map() }
-          }
+          chain.edit(compatAttributeEdits(code, id))
         }
 
-        return folded ? { code, map: null } : undefined
+        return output()
       }
 
       // ── Scan for exported signal declarations (populate registry) ──────
@@ -1291,46 +1369,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // incrementally. buildStart pre-scans all files, but this handles
       // files created/modified after buildStart (dev mode HMR).
       recordSignalExports(syntax, signalExportRegistry)
-
-      // ── Same incremental update for island() declarations ──────────────
-      // HMR: when a user adds/renames/removes an island() call, the
-      // virtual:pyreon/islands-registry module needs to reflect it on the
-      // next dev-server module reload.
-      // PR-S12: invalidate the virtual registry module when declarations
-      // change. Pre-fix the scan updated the registry but Vite kept
-      // serving the cached virtual module — the new island silently
-      // failed to hydrate until a manual full reload. Now: the scan
-      // returns whether anything changed; on a change, we look up the
-      // virtual module in Vite's module graph and invalidate it so the
-      // next request triggers a fresh `load` hook.
-      //
-      // **Look up by ISLANDS_REGISTRY_ID, not a constructed
-      // `\0${ISLANDS_REGISTRY_IMPORT}` string.** Vite stores virtual modules
-      // under the id returned by `resolveId` — here that's
-      // `'\0pyreon/islands-registry'` (no `virtual:` prefix). A lookup of
-      // `'\0virtual:pyreon/islands-registry'` always misses → invalidation
-      // never fires → PR-S12's stated bug ("the new island silently fails to
-      // hydrate until a manual reload") shipped UNFIXED. Single-character
-      // fix: use the same constant `resolveId` returns.
-      // Every pass from here on records how it moved text, so the hook
-      // returns ONE map from Vite's input to its output (see
-      // `source-map-chain.ts`). The NODE_ENV fold above is same-length and
-      // needs no step.
-      const chain = new SourceMapChain(code, id, hookInput)
-      if (islandsEnabled) {
-        // Auto-name nameless const-bound island() calls BEFORE scanning —
-        // the scan then always sees a literal `name:`, and the runtime
-        // receives it (same derivation the prescan applies to raw disk
-        // source, so registry and marker can never disagree).
-        chain.edit(islandNameEdits(code, id, projectRoot))
-        code = chain.code
-        syntax = syntax.withCode(code)
-        const changed = scanIslandDeclarations(code, id, islandRegistry)
-        if (changed && _devServer) {
-          const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
-          if (mod) _devServer.moduleGraph.invalidateModule(mod)
-        }
-      }
 
       // ── JSX auto-import for canonical primitives ───────────────────────
       // Phase D2 — auto-inject `import { Stack, ... } from
@@ -1660,7 +1698,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     // ── LPIH auto-bridge client injection ────────────────────────────────────
-    transformIndexHtml(html: string): string | undefined {
+    transformIndexHtml(html: string, ctx?: IndexHtmlTransformContext): string | undefined {
       // DEV-only injections. Production builds never inject either script, so
       // neither the LPIH poller nor the error-printer (nor its compiler-diagnose
       // import) ships client-side.
@@ -1670,7 +1708,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // sole import is `virtual:pyreon/dev-error-printer` — the load hook wires
       // registerErrorHandler → diagnoseError. Injected FIRST so the handler is
       // registered before the app entry mounts (and thus before it can throw).
-      if (devErrorPrinterEnabled) scripts.push(DEV_ERROR_PRINTER_SCRIPT_TAG)
+      if (devErrorPrinterEnabled) scripts.push(devErrorPrinterScriptTag(ctx?.server?.config.base ?? '/'))
       // LPIH: injects a <script type="module"> that activates devtools + polls
       // getFireSummaries() and POSTs to /__pyreon_lpih__. The dev server
       // middleware (above) writes the body to <projectRoot>/.pyreon-lpih.json
@@ -1799,12 +1837,26 @@ function isAssetRequest(url: string): boolean {
 // ─── Cross-module signal auto-call helpers ──────────────────────────────────
 
 /**
- * Normalize a Vite module ID by stripping query strings (?v=..., ?t=...)
- * and resolving to an absolute path for consistent registry lookups.
+ * One spelling for a module, whether its path comes from Vite or from the
+ * prescan's own walk: without the query (`?v=…`, `?t=…`) and with forward
+ * slashes, as Vite writes a path on Windows too.
  */
 function normalizeModuleId(id: string): string {
   const queryIndex = id.indexOf('?')
-  return queryIndex >= 0 ? id.slice(0, queryIndex) : id
+
+  return (queryIndex >= 0 ? id.slice(0, queryIndex) : id).replaceAll('\\', '/')
+}
+
+/**
+ * Is this id the file itself? `?v=…` and `?t=…` only tell one version from
+ * another. Any other query names a module of its own that is made from the
+ * file: `store.ts?raw` exports the file's text, and `?url` and `?worker` an
+ * address. It says nothing about the exports and islands of the file.
+ */
+function isFileItself(id: string): boolean {
+  const query = id.split('?')[1]
+
+  return !query || query.split('&').every((q) => /^[vt]=/.test(q))
 }
 
 // ─── Island declaration scanner ────────────────────────────────────────────
@@ -1820,12 +1872,13 @@ function normalizeModuleId(id: string): string {
 interface IslandDecl {
   name: string
   hydrate: string
-  loaderAbsPath: string
+  /** `undefined` when the loader does more than import a module: the registry cannot repeat it. */
+  loaderAbsPath: string | undefined
 }
 
 /**
- * Every `.ts`/`.tsx`/`.js`/`.jsx` source file under `root`, for the boot-time
- * prescans (signal exports, `island()` declarations). ONE walker for both —
+ * Every source file under `root` that the transform hook reads as well, for the
+ * boot-time prescans (signal exports, `island()` declarations). ONE walker for both —
  * they were duplicated, and a fix landed in one of them and not the other.
  *
  * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT
@@ -1841,25 +1894,41 @@ interface IslandDecl {
  * above only cover the default layout; a custom `build.outDir` (`dist-ssr`,
  * `out`, `.output/public`) is known only from there. Reading it as source put
  * a server bundle's `island()` calls into the CLIENT islands registry.
+ *
+ * A link is followed to where it leads, because that path is the module's id
+ * in Vite (`keepsLinks` is Vite's `resolve.preserveSymlinks`). Under any other
+ * path nobody finds what the prescan has recorded.
  */
-function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Set()): string[] {
-  const files: string[] = []
-  function walk(dir: string) {
-    let entries: string[]
+function collectSourceFiles(
+  root: string,
+  skipDirs: ReadonlySet<string>,
+  keepsLinks: boolean,
+): string[] {
+  const files = new Set<string>()
+  const walked = new Set<string>()
+  function walk(dir: string): void {
+    // A link may lead back to a folder above it, or to one that is walked anyway.
+    if (walked.has(dir)) return
+    walked.add(dir)
+    let entries: Dirent[]
     try {
-      entries = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return // permission error / race — skip the directory
     }
+    const names = entries.map((entry) => entry.name)
     for (const entry of entries) {
-      if (entry.startsWith('.') || entry === 'node_modules' || isBuildOutput(dir, entry, entries)) continue
-      const full = pathJoin(dir, entry)
+      const { name } = entry
+      if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, names)) continue
       try {
-        const stat = statSync(full)
-        if (stat.isDirectory()) {
+        const written = pathJoin(dir, name)
+        const isLink = entry.isSymbolicLink()
+        const full = isLink && !keepsLinks ? realpathSync(written) : written
+        if ((isLink ? statSync(full) : entry).isDirectory()) {
           if (!skipDirs.has(pathRelative(root, full))) walk(full)
+        } else if (/\.(?:m?[jt]s|[jt]sx|pyreon)$/.test(full)) {
+          files.add(full)
         }
-        else if (/\.(ts|tsx|js|jsx)$/.test(entry)) files.push(full)
       } catch {
         /* unreadable entry */
       }
@@ -1867,38 +1936,28 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
   }
   walk(root)
 
-  return files
+  return [...files]
 }
 
 /**
- * Pre-scan all source files in the project for `island()` declarations.
+ * Put the islands of every source file into the registry before the first
+ * module is transformed, because the browser may ask for the registry first.
+ * `island-calls.ts` says what counts and how an island is called.
  *
- * Called from `buildStart` (when `islands: true`) so the registry is fully
- * populated before any transforms run. Mirrors `prescanSignalExports` shape;
- * the per-file regex pattern matches:
- *
- *   island(() => import('PATH'), { name: 'NAME', hydrate: 'STRATEGY' })
- *
- * Edge cases the regex deliberately doesn't cover (user falls back to manual
- * `hydrateIslands({ ... })`):
- *   - Loader is a variable, not an inline arrow: `island(myLoader, { name })`
- *   - Name is a variable: `island(() => import('./X'), { name: NAME_CONST })`
- *   - Options come from a spread: `island(loader, { ...opts })`
+ * Left to a manual `hydrateIslands({ … })`:
+ *   - a loader that is a variable or does more than import: `island(load, …)`,
+ *     `island(() => import('./x').then((m) => m.X), …)`. The build says so.
+ *   - a name that is a variable: `island(…, { name: NAME })`
  */
-async function prescanIslandDeclarations(
+function prescanIslandDeclarations(
+  files: readonly string[],
   root: string,
   registry: Map<string, IslandDecl[]>,
-  skipDirs?: ReadonlySet<string>,
-): Promise<void> {
-  const files = collectSourceFiles(root, skipDirs)
-
+): void {
   for (const file of files) {
     try {
-      const raw = readFileSync(file, 'utf-8')
-      // Same auto-naming the transform applies — keeps the prescan's view
-      // of derived names byte-identical to what the runtime will receive.
-      const code = injectIslandNames(raw, file, root) ?? raw
-      scanIslandDeclarations(code, file, registry)
+      const module = new ModuleSyntax(readFileSync(file, 'utf-8'), file)
+      recordIslands(islandCalls(module, root), file, registry)
     } catch {
       /* read error */
     }
@@ -1906,57 +1965,23 @@ async function prescanIslandDeclarations(
 }
 
 /**
- * Scan a single source file for `island()` declarations and record them.
+ * Put a file's islands into the registry, instead of the ones it had before.
+ * Returns whether that changed anything.
  *
- * The regex captures:
- *   - Group 1: dynamic-import path (`./components/Counter`)
- *   - Group 2: options block contents
- *
- * Then a follow-up regex pulls `name: 'X'` and `hydrate: 'Y'` from the
- * options block. Single-line and multi-line forms both work.
- *
- * Resolves the loader path relative to the file where the call lives so
- * the emitted virtual-module registry gets an absolute path Vite's resolver
- * can find.
+ * An island whose name is not written down is left out: nothing here can tell
+ * what the page will ask for. `hydrateIslands({ … })` takes it.
  */
-function scanIslandDeclarations(
-  code: string,
+function recordIslands(
+  calls: readonly IslandCall[],
   filePath: string,
   registry: Map<string, IslandDecl[]>,
 ): boolean {
-  // `[\s\S]` lets the options block span multiple lines. The lazy `?` after
-  // the options block prevents over-matching when several `island()` calls
-  // appear in the same file.
-  // `[^}]{0,500}` instead of `[\s\S]*?` — real island() option blocks
-  // are tiny (`{ name: 'X', hydrate: 'load' }`); excluding `}` from
-  // the inner class also tightens the match against the outer `\}`.
-  const ISLAND_CALL_RE =
-    /island\s*\(\s*\(\s*\)\s*=>\s*import\s*\(\s*['"]([^'"]+)['"]\s*\)\s*,\s*\{([^}]{0,500})\}\s*\)/g
-  const callOffsets = islandCallOffsets(code, filePath)
+  if (!isFileItself(filePath)) return false
   const decls: IslandDecl[] = []
-  let match: RegExpExecArray | null
-  while ((match = ISLAND_CALL_RE.exec(code)) !== null) {
-    if (!callOffsets.has(match.index)) continue
-    const importPath = match[1]!
-    const optsBlock = match[2]!
-    const nameMatch = /(?:^|[\s,{])name\s*:\s*['"]([^'"]+)['"]/.exec(optsBlock)
-    if (!nameMatch) continue // can't auto-register without a name
-    const hydrateMatch = /(?:^|[\s,{])hydrate\s*:\s*['"]([^'"]+)['"]/.exec(optsBlock)
-    const hydrate = hydrateMatch ? hydrateMatch[1]! : 'load'
-    // PR-S12: Windows path normalization. `pathJoin` uses native
-    // separators — on Windows that's `\`. The emitted `loaderAbsPath`
-    // goes into a JSON string in `renderIslandsRegistry`, then into
-    // `import('${path}')` in the generated registry module. Vite's
-    // resolver expects FORWARD slashes regardless of OS, so backslash
-    // paths fail to resolve. `normalizeModuleId` already does the
-    // forward-slash conversion (its body is `id.replace(/\\/g, '/')`),
-    // so applying it to the resolved path before storage closes the
-    // Windows-dev gap.
-    const rawAbsPath = importPath.startsWith('.')
-      ? resolveRelative(filePath, importPath)
-      : importPath
-    const loaderAbsPath = normalizeModuleId(rawAbsPath)
-    decls.push({ name: nameMatch[1]!, hydrate, loaderAbsPath })
+  for (const { name, hydrate, source } of calls) {
+    if (!name) continue
+    const path = source?.startsWith('.') ? resolveRelative(filePath, source) : source
+    decls.push({ name, hydrate, loaderAbsPath: path && normalizeModuleId(path) })
   }
   // PR-S12: return whether the registry actually changed so the caller
   // can decide whether to invalidate downstream consumers (the
@@ -2034,7 +2059,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
   const all = Array.from(registry.values()).flat()
   all.sort((a, b) => a.name.localeCompare(b.name))
   for (const { name, hydrate, loaderAbsPath } of all) {
-    if (hydrate === 'never') continue
+    if (hydrate === 'never' || !loaderAbsPath) continue
     if (seen.has(name)) continue
     seen.add(name)
     // JSON.stringify gives proper escaping for both name (object key) and path.
@@ -2061,13 +2086,10 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
  * is transformed before store.ts — without pre-scanning, the registry would
  * be empty and imported signals would not be auto-called.
  */
-async function prescanSignalExports(
-  root: string,
+function prescanSignalExports(
+  files: readonly string[],
   registry: Map<string, ReadonlySet<string>>,
-  skipDirs?: ReadonlySet<string>,
-): Promise<void> {
-  const files = collectSourceFiles(root, skipDirs)
-
+): void {
   for (const file of files) {
     try {
       const code = readFileSync(file, 'utf-8')
@@ -2083,6 +2105,7 @@ function recordSignalExports(
   syntax: ModuleSyntax,
   registry: Map<string, ReadonlySet<string>>,
 ): void {
+  if (!isFileItself(syntax.id)) return
   const id = normalizeModuleId(syntax.id)
   const names = exportedSignals(syntax)
   if (names.size > 0) registry.set(id, names)

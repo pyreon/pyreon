@@ -21,28 +21,36 @@
  * SPA index).
  */
 
-import { parseRevalidateLiteral } from './revalidate-literal'
 import { term } from '@pyreon/ansi'
 import { existsSync } from 'node:fs'
+import { hasServer } from './has-server'
+import { listOf, missingOutput, missingOutputMessage, renderErrorArtifact, type SsgError, writeErrorReport } from './ssg-errors'
 import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import { safeRedirectLocation } from '@pyreon/router'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
+import { HostConfigError } from './adapters/host-config-error'
+import { PRERENDERED_PATHS } from './adapters/stage'
 import {
   SSG_BUILD_FLAG,
   SSR_BUILD_FLAG,
   innerBuildActiveInProcess,
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
+import { setPrerenderedList } from './prerendered-list'
+import { writtenOutput } from './written-output'
 import { resolveConfig } from './config'
-import { isApiRoute } from './api-routes'
-import { collectFileRouteModes, parseFileRoutes, scanRouteFiles, scanRouteFilesWithExports, type FileRouteModeEntry } from './fs-router'
+import { joinBase } from './join-base'
+import { collectFileRouteModes, isPageRoute, parseFileRoutes, scanRouteFiles, type FileRouteModeEntry } from './fs-router'
 import { expandRoutesForLocales, type I18nRoutingConfig } from './i18n-routing'
 import { assertModesSupported, formatRouteModeTable, type RouteModeEntry, type RouteRules } from './route-modes'
+import { timedRevalidateWarning } from './route-revalidate'
 import {
   hashCss,
   injectSpeculationRules,
@@ -60,7 +68,6 @@ import {
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
-import { withBase } from './with-base'
 import {
   type ViteManifest,
   computeClientStartKeys,
@@ -71,7 +78,6 @@ import {
   renderModulePreloadLinks,
 } from './ssg-modulepreload'
 import { ensureNoindexMeta } from './not-found'
-import { createPageFinder } from './page-paths'
 import { warnStaticGates } from './static-gate-check'
 import { createSsgWorkerPool, type SsgWorkerPool } from './ssg-worker-pool'
 import {
@@ -174,16 +180,23 @@ const renderSsgEntrySource = (
 
   return `
 import { routes } from "virtual:zero/routes"
+import { collectRouteModes, createApp, prerenderServerIslandLocals, resolveRenderModeForPath } from "@pyreon/zero/server"
+// This file resolves its imports as the app does, and an app need not list the
+// packages behind zero: what the entry takes from them comes through zero.
 // h / renderWithHead / runWithRequestContext serve ONLY the legacy
 // standalone-404 fallback below (router-less, pre-L5 tree shapes).
 // Every routed render goes through the shared renderPage pipeline.
-import { h } from "@pyreon/core"
-import { _appComponent } from "@pyreon/core/internal"
-import { renderWithHead } from "@pyreon/head/ssr"
-import { renderPage } from "@pyreon/server"
-import { runWithRequestContext } from "@pyreon/runtime-server"
-import { collectRouteModes, createApp, prerenderServerIslandLocals, resolveRenderModeForPath } from "@pyreon/zero/server"
-import { renderOgSvgFromLoaded } from "@pyreon/zero/internal-server"
+import {
+  _appComponent,
+  _guardedInBuild,
+  _searchProblem,
+  h,
+  renderOgSvgFromLoaded,
+  renderPage,
+  renderWithHead,
+  runWithRequestContext,
+  timedRevalidateRoute,
+} from "@pyreon/zero/internal-server"
 
 // Phase 2 — route-level render modes. The plugin filters/validates the
 // resolved path list through THESE exports so build-time mode decisions
@@ -195,6 +208,9 @@ const __routeRules = ${routeRulesLiteral}
 export const __routeModeEntries = collectRouteModes(routes, __appMode, __routeRules)
 export function __resolveRenderMode(path) {
   return resolveRenderModeForPath(routes, path, __appMode, __routeRules)
+}
+export function __timedRevalidateRoute(path) {
+  return timedRevalidateRoute(routes, path)
 }
 
 // Lazy-imported styler integration. Projects that don't depend on
@@ -230,7 +246,7 @@ try {
 // PR E — \`__ZERO_BASE__\` is the Vite-defined build-time constant
 // carrying the value of \`zero({ base })\`. Read it once at module
 // eval and forward to createRouter via createApp so SSG-rendered
-// pages have correctly-prefixed RouterLink hrefs that match the
+// pages have correctly-prefixed Link hrefs that match the
 // asset URLs Vite already prefixed in the built HTML template.
 const __ssgBase = typeof __ZERO_BASE__ !== "undefined" && __ZERO_BASE__ !== "/"
   ? __ZERO_BASE__
@@ -267,26 +283,36 @@ export default async function renderPath(path, options) {
     // Server-island markers on a prerendered page are signed (no expiry)
     // with the shared PYREON_ISLAND_SECRET — see prerenderServerIslandLocals.
     locals: prerenderServerIslandLocals(path, __ssgBase),
+    // A static file answers every query of its path.
+    stored: options?.isNotFound !== true,
   })
+  if (result.kind === "guardNotFound") return { kind: "notFound" }
+  // A guard or route middleware refused the page or sent it elsewhere. It ran
+  // without a visitor, so its answer is written for nobody.
+  const asks = options?.isNotFound === true ? undefined : _guardedInBuild(router, result.kind === "redirect" ? "redirect" : "page")
+  if (asks !== undefined) return { kind: "guarded", asks }
   if (result.kind === "redirect") {
     return { kind: "redirect", from: path, to: result.to, status: result.status }
   }
-  // A guard or route middleware threw \`notFound()\`: the path is not
-  // prerendered (no page is written); the build records it.
-  if (result.kind === "guardNotFound") {
-    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.")
-  }
+  // A static page is the page without a query: a route whose \`search\` refuses
+  // that has none.
+  const problem = _searchProblem(path, routes)
+  if (problem !== undefined) throw new Error("[Pyreon] " + path + " was not prerendered. " + problem)
   // An \`<ErrorBoundary>\` rendered its fallback because a child threw
-  // (#5185): the page answers 200 at runtime, but a prerendered file would
-  // ship the fallback as the page until the next build. The path fails, as
-  // the throw failed it before boundaries worked on the server.
-  // A \`NotFoundBoundary\` that caught a component's \`notFound()\` (the page
-  // answers 404 at runtime) is not prerendered either, like a guard's.
-  if (result.showedFallback) {
-    throw new Error(result.status === 404
-      ? "[Pyreon] " + path + " was not prerendered: a component threw notFound() and a NotFoundBoundary rendered its fallback (the page answers 404). Throw notFound() from the route's loader to prerender a not-found page."
-      : "[Pyreon] " + path + " was not prerendered: an <ErrorBoundary> rendered its fallback because a child threw while the page rendered (the error was logged above). Fix the error, or handle the failure in the route's loader.")
+  // (#5185): the page answers at runtime, but a prerendered file would ship
+  // the fallback as the page until the next build. The path fails, as the
+  // throw failed it before boundaries worked on the server. The status does
+  // not matter: a page that answers 404 can hold a crashed part as well.
+  if (result.caughtError) {
+    const cause = result.caughtError.error
+    throw new Error("[Pyreon] " + path + " was not prerendered: an <ErrorBoundary> rendered its fallback because a component threw: " + (cause instanceof Error ? cause.message : String(cause)) + ". Fix the error, or handle the failure in the route's loader.", { cause })
   }
+  // No error, so the fallback is a \`NotFoundBoundary\`'s: a component
+  // answered \`notFound()\`, and the page answers 404 at runtime. No page is
+  // written, so a static host answers 404 as well. The build says so; it is
+  // the app's answer, not a failure. The app's not-found page itself is
+  // written: showing such a fallback is what it is for.
+  if (result.showedFallback && router.currentRoute().isNotFound !== true) return { kind: "notFound" }
   // Route OG images: render the leaf route's \`og\` export to SVG with the
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).
@@ -298,6 +324,9 @@ export default async function renderPath(path, options) {
     : await renderOgSvgFromLoaded(routes, path, router._loaderData)
   return {
     kind: "html",
+    // No route matched, or a loader answered \`notFound()\`: the HTML is the
+    // app's not-found page.
+    notFoundPage: result.status === 404,
     appHtml: result.appHtml,
     head: result.head,
     htmlAttrs: result.htmlAttrs,
@@ -543,7 +572,6 @@ async function warnUnenumeratedDynamicRoute(
 ): Promise<void> {
   if (warned.has(filePath)) return
   warned.add(filePath)
-  if (isApiRoute(filePath)) return // runtime-only by definition
   // Only a route that RESOLVES to 'ssg' is a missing page. A non-static
   // mode — declared on the page or a layout, set by a routeRules glob,
   // inferred under mode: 'auto', or simply the app mode of a hybrid build —
@@ -561,13 +589,33 @@ async function warnUnenumeratedDynamicRoute(
   )
 }
 
+/** Every path of a dynamic route. All or none: one bad entry fails the whole route. */
+async function enumerate(
+  pattern: string,
+  enumerator: NonNullable<ReturnType<GetStaticPathsRegistry['get']>>,
+): Promise<string[]> {
+  const result = await enumerator()
+  if (!Array.isArray(result)) {
+    throw new Error(`[Pyreon] getStaticPaths for "${pattern}" must return an array, got ${typeof result}`)
+  }
+
+  return result.map((entry) => {
+    if (!entry || typeof entry !== 'object' || !entry.params) {
+      throw new Error(`[Pyreon] getStaticPaths for "${pattern}" returned an entry without "params"`)
+    }
+
+    return expandUrlPattern(pattern, entry.params)
+  })
+}
+
 async function autoDetectStaticPaths(
   routesDir: string,
   registry?: GetStaticPathsRegistry,
-  errors: { path: string; error: unknown }[] = [],
+  errors: SsgError[] = [],
   i18n?: I18nRoutingConfig,
   rules?: RouteRules,
   appMode: RenderMode | 'auto' = 'ssg',
+  note: (message: string) => void = () => {},
 ): Promise<string[]> {
   // Routes dir missing → fall back to "/" anyway. A project that doesn't
   // expose routes via fs-routing (custom routes module, single-page app
@@ -606,7 +654,7 @@ async function autoDetectStaticPaths(
       (entries) => new Map(entries.map((e) => [e.filePath, e])),
     ))
   for (const r of fileRoutes) {
-    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
+    if (!isPageRoute(r)) continue
     const path = r.urlPath
     if (!path) continue
 
@@ -625,28 +673,19 @@ async function autoDetectStaticPaths(
       // route is prerendered; production 404s). Warn loudly with the fix,
       // unless the route file explicitly declares a non-static renderMode
       // ('spa' gets the CSR shell; 'ssr'/'isr' are served by the hybrid
-      // server) or is an API route (runtime-only by definition).
+      // server).
       await warnUnenumeratedDynamicRoute(r.filePath, path, warnedDynamicFiles, modes)
       continue
     }
 
     try {
-      const result = await enumerator()
-      if (!Array.isArray(result)) {
-        throw new Error(
-          `[Pyreon] getStaticPaths for "${path}" must return an array, got ${typeof result}`,
-        )
-      }
-      for (const entry of result) {
-        if (!entry || typeof entry !== 'object' || !entry.params) {
-          throw new Error(
-            `[Pyreon] getStaticPaths for "${path}" returned an entry without "params"`,
-          )
-        }
-        produce(expandUrlPattern(path, entry.params), r.filePath)
+      const expanded = await enumerate(path, enumerator)
+      for (const concrete of expanded) produce(concrete, r.filePath)
+      if (expanded.length === 0 && (await modes()).get(r.filePath)?.mode === 'ssg') {
+        note(`${path} has no pages: its getStaticPaths returned an empty list.`)
       }
     } catch (error) {
-      errors.push({ path, error })
+      errors.push({ path, error, missing: 'route' })
     }
   }
 
@@ -669,7 +708,8 @@ async function resolvePaths(
   config: ZeroConfig,
   routesDir: string,
   registry?: GetStaticPathsRegistry,
-  errors: { path: string; error: unknown }[] = [],
+  errors: SsgError[] = [],
+  note?: (message: string) => void,
 ): Promise<string[]> {
   const explicit = config.ssg?.paths
   // Explicit paths REPLACE auto-detection (documented on ZeroConfig.ssg.paths)
@@ -682,13 +722,18 @@ async function resolvePaths(
       `[Pyreon] SSG: zero({ ssg: { paths } }) is set, so auto-detection is skipped — the ${registry.size} route-level getStaticPaths export(s) (${[...registry.keys()].join(', ')}) are IGNORED. Remove ssg.paths to let the route files enumerate themselves, or fold their URLs into ssg.paths.`,
     )
   }
-  if (typeof explicit === 'function') {
-    const result = await explicit()
-    return Array.isArray(result) ? result : []
+  if (explicit !== undefined) {
+    const listed: unknown = typeof explicit === 'function' ? await explicit() : explicit
+    if (Array.isArray(listed)) return listed
+    const got = listed === null ? 'null' : typeof listed
+    throw new Error(
+      typeof explicit === 'function'
+        ? `[Pyreon] ssg.paths must return an array of paths, but it returned ${got}.`
+        : `[Pyreon] ssg.paths must be an array of paths, or a function that returns one, but it is ${got}.`,
+    )
   }
-  if (Array.isArray(explicit)) return explicit
 
-  return autoDetectStaticPaths(routesDir, registry, errors, config.i18n, config.routeRules, fileModeFor(config))
+  return autoDetectStaticPaths(routesDir, registry, errors, config.i18n, config.routeRules, fileModeFor(config), note)
 }
 
 // `writeFileAtomic`, `mkdirOnce`, `_resetMkdirCache` are imported from
@@ -812,6 +857,20 @@ function assertNoPathCollisions(paths: readonly string[]): void {
   if (collisions.length > 0) {
     throw new Error(formatPathCollisionError(collisions))
   }
+}
+
+/**
+ * `mode: 'ssr'` or `'isr'` with an adapter that deploys files only: every page
+ * has to be a file, because no server renders the others. `pages` are those
+ * that are neither prerendered nor a client-only shell.
+ */
+function assertEveryPageIsStatic(adapter: string, mode: string, pages: readonly string[]): void {
+  const named = [...new Set(pages)].sort()
+  if (named.length === 0) return
+  throw new Error(
+    `[Pyreon] adapter "${adapter}" deploys files and no server, but with mode: '${mode}' these pages need one: ${listOf(named)}. ` +
+      "Set mode: 'ssg' to prerender every page, export const renderMode = 'ssg' from the route files, or choose an adapter with a server.",
+  )
 }
 
 /** A prerendered route whose output would land under a reserved top-level name. */
@@ -953,23 +1012,23 @@ export function selectSsgTargets(
  * Write a route's HTML to every on-disk form selected by `ssg.format`,
  * byte-identical across forms. Each target is path-traversal-guarded
  * (same `isInsideDist` check as the single-write path) and its parent dir
- * `mkdir`'d. Returns `false` (and records the escape in `errors`) if ANY
- * selected target would escape `distDir` — nothing is written in that case,
- * matching the pre-format single-write early-return.
+ * `mkdir`'d. Returns the bytes written, or `undefined` (and records the escape
+ * in `errors`) if ANY selected target would escape `distDir`: nothing is
+ * written in that case.
  */
 async function writeRouteOutputs(
   distDir: string,
   path: string,
   html: string,
   format: SsgFormat,
-  errors: { path: string; error: unknown }[],
+  errors: SsgError[],
   base = '/',
-): Promise<boolean> {
+): Promise<number | undefined> {
   const targets = selectSsgTargets(distDir, path, format)
   for (const target of targets) {
     if (!isInsideDist(distDir, target)) {
-      errors.push({ path, error: new Error(`[Pyreon] Path traversal detected: "${path}"`) })
-      return false
+      errors.push({ path, error: new Error(`[Pyreon] Path traversal detected: "${path}"`), missing: 'file' })
+      return undefined
     }
   }
   // `format: 'both'` intentionally emits the SAME page at two URLs
@@ -984,20 +1043,14 @@ async function writeRouteOutputs(
     = targets.length > 1
       && !/rel=["']canonical["']/.test(html)
       && !/http-equiv=["']refresh["']/i.test(html)
-      ? injectCanonical(html, joinBaseAndPath(base, path))
+      ? injectCanonical(html, joinBase(base, path))
       : html
   for (const target of targets) {
     await mkdirOnce(dirname(target))
     await writeFile(target, body, 'utf-8')
   }
 
-  return true
-}
-
-/** `/base` + `/path` → `/base/path` (no double slash, root-safe). Pure. */
-export function joinBaseAndPath(base: string, path: string): string {
-  const b = base.endsWith('/') ? base.slice(0, -1) : base
-  return `${b}${path}` || '/'
+  return Buffer.byteLength(body) * targets.length
 }
 
 /**
@@ -1119,6 +1172,14 @@ export function renderEarlyHintHeaders(hrefsByPath: ReadonlyMap<string, readonly
   return `# pyreon: early hints (modulepreload)\n${blocks.join('\n')}\n`
 }
 
+/** `existing` with the hints of this build, in the place of an earlier build's when the output directory was not emptied. */
+export function withEarlyHints(existing: string, section: string): string {
+  if (existing === '') return section
+  const earlier = /^# pyreon: early hints \(modulepreload\)\n(?:\S.*\n(?: {2}Link: .*\n)+)*/m
+
+  return earlier.test(existing) ? existing.replace(earlier, () => section) : `${existing}\n${section}`
+}
+
 /**
  * Render Vercel `_redirects.json` content. Vercel reads this from the
  * `vercel.json` `redirects` array shape — but the bare `_redirects.json`
@@ -1178,19 +1239,6 @@ function renderMetaRefreshHtml(target: string): string {
 }
 
 /**
- * Serialize the captured render-loop errors as a stable JSON artifact.
- * Each entry has `{ path, message, name, stack }`. Errors that aren't
- * `Error` instances (e.g. a loader that threw a string) are coerced via
- * `String()` for `message`; `name` falls back to `'Error'`; `stack` is
- * `undefined` (omitted from JSON output).
- *
- * Wrapped in `{ errors: [...] }` rather than emitted as a bare array so
- * future fields (timing, build metadata) can be added without breaking
- * existing CI consumers. Pretty-printed with 2-space indent — the file
- * is meant to be read both by tooling AND humans diagnosing a failed
- * build, so byte-density is not the priority.
- */
-/**
  * Drain `items` through `concurrency` parallel workers, calling
  * `processItem(item)` on each and `onSettled(item, idx)` once each
  * settles (regardless of resolve/reject). The work-stealing pattern
@@ -1246,57 +1294,29 @@ async function runWithConcurrency<T>(
   await Promise.all(Array.from({ length: workerCount }, () => worker()))
 }
 
-/**
- * A route's `revalidate` literal as the manifest records it: a positive
- * number or `false` (cached until explicitly revalidated). `0` means never
- * cached (rendered every request), so there is nothing to revalidate: `null`,
- * as for a non-literal expression.
- */
-function manifestRevalidate(literal: string | undefined): number | false | null {
-  if (literal === undefined) return null
-  const value = parseRevalidateLiteral(literal)
-
-  return value === 0 ? null : value
-}
+/** How long one page may render. */
+const PRERENDER_TIMEOUT_MS = 30_000
 
 /**
- * The build-time ISR manifest: for every written path, the literal `revalidate`
- * of the page that serves it (`createPageFinder`: the router's answer, so an
- * index page without the export does not get the value of a catch-all beside
- * it). `{}` when no page has one; the caller then writes no manifest.
- *
- * Exposed via `_internal.buildRevalidateManifest` for unit tests.
+ * What `render` gives, or an error naming `page` when it takes longer than
+ * 30 seconds. The timer ends with the render, so a build of many pages does
+ * not collect timers.
  */
-export function buildRevalidateManifest(
-  fileRoutes: ReadonlyArray<{
-    urlPath: string
-    isLayout: boolean
-    isError: boolean
-    isLoading: boolean
-    isNotFound: boolean
-    exports?: { revalidateLiteral?: string }
-  }>,
-  writtenPaths: readonly string[],
-): Record<string, number | false> {
-  const pageOf = createPageFinder(fileRoutes)
-  const manifest: Record<string, number | false> = {}
-  for (const path of writtenPaths) {
-    const revalidate = manifestRevalidate(pageOf(path)?.exports?.revalidateLiteral)
-    if (revalidate !== null) manifest[path] = revalidate
+async function withPrerenderTimeout<T>(page: string, render: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`[Pyreon] Prerender timeout for "${page}" (${PRERENDER_TIMEOUT_MS / 1000}s)`)),
+      PRERENDER_TIMEOUT_MS,
+    )
+  })
+
+  try {
+    return await Promise.race([render, timeout])
+  } finally {
+    clearTimeout(timer)
   }
-
-  return manifest
-}
-
-function renderErrorArtifact(entries: { path: string; error: unknown }[]): string {
-  const errors = entries.map(({ path, error }) => ({
-    path,
-    message: error instanceof Error ? error.message : String(error),
-    name: error instanceof Error ? error.name : 'Error',
-    stack: error instanceof Error ? error.stack : undefined,
-  }))
-
-  return `${JSON.stringify({ errors }, null, 2)}\n`
 }
 
 // `injectIntoTemplate` is imported from `./ssr-build-shared` — single
@@ -1341,6 +1361,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // the inner build with unresolved-import / parse errors. See
   // `buildSsrBundle`'s `outerPlugins` option for the filtering rules.
   let resolvedPlugins: readonly Plugin[] = []
+  /** This build, as every plugin of it sees it: the key of what it hands to the sitemap plugin. */
+  let thisBuild!: ResolvedConfig
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
@@ -1365,6 +1387,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // static route returned early and left it in `dist/`, from where the
   // node/bun/deno runners served `/.vite/manifest.json`).
   let manifestIsInternal = false
+  const output = writtenOutput()
   const dropInternalManifest = async (): Promise<void> => {
     if (!manifestIsInternal || distDir === '') return
     await rm(join(distDir, '.vite', 'manifest.json'), { force: true }).catch(() => {})
@@ -1374,21 +1397,27 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   }
 
   /**
-   * One-line notice when an inner-build env flag is set but NO zero
-   * sub-build is actually running in this process — i.e. the flag
-   * LEAKED in from a parent process / CI shell. A leaked flag silently
-   * disables the entire prerender of a top-level `mode: 'ssg'` build
-   * (no per-route HTML, no adapter config) with zero output, so name
-   * it. Genuine inner sub-builds (launched by `buildSsrBundle`, which
-   * marks itself in-process) stay silent. See build-flags.ts.
+   * The build cannot prerender at all. Without a server the output would hold
+   * no page, so the build ends here. With one, its server renders every page.
    */
-  function warnIfLeakedInnerFlag(flag: string): void {
-    if (config.mode === 'ssg' && !innerBuildActiveInProcess()) {
-      // oxlint-disable-next-line no-console
-      console.warn(
-        `[zero:ssg] Skipping the SSG prerender: the inner-build env flag ${flag} is set but no zero sub-build is running in this process — the flag leaked in from the environment. Unset it to restore prerendering.`,
-      )
-    }
+  function cannotPrerender(reason: string): void {
+    if (!hasServer(config)) throw new Error(`[Pyreon] ${reason}`)
+    // oxlint-disable-next-line no-console
+    console.warn(`[zero:ssg] Nothing was prerendered: ${reason}`)
+  }
+
+  /**
+   * An inner-build env flag is set. Inside a sub-build of this process
+   * (`buildSsrBundle` marks those) that is right, and there is nothing to do.
+   * Otherwise the flag LEAKED in from a parent process or a CI shell, and
+   * would silently turn off prerendering (see build-flags.ts). An app with a
+   * server hears of it from the ssr plugin.
+   */
+  function assertInnerBuild(flag: string): void {
+    if (hasServer(config) || innerBuildActiveInProcess()) return
+    cannotPrerender(
+      `The environment variable ${flag} is set, but no zero sub-build is running in this process. It turns prerendering off. Unset it.`,
+    )
   }
 
   return {
@@ -1416,6 +1445,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
     },
 
     configResolved(resolved) {
+      thisBuild = resolved
       root = resolved.root
       cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
@@ -1437,23 +1467,26 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
+    writeBundle: output.written,
+
     async closeBundle() {
+      if (!output.take()) return
+      // SERVER-target build (`build.ssr` set) — not the client build;
+      // there is no client index.html template to prerender against.
+      // Covers a user-invoked `vite build --ssr <entry>` and every genuine
+      // inner sub-build, so a flag that is set below this line has leaked.
+      if (isSsrTargetBuild) return
       if (isInnerBuild) {
-        warnIfLeakedInnerFlag(SSG_BUILD_FLAG)
+        assertInnerBuild(SSG_BUILD_FLAG)
         return
       }
       // Phase 2 — ALSO no-op inside the ssrPlugin's inner server build (its
       // reconstructed plugin chain includes this plugin again; the hybrid
       // pass must only run on the OUTER client build).
       if (process.env[SSR_BUILD_FLAG] === '1') {
-        warnIfLeakedInnerFlag(SSR_BUILD_FLAG)
+        assertInnerBuild(SSR_BUILD_FLAG)
         return
       }
-      // SERVER-target build (`build.ssr` set) — not the client build;
-      // there is no client index.html template to prerender against.
-      // Covers a user-invoked `vite build --ssr <entry>`; genuine inner
-      // sub-builds were already caught by the flag gates above.
-      if (isSsrTargetBuild) return
       // Phase 2 — route-level render modes. The plugin runs in TWO shapes:
       //   - app mode 'ssg': the full SSG pass (existing behavior), now with
       //     per-route validation ('ssr'/'isr' routes are a build error in a
@@ -1471,7 +1504,14 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         await dropInternalManifest()
         return
       }
-      if (hybrid && !(await hybridHasStaticRoutes(join(root, 'src', 'routes'), config))) {
+      // With a server, a build without a static route has nothing to do here.
+      // Without one, every page has to be static, so the pass always runs.
+      const served = hasServer(config)
+      // Both are of the build before: in watch mode, or when Vite does not empty
+      // the output folder.
+      setPrerenderedList(thisBuild, undefined)
+      await rm(join(distDir, PRERENDERED_PATHS), { force: true })
+      if (served && !(await hybridHasStaticRoutes(join(root, 'src', 'routes'), config))) {
         await dropInternalManifest()
         return
       }
@@ -1491,18 +1531,14 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // global state with eviction-on-success-only.
       _resetMkdirCache()
 
-      try {
       const ssrOutDir = join(distDir, SSG_RENDERER_SUBDIR)
+      try {
       const indexHtmlPath = join(distDir, 'index.html')
 
       if (!existsSync(indexHtmlPath)) {
         // Client build hasn't produced index.html — nothing we can wrap.
-        // Most likely: user is running `vite build --ssr` directly, in
-        // which case this plugin shouldn't be active anyway.
-        // oxlint-disable-next-line no-console
-        console.warn(
-          `[zero:ssg] Skipping SSG — ${indexHtmlPath} not found. Did the client build complete?`,
-        )
+        // (`vite build --ssr` never gets here, see `isSsrTargetBuild`.)
+        cannotPrerender(`${indexHtmlPath} was not found. The client build has to write it, from the index.html of the app.`)
 
         return
       }
@@ -1557,8 +1593,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // cache collisions across multiple builds within the same process.
       const handlerPath = join(ssrOutDir, 'entry-server.mjs')
       if (!existsSync(handlerPath)) {
-        // oxlint-disable-next-line no-console
-        console.warn(`[zero:ssg] SSR build did not produce ${handlerPath} — skipping prerender`)
+        cannotPrerender(`The build of the page renderer did not write ${handlerPath}.`)
+
         return
       }
       // The path is computed at runtime from a freshly-built SSR artifact
@@ -1594,12 +1630,16 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               bodyAttrs?: Record<string, string>
               loaderScript: string
               routeModules?: string[]
+              /** The HTML is the app's not-found page. */
+              notFoundPage?: boolean
               /** `'islands'` for an islands-only page (#4371). Absent from older entries. */
               hydrate?: 'app' | 'islands'
               /** Route OG image SVG (leaf route declares `export const og`). */
               ogSvg?: string | null
             }
           | { kind: 'redirect'; from: string; to: string; status: number }
+          | { kind: 'notFound' }
+          | { kind: 'guarded'; asks: 'browser' | 'nobody' }
         >
         // PR A — getStaticPaths registry collected from the routes tree.
         __getStaticPathsRegistry?: GetStaticPathsRegistry
@@ -1632,6 +1672,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         // compat with entries built before Phase 2.
         __resolveRenderMode?: (path: string) => 'ssr' | 'ssg' | 'spa' | 'isr'
         __routeModeEntries?: import('./route-modes').RouteModeEntry[]
+        __timedRevalidateRoute?: (path: string) => string | undefined
       }
       // The URL carries the bundle's content hash: the ESM loader caches by
       // URL, so a second build in the same process (programmatic builds, a
@@ -1708,16 +1749,20 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // into the same array so the post-render summary catches both. The
       // SSG plugin completes either way — a single bad route shouldn't
       // abort the whole site build.
-      const errors: { path: string; error: unknown }[] = []
+      const errors: SsgError[] = []
+      const answeredNotFound: string[] = []
+      // A guard or route middleware refused these, or sent them elsewhere: with
+      // no file, and as an empty page whose guard runs in the browser.
+      const guardedPages: string[] = []
+      const guardedShells: string[] = []
 
       // Resolve paths and render.
       const routesDir = join(root, 'src', 'routes')
-      const paths = await resolvePaths(config, routesDir, registry, errors)
+      const paths = await resolvePaths(config, routesDir, registry, errors, (line) => logInfo(`[zero:ssg] ${line}`))
 
       if (paths.length === 0) {
-        // oxlint-disable-next-line no-console
-        console.warn('[zero:ssg] No static paths to prerender — set ssg.paths in zero config')
-        await rm(ssrOutDir, { recursive: true, force: true })
+        cannotPrerender('ssg.paths lists no page. List at least one path, or remove the option to prerender every static route.')
+
         return
       }
 
@@ -1736,14 +1781,19 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // Phase 2 — per-route mode partition, via the ENTRY's resolver (the
       // same record-tree resolution the runtime dispatch uses).
       const resolveMode = handlerMod.__resolveRenderMode
+      const routeModes = handlerMod.__routeModeEntries ?? []
       let renderablePaths = paths
       let spaShellPaths: string[] = []
-      if (appMode === 'ssg') {
-        // 'ssr'/'isr' routes in a static deploy are unimplementable —
-        // fail the build LOUDLY (assertModesSupported names each route +
-        // the fix) instead of shipping 404s the user finds in production.
-        if (handlerMod.__routeModeEntries) {
-          assertModesSupported(handlerMod.__routeModeEntries, 'ssg')
+      if (!served) {
+        // An 'ssr' or 'isr' page cannot exist without a server: fail and name
+        // each one, instead of shipping 404s the user finds in production.
+        if (appMode === 'ssg') assertModesSupported(routeModes, 'ssg')
+        else if (resolveMode) {
+          const needsServer = (mode: string): boolean => mode === 'ssr' || mode === 'isr'
+          assertEveryPageIsStatic(resolveAdapter(config).name, appMode, [
+            ...routeModes.filter((e) => needsServer(e.mode)).map((e) => e.pattern),
+            ...paths.filter((p) => needsServer(resolveMode(p))),
+          ])
         }
         if (resolveMode) {
           spaShellPaths = paths.filter((p) => resolveMode(p) === 'spa')
@@ -1752,46 +1802,45 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         }
       } else if (resolveMode) {
         // HYBRID: only 'ssg'-declared routes prerender; everything else is
-        // the server's job at request time.
+        // the server's job at request time. With an error (a `getStaticPaths`
+        // threw) go on, because the end of this hook prints it.
         renderablePaths = paths.filter((p) => resolveMode(p) === 'ssg')
-        if (renderablePaths.length === 0) {
-          await rm(ssrOutDir, { recursive: true, force: true })
-          return
-        }
+        if (renderablePaths.length === 0 && errors.length === 0) return
       }
 
       // #4259 — a prerendered page under a name the build or adapter owns
       // (`/server`, `/client`, …) would be lost after this pass. Fail now,
       // naming the route, instead of listing a page that will not exist.
-      try {
-        assertNoReservedOutputCollisions(
-          distDir,
-          [...renderablePaths, ...spaShellPaths],
-          config.ssg?.format ?? 'directory',
-          hybrid,
-          resolveAdapter(config),
-        )
-      } catch (collision) {
-        await rm(ssrOutDir, { recursive: true, force: true })
-        throw collision
-      }
+      assertNoReservedOutputCollisions(
+        distDir,
+        [...renderablePaths, ...spaShellPaths],
+        config.ssg?.format ?? 'directory',
+        hybrid,
+        resolveAdapter(config),
+      )
 
       let pages = 0
+      let pageBytes = 0
+      const countPage = (bytes: number): void => {
+        pages++
+        pageBytes += bytes
+      }
       // PR B — collect redirects from loader-throws so the post-render
       // step can write `_redirects` / `_redirects.json` / meta-refresh
       // HTML files. Loader redirects DON'T produce a per-path index.html
       // — the redirect IS the response.
       const redirects: RedirectEntry[] = []
-      // PR F — track every path that produced a `dist/<path>/index.html` so
-      // the post-loop step can emit `dist/_pyreon-ssg-paths.json` for
-      // `seoPlugin({ sitemap: { useSsgPaths: true } })` to read at its
-      // own `closeBundle`. We track the resolved URL paths (post-
+      // PR F — track every path that produced a `dist/<path>/index.html`, for
+      // `seoPlugin({ sitemap: { useSsgPaths: true } })` at its own
+      // `closeBundle` and for a server. We track the resolved URL paths (post-
       // getStaticPaths expansion + per-locale duplication when PR H
       // ships) — exactly what the sitemap.xml needs. Paths that errored
       // OR redirected are intentionally absent: errored pages have no
       // HTML to link to, and redirect sources go to `_redirects`, not
       // sitemap.xml (linking to a redirect source confuses crawlers).
       const writtenPaths: string[] = []
+      // Written as well, but what they hold is the app's not-found page.
+      const notFoundPages: string[] = []
       // In front of a redirect's target, and of the URLs of
       // `ssg.speculationRules`: the pages this build prerenders. Speculation
       // targets only these static files, never a server-rendered route (see
@@ -1869,29 +1918,45 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         return ogMetaTags(absoluteOgUrl(`${baseUrl}/${rel}`, config.routeOg?.siteUrl), ogWidth, ogHeight)
       }
 
+      /** Write the built template without a page: the app starts on it and renders the page. `false`: recorded in `errors`. */
+      const writeShell = async (p: string, finish = (html: string): string => html): Promise<boolean> => {
+        try {
+          const html = finish(injectIntoTemplate(template, { appHtml: '', head: '', loaderScript: '' }))
+          const bytes = await writeRouteOutputs(distDir, p, html, ssgFormat, errors, config.base)
+          if (bytes === undefined) return false
+          countPage(bytes)
+
+          return true
+        } catch (error) {
+          errors.push({ path: p, error, missing: 'file' })
+
+          return false
+        }
+      }
+
       const renderOne = async (p: string): Promise<void> => {
         // M2.3 — emit `ssg.pathRender` per attempted render. Pair with
         // `ssg.pathWrite` / `ssg.pathRedirect` / `ssg.pathError` to see
         // per-path settle distribution.
         if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.pathRender')
-        // Hold the timer id outside try/Promise.race so the finally
-        // block can `clearTimeout` it on the success path. Pre-fix the
-        // rejection setTimeout was left pending until 30s every time
-        // `renderPath(p)` won the race (i.e. every successful render).
-        // Concurrent worker pool × N paths under default `concurrency: 4`
-        // → up to N pending timer closures across the whole build,
-        // each pinning a rejection callback.
-        let timeoutId: ReturnType<typeof setTimeout> | undefined
         try {
-          const result = await Promise.race([
-            renderPath(p),
-            new Promise<never>((_, reject) => {
-              timeoutId = setTimeout(
-                () => reject(new Error(`[Pyreon] Prerender timeout for "${p}" (30s)`)),
-                30_000,
-              )
-            }),
-          ])
+          const result = await withPrerenderTimeout(p, renderPath(p))
+
+          // With a server, its answer is right on every host: status 404. The
+          // file would win over it where the host looks for a file first.
+          if (result.kind === 'notFound' || (result.kind === 'html' && result.notFoundPage && served)) {
+            answeredNotFound.push(p)
+
+            return
+          }
+
+          // A server runs the guard for each request.
+          if (result.kind === 'guarded') {
+            if (served || result.asks === 'nobody') guardedPages.push(p)
+            else if (await writeShell(p, ensureNoindexMeta)) guardedShells.push(p)
+
+            return
+          }
 
           if (result.kind === 'redirect') {
             // M2.3 — track redirect outcomes separately from successful renders.
@@ -1899,7 +1964,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             // PR B — loader threw `redirect()`. Record for the manifest;
             // optionally emit a meta-refresh HTML stub at the source path.
             assertSafeRedirectTarget(result.to, result.from)
-            const to = withBase(routeBase, result.to)
+            const to = safeRedirectLocation(result.to, routeBase)
             redirects.push({ from: result.from, to, status: result.status })
 
             if (config.ssg?.redirectsAsHtml === 'meta-refresh') {
@@ -1981,11 +2046,11 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // Write the directory and/or file form per `ssg.format`. The
           // helper path-traversal-guards every target (same `isInsideDist`
           // check as before) and records + bails on any escape.
-          if (!(await writeRouteOutputs(distDir, p, html, ssgFormat, errors, config.base))) {
-            return
-          }
-          pages++
-          writtenPaths.push(p)
+          const bytes = await writeRouteOutputs(distDir, p, html, ssgFormat, errors, config.base)
+          if (bytes === undefined) return
+          countPage(bytes)
+          if (result.notFoundPage) notFoundPages.push(p)
+          else writtenPaths.push(p)
           // M2.3 — track successful HTML emits. `ssg.pathRender - ssg.pathWrite
           // - ssg.pathRedirect - ssg.pathError` should sum to roughly zero;
           // non-zero residual = paths swallowed silently somewhere.
@@ -1993,7 +2058,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         } catch (error) {
           // M2.3 — track render-error outcomes.
           if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.pathError')
-          errors.push({ path: p, error })
+          const failure: SsgError = { path: p, error, missing: 'page' }
+          errors.push(failure)
           // PR G — onPathError fallback hook. The user-supplied callback
           // can return HTML to write at the path's URL, OR null to skip.
           // The error is ALREADY recorded in `errors[]` before this call
@@ -2004,17 +2070,20 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           if (config.ssg?.onPathError) {
             try {
               const fallbackHtml = await config.ssg.onPathError(p, error)
-              if (typeof fallbackHtml === 'string') {
-                if (await writeRouteOutputs(distDir, p, fallbackHtml, ssgFormat, errors, config.base)) {
-                  pages++
+              // With a server the fallback is not written. A file would hide
+              // the page the server renders, on the hosts that look for a file
+              // first, until the next build.
+              if (typeof fallbackHtml === 'string' && !served) {
+                const bytes = await writeRouteOutputs(distDir, p, fallbackHtml, ssgFormat, errors, config.base)
+                if (bytes !== undefined) {
+                  countPage(bytes)
+                  failure.missing = 'nothing'
                 }
               }
             } catch (callbackError) {
-              errors.push({ path: `${p} (onPathError)`, error: callbackError })
+              errors.push({ path: `${p} (onPathError)`, error: callbackError, missing: 'nothing' })
             }
           }
-        } finally {
-          if (timeoutId !== undefined) clearTimeout(timeoutId)
         }
       }
 
@@ -2045,7 +2114,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                 elapsed: Date.now() - start,
               })
             } catch (callbackError) {
-              errors.push({ path: `${p} (onProgress)`, error: callbackError })
+              errors.push({ path: `${p} (onProgress)`, error: callbackError, missing: 'nothing' })
             }
           }
         })
@@ -2069,7 +2138,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // no existing _headers — start fresh
         }
         const section = renderEarlyHintHeaders(earlyHintHrefs)
-        await writeFileAtomic(headersPath, existing ? `${existing}\n${section}` : section)
+        await writeFileAtomic(headersPath, withEarlyHints(existing, section))
       }
 
       // Phase 2 — 'spa'-declared routes in a static deploy get the CSR
@@ -2080,30 +2149,14 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // pages (they're real URLs — sitemap + the prerendered-paths
       // manifest should include them so static hosts serve them directly).
       for (const p of spaShellPaths) {
-        try {
-          const shellHtml = injectIntoTemplate(template, {
-            appHtml: '',
-            head: '',
-            loaderScript: '',
-          })
-          const filePath = resolveOutputPath(distDir, p)
-          if (!isInsideDist(distDir, filePath)) {
-            errors.push({ path: p, error: new Error(`[Pyreon] Path traversal detected: "${p}"`) })
-            continue
-          }
-          await mkdirOnce(dirname(filePath))
-          await writeFileAtomic(filePath, shellHtml)
-          pages++
-          writtenPaths.push(p)
-        } catch (error) {
-          errors.push({ path: p, error })
-        }
+        if (await writeShell(p)) writtenPaths.push(p)
       }
 
       const written = {
-        // A guard's redirect was written as one, for every visitor.
-        rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...redirects.map((r) => r.from)],
-        shells: spaShellPaths,
+        // What a loader answers behind a guard is written for every visitor: a
+        // redirect, a not-found page. What the guard answers never is.
+        rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...notFoundPages, ...redirects.map((r) => r.from)],
+        shells: [...spaShellPaths, ...guardedShells],
       }
       await warnStaticGates(root, config, written, logInfo)
 
@@ -2112,97 +2165,18 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // it should not ship to the host. Skip when the USER enabled it.
       await dropInternalManifest()
 
-      // PR F — Sitemap path manifest.
-      //
-      // Write the resolved URL paths to `dist/_pyreon-ssg-paths.json` so
-      // `seoPlugin({ sitemap: { useSsgPaths: true } })` can read them at
-      // its own `closeBundle` and emit a sitemap that includes dynamic-
-      // route enumerations (PR A's `getStaticPaths`) AND per-locale
-      // variants (PR H, when shipped). Without this manifest, `seoPlugin`
-      // walks the file-system route tree directly and silently skips
-      // dynamic routes (`[id]`) because their concrete values aren't
-      // knowable at file-scan time.
-      //
-      // The 404 path is omitted intentionally — error pages don't belong
-      // in sitemap.xml. Redirected sources are ALSO omitted (they're
-      // already absent from `writtenPaths` because the loop hits the
-      // redirect branch + `continue` before the push).
-      //
-      // Always emit when SSG ran. Filename starts with `_` so static
-      // hosts that publish the dist root don't ALSO publish this internal
-      // manifest as a public asset — convention matches `_redirects` /
-      // `_redirects.json`. The seoPlugin reads + cleans it up after use.
-      if (writtenPaths.length > 0) {
-        // PR K (i18n follow-up): also embed the i18n config in the manifest
-        // when present so `seoPlugin({ sitemap: { useSsgPaths: true } })`
-        // can emit hreflang cross-references without duplicating the i18n
-        // declaration. Zero-config win — users opt into i18n routing via
-        // `zero({ i18n: { ... } })` once and both the route duplication
-        // (PR H) AND the sitemap hreflang automatically pick it up.
-        // M2.1 — atomic write so the seoPlugin (or any consumer) never reads
-        // a half-written manifest if the build is interrupted mid-flush.
-        await writeFileAtomic(
-          join(distDir, '_pyreon-ssg-paths.json'),
-          `${JSON.stringify(
-            {
-              paths: writtenPaths,
-              ...(config.i18n ? { i18n: config.i18n } : {}),
-            },
-            null,
-            2,
-          )}\n`,
-        )
-      }
-
-      // PR I — Build-time ISR revalidate manifest.
-      //
-      // Walk the route files for `export const revalidate = <n|false>`
-      // declarations (captured as a literal at scan time), match each
-      // declaration's url-pattern against the rendered written paths,
-      // and emit `dist/_pyreon-revalidate.json` mapping concrete path
-      // → revalidate value. Adapters (vercel/cloudflare/netlify) read
-      // this manifest at deploy time to wire platform-specific ISR
-      // (Vercel `output/config.json`, Cloudflare cache rules, Netlify
-      // redirect headers).
-      //
-      // Path matching: static routes (`/about`) match writtenPaths[i]
-      // exactly. Dynamic routes (`/posts/:id`) and catch-all
-      // (`/blog/:slug*`) compile to a regex and match every concrete
-      // child. Same revalidate value applies to all enumerated children
-      // — `posts/[id].tsx` with `export const revalidate = 60` gives
-      // `/posts/1`, `/posts/2`, `/posts/3` ALL `60` in the manifest.
-      //
-      // Filename starts with `_` so the static-host publish step
-      // doesn't expose it as a public asset (matches `_redirects` /
-      // `_redirects.json` / `_pyreon-ssg-paths.json` convention).
-      // ONLY emit when at least one route has a revalidate literal —
-      // empty manifests aren't useful, and absence is a meaningful
-      // signal to adapters ("no per-route ISR config, fall through to
-      // platform defaults").
-      // M2.5 — track the count for the build summary breakdown.
-      let revalidateCount = 0
-      if (existsSync(routesDir)) {
-        try {
-          const fileRoutesWithExports = await scanRouteFilesWithExports(routesDir, config.mode)
-          const revalidateManifest = buildRevalidateManifest(
-            fileRoutesWithExports,
-            writtenPaths,
-          )
-          revalidateCount = Object.keys(revalidateManifest).length
-          if (revalidateCount > 0) {
-            // M2.1 — atomic write. Adapters polling for the manifest at
-            // deploy time should see the full document or nothing.
-            await writeFileAtomic(
-              join(distDir, '_pyreon-revalidate.json'),
-              `${JSON.stringify({ revalidate: revalidateManifest }, null, 2)}\n`,
-            )
-          }
-        } catch (err) {
-          // Manifest emission is opt-in via the `revalidate` export.
-          // A scan failure shouldn't abort the build — just record it
-          // alongside the other SSG errors so CI surfaces it.
-          errors.push({ path: '(revalidate-manifest)', error: err })
-        }
+      // The sitemap plugin lists every page that was written: with the paths
+      // `getStaticPaths` returned and the locales, which the route files alone do
+      // not tell it, and without the not-found pages, which it would find there.
+      // Not in the list: the 404 page, and paths that failed or redirect.
+      const notFoundPaths = [...notFoundPages, ...answeredNotFound].sort()
+      const guarded = [...guardedPages, ...guardedShells].sort()
+      setPrerenderedList(thisBuild, { paths: writtenPaths, unlisted: [...notFoundPaths, ...guarded], i18n: config.i18n })
+      // A server serves these pages from their files, and its adapter reads the
+      // list after this plugin. It holds nothing else: on some hosts the file is
+      // deployed. Without a server nothing reads it, so there is none.
+      if (served && writtenPaths.length > 0) {
+        await writeFileAtomic(join(distDir, PRERENDERED_PATHS), `${JSON.stringify({ paths: writtenPaths }, null, 2)}\n`)
       }
 
       // PR C — Auto-emit dist/404.html from _404.tsx convention.
@@ -2235,9 +2209,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // silently when no `_404.tsx` exists anywhere — the Map is empty
       // and the loop body never runs.
       let emitted404Count = 0
-      // Phase 2 — hybrid builds skip 404 emission: the SERVER owns 404s at
-      // request time (router-driven notFoundComponent chain, HTTP 404).
-      if (appMode === 'ssg' && config.ssg?.emit404 !== false && handlerMod.__renderNotFound) {
+      // Phase 2 — a build with a server skips 404 emission: the SERVER owns 404s
+      // at request time (router-driven notFoundComponent chain, HTTP 404).
+      if (!served && config.ssg?.emit404 !== false && handlerMod.__renderNotFound) {
         // Back-compat: old SSG entries (pre-PR-K) expose only the singular
         // `__notFoundComponent`; new entries expose the Map. Build a synthetic
         // single-entry iterator from the singular when the Map isn't there
@@ -2251,26 +2225,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               : []
 
         for (const locale of localeEntries) {
-          // Hold the timer id outside try/Promise.race so the finally
-          // block can `clearTimeout` it on the success path. Same shape
-          // as the per-path render timeout above — every successful
-          // 404 render leaked a 30s pending timer pre-fix.
-          let timeoutId: ReturnType<typeof setTimeout> | undefined
+          const page = locale == null ? '404.html' : `${locale}/404.html`
           try {
-            const result = await Promise.race([
-              handlerMod.__renderNotFound(locale),
-              new Promise<never>((_, reject) => {
-                timeoutId = setTimeout(
-                  () =>
-                    reject(
-                      new Error(
-                        `[Pyreon] Prerender timeout for ${locale == null ? '404' : `${locale}/404`} (30s)`,
-                      ),
-                    ),
-                  30_000,
-                )
-              }),
-            ])
+            const result = await withPrerenderTimeout(page, handlerMod.__renderNotFound(locale))
             if (result) {
               // Inject `<meta name="robots" content="noindex, nofollow">`
               // BEFORE writing — the framework knows it's emitting a 404,
@@ -2304,12 +2261,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.404Emit')
             }
           } catch (error) {
-            errors.push({
-              path: locale == null ? '404.html' : `${locale}/404.html`,
-              error,
-            })
-          } finally {
-            if (timeoutId !== undefined) clearTimeout(timeoutId)
+            errors.push({ path: page, error, missing: '404' })
           }
         }
       }
@@ -2332,7 +2284,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // styled 404 for genuinely-missing paths — never clobber it), and gated
       // by the same `emit404` opt-out.
       if (
-        appMode === 'ssg'
+        !served
         && config.ssg?.emit404 !== false
         && !existsSync(join(distDir, '404.html'))
         && needsSpaFallbackShell(handlerMod.__routeModeEntries as RouteModeEntry[] | undefined)
@@ -2348,7 +2300,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             _countSink.__pyreon_count__?.('ssg.spaFallback404')
           }
         } catch (error) {
-          errors.push({ path: '404.html', error })
+          errors.push({ path: '404.html', error, missing: '404' })
         }
       }
 
@@ -2373,24 +2325,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         )
       }
 
-      // PR G — emit `dist/_pyreon-ssg-errors.json` summarising every error
-      // captured during the render loop (path traversal, render exception,
-      // getStaticPaths throw, onPathError throw, 404 render fail). The file
-      // is ONLY written when `errors.length > 0` — successful builds don't
-      // leak an empty manifest. Reading it lets CI gate on render failures
-      // without parsing console output.
-      //
-      // Default: 'json' (write the artifact). Set `errorArtifact: 'none'`
-      // to opt out — errors stay console-only, matching pre-PR-G behaviour.
-      if (errors.length > 0 && config.ssg?.errorArtifact !== 'none') {
-        // M2.1 — atomic so CI that reads this manifest (`jq '.errors | length'`)
-        // never sees a partial-JSON parse error from an interrupted build.
-        await writeFileAtomic(
-          join(distDir, '_pyreon-ssg-errors.json'),
-          renderErrorArtifact(errors),
-        )
-      }
-
       // PR J — adapter.build() invocation for SSG mode. Each platform
       // adapter (vercel/cloudflare/netlify) writes its routing config
       // for the prerendered dist; static / node / bun adapters no-op
@@ -2402,11 +2336,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // first hook because the dist/ shape is final at this point
       // (all paths rendered, redirects + sitemap manifests written).
       // Adapter throws are caught here so a buggy adapter can't take
-      // down the rest of the build (sitemap, error artifact, summary
-      // log all already ran). The error lands in the error log + the
-      // _pyreon-ssg-errors.json if errorArtifact was set, but we
-      // emit it AFTER the artifact write so the path-render errors
-      // already in the file aren't displaced.
+      // down the rest of the build: the error report and the summary log
+      // below still run, and both include it.
       // Cleanup the SSR build artifacts — they're an implementation detail
       // and shouldn't ship to the static host. Done BEFORE adapter.build so an
       // adapter that STAGES the prerendered dist (the vercel adapter copies it
@@ -2417,7 +2348,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // PWA — the output is final (every page prerendered, internal SSR
       // bundle removed), so the precache list is exactly what ships. Written
       // BEFORE adapter.build so staging adapters copy the worker along.
-      if (config.pwa && config.mode === 'ssg') {
+      if (config.pwa && !served) {
         await writeServiceWorker(distDir, config.pwa, {
           base: config.base,
           assetsDir: assetsDir ?? 'assets',
@@ -2428,20 +2359,24 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const adapter = resolveAdapter(config)
       let adapterFailed = false
       let adapterFailure: unknown
-      try {
-        await adapter.build({
-          kind: 'ssg',
-          outDir: distDir,
-          // Vite's resolved project root (parent of distDir). The vercel
-          // adapter stages its `.vercel/output` tree here (see ssr-plugin).
-          projectRoot: root,
-          config,
-          assetsDir,
-        })
-      } catch (adapterError) {
-        adapterFailed = true
-        adapterFailure = adapterError
-        errors.push({ path: `(adapter:${adapter.name})`, error: adapterError })
+      // With a server the ssr plugin calls the adapter, for the whole output. A
+      // call here too would first deploy the files that one leaves out.
+      if (!served) {
+        try {
+          await adapter.build({
+            kind: 'ssg',
+            outDir: distDir,
+            // Vite's resolved project root (parent of distDir). The vercel
+            // adapter stages its `.vercel/output` tree here (see ssr-plugin).
+            projectRoot: root,
+            config,
+            assetsDir,
+          })
+        } catch (adapterError) {
+          adapterFailed = true
+          adapterFailure = adapterError
+          errors.push({ path: `(adapter:${adapter.name})`, error: adapterError, missing: 'nothing' })
+        }
       }
 
       const elapsed = Date.now() - start
@@ -2449,12 +2384,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const concurrencySummary =
         (concurrency > 1 ? ` (concurrency: ${concurrency})` : '') + (workerCount > 1 ? ` (workers: ${workerCount})` : '')
       const adapterSummary = adapter.name !== 'node' ? ` [adapter: ${adapter.name}]` : ''
-      // M2.5 — revalidate-manifest entry count surfaces in the summary so
-      // users see at a glance whether per-route ISR config landed in
-      // `_pyreon-revalidate.json` (vs silently empty because no route
-      // exported a `revalidate` literal).
-      const revalidateSummary =
-        revalidateCount > 0 ? ` + ${revalidateCount} revalidate path(s)` : ''
       // M2.5 — per-locale breakdown when i18n config is active. The
       // breakdown is computed from `writtenPaths` — each path either has a
       // locale prefix (`/de/...`) or belongs to the default locale (under
@@ -2469,22 +2398,65 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               ? ' + 404.html'
               : ` + ${emitted404Count} 404 pages`
             : ''
-        }${redirectsSummary}${revalidateSummary} in ${elapsed}ms${concurrencySummary}${adapterSummary}${localeSummary}` +
+        }${redirectsSummary} in ${elapsed}ms${concurrencySummary}${adapterSummary}${localeSummary}` +
           (errors.length > 0 ? ` (${errors.length} error(s))` : ''),
       )
       for (const { path: errPath, error } of errors) {
         // oxlint-disable-next-line no-console
         console.error(`[zero:ssg] Failed to prerender "${errPath}":`, error)
       }
-      // Hand the REAL numbers to the build summary. It cannot derive them from
-      // disk: a failed path leaves its untouched client shell behind, so
-      // counting `.html` files reports that shell as a rendered page.
+      if (answeredNotFound.length > 0) {
+        logInfo(
+          `[zero:ssg] Not prerendered, because the app answers notFound(): ${answeredNotFound.sort().join(', ')}. ` +
+            (served
+              ? 'The server answers them with status 404.'
+              : "Throw notFound() from the route's loader to prerender a not-found page."),
+        )
+      }
+      if (guardedShells.length > 0) {
+        logInfo(
+          `[zero:ssg] Rendered in the browser, because a guard or route middleware did not let the page through at build time: ` +
+            `${guardedShells.sort().join(', ')}. The files hold the app without the page, are marked noindex and are not in the sitemap.`,
+        )
+      }
+      if (guardedPages.length > 0) {
+        logInfo(
+          `[zero:ssg] Not prerendered, because a guard or route middleware did not let the page through at build time: ${guardedPages.sort().join(', ')}. ` +
+            (served
+              ? 'The server asks it again for each request.'
+              : "An islands-only page starts no app in the browser that could ask it again: remove `hydrate = 'islands'` or the guard."),
+        )
+      }
+      if (notFoundPages.length > 0) {
+        logInfo(
+          `[zero:ssg] Prerendered as a not-found page, and not listed as a page: ${notFoundPages.sort().join(', ')}. ` +
+            `No route matches the path, or its loader answers notFound().`,
+        )
+      }
+      const timed = new Set(writtenPaths.flatMap((path) => handlerMod.__timedRevalidateRoute?.(path) ?? []))
+      if (timed.size > 0) {
+        // oxlint-disable-next-line no-console
+        console.warn(timedRevalidateWarning(listOf([...timed].sort()), served))
+      }
+      if (!served && existsSync(routesDir)) {
+        const apiRoutes = (await scanRouteFiles(routesDir)).filter(isApiRoute).map(apiFilePathToPattern)
+        if (apiRoutes.length > 0) {
+          logInfo(`[zero:ssg] Nothing answers these API routes, because the output has no server: ${apiRoutes.sort().join(', ')}.`)
+        }
+      }
+      // After the errors are printed: a report that cannot be written must not
+      // hide them.
+      const reportPath = await writeErrorReport(root, config.ssg?.errorArtifact === 'none' ? [] : errors)
+      const missing = missingOutput(errors)
+
+      // Hand the numbers to the build summary. It cannot derive them from disk,
+      // where the client shell looks like a page.
       recordSsgOutcome({
         rendered: pages,
-        failed: errors.length,
-        ...(errors.length > 0 && config.ssg?.errorArtifact !== 'none'
-          ? { errorArtifact: 'see dist/_pyreon-ssg-errors.json' }
-          : {}),
+        bytes: pageBytes,
+        failed: missing.pages.length,
+        failedRoutes: missing.routes,
+        ...(reportPath ? { errorArtifact: `see ${reportPath}` } : {}),
       })
 
       // EXPLICITLY-configured adapter (`zero({ adapter })`) whose build
@@ -2494,19 +2466,24 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // AFTER the summary + per-error diagnostics print (and after the
       // error artifact landed) so the failure is fully diagnosable.
       // AUTO-selected adapters (config.adapter unset) stay non-fatal —
-      // the prerendered dist itself is complete and servable. Render
-      // errors keep their established semantics (error artifact +
-      // console; CI gates on `_pyreon-ssg-errors.json`).
-      if (adapterFailed && userConfig.adapter !== undefined) {
+      // the prerendered dist itself is complete and servable, unless the
+      // host's files cannot carry the config (`HostConfigError`).
+      if (adapterFailed && (userConfig.adapter !== undefined || adapterFailure instanceof HostConfigError)) {
         throw adapterFailure
       }
 
+      // Without a server a missing page fails the build: nothing else will
+      // serve that URL. Thrown last, so one bad route does not stop the others
+      // and every error is printed. With a server the build goes on: it
+      // renders the page on request.
+      const failure = missingOutputMessage(missing, reportPath)
+      if (!served && failure !== undefined) throw new Error(failure)
+
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
       // at a glance, on every build. Informational — never fails the build.
-      // Only under app-mode 'ssg' — hybrid ssr/isr builds ALSO run this
-      // plugin (for the static-first routes) and the ssr-plugin already
-      // prints the table there; printing from both would duplicate it.
-      if (config.mode === 'ssg') {
+      // Not with a server: such a build also runs this plugin (for the
+      // static-first routes), and the ssr-plugin prints the table there.
+      if (!served) {
         try {
           const tableMode = config._autoMode ? ('auto' as const) : config.mode
           const modeEntries = await collectFileRouteModes(routesDir, tableMode, config.routeRules)
@@ -2516,9 +2493,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         }
       }
       } finally {
-        // Every exit (an early `return`, a throw) removes the internal
-        // manifest; the normal path already did, before the adapter staged
-        // the client dir.
+        // Every exit (an early `return`, a throw) removes the renderer and the
+        // internal manifest; the normal path already did, before the adapter
+        // staged the client dir.
+        await rm(ssrOutDir, { recursive: true, force: true })
         await dropInternalManifest()
         // PR-S13: ensure the per-build mkdir cache is cleared even if the
         // render loop above throws. The cache holds resolved-mkdir
@@ -2566,7 +2544,6 @@ export const _internal = {
   mergeRedirectsFile,
   writeRouteOutputs,
   injectCanonical,
-  joinBaseAndPath,
   resolveOutputPath,
   selectSsgTargets,
   isInsideDist,
@@ -2577,7 +2554,7 @@ export const _internal = {
   renderMetaRefreshHtml,
   renderErrorArtifact,
   runWithConcurrency,
-  buildRevalidateManifest,
+  withPrerenderTimeout,
   // Keep the historical `renderSsrEntrySource` export name (the test
   // suite calls `_internal.renderSsrEntrySource()`); under the hood it
   // dispatches the SSG kind through the shared dispatcher (preserving

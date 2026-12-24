@@ -35,7 +35,6 @@ export { createTabbedEditor } from './tabbed-editor'
 export type {
   BindEditorToSignalOptions,
   EditorBinding,
-  SignalLike,
 } from './bind-signal'
 export { bindEditorToSignal } from './bind-signal'
 export { useEditorSignal } from './use-editor-signal'

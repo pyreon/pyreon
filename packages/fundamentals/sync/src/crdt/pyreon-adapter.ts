@@ -6,6 +6,7 @@ import {
   LOCAL_ORIGIN,
   REMOTE_ORIGIN,
 } from './types'
+import { belongsToUser, type UserDoc } from './user-doc'
 
 /**
  * A pure-TS last-writer-wins CRDT engine implementing the engine-neutral
@@ -147,7 +148,10 @@ class PyreonCrdtMap implements CrdtMap {
 /** Doc-level op listener — the transport subscribes to relay local writes. */
 type OpListener = (ops: readonly PyreonCrdtOp[], origin: CrdtOrigin) => void
 
-export class PyreonCrdtDoc implements CrdtDoc {
+export class PyreonCrdtDoc implements CrdtDoc, UserDoc {
+  readonly perUser: boolean | undefined
+  /** @internal */
+  readonly _links = new Set<() => void>()
   private readonly maps = new Map<string, PyreonCrdtMap>()
   private readonly opListeners = new Set<OpListener>()
   private destroyed = false
@@ -164,8 +168,20 @@ export class PyreonCrdtDoc implements CrdtDoc {
   private readonly pending = new Map<PyreonCrdtMap, Set<string>>()
   private committedOps: PyreonCrdtOp[] = []
 
-  constructor(actor: string) {
+  /** `perUser: false`: the document does not belong to the signed-in user, so `resetScope('user')` leaves it alone. */
+  constructor(actor: string, options: { perUser?: boolean | undefined } = {}) {
     this.actor = actor
+    this.perUser = options.perUser
+    belongsToUser(this)
+  }
+
+  /** @internal The clock goes on: a write after this one must still win over an earlier one of this peer. */
+  _startOver(): void {
+    for (const map of this.maps.values()) {
+      const gone = new Set(map.keys())
+      map.registers.clear()
+      map._notify(gone, LOCAL_ORIGIN)
+    }
   }
 
   getMap(name: string): CrdtMap {
@@ -189,7 +205,7 @@ export class PyreonCrdtDoc implements CrdtDoc {
     }
   }
 
-  destroy(): void {
+  dispose(): void {
     this.destroyed = true
     this.maps.clear()
     this.opListeners.clear()

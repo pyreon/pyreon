@@ -34,7 +34,7 @@
  * API note. `kinetic(tag)` takes animation config via CHAIN methods
  * (`.enter()`, `.enterClass({from, to, active})`, `.leaveClass(...)`,
  * `.preset()`), NOT as runtime props. Runtime props are limited to
- * `show` / `appear` / `unmount` / `timeout` plus HTML attributes —
+ * `show` / `appear` / `unmount` / `timeoutMs` plus HTML attributes —
  * anything else gets forwarded to the rendered element. The tests
  * below use the chain API to faithfully exercise real user code.
  *
@@ -144,7 +144,7 @@ describe('kinetic(tag).stagger() — SSR / initially-hidden (TransitionItem per 
         from: 'opacity-0 translate-y-4',
         to: 'opacity-100 translate-y-0',
       })
-      .stagger({ interval: 80 })
+      .stagger({ intervalMs: 80 })
     const html = await renderToString(
       h(StaggerList, { show: () => false },
         [
@@ -167,7 +167,7 @@ describe('kinetic(tag).stagger() — SSR / initially-hidden (TransitionItem per 
     const StaggerList = kinetic('ul')
       .enterClass({ from: 'opacity-0', to: 'opacity-100' })
       .leaveClass({ to: 'is-hidden' })
-      .stagger({ interval: 50 })
+      .stagger({ intervalMs: 50 })
     const html = await renderToString(
       h(StaggerList, { show: () => true },
         [h('li', { key: 'a' }, 'item-a'), h('li', { key: 'b' }, 'item-b')],
@@ -231,8 +231,8 @@ describe('kinetic stagger / group — compiled raw-HTML children on the server',
     )
     // Rendered, and decorated like a VNode child would be (#4382: the
     // per-item stagger style reaches the raw HTML's root tag).
-    expect(html).toMatch(/<li style="--stagger-index: 0;[^"]*">Install<\/li>/)
-    expect(html).toMatch(/<li style="--stagger-index: 1;[^"]*">Ship it<\/li>/)
+    expect(html).toMatch(/<li style="--pyreon-kinetic-index: 0;[^"]*">Install<\/li>/)
+    expect(html).toMatch(/<li style="--pyreon-kinetic-index: 1;[^"]*">Ship it<\/li>/)
   })
 
   it('group renders compiled children', async () => {

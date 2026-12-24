@@ -26,6 +26,16 @@ export type PermissionPredicate<TContext = unknown> = {
  */
 export type PermissionValue<TContext = unknown> = boolean | PermissionPredicate<TContext>
 
+/** Options of `createPermissions()`. */
+export interface PermissionsOptions {
+  /**
+   * Whether the grants belong to the signed-in user. Default `true`:
+   * `resetScope('user')` takes them all away at sign-out. Set `false` for a set
+   * every user of the browser shares, such as feature flags.
+   */
+  perUser?: boolean | undefined
+}
+
 // ─── Permission map ──────────────────────────────────────────────────────────
 
 /**

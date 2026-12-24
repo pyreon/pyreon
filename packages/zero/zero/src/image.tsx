@@ -1,10 +1,11 @@
-import type { Ref, VNodeChild } from '@pyreon/core'
-import { createRef, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
+import type { Props, Ref, VNodeChild } from '@pyreon/core'
+import { createRef, h, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import type { FormatSource, ProcessedImage } from './image-plugin'
 import { useNoOptimize } from './no-optimize'
+import { isLive } from './utils/is-live'
 import { useIntersectionObserver } from './utils/use-intersection-observer'
 
 // ─── Image optimization component ───────────────────────────────────────────
@@ -40,7 +41,10 @@ export interface ImageProps {
   formats?: FormatSource[]
   /** Loading strategy. "lazy" uses IntersectionObserver, "eager" loads immediately. Default: "lazy" */
   loading?: 'lazy' | 'eager'
-  /** Mark as priority (LCP image). Disables lazy loading, adds fetchpriority="high". */
+  /**
+   * Mark as priority (LCP image). Disables lazy loading, adds fetchpriority="high".
+   * An image that was shown stays shown when `priority` turns false.
+   */
   priority?: boolean
   /** Low-quality placeholder image URL or base64 data URI for blur-up effect. */
   placeholder?: string
@@ -52,6 +56,8 @@ export interface ImageProps {
   fit?: 'cover' | 'contain' | 'fill' | 'none' | 'scale-down'
   /** Decode async. Default: true */
   decoding?: 'sync' | 'async' | 'auto'
+  /** Fetch the image with CORS, for example to read its pixels in a canvas. The image host has to allow it. */
+  crossorigin?: 'anonymous' | 'use-credentials'
   /**
    * Raw mode — renders a plain `<img>` without the container div,
    * aspect-ratio, max-width, or lazy loading wrapper.
@@ -68,6 +74,8 @@ export interface ImageProps {
    * CSS declaration so it can't fight a custom layout (an `inset: 0` fill,
    * an explicitly-sized absolute box, etc.). The default (non-`raw`)
    * `<Image>` reserves space via the container's `aspect-ratio` instead.
+   *
+   * Read once, when the image is mounted: it chooses the elements.
    */
   raw?: boolean
 }
@@ -125,6 +133,17 @@ export interface ImageRenderProps {
   image: VNodeChild
 }
 
+const PLACEHOLDER_STYLE = [
+  'position: absolute',
+  'inset: 0',
+  'width: 100%',
+  'height: 100%',
+  'object-fit: cover',
+  'filter: blur(20px)',
+  'transform: scale(1.1)',
+  'transition: opacity 0.4s ease',
+]
+
 /**
  * Composable that provides all image optimization behavior — lazy loading,
  * srcset/sizes resolution, format selection, blur-placeholder state,
@@ -138,13 +157,13 @@ export interface ImageRenderProps {
  * function MyImage(props: ImageProps) {
  *   const img = useImage(props)
  *   return (
- *     <figure ref={img.containerRef} style={img.containerStyle}>
+ *     <figure ref={img.containerRef} style={() => img.containerStyle}>
  *       <img
  *         src={img.src}
  *         srcSet={img.srcSet}
- *         sizes={img.sizes}
+ *         sizes={() => img.sizes}
  *         alt={props.alt}
- *         loading={img.loading}
+ *         loading={() => img.loading}
  *         onLoad={img.handleLoad}
  *         style={img.imageStyle}
  *       />
@@ -154,28 +173,37 @@ export interface ImageRenderProps {
  * }
  */
 export function useImage(props: ImageProps): UseImageReturn {
-  const isEager = props.priority || props.loading === 'eager'
-  const loaded = signal(isEager)
-  const inView = signal(isEager)
+  const isEager = () => props.priority || props.loading === 'eager'
+  const seen = signal(false)
+  const inView = () => isEager() || seen()
+  // The address that has loaded, not a flag: a changed `src` is not loaded yet.
+  const loadedSrc = signal<string | undefined>(undefined)
+  const loaded = () => isEager() || (!!props.src && loadedSrc() === props.src)
   const containerRef = createRef<HTMLElement>()
 
   // Resolve srcset from string or array
-  const resolvedSrcset =
+  const resolvedSrcset = () =>
     typeof props.srcset === 'string'
       ? props.srcset
       : props.srcset?.map((s) => `${s.src} ${s.width}w`).join(', ')
 
-  const sizes = props.sizes ?? '100vw'
-  const fit = props.fit ?? 'cover'
-  const hasFormats = !!(props.formats && props.formats.length > 0)
-  const aspectRatio = `${props.width} / ${props.height}`
+  const sizes = () => props.sizes ?? '100vw'
+  const hasFormats = () => !!props.formats?.length
+  const aspectRatio = () => `${props.width} / ${props.height}`
 
-  if (!isEager) {
-    useIntersectionObserver(
-      () => containerRef.current ?? undefined,
-      () => inView.set(true),
-    )
-  }
+  useIntersectionObserver(
+    () => containerRef.current ?? undefined,
+    () => seen.set(true),
+    () => {
+      if (!isEager()) return !seen()
+      // Shown now, so it stays when it is no longer the eager one. Not left to the load event:
+      // an image from the server has mostly loaded before the page wakes up.
+      seen.set(true)
+      loadedSrc.set(props.src)
+
+      return false
+    },
+  )
 
   // Priority images get a `<link rel="preload" as="image">` injected
   // into the document head so the browser starts the fetch alongside
@@ -192,80 +220,101 @@ export function useImage(props: ImageProps): UseImageReturn {
   //      Emitting a bare-`href` preload for a responsive image would
   //      preload the wrong size; emitting the AVIF/WebP srcset would
   //      preload a format the fallback chain doesn't pick.
-  //   2. Cross-origin srcs need `crossorigin="anonymous"` or the
-  //      preload double-fetches (preload without CORS, real fetch with
-  //      CORS — preload wasted). Same-origin omits it.
+  //   2. The preload has the `crossorigin` of the `<img>`, or none: a
+  //      browser uses a preload only for a request with the same CORS
+  //      mode, wherever the image is hosted.
   //   3. Dedup is handled by `@pyreon/head`'s LinkTag keying on `href` —
   //      two priority images sharing a src emit ONE preload.
-  if (props.priority && (resolvedSrcset || hasFormats)) {
-    const isExternal =
-      typeof props.src === 'string' && /^[a-z][a-z0-9+.-]*:\/\//i.test(props.src)
-    useHead({
-      link: [
-        {
-          rel: 'preload',
-          as: 'image',
-          href: props.src,
-          ...(resolvedSrcset ? { imagesrcset: resolvedSrcset, imagesizes: sizes } : {}),
-          fetchpriority: 'high',
-          ...(isExternal ? { crossorigin: 'anonymous' } : {}),
-        },
-      ],
+  if (props.priority || isLive(props, 'priority')) {
+    useHead(() => {
+      const srcset = resolvedSrcset()
+      if (!props.priority || !(srcset || hasFormats())) return {}
+
+      return {
+        link: [
+          {
+            rel: 'preload',
+            as: 'image',
+            href: props.src,
+            ...(srcset ? { imagesrcset: srcset, imagesizes: sizes() } : {}),
+            fetchpriority: 'high',
+            ...(props.crossorigin ? { crossorigin: props.crossorigin } : {}),
+          },
+        ],
+      }
     })
   }
-
-  const containerStyle = [
-    'position: relative',
-    'overflow: hidden',
-    `aspect-ratio: ${aspectRatio}`,
-    `max-width: ${props.width}px`,
-    'width: 100%',
-    props.style,
-  ]
-    .filter(Boolean)
-    .join('; ')
 
   const imageStyle = () =>
     [
       'display: block',
       'width: 100%',
       'height: 100%',
-      `object-fit: ${fit}`,
+      `object-fit: ${props.fit ?? 'cover'}`,
       'transition: opacity 0.3s ease',
       props.placeholder && !loaded() ? 'opacity: 0' : 'opacity: 1',
     ].join('; ')
 
   const placeholderStyle = () =>
-    [
-      'position: absolute',
-      'inset: 0',
-      'width: 100%',
-      'height: 100%',
-      'object-fit: cover',
-      'filter: blur(20px)',
-      'transform: scale(1.1)',
-      'transition: opacity 0.4s ease',
-      loaded() ? 'opacity: 0; pointer-events: none' : 'opacity: 1',
-    ].join('; ')
+    [...PLACEHOLDER_STYLE, loaded() ? 'opacity: 0; pointer-events: none' : 'opacity: 1'].join('; ')
 
   return {
     containerRef,
     inView,
     loaded,
-    src: () => (inView() ? props.src : ''),
-    srcSet: () => (!hasFormats && inView() && resolvedSrcset ? resolvedSrcset : ''),
-    sizes: resolvedSrcset ? sizes : undefined,
-    aspectRatio,
-    containerStyle,
+    // Computed, so an equal address is not written again: in Firefox, while the image still loads, that asks for it again.
+    src: computed(() => (inView() ? props.src : '')),
+    srcSet: () => (!hasFormats() && inView() && resolvedSrcset()) || '',
+    get sizes() {
+      return resolvedSrcset() ? sizes() : undefined
+    },
+    get aspectRatio() {
+      return aspectRatio()
+    },
+    get containerStyle() {
+      return [
+        'position: relative',
+        'overflow: hidden',
+        `aspect-ratio: ${aspectRatio()}`,
+        `max-width: ${props.width}px`,
+        'width: 100%',
+        props.style,
+      ]
+        .filter(Boolean)
+        .join('; ')
+    },
     imageStyle,
     placeholderStyle,
-    loading: isEager ? 'eager' : 'lazy',
-    fetchPriority: props.priority ? 'high' : undefined,
-    handleLoad: () => loaded.set(true),
-    formats: props.formats,
-    hasFormats,
+    get loading() {
+      return isEager() ? 'eager' : 'lazy'
+    },
+    get fetchPriority() {
+      return props.priority ? 'high' : undefined
+    },
+    handleLoad: () => loadedSrc.set(props.src),
+    get formats() {
+      return props.formats
+    },
+    get hasFormats() {
+      return hasFormats()
+    },
   }
 }
+
+/** A plain `<img>`: `raw`, `optimize={false}` and `<NoOptimize>`. */
+const bareImage = (props: ImageProps): VNodeChild =>
+  h('img', {
+    crossOrigin: () => props.crossorigin,
+    src: () => props.src,
+    alt: () => props.alt,
+    width: () => props.width,
+    height: () => props.height,
+    class: () => props.class,
+    style: () => props.style,
+    decoding: () => props.decoding ?? 'async',
+    loading: () => (props.priority ? 'eager' : (props.loading ?? 'lazy')),
+    fetchPriority: () => (props.priority ? 'high' : undefined),
+  })
 
 /**
  * Higher-order component that wraps any component with image optimization.
@@ -296,79 +345,66 @@ export function createImage(
     // `raw` mode short-circuits — returns a bare <img> with no optimization
     // wrapper, no container, no createImage composition. Documented as the
     // no-optimization escape hatch.
-    if (props.raw) {
-      return (
-        <img
-          src={props.src}
-          alt={props.alt}
-          width={props.width}
-          height={props.height}
-          class={props.class}
-          style={props.style}
-          decoding={props.decoding ?? 'async'}
-          loading={props.loading ?? 'lazy'}
-          fetchPriority={props.priority ? 'high' : undefined}
-        />
-      )
-    }
+    if (props.raw) return bareImage(props)
 
     const img = useImage(props)
 
-    const imgEl = (
-      <img
-        src={img.src}
-        srcSet={img.srcSet}
-        sizes={img.sizes}
-        alt={props.alt}
-        width={props.width}
-        height={props.height}
-        loading={img.loading}
-        decoding={props.decoding ?? 'async'}
-        fetchPriority={img.fetchPriority}
-        onLoad={img.handleLoad}
-        style={img.imageStyle}
-      />
-    )
+    const imgEl = h('img', {
+      crossOrigin: () => props.crossorigin,
+      src: img.src,
+      srcSet: img.srcSet,
+      sizes: () => img.sizes,
+      alt: () => props.alt,
+      width: () => props.width,
+      height: () => props.height,
+      loading: () => img.loading,
+      decoding: () => props.decoding ?? 'async',
+      fetchPriority: () => img.fetchPriority,
+      onLoad: img.handleLoad,
+      style: img.imageStyle,
+    })
 
-    // A function so the placeholder follows `props.placeholder`: a const
-    // holding JSX is referenced, never inlined, so a plain const would pick
-    // its branch once at setup.
-    const placeholderEl = () => props.placeholder
-      ? (
-          <img
-            src={props.placeholder}
-            alt=""
-            aria-hidden="true"
-            loading="eager"
-            style={img.placeholderStyle}
-          />
-        )
+    const hasPlaceholder = computed(() => !!props.placeholder)
+    const placeholderEl = () => hasPlaceholder()
+      ? h('img', {
+          src: () => props.placeholder,
+          alt: '',
+          'aria-hidden': 'true',
+          loading: 'eager',
+          style: img.placeholderStyle,
+        })
       : null
 
-    const imageEl = img.hasFormats
+    const sources = () => img.formats?.map((fmt) =>
+      h('source', {
+        type: fmt.type,
+        srcSet: () => (img.inView() ? (fmt.srcset ?? '') : ''),
+        sizes: () => img.sizes,
+      }),
+    )
+
+    const hasFormats = computed(() => img.hasFormats)
+    const imageEl = () => hasFormats()
       ? (
           <picture>
-            {img.formats?.map((fmt) => (
-              <source
-                type={fmt.type}
-                srcSet={() => (img.inView() ? (fmt.srcset ?? '') : '')}
-                sizes={img.sizes}
-              />
-            ))}
+            {isLive(props, 'formats') ? sources : sources()}
             {imgEl}
           </picture>
         )
       : imgEl
 
-    return (
-      <Own
-        containerRef={img.containerRef}
-        class={props.class}
-        containerStyle={img.containerStyle}
-        placeholder={placeholderEl()}
-        image={imageEl}
-      />
-    )
+    return h(Own, {
+      containerRef: img.containerRef,
+      get class() {
+        return props.class
+      },
+      get containerStyle() {
+        return img.containerStyle
+      },
+      // A function only where the elements can change: it is a place of its own in the page.
+      placeholder: isLive(props, 'placeholder') ? placeholderEl : placeholderEl(),
+      image: isLive(props, 'formats') ? imageEl : imageEl(),
+    } satisfies ImageRenderProps)
   }
 }
 
@@ -393,6 +429,8 @@ export type ImageDescriptorProps = ImageDisplayProps & {
    *               boundary (caller intent wins over a parent's opt-out).
    *   - omitted → respect the surrounding `<NoOptimize>` if present, else
    *               full optimization (default).
+   *
+   * Read once, when the image is mounted: it chooses the elements.
    */
   optimize?: boolean
   /** Override descriptor width — almost always unnecessary. */
@@ -450,73 +488,35 @@ export type ImageUrlProps = ImageDisplayProps & {
  * standard container (unless `optimize={false}` or `raw`).
  */
 export function Image(props: ImageDescriptorProps | ImageUrlProps): any {
-  // splitProps is reactivity-preserving — direct spread of `props` would
-  // fire getters at copy time and freeze any signal-driven values.
-  // Splitting on the bi-modal discriminator (`src`, `optimize`) keeps the
-  // rest of the prop bag live so `<Image src={hero} class={() => …}>`
-  // re-evaluates correctly under reactive context.
-  const [local, rest] = splitProps(props, ['src', 'optimize'])
+  // splitProps and mergeProps keep the getters of the props that can change;
+  // a spread would read each of them once.
+  const [own, rest] = splitProps(props, ['src', 'optimize'])
 
-  const src = local.src
-  const isDescriptor = typeof src === 'object' && src !== null
-  // Bypass triggers from THREE sources (any-of):
-  //   1. Per-call `optimize={false}`.
-  //   2. Surrounding `<NoOptimize>` boundary (subtree-scoped opt-out).
-  //   3. (Future) per-route convention via meta.
-  // Per-call `optimize={true}` is the explicit re-enable form that
-  // overrides a surrounding `<NoOptimize>` — caller intent wins.
-  const noOptimizeBoundary = useNoOptimize()
-  const isBypass =
-    local.optimize === false || (noOptimizeBoundary && local.optimize !== true)
-
-  if (isBypass) {
-    // Bare <img>, no optimization wrapper, no lazy load — the documented
-    // element-level escape hatch. Width/height come from the descriptor
-    // (when src is one) OR the explicit url-form props (when src is a URL).
-    const desc = isDescriptor ? (src as ProcessedImage) : null
-    const p = rest as ImageDisplayProps & {
-      width?: number
-      height?: number
+  // The fields of a descriptor are defaults: a prop of the same name wins.
+  const given = (): Partial<ImageProps> =>
+    typeof own.src === 'object' && own.src ? own.src : { src: own.src as string }
+  const live = () => {
+    const fields: Partial<ImageProps> = {}
+    for (const name of ['src', 'srcset', 'width', 'height', 'placeholder', 'formats'] as const) {
+      Object.defineProperty(fields, name, {
+        get: () => given()[name],
+        enumerable: true,
+        configurable: true,
+      })
     }
 
-    return (
-      <img
-        src={desc ? desc.src : (src as string)}
-        alt={p.alt}
-        width={p.width ?? (desc?.width as number | undefined)}
-        height={p.height ?? (desc?.height as number | undefined)}
-        class={p.class}
-        style={p.style}
-        loading={p.priority ? 'eager' : (p.loading ?? 'lazy')}
-        decoding={p.decoding ?? 'async'}
-        fetchPriority={p.priority ? 'high' : undefined}
-      />
-    )
+    return fields
   }
+  const image = mergeProps(
+    isLive(own, 'src') ? live() : given(),
+    rest as Partial<ImageProps>,
+  ) as ImageProps
 
-  if (isDescriptor) {
-    const desc = src as ProcessedImage
-    // Dispatch to `<ImageInner>` with descriptor fields AS DEFAULTS and any
-    // explicit user-supplied props (`rest`) winning on the same key. We
-    // merge through `mergeProps` (not plain spread) so reactive descriptors
-    // on `rest` — produced by `splitProps` and by the compiler's `_rp`
-    // wrappers — survive copying as descriptors, preserving reactivity.
-    const descDefaults: Partial<ImageProps> = {
-      src: desc.src,
-      srcset: desc.srcset,
-      width: desc.width,
-      height: desc.height,
-      placeholder: desc.placeholder,
-      formats: desc.formats,
-    }
-    const merged = mergeProps(descDefaults, rest as Partial<ImageProps>) as ImageProps
-
-    return <ImageInner {...merged} />
-  }
-
-  // Shape B — string URL. Forward as-is; width/height are required at
-  // the type level on the public surface, so they're already in `rest`.
-  return <ImageInner src={src as string} {...(rest as Omit<ImageProps, 'src'>)} />
+  // The plain `<img>` for `optimize={false}` and inside of `<NoOptimize>`, which
+  // `optimize={true}` overrides: the image's own wish wins over its surroundings.
+  return own.optimize === false || (useNoOptimize() && own.optimize !== true)
+    ? bareImage(image)
+    : h(ImageInner, image as ImageProps & Props)
 }
 
 /**
@@ -525,8 +525,8 @@ export function Image(props: ImageDescriptorProps | ImageUrlProps): any {
  * consumers (custom HOCs, advanced layouts) can still call it with the
  * full `ImageProps` shape.
  */
-const ImageInner: (props: ImageProps) => any = createImage(nativeCompat((props: ImageRenderProps) => (
-  <div ref={props.containerRef} class={props.class} style={props.containerStyle}>
+const ImageInner: (props: ImageProps) => any = /* @__PURE__ */ createImage(/* @__PURE__ */ nativeCompat((props: ImageRenderProps) => (
+  <div ref={props.containerRef} class={() => props.class} style={() => props.containerStyle}>
     {props.placeholder}
     {props.image}
   </div>
@@ -554,7 +554,7 @@ export interface OptimizedImageProps
  * there is no "did I remember every field?" step.
  *
  * Display props (`alt`, `sizes`, `priority`, `loading`, `class`, `style`,
- * `fit`, `decoding`, `raw`) are passed alongside `source` and win over the
+ * `fit`, `decoding`, `crossorigin`, `raw`) are passed alongside `source` and win over the
  * descriptor on the (currently non-overlapping) keys.
  *
  * @example
@@ -562,9 +562,9 @@ export interface OptimizedImageProps
  * <OptimizedImage source={hero} alt="Hero" priority />
  */
 export function OptimizedImage(props: OptimizedImageProps): any {
-  // splitProps (not destructuring) so the display props keep their reactive
-  // getters; `source` is a static build-time descriptor with no reactivity.
-  const [local, rest] = splitProps(props, ['source'])
+  const [, rest] = splitProps(props, ['source'])
 
-  return <Image {...local.source} {...rest} />
+  // The descriptor is what `<Image>` takes as its `src`.
+  const src = Object.getOwnPropertyDescriptor(props, 'source')!
+  return h(Image, Object.defineProperty(rest, 'src', src) as unknown as ImageDescriptorProps)
 }

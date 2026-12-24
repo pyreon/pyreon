@@ -9,7 +9,7 @@ Lightweight CSS-in-JS engine — `styled` / `css` / `keyframes` / theme, ~3.8KB 
 ## Install
 
 ```bash
-bun add @pyreon/styler @pyreon/core @pyreon/reactivity
+bun add @pyreon/styler @pyreon/ui-core @pyreon/core @pyreon/reactivity
 ```
 
 ## Quick start
@@ -92,7 +92,7 @@ const Box = styled('div')`color: ${(p) => (p.$active ? 'blue' : 'gray')};`
 ```ts
 const Box = styled('div', {
   shouldForwardProp: (prop) => prop !== 'size',
-})`
+})<{ size: number }>`
   font-size: ${(p) => p.size}px;
 `
 ```

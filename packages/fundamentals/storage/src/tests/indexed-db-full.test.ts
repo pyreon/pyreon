@@ -193,9 +193,9 @@ describe('useIndexedDB — full coverage', () => {
     expect(sig()).toBe('safe-default')
   })
 
-  it('custom serializer is used for writes', async () => {
+  it('custom serialize is used for writes', async () => {
     const sig = useIndexedDB('custom-ser', { x: 1 }, {
-      serializer: (v) => `CUSTOM:${JSON.stringify(v)}`,
+      serialize: (v) => `CUSTOM:${JSON.stringify(v)}`,
       debounceMs: 10,
     })
 
@@ -206,11 +206,11 @@ describe('useIndexedDB — full coverage', () => {
     expect(stored).toBe('CUSTOM:{"x":2}')
   })
 
-  it('custom deserializer is used for reads', async () => {
+  it('custom deserialize is used for reads', async () => {
     idbMock.getStore('kv').set('custom-de', 'RAW:hello')
 
     const sig = useIndexedDB('custom-de', '', {
-      deserializer: (s) => s.replace('RAW:', ''),
+      deserialize: (s) => s.replace('RAW:', ''),
     })
     await vi.runAllTimersAsync()
 

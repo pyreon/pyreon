@@ -167,11 +167,18 @@ Install one or more `@pyreon/*` packages **and print exactly how to wire each on
 ```bash
 pyreon add query              # installs @pyreon/query (bare name → @pyreon/query)
 pyreon add query toast i18n   # several at once
+pyreon add query@0.60.1       # a version of your choice
 pyreon add @pyreon/form --dry-run   # show the plan + recipe without installing
 pyreon add query --json       # machine-readable plan
 ```
 
-It **auto-detects your package manager** from the lockfile (`bun.lock` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm), walking up from the current directory — so you don't have to remember which `add` command this project uses. Then it prints the setup:
+It installs **the version your other `@pyreon/*` packages are on**, not the newest one. They are released together and need each other in exactly one version: with a newer package beside them npm stops with `ERESOLVE`, and Bun installs the two versions side by side. The version comes from the installed `@pyreon/core` (or, with pnpm, from another installed `@pyreon/*` package), before the first install, while there is no lockfile, from the range in `package.json`, and the output says which one it took. A project without a `@pyreon/*` package gets the newest.
+
+Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
+
+When a `@pyreon/*` range in `package.json` does not include the installed version, or a package is not installed although there is a lockfile, `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
+
+It takes **the package manager** from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm). So you don't have to remember which `add` command this project uses. Then it prints the setup:
 
 ```
   @pyreon/query — TanStack Query adapter …
@@ -614,7 +621,7 @@ The `upgrade` command is the **fix** for the skew `pyreon info` detects — it r
 ```bash
 pyreon upgrade              # dry-run: print the alignment plan
 pyreon upgrade --write      # apply (rewrite package.json), then install
-pyreon upgrade --to 0.37.0  # target a specific version
+pyreon upgrade --to 0.60.0  # target a specific version
 pyreon upgrade --exact      # pin without the caret (0.37.0, not ^0.37.0)
 ```
 
@@ -628,7 +635,7 @@ By default the target is the **highest** `@pyreon/*` version already present (al
 
 **In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from, as with a `catalog:` (`notRaised` and `noVersion` in `--json`). For a `catalog:`, write the version you have now into the `package.json` of the package, run the command there, put `catalog:` back, and raise the catalog. When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
 
-A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`).
+A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`). A dependency whose range names no version, such as a `catalog:` or a `file:`, is named under "not compared" (`notCompared`).
 
 | Exit code | Meaning |
 | --- | --- |
@@ -636,7 +643,9 @@ A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `late
 | 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, or packages below this folder still need a run (`notRaised`). |
 | 2 | Done, and the codemods left places to you (`byHand`). When packages below still need a run, the code is 1, and the places are listed all the same. |
 
-After `--write`, run your package manager's install to pull the aligned versions. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
+After `--write`, run `npm update`, or `bun install`, `pnpm install` or `yarn install`. With npm, `npm install` can stop with `ERESOLVE` here, because the packages in your lockfile still ask for each other in the old version. `npm update` also raises your other packages, within the ranges in your `package.json`.
+
+`workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
 
 ### Upgrade codemods
 
@@ -659,6 +668,10 @@ Codemods only make changes that keep behaviour the same, and a file keeps its li
     src/Email.tsx:12: write `name` after the `register()` spread of a `@pyreon/form` form (the form cannot be followed) (form-register-name-last)
 ```
 
+When a codemod cannot do its work in the project, for example because the packages are not installed, or when a codemod that reads the types of the whole project fails, the whole upgrade stops: no file and no version is changed, the exit code is 1, and `--json` prints `{ "ok": false, "reason": "stopped", "message": "…" }`, with a `command` when there is one to run after the fix.
+
+Codemods run only when `pyreon upgrade` raises the versions. When yours are at the target already, it says that no codemod ran and prints the command that helps (`note` and `command` in `--json`). If you raised the versions by hand first, see [The versions are raised already](/docs/upgrading-to-v1#the-versions-are-raised-already).
+
 Current codemods:
 
 | Id | Since | What it does |
@@ -671,9 +684,21 @@ Current codemods:
 | `router-tabs-function` | 0.54.0 | Wraps the `tabs` option of `createRouter` in `routerTabs(...)`. |
 | `form-use-form-fields` | 0.55.0 | Rewrites the removed `useForm({ fields: [field(…)] })` shape to `useForm({ initialValues, validators })` when the field definitions are inline or declared in the same file. |
 | `internal-exports-subpath` | 0.55.0 | Moves imports of the `_` internals and the compat plumbing that left the public entries to their new `./internal` and `@pyreon/core/compat` subpaths (same bindings). |
-| `ui-core-use-color-mode` | 0.60.0 | Rewrites the removed `useMode()` of `@pyreon/ui-core` and `@pyreon/meta` to `useColorMode()()` from `@pyreon/core` where it is directly in a component's body, its JSX or its `effect` and `onMount`. Every other use, and each `export *` of the two packages, is listed and not changed. |
+| `link-unify` | 0.60.0 | One `<Link>`: `RouterLink` becomes `Link`, zero's `<Link href>` becomes `<Link to>`, `prefetch="hover"` becomes `"intent"`, and the members of `useLink()` get their new names. `createLink`, `prefetchRoute`, `LinkRenderProps` and `<zero.Link href>` are listed by hand. |
+| `zero-one-page-cache` | 0.60.0 | Moves `createISRHandler(createServer({ … }), options)` into `createServer({ …, config: { mode: 'isr', isr: options } })` when the entry spells both out, and renames `keepCacheFront(fn, server)` to `wrapServer(server, fn)`. Other uses are listed by hand. |
+| `router-search` | 0.60.0 | The search of a route: `validateSearch` becomes `search` (`defineSearch(…)` in a table written by hand, the plain export in a route file), `useValidatedSearch` becomes `useSearch`, and `lazyValidateSearch` becomes `lazySearch`. |
+| `url-state-own-router` | 0.60.0 | URL cells find the router themselves: removes `setUrlRouter(router)`, and turns `batchUrlUpdates(fn)` into `batch(fn)` of `@pyreon/reactivity`. |
+| `zero-revalidate-handler` | 0.60.0 | Renames `vercelRevalidateHandler` to `revalidateHandler`, and its options type, in imports from `@pyreon/zero/server`. A note says what changed in its options. |
+| `zero-switch-locale` | 0.60.0 | Renames `setLocale(locale, config)` imported from `@pyreon/zero` to `switchLocale(locale)` (the config is the one `zero({ i18n })` registered). `@pyreon/ambient`'s `setLocale` is left alone, and `const { setLocale } = zero` is listed by hand. |
+| `zero-remove-i18n-routing` | 0.60.0 | Removes the `i18nRouting(...)` plugin call from `vite.config.*` and its import. It did nothing (deprecated); its options are kept in a comment so you can move them into `zero({ i18n })`. A use outside the plugins array is listed by hand. |
+| `zero-security-defaults` | 0.60.0 | Removes `securityHeaders()` and `compressionMiddleware()` from the `middleware` list of `createServer`: Zero does both by default. Compression options move to `config.compression`. A list built elsewhere, `compose(...)`, route middleware and options it cannot place are listed by hand. |
 | `form-register-name-last` | 0.60.0 | Moves a `name` written before a `register()` spread behind it (`<input {...form.register('email')} name="email" />`), because `register()` now returns a `name` of its own. A form it cannot follow in the file is listed by hand. |
+| `async-one-component` | 0.60.0 | Gives the content of `<Async>` its data as an accessor (`rows.length` becomes `rows().length`), and rewrites `<QuerySuspense>` to `<Async>` and the `useSuspense…` hooks to `useQuery`, `useInfiniteQuery` and `useQueries`. |
+| `validation-field-issue-names` | 0.60.0 | Renames the per-field error type `ValidationError` (from `@pyreon/validation` / `@pyreon/form`) to `FieldError`, and `ValidationIssue` / `SchemaIssue` (validation, store, meta) to `FieldIssue`, with every reference that resolves to the import (namespace members, import types and `{@link}` included). A name the module re-exports keeps its public name (`FieldError as ValidationError`) and is listed by hand. `@pyreon/validate`'s `ValidationError` class is left alone. |
+| `form-field-error-writes` | 0.60.0 | Moves direct field-error writes to the form, now that `FieldState.error` is read-only: `form.fields.x.error.set(v)` → `form.setFieldError('x', v)`, and `@pyreon/upload`'s `bindFileField(u, form.fields.x)` → `bindFileField(u, form, 'x')`. A write through a variable holding the field is left for the type checker. |
+| `ui-core-use-color-mode` | 0.60.0 | Rewrites the removed `useMode()` of `@pyreon/ui-core` and `@pyreon/meta` to `useColorMode()()` from `@pyreon/core` where it is directly in a component's body, its JSX or its `effect` and `onMount`. Every other use, and each `export *` of the two packages, is listed by hand. |
 | `native-compiler-validators` | 0.60.0 | Moves imports of the Swift and Kotlin validators (`validateSwift…`, `validateKotlin…`, `is…Available`) from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings). |
+| `one-name-per-concept` | 0.60.0 | Gives options, results, functions, types, import paths and CSS variables the one name each concept has now (`isSubmitting` becomes `pending`, `timeout` becomes `timeoutMs`). It reads the project's types, so the same word of your own code or of another library stays. Run it before you install the new packages: it needs the types of the old ones. |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 
@@ -739,7 +764,7 @@ console.log(context.components.length, 'components')
 | --- | --- |
 | `pyreon check [paths] [--fix] [--json\|--gha]` | Fast, file-scoped Pyreon/React anti-pattern scan (compiler detectors) with inline fixes. No paths → git-changed files. Exits non-zero on findings. |
 | `pyreon plain [paths] [--write] [--json] [--include-tests]` | Plain-Mode readiness report + classic→plain codemod. No paths → the whole tree under cwd. |
-| `pyreon add <pkg...> [--dry-run] [--json]` | Install `@pyreon/*` packages (PM auto-detected) and print a tailored setup recipe for each. |
+| `pyreon add <pkg...> [--dry-run] [--json]` | Install `@pyreon/*` packages in the version the project is on (PM auto-detected) and print a tailored setup recipe for each. |
 | `pyreon new [name] [--native]` | Scaffold a new Pyreon project (delegates to `@pyreon/create-zero`, or `-multiplatform` with `--native`). |
 | `pyreon mcp [args]` | Launch the Pyreon MCP server (delegates to `@pyreon/mcp`; prefers the project-local install). |
 | `pyreon atlas [args]` | Component workbench (delegates to `@pyreon/atlas`: `init`/`scan`/`check`/`dev`/`verify`/`verify-browser`/`build`). |

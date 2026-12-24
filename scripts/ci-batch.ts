@@ -111,6 +111,8 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     'native-todomvc-web': 6,
     'perf-dashboard': 5,
     'pwa-offline': 10,
+    // Not yet measured in CI.
+    'sign-out': 45,
     'ssg-i18n': 5,
     'ssg-i18n-prefix': 5,
     'ssg-subpath': 6,

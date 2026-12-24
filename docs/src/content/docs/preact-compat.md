@@ -248,6 +248,7 @@ As in Preact, a component keeps its state, its effects and its DOM nodes as long
 - `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
 - In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
 - State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
+- **`Element` and `Text`** of `@pyreon/elements` are the exception: what stands inside them starts new when the component that shows them renders again. The same goes for a component that you built on one of the two with `styled()`, `attrs()` or `rocketstyle()`. A text field in there loses the focus with every key when that component keeps the text in its state. Put content with state or text fields into a plain element or a `styled('div')` instead.
 
 Where Preact and React differ, `@pyreon/preact-compat` and `@pyreon/react-compat` both do as React does:
 
@@ -257,7 +258,11 @@ Where Preact and React differ, `@pyreon/preact-compat` and `@pyreon/react-compat
 - A component that sets state in every render is stopped after 50 renders in a row, with an error.
 - `disabled={error}` with an empty text, `0` or `NaN` is off, in the HTML of the server too. Preact's server writes the attribute and its client takes it away again. Preact also leaves `autoFocus`, `autoPlay`, `allowFullScreen` and `itemScope` on.
 
-A Pyreon component in a Preact app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in two cases: when it gets a prop it did not have before, and when `<For>` gets another row function. Create that function once, outside the component or with `useCallback`.
+A Pyreon component in a Preact app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in three cases:
+
+- A prop that it read only once, while it was set up, has another value. A new inline handler and an object with equal content are no other value; [`nativeCompat`](/docs/native-compat) has the details.
+- It gets a prop it did not have before.
+- `<For>` gets another `each`, `by` or row function. It then builds all its rows again. Give it a signal (`each={todos}`) and create both functions once, outside the component or with `useCallback`. For a list in the state of Preact, use `.map()` with keys: the rows keep their elements and their state.
 
 ## Pyreon's own hooks in a component
 

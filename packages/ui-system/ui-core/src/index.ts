@@ -17,7 +17,7 @@ import { HTML_TAGS, HTML_TEXT_TAGS } from './html'
 import type { IsEmpty } from './isEmpty'
 import isEmpty from './isEmpty'
 import { isPyreonComponent } from './isPyreonComponent'
-import type { PyreonUIProps, ThemeMode, ThemeModeInput } from './PyreonUI'
+import type { PyreonUIProps } from './PyreonUI'
 import { PyreonUI } from './PyreonUI'
 import type { Render } from './render'
 import render from './render'
@@ -51,8 +51,6 @@ export type {
   IsEmpty,
   PyreonUIProps,
   Render,
-  ThemeMode,
-  ThemeModeInput,
   UseRootSize,
   UseSpacing,
   UseThemeValue,

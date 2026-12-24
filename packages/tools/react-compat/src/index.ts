@@ -195,6 +195,8 @@ function flattenChildren(children: VNodeChild | VNodeChild[]): VNodeChild[] {
     // because the compiler never double-wraps.
     return flattenChildren(children as VNodeChild | VNodeChild[])
   }
+  // The children of a component that one of Pyreon's shows are one live position.
+  if (_isVNode(children) && '_mount' in children) return flattenChildren(children.children)
   if (!Array.isArray(children)) return [children]
   const result: VNodeChild[] = []
   for (const child of children) {

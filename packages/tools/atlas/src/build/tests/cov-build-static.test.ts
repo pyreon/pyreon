@@ -123,6 +123,12 @@ describe('the emitted site', () => {
     expect(shell).toMatch(/src="\/assets\//)
     expect(readdirSync(join(root, 'dist'))).toContain('assets')
 
+    // zero's security headers, without the framing ones: `?embed` is for an
+    // iframe on another site.
+    const headers = readFileSync(join(root, 'dist', '_headers'), 'utf8')
+    expect(headers).toContain('X-Content-Type-Options: nosniff')
+    expect(headers).not.toMatch(/X-Frame-Options|frame-ancestors/)
+
     // The per-component URL, and the id that names it: `projects` reached the
     // catalog, so the directory is the project-qualified slug.
     expect(result.routedPages).toBe(1)

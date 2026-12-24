@@ -2,7 +2,7 @@
 /**
  * Published declarations must be consumable, strictly, out of the box.
  *
- * Four checks over every published package's built `lib/`:
+ * Six checks over every published package's built `lib/`:
  *
  * 1. DECLARED IMPORTS — every package a `.d.ts` imports must be one the package
  *    declares (dependency or peer).
@@ -13,6 +13,10 @@
  *    package name and imports what it declares; the import must have a type.
  * 4. JSX — for every package with a `./jsx-runtime`, a small app writes elements
  *    and components: the right ones compile, the wrong ones are errors.
+ * 5. EXAMPLES — for the packages around a library, the first example of the README
+ *    compiles in an app.
+ * 6. ONE COPY — a class with a private member is declared once in a package, and an
+ *    entry has its types in the folder of the others.
  *
  * Both failures are invisible to a normal consumer, which is the point. The
  * `@pyreon/typescript` preset (like most) sets `skipLibCheck: true`, and under it
@@ -53,6 +57,17 @@
  * properties of undefined"), and every version ignores the defaults of a class. The
  * declaration itself is valid, so check 2 is content with it, and so are the tests
  * of the package, which read the source.
+ *
+ * Check 5 in detail: some libraries add names to a type of another package, as
+ * TipTap's StarterKit adds `toggleBold()` to its editor. An app has them only when a
+ * built declaration imports the package that adds them, and the build drops an import
+ * that no export uses. In this repository the source is read, so only an app shows it.
+ *
+ * Check 6 in detail: TypeScript compares a class with a private member by its declaration
+ * and not by its shape. `@pyreon/validate/json-schema` had its types in `lib/` and the other
+ * entries in `lib/types/`; the build wrote it on its own, with a second class `Schema`, so
+ * `toJsonSchema(s.string())` was an error in every app ("separate declarations of a private
+ * property"). Each declaration alone is valid, and in this repository the source is read.
  *
  * Reads built `lib/` — run after `bun scripts/bootstrap.ts`.
  */
@@ -320,6 +335,26 @@ function publishedPackages(root: string): { dir: string; pkg: Manifest }[] {
     .filter(({ pkg }) => !pkg.private)
 }
 
+/** Entries outside of `lib/types/` in a package that has its types there: the build writes them on their own, with copies of what they share. */
+export function strayEntries(pkg: Manifest): string[] {
+  const built = typesEntries(pkg).filter((entry) => entry.startsWith('./lib/'))
+  const inTypes = (entry: string): boolean => entry.startsWith('./lib/types/')
+
+  return built.some(inTypes) ? built.filter((entry) => !inTypes(entry)) : []
+}
+
+/** Classes with a private or protected member that more than one of the `files` declares, with those files. */
+export function repeatedClasses(files: readonly { file: string; source: string }[]): { name: string; files: string[] }[] {
+  const found = new Map<string, string[]>()
+  for (const { file, source } of files) {
+    for (const [, name, body] of source.matchAll(/^(?:export )?(?:default )?(?:declare )?(?:abstract )?class (\w+)[^\n]*\{\n([\s\S]*?)^\}/gm)) {
+      if (/^\s+(?:private |protected |#private)/m.test(body!)) found.set(name!, [...(found.get(name!) ?? []), file])
+    }
+  }
+
+  return [...found].filter(([, where]) => where.length > 1).map(([name, where]) => ({ name, files: where }))
+}
+
 /** What is wrong with the manifest of one package, for the declarations it ships. */
 function manifestFindings(root: string, dir: string, pkg: Manifest, files: readonly string[]): string[] {
   const firstSeen = new Map<string, string>()
@@ -334,6 +369,10 @@ function manifestFindings(root: string, dir: string, pkg: Manifest, files: reado
     ...unpublishedEntries(pkg).map((e) => `  ${pkg.name}: the entry ${e} is not in "files", so npm leaves it out`),
     ...undeclaredImports(pkg, firstSeen.keys()).map(
       (n) => `  ${pkg.name}: imports "${n}" (${firstSeen.get(n)}) but does not declare it`,
+    ),
+    ...strayEntries(pkg).map((e) => `  ${pkg.name}: the entry ${e} is not in ./lib/types/ like the others, so it has its own copy of their classes`),
+    ...repeatedClasses(files.map((f) => ({ file: relative(dir, f), source: readFileSync(f, 'utf8') }))).map(
+      (c) => `  ${pkg.name}: the class ${c.name} has private members and is declared in ${c.files.join(' and ')}: to TypeScript these are two types`,
     ),
   ]
 }
@@ -373,11 +412,12 @@ function main(): void {
     console.error(
       '\nA consumer cannot resolve these, and under the default skipLibCheck the type silently becomes `any`.\n' +
         'Fix an undeclared package: add it to dependencies (or peerDependencies), or annotate the export with\n' +
-        'a type a declared dependency re-exports. Fix an entry: write the file, and add its folder to "files".',
+        'a type a declared dependency re-exports. Fix an entry: write the file, and add its folder to "files".\n' +
+        'Fix a class with two declarations: let all entries of the package have their types in ./lib/types/.',
     )
     process.exit(1)
   }
-  console.log(`[check-declarations] ✓ ${scanned} package(s): every declaration import is declared.`)
+  console.log(`[check-declarations] ✓ ${scanned} package(s): every declaration import is declared, every class with private members once.`)
 
   const strict = strictCompile(root, entries)
   if (!strict.ok) {
@@ -414,6 +454,15 @@ function main(): void {
     process.exit(1)
   }
   console.log(`[check-declarations] ✓ ${runtimes.length} JSX runtime(s) give an app the types of its elements.`)
+
+  const examples = exampleProblems(root, packages)
+  if (examples.length > 0) {
+    console.error('[check-declarations] ✗ the first example of a README does not compile in an app, or was not checked:\n')
+    for (const p of examples) console.error(p)
+    console.error('Fix the example. When a name of the library is missing, export a type of the package that adds it. Build a missing lib/ with `bun scripts/bootstrap.ts`.')
+    process.exit(1)
+  }
+  console.log(`[check-declarations] ✓ the first example compiles in the README of ${WITH_LIBRARY.length} package(s) around a library.`)
 }
 
 /** How to write a namespace whose names the package exports as well. */
@@ -489,6 +538,26 @@ export function jsxProblems(
 
     return crash === undefined ? lines : [`TypeScript crashes: ${crash}`]
   })
+}
+
+/** The packages whose users see the types of a library through ours. */
+const WITH_LIBRARY = ['charts', 'code', 'dnd', 'document', 'flow', 'rich-text', 'table', 'virtual'].map((name) => `@pyreon/${name}`)
+
+/** The first example of a README, in TypeScript. */
+export const firstExample = (readme: string): string | undefined => /^```tsx?[^\n]*\n([\s\S]*?)^```/m.exec(readme)?.[1]
+
+/** Compile the first example in the README of each package in `names`, with the packages installed by name. A name that is not among them is a problem too. */
+export function exampleProblems(root: string, packages: readonly { dir: string; pkg: Manifest }[], names: readonly string[] = WITH_LIBRARY): string[] {
+  const examples = packages
+    .filter(({ pkg }) => names.includes(pkg.name))
+    .map(({ dir, pkg }) => ({ name: pkg.name, source: firstExample(readFileSync(join(dir, 'README.md'), 'utf8')) }))
+  const apps = examples.flatMap(({ name, source }) => (source === undefined ? [] : [{ name, file: 'app.tsx', source: `${source}\nexport {}\n` }]))
+  const without = examples.filter(({ source }) => source === undefined).map(({ name }) => `  ${name}\n    has no example in its README.\n`)
+  const absent = names
+    .filter((name) => !examples.some((example) => example.name === name))
+    .map((name) => `  ${name}\n    was not checked: it has no built lib/, or no package has this name (see WITH_LIBRARY).\n`)
+
+  return [...absent, ...without, ...appProblems(root, packages, apps, (lines) => lines)]
 }
 
 /** Compile one app for each entry of `apps`, with the packages installed by name. `explain` picks the lines to show. */

@@ -48,7 +48,7 @@ A list of tasks, and a form that adds one:
 
 ```tsx title="src/TaskApp.tsx"
 // @check
-import { For, Show } from '@pyreon/core'
+import { Async, For, Show } from '@pyreon/core'
 import { defineFeature } from '@pyreon/feature'
 import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 import { z } from 'zod'
@@ -82,13 +82,13 @@ function NewTask() {
   const form = tasks.useForm({ onSuccess: () => form.reset() })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <tasks.Field form={form} name="title" />
       <tasks.Field form={form} name="status" />
-      <button type="submit" disabled={form.isSubmitting()}>
+      <button type="submit" disabled={form.pending()}>
         Add
       </button>
-      <Show when={form.submitError()}>
+      <Show when={form.error()}>
         <p role="alert">The task could not be saved.</p>
       </Show>
     </form>
@@ -100,18 +100,21 @@ function TaskList() {
 
   return (
     <section>
-      <Show when={list.isPending()}>
-        <p>Loading…</p>
-      </Show>
-      <Show when={list.isError()}>
-        <p role="alert">
-          The tasks could not be loaded.{' '}
-          <button type="button" onClick={() => list.refetch()}>
-            Try again
-          </button>
-        </p>
-      </Show>
-      <TaskItems tasks={list.data() ?? []} />
+      <Async
+        of={list}
+        pending={<p>Loading…</p>}
+        error={() => (
+          <p role="alert">
+            The tasks could not be loaded.{' '}
+            <button type="button" onClick={() => list.refetch()}>
+              Try again
+            </button>
+          </p>
+        )}
+        empty={<p>No tasks yet.</p>}
+      >
+        {(rows) => <TaskItems tasks={rows()} />}
+      </Async>
     </section>
   )
 }
@@ -175,7 +178,7 @@ The three hooks return the result of [`useQuery`](/docs/query):
 | Read | Meaning |
 | --- | --- |
 | `data()` | The answer, or `undefined` before the first answer |
-| `isPending()` | There is no answer yet, neither data nor an error |
+| `isPending()`, `pending()` | There is no answer yet, neither data nor an error. Both are the same signal |
 | `isLoading()` | The first request is running |
 | `isFetching()` | A request is running, the first one or a later one |
 | `isError()`, `error()` | The last request failed, and why. `error()` has the type `unknown` |
@@ -211,10 +214,9 @@ function PagedTasks() {
 
   return (
     <div>
-      <Show when={list.isPending()}>
-        <p>Loading…</p>
-      </Show>
-      <TaskItems tasks={list.data() ?? []} />
+      <Async of={list} pending={<p>Loading…</p>} error={() => <p role="alert">This page could not be loaded.</p>}>
+        {(rows) => <TaskItems tasks={rows()} />}
+      </Async>
       <button type="button" disabled={page() === 1} onClick={() => page.update((n) => n - 1)}>
         Previous
       </button>
@@ -271,22 +273,20 @@ function TaskDetail(props: { id: string }) {
 
   return (
     <article>
-      <Show when={task.isLoading()}>
-        <p>Loading…</p>
-      </Show>
-      <Show when={task.isError()}>
-        <p role="alert">The task could not be loaded.</p>
-      </Show>
-      <Show when={task.data()}>
-        <h2>{task.data()?.title}</h2>
-        <p>Status: {task.data()?.status}</p>
-      </Show>
+      <Async of={task} pending={<p>Loading…</p>} error={() => <p role="alert">The task could not be loaded.</p>}>
+        {(data) => (
+          <>
+            <h2>{data().title}</h2>
+            <p>Status: {data().status}</p>
+          </>
+        )}
+      </Async>
     </article>
   )
 }
 ```
 
-Pass a function or a signal, as here, and another record is loaded when the id changes. With `tasks.useById(props.id)` the id is read once. While the id is `null` or `undefined`, nothing is loaded.
+Pass a function or a signal, as here, and another record is loaded when the id changes. With `tasks.useById(props.id)` the id is read once. While the id is `null` or `undefined`, nothing is loaded and `isPending()` is `true`; put a `<Show>` around the `<Async>` to say what is missing.
 
 ### `useSearch`
 
@@ -477,7 +477,7 @@ function CreateTask() {
   const form = tasks.useForm({ onSuccess: () => form.reset() })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <label {...form.labelProps('title')}>Title</label>
       <input {...form.register('title')} />
       <span {...form.errorProps('title')}>{form.errors().title}</span>
@@ -489,7 +489,7 @@ function CreateTask() {
         <option value="done">Done</option>
       </select>
 
-      <button type="submit" disabled={form.isSubmitting()}>
+      <button type="submit" disabled={form.pending()}>
         Create
       </button>
     </form>
@@ -537,15 +537,15 @@ function EditTask(props: { id: string; onSaved: () => void }) {
   })
 
   return (
-    <Show when={!form.isLoading()} fallback={<p>Loading…</p>}>
-      <Show when={!form.loadError()} fallback={<p role="alert">The task could not be loaded.</p>}>
-        <form onSubmit={form.handleSubmit}>
+    <Show when={!form.record.pending()} fallback={<p>Loading…</p>}>
+      <Show when={!form.record.error()} fallback={<p role="alert">The task could not be loaded.</p>}>
+        <form method="post" onSubmit={form.handleSubmit}>
           <tasks.Field form={form} name="title" />
           <tasks.Field form={form} name="status" />
-          <button type="submit" disabled={form.isSubmitting()}>
+          <button type="submit" disabled={form.pending()}>
             Save
           </button>
-          <Show when={form.submitError()}>
+          <Show when={form.error()}>
             <p role="alert">The task could not be saved.</p>
           </Show>
         </form>
@@ -555,8 +555,8 @@ function EditTask(props: { id: string; onSaved: () => void }) {
 }
 ```
 
-- `isLoading()` is `true` while the record is loaded, and `isSubmitting()` is `true` at that time too. Use `isLoading()` to choose what to show, so the form stays on the page while it saves.
-- If the record cannot be loaded, `loadError()` holds the error and the form refuses to submit. Empty values never replace the real record.
+- `record.pending()` is `true` while the record is loaded, and `pending()` is `true` at that time too. Use `record.pending()` to choose what to show, so the form stays on the page while it saves.
+- If the record cannot be loaded, `record.error()` holds the error and the form refuses to submit. Empty values never replace the real record. The same holds after a [sign-out](/docs/guides/signing-out) for a form that stays on the page: it is empty, `record.error()` says why, and it loads the record again when it is built again.
 - The `id` is read once. To edit another record in the same place, build a new form for each id:
 
 ```tsx
@@ -567,7 +567,7 @@ function EditTask(props: { id: string; onSaved: () => void }) {
 
 ### Errors from the server
 
-If the request fails, `form.submitError()` holds the error, and `onError` is called with it. To show errors next to the inputs, give them to the form. This example expects an answer such as `{ "errors": { "title": "This title is already used" } }`:
+If the request fails, `form.error()` holds the error, and `onError` is called with it. To show errors next to the inputs, give them to the form. This example expects an answer such as `{ "errors": { "title": "This title is already used" } }`:
 
 ```tsx
 class ApiError extends Error {
@@ -595,7 +595,7 @@ function CreateTask() {
   })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <tasks.Field form={form} name="title" />
       <button type="submit">Create</button>
     </form>
@@ -863,7 +863,7 @@ function NewTicket() {
   const form = tickets.useForm()
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <tickets.Field form={form} name="title" />
 
       <label {...form.labelProps('assigneeId')}>Assigned to</label>
@@ -995,7 +995,7 @@ Takes a [`FeatureConfig`](#featureconfig) and returns a [`Feature`](#return-valu
 | `useCreate` | `() => UseMutationResult<TValues, unknown, Partial<TValues>>`       | [Creates a record](#usecreate)                |
 | `useUpdate` | `() => UseMutationResult<TValues, unknown, { id, data }>`           | [Changes a record](#useupdate)                |
 | `useDelete` | `() => UseMutationResult<void, unknown, string \| number>`          | [Deletes a record](#usedelete)                |
-| `useForm`   | `(options?: FeatureFormOptions) => FeatureFormState<TValues>`       | [A form](#forms): the `FormState` of `@pyreon/form` with `isLoading` and `loadError` |
+| `useForm`   | `(options?: FeatureFormOptions) => FeatureFormState<TValues>`       | [A form](#forms): the `FormState` of `@pyreon/form` with `record.pending` and `record.error` |
 | `useTable`  | `(rows, options?: FeatureTableOptions) => FeatureTableResult<TValues>` | [A table](#tables)                         |
 | `Field`     | `(props: FieldProps<TValues>) => VNodeChild`                        | [Draws a field of a form](#field)             |
 | `Table`     | `(props: TableProps<TValues>) => VNodeChild`                        | [Draws a table](#tables)                      |

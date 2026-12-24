@@ -17,10 +17,25 @@ reference pages, and `@pyreon/atlas` scenarios.
 
 ## Installation
 
-```bash
-pyreon add @pyreon/lathe
-# or: bun add -d @pyreon/lathe
+:::code-group
+
+```bash [npm]
+npm install -D @pyreon/lathe
 ```
+
+```bash [bun]
+bun add -d @pyreon/lathe
+```
+
+```bash [pnpm]
+pnpm add -D @pyreon/lathe
+```
+
+```bash [yarn]
+yarn add -D @pyreon/lathe
+```
+
+:::
 
 `@pyreon/native-compiler` is an optional peer: install it to have
 `target: 'multiplatform'` verify its own output. `@faker-js/faker` is needed
@@ -74,7 +89,7 @@ lathe generate
 ```
 
 ```ts
-import { keys, useListBooks, type Book } from './gen'
+import { useListBooks } from './gen'
 
 function Books() {
   const query = useListBooks()
@@ -1056,7 +1071,7 @@ specific match — exact status, then range, then `default` — and whose
 import type { EndpointError } from './gen/client'
 
 const pet = useGetPetById(() => ({ params: { petId: id() } }))
-const err = pet.error() // EndpointError<typeof getPetById> | null
+const err = pet.error() // EndpointError<typeof getPetById> | undefined
 if (err?.matched === '404') show(err.body.message) // NotFound
 else if (err?.matched === 'default') report(err.body.code) // Problem
 
@@ -1144,7 +1159,7 @@ fired with a placeholder.
 
 Every read hook takes the args accessor first, including one for an operation
 with no parameters, where it is optional. It is how per-call request options
-reach the request — `meta` for a middleware, `headers`, `timeout`:
+reach the request — `meta` for a middleware, `headers`, `timeoutMs`:
 
 ```ts
 const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-tenant': tenant() } }))
@@ -1305,7 +1320,7 @@ Routes are anchored at the client's base URL and matched most-specific first, so
 `/users/{id}`.
 
 ```ts
-import { installMocks, mockCalls, mockOperation, resetMocks } from './gen/dev'
+import { installMocks, mockOperation, resetMocks } from './gen/dev'
 
 beforeEach(installMocks)
 afterEach(resetMocks)
@@ -1315,7 +1330,7 @@ it('shows the empty state', async () => {
   // …
 })
 it('shows the error state', async () => {
-  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delay: 50 })
+  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delayMs: 50 })
 })
 ```
 

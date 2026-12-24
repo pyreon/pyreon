@@ -4,6 +4,8 @@ export interface UpgradeCommand {
   exact?: boolean | undefined
 }
 
+export const RAISED_ALREADY = 'https://pyreon.dev/docs/upgrading-to-v1#the-versions-are-raised-already'
+
 /**
  * The one place that writes a `pyreon upgrade --write` command for the user to copy. It names the CLI, since the one of an
  * old project does not have the codemods, and the target, since without `--to` the highest version in the project is taken:

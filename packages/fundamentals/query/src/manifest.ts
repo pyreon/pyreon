@@ -19,7 +19,7 @@ export default defineManifest({
   multiplatform: {
     tier: 'web-only',
     rationale:
-      'wraps TanStack Query (a JS runtime cache), so the full client — QueryClient config, devtools, infinite/suspense queries — stays web; `useQuery` itself lowers to the PyreonQuery runtime',
+      'wraps TanStack Query (a JS runtime cache), so the full client — QueryClient config, devtools — stays web; `useQuery`, `useInfiniteQuery`, `useMutation` and `useStream` lower to native runtimes',
     nativeFrontend:
       "PyreonQuery — `useQuery` (key + fetcher, loading/error/data/isFetching state; `refetch()` re-runs the same request, ignoring staleness, and a superseded response never overwrites a newer one); PyreonMutation — `useMutation<T>(ep.mutation())` or `useMutation({ mutationFn: (vars) => ep({ json: vars }) })` with `mutate` / `mutateAsync` / `reset` and data/error/status (the request is built at the call site from runtime values; the latest call owns the state; TanStack callback order; a 204 / empty answer from the endpoint is a success with no data, as `@pyreon/http`'s `.json()` resolves `undefined`; `ep.mutation({ invalidates: [listX, getX] })` lowers — each same-file GET target becomes a key root (`GET:` + its URL up to its first path param) that a successful mutation refetches — and `invalidates: [key, …]` on the `useMutation` options lowers too (each query key invalidated before the author's `onSuccess`, as on the web); `onMutate` / `retry` are named, not lowered); PyreonInfiniteQuery — `useInfiniteQuery<Page>` with a literal `queryKey`, a GET `fetch` of a URL that interpolates `pageParam`, a literal `initialPageParam` and `getNextPageParam: (last) => last.field` (read `data()` / `hasNextPage()` / `isFetchingNextPage()`, call `fetchNextPage()`; no fetch init, `getPreviousPageParam`, `maxPages` or shared cache); PyreonQueryCache — the process-wide cache is also the native query CLIENT: a query that registered its request is live until its view goes away, `invalidateQueries(root)` marks every key `root`, `root:…`, `root/…` or `root?…` stale (segment-safe) and refetches the live ones, `setQueryData(key, …)` is an optimistic write returning its rollback, and `settleMutation` applies both on a mutation's outcome (used by `@pyreon/feature`'s CRUD mutations). `useQueryClient()` / `new QueryClient()` bind it: `client.invalidateQueries({ queryKey, exact })` (and the filterless form) lowers with the web's key semantics — a key is its parts colon-joined, a prefix match is `key` or `key:…`, `exact` is equality — and a part the join cannot hold (one containing `:`, an object / array / boolean / `null` part, a key starting with an HTTP method, which names `@pyreon/http` endpoint queries keyed natively by `METHOD:url`) or another filter is refused by name, as is every other client method (`setQueryData`, …); the web's wait for the refetches (an awaited invalidation, or one a `useMutation` option callback returns) is named where it applies. Errors: `q.error()?.message` reads the web's message — an endpoint query rejects with `@pyreon/http`'s `HttpError` (`[Pyreon] <METHOD> <url> — HTTP <status>`), and a 204 / empty answer fails it with TanStack's `<queryHash> data is undefined`, the hash emitted from the web key; PyreonStream — `useStream` over `openEventStream` / `openNdjsonStream` (SSE + NDJSON, reconnect with Last-Event-ID)",
   },
@@ -32,9 +32,8 @@ export default defineManifest({
   useInfiniteQuery,
   useSubscription,
   useSSE,
-  useSuspenseQuery,
-  QuerySuspense,
 } from '@pyreon/query'
+import { Async } from '@pyreon/core'
 
 // 1. Declare the client once. It is request-scoped on a server: during a
 //    server request every call (hooks, loaders, dehydrate) runs on that
@@ -94,20 +93,20 @@ const sse = useSSE({
 })
 // sse.data() — last parsed message. sse.lastEventId() honours SSE \`id\` field.
 
-// 6. Suspense — useSuspenseQuery narrows \`data\` to Signal<TData> (never
-//    undefined). Pair with QuerySuspense to gate children on success.
-const profile = useSuspenseQuery(() => ({
+// 6. <Async> from @pyreon/core shows the states of a query. The content gets
+//    the data as an accessor and updates in place; an array shows several.
+const profile = useQuery(() => ({
   queryKey: ['profile', userId()],
   queryFn: fetchProfile,
 }))
 
-<QuerySuspense
-  query={profile}
-  fallback={<Spinner />}
-  error={(err) => <ErrorCard message={String(err)} />}
+<Async
+  of={profile}
+  pending={<Spinner />}
+  error={(err) => <ErrorCard message={String(err)} retry={() => profile.refetch()} />}
 >
-  {() => <ProfileCard name={profile.data().name} />}
-</QuerySuspense>
+  {(data) => <ProfileCard name={data().name} />}
+</Async>
 
 // 7. useInfiniteQuery — reactive pages + fetchNextPage / fetchPreviousPage.
 const feed = useInfiniteQuery(() => ({
@@ -119,9 +118,10 @@ const feed = useInfiniteQuery(() => ({
   features: [
     'Fine-grained signals per observer field (data, error, isFetching independent)',
     'Server-safe by default: `QueryClient` is request-scoped on a server — during a server request every method (hooks, loaders, `dehydrate`, context, devtools) runs on that request\'s own cache, cleared when the request ends (opt out for public data with `new QueryClient({ shareAcrossRequests: true })`). The scoping ships only in the default entry (Node, Bun, Deno, Vite SSR and Vitest with @pyreon/vite-plugin via the `pyreon-server` condition, `workerd` / `worker` / `edge-light`); browser bundles resolve the `browser` export condition, the same exports without it, and a process that has the browser build and the server renderer throws on every client use instead of sharing data',
+    'Server-rendered data reaches the browser by itself: a page from Zero, `createHandler` or `renderPage` carries the data of the queries its components read, and the browser\'s `QueryClient` starts with it, `staleTime` counting from the server\'s fetch. Fail closed: only succeeded queries of a request-scoped client, on a page the visitor got whole. Per query `transfer: true | false`, per client `transferKey`',
     'Re-exports the full TanStack core surface: QueryCache/MutationCache, all four observers, dehydrate/hydrate, skipToken, focus/online/notify managers, matchQuery/matchMutation, replaceEqualDeep, etc.',
     'useQuery / useMutation / useInfiniteQuery / useQueries with signal-driven options',
-    'useSuspenseQuery / useSuspenseInfiniteQuery / useSuspenseQueries + QuerySuspense boundary (non-undefined data)',
+    'Every result is a source for `<Async>` of `@pyreon/core`: loading, error, empty and data, with typed data that is never undefined',
     'usePrefetchQuery / usePrefetchInfiniteQuery — warm the cache in setup (no loading flash)',
     'queryOptions / infiniteQueryOptions / mutationOptions — declare a query or mutation once, typed; the tagged `queryKey` types `getQueryData` / `setQueryData`',
     'useMutationState — reactive read of the MutationCache (global in-flight mutation UI)',
@@ -132,6 +132,7 @@ const feed = useInfiniteQuery(() => ({
     'QueryErrorResetBoundary / useQueryErrorResetBoundary — start all failed queries again',
     'Offline persistence (`@pyreon/query/persist`): PersistQueryClientProvider + the framework-agnostic persist engine + sync/async storage persisters; queries defer their first fetch until restore completes (useIsRestoring)',
     'In-app devtools (`@pyreon/query/devtools`): QueryDevtools — the same TanStack panel React/Solid/Vue ship, as a thin shim; dev-only subpath, tree-shakes out of production',
+    'resetScope(\'user\') empties every QueryClient at sign-out, persisted cache included; `perUser: false` on a query keeps it',
   ],
   api: [
     {
@@ -156,21 +157,37 @@ export function layout() {
         'Passing `shareAcrossRequests: true` to a client whose queries depend on the visitor (a cookie, a session, an auth header) — that re-opens the cross-user leak, and behind ISR a cached one',
         'Nesting providers expecting scoped caches — only one provider is supported; the deepest one wins silently',
       ],
-      seeAlso: ['useQueryClient', 'QueryClient'],
+      seeAlso: ['provideQueryClient', 'useQueryClient', 'QueryClient'],
+    },
+    {
+      name: 'provideQueryClient',
+      kind: 'function',
+      signature: '(client: QueryClient) => void',
+      summary:
+        'The function form of `<QueryClientProvider>`: called in the body of a component, it makes `client` the one every query hook below uses, and refetches on window focus and reconnect while the component is mounted. In source that is also compiled for iOS and Android use the component.',
+      example: `export function layout() {
+  provideQueryClient(getQueryClient())
+
+  return <RouterView />
+}`,
+      mistakes: [
+        'Calling a query hook in the same component BEFORE `provideQueryClient()`: the hook does not find the client yet',
+      ],
+      seeAlso: ['QueryClientProvider', 'useQueryClient', 'defineQueryClient'],
     },
     {
       name: 'QueryClient',
       kind: 'class',
-      signature: 'class QueryClient extends TanStackQueryClient { constructor(config?: QueryClientConfig & { shareAcrossRequests?: boolean }) }',
+      signature: 'class QueryClient extends TanStackQueryClient { constructor(config?: QueryClientConfig & { shareAcrossRequests?: boolean; transferKey?: string | false }) }',
       summary:
-        "TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, same methods and options, plus `shareAcrossRequests`), request-scoped on a server. Outside a server request every call runs on the instance (its default caches are Pyreon's `QueryCache` / `MutationCache`, so `getQueryCache()` returns that class). While a server request is active (its render, its route loaders and everything they await, and under `createHandler` / Zero the handler scope its middleware, API route and server action run in; identified by the request's owner scope, not `typeof document`), every method runs on that request's own client, cleared when the request ends (rendered, thrown or aborted). That client is built from this one without re-running constructors and STARTS EMPTY: same default options, `setQueryDefaults` / `setMutationDefaults` read through, a subclass's overrides run on this instance (so `#private` fields work; inside them `super.x()` reaches the request's client), caches with the same `config` whose events reach this client's caches (listeners and `notify` overrides). `getQueryCache()` / `getMutationCache()` return the client's own Pyreon caches inside and outside a request (as in TanStack), and those route every call to the current request, so a cache kept at module scope or from a request is request-scoped; the `client` passed to a `queryFn` / `mutationFn` is this instance too; a plain query-core cache passed in is left untouched (each request gets a cache built from it; a reference to it used directly is not request-scoped, dev warns). What code outside a request (startup code, a background job, a custom server that opens no request scope) writes to this client is never rendered by a request, and `dehydrate` from `@pyreon/query` on a server outside a request returns an empty state. The page render is a scope of its own too: what a request's middleware, API route or action wrote is not in it (`ctx.locals` carries data to the page). Writes inside a request stay in it. Public data every request may read: memoise the `queryFn` (a module-level cache of the public value), or use a second client created with `shareAcrossRequests: true` for that data only. Defaults (`defaultOptions`, `setQueryDefaults`) are shared configuration: set outside a request they apply in every request (dev warns when they carry `initialData` / `placeholderData`); set inside one they stay in it. So one client at module scope can serve hooks, loaders (`client.ensureQueryData`), `dehydrate(client)`, `useContext(QueryClientContext)` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. `shareAcrossRequests: true` opts the whole client out: every request reads and writes its one cache (public data only). A Pyreon cache cannot be shared by a request-scoped and a `shareAcrossRequests` client (the constructor throws).",
+        "TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, same methods and options, plus `shareAcrossRequests`), request-scoped on a server. Outside a server request every call runs on the instance (its default caches are Pyreon's `QueryCache` / `MutationCache`, so `getQueryCache()` returns that class). While a server request is active (its render, its route loaders and everything they await, and under `createHandler` / Zero the handler scope its middleware, API route and server action run in; identified by the request's owner scope, not `typeof document`), every method runs on that request's own client, cleared when the request ends (rendered, thrown or aborted). That client is built from this one without re-running constructors and STARTS EMPTY: same default options, `setQueryDefaults` / `setMutationDefaults` read through, a subclass's overrides run on this instance (so `#private` fields work; inside them `super.x()` reaches the request's client), caches with the same `config` whose events reach this client's caches (listeners and `notify` overrides). `getQueryCache()` / `getMutationCache()` return the client's own Pyreon caches inside and outside a request (as in TanStack), and those route every call to the current request, so a cache kept at module scope or from a request is request-scoped; the `client` passed to a `queryFn` / `mutationFn` is this instance too; a plain query-core cache passed in is left untouched (each request gets a cache built from it; a reference to it used directly is not request-scoped, dev warns). What code outside a request (startup code, a background job, a custom server that opens no request scope) writes to this client is never rendered by a request, and `dehydrate` from `@pyreon/query` on a server outside a request returns an empty state. The page render is a scope of its own too: what a request's middleware, API route or action wrote is not in it (`ctx.locals` carries data to the page). Writes inside a request stay in it. Public data every request may read: memoise the `queryFn` (a module-level cache of the public value), or use a second client created with `shareAcrossRequests: true` for that data only. Defaults (`defaultOptions`, `setQueryDefaults`) are shared configuration: set outside a request they apply in every request (dev warns when they carry `initialData` / `placeholderData`); set inside one they stay in it. So one client at module scope can serve hooks, loaders (`client.query`), `dehydrate(client)`, `useContext(QueryClientContext)` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. `shareAcrossRequests: true` opts the whole client out: every request reads and writes its one cache (public data only). A Pyreon cache cannot be shared by a request-scoped and a `shareAcrossRequests` client (the constructor throws). SERVER-RENDERED DATA: a page from Zero, `createHandler` or `renderPage` carries the data of each query a component read (`data()` / `result()`) once it had settled, and the client of the same `transferKey` (default: the app's one unnamed client) starts with it when it is constructed in the browser: no second fetch while it is fresh, `staleTime` counted from the server's fetch. Never sent: an errored, pending, invalidated or replaced query, anything on a page that is a 404, a redirect, refused by a guard or shows an error or timed-out fallback, any query of a `shareAcrossRequests` or plain TanStack client, a query with `transfer: false`, and a key or data JSON would change (dev names the field). Only a hook the browser calls too counts: not one in a `hydrate: 'never'` island, nor in the route or a layout of an islands-only page (`transfer: true` sends its query anyway). The key travels too: put no token or cookie value in one.",
       example: `// src/lib/query-client.ts — one client for the app (defineQueryClient = a lazy module const)
 export const getQueryClient = defineQueryClient(
   () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
 )
 
-// route loader: fills the cache THIS request's render reads
-export const loader = () => getQueryClient().ensureQueryData(postsQuery)
+// route loader: fills the cache THIS request's render reads. The page carries the data: return nothing
+export const loader = async () => { await getQueryClient().query({ ...postsQuery, staleTime: 'static' }) }
 
 // public data every request may read: a memoised queryFn (one network call per process)
 let siteConfig: Promise<SiteConfig> | undefined
@@ -188,6 +205,9 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
         'Keeping an object a request handed out past that request (a `Query` from `cache.find`, a `Mutation`, an observer, the per-request copy of a plain query-core cache, `useQueryClient()` of a query-core client), including at the top level of a route module first loaded during a request — later requests reach what it wrote. Keep only the client and its Pyreon caches',
         'Putting data in shared defaults (`setQueryDefaults(key, { initialData })`, a default `queryFn` closing over a token) outside a request — every request gets it',
         '`shareAcrossRequests: true` on a client whose queries depend on the visitor — every later request renders and dehydrates them',
+        'Returning a query\'s data from the loader that fetched it (`loader: () => client.query(q)`): the page then carries it twice, as loader data and as query data (dev warns). Await it and return nothing',
+        '`await client.prefetchQuery(q)` in a loader: it hides a failed fetch, so the page renders its loading state with status 200 and ISR stores that for everyone. `await client.query({ ...q, staleTime: "static" })` throws: the server answers 500, and a navigation in the browser shows the route\'s `errorComponent`',
+        'Two clients on one page without a `transferKey`: when both have data for the browser neither is sent (dev warns). Name one: `new QueryClient({ transferKey: \'admin\' })`, or `transferKey: false`',
         'Mutating the value a memoised `queryFn` returns — every request reads that one object; treat it as read-only or return a copy',
         'Passing a cache from `@tanstack/query-core` and keeping a reference to it at module scope — the client builds a per-request cache from it, but the object itself is one cache for every request (dev warns at construction). Import `QueryCache` / `MutationCache` from `@pyreon/query`',
       ],
@@ -199,7 +219,7 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
       signature:
         '(props: { state?: DehydratedState | null; options?: HydrateOptions; children: VNodeChild }) => VNodeChild',
       summary:
-        "Hydrates a server-dehydrated query cache into the nearest `QueryClient`, then renders its children — the ergonomic SSR companion to the `dehydrate` / `hydrate` functions. Hydration happens once, synchronously, in component setup BEFORE children mount, so descendant `useQuery` calls resolve from the server-fetched cache (no loading flash, no refetch). `state` is the static dehydrated blob serialized from the server render. Marked `nativeCompat` so the `useQueryClient()` lookup + `hydrate()` run in Pyreon's setup frame even under the `*-compat` jsx() runtimes.",
+        "Hydrates a server-dehydrated query cache into the nearest `QueryClient`, then renders its children — the ergonomic SSR companion to the `dehydrate` / `hydrate` functions, for a document you build yourself around `renderToString` (a page from Zero, `createHandler` or `renderPage` carries its query data without it). The first `state` goes in synchronously, in component setup BEFORE children mount, so descendant `useQuery` calls resolve from the server-fetched cache (no loading flash, no refetch). When `state` changes (a route's loader ran again), the queries of the new one go in too, where their data is newer than the client's. Paused mutations go in once, with the first `state` that is not empty; those of later ones are left out, so that none is sent twice. Marked `nativeCompat` so the `useQueryClient()` lookup + `hydrate()` run in Pyreon's setup frame even under the `*-compat` jsx() runtimes.",
       example: `// server: const state = dehydrate(queryClient)
 // client:
 <QueryClientProvider client={client}>
@@ -208,7 +228,6 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
   </HydrationBoundary>
 </QueryClientProvider>`,
       mistakes: [
-        'Passing a reactive accessor for `state` — hydration reads `state` once at setup; a server dehydrated blob is static, so a signal-wrapped value is unnecessary and only the initial read takes effect',
         "Hydrating into a different `QueryClient` than the one the children read — `HydrationBoundary` hydrates the nearest provider's client; ensure the same `QueryClientProvider` wraps both",
       ],
       seeAlso: ['QueryClientProvider', 'useQueryClient'],
@@ -219,7 +238,7 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
       signature:
         '<TQueryFnData, TError, TData = TQueryFnData, TKey>(options: () => UseQueryOptions<TQueryFnData, TError, TData, TKey>) => UseQueryResult<TData, TError>',
       summary:
-        "Subscribe to a query with fine-grained reactive signals. Generic order matches TanStack (`TQueryFnData` is what `queryFn` resolves to, `TData` what `select` produces), so `select: (posts) => posts.length` types `data()` as `number` with no cast. `options` is a FUNCTION (not an object) so it can read Pyreon signals — when a tracked signal inside changes (e.g. a reactive queryKey), the observer re-evaluates options and refetches automatically. Returns one independent `Signal<T>` per observer field (`data`, `error`, `status`, `isPending`, `isLoading`, `isFetching`, `isError`, `isSuccess`) so templates only re-run for the exact fields they read. Internally wraps TanStack's `QueryObserver` and subscribes via `onUnmount`-guarded effect — the observer unsubscribes when the component unmounts.",
+        "Subscribe to a query with fine-grained reactive signals. Generic order matches TanStack (`TQueryFnData` is what `queryFn` resolves to, `TData` what `select` produces), so `select: (posts) => posts.length` types `data()` as `number` with no cast. `options` is a FUNCTION (not an object) so it can read Pyreon signals — when a tracked signal inside changes (e.g. a reactive queryKey), the observer re-evaluates options and refetches automatically. Returns one independent `Signal<T>` per observer field (`data`, `error`, `status`, `isPending`, `isLoading`, `isFetching`, `isError`, `isSuccess`) so templates only re-run for the exact fields they read. `pending` is the same signal as `isPending`, under the name every Pyreon source has. Internally wraps TanStack's `QueryObserver` and subscribes via `onUnmount`-guarded effect — the observer unsubscribes when the component unmounts.",
       example: `const userId = signal(1)
 const user = useQuery(() => ({
   queryKey: ['user', userId()],
@@ -231,9 +250,10 @@ const user = useQuery(() => ({
         'Reading `.data` / `.error` / `.isFetching` as plain values — they are `Signal<T>`, call them: `user.data()`, `user.isFetching()`',
         'Destructuring `const { data } = useQuery(...)` at setup and reading `data` later — captures the Signal reference once, which is fine, but storing `data()` at setup captures the initial VALUE and defeats reactivity',
         'Returning `user.data()` at the top of a component body instead of inside a reactive accessor — components run once; read signals inside `() => user.data()?.name` or effects',
+        'Reading more on the server than the visitor may see (a direct database call, a service token) and hiding it in the component or with `select`: a server-rendered page sends what the `queryFn` RETURNED, once a component read `data()`. Check access in the `queryFn`, return only what the page needs, or say `transfer: false`',
         'Expecting refetch on `queryFn` closure changes alone — only signals read inside the options function trigger re-evaluation; a closure capture of a `let` variable does not',
       ],
-      seeAlso: ['useQueryClient', 'useMutation', 'useSuspenseQuery'],
+      seeAlso: ['useQueryClient', 'useMutation', 'useQueries', 'Async'],
     },
     {
       name: 'useMutation',
@@ -290,15 +310,15 @@ const user = useQuery(() => ({
   initialPageParam: 0,
   getNextPageParam: (last) => last.nextCursor,
 }))`,
-      seeAlso: ['useQuery', 'useSuspenseInfiniteQuery'],
+      seeAlso: ['useQuery', 'Async'],
     },
     {
       name: 'useQueries',
       kind: 'hook',
       signature:
-        '<const T extends readonly UseQueriesInput[]>(queries: () => T) => Signal<QueriesResults<T>>',
+        '<const T extends readonly UseQueriesInput[]>(queries: () => T) => UseQueriesResult<T>',
       summary:
-        'Subscribe to multiple queries in parallel. Returns a `Signal<QueryObserverResult[]>` — one entry per input query. Options is a function so the query list can depend on signals (e.g. derive one query per item in a reactive array). Each inner query independently tracks its own `data` / `error` / `isFetching` — the outer signal fires when ANY inner query updates.',
+        'Subscribe to multiple queries in parallel. Returns a signal of all results, one `QueryObserverResult` per input query; it fires when ANY of them updates. Options is a function so the query list can depend on signals (e.g. derive one query per item in a reactive array). The signal is also ONE source over all queries: `data()` is the array of their data, or undefined until every query has data; `pending()` and `error()` cover all of them, so `<Async of={results}>` shows the content once everything is there. While data is missing, `error()` is about the queries without data; after that it is about the last reloads, and undefined when nothing failed.',
       mistakes: [
         'Expecting per-query fine-grained signals — `useQueries` returns a single combined signal, not individual `UseQueryResult` objects. For independent per-query tracking, call `useQuery` N times',
         "Passing a static array instead of a function — loses reactive query-list tracking; if the list of IDs changes (e.g. `userIds()` is a signal), the queries won't re-evaluate. Always wrap: `useQueries(() => ids().map(...))`",
@@ -306,23 +326,27 @@ const user = useQuery(() => ({
       example: `const results = useQueries(() =>
   userIds().map((id) => ({ queryKey: ['user', id], queryFn: () => fetchUser(id) })),
 )
-// results() is QueryObserverResult[] — one entry per input query`,
-      seeAlso: ['useQuery', 'useSuspenseQueries'],
+// results() is QueryObserverResult[] — one entry per input query
+
+<Async of={results} pending="Loading…" error={(e) => <p>{String(e)}</p>}>
+  {(users) => <For each={users} by={(u) => u.id}>{(u) => <UserCard user={u} />}</For>}
+</Async>`,
+      seeAlso: ['useQuery', 'defineQueries', 'Async'],
     },
     {
       name: 'usePrefetchQuery',
       kind: 'hook',
       signature: '<TData, TError, TKey>(options: () => FetchQueryOptions<...>) => void',
       summary:
-        "Prefetch a query during component setup so its data is warm before a child's `useQuery` mounts. Fire-and-forget (returns nothing). Only prefetches when the key is NOT already in the cache, so it never re-fetches data the cache already has. Pair with `useSuspenseQuery` in a child to avoid a loading flash — the parent warms the cache, the suspense child reads it as immediately-resolved. `usePrefetchInfiniteQuery` is the paginated equivalent (requires `initialPageParam` + `getNextPageParam`).",
+        "Prefetch a query during component setup so its data is warm before a child's `useQuery` mounts. Fire-and-forget (returns nothing). Only prefetches when the key is NOT already in the cache, so it never re-fetches data the cache already has. Pair it with `useQuery` in a child to avoid a loading flash: the parent starts the request, and the child reads the same cache entry. `usePrefetchInfiniteQuery` is the paginated equivalent (requires `initialPageParam` + `getNextPageParam`).",
       example: `// In a parent / layout component:
 usePrefetchQuery(() => ({ queryKey: ['user', id], queryFn: fetchUser }))
-// then a child's useSuspenseQuery(['user', id]) resolves instantly`,
+// then a child's useQuery with the same key shares that request`,
       mistakes: [
         'Calling it inside a conditional/loop — like all hooks it must run unconditionally in component setup',
-        'Expecting a return value — it is fire-and-forget; read the data via `useQuery` / `useSuspenseQuery` with the same key',
+        'Expecting a return value — it is fire-and-forget; read the data via `useQuery` with the same key',
       ],
-      seeAlso: ['usePrefetchInfiniteQuery', 'useSuspenseQuery', 'useQueryClient'],
+      seeAlso: ['usePrefetchInfiniteQuery', 'useQuery', 'useQueryClient'],
     },
     {
       name: 'usePrefetchInfiniteQuery',
@@ -330,14 +354,14 @@ usePrefetchQuery(() => ({ queryKey: ['user', id], queryFn: fetchUser }))
       signature:
         '<TQueryFnData, TError, TData, TKey, TPageParam>(options: () => FetchInfiniteQueryOptions<...>) => void',
       summary:
-        "Infinite-query variant of `usePrefetchQuery` — warms the first page of a paginated query into the cache during setup, only when the key isn't already cached. Requires `initialPageParam` + `getNextPageParam` like `useInfiniteQuery`. Pair with `useSuspenseInfiniteQuery` in a child.",
+        "Infinite-query variant of `usePrefetchQuery` — warms the first page of a paginated query into the cache during setup, only when the key isn't already cached. Requires `initialPageParam` + `getNextPageParam` like `useInfiniteQuery`. Pair with `useInfiniteQuery` in a child.",
       example: `usePrefetchInfiniteQuery(() => ({
   queryKey: ['feed'],
   queryFn: ({ pageParam }) => fetchPage(pageParam),
   initialPageParam: 0,
   getNextPageParam: (last) => last.next,
 }))`,
-      seeAlso: ['usePrefetchQuery', 'useSuspenseInfiniteQuery', 'useInfiniteQuery'],
+      seeAlso: ['usePrefetchQuery', 'useInfiniteQuery'],
     },
     {
       name: 'queryOptions',
@@ -345,7 +369,7 @@ usePrefetchQuery(() => ({ queryKey: ['user', id], queryFn: fetchUser }))
       signature:
         '<TQueryFnData, TError, TData, TQueryKey>(options: UseQueryOptions<TQueryFnData, TError, TData, TQueryKey>) => UseQueryOptions<…> & { queryKey: DataTag<TQueryKey, TQueryFnData, TError> }',
       summary:
-        'Declare a query once, typed, and reuse it in `useQuery`, `useSuspenseQuery`, `usePrefetchQuery` and the imperative `QueryClient` API. Returns `options` unchanged at runtime; the returned `queryKey` is tagged (TanStack `DataTag`) with the `queryFn` result and error types, so `client.getQueryData(opts.queryKey)` / `setQueryData` are typed without a hand-written generic. `infiniteQueryOptions` tags the key with `InfiniteData<TQueryFnData, TPageParam>`; `mutationOptions` is the same declare-once helper for `useMutation` (including `invalidates`).',
+        'Declare a query once, typed, and reuse it in `useQuery`, `usePrefetchQuery` and the imperative `QueryClient` API. Returns `options` unchanged at runtime; the returned `queryKey` is tagged (TanStack `DataTag`) with the `queryFn` result and error types, so `client.getQueryData(opts.queryKey)` / `setQueryData` are typed without a hand-written generic. `infiniteQueryOptions` tags the key with `InfiniteData<TQueryFnData, TPageParam>`; `mutationOptions` is the same declare-once helper for `useMutation` (including `invalidates`).',
       example: `const userQuery = (id: number) =>
   queryOptions({ queryKey: ['user', id], queryFn: () => fetchUser(id) })
 
@@ -371,7 +395,7 @@ const createPost = mutationOptions({ mutationFn: (p: NewPost) => api.create(p), 
       kind: 'hook',
       signature: '(options: UseSubscriptionOptions) => UseSubscriptionResult',
       summary:
-        "Reactive WebSocket with auto-reconnect and QueryClient cache integration. `onMessage` receives the active `QueryClient` so push updates can invalidate or directly patch cached queries in a single line. Jittered exponential backoff on reconnect (default 1s doubling, capped at `maxReconnectDelay` = 30s, max 10 attempts — configurable via `reconnectDelay` / `maxReconnectDelay` / `maxReconnectAttempts`); when attempts run out `status()` is `'failed'`, and a browser `online` event starts over. `url` and `enabled` may be signals for reactive connection management — changing the URL closes the old socket and opens a new one. Returns `status` (signal), `send(data)`, `close()`, `reconnect()`.",
+        "Reactive WebSocket with auto-reconnect and QueryClient cache integration. `onMessage` receives the active `QueryClient` so push updates can invalidate or directly patch cached queries in a single line. Jittered exponential backoff on reconnect (default 1s doubling, capped at `maxReconnectDelayMs` = 30s, max 10 attempts — configurable via `reconnectDelayMs` / `maxReconnectDelayMs` / `maxReconnectAttempts`); when attempts run out `status()` is `'failed'`, and a browser `online` event starts over. `url` and `enabled` may be signals for reactive connection management — changing the URL closes the old socket and opens a new one. Returns `status` (signal), `send(data)`, `close()`, `reconnect()`.",
       example: `const sub = useSubscription({
   url: 'wss://api.example.com/feed',
   onMessage: (event, client) => {
@@ -437,98 +461,6 @@ const feed = useStream((ctx) =>
       seeAlso: ['useSSE', 'useSubscription'],
     },
     {
-      name: 'useSuspenseQuery',
-      kind: 'hook',
-      signature:
-        '<TQueryFnData, TError, TData = TQueryFnData, TKey>(options: () => QueryObserverOptions<...>) => UseSuspenseQueryResult<TData, TError>',
-      summary:
-        'Like `useQuery` but `data` is narrowed to `Signal<TData>` (never undefined). Designed for use inside a `QuerySuspense` boundary that guarantees children only render after the query succeeds — read `user.data().name` unconditionally, no `undefined` guard needed. The Suspense-mode observer fires a background refetch but never transitions `data` back to `undefined` (the previous data is retained as placeholder). `useSuspenseInfiniteQuery` is the equivalent for paginated queries.',
-      mistakes: [
-        'Using `useSuspenseQuery` without a `QuerySuspense` wrapper — the narrowed type assumes a boundary guarantees data; without it, `data()` CAN be the initial value during the first render cycle',
-        'Mixing `useSuspenseQuery` and `useQuery` for the same `queryKey` — the Suspense observer and the regular observer can race; use one or the other per key',
-      ],
-      example: `const user = useSuspenseQuery(() => ({ queryKey: ['user', id()], queryFn: fetchUser }))
-
-<QuerySuspense
-  query={user}
-  fallback={<Spinner />}
-  error={() => <p role="alert">The profile could not be loaded.</p>}
->
-  {() => <UserCard name={user.data().name} />}
-</QuerySuspense>`,
-      seeAlso: ['QuerySuspense', 'useSuspenseInfiniteQuery', 'useQuery'],
-    },
-    {
-      name: 'useSuspenseInfiniteQuery',
-      kind: 'hook',
-      signature:
-        '<TQueryFnData, TError>(options: () => InfiniteQueryObserverOptions<...>) => UseSuspenseInfiniteQueryResult<TQueryFnData, TError>',
-      summary:
-        'Like `useInfiniteQuery` but `data` is narrowed to `Signal<InfiniteData<TQueryFnData>>` (never undefined) — for use inside a `QuerySuspense` boundary. Returns the same `fetchNextPage` / `fetchPreviousPage` / `hasNextPage` / `hasPreviousPage` surface as `useInfiniteQuery`. Same caveats as `useSuspenseQuery` regarding Suspense boundary requirement.',
-      mistakes: [
-        'Using without a `QuerySuspense` wrapper — same boundary-requirement as `useSuspenseQuery`; the narrowed type assumes success, but `data()` CAN be the initial value during the first render cycle without a boundary',
-        'Mixing `useSuspenseInfiniteQuery` and `useInfiniteQuery` for the same `queryKey` — the Suspense observer and the regular observer can race; use one or the other per key',
-      ],
-      example: `const feed = useSuspenseInfiniteQuery(() => ({
-  queryKey: ['feed'],
-  queryFn: ({ pageParam }) => fetchPage(pageParam),
-  initialPageParam: 0,
-  getNextPageParam: (last) => last.nextCursor,
-}))
-
-<QuerySuspense
-  query={feed}
-  fallback={<Spinner />}
-  error={() => <p role="alert">The feed could not be loaded.</p>}
->
-  {() => <Feed pages={feed.data().pages} onMore={feed.fetchNextPage} />}
-</QuerySuspense>`,
-      seeAlso: ['useSuspenseQuery', 'useInfiniteQuery', 'QuerySuspense'],
-    },
-    {
-      name: 'useSuspenseQueries',
-      kind: 'hook',
-      signature:
-        '<TData, TError>(queries: () => UseQueriesOptions[]) => { results: Signal<...[]>; data: Signal<TData[]>; isPending: Signal<boolean>; isError: Signal<boolean>; error: Signal<TError | null> }',
-      summary:
-        'Like `useQueries` but shaped for a `QuerySuspense` boundary: aggregates the array of queries into ONE query-like (`isPending` = any pending, `isError` = any errored, `error` = first error) plus a `data` array. The returned object is itself a valid query-gate — pass the WHOLE result as the `query` of a `QuerySuspense`, and children render only after every query succeeds, at which point `data()` is the fully-populated (never-undefined) array. `queries` is reactive (signal-driven keys re-evaluate automatically).',
-      example: `const users = useSuspenseQueries(() =>
-  ids().map((id) => ({ queryKey: ['user', id], queryFn: () => fetchUser(id) })),
-)
-<QuerySuspense
-  query={users}
-  fallback={<Spinner />}
-  error={() => <p role="alert">The users could not be loaded.</p>}
->
-  {() => <UserList users={users.data()} />}
-</QuerySuspense>`,
-      mistakes: [
-        'Gating a `QuerySuspense` on `users.data` instead of `users` — pass the whole result object as `query`; it carries the `isPending`/`isError`/`error` signals the boundary reads',
-        'Passing a static array instead of a function — loses reactive query-list tracking (same rule as `useQueries`)',
-        'Using without a `QuerySuspense` wrapper — `data()` can contain `undefined` entries until every query succeeds; the boundary is what guarantees a full array',
-      ],
-      seeAlso: ['useQueries', 'useSuspenseQuery', 'QuerySuspense'],
-    },
-    {
-      name: 'QuerySuspense',
-      kind: 'component',
-      signature: '(props: QuerySuspenseProps) => VNodeChild',
-      summary:
-        'Pyreon-native Suspense boundary for queries — replaces `<Suspense>` for the query use case with explicit error handling. Shows `fallback` while any query is `isPending`. When a query fails, it renders the `error` callback. Accepts a single query or an array — pass an array to gate on multiple queries in parallel. Children are a function (`{() => <UI />}`) so they only execute after all queries succeed.',
-      mistakes: [
-        'Passing children as plain JSX (`<QuerySuspense query={q}><Data /></QuerySuspense>`) instead of a function — plain children evaluate eagerly, defeating the Suspense gate. Always wrap: `{() => <Data />}`',
-        'Omitting the `error` callback: the `fallback` then stays on the page when a request fails, and an `ErrorBoundary` around it does not notice (#5496). Always pass `error`',
-      ],
-      example: `<QuerySuspense
-  query={[userQuery, postsQuery]}
-  fallback={<Spinner />}
-  error={(err) => <ErrorCard message={String(err)} />}
->
-  {() => <Dashboard user={userQuery.data()} posts={postsQuery.data()} />}
-</QuerySuspense>`,
-      seeAlso: ['useSuspenseQuery', 'useSuspenseInfiniteQuery'],
-    },
-    {
       name: 'useIsFetching',
       kind: 'hook',
       signature: '(filters?: QueryFilters) => Signal<number>',
@@ -553,18 +485,18 @@ const feed = useStream((ctx) =>
       kind: 'component',
       signature: '(props: QueryErrorResetBoundaryProps) => VNode',
       summary:
-        'Gives the components inside it a `reset()` through `useQueryErrorResetBoundary()`. `reset()` starts every query of the client again whose last request failed, so one button can load all failed parts of a page. `children` is a normal subtree, not a function. For a single query, call its own `refetch()`.',
-      example: `function RetryAll() {
+        'Gives `useQueryErrorResetBoundary()` below it one `reset()` that loads every failed query of the client again: a page that shows several failed queries needs one "Try again" button, not one per query. Wrap the page in it and call `reset()` where the error is shown. Takes a normal child subtree (its `children` is `VNodeChild`, NOT a render prop).',
+      example: `const LoadFailed = () => {
   const { reset } = useQueryErrorResetBoundary()
-  return <button onClick={() => reset()}>Load the failed parts again</button>
+  return <button onClick={reset}>Try again</button>
 }
 
 <QueryErrorResetBoundary>
-  <Orders />
-  <Messages />
-  <RetryAll />
+  <Async of={[user, posts]} pending="Loading…" error={() => <LoadFailed />}>
+    {(me, list) => <Profile user={me()} posts={list()} />}
+  </Async>
 </QueryErrorResetBoundary>`,
-      seeAlso: ['QuerySuspense'],
+      seeAlso: ['useQueryErrorResetBoundary', 'Async'],
     },
     {
       name: 'useQueryErrorResetBoundary',
@@ -588,8 +520,8 @@ export const getQueryClient = defineQueryClient(
 )
 
 // layout:  <QueryClientProvider client={getQueryClient()}>…</QueryClientProvider>
-// loader:  export const loader = async () => { await getQueryClient().ensureQueryData(postsQuery); return null }
-// browser: hydrate(getQueryClient(), window.__PYREON_QUERY_STATE__) before mount`,
+// loader:  export const loader = async () => { await getQueryClient().query({ ...postsQuery, staleTime: 'static' }) }
+// browser: the client starts with the data the page carries`,
       mistakes: [
         'Calling `create` (`new QueryClient()`) in a layout body instead — a layout re-runs when its loader key changes or its `errorComponent` replaces it, dropping the browser cache each time',
         'Expecting `dehydrate(getQueryClient())` after a bare `await renderToString(...)` returned to carry what the render fetched — that was the request\'s cache, cleared when it ended, and outside a request it returns an empty state. Dehydrate inside the render, or run the sequence inside one `runWithRequestContext`',
@@ -691,7 +623,7 @@ await restored // cache is now hydrated from storage`,
 import { dehydrate, hydrate, skipToken } from '@pyreon/query'
 
 // server, inside the request (loader / render):
-await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+await getQueryClient().query({ queryKey: ['users'], queryFn: fetchUsers, staleTime: 'static' })
 const snapshot = dehydrate(getQueryClient())
 
 // browser, before mount:
@@ -706,7 +638,7 @@ useQuery(() => ({ queryKey: ['user', id()], queryFn: id() ? fetchUser : skipToke
       kind: 'type',
       signature: 'type QueryData<R> // UseQueryResult<D> → D; infinite results → InfiniteData<D>',
       summary:
-        "The RESOLVED data type of a query result — `QueryData<typeof posts>` is `Post[]` for a `useQuery` result, `InfiniteData<Page>` for infinite results. Never includes `undefined` (that's the loading-state artifact on the `data` SIGNAL, not part of the resolved shape). Unwraps the Pyreon ADAPTER's fine-grained result bags (UseQueryResult / UseSuspenseQueryResult / UseInfiniteQueryResult / UseSuspenseInfiniteQueryResult) — for tagged query-KEY inference TanStack's own `InferDataFromTag` covers the upstream story and is deliberately not duplicated. Type-only, zero runtime bytes.",
+        "The RESOLVED data type of a query result — `QueryData<typeof posts>` is `Post[]` for a `useQuery` result, `InfiniteData<Page>` for infinite results. Never includes `undefined` (that's the loading-state artifact on the `data` SIGNAL, not part of the resolved shape). Unwraps the Pyreon ADAPTER's fine-grained result bags (UseQueryResult / UseInfiniteQueryResult) — for tagged query-KEY inference TanStack's own `InferDataFromTag` covers the upstream story and is deliberately not duplicated. Type-only, zero runtime bytes.",
       example: `const posts = useQuery(() => ({ queryKey: ['posts'], queryFn: fetchPosts }))
 type Posts = QueryData<typeof posts> // Post[]
 function render(rows: QueryData<typeof posts>) { /* … */ }`,
@@ -725,7 +657,7 @@ function render(rows: QueryData<typeof posts>) { /* … */ }`,
         "The ERROR type of a query result (the `TError` generic — TanStack's `DefaultError`, i.e. `Error`, unless narrowed at the hook). Type-only, zero runtime bytes.",
       example: `type PostsError = QueryError<typeof posts> // Error`,
       mistakes: [
-        'The error SIGNAL reads `E | null` — QueryError is the error type itself; handle the null at the read site',
+        'The error SIGNAL reads `E | undefined` — QueryError is the error type itself; handle `undefined` at the read site',
       ],
       seeAlso: ['QueryData', 'useQuery'],
     },
@@ -737,7 +669,7 @@ function render(rows: QueryData<typeof posts>) { /* … */ }`,
     // object-options convention everywhere else).
     {
       label: 'Options as a function',
-      note: '`useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take options as a FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.',
+      note: '`useQuery` / `useInfiniteQuery` / `useQueries` take options as a FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.',
     },
     {
       label: 'Signals all the way down',
@@ -748,8 +680,12 @@ function render(rows: QueryData<typeof posts>) { /* … */ }`,
       note: '`useSubscription` (WebSocket) and `useSSE` (Server-Sent Events) both hand their `onMessage` callback the active `QueryClient`. Invalidate or patch queries directly from push updates instead of duplicating server state in a parallel signal store.',
     },
     {
-      label: 'Suspense data is non-undefined',
-      note: '`useSuspenseQuery` narrows `data: Signal<TData>` (never undefined). Read it unconditionally inside `QuerySuspense` children — the boundary guarantees success before rendering. Outside the boundary, use `useQuery` and handle the undefined case.',
+      label: 'Data without the undefined',
+      note: '`query.data()` is undefined until the first load, and its type says so. Inside `<Async of={query}>` the content gets an accessor that always has data: `{(user) => <h1>{user().name}</h1>}`. There is no separate suspense hook.',
+    },
+    {
+      label: 'Sign-out',
+      note: 'Query data belongs to the signed-in user: `resetScope(\'user\')` (from `@pyreon/reactivity`) cancels the fetches, empties the cache of every client and what is persisted of it, and queries still on the page fetch again. Every mutation in flight ends for good: no callback runs, nothing is retried, and `mutateAsync()` rejects with an `AbortError`. That includes the one that signs out: end the session, reset and navigate inside its `mutationFn`, or mark it `perUser: false` when it navigates in `onSuccess`. Pass `perUser: false` to a query (or in `defaultOptions.queries`) for data every user shares, such as a price list. A client that was never given to a `<QueryClientProvider>` is not known here: clear it in a `registerReset()`.',
     },
   ],
 })

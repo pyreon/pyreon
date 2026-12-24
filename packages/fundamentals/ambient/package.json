@@ -13,7 +13,10 @@
     "directory": "packages/fundamentals/ambient"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/testing.ts",
+    "./lib/testing.js"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -51,8 +54,8 @@
     "bench": "NODE_ENV=production bun bench/ticker-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
-    "@pyreon/reactivity": "workspace:^"
+    "@pyreon/core": "workspace:*",
+    "@pyreon/reactivity": "workspace:*"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",

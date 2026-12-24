@@ -66,7 +66,7 @@ export function hookPages(compat: HookCompat): Record<string, string> {
     'hooks/index.tsx': part('page')
       .replace(/^import .*\n/, `${from}\nimport { Link } from '@pyreon/zero/link'\n`)
       .replace(`  ${state}\n`, `  ${state}\n  ${mounted}\n`)
-      .replace(`    ${button('page')}\n`, `    <div>\n      ${button('page').replace(/\n/g, '\n  ')}\n      <Link href="/hooks/slow">slow</Link>\n      <Link href="/hooks/broken">broken</Link>\n    </div>\n`),
+      .replace(`    ${button('page')}\n`, `    <div>\n      ${button('page').replace(/\n/g, '\n  ')}\n      <Link to="/hooks/slow">slow</Link>\n      <Link to="/hooks/broken">broken</Link>\n    </div>\n`),
     'hooks/_error.tsx': part('error'),
     'hooks/_loading.tsx': part('loading'),
     'hooks/_404.tsx': part('missing'),

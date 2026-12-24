@@ -129,7 +129,7 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
     if (process.env.NODE_ENV !== 'production') _devOwner!.late = outerLate!
   }
   const drop = (): void => {
-    scope?.stop()
+    scope?.dispose()
     if (hooks.unmount) _disposeAll(hooks.unmount)
   }
   // A server unmounts nothing.
@@ -143,7 +143,7 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
         if (hooks !== EMPTY_HOOKS) setCurrentHooks({ ...hooks, update: null })
         // It has called `provide()`
         if (owner !== outerOwner) setContextOwner(owner)
-        if (scope && !scope._isDroppable()) _currentScope()?.add(scope.stop.bind(scope))
+        if (scope && !scope._isDroppable()) _currentScope()?.add(scope.dispose.bind(scope))
         if (process.env.NODE_ENV !== 'production' && hooks.mount) _devCountStart(instance, component)
 
         return run.content
@@ -221,7 +221,7 @@ export function _forInstance<T extends { dispose(): void }>(instance: Instance, 
 export function _instanceScope(instance: Instance): EffectScope {
   if (!instance.scope) {
     const scope = (instance.scope = effectScope())
-    instance.unmountCallbacks.push(() => scope.stop())
+    instance.unmountCallbacks.push(() => scope.dispose())
   }
 
   return instance.scope

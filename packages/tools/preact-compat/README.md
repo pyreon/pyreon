@@ -125,7 +125,7 @@ The types follow Preact's. What they refuse, and what to write instead: [TypeScr
 
 | Behavior                                   | Preact                                       | `@pyreon/preact-compat`                                                                                                                                                                                                              |
 | ------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place. State, focus and DOM nodes are kept |
+| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place. State, focus and DOM nodes are kept, but not inside `Element` and `Text` of `@pyreon/elements`, see [What a re-render keeps](https://pyreon.dev/docs/preact-compat#what-a-re-render-keeps) |
 | Which child is kept, order of cleanups | Its own rules | React's rules, as in `@pyreon/react-compat`: a child without a key is looked for at its own index only, and all cleanups of an update run before its first new effect |
 | Effect timing | `useEffect` after the browser painted | `useEffect` in a microtask, before the browser paints |
 | Signals `.value`                           | Native Preact Signals API                    | Wrapped Pyreon signals with the same `.value` interface                                                                                                                                                                              |
@@ -158,7 +158,7 @@ useEffect(() => {
 ## Gotchas
 
 - **Class components work**, with their whole lifecycle; an app without them does not carry the code. `getChildContext` is not supported: use `createContext`.
-- **A Pyreon component starts again when Preact would keep it in two cases:** when it gets a prop it did not have before, and when `<For>` gets another row function. Its other props update in place.
+- **A Pyreon component starts again when Preact would keep it in three cases:** when a prop that it read only once, while it was set up, has another value, when it gets a prop it did not have before, and when `<For>` gets another `each`, `by` or row function. Its other props update in place. For a list in component state, use `.map()` with keys.
 - **`version`** reports `10.0.0-pyreon` — code that gates on Preact 10 keeps working; code that asserts equality to a specific Preact version won't match.
 
 ## Documentation

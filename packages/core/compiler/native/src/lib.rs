@@ -8,6 +8,7 @@ mod built_here;
 mod built_in_calls;
 mod plain;
 mod read_once;
+mod shown_in_html;
 mod sourcemap;
 mod taken_values;
 use oxc_allocator::Allocator;
@@ -17,6 +18,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use built_here::{is_known_element, Elements};
+use shown_in_html::{is_shown_in_html, ShownInHtml};
 use taken_values::{take_as, taken_values, Part, TakeAs, TakenValues};
 
 #[napi(object)]
@@ -304,6 +306,9 @@ fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool
 /// `_tpl` flag for a shared-tag root (#5285): built in the namespace of the
 /// parent it is inserted into. Mirrors JS `TPL_PLACED`.
 const TPL_PLACED: u32 = 64;
+
+/// `_tpl` flag: a shared-tag root that is HTML. Mirrors JS `TPL_SHOWN_IN_HTML`.
+const TPL_SHOWN_IN_HTML: u32 = 128;
 
 /// The last arguments of an `__rsCollapse*` call (no binder, then the flags)
 /// when the root of the baked HTML is a shared tag. Mirrors JS `collapseFlag`.
@@ -1023,6 +1028,8 @@ struct Ctx<'a> {
     late_facts: Option<std::rc::Rc<LateFacts>>,
     /// The variables of the file, see `taken_values.rs`.
     taken_values: Option<std::rc::Rc<TakenValues>>,
+    /// The variables with an element that is shown in HTML only, see `shown_in_html.rs`.
+    shown_in_html: Option<std::rc::Rc<ShownInHtml>>,
     /// What the elements of the file call and place, see `built_here.rs`.
     elements: Option<std::rc::Rc<Elements>>,
     /// Spans of the calls that are plain values, see `built_in_calls.rs`.
@@ -1227,6 +1234,7 @@ impl<'a> Ctx<'a> {
             cond_arms: FxHashSet::default(),
             late_facts: None,
             taken_values: None,
+            shown_in_html: None,
             elements: None,
             built_ins: None,
             in_callback_argument: false,
@@ -3691,25 +3699,30 @@ fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
     result
 }
 
-/// Names a binding pattern introduces (recursive). Mirrors the JS backend's
-/// `collectPatternNames` — the compile-safe subset params/declarators use here.
+/// Names a binding pattern introduces, defaults and rest included.
 fn collect_bind_pattern_names(p: &BindingPattern, out: &mut FxHashSet<String>) {
-    match p {
-        BindingPattern::BindingIdentifier(id) => {
-            out.insert(id.name.to_string());
+    let mut names = Vec::new();
+    collect_pattern_names(p, &mut names);
+    out.extend(names);
+}
+
+/// The names a function binds: its own (an expression), its parameters and every `var` in its body.
+fn function_bound_names(id: Option<&BindingIdentifier>, params: &FormalParameters, body: &[Statement]) -> FxHashSet<String> {
+    let mut names = collect_hoisted_var_names(body);
+    fn_param_names(params, &mut names);
+    names.extend(id.map(|id| id.name.to_string()));
+    names.into_iter().collect()
+}
+
+/// The names that the head of a `for…in` or `for…of` declares.
+fn loop_bound_names(left: &ForStatementLeft) -> FxHashSet<String> {
+    let mut bound = FxHashSet::default();
+    if let ForStatementLeft::VariableDeclaration(d) = left {
+        for decl in &d.declarations {
+            collect_bind_pattern_names(&decl.id, &mut bound);
         }
-        BindingPattern::ObjectPattern(obj) => {
-            for prop in &obj.properties {
-                collect_bind_pattern_names(&prop.value, out);
-            }
-        }
-        BindingPattern::ArrayPattern(arr) => {
-            for el in arr.elements.iter().flatten() {
-                collect_bind_pattern_names(el, out);
-            }
-        }
-        _ => {}
     }
+    bound
 }
 
 /// prop-derived map minus a set of scope-bound names. R2 parity: a name a
@@ -3854,12 +3867,14 @@ fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut 
             collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::ForInStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
+            let inner = pd_minus(pd, &loop_bound_names(&f.left));
+            collect_prop_derived_idents(&f.right, &inner, out);
+            collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::ForOfStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
+            let inner = pd_minus(pd, &loop_bound_names(&f.left));
+            collect_prop_derived_idents(&f.right, &inner, out);
+            collect_pd_in_stmt(&f.body, &inner, out);
         }
         Statement::WhileStatement(w) => {
             collect_prop_derived_idents(&w.test, pd, out);
@@ -3871,12 +3886,18 @@ fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut 
         }
         Statement::SwitchStatement(s) => {
             collect_prop_derived_idents(&s.discriminant, pd, out);
+            // All cases are one scope; the value above is read outside of it.
+            let mut names = Vec::new();
+            for case in &s.cases {
+                block_decl_names(&case.consequent, &mut names);
+            }
+            let inner = pd_minus(pd, &names.into_iter().collect());
             for case in &s.cases {
                 if let Some(t) = &case.test {
-                    collect_prop_derived_idents(t, pd, out);
+                    collect_prop_derived_idents(t, &inner, out);
                 }
                 for st in &case.consequent {
-                    collect_pd_in_stmt(st, pd, out);
+                    collect_pd_in_stmt(st, &inner, out);
                 }
             }
         }
@@ -4117,30 +4138,17 @@ fn collect_prop_derived_idents(
         // (closes the R7 native divergence — `items.map(i => <li class={cls}/>)`
         // now inlines `cls` like JS).
         Expression::ArrowFunctionExpression(arrow) => {
-            let mut bound = FxHashSet::default();
-            for p in &arrow.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
+            let body = arrow.get_function_body().map_or(&[][..], |b| &b.statements);
+            let filtered = pd_minus(prop_derived_vars, &function_bound_names(None, &arrow.params, body));
             if let Some(e) = arrow.get_expression() {
                 collect_prop_derived_idents(e, &filtered, out);
             } else {
-                collect_pd_in_body(
-                    arrow.get_function_body().map_or(&[][..], |b| &b.statements),
-                    &filtered,
-                    out,
-                );
+                collect_pd_in_body(body, &filtered, out);
             }
         }
         Expression::FunctionExpression(func) => {
-            let mut bound = FxHashSet::default();
-            for p in &func.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            if let Some(id) = &func.id {
-                bound.insert(id.name.to_string());
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
+            let statements = func.body.as_ref().map_or(&[][..], |b| &b.statements);
+            let filtered = pd_minus(prop_derived_vars, &function_bound_names(func.id.as_ref(), &func.params, statements));
             if let Some(body) = &func.body {
                 collect_pd_in_body(&body.statements, &filtered, out);
             }
@@ -5513,6 +5521,13 @@ fn walk_block_stmts(stmts: &[Statement], ctx: &mut Ctx) {
     pop_prop_derived_scope(ctx, mark);
 }
 
+/// A function or class expression knows itself by its own name.
+fn pd_hide_own_name(ctx: &mut Ctx, id: Option<&BindingIdentifier>) {
+    if let Some(id) = id {
+        pd_hide(ctx, &[id.name.to_string()]);
+    }
+}
+
 /// Hide each named alias for the current lexical scope (un-done by
 /// `pop_prop_derived_scope`). Mirrors JS `enterPropDerivedScope`.
 fn pd_hide(ctx: &mut Ctx, names: &[String]) {
@@ -5680,8 +5695,16 @@ fn walk_fn_body(params: &oxc_ast::ast::FormalParameters, stmts: &[Statement], ct
     fn_param_names(params, &mut names);
     pd_hide(ctx, &names);
     walk_params(params, ctx);
+    pd_hide_hoisted_vars(ctx, stmts);
     walk_block_stmts(stmts, ctx);
     pop_prop_derived_scope(ctx, mark);
+}
+
+/// A `var` belongs to the whole body of its function or static block.
+fn pd_hide_hoisted_vars(ctx: &mut Ctx, body: &[Statement]) {
+    if !ctx.prop_derived_vars.is_empty() {
+        pd_hide(ctx, &collect_hoisted_var_names(body));
+    }
 }
 
 fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
@@ -5762,7 +5785,10 @@ impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
         walk_block_stmts(&it.body, self.ctx);
     }
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        let mark = self.ctx.prop_derived_log.len();
+        pd_hide_hoisted_vars(self.ctx, &it.body);
         walk_block_stmts(&it.body, self.ctx);
+        pop_prop_derived_scope(self.ctx, mark);
     }
     // A `namespace` / `module` body is a lexical scope (JS: `TSModuleBlock`
     // in `scopeBindingNames`).
@@ -5809,7 +5835,12 @@ fn walk_binding_pattern(pattern: &BindingPattern, ctx: &mut Ctx) {
 /// element's decorators, key and value (methods, fields, `accessor` fields,
 /// static blocks). Methods reach `walk_function` through the visitor.
 fn walk_class(class: &Class, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
+    if class.r#type == ClassType::ClassExpression {
+        pd_hide_own_name(ctx, class.id.as_ref());
+    }
     oxc_ast_visit::walk::walk_class(&mut GenericWalk { ctx }, class);
+    pop_prop_derived_scope(ctx, mark);
 }
 
 /// A variable declaration: register what it declares (signals, prop-derived
@@ -6077,6 +6108,7 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
         s
     } else { vec![] };
     let outer_depth = enter_component_body(is_component, ctx);
+    pd_hide_own_name(ctx, func.id.as_ref());
     walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
@@ -11007,7 +11039,8 @@ fn build_template_call(
     // Third `_tpl` argument, a bit set: 1 = a component child that may be
     // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`), 4 =
     // rooted at a bare MathML element (see `is_mathml_root_tag`), 8 = behind
-    // something in the root fragment, 64 = rooted at a tag HTML shares with SVG.
+    // something in the root fragment, 64 = rooted at a tag HTML shares with SVG, 128 =
+    // one of these that is built here for a place in HTML.
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -11018,8 +11051,9 @@ fn build_template_call(
     let key_text = late_key_text(el, ctx);
     let is_late = key_text.is_some() || (late && !is_built_here(el, ctx));
     let is_behind = !is_late && late_facts(ctx).behind.contains(&el.span.start);
-    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 })
-        | root_flag(el, ctx);
+    let ns_flag = root_flag(el, ctx);
+    let is_html = !is_late && ns_flag == TPL_PLACED && is_shown_in_html(el, ctx);
+    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 }) | (if is_html { TPL_SHOWN_IN_HTML } else { ns_flag });
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = &key_text {
         flags_arg.push_str(", ");

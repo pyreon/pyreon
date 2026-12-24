@@ -21,7 +21,7 @@ The **[Build an App tutorial](/docs/build-an-app)** walks you from an empty file
 
 Pick the concern you need next — each guide is task-oriented with runnable examples:
 
-- **[Data Fetching & Caching](/docs/guides/data-fetching)** — server data with `@pyreon/query`
+- **[Load and change data](/docs/guides/data-fetching)** — which tool to use, and a list from an API with `@pyreon/query`
 - **[Client-Side Routing](/docs/guides/routing)** — pages, params, loaders, guards
 - **[Forms & Validation](/docs/guides/forms)** — reactive fields, schema validation
 - **[Global State Management](/docs/guides/state-management)** — stores & structured models

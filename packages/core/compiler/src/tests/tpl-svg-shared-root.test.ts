@@ -116,6 +116,84 @@ describe('_tpl shared-tag roots and contexts (compile-time, #5285)', () => {
   })
 })
 
+describe('an element in a variable that is shown in a <foreignObject>', () => {
+  const link = '<a href={url(1)}>t</a>'
+  const inHtml = (shown: string): string => `<foreignObject><div>${shown}</div></foreignObject>`
+  /** The flags of the templates that are rooted at the element, in both backends. */
+  const flagsOf = (setup: string, shown: string): (string | null)[] => {
+    const src = `import { url, o, on, items, keep, Card } from './x'\nexport const In = () => { ${setup}; return ${shown} }`
+    const out = js(src)
+    const r = rust(src)
+    if (r !== null) expect(r).toBe(out)
+    const roots = Array.from(out.matchAll(/_tpl\("<([a-z]+)/gi), (m) => m[1] as string)
+
+    return tplFlags(out).filter((_, i) => ['a', 'title', 'font'].includes(roots[i] as string))
+  }
+
+  it.each([
+    ['a with a call', link],
+    ['a with a property', '<a href={o.u}>t</a>'],
+    ['a with a call as its text', '<a href="#f">{url(1)}</a>'],
+    ['title with a call', '<title id={url(1)}>x</title>'],
+    ['title with a property', '<title id={o.u}>x</title>'],
+    ['font with a call', '<font id={url(1)}>x</font>'],
+  ])('is HTML: %s', (_, element) => {
+    expect(flagsOf(`const el = ${element}`, inHtml('{el}'))).toEqual(['128'])
+  })
+
+  it.each([
+    ['with a type', `const el = (${link} as unknown)`, inHtml('{el}'), 1],
+    ['a condition', `const el = on ? ${link} : null`, inHtml('{el}'), 1],
+    ['both sides of a condition', `const el = on ? ${link} : <a href={url(2)}>u</a>`, inHtml('{el}'), 2],
+    ['behind `&&`', `const el = on && ${link}`, inHtml('{el}'), 1],
+    ['a list', `const el = [${link}, null, ${link}]`, inHtml('{el}'), 2],
+    ['rows', `const el = items.map((i) => ${link})`, inHtml('{el}'), 1],
+    ['rows with a body', `const el = items?.map(function (i) { const n = i; return ${link} })`, inHtml('{el}'), 1],
+    ['read in a function there', `const el = ${link}`, inHtml('{() => on && el}'), 1],
+    ['a prop there', `const el = ${link}`, inHtml('<Card icon={el} />'), 1],
+    ['in two of them', `const el = ${link}`, `<g>${inHtml('{el}')}${inHtml('{el}')}</g>`, 1],
+    ['in one that is in a variable too', `const el = ${link}; const box = ${inHtml('{el}')}`, '<g>{box}</g>', 1],
+    ['in a tag of MathML with HTML in it', `const el = ${link}`, '<mrow><mtext>{el}</mtext></mrow>', 1],
+    ['in a <div> that is in a variable', `const el = ${link}; const box = <div>{el}</div>`, '<foreignObject>{box}</foreignObject>', 1],
+    ['in two of these', `const el = ${link}; const box = <p>{el}</p>; const all = <div>{box}</div>`, '<foreignObject>{all}</foreignObject>', 1],
+    ['shown only when it is there', `const el = on && ${link}`, `<g>{el && ${inHtml('{el}')}}</g>`, 1],
+    ['asked with a second condition', `const el = on && ${link}`, `<g>{o.u && el && ${inHtml('{el}')}}</g>`, 1],
+    ['asked in a `?:`', `const el = on ? ${link} : null`, `<g>{el ? ${inHtml('{el}')} : null}</g>`, 1],
+    ['asked in an `if`', `const el = on ? ${link} : null; if (!el) return null`, inHtml('{el}'), 1],
+  ])('is HTML: %s', (_, setup, shown, count) => {
+    expect(flagsOf(setup, shown)).toEqual(Array.from({ length: count }, () => '128'))
+  })
+
+  it.each([
+    ['one use is outside', `const el = ${link}`, `<g>{el}${inHtml('{el}')}</g>`],
+    ['an <svg> in the <foreignObject>', `const el = ${link}`, '<foreignObject><svg>{el}</svg></foreignObject>'],
+    ['no <foreignObject>', `const el = ${link}`, '<g>{el}</g>'],
+    ['an attribute of the <foreignObject>', `const el = ${link}`, '<foreignObject data-x={el}><div /></foreignObject>'],
+    ['it is not used', `const el = ${link}`, inHtml('x')],
+    ['a <g> that is in a variable', `const el = ${link}; const box = <g>{el}</g>`, inHtml('{box}')],
+    ['it is only asked about', `const el = ${link}`, `<g>{el && ${inHtml('x')}}</g>`],
+    ['`||` shows it', `const el = ${link}`, `<g>{el || ${inHtml('{el}')}}</g>`],
+    ['a condition with a call reads it', `const el = ${link}`, `<g>{keep(el) && ${inHtml('{el}')}}</g>`],
+    ['it is given away', `const el = ${link}; keep(el)`, inHtml('{el}')],
+    ['it gets another name', `const el = ${link}; const other = el`, inHtml('{other}')],
+    ['it gets another value', `let el = ${link}; if (on) el = null`, inHtml('{el}')],
+    ['the list changes', `const el = [${link}]; el.push(null)`, inHtml('{el}')],
+    ['the name is another variable there', `const el = ${link}`, `<g>{el}{items.map((el) => ${inHtml('{el}')})}</g>`],
+  ])('stays with the place of the component: %s', (_, setup, shown) => {
+    expect(flagsOf(setup, shown)).toEqual(['64'])
+  })
+
+  it('stays with the place of the component: it is declared twice', () => {
+    const src = `import { url } from './x'\nexport const In = () => { var el = ${link}; var el = null; return ${inHtml('{el}')} }`
+    // Only the flag: the backends show such a variable with two different helpers.
+    for (const out of [js(src), rust(src)]) if (out !== null) expect(tplFlags(out)).toEqual(['64', '2'])
+  })
+
+  it('one that is built at its mount keeps its flags', () => {
+    expect(flagsOf('const el = <a href="#1">t</a>', inHtml('{el}'))).toEqual(['65'])
+  })
+})
+
 describe('the calls that hold a baked shared-tag root (#5285)', () => {
   it('an arm of `_cond` is a function that builds it, not a string', () => {
     const src = 'import { signal } from "@pyreon/reactivity"; export const C = () => { const on = signal(true); return <a>{on() ? <title>x</title> : <b>y</b>}</a> }'

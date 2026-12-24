@@ -46,7 +46,7 @@ describe('useWindowResize', () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, value: 1024 })
     Object.defineProperty(window, 'innerHeight', { writable: true, value: 768 })
 
-    const size = useWindowResize(200)
+    const size = useWindowResize({ debounceMs: 200 })
     mountCallbacks.forEach((cb) => {
       cb()
     })
@@ -69,7 +69,7 @@ describe('useWindowResize', () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, value: 1024 })
     Object.defineProperty(window, 'innerHeight', { writable: true, value: 768 })
 
-    const size = useWindowResize(100)
+    const size = useWindowResize({ debounceMs: 100 })
     mountCallbacks.forEach((cb) => {
       cb()
     })
@@ -125,7 +125,7 @@ describe('useWindowResize', () => {
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
     Object.defineProperty(window, 'innerWidth', { writable: true, value: 1024 })
 
-    useWindowResize(200)
+    useWindowResize({ debounceMs: 200 })
     mountCallbacks.forEach((cb) => {
       cb()
     })

@@ -184,6 +184,8 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     }
   } else {
     ctx.add(id, buildEntry(input))
+    // The mount hook of an async component never runs: `HeadProvider` has to know that there is something to write.
+    if (ctx.waits) syncDom(ctx)
     onMount(() => {
       syncDom(ctx)
     })

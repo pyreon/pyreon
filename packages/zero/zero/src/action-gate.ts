@@ -27,6 +27,7 @@ import { _actionDeclaringRoute } from './actions-core'
 import type { InternalUrlPage } from './data-endpoint-middleware'
 import { dropEnvelopeHeaders, gateRedirectTarget, REDIRECT_STATUSES } from './data-endpoint-middleware'
 import { safeRedirectLocation } from '@pyreon/router'
+import { stripBase } from './base-path'
 import { ACTION_QUERY_PARAM } from './form'
 
 const ACTION_ENDPOINT_PREFIX = '/_zero/actions/'
@@ -39,16 +40,9 @@ export interface ActionGateRequest {
   page: URL
 }
 
-/** `pathname` without `base` (`''` for none). */
-function withoutBase(pathname: string, base: string): string {
-  if (base === '') return pathname
-  if (pathname === base) return '/'
-  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
-}
-
 /** The action id `url` requests, or `null` when it is not an action request URL. */
 function actionIdOf(url: URL, base: string): string | null {
-  const pathname = withoutBase(url.pathname, base)
+  const pathname = stripBase(url.pathname, { base })
   if (pathname.startsWith(ACTION_ENDPOINT_PREFIX)) return pathname.slice(ACTION_ENDPOINT_PREFIX.length)
 
   return url.searchParams.get(ACTION_QUERY_PARAM)
@@ -91,7 +85,7 @@ export function callerPage(ctx: MiddlewareContext, base: string): URL | null {
   // A path only: it cannot choose the origin, and `?` and `#` are part of it.
   page.pathname = path
   page = _canonicalUrl(page)
-  if (withoutBase(page.pathname, base) === page.pathname && base !== '') return referer
+  if (stripBase(page.pathname, { base }) === page.pathname && base !== '') return referer
   if (actionIdOf(page, base) !== null || referer?.pathname === page.pathname) return referer
 
   return page
@@ -108,7 +102,7 @@ export function actionGateRequest(ctx: MiddlewareContext, base: string, id: stri
   if (id === null || id === '') return null
   if (ctx.req.headers.get(ENHANCED_ACTION_HEADER) !== '1') return null
   const url = ctx.url
-  if (!withoutBase(url.pathname, base).startsWith(ACTION_ENDPOINT_PREFIX)) return { id, page: pageOf(url) }
+  if (!stripBase(url.pathname, { base }).startsWith(ACTION_ENDPOINT_PREFIX)) return { id, page: pageOf(url) }
   const from = callerPage(ctx, base)
   if (from !== null) return { id, page: from }
   const declaring = _actionDeclaringRoute(id)

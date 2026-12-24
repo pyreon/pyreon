@@ -1,5 +1,6 @@
-import { batch, signal } from '@pyreon/reactivity'
+import { batch, isClient, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
+import { _holdsUntil, _isUsed, _loadAgain, _loadWhenBack, _resetUser } from '@pyreon/reactivity/internal'
 import {
   AuthError,
   FLOW_TTL_MS,
@@ -104,12 +105,14 @@ export interface SignOutResult {
    * background (best effort, reported nowhere).
    */
   revoked: boolean
-  /** Why a revocation failed (`network_error`, `provider_unavailable`, `revocation_failed`), or null. */
-  error: AuthError | null
+  /** Why a revocation failed (`network_error`, `provider_unavailable`, `revocation_failed`), or `undefined`. */
+  error: AuthError | undefined
 }
 
 export interface Auth {
   status: Signal<AuthStatus>
+  /** A sign-in is on its way: `status()` is `signingIn`. A `refresh()` keeps the session, so it is not. */
+  pending(): boolean
   tokens: Signal<TokenResponse | null>
   /**
    * The ID token's claims — set only after the token's signature (against the
@@ -121,7 +124,8 @@ export interface Auth {
   claims: Signal<IdTokenClaims | null>
   /** When the access token expires (epoch ms), from `expires_in`; null if the provider did not say. */
   expiresAt: Signal<number | null>
-  error: Signal<AuthError | null>
+  /** What the last sign-in or refresh failed with, or `undefined`. */
+  error: Signal<AuthError | undefined>
   signIn(): Promise<void>
   /**
    * Complete a sign-in from the callback: an absolute URL, or the request's path and query
@@ -137,9 +141,11 @@ export interface Auth {
    */
   refresh(): Promise<void>
   /**
-   * Clear the session (synchronously), revoke its tokens at the provider when it advertises a
-   * `revocation_endpoint` (RFC 7009), and with `endProviderSession` end the provider session too.
-   * Resolves when the provider work is done; local sign-out never fails.
+   * Clear the session (synchronously) and, in a browser, everything else that belongs to the user
+   * in every Pyreon package (`resetScope('user')`). Then revoke the tokens at the provider when it
+   * advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession` end the provider
+   * session too. Resolves when all of that is done, so navigate after it. Rejects only when a
+   * reset failed, after everything else ran, and then loads the page again as a document.
    */
   signOut(opts?: SignOutOptions): Promise<SignOutResult>
   /**
@@ -184,6 +190,7 @@ export function createAuth(opts: AuthOptions): Auth {
       throw new AuthError('redirect_shared', e instanceof Error ? e.message.replace(/^\[Pyreon\] auth: /, '') : String(e))
     }
     disposed = false
+    hold()
   }
   // A tab-scoped store binds flows to the browser by itself. `null` (no binding cookie on this
   // request) is a runtime condition, not a configuration error: the callback fails `unbound_flow`.
@@ -194,7 +201,7 @@ export function createAuth(opts: AuthOptions): Auth {
   const tokens = signal<TokenResponse | null>(null)
   const claims = signal<IdTokenClaims | null>(null)
   const expiresAt = signal<number | null>(null)
-  const error = signal<AuthError | null>(null)
+  const error = signal<AuthError | undefined>(undefined)
   // Bumped by signOut/new attempts so a late async result can never resurrect a session.
   let epoch = 0
   let metaPromise: Promise<OidcMetadata> | undefined
@@ -203,7 +210,7 @@ export function createAuth(opts: AuthOptions): Auth {
   // Every request to the provider runs under this deadline (see RequestOptions).
   const timeoutMs = opts.timeoutMs
   const meta = () =>
-    (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', opts.fetch, { timeoutMs })).then(
+    (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', { fetch: opts.fetch, timeoutMs })).then(
       (m) => {
         metaResolved = m
         return m
@@ -223,7 +230,7 @@ export function createAuth(opts: AuthOptions): Auth {
     if (!m.jwks_uri) {
       throw new AuthError('no_jwks', 'provider returned an id_token but publishes no jwks_uri to verify it')
     }
-    jwks ??= createJwksCache(m, opts.fetch, { ...opts.jwks, timeoutMs: opts.jwks?.timeoutMs ?? timeoutMs })
+    jwks ??= createJwksCache(m, { ...opts.jwks, fetch: opts.jwks?.fetch ?? opts.fetch, timeoutMs: opts.jwks?.timeoutMs ?? timeoutMs })
     return verifyIdToken(idToken, jwks, m, { clientId: opts.client.clientId, ...(nonce === undefined ? {} : { nonce }) })
   }
 
@@ -232,11 +239,12 @@ export function createAuth(opts: AuthOptions): Auth {
   let sessionGen = 0
   const commit = (t: TokenResponse, verified: IdTokenClaims | null) => {
     sessionGen++
+    _isUsed() // Somebody is there now, also without a click.
     batch(() => {
       tokens.set(t)
       claims.set(verified)
       expiresAt.set(typeof t.expires_in === 'number' ? Date.now() + t.expires_in * 1000 : null)
-      error.set(null)
+      error.set(undefined)
       status.set('signedIn')
     })
   }
@@ -292,7 +300,7 @@ export function createAuth(opts: AuthOptions): Auth {
       const current = tokens.peek()
       if (!current?.refresh_token) throw new AuthError('no_refresh_token', 'no refresh token — sign in again')
       const m = await meta()
-      const t = await refreshTokens(m, opts.client, current.refresh_token, opts.fetch, { timeoutMs })
+      const t = await refreshTokens(m, opts.client, current.refresh_token, { fetch: opts.fetch, timeoutMs })
       issued = { m, t }
       // Providers may rotate the refresh token; keep the old one when they don't. A refresh
       // response may omit the ID token (OIDC Core §12.2): the session's identity stays, and its
@@ -359,7 +367,7 @@ export function createAuth(opts: AuthOptions): Auth {
    * also ends the access tokens of its grant — then the access token. Bounded by a timeout, so a
    * provider that never answers cannot hold up the logout redirect. Resolves to the first failure.
    */
-  const revokeHeld = async (m: OidcMetadata, held: TokenResponse): Promise<AuthError | null> => {
+  const revokeHeld = async (m: OidcMetadata, held: TokenResponse): Promise<AuthError | undefined> => {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), REVOKE_TIMEOUT_MS)
     try {
@@ -370,7 +378,7 @@ export function createAuth(opts: AuthOptions): Auth {
         revokeToken(m, opts.client, held.access_token, { tokenTypeHint: 'access_token', fetch: opts.fetch, signal: ctl.signal, timeoutMs }),
       ])
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (!failed) return null
+      if (!failed) return undefined
 
       return failed.reason instanceof AuthError ? failed.reason : new AuthError('unknown', String(failed.reason))
     } finally {
@@ -378,8 +386,36 @@ export function createAuth(opts: AuthOptions): Auth {
     }
   }
 
-  return {
+  /** Back to nobody; an attempt in flight is dropped. */
+  const forget = (): void => {
+    epoch++
+    batch(() => {
+      clear()
+      error.set(undefined)
+      status.set('signedOut')
+    })
+    letGo()
+  }
+
+  // The app may sign out by itself (`resetScope('user')`). Held until `dispose()`, not as long as the object
+  // returned here: an app that keeps only `const { tokens } = createAuth(…)` still shows the user.
+  let release: (() => void) | undefined
+  const hold = (): void => {
+    release ??= _holdsUntil(() => {
+      if (status.peek() !== 'signedOut') forget()
+    })
+  }
+  /** A disposed instance that still has a session is held until the sign-out. */
+  const letGo = (): void => {
+    if (!disposed || status.peek() !== 'signedOut') return
+    release?.()
+    release = undefined
+  }
+  hold()
+
+  const auth: Auth = {
     status,
+    pending: () => status() === 'signingIn',
     tokens,
     claims,
     expiresAt,
@@ -387,7 +423,7 @@ export function createAuth(opts: AuthOptions): Auth {
     async signIn() {
       const my = ++epoch
       status.set('signingIn')
-      error.set(null)
+      error.set(undefined)
       try {
         const m = await meta()
         ensureClaim()
@@ -440,7 +476,7 @@ export function createAuth(opts: AuthOptions): Auth {
         claim.advertise(m.authorization_response_iss_parameter_supported === true)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
         const { code } = parseCallback(href, flow, claim.shared() ? { ...m, authorization_response_iss_parameter_supported: true } : m, binding)
-        const t = await exchangeCode(m, opts.client, flow, code, opts.fetch, { timeoutMs })
+        const t = await exchangeCode(m, opts.client, flow, code, { fetch: opts.fetch, timeoutMs })
         issued = { m, t }
         // An OpenID Connect sign-in ends with an ID token (OIDC Core §3.1.3.3). Without one there
         // is no verified identity and the nonce — what binds the result to this browser — was
@@ -485,40 +521,51 @@ export function createAuth(opts: AuthOptions): Auth {
     dispose() {
       claim.release()
       disposed = true
+      letGo()
     },
-    signOut(o) {
-      const my = ++epoch
+    async signOut(o) {
       const held = tokens.peek()
       const idToken = held?.id_token
+      let cleared = Promise.resolve()
+      // One update: the page leaves with the user, so nothing on it reads the claims of nobody.
       batch(() => {
-        clear()
-        error.set(null)
-        status.set('signedOut')
+        forget()
+        if (isClient) cleared = _resetUser()
       })
+      const my = epoch
       const m = metaResolved
-      const endSession = () => {
+      /** Whether the page goes to the provider. */
+      const endSession = (): boolean => {
         // A sign-in started while the revocation ran owns the page now: do not navigate it away.
-        if (!o?.endProviderSession || !m || my !== epoch) return
+        if (!o?.endProviderSession || !m || my !== epoch) return false
         const url = endSessionUrl(m, {
           ...(idToken ? { idTokenHint: idToken } : {}),
           clientId: opts.client.clientId,
           ...(o.postLogoutRedirectUri ? { postLogoutRedirectUri: o.postLogoutRedirectUri } : {}),
         })
         if (url) opts.redirect(url)
+
+        return url !== null
       }
-      if (!held || o?.revokeTokens === false || !m?.revocation_endpoint) {
-        endSession()
-
-        return Promise.resolve({ revoked: false, error: null })
+      // The revocation after it, because a reset ends the requests in flight.
+      const broken = await cleared.then(() => undefined, (e: unknown) => ({ reason: e }))
+      const canRevoke = !!held && o?.revokeTokens !== false && !!m?.revocation_endpoint
+      const failure = canRevoke ? await revokeHeld(m, held) : undefined
+      let leaves = false
+      try {
+        leaves = endSession()
+      } finally {
+        // The page stays empty: what the failed reset holds may still be there. A document load drops it.
+        if (broken && !leaves && my === epoch) _loadAgain()
+        else if (broken) _loadWhenBack(true)
       }
+      if (broken) throw broken.reason
 
-      return revokeHeld(m, held).then((e) => {
-        endSession()
-
-        return { revoked: e === null, error: e }
-      })
+      return { revoked: canRevoke && failure === undefined, error: failure }
     },
   }
+
+  return auth
 }
 
 /**

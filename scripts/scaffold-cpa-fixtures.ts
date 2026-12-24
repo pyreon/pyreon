@@ -21,7 +21,7 @@
  * the package becomes a private workspace member (`@pyreon/example-<dir>`,
  * `@pyreon/*` deps on `workspace:^`, the repo tsconfig preset, the root
  * LICENSE, no nested `.oxlintrc.json`), plus the declared fixture-only
- * `extraFiles` and `appends`. Never hand-edit a fixture: change the template
+ * `extraFiles`. Never hand-edit a fixture: change the template
  * or the scaffolder, then regenerate.
  *
  * The compat-mode runtime gate (`--compat react|vue|solid|preact`) lives in
@@ -36,18 +36,14 @@
 
 import { spawnSync } from 'node:child_process'
 import {
-  closeSync,
   cpSync,
   existsSync,
-  fstatSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -66,25 +62,7 @@ export interface Fixture {
    * committed fixture, survive a regenerate, and must exist for `--check`.
    */
   extraFiles?: readonly string[]
-  /**
-   * Fixture-only text appended to a scaffolded file, for a behaviour that
-   * has to live in a template-owned module (a route's `revalidate` export).
-   * Applied by both regenerate and `--check`, so the rest of the file still
-   * tracks the template.
-   */
-  appends?: Readonly<Record<string, string>>
 }
-
-/** `revalidate` must be a route-module export; verify-modes reads its ISR manifest. */
-const BLOG_REVALIDATE = `
-/**
- * Fixture-only (scripts/scaffold-cpa-fixtures.ts): build-time ISR, every hour.
- * The SSG plugin writes this value into \`dist/_pyreon-revalidate.json\` for
- * every prerendered post URL; verify-modes asserts those entries.
- * Must be an inline literal: the build-time extractor does not follow identifiers.
- */
-export const revalidate = 3600
-`
 
 export const FIXTURES: readonly Fixture[] = [
   {
@@ -97,9 +75,8 @@ export const FIXTURES: readonly Fixture[] = [
     dir: 'fixtures/cpa/blog',
     args: ['--template', 'blog', '--adapter', 'static', '--yes'],
     // e2e/cpa-blog.spec.ts (catch-all streaming route) and the verify-modes
-    // cpa-pw-blog cells (404.html, the ISR revalidate handler).
-    extraFiles: ['src/routes/api/_pyreon-revalidate.ts', 'src/routes/api/echo/[...path].ts'],
-    appends: { 'src/routes/blog/[slug].tsx': BLOG_REVALIDATE },
+    // cpa-pw-blog cells (404.html).
+    extraFiles: ['src/routes/api/echo/[...path].ts'],
   },
   {
     name: 'cpa-pw-dash',
@@ -198,25 +175,6 @@ export function scaffoldFixture(fixture: Fixture, parent: string): string {
   }
   const dir = join(parent, fixture.name)
   toWorkspaceFixture(dir, fixture.name, readFileSync(join(REPO_ROOT, 'LICENSE'), 'utf8'))
-  for (const [file, text] of Object.entries(fixture.appends ?? {})) {
-    const path = join(dir, file)
-    // One open, no exists-then-write window: append to the file the
-    // scaffolder just wrote, and fail loudly when it no longer writes it.
-    let fd: number
-    try {
-      fd = openSync(path, 'r+') // never creates: a missing file is ENOENT
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      throw new Error(
-        `[scaffold-cpa-fixtures] ${fixture.name}: the template no longer emits ${file}, which the fixture appends to. Move the append to the file that now owns that route.`,
-      )
-    }
-    try {
-      writeSync(fd, text, fstatSync(fd).size)
-    } finally {
-      closeSync(fd)
-    }
-  }
   return dir
 }
 

@@ -297,3 +297,27 @@ describe('defineAsyncComponent — timers are released (leak class I)', () => {
     }
   })
 })
+
+describe('defineAsyncComponent — removed while a <Suspense> waits for it', () => {
+  it.each(['function', 'jsx'])('the page is there, and one that comes back is waited for once (%s child)', async (how) => {
+    const d = deferred()
+    const A = defineAsyncComponent(() => d.promise)
+    const child = () => (how === 'jsx' ? jsx(A as ComponentFn, {}) : h(A as ComponentFn, {}))
+    const on = ref(true)
+    const { c, dispose } = mountIn(
+      h(Suspense as ComponentFn, { fallback: h('i', null, 'wait') }, h('main', null, () => (on.value ? child() : h('u', null, 'next')))),
+    )
+    await tick()
+    expect(c.textContent).toBe('wait')
+    on.value = false
+    await tick()
+    expect(c.textContent).toBe('next')
+    on.value = true
+    await tick()
+    expect(c.textContent).toBe('wait')
+    d.resolve({ default: Loaded })
+    await tick()
+    expect(c.textContent).toBe('loaded')
+    dispose()
+  })
+})

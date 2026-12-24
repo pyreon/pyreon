@@ -1,9 +1,9 @@
 /** @jsxImportSource @pyreon/core */
-import type { VNodeChild } from '@pyreon/core'
+import type { VNodeChild, ColorModeInput } from '@pyreon/core'
 import { ColorModeProvider, h, onMount, useColorMode } from '@pyreon/core'
 import { computed, effect, signal } from '@pyreon/reactivity'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
-import { PyreonUI, type ThemeModeInput } from '@pyreon/ui-core'
+import { PyreonUI } from '@pyreon/ui-core'
 import '@pyreon/unistyle'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 const theme = { rootSize: 16, breakpoints: { xs: 0 } }
 
-const ui = (mode: ThemeModeInput | (() => ThemeModeInput), ...children: VNodeChild[]) =>
+const ui = (mode: ColorModeInput | (() => ColorModeInput), ...children: VNodeChild[]) =>
   h(PyreonUI, { theme, mode }, ...children)
 
 let warn: MockInstance<typeof console.warn>
@@ -33,7 +33,7 @@ describe('useColorMode below PyreonUI', () => {
 
       return h('button', { onClick: () => seen.push(mode()) }, 'x')
     }
-    const mode = signal<ThemeModeInput>('dark')
+    const mode = signal<ColorModeInput>('dark')
     const { container, unmount } = mountInBrowser(ui(() => mode(), h(Button, null)))
     const button = container.querySelector('button')!
     button.click()
@@ -65,7 +65,7 @@ describe('the warning for a call without a component', () => {
 
       return h('p', { title: () => useColorMode()() }, () => useColorMode()(), ' ', () => inComputed())
     }
-    const mode = signal<ThemeModeInput>('dark')
+    const mode = signal<ColorModeInput>('dark')
     // Without a provider first: there is a component, so the call is right.
     mountInBrowser(h(App, null)).unmount()
     seen.length = 0

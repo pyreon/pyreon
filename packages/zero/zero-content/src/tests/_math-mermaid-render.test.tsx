@@ -2,12 +2,11 @@
  * `<Math>` and `<Mermaid>` — the two lazy renderers with a graceful
  * fallback.
  *
- * Both take an OPTIONAL peer (`katex`, `mermaid`), import it at runtime
- * so a bundler never tries to resolve it, and fall back to showing the
- * source when it is absent. The fallback is the point: a docs site
- * without katex installed should show `E = mc^2` as code, not a blank
- * space and not a build failure. Everything about that path is silent,
- * which is why it needs assertions.
+ * Both take an OPTIONAL peer (`katex`, `mermaid`), load it on demand,
+ * and fall back to showing the source when it is absent. The fallback is
+ * the point: a docs site without katex installed should show `E = mc^2`
+ * as code, not a blank space and not a build failure. In development the
+ * console says what to install; a built site is silent.
  *
  * Two arms matter beyond the happy path.
  *
@@ -41,8 +40,41 @@ function render(node: unknown): { host: HTMLElement; unmount: () => void } {
 
 afterEach(() => {
   document.body.innerHTML = ''
-  vi.resetModules()
+  vi.doUnmock('katex')
+  vi.doUnmock('mermaid')
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
+})
+
+describe('the console says why a page shows a source', () => {
+  // First in this file: each library is named once for as long as the page lives.
+  it('names a missing library once, with the line that installs it, and only in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubEnv('NODE_ENV', 'production')
+    render(<MathComponent>{'x'}</MathComponent>)
+    await flush()
+    expect(warn).not.toHaveBeenCalled()
+
+    vi.stubEnv('NODE_ENV', 'development')
+    render(<MathComponent>{'x'}</MathComponent>)
+    render(<MathComponent>{'y'}</MathComponent>)
+    render(<Mermaid>{'graph TD'}</Mermaid>)
+    await flush()
+    expect(warn.mock.calls.map(([message]) => message).sort()).toEqual([
+      '[Pyreon] <Math> shows its source, because "katex" could not be loaded. Install it: bun add katex',
+      '[Pyreon] <Mermaid> shows its source, because "mermaid" could not be loaded. Install it: bun add mermaid',
+    ])
+  })
+
+  it('passes on what Mermaid says about a diagram', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = new Error('Parse error on line 2')
+    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: () => Promise.reject(error) } }))
+    const { host } = render(<Mermaid>{'graph TD\n  A -> '}</Mermaid>)
+    await flush()
+    expect(warn).toHaveBeenCalledWith('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error)
+    expect(host.querySelector('.pyreon-mermaid__source')?.textContent).toContain('A ->')
+  })
 })
 
 describe('both components fall back to the SOURCE when the peer is absent', () => {
@@ -160,29 +192,22 @@ describe('classes reflect the authored options', () => {
 })
 
 describe('KaTeX is called with trust DISABLED', () => {
-  it('passes trust: false and throwOnError: false at the call site', async () => {
-    // Asserted against the SOURCE, not by execution, and deliberately so:
-    // the specifier is assembled at runtime (`const specifier = 'katex'`)
-    // precisely so no bundler resolves it — which also puts it beyond
-    // `vi.doMock`, since there is no static specifier to intercept. A
-    // weaker lock than a call assertion, and the honest one available.
-    //
-    // It is worth having because the decision is security-relevant and
-    // silent: KaTeX emits MathML, which Pyreon's sanitized `innerHTML`
-    // allowlist does not cover, so the output goes through
-    // `dangerouslySetInnerHTML` and KaTeX's own gate is the only thing
-    // between `\\href{javascript:…}` in a markdown file and a live link.
-    // Relying on the library default would move that into a dependency's
-    // changelog.
-    const fs = await import('node:fs/promises')
-    const path = await import('node:path')
-    const src = await fs.readFile(
-      path.join(process.cwd(), 'src', 'components', 'Math.tsx'),
-      'utf8',
-    )
-    expect(src, 'the render call must exist to be constrained').toContain('renderToString(source')
-    expect(src).toMatch(/trust:\s*false/)
-    expect(src).toMatch(/throwOnError:\s*false/)
-    expect(src, 'display mode follows the authored form').toMatch(/displayMode:\s*!props\.inline/)
+  it('passes trust: false and throwOnError: false', async () => {
+    // Security-relevant and silent: KaTeX emits MathML, which Pyreon's
+    // sanitized `innerHTML` allowlist does not cover, so the output goes
+    // through `dangerouslySetInnerHTML` and KaTeX's own gate is the only
+    // thing between `\\href{javascript:…}` in a markdown file and a live
+    // link. Relying on the library default would move that into a
+    // dependency's changelog.
+    const renderToString = vi.fn(() => '<b>formula</b>')
+    vi.doMock('katex', () => ({ default: { renderToString } }))
+    const { host } = render(<MathComponent>{'a^2'}</MathComponent>)
+    render(<MathComponent inline>{'b^2'}</MathComponent>)
+    await flush()
+    expect(host.querySelector('.pyreon-math__rendered b')?.textContent).toBe('formula')
+    expect(renderToString.mock.calls).toEqual([
+      ['a^2', { displayMode: true, throwOnError: false, trust: false }],
+      ['b^2', { displayMode: false, throwOnError: false, trust: false }],
+    ])
   })
 })

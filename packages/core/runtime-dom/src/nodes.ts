@@ -1552,7 +1552,7 @@ function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: Ef
     else _abortOwnerFrame(ownerFrame)
     // A half-filled collector must never be handed to the next row: it is
     // stopped and not returned to the pool.
-    collector.stop()
+    collector.dispose()
     throw err
   } finally {
     setCurrentScope(prev)
@@ -1568,9 +1568,9 @@ function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: Ef
 /** Chain a row scope's stop in front of the row's own cleanup. */
 function withRowScope(scope: EffectScope | null, cleanup: Cleanup | null): Cleanup | null {
   if (scope === null) return cleanup
-  if (cleanup === null) return () => scope.stop()
+  if (cleanup === null) return () => scope.dispose()
   return () => {
-    scope.stop()
+    scope.dispose()
     cleanup()
   }
 }

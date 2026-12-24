@@ -23,6 +23,7 @@ export {
 } from './compat-aliases'
 export { _handleSsrRequest, _requestUrlFromTarget } from './dev-ssr'
 export { _isTruthyEnv } from './env'
+export { installedPyreonPackages } from './installed-packages'
 export { _computeLineStarts, _offsetToLineCol } from './line-col'
 export {
   buildLpihClientScript,
@@ -30,4 +31,6 @@ export {
   resolveLpihCachePath,
   writeLpihCacheFile,
 } from './lpih-bridge'
+export { dependencyMatches, treeMatches } from './project-files'
 export { isPyreonPackageFile } from './pyreon-package-file'
+export { USERS_FLAG } from './users-flag'

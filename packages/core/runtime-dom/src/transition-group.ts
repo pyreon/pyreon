@@ -26,13 +26,13 @@ export interface TransitionGroupProps<T = unknown> {
   /**
    * List source (full-animation API): an accessor or an array. The compiler
    * turns `items={list}` / `items={list()}` into a reactive prop that already
-   * reads the array, so both shapes stay reactive. When provided, `keyFn` +
+   * reads the array, so both shapes stay reactive. When provided, `by` +
    * `render` drive the per-item enter/leave/FLIP animation. Omit it (and pass
    * `children` instead) for the plain-container shape — see `children`.
    */
   items?: readonly T[] | (() => readonly T[])
   /** Stable key extractor (required with `items`) */
-  keyFn?: (item: T, index: number) => string | number
+  by?: (item: T, index: number) => string | number
   /**
    * Render a single DOM-element VNode for each item (required with `items`).
    * Must return a VNode whose `type` is a string (e.g. "div", "li") so
@@ -47,7 +47,7 @@ export interface TransitionGroupProps<T = unknown> {
    * (`<TransitionGroup><For/></TransitionGroup>` → SwiftUI VStack + `.animation`
    * / Compose `animateContentSize`), so one `.tsx` renders on web + iOS +
    * Android. Per-item CSS enter/leave is a no-op in this mode (the wrapped
-   * list owns its rows); use the `items`/`keyFn`/`render` API for that.
+   * list owns its rows); use the `items`/`by`/`render` API for that.
    */
   children?: VNodeChild
   // Lifecycle callbacks
@@ -89,7 +89,7 @@ type ItemEntry = {
  *   tag: "ul",
  *   name: "list",
  *   items,
- *   keyFn: (item) => item.id,
+ *   by: (item) => item.id,
  *   render: (item) => h("li", { class: "item" }, item.id),
  * })
  *
@@ -117,12 +117,12 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     const items = props.items
     return (typeof items === 'function' ? items() : items) ?? []
   }
-  const keyFn = props.keyFn
+  const keyFn = props.by
   const render = props.render
   if (!keyFn || !render) {
     if (process.env.NODE_ENV !== 'production') {
       console.warn(
-        '[Pyreon] <TransitionGroup items={...}> also needs `keyFn` and `render`; ' +
+        '[Pyreon] <TransitionGroup items={...}> also needs `by` and `render`; ' +
           'rendering children as a plain container instead.',
       )
     }

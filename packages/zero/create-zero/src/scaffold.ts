@@ -75,7 +75,7 @@ export async function scaffold(config: ProjectConfig): Promise<void> {
 /** On the list of posts, and only with the feature that brings the page it leads to. */
 const NEW_POST_LINK = `
         <Link
-          href="/posts/new"
+          to="/posts/new"
           class="btn"
           style="margin-top: var(--space-md);"
         >

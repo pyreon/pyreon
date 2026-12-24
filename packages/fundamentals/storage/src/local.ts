@@ -1,14 +1,16 @@
-import { signal, wrapSignal } from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
 import {
+  addSignal,
   getEntriesByBackend,
   getEntry,
   type RegistryEntry,
   releaseWithOwner,
   retainEntry,
-  setEntry,
   warnIfOptionsDiffer,
 } from './registry'
 import type { StorageOptions, StorageSignal } from './types'
+import { _removeUserKey } from '@pyreon/reactivity/internal'
+import { claim } from './user-data'
 import { attempt, deserialize, getWebStorage, isBrowser, serialize } from './utils'
 
 // ─── Cross-tab sync ──────────────────────────────────────────────────────────
@@ -58,8 +60,7 @@ function onStorageEvent(e: StorageEvent): void {
 // removal made in the other tab (the default gets re-written) and makes two tabs
 // on different `version`s re-serialize each other's value forever.
 function applyInbound(entry: RegistryEntry, value: unknown): void {
-  /* v8 ignore next — every local entry registers `applyExternal` (createStorageSignal) */
-  if (entry.applyExternal) entry.applyExternal(value)
+  entry.applyExternal(value)
 }
 
 function retainStorageListener(): void {
@@ -184,19 +185,7 @@ export function useStorage<T>(
     return existing.signal
   }
 
-  const storage = getWebStorage('local')
-
-  // Read initial value from storage
-  let initialValue = defaultValue
-  /* v8 ignore next — defensive null storage guard */
-  if (storage) {
-    const raw = storage.getItem(key)
-    if (raw !== null) {
-      initialValue = deserialize(raw, defaultValue, options)
-    }
-  }
-
-  const sig = signal<T>(initialValue)
+  const sig = signal<T>(readWeb('local', key, defaultValue, options))
 
   // Create the storage signal by extending the base signal
   const storageSig = createStorageSignal(sig, key, defaultValue, 'local', options)
@@ -204,6 +193,15 @@ export function useStorage<T>(
   releaseWithOwner('local', key, releaseStorageListener)
 
   return storageSig
+}
+
+/** The value stored under `key`, or the default. */
+export function readWeb<T>(backend: 'local' | 'session', key: string, defaultValue: T, options?: StorageOptions<T>): T {
+  const storage = getWebStorage(backend)
+  const raw = storage?.getItem(key) ?? null
+  if (raw === null || !claim(storage, ['key', key], options, () => _removeUserKey(storage!, key))) return defaultValue
+
+  return deserialize(raw, defaultValue, options)
 }
 
 // ─── Storage Signal Factory ──────────────────────────────────────────────────
@@ -221,6 +219,8 @@ export function createStorageSignal<T>(
 ): StorageSignal<T> {
   const storage = getWebStorage(backend)
 
+  const removeStored = (): void => _removeUserKey(storage!, key)
+
   // Persist the value NOW (synchronous serialize + setItem).
   const writeNow = (value: T): void => {
     /* v8 ignore next — defensive null storage guard */
@@ -228,7 +228,7 @@ export function createStorageSignal<T>(
     // Storage full or blocked — the signal still updates and the previously
     // stored value stays in storage (reads keep returning it on the next
     // load); the failure reaches `onError` so quota problems aren't silent.
-    attempt(options, () => storage.setItem(key, serialize(value, options)))
+    attempt(options, () => claim(storage, ['key', key], options, removeStored, () => storage.setItem(key, serialize(value, options))))
   }
 
   // Opt-in write coalescing (localStorage/sessionStorage). The signal updates
@@ -253,7 +253,7 @@ export function createStorageSignal<T>(
     if (!hasPending) return
     hasPending = false
     pendingFlushes.delete(flush)
-    writeNow(pendingValue)
+    if (!entry.isClosed(true)) writeNow(pendingValue)
   }
 
   const scheduleWrite = (value: T): void => {
@@ -276,31 +276,16 @@ export function createStorageSignal<T>(
     pendingFlushes.delete(flush)
   }
 
-  // `wrapSignal` (from @pyreon/reactivity) delegates reads (incl. `.direct` +
-  // `_v` for the compiler's `_bindText` fast path) to the SHARED base `sig` and
-  // routes writes through our persist function; `.update` defaults to
-  // `set(fn(peek()))`. Each call returns a distinct facade, so per-consumer
-  // `.remove()` refcounting works over the shared base.
-  const storageSig = wrapSignal(sig, {
-    set: (value: T) => {
-      sig.set(value)
-      if (debounceMs > 0) scheduleWrite(value)
-      else writeNow(value)
-    },
-  }) as unknown as StorageSignal<T>
+  const write = (value: T): void => {
+    if (debounceMs > 0) scheduleWrite(value)
+    else writeNow(value)
+  }
 
-  // `.remove()` deletes the stored value and resets the shared signal to its
-  // default. It does NOT end the binding (#4381): the registry entry and the
-  // cross-tab listener stay, so a later `.set()` persists again and another
-  // tab's write still arrives. Releasing them here used to leave every consumer
-  // that kept using the key holding a dead signal. The binding is released on
-  // its lifecycle path instead: the owner scope's disposal (`releaseWithOwner`).
-  storageSig.remove = () => {
-    cancelPending()
-    sig.set(defaultValue)
+  const remove = (): void => {
+    applyExternal(defaultValue)
     /* v8 ignore next — defensive null storage guard */
     if (!storage) return
-    attempt(options, () => storage.removeItem(key))
+    attempt(options, removeStored)
   }
 
   // Inbound cross-tab value: update the shared base signal only, and drop any
@@ -311,7 +296,7 @@ export function createStorageSignal<T>(
     sig.set(value)
   }
 
-  setEntry(backend, key, storageSig, defaultValue, options, applyExternal)
+  const entry = addSignal(backend, key, sig, defaultValue, options, { write, remove, applyExternal })
 
-  return storageSig
+  return entry.signal
 }

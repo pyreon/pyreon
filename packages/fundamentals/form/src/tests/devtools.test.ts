@@ -8,10 +8,11 @@ import {
   unregisterForm,
 } from '../devtools'
 import { _resetDevtools } from '../internal'
+import { useForm } from '../use-form'
 
 // Minimal form-like object for testing (avoids needing the full useForm + DOM)
 function createMockForm(values: Record<string, unknown>) {
-  const isSubmitting = signal(false)
+  const pending = signal(false)
   const isValid = computed(() => true)
   const isDirty = signal(false)
   const submitCount = signal(0)
@@ -19,7 +20,7 @@ function createMockForm(values: Record<string, unknown>) {
   return {
     values: () => ({ ...values }),
     errors: () => ({}),
-    isSubmitting,
+    pending,
     isValid,
     isDirty,
     submitCount,
@@ -27,6 +28,25 @@ function createMockForm(values: Record<string, unknown>) {
 }
 
 afterEach(() => _resetDevtools())
+
+describe('onFormChange with listeners that change the listeners', () => {
+  test('calls one that subscribes again once per change', () => {
+    let calls = 0
+    let stop = () => {}
+    const again = () => {
+      if (++calls > 20) throw new Error('more than 20 calls')
+      stop()
+      stop = onFormChange(again)
+    }
+    stop = onFormChange(again)
+
+    registerForm('login', createMockForm({}))
+    expect(calls).toBe(1)
+    unregisterForm('login')
+    expect(calls).toBe(2)
+    stop()
+  })
+})
 
 describe('form devtools', () => {
   test('getActiveForms returns empty initially', () => {
@@ -63,10 +83,23 @@ describe('form devtools', () => {
     expect(snapshot).toBeDefined()
     expect(snapshot!.values).toEqual({ email: 'test@test.com' })
     expect(snapshot!.errors).toEqual({})
-    expect(snapshot!.isSubmitting).toBe(false)
+    expect(snapshot!.pending).toBe(false)
     expect(snapshot!.isValid).toBe(true)
     expect(snapshot!.isDirty).toBe(false)
     expect(snapshot!.submitCount).toBe(0)
+  })
+
+  test('getFormSnapshot reads every field of a real useForm() result', () => {
+    const form = useForm({ initialValues: { email: 'a@b.c' }, onSubmit: () => {} })
+    registerForm('real', form)
+    expect(getFormSnapshot('real')).toEqual({
+      values: { email: 'a@b.c' },
+      errors: {},
+      pending: false,
+      isValid: true,
+      isDirty: false,
+      submitCount: 0,
+    })
   })
 
   test('getFormSnapshot handles form with non-function properties', () => {
@@ -75,7 +108,7 @@ describe('form devtools', () => {
     const plainForm = {
       values: 'not-a-function',
       errors: 42,
-      isSubmitting: true,
+      pending: true,
       isValid: null,
       isDirty: undefined,
       submitCount: 'five',
@@ -85,7 +118,7 @@ describe('form devtools', () => {
     expect(snapshot).toBeDefined()
     expect(snapshot!.values).toBeUndefined()
     expect(snapshot!.errors).toBeUndefined()
-    expect(snapshot!.isSubmitting).toBeUndefined()
+    expect(snapshot!.pending).toBeUndefined()
     expect(snapshot!.isValid).toBeUndefined()
     expect(snapshot!.isDirty).toBeUndefined()
     expect(snapshot!.submitCount).toBeUndefined()

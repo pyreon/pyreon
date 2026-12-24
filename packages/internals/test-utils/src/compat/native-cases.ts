@@ -1,9 +1,22 @@
 /* oxlint-disable max-lines-per-function -- one list of cases: a layer runs them all with one call */
 /** Components of a layer below components of Pyreon, on a server's page, and with signals. */
 import type { ComponentFn, ErrorBoundary, VNode, VNodeChild } from '@pyreon/core'
-import { createContext, For, Match, nativeCompat, onMount, onUnmount, Portal, provide, Show, Switch } from '@pyreon/core'
+import {
+  createContext,
+  For,
+  h as coreH,
+  Match,
+  nativeCompat,
+  onMount,
+  onUnmount,
+  Portal,
+  provide,
+  Show,
+  Switch,
+  UserScope,
+} from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
-import { computed, effect, signal } from '@pyreon/reactivity'
+import { computed, effect, resetScope, signal } from '@pyreon/reactivity'
 import { KeepAlive, Transition } from '@pyreon/runtime-dom'
 import type { FunctionComponent } from '@pyreon/runtime-dom/compat'
 import { renderToString } from '@pyreon/runtime-server'
@@ -20,7 +33,7 @@ export interface PyreonParts {
 }
 
 export function nativeCases(layer: CompatLayer & PyreonParts): void {
-  const { act, createPortal, ErrorBoundary, h, hydrate, memo, root, Suspense, useEffect, useState } = layer
+  const { act, createPortal, ErrorBoundary, h, hydrate, memo, root, Suspense, useEffect, useRef, useState } = layer
   const { page, a, div, html, show } = stage(layer)
 
   describe('a component keeps its instance below a component of Pyreon', () => {
@@ -272,6 +285,141 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
       expect(caught).toBe(error)
     })
 
+    describe('a prop that has changed', () => {
+      type Values = Record<string, unknown>
+      type View = (props: Values) => VNodeChild
+      const live = (read: () => unknown) => read as unknown as VNodeChild
+      /** Shows what `view` gives, and `a1` as long as it is the first setup. */
+      const shows = (view: View): ComponentFn =>
+        nativeCompat(((props: Values) => h('p', null, view(props), ' ', live(() => props.children))) as unknown as ComponentFn)
+      const isOpen = signal(false)
+
+      class Point {
+        constructor(readonly x: number) {}
+      }
+      const One = () => 'one'
+      const Two = () => 'two'
+      const icon = (name: string) => () => h('b', null, name)
+      const marked = (name: string) => Object.assign((v: unknown) => `${name}${String(v)}`, { displayName: name })
+
+      it.each<[string, View, ((n: number) => Values)[], string[]]>([
+        ['read in the setup: another one', (p) => String(p.v), [() => ({ v: 'x' }), () => ({ v: 'x' }), () => ({ v: 'y' })],
+          ['x a1', 'x a1', 'y a2']],
+        ['followed: the same one', (p) => live(() => p.v), [() => ({ v: 'x' }), () => ({ v: 'y' })], ['x a1', 'y a1']],
+        ['read in the setup and followed: the same one', (p) => {
+          void p.v
+
+          return live(() => p.v)
+        }, [() => ({ v: 'x' }), () => ({ v: 'y' })], ['x a1', 'y a1']],
+        ['followed by an effect that is over: another one', (p) => {
+          const first = p.v
+          effect(() => void p.v).dispose()
+
+          return String(first)
+        }, [() => ({ v: 'x' }), () => ({ v: 'y' })], ['x a1', 'y a2']],
+        ['not read: the same one', () => 'z', [() => ({ v: 'x' }), () => ({ v: 'y' })], ['z a1', 'z a1']],
+        ['goes and comes back', (p) => String(p.v), [() => ({ v: 'x' }), () => ({}), () => ({ v: 'x' })],
+          ['x a1', 'undefined a2', 'x a3']],
+        ['an equal object, at any depth', (p) => JSON.stringify(p.v),
+          [0, 0, 1].map((x) => () => ({ v: { a: [{ x }], at: new Date(0) } })),
+          [0, 0, 1].map((x, i) => `${JSON.stringify({ a: [{ x }], at: new Date(0) })} a${i === 2 ? 2 : 1}`)],
+        ['an object with a class is itself only', (p) => String((p.v as Point).x),
+          [() => ({ v: new Point(1) }), () => ({ v: new Point(2) })], ['1 a1', '2 a2']],
+        ['a function of each render, called later', (p) => {
+          const { format } = p as { format: (v: string) => string }
+
+          return live(() => format('v'))
+        }, [0, 1, 2].map((n) => () => ({ format: (v: string) => v + n })), ['v0 a1', 'v1 a1', 'v2 a1']],
+        ['a function of each render, called in the setup', (p) => (p.format as (v: string) => string)('v'),
+          [0, 1].map((n) => () => ({ format: (v: string) => v + n })), ['v0 a1', 'v1 a2']],
+        ['a function of each render in an object', (p) => String((p.actions as { go: () => number }).go()),
+          [0, 1].map((n) => () => ({ actions: { go: () => n } })), ['0 a1', '1 a2']],
+        ['the same function in an object', (p) => (p.actions as { go: () => string }).go(),
+          [0, 1].map(() => () => ({ actions: { go: One } })), ['one a1', 'one a1']],
+        ['a component that a factory made', (p) => h(p.icon as ComponentFn),
+          ['x', 'y'].map((name) => () => ({ icon: icon(name) })), ['x a1', 'y a1']],
+        ['a component that a factory made, in an element of Pyreon', (p) => coreH(p.icon as ComponentFn, null),
+          ['x', 'y'].map((name) => () => ({ icon: icon(name) })), ['x a1', 'y a2']],
+        ['another function', (p) => (p.format as () => string)(), [() => ({ format: One }), () => ({ format: Two })],
+          ['one a1', 'two a2']],
+        ['a function with marks of its own is itself only', (p) => (p.format as (v: string) => string)('v'),
+          [() => ({ format: marked('m') }), () => ({ format: marked('n') })], ['mv a1', 'nv a2']],
+        ['a handler of each render', (p) => {
+          const { onClose } = p
+
+          return typeof onClose
+        }, [0, 1].map((n) => () => ({ onClose: () => n })), ['function a1', 'function a1']],
+        ['an element', (p) => p.icon as VNodeChild, [0, 1].map((n) => () => ({ icon: h('b', null, n) })), ['0 a1', '1 a1']],
+        ['an element, then a text', (p) => p.icon as VNodeChild, [() => ({ icon: h('b', null, 0) }), () => ({ icon: 'x' })],
+          ['0 a1', 'x a2']],
+        ['a signal, then another', (p) => live(p.v as () => unknown), [() => ({ v: signal(1) }), () => ({ v: signal(2) })],
+          ['1 a1', '2 a2']],
+        ['followed only while it is open', (p) => live(() => (isOpen() ? p.v : 'closed')),
+          [() => ({ v: 'x' }), () => ({ v: 'y' })], ['closed a1', 'closed a1']],
+      ])('%s', async (_what, view, props, texts) => {
+        const Shows = shows(view)
+        const seen: (string | null)[] = []
+        await show(props.map((of, n) => () => div(h(Shows, { ...of(n), children: a() }))), () => seen.push(page.el.textContent))
+        expect(seen).toEqual(texts)
+      })
+
+      it('a listener that the setup adds goes with it', async () => {
+        const heard = new Set<() => void>()
+        const Listens = shows((p) => {
+          heard.add(p.heard as () => void)
+          onUnmount(() => void heard.delete(p.heard as () => void))
+
+          return 'z'
+        })
+        const views = ['x', 'y'].map((v) => () => div(h(Listens, { heard: () => page.log.push(v) })))
+        await show([...views, () => div('gone')], () => heard.forEach((call) => call()))
+        expect(page.log).toEqual(['x', '|', 'y', '|'])
+      })
+
+      it('read by a handler only: the same one, and the handler gets the value of now', async () => {
+        const Asks = shows((p) => h('button', { onClick: () => page.log.push(String(p.v)) }, 'z'))
+        await show(['x', 'y'].map((v) => () => div(h(Asks, { v, children: a() }))), () => page.el.querySelector('button')!.click())
+        expect(page.log).toEqual(['+a1', 'x', '|', 'y'])
+      })
+
+      it('an unmarked component of ours that sets something up is a new one as well', async () => {
+        const Inner = (p: Values) => {
+          onMount(() => undefined)
+
+          return coreH('p', null, String(p.v), ' ', live(() => p.children))
+        }
+        const Outer = nativeCompat(((p: Values) =>
+          live(() => coreH(Inner as ComponentFn, { v: p.v, children: p.children }))) as unknown as ComponentFn)
+        const seen: (string | null)[] = []
+        await show(['x', 'y'].map((v) => () => div(h(Outer, { v, children: a() }))), () => seen.push(page.el.textContent))
+        expect(seen.map((text) => text!.split(' ')[0])).toEqual(['x', 'y'])
+      })
+    })
+
+    describe('a component that takes its children apart', () => {
+      const row = (child: VNodeChild) => h('li', null, child)
+      /** One of ours, as `List` with a wrapper is: it looks at them once, in its setup. */
+      const Rows = once((p) => {
+        const { children } = p
+        const list = (children as VNode).children ?? [children]
+
+        return h('ul', null, ...(Array.isArray(children) ? children : list).filter(Boolean).map(row))
+      })
+      it.each<[string, (() => VNodeChild)[], string[]]>([
+        ['two', [() => ['x', 'y'].map((k) => h('b', { key: k }, k)), () => ['y', 'z'].map((k) => h('b', { key: k }, k))],
+          ['x|y', 'y|z']],
+        ['one', [() => h('b', null, 'x'), () => h('b', null, 'y')], ['x', 'y']],
+        ['one that comes and goes', [false, true, false].map((on) => () => [h('b', { key: 1 }, 'x'), on && h('b', { key: 2 }, 'y')]),
+          ['x', 'x|y', 'x']],
+        ['a component of the app', [0, 1].map((n) => () => [a(`n${n}`, 'k'), h('b', { key: 'b' }, n)]), ['n01|0', 'n12|1']],
+      ])('%s', async (_what, contents, texts) => {
+        const seen: string[] = []
+        await show(contents.map((children) => () => div(h(Rows, { children: children() }))), () =>
+          seen.push([...page.el.querySelectorAll('li')].map((li) => li.textContent).join('|')))
+        expect(seen).toEqual(texts)
+      })
+    })
+
     it('is gone and new when the component of Pyreon takes it away and shows it again', async () => {
       const open = signal(true)
       await show([() => h(Tab, { open: () => open() }, a())])
@@ -282,6 +430,53 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
       await act(() => {})
       expect(page.el.textContent).toBe('a2')
       expect(page.log).toEqual(['+a1', '-a1', '+a2'])
+    })
+
+    it('below <UserScope> it is new after a sign-out, with all it held', async () => {
+      const user = signal('anna')
+      let setTyped!: Setter<string>
+      const Name = () => {
+        const [name] = useState(() => user.peek())
+        const first = useRef(name)
+        const [typed, set] = useState('')
+        setTyped = set
+
+        return h('p', null, `${name} ${first.current} ${typed}`, h('input', { defaultValue: name }))
+      }
+      const shown = () => `${page.el.textContent} ${page.el.querySelector('input')!.value}`
+      const tree = root(page.el)
+      await act(() => tree.render(div(h(UserScope, null, h(Tab, { open: () => true }, h(Name))))))
+      await act(() => setTyped('secret'))
+      expect(shown()).toBe('anna anna secret anna')
+      const late = setTyped
+      const signedOut = resetScope('user')
+      expect(page.el.textContent).toBe('')
+      user.set('bert')
+      await signedOut
+      await act(() => late('secret'))
+      expect(shown()).toBe('bert bert  bert')
+      await act(() => tree.unmount())
+    })
+
+    it.each<[string, (child: VNodeChild) => VNodeChild, string[]]>([
+      ['an only child', (child) => h(UserScope, null, child), ['', 'k1', '', 'k2', '']],
+      ['one beside another', (child) => h(UserScope, null, a('s'), child), ['s1', 's1k2', 's1', 's3k4', 's3']],
+    ])('%s of <UserScope> comes and goes, also after a sign-out', async (_what, scope, texts) => {
+      const seen: string[] = []
+      const tree = root(page.el)
+      const render = async (child: VNodeChild) => {
+        await act(() => tree.render(div(scope(child))))
+        seen.push(page.el.textContent!)
+      }
+      await render(null)
+      await render(a('k'))
+      await render(false)
+      // Outside `act()`: the one of the original waits for a promise, the one of the cases does not.
+      await resetScope('user')
+      await render(a('k'))
+      await render(null)
+      expect(seen).toEqual(texts)
+      await act(() => tree.unmount())
     })
 
     it('a row of <For> that a function makes is made again with that function, as before', async () => {

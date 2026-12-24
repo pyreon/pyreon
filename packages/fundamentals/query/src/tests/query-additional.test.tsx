@@ -1,15 +1,14 @@
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import {
   QueryClientProvider,
-  QuerySuspense,
   useInfiniteQuery,
   useIsFetching,
   useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
-  useSuspenseQuery,
 } from '../index'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -47,7 +46,7 @@ describe('useInfiniteQuery — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-fetching-next'],
             queryFn: ({ pageParam }: { pageParam: number }) => {
@@ -60,7 +59,7 @@ describe('useInfiniteQuery — additional', () => {
               lastParam < 2 ? lastParam + 1 : undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -93,7 +92,7 @@ describe('useInfiniteQuery — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-no-next'],
             queryFn: () => Promise.resolve('only-page'),
@@ -101,7 +100,7 @@ describe('useInfiniteQuery — additional', () => {
             getNextPageParam: () => undefined, // No more pages
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -119,7 +118,7 @@ describe('useInfiniteQuery — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-multi-fetch'],
             queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`p${pageParam}`),
@@ -128,7 +127,7 @@ describe('useInfiniteQuery — additional', () => {
               lastParam < 4 ? lastParam + 1 : undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -154,120 +153,6 @@ describe('useInfiniteQuery — additional', () => {
   })
 })
 
-// ─── useSuspenseQuery — additional ───────────────────────────────────────────
-
-describe('useSuspenseQuery — suspense behavior', () => {
-  let client: QueryClient
-  beforeEach(() => {
-    client = makeClient()
-  })
-
-  it('isPending is true while query is loading', async () => {
-    const { promise, resolve } = deferred<string>()
-    let query: ReturnType<typeof useSuspenseQuery<string>> | undefined
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['suspense-pending'],
-            queryFn: () => promise,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    expect(query!.isPending()).toBe(true)
-    expect(query!.isSuccess()).toBe(false)
-
-    resolve('loaded')
-    await promise
-    await new Promise((r) => setTimeout(r, 10))
-
-    expect(query!.isPending()).toBe(false)
-    expect(query!.isSuccess()).toBe(true)
-    expect(query!.data()).toBe('loaded')
-    unmount()
-    el.remove()
-  })
-
-  it('QuerySuspense with multiple queries waits for all', async () => {
-    const d1 = deferred<string>()
-    const d2 = deferred<number>()
-    let childCalled = false
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          const q1 = useSuspenseQuery(() => ({
-            queryKey: ['multi-s1'],
-            queryFn: () => d1.promise,
-          }))
-          const q2 = useSuspenseQuery(() => ({
-            queryKey: ['multi-s2'],
-            queryFn: () => d2.promise,
-          }))
-          return (
-            <QuerySuspense query={[q1, q2]} fallback="loading...">
-              {() => {
-                childCalled = true
-                return null
-              }}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    // Only first resolves — children should not render
-    d1.resolve('first')
-    await d1.promise
-    await new Promise((r) => setTimeout(r, 10))
-    expect(childCalled).toBe(false)
-
-    // Both resolved — children should render
-    d2.resolve(42)
-    await d2.promise
-    await new Promise((r) => setTimeout(r, 10))
-    expect(childCalled).toBe(true)
-    unmount()
-    el.remove()
-  })
-
-  it('QuerySuspense renders null fallback when not provided', async () => {
-    let query: ReturnType<typeof useSuspenseQuery<string>> | undefined
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['suspense-no-fallback'],
-            queryFn: () =>
-              new Promise(() => {
-                /* never resolves */
-              }),
-          }))
-          return <QuerySuspense query={query!}>{() => null}</QuerySuspense>
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    expect(query!.isPending()).toBe(true)
-    unmount()
-    el.remove()
-  })
-})
-
 // ─── QueryClientProvider context ─────────────────────────────────────────────
 
 describe('QueryClientProvider — context behavior', () => {
@@ -279,10 +164,10 @@ describe('QueryClientProvider — context behavior', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           received = useQueryClient()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -302,17 +187,17 @@ describe('QueryClientProvider — context behavior', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={outerClient}>
-        {() => {
+        {h(() => {
           outerReceived = useQueryClient()
           return (
             <QueryClientProvider client={innerClient}>
-              {() => {
+              {h(() => {
                 innerReceived = useQueryClient()
                 return null
-              }}
+              }, null)}
             </QueryClientProvider>
           )
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -342,7 +227,7 @@ describe('useIsFetching — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           isFetching = useIsFetching()
           useQuery(() => ({
             queryKey: ['concurrent-1'],
@@ -353,7 +238,7 @@ describe('useIsFetching — additional', () => {
             queryFn: () => d2.promise,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -388,7 +273,7 @@ describe('useIsFetching — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           allFetching = useIsFetching()
           userFetching = useIsFetching({ queryKey: ['user'] })
           useQuery(() => ({
@@ -400,7 +285,7 @@ describe('useIsFetching — additional', () => {
             queryFn: () => d2.promise,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -438,12 +323,12 @@ describe('useIsMutating — additional', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           isMutating = useIsMutating()
           mut1 = useMutation<void, Error, void>({ mutationFn: () => d1.promise })
           mut2 = useMutation<void, Error, void>({ mutationFn: () => d2.promise })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -474,4 +359,4 @@ describe('useIsMutating — additional', () => {
 // ─── but we add a few integration tests here) ────────────────────────────────
 
 // Note: useSSE lastEventId and readyState are thoroughly tested in sse.test.tsx.
-// This file focuses on query/mutation/infinite/suspense/provider scenarios.
+// This file focuses on query/mutation/infinite/provider scenarios.

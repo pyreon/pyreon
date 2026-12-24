@@ -5,11 +5,9 @@ import type { Cell, CellContext, Row, RowData, Table, TableFeatures } from '@tan
 import { _getRowSignalBridge } from './use-table'
 
 /** Resolved renderable content — deliberately NOT the full `VNodeChild`.
- *  `VNodeChild` includes the ACCESSOR arm (`() => …`), so returning it would
- *  make the documented `<td>{() => flexRenderCell(…)}</td>` shape a NESTED
- *  accessor, which `VNodeChildAccessor` rejects. Both renderers always return
- *  already-resolved content, never an accessor — this narrower type says so,
- *  and it is exactly `ReturnType<VNodeChildAccessor>`. */
+ *  `VNodeChild` includes the ACCESSOR arm (`() => …`). Both renderers always
+ *  return already-resolved content, never an accessor, and this narrower type
+ *  says so. */
 type RenderedChild = VNodeChildAtom | VNodeChild[]
 
 /**

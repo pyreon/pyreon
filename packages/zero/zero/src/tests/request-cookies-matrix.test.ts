@@ -248,6 +248,9 @@ describe('logout: destroying the session then redirecting sends the deletion', (
     it(`an action, ${caller}`, async () => {
       const res = await app()(request(caller, '/plain', await start(), { 'x-outcome': 'logout' }))
       expect(await sessions(res)).toEqual([null])
+      // What the page clears for: the mark, and in the answer to a framework caller which answer it was.
+      expect(res.headers.getSetCookie().join()).toMatch(/pyreon_signed_out=\w+; Path=\//)
+      if (caller !== 'nojs') expect(res.headers.get('x-zero-signed-out')).toBe('1')
     })
   }
   for (const caller of ['page', 'data'] as const) {

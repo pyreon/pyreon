@@ -5,7 +5,9 @@ import { _requestOwner } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { renderToStream, type RenderToStreamOptions, renderToString, runWithRequestContext } from '../index'
 import {
+  _awaitedRequest,
   _awaitRender,
+  _noteAppMiddleware,
   _currentRequest,
   _holdEventStream,
   _holdResponseBody,
@@ -121,6 +123,15 @@ describe('_awaitRender: what a cache hears of a render', () => {
     }
   })
 
+  test('says which request a copy was made of, until the end', () => {
+    const [req, plain] = [new Request('http://x/'), new Request('http://x/')]
+    const awaited = _awaitRender(req, true, heard)
+    const copied = new Request('http://x/other', new Request(awaited.request))
+    expect([req, copied, plain].map((request) => _awaitedRequest(request))).toEqual([req, req, undefined])
+    awaited.end()
+    expect([req, copied].map((request) => _awaitedRequest(request))).toEqual([undefined, undefined])
+  })
+
   test('hears nothing of a request that is not its own, nor of a copy after the end', async () => {
     const awaited = _awaitRender(new Request('http://x/'), true, heard)
     const copied = new Request(awaited.request)
@@ -170,6 +181,46 @@ describe('_awaitRender: what a cache hears of a render', () => {
     third.end()
     first.end()
     expect(_renderSignal(req)).toBe(req.signal)
+  })
+
+  test('hears it through a cache inside this one', async () => {
+    const outer = _awaitRender(new Request('http://x/'), true, heard)
+    const inner = _awaitRender(outer.request, true, heard)
+    const scope = _openHandlerScope(inner.request)
+    await scope.run(async () => _noteAppMiddleware())
+    scope.release()
+    expect([outer.ranMiddleware, inner.ranMiddleware]).toEqual([true, true])
+    inner.end()
+    outer.end()
+  })
+
+  test('hears that middleware of the app ran in the render, of a copy too, and not before or after it', async () => {
+    /** A handler with middleware. */
+    const guarded = async (req: Request) => {
+      const scope = _openHandlerScope(req)
+      await scope.run(async () => _noteAppMiddleware())
+      scope.release()
+    }
+    _noteAppMiddleware()
+    for (const copy of [(req: Request) => req, (req: Request) => new Request(req)]) {
+      const req = new Request('http://x/')
+      const outer = _awaitRender(req, true, heard)
+      // What the inner cache runs in front of itself: only the outer one is asked for the page behind it.
+      await guarded(copy(outer.request))
+      const inner = _awaitRender(outer.request, true, heard)
+      await answer(copy(inner.request), false)
+      await guarded(new Request('http://x/'))
+      expect([outer.ranMiddleware, inner.ranMiddleware]).toEqual([true, false])
+      await guarded(copy(inner.request))
+      expect([outer.ranMiddleware, inner.ranMiddleware]).toEqual([true, true])
+      inner.end()
+      outer.end()
+
+      const next = _awaitRender(req, true, heard)
+      next.end()
+      await guarded(req)
+      expect(next.ranMiddleware).toBe(false)
+    }
   })
 
   test('a cache inside another one: both hear the handler', async () => {

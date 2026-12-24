@@ -62,7 +62,7 @@ yarn add @pyreon/sync
 
 :::
 
-Peer dependency: `@pyreon/reactivity`. The Yjs engine (`yjs`, `y-indexeddb`, `y-protocols`) and the relay (`ws`) ship as dependencies but are only pulled in when you import the `/yjs` or `/server` subpaths — the core entry stays engine-free.
+Peer dependency: `@pyreon/reactivity`. The Yjs engine (`yjs`, `y-indexeddb`, `y-protocols`) installs with the package, and only an import of `/yjs` or `/server` loads it: the core entry stays engine-free. The relay (`/server`) needs `ws`, which you install yourself: `bun add ws`.
 
 ### Three entry points
 
@@ -227,7 +227,7 @@ function bindTitle(adapter: CrdtAdapter) {
 ```
 
 - `CrdtAdapter` — the factory: `createDoc(): CrdtDoc`.
-- `CrdtDoc` — a collection of named maps plus the transaction boundary: `getMap(name)`, `transact(fn, origin?)`, `destroy()`.
+- `CrdtDoc` — a collection of named maps plus the transaction boundary: `getMap(name)`, `transact(fn, origin?)`, `dispose()`.
 - `CrdtMap` — a keyed scalar register: `get` / `set` / `has` / `keys` / `observe`. Writes must happen inside a `transact` callback so they carry an origin and fire observers once per transaction.
 
 The Yjs implementation (`YjsAdapter` / `YjsCrdtDoc`) lives behind `@pyreon/sync/yjs`. The seam was shaped to match Yjs's own model exactly (`doc.transact(fn, origin)`, `Y.Map.observe` reporting the changed-key set + the transaction origin), so the bridge runs over a real `Y.Doc` unchanged.
@@ -346,7 +346,7 @@ The awareness is **owned by the doc**, shared by every transport and every `sync
 
 - `presence.dispose()` only detaches **that view's** observer (idempotent; auto-called via `onCleanup` in a reactive scope). You can safely dispose one view while another keeps tracking and the transports keep working — it does **not** tear down the shared awareness and does **not** announce your departure.
 - The **transport** announces departure on disconnect (`disconnect()` / socket close), and the relay's socket-close cleanup is the real guarantee a crashed client's cursor disappears.
-- `doc.destroy()` performs the full teardown (announces departure, destroys the shared awareness).
+- `doc.dispose()` performs the full teardown (announces departure, destroys the shared awareness).
 
 :::warning
 **Create `syncedAwareness` *before* connecting a transport.** The transport peeks for the doc's awareness at connect time, so presence created afterwards isn't wired. (`connectViaWebSocket` / `connectViaBroadcastChannel` "peek, don't create" — a doc-only app pays zero awareness overhead.)
@@ -357,7 +357,7 @@ The awareness is **owned by the doc**, shared by every transport and every `sync
 :::
 
 :::warning
-**Cursor coordinates are raw viewport points** — there's no scroll / window-size normalization (fine for v1; map to content coordinates if you need pixel parity across differently-sized windows). And `dispose()` is view-only — it does *not* announce departure or destroy the shared awareness; the transport / `doc.destroy()` own those.
+**Cursor coordinates are raw viewport points** — there's no scroll / window-size normalization (fine for v1; map to content coordinates if you need pixel parity across differently-sized windows). And `dispose()` is view-only — it does *not* announce departure or destroy the shared awareness; the transport / `doc.dispose()` own those.
 :::
 
 :::warning
@@ -381,10 +381,10 @@ await persist.whenSynced // ← load persisted state FIRST
 const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
 
 // ...later, to stop persisting and close the connection:
-await persist.destroy()
+await persist.dispose()
 ```
 
-`YjsPersistence` is `{ whenSynced: Promise<void>; destroy(): Promise<void> }`.
+`YjsPersistence` is `{ whenSynced: Promise<void>; dispose(): Promise<void> }`.
 
 :::danger
 Always `await persist.whenSynced` **before** creating any `syncedSignal`. Otherwise the fresh `initial` seed races the async load and can clobber the persisted value — create-if-missing only adopts the persisted value if it's already loaded.
@@ -426,7 +426,7 @@ const transport = connectViaWebSocket(
   'wss://sync.example.com/my-room?token=abc',
   {
     reconnect: true,        // default
-    maxBackoffMs: 10_000,   // default cap on backoff
+    maxReconnectDelayMs: 10_000,   // default cap on backoff
     onConnect: () => console.log('socket open'), // open, not yet synced — use whenSynced()
     onDisconnect: () => console.log('offline'),
   },
@@ -438,7 +438,7 @@ await transport.whenSynced() // rejects on a 4401 refusal or after disconnect()
 transport.disconnect() // close + stop reconnecting (idempotent)
 ```
 
-`WebSocketTransportOptions`: `reconnect?`, `maxBackoffMs?`, `WebSocketImpl?`, `onConnect?`, `onDisconnect?`. The transport handle is `{ disconnect(); connected; synced(); whenSynced() }`. `synced` resets to `false` across a disconnect and becomes `true` again after each reconnect's round-trip.
+`WebSocketTransportOptions`: `reconnect?`, `maxReconnectDelayMs?`, `WebSocketImpl?`, `onConnect?`, `onDisconnect?`. The transport handle is `{ disconnect(); connected; synced(); whenSynced() }`. `synced` resets to `false` across a disconnect and becomes `true` again after each reconnect's round-trip.
 
 :::warning
 **Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so the token goes in the URL (`?token=…`), where the relay's `authorize` hook reads it.
@@ -614,6 +614,10 @@ async function CollabDoc() {
 }
 ```
 
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) ends the connections and the awareness of every document, deletes its database, and leaves an empty document. No peer receives a deletion. Connect it again for the next user, with a room, a channel and a database name of their own (`doc:${userId}`). `createYjsDoc({ perUser: false })` leaves a document alone. See [Signing out](/docs/guides/signing-out).
+
 ## Testing synced code
 
 Use the in-memory adapter — no engine, no server, fully synchronous:
@@ -683,7 +687,7 @@ The root entry also ships a pure-TypeScript engine with no `yjs`: a last-writer-
 | `connectPyreonSync(doc, channel)` | function | JSON transport over any string duplex: sends full state on open, then local ops. Returns `{ disconnect() }`. |
 | `webSocketChannel(url, WebSocketImpl?)` | function | A `SyncChannel` over a WebSocket. |
 | `SyncChannel` / `WebSocketLike` / `PyreonSyncWebSocketCtor` | type | The channel interface (`send` / `onMessage` / `onOpen` / `close`) and WebSocket shapes. |
-| `createNativeSyncHost({ actor, url?, WebSocketImpl? })` | function | The bridge a native JS runtime drives: `observe(map, key, cb)`, `set(map, key, value)`, `has(map, key)`, `destroy()`. |
+| `createNativeSyncHost({ actor, url?, WebSocketImpl? })` | function | The bridge a native JS runtime drives: `observe(map, key, cb)`, `set(map, key, value)`, `has(map, key)`, `dispose()`. |
 | `NativeSyncHost` / `NativeSyncHostOptions` | type | Its handle and options. |
 
 ### `@pyreon/sync/yjs` (engine)
@@ -705,7 +709,7 @@ The root entry also ships a pure-TypeScript engine with no `yjs`: a last-writer-
 | `connectViaWebSocket(doc, url, options?)` | function | Cross-device transport (auto-reconnect); `{ disconnect(); connected; synced(); whenSynced() }`. |
 | `connectYDocs(a, b)` | function | Pairwise in-memory peer link (real-Yjs; models reconnect convergence; does not re-forward received updates, so link every pair directly); `{ disconnect() }`. |
 | `WebSocketTransport` / `WebSocketTransportOptions` | type | Transport handle + options. |
-| `YjsPersistence` | type | `{ whenSynced; destroy() }`. |
+| `YjsPersistence` | type | `{ whenSynced; dispose() }`. |
 
 ### `@pyreon/sync/server` (relay)
 

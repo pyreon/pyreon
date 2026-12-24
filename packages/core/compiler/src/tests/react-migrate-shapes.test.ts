@@ -286,13 +286,13 @@ const A = () => {
   const loc = useLocation()
   return <nav><NavLink to="/a">a</NavLink><Link to="/">{loc.pathname}</Link><Outlet /></nav>
 }`)
-    expect(r.code).toContain('<RouterLink to="/a">a</RouterLink><RouterLink to="/">')
+    expect(r.code).toContain('<Link to="/a">a</Link><Link to="/">')
     expect(r.code).toContain('<RouterView />')
     expect(r.code).toContain("import { useLocation } from 'react-router-dom'")
-    expect(r.code).toContain('import { RouterLink, RouterView } from "@pyreon/router"')
+    expect(r.code).toContain('import { Link, RouterView } from "@pyreon/router"')
     const messages = r.manual.map((n) => n.message).join('\n')
     expect(messages).toContain('Pyreon has no useLocation()')
-    expect(messages).toContain('NavLink → RouterLink')
+    expect(messages).toContain('NavLink → Link')
   })
 
   it('renames hydrateRoot to the Pyreon export with the same argument order', () => {

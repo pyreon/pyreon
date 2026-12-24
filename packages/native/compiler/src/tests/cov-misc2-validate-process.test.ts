@@ -493,6 +493,11 @@ describe('validate — a plugin whose stubs use `@Observable`', () => {
       expect(given('PyreonSwiftStubs.swift')).not.toMatch(/^import Observation/m)
     })
 
+    it('a string that looks like the start of a comment hides nothing', () => {
+      check('', 'let kind = "image/*"\n@Observable final class Store {}\nlet any = "*/*"\n')
+      expect(given(files.size > 2 ? 'Input0.swift' : 'Input.swift')).toMatch(/^import Observation$/m)
+    })
+
     it('a toolchain without Observation skips such stubs, and fails when the check is required', () => {
       route = (_file, args) => (isProbe(args, 'observation') ? { err: { status: 1, stderr: 'no such module' } } : {})
       expect(check(CLIENT)).toMatchObject({ ok: true, skipped: true })

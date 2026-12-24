@@ -58,7 +58,7 @@ export function ProfileStep() {
         We'll use this to personalize your dashboard and tailor onboarding suggestions.
       </StepHint>
 
-      <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+      <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)}>
         <FieldGroup>
           <FieldLabel for="fullName">Full name</FieldLabel>
           <TextInput
@@ -120,7 +120,7 @@ export function ProfileStep() {
           <NavBack type="button" onClick={() => wizardMachine.send('PREV')}>
             ← Back
           </NavBack>
-          <NavNext type="submit" disabled={form.isSubmitting()}>
+          <NavNext type="submit" disabled={form.pending()}>
             Continue →
           </NavNext>
         </NavBar>

@@ -9,7 +9,7 @@ Multi-dimensional component styling — states, sizes, variants, themes, light/d
 ## Install
 
 ```bash
-bun add @pyreon/rocketstyle @pyreon/core @pyreon/reactivity @pyreon/ui-core @pyreon/styler
+bun add @pyreon/ui-core @pyreon/unistyle @pyreon/styler @pyreon/elements @pyreon/rocketstyle
 ```
 
 ## Quick start

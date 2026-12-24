@@ -64,6 +64,19 @@ describe('--pyreon-flow-* overrides on an ancestor (#4427)', () => {
     })
   }
 
+  for (const mode of ['light', 'dark'] as const) {
+    it(`the shared variables colour the flow in ${mode} mode, and its own ones win`, async () => {
+      const { flow, mounted, nodeBox } = await mountFlow(mode, `--pyreon-bg: ${BRAND}; --pyreon-accent: rgb(1, 2, 3); --pyreon-border: rgb(4, 5, 6); --pyreon-flow-node-border: rgb(7, 8, 9);`)
+      expect(getComputedStyle(nodeBox).backgroundColor).toBe(BRAND)
+      expect(getComputedStyle(nodeBox).borderTopColor).toBe('rgb(7, 8, 9)')
+      expect(getComputedStyle(query(mounted.container, '.pyreon-flow-controls')).borderTopColor).toBe('rgb(4, 5, 6)')
+      flow.selectNode('1')
+      await flush()
+      expect(getComputedStyle(nodeBox).borderTopColor).toBe('rgb(1, 2, 3)')
+      mounted.unmount()
+    })
+  }
+
   it('leave the dark defaults in place when nothing is overridden', async () => {
     const { flow, mounted, nodeBox } = await mountFlow('dark')
     expect(getComputedStyle(nodeBox).backgroundColor).toBe(DARK_NODE_BG)

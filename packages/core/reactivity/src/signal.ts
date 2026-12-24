@@ -14,6 +14,7 @@ import { _directFn } from './direct'
 import { _of } from './effect'
 import { _captureCallerLocation, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
+import type { WithUsers } from './reset-registry'
 import { _boundListener } from './scope'
 import { _t, addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
 
@@ -210,6 +211,8 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
   else {
     openInlineBatch()
     try {
+      // Something is broken: these may be called directly now. One that is queued after all runs as well.
+      if (_b.w !== null && (globalThis as WithUsers).__PYREON_USERS__ !== false) _b.w(_d1, _s1)
       if (_t.e !== null || _of.d !== 0 || _s !== null || _d !== null) enqueueReaders(this)
       else if (_s1 === null || _d1 === null) attempt((_s1 ?? _d1)!)
       else if (ownsNothing(_s1)) {
@@ -258,7 +261,10 @@ function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
   // migrated `listener` out of the inline slot into `_s` before this runs.
-  return () => removeSubscriber(self, listener)
+  return () => {
+    removeSubscriber(self, listener)
+    if ((globalThis as WithUsers).__PYREON_USERS__ !== false) _b.w?.(listener)
+  }
 }
 
 /**

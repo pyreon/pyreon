@@ -124,15 +124,15 @@ export const nextFrame = (callback: () => void): (() => void) => {
 }
 
 /** Stable custom property carrying a kinetic-controlled transition-delay. */
-export const KINETIC_DELAY_VAR = '--kinetic-delay'
+export const KINETIC_DELAY_VAR = '--pyreon-kinetic-delay'
 /**
  * Reversed LEAVE-phase delay, set by the stagger renderers when
  * `reverseLeave` is on so the leave order can differ from the enter order
  * (last-entered leaves first). `setTransition(el, value, 'leave')` prefers it;
- * non-`reverseLeave` staggers set it equal to `--kinetic-delay`, so the two
+ * non-`reverseLeave` staggers set it equal to `--pyreon-kinetic-delay`, so the two
  * phases stay identical and behaviour is unchanged for them.
  */
-export const KINETIC_LEAVE_DELAY_VAR = '--kinetic-leave-delay'
+export const KINETIC_LEAVE_DELAY_VAR = '--pyreon-kinetic-leave-delay'
 
 /**
  * Assigns the `transition` shorthand WITHOUT clobbering a per-element
@@ -147,7 +147,7 @@ export const KINETIC_LEAVE_DELAY_VAR = '--kinetic-leave-delay'
  * the shorthand→longhand reset, so unit tests never caught it — only a real
  * browser does (see `stagger-delay-preserved.browser.test.tsx`).
  *
- * The delay is sourced from a stable `--kinetic-delay` custom property (set
+ * The delay is sourced from a stable `--pyreon-kinetic-delay` custom property (set
  * by the stagger renderers) because a plain inline `transition-delay` is
  * itself wiped by the `transition = ''` reset kinetic performs at the
  * `entered` stage — the custom property survives both, so multi-cycle
@@ -159,9 +159,9 @@ export const setTransition = (
   value: string,
   phase: 'enter' | 'leave' = 'enter',
 ): void => {
-  // On the LEAVE phase, prefer the reversed `--kinetic-leave-delay` (set by the
+  // On the LEAVE phase, prefer the reversed `--pyreon-kinetic-leave-delay` (set by the
   // stagger renderers under `reverseLeave`) so the last-entered item can leave
-  // first. Non-reverseLeave staggers set it equal to `--kinetic-delay`, so this
+  // first. Non-reverseLeave staggers set it equal to `--pyreon-kinetic-delay`, so this
   // is a no-op for them; a plain (non-stagger) Transition sets neither var and
   // falls through to the user's inline transition-delay — all unchanged.
   const phaseDelay = phase === 'leave' ? el.style.getPropertyValue(KINETIC_LEAVE_DELAY_VAR) : ''

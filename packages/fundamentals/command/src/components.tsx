@@ -45,7 +45,7 @@ export function CommandList(props: CommandListProps): VNodeChild {
   return (
     <div
       class={props.class ?? 'pcmd-list'}
-      style={`--pcmd-row: ${props.rowHeight ?? 40}px`}
+      style={`--pyreon-command-row: ${props.rowHeight ?? 40}px`}
       ref={(el: HTMLElement | null) => {
         scroller = el
       }}

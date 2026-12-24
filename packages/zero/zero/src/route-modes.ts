@@ -24,8 +24,11 @@ import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import { createTerm } from '@pyreon/ansi'
 import { colorizeMode, type ColorLevel } from './build-summary'
+import { matchesRouteGlob, ruleSpecificity } from './route-globs'
+import type { FramePolicy } from './security-headers'
 import type { RenderMode } from './types'
-import { matchWildcards } from './wildcards'
+
+export { matchesRouteGlob } from './route-globs'
 
 const RENDER_MODES: ReadonlySet<string> = new Set(['ssr', 'ssg', 'spa', 'isr'])
 
@@ -41,10 +44,10 @@ function recordRenderMode(record: RouteRecord): RenderMode | undefined {
 // ─── routeRules — central glob overrides ─────────────────────────────────────
 
 /**
- * Central per-path mode overrides (Nuxt's routeRules idiom, scoped v1:
- * renderMode only). Keys are path globs: `*` matches exactly one segment,
- * `**` matches any depth (including zero segments). Values apply to every
- * matching route that does NOT declare its own `renderMode` (route-file
+ * Central per-path overrides (Nuxt's routeRules idiom): `renderMode`,
+ * `hydrate` and `frame`. Keys are path globs: `*` matches exactly one segment,
+ * `**` matches any depth (including zero segments). `renderMode` and `hydrate`
+ * apply to every matching route that does NOT declare its own (route-file
  * declarations are closest to the code and always win):
  *
  *   route-file `export const renderMode` > routeRules > app mode.
@@ -67,29 +70,17 @@ export interface RouteRule {
    * that renders `'spa'` is a build error.
    */
   hydrate?: 'islands' | 'app'
-}
-
-/** One segment (`*`) / any-depth (`**`) glob match against a path. Pure. */
-export function matchesRouteGlob(glob: string, path: string): boolean {
-  // A route-pattern param segment (`:slug`) in `path` is a concrete segment
-  // here: only wildcards match it.
-  return matchWildcards(
-    glob.split('/').filter(Boolean),
-    path.split('/').filter(Boolean),
-    '**',
-    (wanted, segment) => wanted === '*' || wanted === segment,
-  )
-}
-
-/** Specificity sort: exact > more segments > `*` over `**`. Pure. */
-function ruleSpecificity(glob: string): number {
-  const segs = glob.split('/').filter(Boolean)
-  let score = segs.length * 100
-  for (const s of segs) {
-    if (s === '**') score -= 50
-    else if (s === '*') score -= 10
-  }
-  return score
+  /**
+   * Who may show the matched paths in a frame, in place of `security.frame`:
+   * `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It
+   * sets `X-Frame-Options` and CSP `frame-ancestors` together. Matched against
+   * the request's own path, without the route base: a page, an API route or a
+   * file, and with an i18n prefix when the URL has one.
+   *
+   * @example
+   * routeRules: { '/embed/**': { frame: ["'self'", 'https://partner.example'] } }
+   */
+  frame?: FramePolicy
 }
 
 /**

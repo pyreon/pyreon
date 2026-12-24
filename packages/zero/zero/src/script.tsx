@@ -18,13 +18,18 @@ import { useIntersectionObserver } from './utils/use-intersection-observer'
 // 2. createScript(Comp) — HOC wrapping any component with script load behavior
 // 3. Script             — default sentinel-or-null component (built on createScript)
 
+/**
+ * A script that has run cannot be taken back, so `src`, `children`, `id` and `async`
+ * are read once, when the script is loaded: a change before that counts, one after it
+ * does nothing.
+ */
 export interface ScriptProps {
-  /** Script source URL. */
-  src: string
-  /** Loading strategy. Default: "afterHydration" */
+  /** Script source URL. An inline script has `children` instead. */
+  src?: string
+  /** Loading strategy, read when the component is mounted. Default: "afterHydration" */
   strategy?: ScriptStrategy
-  /** Inline script content (alternative to src). */
-  children?: string
+  /** Inline script content (alternative to src). `{code()}` arrives as a function. */
+  children?: string | (() => string)
   /** Script id for deduplication. */
   id?: string
   /** Async attribute. Default: true */
@@ -141,7 +146,8 @@ export function useScript(props: ScriptProps): UseScriptReturn {
     }
 
     if (props.children && !props.src) {
-      script.textContent = props.children
+      const { children } = props
+      script.textContent = typeof children === 'function' ? children() : children
       // Inline scripts have no async load event — mark loaded synchronously
       // post-append so consumers can react. setTimeout 0 keeps the order
       // (DOM append → script body executes → next microtask → signals update).
@@ -270,7 +276,7 @@ export function createScript(
  *   {`console.log("App hydrated!")`}
  * </Script>
  */
-export const Script: (props: ScriptProps) => VNodeChild = createScript(nativeCompat((props: ScriptRenderProps) => {
+export const Script: (props: ScriptProps) => VNodeChild = /* @__PURE__ */ createScript(/* @__PURE__ */ nativeCompat((props: ScriptRenderProps) => {
   if (!props.needsSentinel) return null
   return <div ref={props.sentinelRef} style="width:0;height:0;overflow:hidden" />
 }))

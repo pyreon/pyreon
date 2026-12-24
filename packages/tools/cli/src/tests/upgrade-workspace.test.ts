@@ -261,11 +261,17 @@ describe('"already on" needs a version that was compared', () => {
   })
 
   it('names what it did not compare next to what it did', () => {
-    write('package.json', { dependencies: { '@pyreon/runtime-dom': '^0.54.0', '@pyreon/core': 'catalog:' } })
+    const dependencies = { '@pyreon/core': 'catalog:', '@pyreon/form': 'latest', '@pyreon/http': 'file:../http', '@pyreon/zero': 'workspace:*' }
+    write('package.json', { dependencies: { '@pyreon/runtime-dom': '^0.54.0', ...dependencies } })
     const { code, text } = run()
     expect(code).toBe(0)
     expect(text).toContain('Every @pyreon/* version in this package.json is already on 0.54.0.')
-    expect(text).toContain('Not compared, because the version is in a `catalog:`: @pyreon/core')
+    const line = 'not compared, because the range names no version: @pyreon/core (`catalog:`), @pyreon/form (`latest`), @pyreon/http (`file:../http`)'
+    expect(text).toMatch(new RegExp(`${RegExp.escape(line)}$`, 'm'))
+    expect(JSON.parse(run({ json: true }).text)).toMatchObject({ notCompared: ['@pyreon/core', '@pyreon/form', '@pyreon/http'] })
+    // Also next to a range that is raised.
+    write('package.json', { dependencies: { '@pyreon/runtime-dom': '^0.53.0', ...dependencies } })
+    expect(run().text).toContain(line)
   })
 
   it('without --to, a root with only the old install below it still names the packages', () => {

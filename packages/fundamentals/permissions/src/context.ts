@@ -1,10 +1,27 @@
 import type { VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
-import { createPermissions } from './permissions'
+import { makePermissions } from './permissions'
 import type { PermissionMap, Permissions } from './types'
 
 const PermissionsContext = createContext<Permissions | null>(null)
+
+/**
+ * Make `can` the instance `usePermissions()` returns below the calling component: the function form of
+ * `<PermissionsProvider>`.
+ *
+ * @example
+ * ```tsx
+ * function Admin(props: { children?: VNodeChild }) {
+ *   providePermissions(can)
+ *
+ *   return <main>{props.children}</main>
+ * }
+ * ```
+ */
+export function providePermissions(can: Permissions): void {
+  provide(PermissionsContext, can)
+}
 
 /**
  * Provide a permissions instance to descendant components.
@@ -23,7 +40,7 @@ function PermissionsProvider(props: {
   value: Permissions
   children?: VNodeChild
 }): VNodeChild {
-  provide(PermissionsContext, props.value)
+  providePermissions(props.value)
 
   return props.children ?? null
 }
@@ -72,7 +89,7 @@ export function usePermissions(grants?: readonly string[]): Permissions {
   if (grants !== undefined) {
     const map: PermissionMap = {}
     for (const key of grants) map[key] = true
-    return createPermissions(map)
+    return makePermissions(map)
   }
   const instance = useContext(PermissionsContext)
   if (!instance) {

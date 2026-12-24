@@ -21,6 +21,18 @@ export function areSame(now: Iterable<Element>, before: readonly Element[]): boo
   return list.length === before.length && list.every((el, i) => el === before[i])
 }
 
+/** A promise that the case answers. */
+export function question<T = string>() {
+  let answer!: (value: T) => void
+  let fail!: (error: Error) => void
+  const promise = new Promise<T>((yes, no) => {
+    answer = yes
+    fail = no
+  })
+
+  return { promise, answer, fail }
+}
+
 /** What is in `el`, without the renderer's comments. */
 export function shownIn(el: Element): string {
   const copy = el.cloneNode(true) as Element

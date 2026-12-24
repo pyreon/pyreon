@@ -46,21 +46,21 @@ The obvious reading — "import from the subpath to get the small bundle" — is
 
 | What you import | Size |
 | --- | --- |
-| `mount` | 10,653 B gz |
-| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 13,406 B gz |
-| `mount` + `hydrateRoot` | 20,846 B gz |
-| The whole namespace (`import * as`) | 28,938 B gz |
+| `mount` | 10,602 B gz |
+| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 13,336 B gz |
+| `mount` + `hydrateRoot` | 20,845 B gz |
+| The whole namespace (`import * as`) | 29,205 B gz |
 
 And the two spellings are the same, give or take a few bytes:
 
 | | Size |
 | --- | --- |
-| `import { mount, Transition } from '@pyreon/runtime-dom'` | 12,151 B gz |
-| `mount` from the main entry + `Transition` from `/transition` | 12,151 B gz |
+| `import { mount, Transition } from '@pyreon/runtime-dom'` | 12,107 B gz |
+| `mount` from the main entry + `Transition` from `/transition` | 12,106 B gz |
 
 So the subpaths are not a size lever. Import from the main entry and let your bundler do its job; reach for a subpath when you want the boundary stated in the import rather than inferred from a bundler's behaviour.
 
-`/sanitizer` is the one that stands alone — **1,177 B gz** with nothing else pulled in — because sanitizing a string of HTML has no reason to drag in a renderer.
+`/sanitizer` is the one that stands alone — **1,213 B gz** with nothing else pulled in — because sanitizing a string of HTML has no reason to drag in a renderer.
 
 :::note{title="Numbers are measured, not estimated"}
 Reproduce them with `bun run check-import-budgets`, which gates `mount` and `mount + hydrateRoot` against the ceilings in `scripts/size-budgets/packages/runtime-dom.json`. Sizes move as the renderer changes; the shape of the finding — main entry and subpath are equivalent — is what to rely on.
@@ -950,14 +950,14 @@ The class lifecycle follows a standard enter/leave pattern:
 
 **Enter:**
 
-1. `&#123;name&#125;-enter-from` and `&#123;name&#125;-enter-active` are added.
-2. Next animation frame: `&#123;name&#125;-enter-from` is removed, `&#123;name&#125;-enter-to` is added.
-3. When everything the enter started [has finished](#when-a-transition-ends): `&#123;name&#125;-enter-active` and `&#123;name&#125;-enter-to` are removed.
+1. `{name}-enter-from` and `{name}-enter-active` are added.
+2. Next animation frame: `{name}-enter-from` is removed, `{name}-enter-to` is added.
+3. When everything the enter started [has finished](#when-a-transition-ends): `{name}-enter-active` and `{name}-enter-to` are removed.
 
 **Leave:**
 
-1. `&#123;name&#125;-leave-from` and `&#123;name&#125;-leave-active` are added.
-2. Next animation frame: `&#123;name&#125;-leave-from` is removed, `&#123;name&#125;-leave-to` is added.
+1. `{name}-leave-from` and `{name}-leave-active` are added.
+2. Next animation frame: `{name}-leave-from` is removed, `{name}-leave-to` is added.
 3. When everything the leave started [has finished](#when-a-transition-ends): element is unmounted.
 
 ### CSS Transition Example
@@ -1103,12 +1103,12 @@ If `show` flips back to `true` during a leave animation, Transition cancels the 
 | `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix                   |
 | `show`          | `() => boolean`             | required                        | Reactive boolean controlling visibility |
 | `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount (not for a server-rendered element) |
-| `enterFrom`     | `string`                    | `&#123;name&#125;-enter-from`   | Override enter-from class               |
-| `enterActive`   | `string`                    | `&#123;name&#125;-enter-active` | Override enter-active class             |
-| `enterTo`       | `string`                    | `&#123;name&#125;-enter-to`     | Override enter-to class                 |
-| `leaveFrom`     | `string`                    | `&#123;name&#125;-leave-from`   | Override leave-from class               |
-| `leaveActive`   | `string`                    | `&#123;name&#125;-leave-active` | Override leave-active class             |
-| `leaveTo`       | `string`                    | `&#123;name&#125;-leave-to`     | Override leave-to class                 |
+| `enterFrom`     | `string`                    | `{name}-enter-from`   | Override enter-from class               |
+| `enterActive`   | `string`                    | `{name}-enter-active` | Override enter-active class             |
+| `enterTo`       | `string`                    | `{name}-enter-to`     | Override enter-to class                 |
+| `leaveFrom`     | `string`                    | `{name}-leave-from`   | Override leave-from class               |
+| `leaveActive`   | `string`                    | `{name}-leave-active` | Override leave-active class             |
+| `leaveTo`       | `string`                    | `{name}-leave-to`     | Override leave-to class                 |
 | `onBeforeEnter` | `(el: HTMLElement) => void` | --                              | Called before enter animation           |
 | `onAfterEnter`  | `(el: HTMLElement) => void` | --                              | Called after enter animation            |
 | `onBeforeLeave` | `(el: HTMLElement) => void` | --                              | Called before leave animation           |
@@ -1136,7 +1136,7 @@ function AnimatedList() {
       tag="ul"
       name="list"
       items={() => items()}
-      keyFn={(item) => item.id}
+      by={(item) => item.id}
       render={(item) => <li class="item">{item.id}</li>}
     />
   )
@@ -1219,7 +1219,7 @@ function AnimatedTodoList() {
         tag="ul"
         name="todo"
         items={() => items()}
-        keyFn={(item) => item.id}
+        by={(item) => item.id}
         render={(item) => (
           <li class="todo-item">
             {item.text}
@@ -1259,7 +1259,7 @@ function AnimatedTodoList() {
   tag="div"
   name="card"
   items={() => cards()}
-  keyFn={(card) => card.id}
+  by={(card) => card.id}
   render={(card) => <div class="card">{card.title}</div>}
   onBeforeEnter={(el) => {
     el.style.willChange = 'opacity, transform'
@@ -1288,15 +1288,15 @@ function AnimatedTodoList() {
 | `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix                    |
 | `appear`        | `boolean`                                      | `false`                         | Animate items on initial mount      |
 | `items`         | `() => T[]`                                    | required                        | Reactive list source                |
-| `keyFn`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |
+| `by`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |
 | `render`        | `(item: T, index: number) => VNode`            | required                        | Render function for each item       |
-| `moveClass`     | `string`                                       | `&#123;name&#125;-move`         | Class applied during move animation |
-| `enterFrom`     | `string`                                       | `&#123;name&#125;-enter-from`   | Override enter-from class           |
-| `enterActive`   | `string`                                       | `&#123;name&#125;-enter-active` | Override enter-active class         |
-| `enterTo`       | `string`                                       | `&#123;name&#125;-enter-to`     | Override enter-to class             |
-| `leaveFrom`     | `string`                                       | `&#123;name&#125;-leave-from`   | Override leave-from class           |
-| `leaveActive`   | `string`                                       | `&#123;name&#125;-leave-active` | Override leave-active class         |
-| `leaveTo`       | `string`                                       | `&#123;name&#125;-leave-to`     | Override leave-to class             |
+| `moveClass`     | `string`                                       | `{name}-move`         | Class applied during move animation |
+| `enterFrom`     | `string`                                       | `{name}-enter-from`   | Override enter-from class           |
+| `enterActive`   | `string`                                       | `{name}-enter-active` | Override enter-active class         |
+| `enterTo`       | `string`                                       | `{name}-enter-to`     | Override enter-to class             |
+| `leaveFrom`     | `string`                                       | `{name}-leave-from`   | Override leave-from class           |
+| `leaveActive`   | `string`                                       | `{name}-leave-active` | Override leave-active class         |
+| `leaveTo`       | `string`                                       | `{name}-leave-to`     | Override leave-to class             |
 | `onBeforeEnter` | `(el: HTMLElement) => void`                    | --                              | Called before enter animation       |
 | `onAfterEnter`  | `(el: HTMLElement) => void`                    | --                              | Called after enter animation        |
 | `onBeforeLeave` | `(el: HTMLElement) => void`                    | --                              | Called before leave animation       |
@@ -1511,7 +1511,7 @@ function StaggeredList() {
       tag="ul"
       name="stagger"
       items={() => items()}
-      keyFn={(item, i) => i}
+      by={(item, i) => i}
       render={(item) => <li class="stagger-item">{item}</li>}
     />
   )
@@ -1557,6 +1557,46 @@ No configuration is needed -- the runtime checks the tag name against a built-in
 :::note{title="The compiled _tpl() path handles SVG too, via a separate mechanism"}
 The description above is for `h()`/component-produced elements. When the compiler compiles a static DOM tree into `_tpl(html, bindFn)` (see [`@pyreon/compiler`'s template emission](/docs/compiler#pass-3-template-emission)), the template's HTML string is parsed via `<template>.innerHTML` — and the HTML parser only enters SVG foreign-content mode when it sees a literal `<svg>` tag. A template rooted at a BARE svg-namespace element with no `<svg>` wrapper (this happens when a `<svg>` parent has reactive `<For>` children, so it's not itself templatized, and each child `<g>`/`<path>` ends up as its OWN `_tpl` call) would otherwise clone inert `HTMLUnknownElement` nodes instead of real SVG. `_tpl()` detects this case and parses the HTML inside a synthetic `<svg>` wrapper before moving the children into the cached template, so this works correctly and needs no special handling on your part — but it's worth knowing that a `<g>`/`<path>`/etc. that never appears as a direct sibling of a literal `<svg>` in your JSX is the shape that exercises this path.
 :::
+
+### Tags that HTML and SVG share
+
+`<a>`, `<title>`, `<style>` and `<script>` exist in both. Pyreon builds each one for the parent it goes into, so the same component works in a `<div>` and in an `<svg>`.
+
+There is one exception: a link or a title that you keep in a variable or a list, or pass as a prop, and that shows more than fixed text and signals made in the same file. That is a prop, a `computed()`, a list item, a field of an object, the result of a function, or anything you import, also a signal. It is built for the place where its JSX stands, so outside an `<svg>` it is an HTML element. An `<svg>` does not show that, and the development build warns about it. Pass a function instead, and use it as it is, without calling it:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+
+function Icon(props: { title?: VNodeChild }) {
+  return (
+    <svg viewBox="0 0 24 24">
+      {props.title}
+      <circle cx="12" cy="12" r="9" />
+    </svg>
+  )
+}
+
+function Status(props: { label: string }) {
+  return <Icon title={() => <title>{props.label}</title>} />
+}
+
+function Nav(props: { home: string; pages: { url: string; name: string }[] }) {
+  const home = () => <a href={props.home}><text y="20">Home</text></a>
+  const pages = () =>
+    props.pages.map((page, i) => (
+      <a key={page.url} href={page.url}><text x={80 * (i + 1)} y="20">{page.name}</text></a>
+    ))
+
+  return (
+    <svg viewBox="0 0 400 30">
+      {home}
+      {pages}
+    </svg>
+  )
+}
+```
+
+The text of an SVG link stands in a `<text>`: `<a href="/">Home</a>` draws nothing in an `<svg>`, with or without Pyreon. HTML such as a `<span>` does not belong in an SVG link.
 
 ## Custom Elements
 

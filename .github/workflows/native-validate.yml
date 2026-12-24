@@ -1217,11 +1217,13 @@ jobs:
           if [ -f "$PYREON_ANNOTATIONS_FILE" ]; then cat "$PYREON_ANNOTATIONS_FILE"; fi
           exit "$status"
 
+      # This step and the three after it also run when an earlier one failed (`!cancelled()`), so one run shows every
+      # fault of this runner's Swift version. The job stays red when any step is.
       - name: Native coverage — COMPILE every registry snippet
-        if: needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false'
+        if: ${{ !cancelled() && (needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false') }}
         # The coverage gate normally judges a package by transform WARNINGS and
         # never compiles, so a warning-free uncompilable emit read as "crosses".
-        # That is how `<RouterLink>` shipped emitting a type no runtime defines.
+        # That is how `<Link>` shipped emitting a type no runtime defines.
         # This step turns the claim into "the emitted Swift builds".
         #
         # It runs HERE and not in validate-fast because swiftc costs ~250ms per
@@ -1237,7 +1239,7 @@ jobs:
           PYREON_VALIDATE_CACHE_DIR: ${{ github.workspace }}/.cache/pyreon-native-validate
           PYREON_VALIDATE_NO_CACHE: ${{ github.event_name == 'schedule' && '1' || '0' }}
       - name: Scaffold + example iOS projects — XcodeGen emits the script phase
-        if: needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false'
+        if: ${{ !cancelled() && (needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false') }}
         # XcodeGen reads `preBuildScripts` only on a target; at the YAML root it
         # silently generates ZERO script phases, so Xcode never ran the TSX ->
         # Swift hook (#3841). Needs real xcodegen, which this runner (unlike the
@@ -1247,7 +1249,7 @@ jobs:
           cd packages/zero/create-multiplatform
           PYREON_REQUIRE_NATIVE_VALIDATE=1 bunx vitest run src/tests/scaffold-xcodegen.test.ts
       - name: Co-located native sources — compile + RUN the Swift tests (real SDK)
-        if: needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false'
+        if: ${{ !cancelled() && (needs.decide.outputs.macos != 'false' || needs.decide.outputs['graph-macos'] != 'false') }}
         # `check-native-cosource` compiles every `packages/*/*/native/swift` and
         # RUNS its tests, but only where the full SwiftUI/Observation SDK exists.
         # The ubuntu `validate` job skips that half with a message naming THIS
@@ -1278,7 +1280,7 @@ jobs:
         # them from skipping silently here. Kotlin is shadowed for the same
         # reason as the native-compiler step (cold JVM compiles; the Linux
         # lanes own Kotlin).
-        if: needs.decide.outputs.lathe != 'false' || needs.decide.outputs.macos != 'false'
+        if: ${{ !cancelled() && (needs.decide.outputs.lathe != 'false' || needs.decide.outputs.macos != 'false') }}
         env:
           PYREON_VALIDATE_CACHE_DIR: ${{ github.workspace }}/.cache/pyreon-native-validate
           PYREON_VALIDATE_NO_CACHE: ${{ github.event_name == 'schedule' && '1' || '0' }}

@@ -41,7 +41,7 @@ export interface CssVariablesPrePaintOptions {
  * throw must never block paint). Safe to inline verbatim.
  *
  * @example
- * // zero injects this automatically when init({ cssVariables: true }).
+ * // In a Zero app, set `zero({ colorMode: true })` instead: Zero adds its own script.
  * const script = cssVariablesPrePaintScript()
  * // <script>{script}</script> in <head>
  */

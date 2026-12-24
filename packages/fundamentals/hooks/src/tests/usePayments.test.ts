@@ -41,18 +41,18 @@ function held() {
 }
 
 const state = (pay: ReturnType<typeof usePayments>) => ({
-  owned: [...pay.ownedProductIds].sort(),
-  purchasing: pay.purchasing,
-  error: pay.error,
+  owned: [...pay.ownedProductIds()].sort(),
+  purchasing: pay.purchasing(),
+  error: pay.error(),
 })
 
 describe('usePayments — the web half of PyreonPayments', () => {
   it('starts empty: no products, nothing owned, idle, no error', () => {
     const pay = usePayments()
-    expect(pay.products).toEqual([])
-    expect(pay.ownedProductIds.size).toBe(0)
-    expect(pay.purchasing).toBeNull()
-    expect(pay.error).toBeNull()
+    expect(pay.products()).toEqual([])
+    expect(pay.ownedProductIds().size).toBe(0)
+    expect(pay.purchasing()).toBeNull()
+    expect(pay.error()).toBeUndefined()
     expect(pay.owns('pro')).toBe(false)
   })
 
@@ -60,20 +60,20 @@ describe('usePayments — the web half of PyreonPayments', () => {
     const pay = usePayments()
     pay.productsFailed(pay.productsStarted(), 'offline')
     pay.productsLoaded(pay.productsStarted(), [pro, team])
-    expect(pay.products.map((p) => p.id)).toEqual(['pro', 'team'])
-    expect(pay.error).toBeNull()
+    expect(pay.products().map((p) => p.id)).toEqual(['pro', 'team'])
+    expect(pay.error()).toBeUndefined()
     pay.purchaseFailed(pay.purchaseStarted('pro'), 'declined')
     pay.productsLoaded(pay.productsStarted(), [pro])
-    expect(pay.error).toBe('declined')
+    expect(pay.error()).toBe('declined')
   })
 
   it('the purchase lifecycle: started → succeeded adds ownership, clears purchasing', () => {
     const pay = usePayments()
     const p = pay.purchaseStarted('pro')
     expect(p.productId).toBe('pro')
-    expect(pay.purchasing).toBe('pro')
+    expect(pay.purchasing()).toBe('pro')
     pay.purchaseSucceeded(p)
-    expect(pay.purchasing).toBeNull()
+    expect(pay.purchasing()).toBeNull()
     expect(pay.owns('pro')).toBe(true)
   })
 
@@ -89,7 +89,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
     pay.purchaseFailed(pay.purchaseStarted('team'), 'stale')
     const r = pay.restoreStarted()
     pay.restored(r, ['team', 'pro'])
-    expect(state(pay)).toEqual({ owned: ['pro', 'team'], purchasing: null, error: null })
+    expect(state(pay)).toEqual({ owned: ['pro', 'team'], purchasing: null, error: undefined })
   })
 
   it('purchase() is a TOTAL no-op when not connected — not even purchasing flips', () => {
@@ -100,8 +100,8 @@ describe('usePayments — the web half of PyreonPayments', () => {
     const pay = usePayments()
     pay.purchase('pro')
     pay.restore()
-    expect(pay.purchasing).toBeNull()
-    expect(pay.error).toBeNull()
+    expect(pay.purchasing()).toBeNull()
+    expect(pay.error()).toBeUndefined()
   })
 
   it('connect wires the actions; each receives its operation AFTER the state is entered; connect is idempotent', () => {
@@ -114,7 +114,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
         purchase(p) {
           // The container must already be in the purchasing state when the
           // app's SDK edge runs — the paywall spinner keys off it.
-          calls.push(`${p.productId}:${pay.purchasing}`)
+          calls.push(`${p.productId}:${pay.purchasing()}`)
         },
         restore(r) {
           calls.push(r.kind)
@@ -136,17 +136,17 @@ describe('usePayments — the web half of PyreonPayments', () => {
     try {
       const pay = usePayments()
       pay.connectStore(['pro'])
-      expect(pay.error).toBe(WEB_STORE_UNAVAILABLE)
-      expect(pay.products).toEqual([])
+      expect(pay.error()).toBe(WEB_STORE_UNAVAILABLE)
+      expect(pay.products()).toEqual([])
       pay.purchase('pro')
-      expect(pay.purchasing, 'nothing is connected, so purchase stays a no-op').toBeNull()
+      expect(pay.purchasing(), 'nothing is connected, so purchase stays a no-op').toBeNull()
       pay.entitled(['pro'])
-      expect(pay.error, 'background ownership does not clear it').toBe(WEB_STORE_UNAVAILABLE)
+      expect(pay.error(), 'background ownership does not clear it').toBe(WEB_STORE_UNAVAILABLE)
       // An app that wired its own provider keeps it: connectStore is a connect, and connects are idempotent.
       const wired = usePayments()
       wired.connect(() => ({ purchase() {}, restore() {} }))
       wired.connectStore(['pro'])
-      expect(wired.error).toBeNull()
+      expect(wired.error()).toBeUndefined()
     } finally {
       warn.mockRestore()
     }
@@ -156,7 +156,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
     const pay = usePayments()
     const seen: string[] = []
     const fx = effect(() => {
-      seen.push(`${pay.purchasing ?? '-'}:${pay.owns('pro')}`)
+      seen.push(`${pay.purchasing() ?? '-'}:${pay.owns('pro')}`)
     })
     pay.purchaseSucceeded(pay.purchaseStarted('pro'))
     fx.dispose()
@@ -182,9 +182,9 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchaseFailed(purchases[0]!, 'declined')
       pay.restore() // r2, after the failure
       pay.restored(restores[0]!, [])
-      expect(pay.error, 'r1 began before the failure').toBe('declined')
+      expect(pay.error(), 'r1 began before the failure').toBe('declined')
       pay.restored(restores[1]!, [])
-      expect(pay.error, 'r2 began after it').toBeNull()
+      expect(pay.error(), 'r2 began after it').toBeUndefined()
     })
 
     it("an older purchase's failure neither ends the newer purchase nor shows next to it", () => {
@@ -192,9 +192,9 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchase('pro')
       pay.purchase('team')
       pay.purchaseFailed(purchases[0]!, 'pro cancelled')
-      expect(state(pay)).toEqual({ owned: [], purchasing: 'team', error: null })
+      expect(state(pay)).toEqual({ owned: [], purchasing: 'team', error: undefined })
       pay.purchaseSucceeded(purchases[1]!)
-      expect(state(pay)).toEqual({ owned: ['team'], purchasing: null, error: null })
+      expect(state(pay)).toEqual({ owned: ['team'], purchasing: null, error: undefined })
     })
 
     it('the same product bought twice: the first attempt cannot end the second', () => {
@@ -202,9 +202,9 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchase('pro')
       pay.purchase('pro')
       pay.purchaseFailed(purchases[0]!, 'first cancelled')
-      expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: null })
+      expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: undefined })
       pay.purchaseSucceeded(purchases[1]!)
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: null })
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: undefined })
     })
 
     it("an older purchase's late success grants ownership and leaves the newer spinner", () => {
@@ -212,7 +212,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchase('pro')
       pay.purchase('team')
       pay.purchaseSucceeded(purchases[0]!)
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: 'team', error: null })
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: 'team', error: undefined })
     })
 
     it('a restore or catalog failure does not end a purchase in flight', () => {
@@ -238,7 +238,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       const { pay } = held()
       pay.purchase('team')
       pay.entitled(['pro'])
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: 'team', error: null })
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: 'team', error: undefined })
     })
 
     it('Ask to Buy: the approval completes the purchase that reported pending and clears its error', () => {
@@ -247,7 +247,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchaseFailed(purchases[0]!, 'pending')
       expect(state(pay)).toEqual({ owned: [], purchasing: null, error: 'pending' })
       pay.purchaseSucceeded(purchases[0]!)
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: null })
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: undefined })
     })
 
     it("a late approval does not clear a newer failure for another product", () => {
@@ -266,7 +266,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchase('pro')
       pay.purchaseFailed(purchases[1]!, 'second attempt declined')
       pay.purchaseSucceeded(purchases[0]!)
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: null })
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: undefined })
     })
   })
 
@@ -326,8 +326,8 @@ describe('usePayments — the web half of PyreonPayments', () => {
       const ops = run(pay)
       ops.finishNew()
       ops.failOld()
-      expect(pay.error).toBeNull()
-      expect(pay.purchasing).toBeNull()
+      expect(pay.error()).toBeUndefined()
+      expect(pay.purchasing()).toBeNull()
     })
 
     it.each(kinds)('$kind: a late success adds only ownership', ({ run, afterLateSuccess }) => {
@@ -335,9 +335,9 @@ describe('usePayments — the web half of PyreonPayments', () => {
       const ops = run(pay)
       ops.finishNew()
       ops.succeedOld()
-      expect([...pay.ownedProductIds].sort()).toEqual(afterLateSuccess.owned)
-      expect(pay.products.map((p) => p.id)).toEqual(afterLateSuccess.products)
-      expect(pay.purchasing).toBeNull()
+      expect([...pay.ownedProductIds()].sort()).toEqual(afterLateSuccess.owned)
+      expect(pay.products().map((p) => p.id)).toEqual(afterLateSuccess.products)
+      expect(pay.purchasing()).toBeNull()
     })
   })
 
@@ -349,7 +349,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
         pay.purchase('pro')
         const forged = { kind: 'purchase', productId: 'pro' } as unknown as PyreonPurchase
         pay.purchaseFailed(forged, 'forged')
-        expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: null })
+        expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: undefined })
         expect(warn).toHaveBeenCalledTimes(1)
         expect(String(warn.mock.calls[0]![0])).toContain(
           '[Pyreon] usePayments.purchaseFailed: this PyreonPurchase was not issued by this container',
@@ -385,8 +385,8 @@ describe('usePayments — the web half of PyreonPayments', () => {
         const { pay } = held()
         pay.purchase('team')
         expect(() => call(pay)).not.toThrow()
-        expect(state(pay)).toEqual({ owned: [], purchasing: 'team', error: null })
-        expect(pay.products).toEqual([])
+        expect(state(pay)).toEqual({ owned: [], purchasing: 'team', error: undefined })
+        expect(pay.products()).toEqual([])
         expect(warn).toHaveBeenCalledTimes(1)
         expect(String(warn.mock.calls[0]![0])).toContain(`[Pyreon] usePayments.${method}: this ${token} was not issued`)
       } finally {

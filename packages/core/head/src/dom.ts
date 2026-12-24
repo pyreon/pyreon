@@ -1,9 +1,21 @@
 import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
+import { _holds } from '@pyreon/reactivity/internal'
 import { headAttrs } from './attr-guard'
 import { applyTitleTemplate } from './title'
 
 /** Tracks managed elements by key — avoids querySelectorAll on every sync */
 const managedElements = new Map<string, Element>()
+
+/**
+ * Who wrote the title of the tab. It stays when the component that set it is
+ * gone, until another one sets the next: after a sign-out it goes.
+ */
+const titled = /* @__PURE__ */ (() => {
+  const last: { by?: HeadContextValue } = {}
+  _holds((kit) => kit.title(last.by))
+
+  return last
+})()
 
 /**
  * Sync the resolved head tags to the real DOM <head>.
@@ -51,6 +63,11 @@ function createNewTag(tag: HeadTag): void {
 }
 
 export function syncDom(ctx: HeadContextValue): void {
+  if (ctx.waits) {
+    // `HeadProvider` calls it. It does not import this file, so an app that never calls `useHead` does not carry it.
+    ctx.waits = () => syncDom(ctx)
+    return
+  }
   if (typeof document === 'undefined') return
 
   const tags = ctx.resolve()
@@ -78,6 +95,7 @@ export function syncDom(ctx: HeadContextValue): void {
   for (const tag of tags) {
     if (tag.tag === 'title') {
       document.title = applyTitleTemplate(String(tag.children), titleTemplate)
+      titled.by = ctx
       continue
     }
 

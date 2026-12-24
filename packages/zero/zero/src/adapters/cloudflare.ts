@@ -2,7 +2,9 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { assetUrlPrefix, writeAssetCacheHeaders } from './cache-headers'
 import { CLOUDFLARE_ADAPTER_OUTPUT, EDGE_SERVER_SUBDIR, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { platformCompressionLine } from './edge-wrapper'
-import { stageClientThenServer } from './stage'
+import { writeSecurityHeadersFile } from './host-headers'
+import { securityRuntime } from './security-runtime'
+import { PRERENDERED_PATHS, stageClientThenServer } from './stage'
 import { listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
@@ -90,6 +92,7 @@ export function cloudflareAdapter(): Adapter {
           options.outDir,
           assetUrlPrefix(options.config.base, options.assetsDir),
         )
+        await writeSecurityHeadersFile({ dir: options.outDir, config: options.config, dialect: 'cloudflare' })
         return
       }
       await validateBuildInputs(options)
@@ -183,6 +186,16 @@ ${platformCompressionLine('cloudflare')}
 // Files from \`public/\` — served from the Pages asset store, never rendered.
 const STATIC_FILES = new Set(${JSON.stringify(staticFiles)})
 
+${securityRuntime(options.config)}
+// A file the worker fetched from the asset store, with the security headers it lacks.
+function secured(response, url) {
+  const missing = Object.entries(__pyreonSecurityHeaders(url)).filter(([name]) => !response.headers.has(name))
+  if (missing.length === 0) return response
+  const headers = new Headers(response.headers)
+  for (const [name, value] of missing) headers.set(name, value)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (
@@ -190,7 +203,7 @@ export default {
       (request.method === "GET" || request.method === "HEAD") &&
       STATIC_FILES.has(new URL(request.url).pathname)
     ) {
-      return env.ASSETS.fetch(request)
+      return secured(await env.ASSETS.fetch(request), new URL(request.url))
     }
     try {
       return await handler(request)
@@ -203,7 +216,7 @@ export default {
       // Workers logging surface (lands in \`wrangler tail\` + the
       // Cloudflare dashboard log stream).
       console.error("[Pyreon SSR] handler failed:", err)
-      return new Response("Internal Server Error", { status: 500 })
+      return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(request.url)) })
     }
   },
 }
@@ -222,10 +235,7 @@ export default {
       // worker, which still renders correctly — graceful).
       const prerenderedExcludes: string[] = []
       try {
-        const manifestRaw = await readFile(
-          join(options.outDir, '_pyreon-ssg-paths.json'),
-          'utf-8',
-        )
+        const manifestRaw = await readFile(join(options.outDir, PRERENDERED_PATHS), 'utf-8')
         const parsed = JSON.parse(manifestRaw) as { paths?: unknown }
         if (Array.isArray(parsed.paths)) {
           for (const p of parsed.paths) {
@@ -258,14 +268,16 @@ export default {
       // `<base><assetsDir>/*` is excluded from the worker above and served by
       // Pages' static layer — pin it immutable via `_headers` (same as SSG).
       await writeAssetCacheHeaders(outDir, assetPrefix)
+      // Pages applies `_headers` to what its static layer serves, never to the worker's answers.
+      await writeSecurityHeadersFile({ dir: outDir, config: options.config, dialect: 'cloudflare' })
     },
     async revalidate(path: string): Promise<AdapterRevalidateResult> {
       // Cloudflare Pages ISR via Cache API delete + zone purge.
       // Reads `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` from env
       // (set in Workers / Pages dashboard → Variables). The zone
       // purge endpoint accepts a list of URLs and removes them from
-      // every PoP's edge cache; the next visitor triggers a fresh
-      // origin fetch which rebuilds the prerendered page.
+      // every PoP's edge cache. The next visitor gets the page from the
+      // deployment again: a prerendered file stays the one that was deployed.
       //
       // Reference: https://developers.cloudflare.com/api/operations/zone-purge
       const zoneId = process.env.CLOUDFLARE_ZONE_ID
@@ -297,14 +309,14 @@ export default {
             body: JSON.stringify({ files: [fullUrl] }),
           },
         )
-        return { regenerated: res.ok }
+        return { accepted: res.ok }
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] cloudflareAdapter.revalidate(${path}) failed: ${err instanceof Error ? err.message : String(err)}`,
           )
         }
-        return { regenerated: false }
+        return { accepted: false }
       }
     },
   }

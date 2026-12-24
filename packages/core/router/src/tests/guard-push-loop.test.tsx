@@ -50,7 +50,7 @@ describe('client: returned redirects are capped and reported', () => {
     expect(onError).toHaveBeenCalledTimes(1)
     expect(String((onError.mock.calls[0]![0] as Error).message)).toMatch(/more than 10 redirects/)
     expect(router.currentRoute().path).toBe('/')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -76,7 +76,7 @@ describe('client: returned redirects are capped and reported', () => {
     await settle()
     expect(router.currentRoute().path).toBe('/new')
     expect(onError).not.toHaveBeenCalled()
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -101,7 +101,7 @@ describe('client: returned redirects are capped and reported', () => {
     await settle()
     expect(router.currentRoute().path).toBe('/c')
     expect(onError).not.toHaveBeenCalled()
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 })
@@ -126,7 +126,7 @@ describe('client: app-code navigation sequences are never capped', () => {
     expect(window.location.pathname + window.location.search).toBe('/b?n=1')
     expect(router.currentRoute().query.n).toBe('1')
     expect(onError).not.toHaveBeenCalled()
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -146,7 +146,7 @@ describe('client: app-code navigation sequences are never capped', () => {
     expect(window.location.search).toBe('?f=12')
     expect(router.currentRoute().query.f).toBe('12')
     expect(onError).not.toHaveBeenCalled()
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -167,7 +167,7 @@ describe('client: app-code navigation sequences are never capped', () => {
     await settle(30)
     expect(onError).not.toHaveBeenCalled()
     expect(router.currentRoute().query.q).toBe('14')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -194,7 +194,7 @@ describe('client: app-code navigation sequences are never capped', () => {
       expect(router.currentRoute().query.f).toBe('12')
       expect(window.location.search).toBe('?f=12')
       expect(onError).not.toHaveBeenCalled()
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
       router.destroy()
     })
   }

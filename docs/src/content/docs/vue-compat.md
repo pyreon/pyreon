@@ -780,7 +780,7 @@ function watchEffect(
 ): () => void
 ```
 
-Runs `fn` immediately and re-runs it whenever its tracked dependencies change. Returns a stop function. Unlike `watch`, it does not provide old/new values and does not require specifying the source explicitly.
+Runs `fn` immediately and re-runs it whenever its tracked dependencies change. Returns a stop function. Unlike `watch`, it does not provide old/new values and does not require specifying the source explicitly. `flush` decides what a server render does. In a browser the effect runs at once on every change.
 
 ```tsx
 const count = ref(0)
@@ -847,7 +847,7 @@ watchEffect((onCleanup) => {
 | Feature          | `watch`                                   | `watchEffect`                |
 | ---------------- | ----------------------------------------- | ---------------------------- |
 | Source           | Explicit ref or getter                    | Implicit -- tracks all reads |
-| Runs immediately | Only with `&#123; immediate: true &#125;` | Always                       |
+| Runs immediately | Only with `{ immediate: true }` | Always                       |
 | Old/new values   | Yes                                       | No                           |
 | Use case         | React to specific changes                 | Sync side effects with state |
 
@@ -1469,7 +1469,7 @@ leaveActiveClass?: string
 leaveToClass?: string
 moveClass?: string
 items: () => T[]
-keyFn: (item: T, index: number) => string | number
+by: (item: T, index: number) => string | number
 render: (item: T, index: number) => VNode
 onBeforeEnter?: (el: HTMLElement) => void
 onAfterEnter?: (el: HTMLElement) => void
@@ -1491,7 +1491,7 @@ setup() {
       tag="ul"
       name="list"
       items={() => items.value}
-      keyFn={(it) => it.id}
+      by={(it) => it.id}
       render={(it) => <li class="item">{it.id}</li>}
     />
   )
@@ -1499,7 +1499,7 @@ setup() {
 })
 ```
 
-**Difference from Vue:** Vue's `<TransitionGroup>` renders its children via slots and reads keys from each child VNode's `key`. Pyreon's API is explicit -- pass `items` (a reactive accessor), `keyFn` (a stable key extractor), and `render` (returns one DOM-element VNode per item). The animation behavior (enter/leave/FLIP-move) is identical. `mode` and `css: false` are **not supported** -- CSS-class transitions only.
+**Difference from Vue:** Vue's `<TransitionGroup>` renders its children via slots and reads keys from each child VNode's `key`. Pyreon's API is explicit -- pass `items` (a reactive accessor), `by` (a stable key extractor), and `render` (returns one DOM-element VNode per item). The animation behavior (enter/leave/FLIP-move) is identical. `mode` and `css: false` are **not supported** -- CSS-class transitions only.
 
 #### `Suspense`
 

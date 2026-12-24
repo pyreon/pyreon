@@ -442,8 +442,8 @@ Override this behavior with the `shouldForwardProp` option:
 ```ts
 const Box = styled('div', {
   shouldForwardProp: (prop) => prop !== 'spacing',
-})`
-  padding: ${props => props.spacing}px;
+})<{ spacing: number }>`
+  padding: ${(props) => props.spacing}px;
 `
 
 // 'spacing' is used for styles but not forwarded to the DOM
@@ -493,7 +493,7 @@ A layer block nested inside another becomes the dotted sublayer (`@layer a { @la
 `styled()` also takes a component. Over one that `styled()` made itself, it adds a level to it:
 
 ```ts
-const Button = styled('button')`
+const Button = styled('button')<{ $color?: string }>`
   color: white;
   background: ${(p) => p.$color ?? 'gray'};
 `
@@ -785,7 +785,7 @@ const layered = sheet.insert('color: blue;', 'app-base')
 
 Use the `insertLayer` argument (or `layer` in `StyledOptions`/`StyleSheetOptions`) if you need cascade control.
 
-The generated class name has the format `pyr-&#123;hash&#125;` where the hash is a base-36 FNV-1a hash of the CSS string and, if it has one, its layer.
+The generated class name has the format `pyr-{hash}` where the hash is a base-36 FNV-1a hash of the CSS string and, if it has one, its layer.
 
 ### Cache Eviction
 
@@ -882,7 +882,7 @@ Do not call `sheet.reset()` between server requests. Keyframes and static `creat
 
 ### `sheet.clearAll()` — full reset (client / HMR)
 
-Clears the same caches as `reset()` **and** deletes every live CSS rule from the mounted `<style>` element's `sheet.cssRules` (the `<style>` tag itself stays in the DOM, just emptied), and notifies internal subscribers so downstream component caches (e.g. `styled()`'s per-source-location component cache) invalidate too. The order of the layers, `keyframes`, the root variables of the current theme, the variables of `mode()` pairs and the rules of collapsed components stay, because nothing writes them a second time. A static `createGlobalStyle` is removed, and comes back when its module runs again (a hot update of that module, or a page reload). This is what you want on the client for a full teardown — e.g. dev-time hot reload:
+Clears the same caches as `reset()` **and** deletes the live CSS rules from the mounted `<style>` element's `sheet.cssRules` (the `<style>` tag itself stays in the DOM), and notifies internal subscribers so downstream component caches (e.g. `styled()`'s per-source-location component cache) invalidate too. The order of the layers, `keyframes`, the root variables of the current theme, the variables of `mode()` pairs and the rules of collapsed components stay, because nothing writes them a second time. A static `createGlobalStyle` is removed, and comes back when its module runs again (a hot update of that module, or a page reload). This is what you want on the client for a full teardown — e.g. dev-time hot reload:
 
 ```ts
 sheet.clearAll()

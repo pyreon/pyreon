@@ -221,6 +221,17 @@ describe('StyleSheet -- advanced features', () => {
       expect(s.has('pyr-xyz')).toBe(true)
     })
 
+    it('hydrates every class of a block, and passes over a rule without a selector', () => {
+      const el = document.head.appendChild(document.createElement('style'))
+      el.setAttribute('data-pyreon-styler', '')
+      el.textContent = '@font-face { font-family: Own; src: url(own.woff2); } @media (min-width: 1px) { .pyr-abc { top: 1px; } .pyr-xyz { top: 2px; } }'
+      const s = createSheet()
+
+      expect([s.has('pyr-abc'), s.has('pyr-xyz')]).toEqual([true, true])
+      // The font is written by somebody else, so it stays.
+      expect([...(el.sheet as CSSStyleSheet).cssRules].some((rule) => rule.cssText.includes('own.woff2'))).toBe(true)
+    })
+
     it('keeps the global styles of the page where they are, and writes only new ones', () => {
       const el = document.head.appendChild(document.createElement('style'))
       el.setAttribute('data-pyreon-styler', '')
@@ -280,6 +291,12 @@ describe('StyleSheet -- advanced features', () => {
       expect(result.rules).toContain('color:red')
       // The rules should NOT start with a plain selector -- no base rule emitted
       expect(result.rules).not.toMatch(new RegExp(`^\\.${result.className}\\{`))
+    })
+
+    it('prepare gives a nested @layer a rule of its own, beside the one of the sheet', () => {
+      const { className, rules } = createSheet({ layer: 'app' }).prepare('color: red; @layer reset { color: blue; }')
+
+      expect(rules).toMatch(new RegExp(`^@layer app\\{\\.${className}\\{color: ?red;?\\}\\}@layer reset\\{.*\\.${className}.*blue.*\\}$`))
     })
 
     it('prepare with only @supports produces no base rule', () => {

@@ -123,7 +123,7 @@ describe('a write is a native MUTATION component', () => {
     const notes = mod('notes.native.tsx')
     expect(notes).toContain("import { useMutation, useQuery } from '@pyreon/query'")
     expect(notes).toContain(
-      'export function CreateNoteMutation(props: { json: NoteInput; children: (mutate: () => void, data: Note | undefined, isPending: boolean, error: Error | null) => VNodeChild }): VNodeChild {',
+      'export function CreateNoteMutation(props: { json: NoteInput; children: (mutate: () => void, data: Note | undefined, pending: boolean, error: Error | undefined) => VNodeChild }): VNodeChild {',
     )
     expect(notes).toContain('const __m = useMutation<Note, Error, { json: NoteInput }>(createNote.mutation({ invalidates: [listNotes] }))')
     expect(notes).toContain('return (() => props.children(() => __m.mutate({ json: props.json }), __m.data(), __m.isPending(), __m.error())) as VNodeChild')
@@ -134,7 +134,7 @@ describe('a write is a native MUTATION component', () => {
     expect(notes).toContain('__m.mutate({ params: { id: props.id }, json: props.json })')
     // No content: nothing decoded, no `data` slot.
     expect(notes).toContain(
-      'export function DeleteNoteMutation(props: { id: string; children: (mutate: () => void, isPending: boolean, error: Error | null) => VNodeChild }): VNodeChild {',
+      'export function DeleteNoteMutation(props: { id: string; children: (mutate: () => void, pending: boolean, error: Error | undefined) => VNodeChild }): VNodeChild {',
     )
     expect(notes).toContain('useMutation<unknown, Error, { params: { id: string } }>(deleteNote.mutation({ invalidates: [listNotes] }))')
     const ops = mod('ops.native.tsx')

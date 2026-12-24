@@ -94,6 +94,10 @@ There is **no per-toast `position`** — position is a `<Toaster>` prop, not a `
 />
 ```
 
+### Colours
+
+`--pyreon-toast-bg`, `-fg`, `-muted`, `-border`, `-accent` and `-radius` style a toast. One that is not set follows the variable every Pyreon package shares (`--pyreon-bg`, `--pyreon-fg`, …).
+
 ### Content Security Policy
 
 The Toaster injects its stylesheet once as `<style data-pyreon-toast>`. A policy without `'unsafe-inline'` in `style-src` refuses it. Either pass the request's nonce, or turn the injection off and import the same rules as a file (which `style-src 'self'` allows):
@@ -161,21 +165,22 @@ toast.remove() //    hard-remove every toast
 
 Fully custom toast content IS supported — `message`, `description`, and `icon` all accept any `VNodeChild`, so you render whatever markup you want inside the toast chrome.
 
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) removes every toast with its timer, and does not call `onDismiss`. Raise the toast about the sign-out after it.
+
 ## Testing
 
 Use the helpers in `@pyreon/testing/toast`:
 
 ```ts
-import { clearToasts, expectToast, findToast } from '@pyreon/testing/toast'
-import { afterEach } from 'vitest'
-
-afterEach(clearToasts)
+import { expectToast, findToast } from '@pyreon/testing/toast'
 
 expectToast(/saved/) // a matching toast exists now
 await findToast(/saved/) // wait for one to appear
 ```
 
-`clearToasts()` clears the queue and timers.
+The `@pyreon/testing/vitest` setup file empties the queue, with its timers, after each test. Without it, call `resetScope('test')` (from `@pyreon/reactivity`) in `afterEach`.
 
 ## Gotchas
 

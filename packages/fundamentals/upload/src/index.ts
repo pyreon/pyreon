@@ -1,4 +1,6 @@
 export * from './core'
+export { createResumeStore } from './resume'
+export type { ResumeStorage, ResumeStore, ResumeStoreOptions } from './resume'
 export { createUploader, useUploader } from './uploader'
 export type { FileStatus, UploadFile, Uploader, UploaderOptions } from './uploader'
 export { useFilePicker } from './picker'

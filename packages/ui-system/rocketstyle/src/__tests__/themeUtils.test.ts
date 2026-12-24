@@ -7,6 +7,7 @@ import {
   getThemeFromChain,
   themeModeCallback,
 } from '../utils/theme'
+import * as colors from './theme-colors'
 
 describe('themeModeCallback', () => {
   it('returns light value for light mode', () => {
@@ -471,5 +472,35 @@ describe('getThemeByMode', () => {
     expect(result.bg).toBe('#000')
     expect(result.fontSize).toBe(16)
     expect(result.nested.color).toBe('static')
+  })
+})
+
+describe('getThemeByMode on a css template', () => {
+  const pair = themeModeCallback('red', 'blue') as never
+  const valuesOf = (value: unknown, mode: 'light' | 'dark') => (getThemeByMode({ value }, mode) as { value: { values: unknown[] } }).value.values
+
+  it('resolves the pairs in it, those of a nested template too', () => {
+    const nested = css`border-color: ${pair};`
+    expect(valuesOf(css`color: ${pair};`, 'dark')).toEqual(['blue'])
+    expect(valuesOf(css`${nested} outline-color: ${pair};`, 'light')).toEqual([expect.objectContaining({ values: ['red'] }), 'red'])
+  })
+
+  it('resolves what a function in it returns for the props', () => {
+    const [color] = valuesOf(css`color: ${((props: { $loud?: boolean }) => (props.$loud ? pair : 'grey')) as never};`, 'dark') as ((props: object) => unknown)[]
+    expect([color!({ $loud: true }), color!({})]).toEqual(['blue', 'grey'])
+  })
+
+  it('is the same template when nothing in it depends on the mode', () => {
+    const value = css`color: ${'red'};`
+    expect((getThemeByMode({ value }, 'dark') as { value: unknown }).value).toBe(value)
+  })
+
+  it('a pair can stand in a pair, in an array and in a group that is a module', () => {
+    const inner = themeModeCallback('light', pair)
+    expect(getThemeByMode({ inner, sizes: [pair, null], colors }, 'dark')).toEqual({
+      inner: 'blue',
+      sizes: ['blue', null],
+      colors: { primary: 'red', system: { base: '7px' } },
+    })
   })
 })

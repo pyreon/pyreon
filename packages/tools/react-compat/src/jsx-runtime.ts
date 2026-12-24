@@ -13,16 +13,11 @@
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment } from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
-import { compatElement, type CompatType, elementArgs, wrapComponent } from '@pyreon/runtime-dom/compat'
+import { compatElement, type CompatType, elementArgs, tooOften, wrapComponent } from '@pyreon/runtime-dom/compat'
 import { reactHost } from './react-host'
 
 export { Fragment }
 export type { JSX } from './react-jsx'
-
-/** React stops a body that sets state every time it runs. */
-const tooOften = (): never => {
-  throw new Error('[Pyreon] Too many re-renders. Set state in a body only when its value changes.')
-}
 
 const wrap = (type: Function): ComponentFn => wrapComponent(type, 25, tooOften)
 

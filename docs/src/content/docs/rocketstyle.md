@@ -391,9 +391,9 @@ Documented.meta.category // 'form'
 ### `.config(options)`: name, base component, context
 
 ```tsx
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 
-const ButtonLink = Button.config({ name: 'ButtonLink', component: RouterLink })
+const ButtonLink = Button.config({ name: 'ButtonLink', component: Link })
 
 const example = (
   <ButtonLink to="/files" state="primary">

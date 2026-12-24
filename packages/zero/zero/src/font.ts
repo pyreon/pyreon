@@ -11,6 +11,7 @@ import {
   resolveApplyToSelector,
 } from './font-fallback'
 import { fontFetchBackoffMs } from './font-fetch-state'
+import { withBase } from './join-base'
 
 // ─── Font optimization ──────────────────────────────────────────────────────
 //
@@ -967,7 +968,7 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
         subsets: config.subsets,
         base,
       })
-      collectLocalFontTags(tags, config, shouldPreload, display)
+      collectLocalFontTags(tags, config, shouldPreload, display, base)
       collectAutoFallbackTags(tags, autoFallbacks, applyToSelector)
 
       if (tags.length === 0) return html
@@ -1045,12 +1046,15 @@ function collectLocalFontTags(
   config: FontConfig,
   shouldPreload: boolean,
   display: FontDisplay,
+  base: string,
 ) {
-  if (shouldPreload && config.local?.length) {
-    tags.push(preloadTags(config.local))
+  // Vite puts its base in front of a `public/` path in the HTML and CSS that it reads itself, but not in injected tags.
+  const local = config.local?.map((font) => ({ ...font, src: withBase(base, font.src) })) ?? []
+  if (shouldPreload && local.length > 0) {
+    tags.push(preloadTags(local))
   }
-  if (config.local?.length) {
-    tags.push(`<style>${localFontFaces(config.local, display)}</style>`)
+  if (local.length > 0) {
+    tags.push(`<style>${localFontFaces(local, display)}</style>`)
   }
   if (config.fallbacks && Object.keys(config.fallbacks).length > 0) {
     tags.push(`<style>${fallbackFontFaces(config.fallbacks)}</style>`)

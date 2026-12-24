@@ -3,7 +3,7 @@
 import type { CompareSite } from '../types-site'
 
 export const checked = {
-  "record": "BENCHMARKS.md, re-measured 2026-11-26 (row board, core scenarios), bundle 2026-11-24; the other rows from its 2026-11-05 runs (copy: 00-brief/BENCHMARKS-2026-11-05.md)",
+  "record": "BENCHMARKS.md, re-measured 2026-11-26 (row board, core scenarios), bundle 2026-12-24; the other rows from its 2026-11-05 runs (copy: 00-brief/BENCHMARKS-2026-11-05.md)",
   "caveat": "Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
   "order": [
     "react",
@@ -21,15 +21,15 @@ export const checked = {
       "rivalMeasured": "react / react-dom 19.3.1",
       "hook": {
         "eyebrow": "Pyreon vs React",
-        "title": "React ships 3.8× more JavaScript for the same app.",
+        "title": "React ships 3.2× more JavaScript for the same app.",
         "lede": "Keep JSX, function components and TypeScript. Lose the re-render: a Pyreon component runs once, and a signal updates only the DOM node that reads it, so there is nothing to memoise and no dependency array to get wrong."
       },
       "proof": [
         {
-          "stat": "3.8×",
-          "label": "less JavaScript: 18.5 KB against React's 69.6 KB for the same keyed-table app (gzip)",
-          "condition": "2026-11-24 refresh, sizes are deterministic",
-          "source": "BENCHMARKS.md 2026-11-24 §7"
+          "stat": "3.2×",
+          "label": "less JavaScript: 21.7 KB against React's 69.6 KB for the same keyed-table app (gzip)",
+          "condition": "2026-12-24, Pyreon 0.60.0, sizes are deterministic",
+          "source": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "stat": "2.7×",
@@ -40,7 +40,7 @@ export const checked = {
         {
           "stat": "6.5×",
           "label": "faster server rendering at 1,000 rows: 109.9 µs against 714.4 µs per render",
-          "condition": "compiled SSR, one run (overnight)",
+          "condition": "compiled SSR, one run under Bun, 2026-11-05",
           "source": "00-brief/BENCHMARKS-2026-11-05.md §5, line 243"
         }
       ],
@@ -50,10 +50,10 @@ export const checked = {
         "rows": [
           {
             "topic": "Bundle, same keyed-table app (gzip)",
-            "pyreon": "18.5 KB",
+            "pyreon": "21.7 KB",
             "rival": "69.6 KB",
             "verdict": "pyreon",
-            "source": "BENCHMARKS.md 2026-11-24 §7"
+            "source": "BENCHMARKS.md 2026-12-24 §7"
           },
           {
             "topic": "Create 10,000 rows",
@@ -93,7 +93,7 @@ export const checked = {
           {
             "topic": "Server rendering, 10 / 100 / 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
-            "rival": "10.30 / 76.52 / 714.4 µs (5.7–6.6× slower, one run)",
+            "rival": "10.30 / 76.52 / 714.4 µs (5.7–6.6× slower, one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
             "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
           },
@@ -209,8 +209,8 @@ export const checked = {
       },
       "sources": [
         {
-          "claim": "Bundle 18.5 KB vs React 69.6 KB, same keyed-table app, gzip -9",
-          "path": "BENCHMARKS.md 2026-11-24 §7"
+          "claim": "Bundle 21.7 KB vs React 69.6 KB, same keyed-table app, gzip -9",
+          "path": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "claim": "Create 10,000 rows 74.33 vs 198.63 ms; swap 480 µs vs 5.89 ms; remove 5.78 vs 6.08 ms (run 1 table)",
@@ -455,7 +455,7 @@ export const checked = {
       "id": "solid",
       "route": "/compare/solid",
       "rival": "Solid",
-      "rivalMeasured": "solid-js 1.9.19 and Solid 2.0.3 on the browser rows (2026-11-26; bundle 2026-11-24); solid-js 1.9.17 for server rendering and forms (2026-11-05)",
+      "rivalMeasured": "solid-js 1.9.19 and Solid 2.0.3 on the browser rows (2026-11-26; bundle 2026-12-24); solid-js 1.9.17 for server rendering and forms (2026-11-05)",
       "hook": {
         "eyebrow": "Pyreon vs Solid",
         "title": "Same signals as Solid. `renderToString` up to 4.7× faster.",
@@ -529,10 +529,10 @@ export const checked = {
           },
           {
             "topic": "Bundle, same keyed-table app (gzip)",
-            "pyreon": "18.5 KB",
+            "pyreon": "21.7 KB",
             "rival": "7.7 KB: the smallest framework in the record",
             "verdict": "rival",
-            "source": "BENCHMARKS.md 2026-11-24 §7"
+            "source": "BENCHMARKS.md 2026-12-24 §7"
           },
           {
             "topic": "Memory of that mounted tree",
@@ -604,7 +604,7 @@ export const checked = {
       "pickTheOther": {
         "title": "When to pick Solid",
         "items": [
-          "Bundle size is the deciding number: the same app is 7.7 KB in Solid and 18.5 KB in Pyreon.",
+          "Bundle size is the deciding number: the same app is 7.7 KB in Solid and 21.7 KB in Pyreon.",
           "Memory per component is your tightest constraint: a mounted 2,047-component tree retains 1.72× less heap in Solid 1.9 than in Pyreon.",
           "You want a stable 1.x API with a long production record."
         ]
@@ -637,8 +637,8 @@ export const checked = {
           "path": "BENCHMARKS.md 2026-11-26 §2a, §2b"
         },
         {
-          "claim": "Bundle Solid 7.7 KB vs Pyreon 18.5 KB",
-          "path": "BENCHMARKS.md 2026-11-24 §7"
+          "claim": "Bundle Solid 7.7 KB vs Pyreon 21.7 KB",
+          "path": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "claim": "form-bench: Pyreon fastest on all four ops; modular-forms heap 2.33 vs 2.42 MB",
@@ -658,23 +658,23 @@ export const checked = {
       "id": "vue",
       "route": "/compare/vue",
       "rival": "Vue",
-      "rivalMeasured": "vue 3.5.45 and Vue 3.6 Vapor 3.6.0-rc.11 on the row board and memo wall (2026-11-26) and the bundle (2026-11-24); vue 3.5.44 for SSR, hydration and forms (2026-11-05)",
+      "rivalMeasured": "vue 3.5.45 and Vue 3.6 Vapor 3.6.0-rc.11 on the row board and memo wall (2026-11-26) and the bundle (2026-12-24); vue 3.5.44 for SSR, hydration and forms (2026-11-05)",
       "hook": {
         "eyebrow": "Pyreon vs Vue",
-        "title": "Vue's reactivity without `.value`. In 1.5× less JavaScript.",
-        "lede": "Pyreon signals are refs you call: `count()` reads, `count.set()` writes. Components are plain TSX, the same keyed-table app ships 18.5 KB against Vue's 27.7 KB, and compiled SSR came out ahead of Vue 3 at every size we measured."
+        "title": "Vue's reactivity without `.value`. In 1.3× less JavaScript.",
+        "lede": "Pyreon signals are refs you call: `count()` reads, `count.set()` writes. Components are plain TSX, the same keyed-table app ships 21.7 KB against Vue's 27.7 KB, and compiled SSR came out ahead of Vue 3 at every size we measured."
       },
       "proof": [
         {
-          "stat": "1.5×",
-          "label": "less JavaScript: 18.5 KB against Vue's 27.7 KB for the same keyed-table app (gzip)",
-          "condition": "2026-11-24 refresh, sizes are deterministic",
-          "source": "BENCHMARKS.md 2026-11-24 §7"
+          "stat": "1.3×",
+          "label": "less JavaScript: 21.7 KB against Vue's 27.7 KB for the same keyed-table app (gzip)",
+          "condition": "2026-12-24, Pyreon 0.60.0, sizes are deterministic",
+          "source": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "stat": "1.68×",
           "label": "faster compiled SSR at 10 rows (1.80 against 3.03 µs); 1.35× at 100 rows, 1.14× at 1,000",
-          "condition": "one run; Vue's async renderToString awaited",
+          "condition": "one run under Bun, 2026-11-05; Vue's async renderToString awaited",
           "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–245"
         },
         {
@@ -690,15 +690,15 @@ export const checked = {
         "rows": [
           {
             "topic": "Bundle, same keyed-table app (gzip)",
-            "pyreon": "18.5 KB",
+            "pyreon": "21.7 KB",
             "rival": "27.7 KB",
             "verdict": "pyreon",
-            "source": "BENCHMARKS.md 2026-11-24 §7"
+            "source": "BENCHMARKS.md 2026-12-24 §7"
           },
           {
             "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
-            "rival": "3.03 / 15.66 / 124.9 µs (one run)",
+            "rival": "3.03 / 15.66 / 124.9 µs (one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
             "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
           },
@@ -820,8 +820,8 @@ export const checked = {
       },
       "sources": [
         {
-          "claim": "Bundle Vue 27.7 KB vs Pyreon 18.5 KB (1.50× → 1.5×)",
-          "path": "BENCHMARKS.md 2026-11-24 §7"
+          "claim": "Bundle Vue 27.7 KB vs Pyreon 21.7 KB (1.28× → 1.3×)",
+          "path": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "claim": "Compiled SSR vs Vue 3: 1.68× / 1.35× / 1.14×, one run, Vue awaited",
@@ -861,7 +861,7 @@ export const checked = {
       "id": "svelte",
       "route": "/compare/svelte",
       "rival": "Svelte",
-      "rivalMeasured": "svelte 5.57.3",
+      "rivalMeasured": "svelte 5.57.3; svelte 5.60.2 for the bundle (2026-12-24)",
       "hook": {
         "eyebrow": "Pyreon vs Svelte",
         "title": "2,047 components. Mounted 3.1× faster than Svelte 5.",
@@ -877,7 +877,7 @@ export const checked = {
         {
           "stat": "1.55×",
           "label": "faster compiled SSR at 100 rows (11.64 against 18.08 µs); 1.21× at 10 rows, 1.46× at 1,000",
-          "condition": "one run",
+          "condition": "one run under Bun, 2026-11-05",
           "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243"
         },
         {
@@ -901,7 +901,7 @@ export const checked = {
           {
             "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
-            "rival": "2.18 / 18.08 / 160.5 µs (one run)",
+            "rival": "2.18 / 18.08 / 160.5 µs (one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
             "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
           },
@@ -942,10 +942,10 @@ export const checked = {
           },
           {
             "topic": "Bundle, same keyed-table app (gzip)",
-            "pyreon": "18.5 KB",
-            "rival": "16.1 KB: Svelte is 2.4 KB smaller",
+            "pyreon": "21.7 KB",
+            "rival": "18.4 KB: Svelte is 3.3 KB smaller",
             "verdict": "rival",
-            "source": "BENCHMARKS.md 2026-11-24 §7"
+            "source": "BENCHMARKS.md 2026-12-24 §7"
           },
           {
             "topic": "Authoring",
@@ -1001,7 +1001,7 @@ export const checked = {
       "pickTheOther": {
         "title": "When to pick Svelte",
         "items": [
-          "The smallest output matters more than mount or update cost: the same app is 16.1 KB in Svelte and 18.5 KB in Pyreon.",
+          "The smallest output matters more than mount or update cost: the same app is 18.4 KB in Svelte and 21.7 KB in Pyreon.",
           "You like single-file components with template blocks and scoped CSS.",
           "You want SvelteKit and a stable major version with a long production record."
         ]
@@ -1042,8 +1042,8 @@ export const checked = {
           "path": "00-brief/BENCHMARKS-2026-11-05.md §2, line 118"
         },
         {
-          "claim": "Bundle Svelte 16.1 KB vs Pyreon 18.5 KB",
-          "path": "BENCHMARKS.md 2026-11-24 §7"
+          "claim": "Bundle Svelte 18.4 KB vs Pyreon 21.7 KB",
+          "path": "BENCHMARKS.md 2026-12-24 §7"
         },
         {
           "claim": "Felte keystroke blur 700 vs 60 µs, one run",

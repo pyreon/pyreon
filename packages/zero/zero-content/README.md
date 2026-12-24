@@ -11,18 +11,10 @@ Tightly coupled to `@pyreon/zero` — that integration IS the value:
 - Theme + dark mode flow through zero's theme system
 - Per-route LCP optimization inherits from zero's image/font/script-defer stack
 
-## Status
-
-Published on npm: `bun add @pyreon/zero-content`.
-
 ## Install
 
 ```bash
-# inside the Pyreon monorepo (now)
-"@pyreon/zero-content": "workspace:*"
-
-# once the package is published (later)
-bun add @pyreon/zero-content
+bun add @pyreon/zero-content zod # or another Standard Schema validator
 ```
 
 ## Usage

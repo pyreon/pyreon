@@ -69,16 +69,16 @@ Components are functions with JSX: the layer does not read `.vue` files. You can
 
 | Category         | Exports                                                                                       |
 | ---------------- | --------------------------------------------------------------------------------------------- |
-| Refs             | `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`             |
+| Refs             | `ref`, `shallowRef`, `triggerRef`, `customRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs` |
 | Computed         | `computed` (getter form + writable `{ get, set }` form)                                       |
 | Reactive         | `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isProxy`, `isShallow` |
 | Watchers         | `watch`, `watchEffect`, `watchPostEffect`, `watchSyncEffect`, `WatchOptions`                   |
 | Lifecycle        | `onMounted`, `onUnmounted`, `onUpdated`, `onBeforeUpdate`, `onBeforeMount`, `onBeforeUnmount`, `onServerPrefetch`, `onErrorCaptured`, `onRenderTracked`, `onRenderTriggered` |
 | Scheduling       | `nextTick`                                                                                     |
 | DI               | `provide`, `inject`, `hasInjectionContext`                                                     |
-| Components       | `defineComponent`, `defineAsyncComponent`, `createApp(App, props?)`                            |
+| Components       | `defineComponent`, `defineAsyncComponent`, `getCurrentInstance`, `useAttrs`, `useSlots`, `createApp(App, props?)` |
 | Scope            | `effectScope`, `getCurrentScope`, `onScopeDispose`                                             |
-| Built-ins        | `Teleport`, `KeepAlive`, `Transition`                                                          |
+| Built-ins        | `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`                           |
 | JSX              | `h`, `Fragment`                                                                                |
 
 ## Scope

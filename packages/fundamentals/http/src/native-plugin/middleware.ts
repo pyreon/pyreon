@@ -5,7 +5,7 @@
 // web's semantics (`packages/native/runtime-{swift,kotlin}` PyreonHttp). What lowers:
 //
 //   bearer(() => token, { crossOrigin })   the token body is lowered at each CALL site, so it is evaluated per request
-//   retry({ limit, methods, statuses, network, respectRetryAfter, maxDelay })   literal options only
+//   retry({ limit, methods, statuses, network, respectRetryAfter, maxDelayMs })   literal options only
 //   logger({ production })                 debug builds only, unless `production: true`
 //   forwardHeaders(names, …)               a NO-OP, exactly as in a browser: there is no inbound request to forward from
 //
@@ -284,10 +284,12 @@ function scanRetry(arg: AnyNode | undefined): RetryEntry | string {
   for (const [key, value] of opts) {
     switch (key) {
       case 'limit':
-      case 'maxDelay': {
+      case 'maxDelayMs': {
         const n = literalInt(value)
         if (n === undefined) return `retry({ ${key} }) must be a non-negative integer literal`
-        if (n !== RETRY_DEFAULTS[key]) entry[key] = n
+        // The entry has the names of the native policy.
+        const field = key === 'limit' ? 'limit' : 'maxDelay'
+        if (n !== RETRY_DEFAULTS[field]) entry[field] = n
         break
       }
       case 'network':

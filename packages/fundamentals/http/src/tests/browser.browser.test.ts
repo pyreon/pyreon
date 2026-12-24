@@ -58,18 +58,18 @@ describe('real browser — platform primitives', () => {
 
 describe('real browser — cancellation', () => {
   it('aborts an in-flight request through the browser AbortController', async () => {
-    const api = createHttp({ use: [createMock([{ path: '/slow', delay: 300, json: {} }]).middleware] })
+    const api = createHttp({ use: [createMock([{ path: '/slow', delayMs: 300, json: {} }]).middleware] })
     const controller = new AbortController()
 
-    const promise = api.get('/slow', { signal: controller.signal, timeout: 5000 })
+    const promise = api.get('/slow', { signal: controller.signal, timeoutMs: 5000 })
     controller.abort()
 
     await expect(promise).rejects.toBeInstanceOf(AbortError)
   })
 
   it('applies the deadline with real browser timers', async () => {
-    const api = createHttp({ use: [createMock([{ path: '/slow', delay: 300, json: {} }]).middleware] })
-    await expect(api.get('/slow', { timeout: 30 })).rejects.toBeInstanceOf(TimeoutError)
+    const api = createHttp({ use: [createMock([{ path: '/slow', delayMs: 300, json: {} }]).middleware] })
+    await expect(api.get('/slow', { timeoutMs: 30 })).rejects.toBeInstanceOf(TimeoutError)
   })
 })
 

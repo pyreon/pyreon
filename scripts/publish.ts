@@ -1,9 +1,7 @@
 /**
  * Publish all @pyreon/* packages via `npm publish --provenance`.
- * Resolves `workspace:` ranges before publish, restores after. A stable
- * version keeps the range each manifest asks for (`workspace:^` → `^X.Y.Z`);
- * a release candidate (changesets pre mode) publishes an edge between two
- * fixed-group members EXACT (scripts/publish-ranges.ts).
+ * Resolves `workspace:` ranges before publish, restores after. Each one is
+ * published as the exact version (scripts/publish-ranges.ts).
  * Skips already-published versions.
  *
  * Usage: bun run scripts/publish.ts [--dry-run] [--tag <tag>] [--otp=<code>] [--only=<pkg>]
@@ -28,7 +26,7 @@ import { runPool } from './run-pool'
 import { classifyPublishFailure } from './publish-classify'
 import { isReleaseRepository, RELEASE_REPOSITORY_URL } from './release-repository'
 import { readPreState, resolvePublishTag, type PreState } from './release-channel'
-import { publishedRange, type DepField } from './publish-ranges'
+import { publishedRange } from './publish-ranges'
 import {
   packageBuildsToLib,
   stripBunCondition,
@@ -118,7 +116,7 @@ for (const dir of packageDirs) {
 // partial release). These stubs are published by `release-native.yml`,
 // not here (see PLATFORM_STUB_PACKAGES skip below) — but their versions
 // MUST be known so the parent's `optionalDependencies` resolve to
-// `^X.Y.Z`. They version-lock to the parent via changesets.
+// `X.Y.Z`. They version-lock to the parent via changesets.
 const stubBase = join(PACKAGES_DIR, 'core', 'compiler', 'npm')
 
 try {
@@ -142,22 +140,10 @@ try {
 // below resolves the whole set first and aborts as a batch before any
 // `npm publish`, so a pre-detectable manifest problem can never leave a
 // partial release.
-// The lockstep set: members of the changesets `fixed` group. In a release
-// candidate an edge between two of them is published exact — see
-// scripts/publish-ranges.ts.
-const fixedGroup = new Set<string>(
-  (
-    JSON.parse(await readFile(join(import.meta.dirname, '..', '.changeset', 'config.json'), 'utf-8')) as {
-      fixed?: string[][]
-    }
-  ).fixed?.[0] ?? [],
-)
-
 function resolveWorkspaceDeps(
   deps: Record<string, string> | undefined,
   pkgName: string,
   errors: string[],
-  field: DepField,
 ): Record<string, string> | undefined {
   if (!deps) return deps
   const resolved = { ...deps }
@@ -171,11 +157,7 @@ function resolveWorkspaceDeps(
         )
         continue
       }
-      resolved[name] = publishedRange(range, version, {
-        field,
-        lockstep: fixedGroup.has(pkgName) && fixedGroup.has(name),
-        pre: preState,
-      })
+      resolved[name] = publishedRange(range, version)
     }
   }
 
@@ -185,7 +167,7 @@ function resolveWorkspaceDeps(
 // ── Signal-safe manifest restore ─────────────────────────────────────────────
 //
 // The publish loop REWRITES each package.json (resolving `workspace:` ranges to
-// `^X.Y.Z`) and restores it in a `finally`. A `finally` covers a thrown error —
+// `X.Y.Z`) and restores it in a `finally`. A `finally` covers a thrown error —
 // it does not cover the process being KILLED, and this script gets killed in
 // ordinary circumstances: a cancelled CI job, a Ctrl-C, a step timeout.
 //
@@ -413,13 +395,13 @@ for (const dir of packageDirs) {
     // `packageBuildsToLib`.
     ...(pkg.exports ? { exports: stripBunCondition(pkg.exports) } : {}),
     ...(pkg.files && packageBuildsToLib(pkg) ? { files: stripSrcFromFiles(pkg.files) } : {}),
-    dependencies: resolveWorkspaceDeps(pkg.dependencies, pkg.name, resolveErrors, 'dependencies'),
-    peerDependencies: resolveWorkspaceDeps(pkg.peerDependencies, pkg.name, resolveErrors, 'peerDependencies'),
-    devDependencies: resolveWorkspaceDeps(pkg.devDependencies, pkg.name, resolveErrors, 'devDependencies'),
+    dependencies: resolveWorkspaceDeps(pkg.dependencies, pkg.name, resolveErrors),
+    peerDependencies: resolveWorkspaceDeps(pkg.peerDependencies, pkg.name, resolveErrors),
+    devDependencies: resolveWorkspaceDeps(pkg.devDependencies, pkg.name, resolveErrors),
     // `optionalDependencies` is the field that broke the 0.18.0 compiler
     // release (shipped as literal `"workspace:^"` → `npm i` hard-fails
     // with `EUNSUPPORTEDPROTOCOL`). Must be resolved too.
-    optionalDependencies: resolveWorkspaceDeps(pkg.optionalDependencies, pkg.name, resolveErrors, 'optionalDependencies'),
+    optionalDependencies: resolveWorkspaceDeps(pkg.optionalDependencies, pkg.name, resolveErrors),
   }
 
   // Defense-in-depth: a `workspace:` range surviving into ANY dep field
@@ -472,7 +454,7 @@ if (resolveErrors.length > 0) {
 
 // ── Phase 2 — publish the fully-validated plan LEAF-FIRST. A package is
 // published only AFTER every intra-workspace `@pyreon/*` package it depends
-// on, so a dependent is never on npm carrying a `^X.Y.Z` range on a sibling
+// on, so a dependent is never on npm asking for the exact version of a sibling
 // that hasn't published yet (which made `bun install` unresolvable in the
 // window — see scripts/publish-order.ts). Directory/alphabetical order was
 // NOT dependency-safe (e.g. `@pyreon/feature` sorts before its dep
@@ -537,7 +519,7 @@ for (const { dirPath, pkgPath, raw, pkg, resolved, distTag } of publishOrder) {
   // Dangling-constraint guard. Topo order guarantees every workspace dep was
   // PROCESSED before this package — so if a dep landed in `failed` /
   // `needsBootstrap` / `blocked`, it is NOT (yet) on npm. Publishing this
-  // package would ship a `^X.Y.Z` range on a version that can't resolve — the
+  // package would ask for a version that can't resolve — the
   // exact failure the leaf-first order exists to prevent (which topo order
   // alone can't stop once a dep FAILS mid-run). Skip it instead; a re-run
   // after the dep is fixed/bootstrapped publishes it. Propagates transitively
@@ -547,7 +529,7 @@ for (const { dirPath, pkgPath, raw, pkg, resolved, distTag } of publishOrder) {
   )
   if (unmetDeps.length > 0) {
     console.error(
-      `⛔ Skipping ${pkg.name}@${pkg.version} — workspace dep(s) not published this run: ${unmetDeps.join(', ')}. Publishing would leave an unresolvable ^-range. Fix/bootstrap the dep(s) and re-run.`,
+      `⛔ Skipping ${pkg.name}@${pkg.version} — workspace dep(s) not published this run: ${unmetDeps.join(', ')}. Publishing would ask for a version that is not on npm. Fix/bootstrap the dep(s) and re-run.`,
     )
     blocked.push(pkg.name)
     continue
@@ -703,7 +685,7 @@ if (!dryRun) {
 
 if (blocked.length > 0) {
   console.warn(
-    `\n⛔ Skipped (a workspace dep did not publish this run — would leave an unresolvable ^-range):`,
+    `\n⛔ Skipped (a workspace dep did not publish this run — would ask for a version that is not on npm):`,
   )
   for (const name of blocked) console.warn(`   - ${name}`)
   console.warn('   Re-run the release after the blocking dep(s) are published/bootstrapped.')

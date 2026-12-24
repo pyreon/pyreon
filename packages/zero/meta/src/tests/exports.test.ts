@@ -30,6 +30,7 @@ describe('@pyreon/meta exports', () => {
     'useIsFetching',
     'useIsMutating',
     'useTable',
+    'controlled',
     'flexRender',
     'useVirtualizer',
     'useWindowVirtualizer',
@@ -140,7 +141,6 @@ describe('@pyreon/meta exports', () => {
     'Toaster',
     // URL state
     'useUrlState',
-    'setUrlRouter',
     // DnD
     'useDragMonitor',
     'useDraggable',

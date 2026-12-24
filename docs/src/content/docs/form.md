@@ -65,7 +65,7 @@ export function SignUp() {
   const { email, password } = form.fields
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <label {...form.labelProps('email')}>Email</label>
       <input type="email" autoComplete="email" {...form.register('email')} />
       <p {...form.errorProps('email')}>{email.touched() ? email.error() : ''}</p>
@@ -74,12 +74,12 @@ export function SignUp() {
       <input type="password" autoComplete="new-password" {...form.register('password')} />
       <p {...form.errorProps('password')}>{password.touched() ? password.error() : ''}</p>
 
-      <Show when={form.submitError() != null}>
+      <Show when={form.error() != null}>
         <p role="alert">Your account could not be created. Please try again.</p>
       </Show>
 
-      <button type="submit" disabled={form.isSubmitting()}>
-        {form.isSubmitting() ? 'Creating…' : 'Create account'}
+      <button type="submit" disabled={form.pending()}>
+        {form.pending() ? 'Creating…' : 'Create account'}
       </button>
     </form>
   )
@@ -90,7 +90,7 @@ export function SignUp() {
 - A validator returns the message to show, or `undefined` when the value is fine.
 - `register()` connects an input to its field. `labelProps()` and `errorProps()` connect the label and the message, also for screen readers.
 - `handleSubmit` checks every field first. If one is not valid, it moves the focus there and does not call `onSubmit`.
-- An error thrown in `onSubmit` ends up in `form.submitError()`.
+- An error thrown in `onSubmit` ends up in `form.error()`.
 
 Call `useForm` inside a component, so that each visitor and each place on the page gets a form of its own.
 
@@ -98,15 +98,9 @@ An error appears when the user leaves a field, not while they type. Try it:
 
 <Example file="./examples/form/field-validation-error-gating-on-blur" title="Field validation — error gating on blur" />
 
-### The Accessor Type
+### Read-only values
 
-Throughout the form API, you will see `Accessor<T>` used for read-only reactive values. This is a union type that covers both `Signal<T>` and `Computed<T>`:
-
-```ts
-type Accessor<T> = Signal<T> | Computed<T>
-```
-
-For example, `isValid` and `isDirty` on the form state are `Accessor<boolean>` -- they are computed values that you read by calling them (`form.isValid()`), but you cannot write to them directly.
+A value you can read but not write is a `ReadonlySignal<T>` of `@pyreon/reactivity`: `() => T`. For example, `isValid` and `isDirty` on the form state are `ReadonlySignal<boolean>` -- you read them by calling them (`form.isValid()`), but you cannot write to them directly.
 
 ## useForm Options
 
@@ -134,7 +128,7 @@ const form = useForm({
 
 ### `onSubmit` (required)
 
-Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it throws, the error is captured in `submitError`.
+Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it throws, the error is captured in `error`. With the `issues` option (see "Field issues" below), a thrown or returned value that carries field issues goes to the fields instead.
 
 ```ts
 const form = useForm({
@@ -311,7 +305,7 @@ function LoginForm() {
   })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <input type="email" placeholder="Email" {...form.register('email')} />
       <input type="password" placeholder="Password" {...form.register('password')} />
       <button type="submit">Log In</button>
@@ -320,9 +314,26 @@ function LoginForm() {
 }
 ```
 
+### Field names and `method="post"`
+
+A form can be submitted before the page's JavaScript runs. The browser then sends it itself, with every field that has a `name`, and a `<form>` without a `method` sends them in the address: the password too. So `register()` names an input only where the form is sure to post:
+
+- Below `<Form of={form}>`, which renders `<form method="post">`, the input gets its `name`.
+- Everywhere else, a plain `<form>` for example, it does not. A field without a `name` is not sent.
+
+When a plain form should post without JavaScript, write both yourself, the `name` after the spread (one before it is overwritten):
+
+```tsx
+<form method="post" onSubmit={form.handleSubmit}>
+  <input type="email" {...form.register('email')} name="email" />
+</form>
+```
+
+Something has to receive that post. With `@pyreon/zero`, a page answers a POST only when its route exports an `action` (see [Server Actions](/docs/zero#server-actions)); on any other page, a submit before hydration gets an empty `405` page, and the visitor has to go back and submit again. Give a form that matters a route action, or keep its submit button disabled until the page is hydrated.
+
 ### Checkboxes
 
-Pass `&#123; type: 'checkbox' &#125;` to `register()` to get a `checked` signal that tracks the boolean value. The `onInput` handler reads `e.target.checked` instead of `e.target.value`.
+Pass `{ type: 'checkbox' }` to `register()` to get a `checked` signal that tracks the boolean value. The `onInput` handler reads `e.target.checked` instead of `e.target.value`.
 
 ```tsx
 <input type="checkbox" {...form.register('remember', { type: 'checkbox' })} />
@@ -330,7 +341,7 @@ Pass `&#123; type: 'checkbox' &#125;` to `register()` to get a `checked` signal 
 
 ### Number Inputs
 
-Pass `&#123; type: 'number' &#125;` to `register()` to use `valueAsNumber` on the input event, so the field value stays a `number` rather than a string:
+Pass `{ type: 'number' }` to `register()` to use `valueAsNumber` on the input event, so the field value stays a `number` rather than a string:
 
 ```tsx
 <input type="number" {...form.register('age', { type: 'number' })} />
@@ -342,9 +353,29 @@ A slider works the same way. Write `type="range"` on the `<input>` itself, not i
 <input type="range" max={max()} {...form.register('volume', { type: 'number' })} />
 ```
 
+### Keeping what was typed after a failed post
+
+With `@pyreon/zero`, a form post made without JavaScript re-renders the page when it fails. `formEcho(form, submission)` from `@pyreon/form/echo` returns a binder that works like `form.register`; bind every field through it:
+
+```tsx
+import { formEcho } from '@pyreon/form/echo'
+
+// export const action = defineAction(handler)
+const sub = useSubmission(action) // @pyreon/zero/actions
+const form = useForm({ initialValues: { email: '', password: '' }, onSubmit: () => {} })
+const echoed = formEcho(form, sub)
+
+<form method="post">
+  <input {...echoed('email')} />
+  <input type="password" {...echoed('password')} /> {/* comes back empty */}
+</form>
+```
+
+The binder also writes the field's `name`, so the form needs `method="post"` (`<Form>` writes it): without it the browser puts every named field into the address. Nothing is echoed unless it is bound through the binder; checkboxes and files get their name only. A password never comes back: not from an `<input type="password">`, not from a field bound with `echoed(name, { type: 'password' })`, and not from one whose name reads like a secret (`password`, `token`, `pin`, `cardNumber`, …). Declare the secrets nobody can guess on the action. See [Secrets](/docs/zero#secrets). Any object with `echo(name): string | undefined` works as the source.
+
 ### File Inputs
 
-Pass `&#123; type: 'file' &#125;` to `register()` for a file input. A file input **cannot be value-controlled** — `<input type="file" value=…>` is a no-op the browser rejects for security — so the returned props bag omits `value` (and `checked`). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null`. Read `files?.[0]` for a single file:
+Pass `{ type: 'file' }` to `register()` for a file input. A file input **cannot be value-controlled** — `<input type="file" value=…>` is a no-op the browser rejects for security — so the returned props bag omits `value` (and `checked`). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null`. When the field is emptied (`reset()`, `setFieldValue(name, null)`, a sign-out), so is the input. Read `files?.[0]` for a single file:
 
 ```tsx
 const form = useForm({
@@ -375,12 +406,15 @@ The file value flows into `values()` / `onSubmit` like any other field. Register
 
 ```ts
 interface FieldRegisterProps<T> {
-  value: Signal<T> // the field's value signal (bind to input value)
+  value: Signal<T> // the field's value signal; also an Accessor<string> when T is unknown
   onInput: (e: Event) => void // updates field value and dirty state
   onBlur: () => void // marks field as touched, triggers blur validation
-  checked?: Accessor<boolean> // only present for checkbox type
+  checked?: () => boolean // only present for checkbox type
+  name: () => string | undefined // the field name below <Form of={form}>, else undefined; see above
 }
 ```
+
+A text-like `register()` hands the value to the DOM as it is and writes the input's string back. A `boolean`, `Date` or array field is a type error on a text input; when the field's type is unknown (`useField('remember')`), development logs a `[Pyreon]` warning when typing replaces such a value with a string, naming the field and the binding to use. To show a converted value (a `Date` in a date input), spread the props and put your own `value` and `onInput` after them.
 
 The returned props are memoized per field+type combination, so calling `register('email')` multiple times returns the same object:
 
@@ -424,7 +458,7 @@ fields.email.reset()
 | Property          | Type                          | Description                                      |
 | ----------------- | ----------------------------- | ------------------------------------------------ |
 | `value`           | `Signal<T>`                   | Current field value                              |
-| `error`           | `Signal<string \| undefined>` | Validation error message                         |
+| `error`           | `ReadonlySignal<string \| undefined>` | Validation error message (read-only: write through `setFieldError` / `setErrors`) |
 | `touched`         | `Signal<boolean>`             | Whether the field has been blurred at least once |
 | `dirty`           | `Signal<boolean>`             | Whether the value differs from its initial value |
 | `setValue(value)` | `(value: T) => void`          | Set the field value and update dirty state       |
@@ -537,7 +571,7 @@ const form = useForm({
 })
 ```
 
-The `~standard` contract and the schema-to-validator bridge live in `@pyreon/validation` (the universal, stack-wide validation gate); `@pyreon/form` depends on it and re-exports `ValidationError` / `ValidateFn` / `SchemaValidateFn`, so the historical `import { ValidationError } from '@pyreon/form'` still works. Reach for a typed adapter (`zodSchema(...)`) instead of the raw schema when you want the schema's field names checked against `TValues` at compile time.
+The `~standard` contract and the schema-to-validator bridge live in `@pyreon/validation` (the universal, stack-wide validation gate); `@pyreon/form` depends on it and re-exports `FieldError` / `ValidateFn` / `SchemaValidateFn`, so `import { FieldError } from '@pyreon/form'` still works. Reach for a typed adapter (`zodSchema(...)`) instead of the raw schema when you want the schema's field names checked against `TValues` at compile time.
 
 ### Dot-Path Leaf Fields
 
@@ -615,7 +649,7 @@ There are three routing modes, depending on how you declare the field and the sc
 
   A nested error with no matching leaf field goes to the nearest ancestor object field instead.
 
-A schema error whose key matches **no** field (a real shape mismatch, or the path-less whole-form `""` key) marks the form invalid, sets `submitError`, and logs a dev warning — rather than being silently dropped (which previously let `onSubmit` fire with data the schema had rejected). Both the submit path and the blur path honor this.
+A schema error whose key matches **no** field (a real shape mismatch, or the path-less whole-form `""` key) marks the form invalid, sets `error`, and logs a dev warning — rather than being silently dropped (which previously let `onSubmit` fire with data the schema had rejected). For the whole-form key, `formMessage(form, failed)` from `@pyreon/form/issues` shows the rule's own text ("Passwords must match"). Both the submit path and the blur path honor this.
 
 :::note
 Declaring **both** an object field `address` **and** a leaf `address.city` dev-warns — a schema error keyed `address.city` would surface on both. Pick one style per branch. Not yet typed: `values()` / `onSubmit` carry the flat dot-path keys (not a nested `NestValues<T>` inference), and a nested schema over leaf fields needs the `as never` cast shown above. At run time its errors are split onto the leaf fields.
@@ -733,20 +767,20 @@ const form = useForm({
 
 | Property       | Type                | Description                                                              |
 | -------------- | ------------------- | ------------------------------------------------------------------------ |
-| `isSubmitting` | `Signal<boolean>`   | `true` while `onSubmit` is running                                       |
+| `pending` | `Signal<boolean>`   | `true` while `onSubmit` is running                                       |
 | `isValidating` | `Signal<boolean>`   | `true` while async validation is running                                 |
-| `isValid`      | `Accessor<boolean>` | `true` when no field has an error (computed -- read-only)                |
-| `isDirty`      | `Accessor<boolean>` | `true` when any field value differs from initial (computed -- read-only) |
+| `isValid`      | `ReadonlySignal<boolean>` | `true` when no field has an error (computed -- read-only)                |
+| `isDirty`      | `ReadonlySignal<boolean>` | `true` when any field value differs from initial (computed -- read-only) |
 | `submitCount`  | `Signal<number>`    | Number of times submit has been attempted                                |
-| `submitError`  | `Signal<unknown>`   | Error thrown by `onSubmit`, if any                                       |
+| `error`  | `Signal<unknown>`   | Error thrown by `onSubmit`, if any                                       |
 
 ### Tracking Submit State
 
 ```tsx
 function SubmitButton() {
   return (
-    <button type="submit" disabled={form.isSubmitting() || !form.isValid()}>
-      {form.isSubmitting() ? 'Submitting...' : 'Submit'}
+    <button type="submit" disabled={form.pending() || !form.isValid()}>
+      {form.pending() ? 'Submitting...' : 'Submit'}
     </button>
   )
 }
@@ -754,7 +788,7 @@ function SubmitButton() {
 
 Two more submit-lifecycle signals (react-hook-form parity):
 
-- **`form.isSubmitted()`** — `Accessor<boolean>`, true once the form has been submitted at least once (`submitCount > 0`). Reset by `reset()`.
+- **`form.isSubmitted()`** — `ReadonlySignal<boolean>`, true once the form has been submitted at least once (`submitCount > 0`). Reset by `reset()`.
 - **`form.isSubmitSuccessful()`** — `Signal<boolean>`, true only after the **most recent** submit's `onSubmit` ran without a validation failure or a thrown error. Set `false` at the start of every submit attempt and on `reset()`. Use it to show a "Saved ✓" confirmation.
 
 ```tsx
@@ -786,20 +820,12 @@ function ValidatingIndicator() {
 ### Submit Error Handling
 
 ```tsx
-import { Show } from '@pyreon/core'
+import { formMessage } from '@pyreon/form/issues'
 
-function SubmitError() {
-  const message = () => {
-    const err = form.submitError()
-    return err instanceof Error ? err.message : 'An error occurred'
-  }
-  return (
-    <Show when={form.submitError}>
-      <div class="error-banner">{message}</div>
-    </Show>
-  )
-}
+<p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
 ```
+
+One line for both cases: what the server says about the input as a whole ("Wrong email or password"), or your text when the submit itself broke (offline, a 500, a throw). See [Field issues](#field-issues-pyreonformissues).
 
 ## Form Methods
 
@@ -808,19 +834,22 @@ function SubmitError() {
 The primary submit handler. When called:
 
 1. Calls `preventDefault()` on the event (if provided)
-2. Clears `submitError`
+2. Clears `error`
 3. Increments `submitCount`
 4. Marks all fields as touched
 5. Runs validation on all fields (field-level then schema-level)
-6. If all valid, sets `isSubmitting` to `true` and calls `onSubmit`
-7. If `onSubmit` throws, stores the error in `submitError`. `handleSubmit({ rethrow: true })` also throws it again
+6. If all valid, sets `pending` to `true` and calls `onSubmit`
+7. With the `issues` option, a thrown or returned failed answer with field issues goes to the fields; a returned failure without readable issues counts as thrown
+8. If `onSubmit` throws anything else, stores the error in `error`. `handleSubmit({ rethrow: true })` also throws it again
+
+`form.reset()` ends a running submit for the form: what it still finds out is not shown (a failure is logged in development), and the next submit starts its own. To empty the form after saving, call `reset()` once the save has succeeded, not before.
 
 ```tsx
-// Use directly as form onSubmit handler
-<form onSubmit={form.handleSubmit}>
+// As the handler of the form
+<form method="post" onSubmit={form.handleSubmit}>…</form>
 
-// Or call programmatically
-<button onClick={() => form.handleSubmit()}>Submit</button>
+// Or from your own code
+<button type="button" onClick={() => form.handleSubmit()}>Save</button>
 ```
 
 ### `validate()`
@@ -834,6 +863,8 @@ if (isValid) {
 }
 ```
 
+It starts over: earlier field errors, `error` and the text of `formMessage` are cleared first.
+
 ### `reset(values?, options?)`
 
 Reset the entire form. With no arguments:
@@ -841,7 +872,7 @@ Reset the entire form. With no arguments:
 - Restores all fields to their current baseline (the initial values, or the values from the most recent `reset(values)` / `setInitialValues`)
 - Clears all errors, touched, and dirty states
 - Resets `submitCount` to 0
-- Clears `submitError`
+- Clears `error`
 - Cancels any pending debounce timers
 
 ```ts
@@ -883,7 +914,7 @@ const currentValues = form.values()
 
 ### `errors()`
 
-Get all current errors as a partial record. Only fields with errors are included:
+Get what is wrong with the **fields**, by name. Only fields with errors are included. The result is always an object, so to ask whether there is any, read `form.isValid()`; `if (form.errors())` is always true. What the **submit** failed with is [`form.error()`](#submit-error-handling):
 
 ```ts
 const currentErrors = form.errors()
@@ -938,6 +969,48 @@ form.clearErrors()
 // All fields now have error = undefined
 // form.isValid() returns true
 ```
+
+
+### Field issues (`@pyreon/form/issues`)
+
+`FieldIssue`s (the one issue shape of `@pyreon/validation`: `{ path, message, code?, key?, params? }`) are routed by the `@pyreon/form/issues` subpath. It is outside the main entry, so a form that never uses it pays no bytes for it.
+
+`setIssues(form, issues, options?)` puts each issue on the field its `path` names — the leaf field, or the nearest ancestor object field — and the first issue per path wins. It REPLACES every field's error. An issue whose path matches no field (including the whole-form `""` path) becomes the text of `formMessage(form, failed)`. Focus then moves to the first errored field (`focus: false` turns that off).
+
+```ts
+import { fieldIssues, formMessage, setIssues } from '@pyreon/form/issues'
+
+setIssues(form, [
+  { path: 'email', message: 'Already registered', code: 'taken' },
+  { path: '', message: 'Try again later' }, // → formMessage(form, …)
+])
+```
+
+`formatIssue` maps each issue to its displayed text, for example through i18n by `key` and `params`.
+
+Show the message of the whole form with one line:
+
+```tsx
+<p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
+```
+
+`formMessage(form, failed)` returns what the server, or a rule of the form's own schema without a path, says about the input as a whole ("Wrong email or password", "Passwords must match"), else `failed` when the submit itself broke (offline, a 500), else `undefined`. `failed` is required, so a form never fails silently. It is a text, or a function of the error: `(error) => (isOffline(error) ? t('offline') : t('failed'))`. Read `form.error()` yourself only to log or inspect the error; do not show its message, it can hold internals. `formMessage` is reactive and is cleared by the next submit.
+
+You rarely call `setIssues` yourself. Pass `issues: fieldIssues()` to `useForm` and what `onSubmit` throws or returns is routed for you; the submit then fails without an `error`:
+
+```ts
+const form = useForm({
+  initialValues: { email: '', name: '' },
+  issues: fieldIssues({ formatIssue: (issue) => (issue.key ? t(issue.key, issue.params) : issue.message) }),
+  // A 400 / 422 with a `{ issues }` body throws an http ClientError, which carries
+  // them once the app called carryFieldIssues() from @pyreon/http/schema.
+  onSubmit: (values) => api.post('/register', { json: values }).json(),
+})
+```
+
+Thrown or returned, a value counts only when it is a failed answer with field issues, that is, when it says so itself through the `Symbol.for('pyreon.fieldIssues')` protocol: an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body (once the app called `carryFieldIssues()` from `@pyreon/http/schema`), zero's `fail(422, …)` result. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is an `error` (it may come from parsing a RESPONSE, which is not the user's input); convert one on purpose with `setIssues(form, toFieldIssues(err.issues))`. A failed answer whose issues cannot be read (`fail(409, { error })`, an empty list, one over the bounds of `fieldIssuesOf`) is an `error` too, returned or thrown, so `formMessage` shows your text for it.
+
+An error set this way (`setIssues`, `setFieldError`, `setErrors`) is about the value the field had. It stays when the visitor leaves the field, and goes when the value changes, on the next submit (or `validate()` / `trigger()`), and on a reset.
 
 ### `resetField(field, options?)`
 
@@ -1229,7 +1302,7 @@ function EmailField(props: { form: FormState<{ email: string }> }) {
 | Property     | Type                            | Description                                        |
 | ------------ | ------------------------------- | -------------------------------------------------- |
 | `value`      | `Signal<T>`                     | Current field value                                |
-| `error`      | `Signal<ValidationError>`       | Field error message                                |
+| `error`      | `ReadonlySignal<FieldError>` | Field error message (read-only)                    |
 | `touched`    | `Signal<boolean>`               | Whether the field has been touched                 |
 | `dirty`      | `Signal<boolean>`               | Whether the value differs from initial             |
 | `setValue`   | `(value: T) => void`            | Set the field value                                |
@@ -1267,10 +1340,10 @@ import { useFormState } from '@pyreon/form'
 
 // Full state
 const state = useFormState(form)
-state() // { isSubmitting, isValid, isDirty, errors, touchedFields, dirtyFields, submitCount, submitError }
+state() // { pending, isValid, isDirty, errors, touchedFields, dirtyFields, submitCount, error }
 
 // With selector for fine-grained reactivity
-const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting)
+const canSubmit = useFormState(form, (s) => s.isValid && !s.pending)
 ```
 
 ### Granular selectors — O(1) `isValid` / `isDirty`
@@ -1279,7 +1352,7 @@ The selector is **load-bearing** on a large form. Without a selector, `useFormSt
 
 - `s.isValid` and `s.isDirty` are O(1) reads of `_invalidCount` / `_dirtyCount` signals (updated incrementally via per-field `signal.subscribe` listeners).
 - `s.errors` / `s.touchedFields` / `s.dirtyFields` are atomic computeds (one per form), only materialized when the selector reads them.
-- A selector that returns `s.isValid && !s.isSubmitting` subscribes to ~3 signals total — independent of field count.
+- A selector that returns `s.isValid && !s.pending` subscribes to ~3 signals total — independent of field count.
 
 Real-world impact on a 10k-field form:
 
@@ -1294,15 +1367,15 @@ Use selectors aggressively — submit-button gates, dirty indicators, validation
 
 | Property        | Type                                  | Description                         |
 | --------------- | ------------------------------------- | ----------------------------------- |
-| `isSubmitting`  | `boolean`                             | Whether the form is submitting      |
+| `pending`  | `boolean`                             | Whether the form is submitting      |
 | `isValidating`  | `boolean`                             | Whether async validation is running |
 | `isValid`       | `boolean`                             | Whether all fields are valid        |
 | `isDirty`       | `boolean`                             | Whether any field is dirty          |
 | `submitCount`   | `number`                              | Number of submit attempts           |
-| `submitError`   | `unknown`                             | Last submit error                   |
+| `error`   | `unknown`                             | Last submit error                   |
 | `touchedFields` | `Partial<Record<K, boolean>>`         | Map of touched fields               |
 | `dirtyFields`   | `Partial<Record<K, boolean>>`         | Map of dirty fields                 |
-| `errors`        | `Partial<Record<K, ValidationError>>` | Map of field errors                 |
+| `errors`        | `Partial<Record<K, FieldError>>` | Map of field errors                 |
 
 ## FormProvider + useFormContext
 
@@ -1337,20 +1410,23 @@ function EmailField() {
 function SubmitButton() {
   const form = useFormContext()
   return (
-    <button type="submit" disabled={form.isSubmitting() || !form.isValid()}>
+    <button type="submit" disabled={form.pending() || !form.isValid()}>
       Submit
     </button>
   )
 }
 ```
 
-`FormProvider` accepts `&#123; form, children &#125;` props. `useFormContext()` throws if called outside a `FormProvider`.
+`FormProvider` accepts `{ form, children }` props. `useFormContext()` throws if called outside a `FormProvider`.
 
 ## Real-World Examples
 
 ### Login Form
 
 ```tsx
+import { useForm } from '@pyreon/form'
+import { formMessage } from '@pyreon/form/issues'
+
 function LoginForm() {
   const form = useForm({
     initialValues: { email: '', password: '', remember: false },
@@ -1376,7 +1452,7 @@ function LoginForm() {
   })
 
   return (
-    <form onSubmit={form.handleSubmit} class="login-form">
+    <form method="post" onSubmit={form.handleSubmit} class="login-form">
       <div class="field">
         <label {...form.labelProps('email')}>Email</label>
         <input type="email" {...form.register('email')} />
@@ -1398,19 +1474,17 @@ function LoginForm() {
         Remember me
       </label>
 
-      {form.submitError() != null && (
-        <div class="error-banner">{(form.submitError() as Error).message}</div>
-      )}
+      <p role="alert">{() => formMessage(form, 'Could not log in. Please try again.')}</p>
 
-      <button type="submit" disabled={form.isSubmitting()}>
-        {form.isSubmitting() ? 'Logging in...' : 'Log In'}
+      <button type="submit" disabled={form.pending()}>
+        {form.pending() ? 'Logging in...' : 'Log In'}
       </button>
     </form>
   )
 }
 ```
 
-Do not give a registered field an `id` of your own (`<input id="email" {...form.register('email')} />`). `register()` returns the field's `id`, the one `labelProps()` and focus-on-error use, so in either order something misses the field: with the spread last, a hand-written `<label for="email">` points at nothing and no longer focuses the field; with your `id` last, `labelProps().for` points at nothing and a failed submit cannot focus the field. (The error's `aria-describedby` names the error element, so it is unaffected.) Label the field with `labelProps()` as above. The MCP `validate` tool reports it as `register-spread-with-id`, and `@pyreon/lint` as `pyreon/no-id-with-register-spread` (in `recommended`).
+Do not give a registered field an `id` of your own (`<input id="email" {...form.register('email')} />`). `register()` returns the field's `id`, the one `labelProps()` and focus-on-error use, so in either order something misses the field: with the spread last, a hand-written `<label for="email">` points at nothing and no longer focuses the field; with your `id` last, `labelProps().for` points at nothing and a failed submit cannot focus the field. (The error's `aria-describedby` names the error element, so it is unaffected.) Label the field with `labelProps()` as above. The MCP `validate` tool reports it as `register-spread-with-id`, and `@pyreon/lint` as `pyreon/no-id-with-register-spread` (in `recommended`). Both also report a `name` written before the spread, which is lost. Bindings are matched by name in the whole file: where one component's `form` is Pyreon's and another's is react-hook-form's, the second is reported too.
 
 ### Registration Form with Async Validation
 
@@ -1455,7 +1529,7 @@ function RegistrationForm() {
   })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <div class="field">
         <input placeholder="Username" {...form.register('username')} />
         {form.fields.username.error() && <span class="error">{form.fields.username.error()}</span>}
@@ -1482,8 +1556,8 @@ function RegistrationForm() {
         )}
       </div>
 
-      <button type="submit" disabled={form.isSubmitting() || form.isValidating()}>
-        {form.isSubmitting() ? 'Creating account...' : 'Register'}
+      <button type="submit" disabled={form.pending() || form.isValidating()}>
+        {form.pending() ? 'Creating account...' : 'Register'}
       </button>
     </form>
   )
@@ -1522,7 +1596,7 @@ function SurveyForm() {
   })
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <input placeholder="Survey Title" {...form.register('title')} />
       {form.fields.title.error() && <span class="error">{form.fields.title.error()}</span>}
 
@@ -1563,8 +1637,8 @@ function SurveyForm() {
         Add Question
       </button>
 
-      <button type="submit" disabled={form.isSubmitting()}>
-        {form.isSubmitting() ? 'Saving...' : 'Save Survey'}
+      <button type="submit" disabled={form.pending()}>
+        {form.pending() ? 'Saving...' : 'Save Survey'}
       </button>
     </form>
   )
@@ -1659,12 +1733,12 @@ import {
   onFormChange,
 } from '@pyreon/form/devtools'
 
-const form = useForm({ initialValues: { email: '' } })
+const form = useForm({ initialValues: { email: '' }, onSubmit: save })
 registerForm('login-form', form)
 
 getActiveForms()            // ['login-form']
 getFormSnapshot('login-form')
-// { values, errors, isSubmitting, isValid, isDirty, submitCount }
+// { values, errors, pending, isValid, isDirty, submitCount }
 const stop = onFormChange(() => console.log('a form registered or unregistered'))
 ```
 
@@ -1674,7 +1748,7 @@ const stop = onFormChange(() => console.log('a form registered or unregistered')
 | `unregisterForm(name)` | Remove it. |
 | `getActiveForms()` | Every registered name, dropping any whose form has been collected. |
 | `getFormInstance(name)` | The form, or `undefined` if it was collected or never registered. |
-| `getFormSnapshot(name)` | A plain object with `values`, `errors`, `isSubmitting`, `isValid`, `isDirty` and `submitCount` — each signal read once, at call time. Not reactive: call it again for a fresh snapshot. |
+| `getFormSnapshot(name)` | A plain object with `values`, `errors`, `pending`, `isValid`, `isDirty` and `submitCount` — each signal read once, at call time. Not reactive: call it again for a fresh snapshot. |
 | `onFormChange(listener)` | Fires when a form registers or unregisters. Returns an unsubscribe. |
 
 :::note{title="Registration is explicit, and the registry holds weak references"}
@@ -1685,7 +1759,9 @@ The registry holds each form in a `WeakRef`, so registering does not keep an unm
 
 ## Multiplatform
 
-On iOS and Android (PMTC), `useForm` and `useFieldArray` lower to the native `PyreonForm` / `PyreonFieldArray` runtimes (device-proven on both platforms).
+On iOS and Android (PMTC), `useForm` and `useFieldArray` lower to the native `PyreonForm` / `PyreonFieldArray` runtimes (device-proven on both platforms). `useFormState(form, (state) => …)` with one expression and `useWatch(form, 'name')` with one field work too.
+
+Web only: `Form`, `FormProvider`, `Submit`, `flattenValues`, `nestValues`, `useField`, `useFormContext`.
 
 ## API Reference
 
@@ -1706,21 +1782,21 @@ Create a signal-based form.
 **Returns `FormState<TValues>`:**
 
 <APICard name="fields" type="property" signature={"fields: { [K in keyof TValues]: FieldState<TValues[K]> }"} description="Individual field states with fine-grained reactive signals." />
-<APICard name="isSubmitting" type="property" signature={"isSubmitting: Signal<boolean>"} description="Whether the onSubmit handler is currently running." />
+<APICard name="pending" type="property" signature={"pending: Signal<boolean>"} description="Whether the onSubmit handler is currently running." />
 <APICard name="isValidating" type="property" signature={"isValidating: Signal<boolean>"} description="Whether async validation is currently running." />
-<APICard name="isValid" type="property" signature={"isValid: Accessor<boolean>"} description="Whether all fields are currently valid (no errors). Read-only computed." />
-<APICard name="isDirty" type="property" signature={"isDirty: Accessor<boolean>"} description="Whether any field differs from its initial value. Read-only computed." />
+<APICard name="isValid" type="property" signature={"isValid: ReadonlySignal<boolean>"} description="Whether all fields are currently valid (no errors). Read-only computed." />
+<APICard name="isDirty" type="property" signature={"isDirty: ReadonlySignal<boolean>"} description="Whether any field differs from its initial value. Read-only computed." />
 <APICard name="submitCount" type="property" signature={"submitCount: Signal<number>"} description="Number of times submit has been attempted." />
-<APICard name="submitError" type="property" signature={"submitError: Signal<unknown>"} description="Error thrown by onSubmit, if any." />
+<APICard name="error" type="property" signature={"error: Signal<unknown>"} description="What the submit failed with: what onSubmit threw, or undefined. What is wrong with the fields is errors()." />
 <APICard name="values" type="function" signature="values(): TValues" description="Get all current form values as a plain object." />
-<APICard name="errors" type="function" signature={"errors(): Partial<Record<keyof TValues, string | undefined>>"} description="Get all current errors as a partial record. Only fields with errors are included." />
+<APICard name="errors" type="function" signature={"errors(): Partial<Record<keyof TValues, string | undefined>>"} description="What is wrong with the fields, by name; an empty object when all are fine. What the submit failed with is error()." />
 <APICard name="setFieldValue" type="function" signature="setFieldValue(field: keyof TValues, value: TValues[K]): void" description="Programmatically set a single field's value. Marks the field as dirty if the new value differs from the initial value." />
 <APICard name="setFieldError" type="function" signature="setFieldError(field: keyof TValues, error: string | undefined): void" description="Programmatically set a single field's error. Pass undefined to clear." />
 <APICard name="setErrors" type="function" signature={"setErrors(errors: Partial<Record<keyof TValues, string | undefined>>): void"} description="Set multiple field errors at once." />
 <APICard name="clearErrors" type="function" signature="clearErrors(): void" description="Clear all field errors at once." />
 <APICard name="resetField" type="function" signature="resetField(field: keyof TValues, options?: { keepError?: boolean; keepTouched?: boolean }): void" description="Reset a single field to its current baseline (initial value, or the value from the most recent reset(values) / setInitialValues) without affecting other fields. Pass keepError / keepTouched to preserve those across the reset." />
-<APICard name="register" type="function" signature="register(field: keyof TValues, opts?: { type: 'checkbox' | 'number' | 'file' }): FieldRegisterProps" description="Get input binding props for a field. Returns id, value, onInput, onBlur (+ auto-wired aria). Pass { type: 'checkbox' } for a checked accessor (no value), { type: 'number' } for valueAsNumber, or { type: 'file' } for a value-less bag whose onInput writes the FileList." />
-<APICard name="handleSubmit" type="function" signature={"handleSubmit(eventOrOptions?: Event | { rethrow?: boolean }): Promise<void>"} description="Submit the form. Prevents default, validates all fields, calls onSubmit if valid, and focuses the first errored field on failure (unless focusOnError: false). Pass { rethrow: true } to re-throw an onSubmit error after it is recorded in submitError." />
+<APICard name="register" type="function" signature="register(field: keyof TValues, opts?: { type: 'checkbox' | 'number' | 'file' }): FieldRegisterProps" description="Get input binding props for a field. Returns id, name, value, onInput, onBlur (+ auto-wired aria). Pass { type: 'checkbox' } for a checked accessor (no value), { type: 'number' } for valueAsNumber, or { type: 'file' } for a value-less bag whose onInput writes the FileList." />
+<APICard name="handleSubmit" type="function" signature={"handleSubmit(eventOrOptions?: Event | { rethrow?: boolean }): Promise<void>"} description="Submit the form. Prevents default, validates all fields, calls onSubmit if valid, and focuses the first errored field on failure (unless focusOnError: false). Pass { rethrow: true } to re-throw an onSubmit error after it is recorded in error." />
 <APICard name="reset" type="function" signature="reset(values?: Partial<TValues>, options?: { keepErrors?: boolean; keepTouched?: boolean; keepDirty?: boolean; keepSubmitCount?: boolean }): void" description="Reset the form. With no args, reverts every field to its initial value and clears errors/touched/dirty + submitCount. Pass values to reset to a new baseline (named fields become the new baseline — durably, for the dirty compare, resetField, and later plain reset() calls; the rest revert to their own baseline). options preserves selected state across the reset." />
 <APICard name="validate" type="function" signature={"validate(): Promise<boolean>"} description="Manually validate all fields. Returns whether the form is valid. Bypasses debounce." />
 <APICard name="focusFirstError" type="function" signature="focusFirstError(): void" description="Move focus to the first errored + register()-bound field (declaration order). Called automatically by handleSubmit on failure unless focusOnError: false. SSR-safe no-op." />
@@ -1732,7 +1808,7 @@ Create a signal-based form.
 <APICard name="getFieldState" type="function" signature="getFieldState(field: K): FieldState<TValues[K]> | undefined" description="Look up a field's state object, including runtime-registered fields." />
 <APICard name="dirtyFields" type="function" signature="dirtyFields(): Partial<Record<keyof TValues, boolean>>" description="Fields whose value differs from the baseline." />
 <APICard name="touchedFields" type="function" signature="touchedFields(): Partial<Record<keyof TValues, boolean>>" description="Fields that have been blurred." />
-<APICard name="isSubmitted" type="property" signature="isSubmitted: Accessor<boolean>" description="True after the first submit attempt." />
+<APICard name="isSubmitted" type="property" signature="isSubmitted: ReadonlySignal<boolean>" description="True after the first submit attempt." />
 <APICard name="isSubmitSuccessful" type="property" signature="isSubmitSuccessful: Signal<boolean>" description="True when the last submit completed without onSubmit throwing." />
 <APICard name="disabled" type="property" signature="disabled: Signal<boolean>" description="Disables the whole form. Disabled fields are excluded from submit values." />
 <APICard name="readOnly" type="property" signature="readOnly: Signal<boolean>" description="Makes the whole form read-only." />
@@ -1758,6 +1834,8 @@ function useField<TValues, K extends keyof TValues>(
 ): UseFieldResult<TValues[K]>
 function useField<T = unknown>(name: string): UseFieldResult<T> // inside <Form> / <FormProvider>
 ```
+
+The context does not carry the form's type, so `useField('email').value()` is `unknown`; its `register()` props spread onto an input all the same. For a typed value write `useField<string>('email')`, or pass the form.
 
 ### `useWatch(form, field?)`
 
@@ -1793,6 +1871,7 @@ Provide a form via context so descendant components can access it without prop d
 
 ```ts
 function FormProvider(props: { form: FormState<any>; children: any }): JSX.Element
+function provideForm<TValues>(form: FormState<TValues>): void // the same as FormProvider, from a component's body
 function useFormContext<TValues>(): FormState<TValues>
 ```
 
@@ -1802,25 +1881,24 @@ function useFormContext<TValues>(): FormState<TValues>
 
 | Export | Description |
 | --- | --- |
-| `<Form of={form} disabled? readOnly?>` | Renders a `<form>` wired to `form.handleSubmit` and provides the form to descendants (so `useField(name)` works). `disabled` / `readOnly` sync to the form-level signals. |
+| `<Form of={form} disabled? readOnly?>` | Renders a `<form method="post">` wired to `form.handleSubmit` and provides the form to descendants (so `useField(name)` works). `disabled` / `readOnly` sync to the form-level signals. |
 | `<Submit>` | A submit button disabled while the form is validating, submitting, or disabled. Must be inside `<Form>` / `<FormProvider>`. |
 | `nestValues(flat)` | Convert flat dot-path values (`{ 'address.city': 'x' }`) to a nested object. |
 | `flattenValues(nested)` | The inverse — flatten a nested object to dot-path keys. |
 
 ## Type Exports
 
-<APICard name="Accessor" type="type" signature={"Accessor<T> = Signal<T> | Computed<T>"} description="A reactive value that can be read by calling it. Both Signal and Computed satisfy this interface." />
 <APICard name="FormState" type="type" signature={"FormState<TValues>"} description="Full form state object returned by useForm." />
 <APICard name="UseFormOptions" type="type" signature={"UseFormOptions<TValues>"} description="Options for useForm." />
 <APICard name="FieldState" type="type" signature={"FieldState<T>"} description="Per-field reactive state with value, error, touched, and dirty signals." />
 <APICard name="FieldRegisterProps" type="type" signature={"FieldRegisterProps<T>"} description="Props returned by register() for input binding." />
-<APICard name="ValidationError" type="type" signature="ValidationError = string | undefined" description="A validation error message, or undefined if valid." />
+<APICard name="FieldError" type="type" signature="FieldError = string | undefined" description="A validation error message, or undefined if valid." />
 <APICard name="ValidateFn" type="type" signature={"ValidateFn<T, TValues>"} description="Per-field validator function that receives the field value and all form values." />
 <APICard name="SchemaValidateFn" type="type" signature={"SchemaValidateFn<TValues>"} description="Schema-level validator function that receives all form values and returns a partial error record." />
 <APICard name="FieldArrayItem" type="type" signature={"FieldArrayItem<T> = { key: number; value: Signal<T> }"} description="Item in a field array with a stable key for keyed rendering." />
 <APICard name="UseFieldArrayResult" type="type" signature={"UseFieldArrayResult<T>"} description="Return type of useFieldArray with methods for array manipulation." />
 <APICard name="UseFieldResult" type="type" signature={"UseFieldResult<T>"} description="Return type of useField with the field's signals, setters, and convenience computeds." />
-<APICard name="FormStateSummary" type="type" signature={"FormStateSummary<TValues>"} description="Shape returned by useFormState containing isSubmitting, isValid, isDirty, errors, and more." />
+<APICard name="FormStateSummary" type="type" signature={"FormStateSummary<TValues>"} description="Shape returned by useFormState containing pending, isValid, isDirty, errors, and more." />
 <APICard name="SubmitOptions" type="type" signature={"SubmitOptions = { rethrow?: boolean }"} description="Options for a programmatic handleSubmit(options) call." />
 <APICard name="FormProps / SubmitProps" type="type" signature="FormProps, SubmitProps" description="Props of the <Form> and <Submit> components." />
 <APICard name="FieldNames / FieldValue / FormValues / NestValues" type="type" signature="FieldNames, FieldValue, FormValues, NestValues" description="Helper types for field names, per-field values, and nested value shapes." />

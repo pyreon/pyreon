@@ -92,7 +92,7 @@ export class Signal<T = unknown> {
 }
 
 /** Shows a signal in the DOM: an accessor, so a new value replaces only this text. */
-const SignalValue = nativeCompat(
+const SignalValue = /* @__PURE__ */ nativeCompat(
   (props: { signal: ReadonlySignal }): VNodeChild =>
     () =>
       props.signal.value as VNodeChildAtom,

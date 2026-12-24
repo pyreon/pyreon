@@ -1937,6 +1937,8 @@ public func pyreonToNumber(_ text: String) -> Double { 0 }
 // pyreonOptionalText — an optional value as the web's text (PyreonNumber.swift). Mirrors the real overloads.
 public func pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String { "" }
 public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String { "" }
+// pyreonText — a text made of several parts (PyreonNumber.swift). Mirrors the real signature.
+public func pyreonText(_ parts: String...) -> String { "" }
 // pyreonAbsent — an always-absent Never? as an optional of any type (PyreonNumber.swift).
 public func pyreonAbsent<T>(_ v: Never?) -> T? { nil }
 // str.split(sep) / [...str] (PyreonSlice.swift). Mirror the real signatures.

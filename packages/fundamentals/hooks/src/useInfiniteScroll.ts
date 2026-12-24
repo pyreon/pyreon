@@ -5,7 +5,7 @@ export interface UseInfiniteScrollOptions {
   /** Distance from bottom (px) to trigger load. Default: 100 */
   threshold?: number
   /** Whether loading is in progress (prevents duplicate calls). */
-  loading?: () => boolean
+  pending?: () => boolean
   /** Whether there's more data to load. Default: true */
   hasMore?: () => boolean
   /** Scroll direction. Default: "down" */
@@ -80,7 +80,7 @@ export function useInfiniteScroll(
 
     if (entry.isIntersecting) {
       if (inFlight) return
-      if (options?.loading?.()) return
+      if (options?.pending?.()) return
       if (options?.hasMore && !options.hasMore()) return
       const result = onLoadMore()
       if (result && typeof (result as Promise<void>).then === 'function') {
@@ -129,9 +129,9 @@ export function useInfiniteScroll(
     })
     observer.observe(sentinel)
 
-    // A synchronous `onLoadMore` that drives a `loading` signal finishes when
+    // A synchronous `onLoadMore` that drives a `pending` signal finishes when
     // that signal returns to false — re-check then, for the same stall.
-    const loading = options?.loading
+    const loading = options?.pending
     if (loading) {
       let was = runUntracked(loading)
       loadingWatch = effect(() => {

@@ -233,7 +233,7 @@ import { signal } from '@pyreon/reactivity'
     `${H}type Resp = { ok: boolean }\nexport function App(){\n  const n = signal(1)\n${stmt}\n  return <Text>x</Text>\n}`
 
   it('falls through to the hook warning when the CONTAINER hook itself declines', () => {
-    const r = swift(b('  declare const u: string\n  const { data, isPending } = useFetch<Resp>(u)'))
+    const r = swift(b('  declare const u: string\n  const { data, pending } = useFetch<Resp>(u)'))
     // Both diagnostics fire: the hook says WHY, the destructure says WHAT.
     expect(r.warnings.join('\n')).toContain('useFetch needs a statically-known url')
     expect(r.warnings.join('\n')).toContain('useFetch() destructure form')

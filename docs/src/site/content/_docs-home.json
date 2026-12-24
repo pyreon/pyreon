@@ -83,7 +83,7 @@
     "proof": {
      "stat": "6.5×",
      "label": "faster server rendering than React 19 at 1,000 rows (compiled SSR, 109.9 vs 714.4 µs)",
-     "condition": "one run, overnight pass, M3 Max, synthetic, author-run",
+     "condition": "one run under Bun, 2026-11-05, M3 Max, synthetic, author-run",
      "source": "00-brief/BENCHMARKS-2026-11-05.md §5"
     }
    },
@@ -116,7 +116,7 @@
     "proof": {
      "stat": "8.7×",
      "label": "faster than ECharts 6 mounting a 100,000-point line chart (4.36 vs 37.95 ms)",
-     "condition": "one run, final pass, real Chromium",
+     "condition": "one run, 2026-11-05, real Chromium",
      "source": "00-brief/BENCHMARKS-2026-11-05.md §2 charts"
     }
    },
@@ -202,10 +202,10 @@
     "source": "BENCHMARKS.md 2026-11-26 §1"
    },
    {
-    "stat": "18.5 KB",
+    "stat": "21.7 KB",
     "label": "for the same keyed-table app, gzip; React ships 69.6 KB (and Solid 7.7 KB, which we print too)",
-    "condition": "2026-11-24, deterministic",
-    "source": "BENCHMARKS.md 2026-11-24 §7"
+    "condition": "2026-12-24, deterministic",
+    "source": "BENCHMARKS.md 2026-12-24 §7"
    },
    {
     "stat": "1.78×",
@@ -216,11 +216,11 @@
    {
     "stat": "6.5×",
     "label": "faster server rendering than React 19 at 1,000 rows (compiled SSR, 109.9 vs 714.4 µs)",
-    "condition": "one run, overnight pass, M3 Max, synthetic, author-run",
+    "condition": "one run under Bun, 2026-11-05, M3 Max, synthetic, author-run",
     "source": "00-brief/BENCHMARKS-2026-11-05.md §5"
    }
   ],
-  "footer": "Synthetic, author-run, Apple M3 Max, record re-measured 25 Nov 2026 (bundle: 24 Nov; server rendering: 5 Nov). Every loss is on the same page, and so are the claims this record withdrew.",
+  "footer": "Synthetic, author-run, Apple M3 Max, record re-measured 26 Nov 2026 (bundle: 24 Dec; server rendering and charts: 5 Nov). Every loss is on the same page, and so are the claims this record withdrew.",
   "link": {
    "label": "Don't trust us. Run it.",
    "href": "/docs/benchmarks"

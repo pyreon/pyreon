@@ -1,4 +1,4 @@
-import type { VNodeChild } from '@pyreon/core'
+import type { VNodeChild, ColorMode, ColorModeInput } from '@pyreon/core'
 import {
   createContext,
   h,
@@ -36,9 +36,6 @@ const ScopedThemeContext = createContext<(() => PyreonTheme | undefined) | null>
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type ThemeMode = 'light' | 'dark'
-export type ThemeModeInput = ThemeMode | 'system'
-
 export interface PyreonUIProps {
   /**
    * Theme object with breakpoints, rootSize, and custom keys.
@@ -69,7 +66,7 @@ export interface PyreonUIProps {
    * When omitted, mode is INHERITED from the nearest PyreonUI or
    * ColorModeProvider above (or `'light'` at the root).
    */
-  mode?: ThemeModeInput | (() => ThemeModeInput) | undefined
+  mode?: ColorModeInput | (() => ColorModeInput) | undefined
   /**
    * Flip mode for a nested section (e.g. dark sidebar in light app).
    * Scoped — only affects DESCENDANTS of this PyreonUI; ancestors and
@@ -86,9 +83,9 @@ export interface PyreonUIProps {
 const _isBrowser = isClient && typeof matchMedia === 'function'
 
 /** Reactive signal tracking the OS dark mode preference. Lazy-initialized on first use. */
-let _systemMode: ReturnType<typeof signal<ThemeMode>> | undefined
+let _systemMode: ReturnType<typeof signal<ColorMode>> | undefined
 
-function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
+function getSystemMode(): ReturnType<typeof signal<ColorMode>> {
   if (_systemMode) return _systemMode
 
   // Ternary (not `&&`) so the typeof-derived `_isBrowser` guard is
@@ -96,7 +93,7 @@ function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
   // runtime value (`false` on the server), SSR-safe + analyzer-clear.
   /* v8 ignore next 3 — `_isBrowser` is always true in tests (happy-dom + matchMedia); SSR branch covered by typeof guard */
   const prefersDark = _isBrowser ? matchMedia('(prefers-color-scheme: dark)').matches : false
-  _systemMode = signal<ThemeMode>(prefersDark ? 'dark' : 'light')
+  _systemMode = signal<ColorMode>(prefersDark ? 'dark' : 'light')
 
   /* v8 ignore next 5 — same SSR/typeof gate as above */
   if (_isBrowser) {
@@ -108,7 +105,7 @@ function getSystemMode(): ReturnType<typeof signal<ThemeMode>> {
   return _systemMode
 }
 
-const INVERSED: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'light' }
+const INVERSED: Record<ColorMode, ColorMode> = { light: 'dark', dark: 'light' }
 
 // ─── Auto-init ──────────────────────────────────────────────────────────────
 
@@ -126,7 +123,7 @@ function autoInit(): void {
  * Both have to run again on a change, so `onMount`, which runs once, cannot do
  * it. A server page has no `<html>` element yet, and gets the variables only.
  */
-function keepPageInStep(attribute: string, mode: () => ThemeMode, applyTheme: () => void): void {
+function keepPageInStep(attribute: string, mode: () => ColorMode, applyTheme: () => void): void {
   if (!isClient) return applyTheme()
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
   effect(() => document.documentElement.setAttribute(attribute, mode()))
@@ -159,7 +156,7 @@ function declare(own: { css: string; className?: string }): ReturnType<typeof sh
  * <PyreonUI theme={theme} mode="dark">
  *
  * // Reactive signal
- * const mode = signal<ThemeModeInput>("light")
+ * const mode = signal<ColorModeInput>("light")
  * <PyreonUI theme={theme} mode={mode}>
  *
  * // System (follows OS preference)
@@ -200,9 +197,9 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
   // class cache, rocketstyle's per-definition WeakMaps) rely on for hits.
   // Pass-through preserves identity.
   const parentThemeAccessor = useContext(ThemeContext)
-  const resolveMode = (): ThemeMode => {
+  const resolveMode = (): ColorMode => {
     const mode = props.mode
-    let resolved: ThemeMode
+    let resolved: ColorMode
     if (mode === undefined || mode === null) {
       // No explicit mode — inherit from parent context
       resolved = parentMode?.() ?? 'light'

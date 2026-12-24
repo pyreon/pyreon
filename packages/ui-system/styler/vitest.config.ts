@@ -13,6 +13,8 @@ export default defineNodeConfig({
     'src/native-plugin/**',
     '**/*.bench.ts',
     '**/__tests__/index.ts',
+    // The page of the tests in Chromium: only they read its colours.
+    '**/__tests__/*.fixture.ts',
   ],
   coverageThresholds: {
     statements: 99,

@@ -22,6 +22,7 @@ import {
 import { getCurrentInstance } from '@pyreon/runtime-dom/compat'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { jsx } from '../jsx-runtime'
+import { AskingPage, SENT } from './fixtures/asking-form'
 
 const p = (children: string | number) => jsx('p', { children: String(children) })
 
@@ -44,6 +45,10 @@ describe.each(serverRenderers(jsx))('react-compat in %s', (_name, render) => {
     expect(handle.current).toBe(null)
   })
 
+  it('sends the page that the Chromium test of use() takes over', async () => {
+    expect(await render(() => jsx(AskingPage, { name: Promise.resolve('Ann') }))).toContain(SENT)
+  })
+
   it('waits for what use() reads', async () => {
     const name = new Promise<string>((answer) => setTimeout(answer, 2, 'Ann'))
     const letter = new Promise<string>((answer) => setTimeout(answer, 5, 'B'))
@@ -56,7 +61,7 @@ describe.each(serverRenderers(jsx))('react-compat in %s', (_name, render) => {
     }
     const Page = () => jsx(Theme.Provider, { value: 'dark', children: jsx('main', { children: [jsx(Name, {}), p('after')] }) })
 
-    expect(await render(Page)).toContain('<main><p>3 Ann B dark</p><p>after</p></main>')
+    expect(await render(Page)).toContain('<main><!--$--><p>3 Ann B dark</p><!--/$--><p>after</p></main>')
   })
 
   it('reads an external store and never subscribes to it', async () => {

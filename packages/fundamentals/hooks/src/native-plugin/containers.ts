@@ -9,7 +9,7 @@
 //   useAuth<User>()          → PyreonAuth<User>    (a typed generic; `error` is optional)
 //
 // Swift containers are `@Observable` (properties read bare); Compose containers hold `MutableState` (a field read appends
-// `.value`). The web reads these fields as signal CALLS (`ws.lastMessage()`), so both targets drop the call parentheses.
+// `.value`). The web reads these fields by calling (`ws.lastMessage()`); `web-accessors.ts` turns that into the property read.
 
 import {
   kotlinStr,
@@ -39,6 +39,8 @@ const PLUGIN_NAME = '@pyreon/hooks'
 /** A native `Error` — what a container's `error` field holds on both runtimes (and on the web). */
 const ERROR_OBJECT: TypeIR = { kind: 'typeRef', name: 'Error', args: [] }
 const nullable = (t: TypeIR): TypeIR => ({ kind: 'union', branches: [t, { kind: 'null' }] })
+/** What `error()` returns on the web: `undefined` when there is none. */
+const OPTIONAL_ERROR: TypeIR = { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] }
 
 /** The runtimes' `PyreonRecord`: an id and a string-to-string field bag. */
 const DB_RECORD: TypeIR = {
@@ -158,7 +160,7 @@ export const websocketDecl: DeclEmitter = {
   legacyKind: 'websocket',
   swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonWebSocket()`,
   kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonWebSocket() }`,
-  typing: { member: (_d, property) => (property === 'lastMessage' ? nullable({ kind: 'string' }) : property === 'error' ? nullable(ERROR_OBJECT) : undefined) },
+  typing: { member: (_d, property) => (property === 'lastMessage' ? nullable({ kind: 'string' }) : property === 'error' ? OPTIONAL_ERROR : undefined) },
 }
 
 export const databaseDecl: DeclEmitter = {
@@ -218,24 +220,18 @@ export const authDecl: DeclEmitter = {
   // `error: Error?` on Swift and `Throwable?` on Kotlin: `{auth.error}` compiled and rendered `Optional("boom")` at runtime, and the
   // `{auth.error ?? ''}` an author would reach for does NOT compile.
   // `user` is optional on both runtimes too: untyped, `if (auth.user !== null) … auth.user.name` had no `if let` on iOS and did not build.
-  typing: { member: (d, property) => (property === 'error' ? nullable(ERROR_OBJECT) : property === 'user' ? nullable((d.payload as unknown as { userType: TypeIR }).userType) : undefined) },
+  typing: { member: (d, property) => (property === 'error' ? OPTIONAL_ERROR : property === 'user' ? nullable((d.payload as unknown as { userType: TypeIR }).userType) : undefined) },
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // receivers
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The property of an exact `<binding>.<prop>()` call or `<binding>.<prop>` read on the receiver, or `undefined`. */
+/** The property of a `<binding>.<prop>` read on the receiver, or `undefined`. */
 function fieldOf(site: ReceiverSite, fields: ReadonlySet<string>): string | undefined {
-  if (site.kind === 'call') {
-    const callee = site.expr.callee
-    if (site.expr.args.length !== 0 || callee.kind !== 'member' || callee.object.kind !== 'identifier') return undefined
-    return fields.has(callee.property) ? callee.property : undefined
-  }
-  const read = site.expr
-  if (read.object.kind !== 'identifier') return undefined
+  if (site.kind === 'call' || site.expr.object.kind !== 'identifier') return undefined
 
-  return fields.has(read.property) ? read.property : undefined
+  return fields.has(site.expr.property) ? site.expr.property : undefined
 }
 
 /** A zero-argument `<binding>.<method>()` call, or `undefined`. */
@@ -335,19 +331,12 @@ function warnInsertShape(ctx: SwiftEmitContext | KotlinEmitContext, dbName: stri
 
 export const websocketReceiver: ReceiverLowering = {
   swift: {
-    // `ws.isConnected()` etc. are web signal READS; the Swift runtime declares them as PROPERTIES, so the call parens go.
     // `ws.connect()` — the TS hook surface is 0-arg (the url is baked); the Swift runtime's signature is `connect(to: URL)`.
-    expr(site, ctx) {
-      if (site.kind !== 'call') return undefined
-      const field = fieldOf(site, WEBSOCKET_FIELDS)
-      if (field !== undefined) return `${ctx.ident(site.receiver.name)}.${field}`
-      if (zeroArgMethodOf(site) === 'connect') return `${ctx.ident(site.receiver.name)}.connect(to: URL(string: ${swiftStr(urlOf(site.receiver))})!)`
-
-      return undefined
-    },
+    expr: (site, ctx) =>
+      zeroArgMethodOf(site) === 'connect' ? `${ctx.ident(site.receiver.name)}.connect(to: URL(string: ${swiftStr(urlOf(site.receiver))})!)` : undefined,
   },
   kotlin: {
-    // Compose `MutableState` fields read `.value` in call AND member form; `ws.connect()` → the OkHttp transport extension
+    // Compose `MutableState` fields read `.value`; `ws.connect()` → the OkHttp transport extension
     // `PyreonWebSocket.connect(url)` shipped in `@pyreon/native-runtime-kotlin`, threading the registered url.
     expr(site, ctx) {
       const field = fieldOf(site, WEBSOCKET_FIELDS)

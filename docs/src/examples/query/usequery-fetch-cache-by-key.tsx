@@ -1,4 +1,4 @@
-import { Match, Switch } from '@pyreon/core'
+import { Async } from '@pyreon/core'
 import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import usersUrl from './users.json?url&no-inline'
@@ -42,15 +42,14 @@ function UserPanel() {
         ))}
       </div>
       <div class="card" style={{ minHeight: '80px' }}>
-        <Switch fallback={<div class="muted">Loading…</div>}>
-          <Match when={() => user.isSuccess()}>
-            <strong>{user.data()?.name}</strong>
-            <div class="muted">{user.data()?.email}</div>
-          </Match>
-          <Match when={() => user.isError()}>
-            <div role="alert">{user.error()?.message}</div>
-          </Match>
-        </Switch>
+        <Async of={user} pending={<div class="muted">Loading…</div>} error={(e) => <div role="alert">{(e as Error).message}</div>}>
+          {(data) => (
+            <>
+              <strong>{data().name}</strong>
+              <div class="muted">{data().email}</div>
+            </>
+          )}
+        </Async>
       </div>
       <div class="muted">{user.isFetching() ? 'fetching' : 'idle · cached'}</div>
     </div>

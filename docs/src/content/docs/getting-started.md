@@ -29,7 +29,11 @@ yarn add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom @pyreon/vite-plugin
 
 :::
 
+Keep all `@pyreon/*` packages at the same version, also the ones you add later. They ask for each other in an exact version, so raising only one, or adding one of a newer release, can stop the install or bring a second copy. [One version for every package](/docs/upgrading-to-v1#one-version-for-every-package) says what to do.
+
 ## Vite Setup
+
+Pyreon needs Vite 8 or newer, and `"type": "module"` in your `package.json`. Without that line Vite reports that `@pyreon/vite-plugin` "is ESM only".
 
 Add the Pyreon plugin to your Vite config. The plugin is a default export — convention is to name the import `pyreon`:
 
@@ -203,15 +207,15 @@ export const router = createRouter({
 ```
 
 ```tsx title="src/App.tsx"
-import { RouterProvider, RouterView, RouterLink } from '@pyreon/router'
+import { RouterProvider, RouterView, Link } from '@pyreon/router'
 import { router } from './router'
 
 export default function App() {
   return (
     <RouterProvider router={router}>
       <nav>
-        <RouterLink to="/">Home</RouterLink>
-        <RouterLink to="/about">About</RouterLink>
+        <Link to="/">Home</Link>
+        <Link to="/about">About</Link>
       </nav>
       <RouterView />
     </RouterProvider>

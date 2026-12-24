@@ -1,6 +1,6 @@
 ---
 title: Static Site Generation
-description: The complete @pyreon/zero SSG reference — static + dynamic routes, redirects, i18n, build-time ISR, deployment adapters, and error handling.
+description: The complete @pyreon/zero SSG reference — static + dynamic routes, redirects, i18n, keeping pages fresh, deployment adapters, and error handling.
 ---
 
 This is the dedicated reference for `@pyreon/zero`'s Static Site Generation. For the general Zero overview (routing, components, middleware, theme), see **[Zero](/docs/zero)**.
@@ -30,7 +30,6 @@ The SSG renderer goes through the **same** `renderPage` pipeline that production
 | **SSR**   | Every request, on the server        | Per-request personalization, fresh data, auth-gated pages            |
 | **SPA**   | In the browser only                 | Apps behind a login where SEO/first-paint HTML doesn't matter        |
 | **ISR (runtime)** | Cached SSR with stale-while-revalidate | High-traffic pages that tolerate brief staleness — see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime) |
-| **Build-time ISR** | SSG + platform rebuild-on-stale | Mostly-static pages that change occasionally without a full redeploy — see [below](#build-time-isr-per-route-revalidate) |
 
 The app-level `mode` is the **default** for routes that don't declare their own — see [Per-route render modes](#per-route-render-modes-hybrid).
 
@@ -106,7 +105,7 @@ That single redirect is a measurable mobile-performance cost — Lighthouse / Pa
 
 ### Choosing a value
 
-- **`'both'`** is the safe recommendation when redirects matter. It keeps the **directory form** working for trailing-slash links (`<RouterLink to="/resume/">`, the trailing-slash URLs [`seoPlugin`'s sitemap](#trailing-slashes) advertises) *and* serves slash-less share URLs with **no redirect** via the file form. Cost: one extra HTML file per route.
+- **`'both'`** is the safe recommendation when redirects matter. It keeps the **directory form** working for trailing-slash links (`<Link to="/resume/">`, the trailing-slash URLs [`seoPlugin`'s sitemap](#trailing-slashes) advertises) *and* serves slash-less share URLs with **no redirect** via the file form. Cost: one extra HTML file per route.
 - **`'file'`** is leanest, but a page is then reachable **only** at its slash-less URL — a host that maps `/resume/` → `/resume/index.html` will 404 the trailing-slash form. Avoid `'file'` if your app emits trailing-slash internal links or sitemap URLs.
 - When a route is reachable at two URL forms (`'both'`), set a **canonical** ([`<Meta canonical>`](/docs/zero#meta)) so search engines dedupe `/resume` and `/resume/`.
 
@@ -136,7 +135,7 @@ export default function Post(props: { params: { id: string } }) {
 | Catch-all             | `/blog/[...slug]` × `{ slug: 'a/b' }` → `/blog/a/b` (slashes preserved; `.` / `..` segments still rejected) |
 | No `getStaticPaths`   | The dynamic route is silently skipped from auto-detect — hand-list it in `ssg.paths` if intended |
 
-Enumeration errors (function throws, returns a non-array, an entry missing `params`, a value containing path traversal, or a missing pattern segment) are captured into the build's [error collection](#render-error-handling) — **SSG never aborts on one bad enumerator**, the rest of the site still builds.
+Enumeration errors (function throws, returns a non-array, an entry missing `params`, a value containing path traversal, or a missing pattern segment) are captured into the build's [error collection](#render-error-handling). The rest of the site is still written, and a build without a server then fails.
 
 :::warning{title="Slug values are written to disk"}
 A `getStaticPaths` value becomes a `dist/<path>/index.html` write target. An unsanitized CMS slug containing `/` (on a non-catch-all `[id]`) or a `.` / `..` segment is rejected at build time with an actionable error — it can't escape the output root. Treat the rejection as a signal that the slug needs cleaning at the source.
@@ -213,7 +212,9 @@ The redirected path produces **no** `index.html` (and is excluded from the sitem
 
 Under a `base` the target has the base in front, as the router puts it there in the browser: with `base: '/app/'`, `redirect('/login')` is recorded as `/app/login`. The source stays without it.
 
-Both ship together so you don't have to pick at build time. Set `emitRedirects: false` to treat redirect-throwing loaders as errors instead (pre-2026-Q3 behavior — the path silently disappears with no signal).
+The redirect of a guard or of route middleware is not recorded. It is for one visitor, so it runs in the browser, or on the server when the app has one.
+
+Both ship together so you don't have to pick at build time. Set `emitRedirects: false` to write neither. The build does not fail then, and nothing answers the source path unless `redirectsAsHtml` writes a page there.
 
 For static hosts with no redirect-manifest support (plain S3, GitHub Pages), also emit a meta-refresh HTML stub at the source path:
 
@@ -228,35 +229,66 @@ defineConfig({
 
 ## Render-error handling
 
-A per-path render exception — a loader throw that isn't a `redirect()`, a component crash, a path-traversal, a `getStaticPaths` throw, or a 30-second prerender timeout — is captured into the build's error collection and the build continues. Two config fields control what happens:
+A page fails when:
+
+- its loader or a component throws an error, also when an `<ErrorBoundary>` catches it and shows its fallback;
+- a component throws `notFound()` with no `<NotFoundBoundary>` above it;
+- it takes longer than 30 seconds.
+
+When `getStaticPaths` throws, or returns something other than a list of `{ params }`, no page of that route is written.
+
+The build still writes every other page and prints every error. Then it ends with a **non-zero exit code**, so a CI job or a deploy script stops:
+
+```text
+[Pyreon] 2 pages failed to prerender: /pricing, /posts/7. The errors are printed above and saved in node_modules/.cache/pyreon-zero/ssg-errors.json. Fix the pages, or return one to publish instead from `ssg.onPathError`.
+```
+
+The build also fails when there is no page to write at all, for example when `ssg.paths` is empty.
+
+These cases do **not** fail the build:
+
+| Case | What the output has |
+| --- | --- |
+| A loader answers `redirect()` | A redirect rule |
+| A loader answers `notFound()`, or a path in `ssg.paths` matches no route | Your not-found page at that path |
+| A guard answers `notFound()`, or a component does below a `<NotFoundBoundary>` | No page |
+| A dynamic route has no `getStaticPaths` | No page. The build prints a warning |
+| `getStaticPaths` returns `[]` | No page. The build prints a line |
+
+The paths in this table are not in the [sitemap from resolved paths](#sitemap-from-resolved-paths).
+
+**With a server**, in `mode: 'ssr'` or `'isr'`, a missing page does not fail the build: the server renders it on request. It also answers the paths in this table itself, so none of them gets a page file. The `static` adapter has no server. With it, every page has to be a file in every mode: prerendered, or the client shell for a page with `renderMode = 'spa'`. The build fails and names the pages that need a server.
+
+**API routes** need a server too. A build without one prints their names and leaves them out of `llms.txt`.
+
+Two config fields change what happens:
 
 ```ts
 defineConfig({
   mode: 'ssg',
   ssg: {
     // Per-path fallback. Return a string → written as the path's HTML in
-    // place of the failed render. Return null → skip (no HTML for the path).
+    // place of the failed render, and the page no longer fails the build.
+    // Return null → no HTML for the path, and the build fails as without it.
+    // With a server the string is not written: the server renders the page.
     // Runs once per failed path; async is awaited; a callback throw is
     // recorded as a separate error and the path is skipped.
     onPathError: async (path, error) => {
       console.error(`SSG render failed for ${path}:`, error)
       return `<!DOCTYPE html><html><body><h1>Temporarily unavailable</h1></body></html>`
     },
-    // 'json' (default) writes dist/_pyreon-ssg-errors.json when there were
-    // any errors. 'none' opts out (errors stay console-only).
+    // 'json' (default) also saves the errors in the build cache.
+    // 'none' prints them only.
     errorArtifact: 'json',
   },
 })
 ```
 
-`dist/_pyreon-ssg-errors.json` is `{ errors: [{ path, message, name, stack? }] }` and is **only** written when `errors.length > 0` (successful builds don't leak an empty manifest). This makes CI gating structural rather than console-scraping:
+The saved report is `node_modules/.cache/pyreon-zero/ssg-errors.json`. A build without errors removes it.
 
-```bash
-# Fail the pipeline if any path errored during SSG.
-[ ! -f dist/_pyreon-ssg-errors.json ] || { jq -e '.errors | length == 0' dist/_pyreon-ssg-errors.json; }
-```
+`onPathError` is not called when `getStaticPaths` or the 404 page fails. To build the pages you can list, catch the error inside `getStaticPaths`.
 
-The original error is always recorded **before** `onPathError` runs, so the artifact and the build-summary log catch the failure regardless of what the callback returns. A `(adapter:<name>)`-suffixed entry means a [deployment adapter](#deployment-per-platform)'s `build()` threw (the rest of the build still completed); an `(onProgress)` / `(onPathError)` suffix means one of your callbacks threw.
+The original error is always recorded **before** `onPathError` runs, so the report and the build log have the error whatever the callback returns. A `(adapter:<name>)`-suffixed entry means a [deployment adapter](#deployment-per-platform)'s `build()` threw (the rest of the build still completed); an `(onProgress)` / `(onPathError)` suffix means one of your callbacks threw.
 
 ## Concurrency + progress
 
@@ -384,7 +416,7 @@ Fix: set zero({ mode: 'ssr' }) (or 'isr') so a server bundle is emitted — per-
 
 ## Subpath / base path
 
-`zero({ base: '/blog/' })` is the single source of truth for subpath deploys and propagates into the SSG render too — the synthetic SSR entry reads the Vite-defined `__ZERO_BASE__` and forwards it to `createApp({ base })` so prerendered RouterLink hrefs match the prefixed asset URLs in the built HTML.
+`zero({ base: '/blog/' })` is the single source of truth for subpath deploys and propagates into the SSG render too — the synthetic SSR entry reads the Vite-defined `__ZERO_BASE__` and forwards it to `createApp({ base })` so prerendered Link hrefs match the prefixed asset URLs in the built HTML.
 
 The on-disk `dist/` layout stays **unprefixed** (`dist/about/index.html`, not `dist/blog/about/index.html`) — the host serves `dist/` mounted at `/blog/`, the same convention every major SSG framework uses. See [Zero → Base Path](/docs/zero#base-path).
 
@@ -443,7 +475,7 @@ So search engines and users see a 404 in the right language with the right navig
 </url>
 ```
 
-`hreflang` accepts three forms: `true` reads the i18n config from the SSG paths manifest (zero-config — declare `zero({ i18n })` once and the sitemap picks it up); an explicit `I18nRoutingConfig` object (use this when the project doesn't run SSG but still wants hreflang); or `false` / omitted for plain `<url>` entries. See [Sitemap](#sitemap-from-resolved-paths).
+`hreflang` accepts three forms: `true` uses the config of `zero({ i18n })`, so you declare the locales once; an explicit `I18nRoutingConfig` object (use this when the project doesn't run SSG but still wants hreflang); or `false` / omitted for plain `<url>` entries. See [Sitemap](#sitemap-from-resolved-paths).
 
 ## Sitemap from resolved paths
 
@@ -459,7 +491,7 @@ export default {
     seoPlugin({
       sitemap: {
         origin: 'https://example.com',
-        useSsgPaths: true, // read dist/_pyreon-ssg-paths.json (incl. getStaticPaths + per-locale)
+        useSsgPaths: true, // every prerendered page (incl. getStaticPaths + per-locale)
         hreflang: true, // emit hreflang alternates (needs zero({ i18n }))
         changefreq: 'weekly',
         priority: 0.8,
@@ -469,10 +501,10 @@ export default {
 }
 ```
 
-When `useSsgPaths` is `true`, sitemap emission moves from `generateBundle` to `closeBundle` (with `enforce: 'post'`) so it runs **after** the SSG plugin has written `dist/_pyreon-ssg-paths.json`. That internal manifest (filename starts with `_` so static hosts don't publish it) lists every path that produced an `index.html` — errored and redirected paths are intentionally excluded (errored pages have no HTML; redirect sources belong in `_redirects`, not the sitemap). It's read and cleaned up after use. Falls back gracefully to the file-system walk when the manifest doesn't exist (non-SSG build).
+When `useSsgPaths` is `true`, sitemap emission moves from `generateBundle` to `closeBundle` (with `enforce: 'post'`) so it runs **after** the SSG plugin, which hands it the list of prerendered pages. The list leaves out paths that failed, paths that redirect, and paths your app answers with `notFound()`. Falls back gracefully to the file-system walk when nothing was prerendered (non-SSG build).
 
 :::note
-`seoPlugin()` must come **after** `zero()` in the Vite plugins array (the canonical ordering) so its `closeBundle` fires after the SSG path manifest is written. `enforce: 'post'` pushes it to the tail regardless, but keep the order conventional.
+`seoPlugin()` must come **after** `zero()` in the Vite plugins array (the canonical ordering) so its `closeBundle` fires after the pages are written. `enforce: 'post'` pushes it to the tail regardless, but keep the order conventional.
 :::
 
 ### Trailing slashes
@@ -488,7 +520,7 @@ seoPlugin({
 })
 ```
 
-- `'preserve'` (default) — emit paths as resolved. No behaviour change.
+- `'preserve'` (default) — emit paths as resolved. No behaviour change. With a `base`, the root is `https://example.com/app/`.
 - `'always'` — append a trailing slash to every non-root path (`/resume` → `/resume/`, root → `https://example.com/`).
 - `'never'` — strip trailing slashes (`/resume/` → `/resume`).
 
@@ -496,90 +528,160 @@ seoPlugin({
 GitHub Pages, and Netlify / Cloudflare Pages with directory-style URLs, redirect `/resume` → `/resume/`. The default `'preserve'` emits `/resume`, so a crawler following the sitemap pays the redirect hop — and Lighthouse flags it ("Avoid multiple page redirects"). Match the directory-style output with `'always'` to remove the hop. The default stays `'preserve'` because not every host redirects (some serve `/resume` straight from the directory's `index.html`); pick the value that matches your host.
 :::
 
-## Build-time ISR (per-route `revalidate`)
+## Keeping prerendered pages fresh
 
-Distinct from runtime ISR (`mode: 'isr'`, in-memory LRU cache — see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime)). **Build-time ISR** is static prerender + platform-driven rebuild-on-stale. A route opts in by exporting a `revalidate` literal:
+A prerendered page is a file. It changes with the next deployment and in no other way. There are two ways to show new content earlier.
+
+**Let a server render the page again.** Use `renderMode = 'isr'` with a time. This needs a server, so the app mode is `'ssr'` or `'isr'`. See [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime).
 
 ```tsx title="src/routes/posts/[id].tsx"
-export const revalidate = 60 // seconds. Or `false` for never-revalidate.
-
-export const getStaticPaths = () => [{ params: { id: '1' } }, { params: { id: '2' } }]
-export default function Post({ params }) { /* … */ }
+export const renderMode = 'isr'
+export const revalidate = 60 // seconds
 ```
 
-`revalidate` drives two things. At runtime, under a server mode, it is the route's ISR window (`0` = never cached, `false` = cached until explicitly revalidated; see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime)). At build, the SSG plugin scans for `export const revalidate = <number|false>` literals, matches each route's URL pattern against the rendered paths (static → exact, dynamic/catch-all → regex, **most-specific route wins** when a path matches more than one), and writes `dist/_pyreon-revalidate.json`:
+**Start a new deployment when the content changes.** Let your CMS call the deploy hook of your host, or use [`revalidateHandler`](#revalidatehandler) in an app with a server.
 
-```json
-{ "revalidate": { "/posts/1": 60, "/posts/2": 60, "/about": 3600 } }
-```
-
-All enumerated children of a dynamic route inherit the route's value. The manifest is **only** written when at least one route has a revalidate literal (absence is a meaningful signal to adapters: "no per-route ISR — use platform defaults"). It's atomically written (temp file + rename) so an interrupted build never leaves a half-written manifest.
+`export const revalidate = 60` on a prerendered page has no effect, because nothing renders the page after those 60 seconds. The build names such pages. `export const revalidate = false` is right for a file: it means "until somebody revalidates it".
 
 :::warning{title="revalidate must be a plain literal"}
 `revalidate` must be a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c` all work) or `false`, declared `const` in the route file (`export const revalidate = 60`, or `const revalidate = 60; export { revalidate }`). A variable reference (`export const revalidate = TTL`), arithmetic (`30 * 60`), a string, `export let` or a re-export cannot be read without running the module, so it is a `[Pyreon]` build error naming the route and saying what to write; the `pyreon/revalidate-not-pure-literal` lint rule reports the same thing in the editor (one shared reader, so they agree).
 :::
 
-### Adapter `revalidate(path)`
+### `revalidateHandler`
 
-Deployment adapters consume the manifest. `vercel` / `cloudflare` / `netlify` implement `Adapter.revalidate(path)` to trigger a platform rebuild-on-stale (called by your webhook handlers, cron jobs, CMS triggers); `static` / `node` / `bun` implement it as a no-op (they `console.warn` an actionable message — self-hosted Node/Bun has no platform-driven ISR, use `mode: 'isr'` for runtime caching). It returns `{ regenerated: boolean }`:
-
-```ts
-import { resolveAdapter } from '@pyreon/zero/server'
-
-const adapter = resolveAdapter({ adapter: 'vercel' })
-const { regenerated } = await adapter.revalidate('/posts/1')
-```
-
-`vercelAdapter().revalidate()` POSTs to `<deployment>/api/_pyreon-revalidate?path=…` with `Authorization: Bearer <VERCEL_REVALIDATE_TOKEN>`, reading `VERCEL_DEPLOYMENT_URL` (or `VERCEL_URL`) + `VERCEL_REVALIDATE_TOKEN` from env. Missing env vars warn even in production (deduped per process) — that's exactly where a silent misconfig surfaces (CMS triggers revalidate, nothing happens, no signal).
-
-### `vercelRevalidateHandler` — drop-in webhook
-
-The scaffold for the convention the Vercel adapter POSTs to. Mount it as an API route:
+An API route for a webhook that says "this page has changed":
 
 ```ts title="src/routes/api/_pyreon-revalidate.ts"
-import { vercelRevalidateHandler } from '@pyreon/zero/server'
+import { revalidateHandler } from '@pyreon/zero/server'
+import { server } from '../../entry-server'
 
-export const POST = vercelRevalidateHandler({
-  // Defaults to ./dist/_pyreon-revalidate.json
-  manifestPath: './dist/_pyreon-revalidate.json',
+export const POST = revalidateHandler({
+  onRevalidate: (path) => server.revalidateNow(path),
 })
 ```
 
-The handler:
+`server` is what `createServer` returns. It keeps the pages, so it has the purges. Write the entry yourself and export the server under a name:
 
-- accepts only `POST` with a `?path=` query param and the secret in `Authorization: Bearer <secret>`,
-- rejects a `?secret=` query param with 400, even a correct one (a URL secret ends up in access and proxy logs), and reports it once per handler with a server-side `console.error('[Pyreon] …')` that never includes the secret, because most webhook senders discard the response body,
-- validates the secret against `VERCEL_REVALIDATE_TOKEN` (override via `secretEnvVar`) — missing env → 500, mismatch → 403,
-- refuses any path **not** in the revalidate manifest (404) — closes the "secret leaks once → attacker revalidates anything" footgun,
-- supports a custom `onRevalidate(path)` impl for self-hosted SSR runtimes / edge purge APIs (throw to signal failure → 500).
+```ts title="src/entry-server.ts"
+import { createServer } from '@pyreon/zero/server'
+import { apiRoutes } from 'virtual:zero/api-routes'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
 
-The manifest is read once per process and cached (including a cached failure, so a broken deploy gets fast 500s until restart).
+export const server = createServer({ routes, routeMiddleware, apiRoutes })
 
-**A webhook sender that cannot set headers.** Many CMS webhooks can send a POST body but not an `Authorization` header. Put the secret in the body and move it into the header in a two-line wrapper:
-
-```ts title="src/routes/api/_pyreon-revalidate.ts"
-import { vercelRevalidateHandler } from '@pyreon/zero/server'
-
-const revalidate = vercelRevalidateHandler()
-// The sender POSTs `{ "secret": "<VERCEL_REVALIDATE_TOKEN>" }` to `?path=/posts/1`.
-export const POST = async (req: Request) =>
-  revalidate(new Request(req.url, { method: 'POST', headers: { authorization: `Bearer ${(await req.json()).secret}` } }))
+export default server
 ```
 
-A sender that can only put the secret in the URL leaks it to logs whatever the handler does, so keep it in the body or a header.
+The page itself says that it is kept: `renderMode = 'isr'` and `revalidate`, as above, or `mode: 'isr'` for the whole app.
+
+A path names one page, the one without a query. `/posts?page=2` is a page of its own, and a call for `/posts` leaves it in the cache. To drop it as well, tag every page with its path, and purge the tag:
+
+```ts title="src/entry-server.ts"
+export const server = createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: { isr: { tagsForRequest: (req) => [new URL(req.url).pathname] } },
+})
+```
+
+```ts title="src/routes/api/_pyreon-revalidate.ts"
+export const POST = revalidateHandler({
+  onRevalidate: (path) => server.revalidateTag(path),
+})
+```
+
+With a `cacheKey` function of your own, give `revalidateNow` a key that function returns, not the path. A path whose page is stored under such a key gets a `problem`, and the webhook a `502`.
+
+The webhook sends a `POST` with the path and the secret:
+
+```bash
+curl -X POST 'https://example.com/api/_pyreon-revalidate?path=/posts/1' \
+  -H "Authorization: Bearer $PYREON_REVALIDATE_SECRET"
+```
+
+The server reads the secret from the environment variable `PYREON_REVALIDATE_SECRET`, on every host. Set another name with `secretEnvVar`.
+
+**What it accepts.** A path passes when its page exports `revalidate`, and not `0`. The handler asks the same function as the page cache, so a value in a layout counts too. A catch-all route and a redirect need the export in their own file. Every id of a dynamic route passes. An id that does not exist does no harm: nothing is rendered and nothing is stored. The path has to be the plain path of a page, with the `base` of the app, without a host, a query or a fragment.
+
+**What it answers.** `accepted: true` means that the next visitor gets a fresh page, or that your host took the request.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | `{ "accepted": true, "path": "/posts/1" }` | `onRevalidate` did it |
+| 400 | text | The secret or `path` is missing, or the secret is in the URL |
+| 403 | text | The secret is wrong |
+| 404 | `Not found` | The path is not for this handler. In development, the server log says why |
+| 405 | text | The request is not a `POST` |
+| 409 | `{ "accepted": false, … }` | The page cache was asked about a prerendered page, which it never holds |
+| 500 | text | `onRevalidate` threw, or the secret is not set on the server. The server log has the error, the answer does not |
+| 502 | `{ "accepted": false, … }` | `onRevalidate` returned `false`, or a `Response` that is not ok, or the store could not drop the page, and the server log says why |
+
+**What `onRevalidate` returns** decides the answer: the result of `server.revalidateNow(path)` or `server.revalidateTag(tag)`, a `Response`, or `true` / `false`. For an app with both kinds of pages, its second argument says which one it is:
+
+```ts title="src/routes/api/_pyreon-revalidate.ts"
+export const POST = revalidateHandler({
+  onRevalidate: (path, { prerendered }) =>
+    prerendered
+      ? fetch(process.env.DEPLOY_HOOK_URL!, { method: 'POST' }) // a new deployment
+      : server.revalidateNow(path),
+})
+```
+
+`revalidateNow` clears the cache of the server that got the request. With more than one server, give the cache a shared [`store`](/docs/ssr#pluggable-backing-store).
+
+**A webhook sender that cannot set headers.** Many can send a body but no `Authorization` header. Put the secret in the body and move it into the header:
+
+```ts title="src/routes/api/_pyreon-revalidate.ts"
+import type { ApiContext } from '@pyreon/zero/api-routes'
+import { revalidateHandler } from '@pyreon/zero/server'
+import { server } from '../../entry-server'
+
+const revalidate = revalidateHandler({ onRevalidate: (path) => server.revalidateNow(path) })
+
+// The sender POSTs `{ "secret": "…" }` to `?path=/posts/1`.
+export const POST = async (ctx: ApiContext) => {
+  const { secret } = (await ctx.request.json()) as { secret: string }
+  const request = new Request(ctx.url, { method: 'POST', headers: { authorization: `Bearer ${secret}` } })
+
+  return revalidate({ ...ctx, request })
+}
+```
+
+A secret in the URL is refused with 400, also the right one, because URLs end up in access logs and proxy logs. The server log says so once.
+
+### Adapter `revalidate(path)`
+
+The other direction: your code asks the host. `vercelAdapter()`, `cloudflareAdapter()` and `netlifyAdapter()` have it:
+
+```ts
+import { vercelAdapter } from '@pyreon/zero/server'
+
+const answer = await vercelAdapter().revalidate?.('/posts/1') // { accepted: true }
+```
+
+| Adapter | What it does |
+| --- | --- |
+| `vercel` | Sends a `POST` to `/api/_pyreon-revalidate` of your deployment, which is the handler above. Needs `VERCEL_DEPLOYMENT_URL` (or `VERCEL_URL`) and `PYREON_REVALIDATE_SECRET` |
+| `cloudflare` | Purges the URL from the cache of Cloudflare |
+| `netlify` | Starts a build of the whole site through your build hook |
+| `static`, `node`, `bun`, `deno` | Nothing to ask: a warning and `accepted: false` |
+
+`accepted` says what the host answered. A missing environment variable is a warning in production too.
 
 ## Deployment (per platform)
 
-In SSG mode the adapter's `build()` is invoked automatically by the SSG plugin's `closeBundle` with `{ kind: 'ssg', outDir, config, assetsDir }` (vs `{ kind: 'ssr', … }` for SSR). It runs **after** the per-page HTML, redirect, sitemap, and error manifests are written — so a buggy adapter (its throw is recorded as a `(adapter:<name>)` error) can't take down the rest of the build. Cache rules are scoped to `<base><assetsDir>` so a custom `assetsDir` or subpath deploy keeps its hashed chunks immutable.
+In SSG mode the adapter's `build()` is invoked automatically by the SSG plugin's `closeBundle` with `{ kind: 'ssg', outDir, config, assetsDir }` (a build with a server calls it once, with `{ kind: 'ssr', … }`, also for its prerendered pages). It runs after the pages and the redirect files are written, so an adapter that throws costs no page. The build prints its error as `(adapter:<name>)`, and fails when you set the adapter yourself. Cache rules are scoped to `<base><assetsDir>` so a custom `assetsDir` or subpath deploy keeps its hashed chunks immutable.
 
 | Adapter      | SSG `build()` writes                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------- |
-| `node`       | no-op (it's an SSR runner)                                                                         |
-| `bun`        | no-op (it's an SSR runner)                                                                         |
-| `static`     | no-op (`dist/` is already the publishable output)                                                 |
-| `vercel`     | `.vercel/output/config.json` (Build Output API v3 static variant — immutable cache on hashed assets, no functions) |
-| `cloudflare` | `_routes.json` (`include: [], exclude: ['/*']` — never invoke a Pages Function) + `_headers` (asset immutable cache) |
-| `netlify`    | `netlify.toml` (`publish = "."` + `[[headers]]` asset immutable cache)                             |
+| `node`       | `_headers` with the security headers, for a host that reads this file                                                                         |
+| `bun`        | `_headers` with the security headers, for a host that reads this file                                                                         |
+| `static`     | `_headers` with the security headers (`dist/` is already the publishable output). The build prints them for nginx and Caddy. Needs every page as a file, in every mode         |
+| `vercel`     | `.vercel/output/config.json` (Build Output API v3 static variant — security headers, immutable cache on hashed assets, no functions) |
+| `cloudflare` | `_routes.json` (`include: [], exclude: ['/*']` — never invoke a Pages Function) + `_headers` (security headers, asset immutable cache) |
+| `netlify`    | `netlify.toml` (`publish = "."` + `[[headers]]` asset immutable cache) + `_headers` (security headers)                             |
 
 ```ts
 import { vercelAdapter } from '@pyreon/zero/server'
@@ -622,7 +724,7 @@ The recurring deploy concern across hosts is **unmatched-URL routing** (so `404.
 ```json [Vercel (static)]
 // The `vercel` adapter writes .vercel/output/config.json (v3 static).
 // Vercel serves 404.html / clean URLs by convention; no extra config needed
-// for the common case. Use the vercelRevalidateHandler for build-time ISR.
+// for the common case.
 ```
 
 ```nginx [nginx / self-hosted]
@@ -642,11 +744,11 @@ server {
 
 :::
 
-For **S3 + CloudFront**, set the bucket's error document to `404.html` (or a CloudFront Function that rewrites `/path` → `/path/index.html`); CloudFront has no native per-directory 404, so per-locale 404s need a function. The build summary log surfaces what landed: page count, `+ 404.html` (or `+ N 404 pages`), redirect count, `+ N revalidate path(s)`, elapsed ms, `(concurrency: N)`, `[adapter: name]`, and a per-locale breakdown `[en: 100, de: 100, cs: 100]` when i18n is active.
+For **S3 + CloudFront**, set the bucket's error document to `404.html` (or a CloudFront Function that rewrites `/path` → `/path/index.html`); CloudFront has no native per-directory 404, so per-locale 404s need a function. The build summary log surfaces what landed: page count, `+ 404.html` (or `+ N 404 pages`), redirect count, elapsed ms, `(concurrency: N)`, `[adapter: name]`, and a per-locale breakdown `[en: 100, de: 100, cs: 100]` when i18n is active.
 
 ## Build artifacts reference
 
-Files the SSG plugin may write to `dist/`. All `_`-prefixed files are internal manifests (static hosts shouldn't publish them; `seoPlugin` reads + cleans `_pyreon-ssg-paths.json`):
+Files the SSG plugin may write to `dist/`. All `_`-prefixed files are manifests for a host, an adapter or a server:
 
 | File                          | When                                         | Consumed by                                  |
 | ----------------------------- | -------------------------------------------- | -------------------------------------------- |
@@ -655,14 +757,12 @@ Files the SSG plugin may write to `dist/`. All `_`-prefixed files are internal m
 | `_redirects`                  | A loader threw `redirect()`, `emitRedirects` | Netlify / Cloudflare Pages                   |
 | `_redirects.json`             | Same                                         | Vercel                                       |
 | `_headers`                    | `earlyHints`, or CF/Netlify adapter cache rules | Cloudflare Pages / Netlify                 |
-| `_pyreon-ssg-paths.json`      | Any page rendered                            | `seoPlugin({ sitemap: { useSsgPaths: true } })` |
-| `_pyreon-revalidate.json`     | A route exported `revalidate`                | Deployment adapter / `vercelRevalidateHandler` |
-| `_pyreon-ssg-errors.json`     | `errors.length > 0`, `errorArtifact !== 'none'` | CI gates                                  |
+| `_pyreon-ssg-paths.json`      | Any page rendered, in a build with a server  | The adapter; Node and Bun servers read a copy in `dist/server/` |
 | `sitemap.xml`, `robots.txt`, `rss.xml` | `seoPlugin({ sitemap / robots / rss })` | Search engines                              |
 | `assets/pyreon-ssg.<hash>.css` | `cssMode: 'asset'`                          | Every page (shared `<link>`)                 |
 | `.vercel/output/config.json`, `_routes.json`, `netlify.toml` | The matching adapter in SSG mode | The deploy platform        |
 
-Manifest writes (`_redirects*`, `_pyreon-*.json`) are atomic (temp file + `rename`) so an interrupted build never leaves a half-written manifest an adapter or CI might misparse. Per-page HTML writes are intentionally non-atomic (individually-readable, no cross-file invariant, and the rename cost on 10k-path sites would be significant).
+Manifest writes (`_redirects*`, `_pyreon-ssg-paths.json`) are atomic (temp file + `rename`) so an interrupted build never leaves a half-written manifest an adapter or CI might misparse. Per-page HTML writes are intentionally non-atomic (individually-readable, no cross-file invariant, and the rename cost on 10k-path sites would be significant).
 
 ## Delivery polish
 
@@ -684,7 +784,7 @@ See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the ful
 | `emitRedirects`   | `boolean`                                                   | `true`   | Write `_redirects` / `_redirects.json` on loader redirect |
 | `redirectsAsHtml` | `'none' \| 'meta-refresh'`                                   | `'none'` | Also emit a meta-refresh HTML stub per redirect          |
 | `onPathError`     | `(path, error) => string \| null \| Promise<…>`             | —        | Per-path fallback HTML hook                              |
-| `errorArtifact`   | `'json' \| 'none'`                                           | `'json'` | Write `_pyreon-ssg-errors.json` on errors                |
+| `errorArtifact`   | `'json' \| 'none'`                                           | `'json'` | Save the errors in the build cache                       |
 | `concurrency`     | `number`                                                    | `4`      | Parallel render workers (clamped to `>= 1`)              |
 | `workers`         | `number`                                                    | `1`      | Worker threads rendering paths in parallel               |
 | `onProgress`      | `({ completed, total, currentPath, elapsed }) => void \| …`  | —        | Per-path settle callback                                 |
@@ -695,7 +795,7 @@ See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the ful
 | `cssMode`         | `'inline' \| 'asset'`                                        | `'inline'` | Styler CSS inlined per page vs one shared hashed file — see [Critical CSS](#critical-css-cssmode) |
 | `earlyHints`      | `boolean`                                                   | off      | Per-path `Link:` modulepreload entries in `_headers` (HTTP 103) |
 
-Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` drives the build-time ISR manifest and, in server modes, the route's runtime ISR window.
+Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` is the route's ISR window in server modes, see [Keeping prerendered pages fresh](#keeping-prerendered-pages-fresh).
 
 ### `GetStaticPaths` shape
 

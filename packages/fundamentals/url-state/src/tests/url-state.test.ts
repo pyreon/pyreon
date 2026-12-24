@@ -1,6 +1,9 @@
 import { effect, effectScope } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setUrlRouter, useUrlState } from '../index'
+import { useUrlState } from '../index'
+import { ownScope, tick } from './helpers'
+
+ownScope()
 
 /**
  * Helper: set window.location.search to a given query string.
@@ -15,12 +18,10 @@ function setSearch(search: string) {
 describe('useUrlState', () => {
   beforeEach(() => {
     setSearch('')
-    setUrlRouter(null)
   })
 
   afterEach(() => {
     setSearch('')
-    setUrlRouter(null)
   })
 
   // ── Single param ────────────────────────────────────────────────────────
@@ -37,14 +38,15 @@ describe('useUrlState', () => {
       expect(page()).toBe(5)
     })
 
-    it('.set() updates signal and URL', () => {
+    it('.set() updates signal and URL', async () => {
       const page = useUrlState('page', 1)
       page.set(3)
       expect(page()).toBe(3)
+      await tick()
       expect(new URLSearchParams(window.location.search).get('page')).toBe('3')
     })
 
-    it('.reset() returns to default and cleans URL', () => {
+    it('.reset() returns to default and cleans URL', async () => {
       setSearch('?page=5')
       const page = useUrlState('page', 1)
       expect(page()).toBe(5)
@@ -52,14 +54,17 @@ describe('useUrlState', () => {
       page.reset()
       expect(page()).toBe(1)
       // Default value removes the param from URL
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
     })
 
-    it('removes param from URL when value equals default', () => {
+    it('removes param from URL when value equals default', async () => {
       const page = useUrlState('page', 1)
       page.set(5)
+      await tick()
       expect(new URLSearchParams(window.location.search).get('page')).toBe('5')
       page.set(1) // back to default
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
     })
   })
@@ -81,19 +86,21 @@ describe('useUrlState', () => {
       expect(state.q()).toBe('')
     })
 
-    it('set updates individual params', () => {
+    it('set updates individual params', async () => {
       const state = useUrlState({ page: 1, q: '' })
       state.q.set('search term')
       expect(state.q()).toBe('search term')
+      await tick()
       expect(new URLSearchParams(window.location.search).get('q')).toBe('search term')
     })
 
-    it('reset individual param', () => {
+    it('reset individual param', async () => {
       setSearch('?page=5&q=hello')
       const state = useUrlState({ page: 1, q: '' })
       state.page.reset()
       expect(state.page()).toBe(1)
       // q should remain
+      await tick()
       expect(new URLSearchParams(window.location.search).get('q')).toBe('hello')
     })
   })
@@ -139,9 +146,10 @@ describe('useUrlState', () => {
       expect(tags()).toEqual([])
     })
 
-    it('serializes string[] with commas', () => {
+    it('serializes string[] with commas', async () => {
       const tags = useUrlState('tags', [] as string[])
       tags.set(['x', 'y'])
+      await tick()
       expect(new URLSearchParams(window.location.search).get('tags')).toBe('x,y')
     })
 
@@ -155,7 +163,7 @@ describe('useUrlState', () => {
   // ── Custom serializer ──────────────────────────────────────────────────
 
   describe('custom serializer', () => {
-    it('uses custom serialize/deserialize', () => {
+    it('uses custom serialize/deserialize', async () => {
       setSearch('?date=2024-01-15')
       const date = useUrlState('date', new Date(0), {
         serialize: (d) => d.toISOString().slice(0, 10),
@@ -164,6 +172,7 @@ describe('useUrlState', () => {
       expect(date().getFullYear()).toBe(2024)
 
       date.set(new Date('2025-06-01'))
+      await tick()
       expect(new URLSearchParams(window.location.search).get('date')).toBe('2025-06-01')
     })
   })
@@ -171,29 +180,32 @@ describe('useUrlState', () => {
   // ── replace vs push ────────────────────────────────────────────────────
 
   describe('history mode', () => {
-    it('uses replaceState by default', () => {
+    it('uses replaceState by default', async () => {
       const spy = vi.spyOn(history, 'replaceState')
       const page = useUrlState('page', 1)
       page.set(2)
+      await tick()
       expect(spy).toHaveBeenCalled()
       spy.mockRestore()
     })
 
-    it('uses pushState when replace: false', () => {
+    it('uses pushState when replace: false', async () => {
       const spy = vi.spyOn(history, 'pushState')
       const page = useUrlState('page', 1, { replace: false })
       page.set(2)
+      await tick()
       expect(spy).toHaveBeenCalled()
       spy.mockRestore()
     })
 
-    it('uses pushState for repeated-array params when replace: false', () => {
+    it('uses pushState for repeated-array params when replace: false', async () => {
       const spy = vi.spyOn(history, 'pushState')
       const tags = useUrlState('tags', [] as string[], {
         replace: false,
         arrayFormat: 'repeat',
       })
       tags.set(['a', 'b'])
+      await tick()
       expect(spy).toHaveBeenCalled()
       spy.mockRestore()
     })
@@ -204,23 +216,13 @@ describe('useUrlState', () => {
       scope.runInScope(() => {
         useUrlState('page', 1)
       })
-      // The hook's internal effect's onCleanup body fires on scope.stop(),
-      // covering the removeListener + clearTimeout pair (use-url-state.ts L180-181).
-      scope.stop()
+      scope.dispose()
       expect(
         removeSpy.mock.calls.some((c) => c[0] === 'popstate'),
       ).toBe(true)
       removeSpy.mockRestore()
     })
 
-    it('getUrlRouter reads back the configured router', async () => {
-      const { getUrlRouter } = await import('../url')
-      const router = { replace: vi.fn() }
-      setUrlRouter(router)
-      expect(getUrlRouter()).toBe(router)
-      setUrlRouter(null)
-      expect(getUrlRouter()).toBeNull()
-    })
   })
 
   // ── Popstate sync ─────────────────────────────────────────────────────
@@ -262,6 +264,7 @@ describe('useUrlState', () => {
       // Signal updates immediately
       expect(page()).toBe(4)
       // URL not yet updated (debounced)
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
 
       vi.advanceTimersByTime(50)
@@ -295,18 +298,20 @@ describe('useUrlState', () => {
   // ── remove() ──────────────────────────────────────────────────────────
 
   describe('remove()', () => {
-    it('removes param from URL and resets signal to default', () => {
+    it('removes param from URL and resets signal to default', async () => {
       const page = useUrlState('page', 1)
       page.set(5)
       expect(page()).toBe(5)
+      await tick()
       expect(new URLSearchParams(window.location.search).get('page')).toBe('5')
 
       page.remove()
       expect(page()).toBe(1)
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
     })
 
-    it('removes param even when value equals default', () => {
+    it('removes param even when value equals default', async () => {
       // Set URL with a non-default value, then reset, then set again to default
       setSearch('?page=1')
       const page = useUrlState('page', 1)
@@ -314,10 +319,11 @@ describe('useUrlState', () => {
       // remove() should guarantee it's gone
       page.remove()
       expect(page()).toBe(1)
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
     })
 
-    it('cancels pending debounced write', () => {
+    it('cancels pending debounced write', async () => {
       vi.useFakeTimers()
       const page = useUrlState('page', 1, { debounceMs: 100 })
 
@@ -327,6 +333,7 @@ describe('useUrlState', () => {
       // Signal is default
       expect(page()).toBe(1)
       // URL should not have the param (remove is immediate, not debounced)
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
 
       vi.advanceTimersByTime(100)
@@ -336,30 +343,35 @@ describe('useUrlState', () => {
       vi.useRealTimers()
     })
 
-    it('works with array values (comma format)', () => {
+    it('works with array values (comma format)', async () => {
       const tags = useUrlState('tags', [] as string[])
       tags.set(['a', 'b'])
+      await tick()
       expect(new URLSearchParams(window.location.search).get('tags')).toBe('a,b')
 
       tags.remove()
       expect(tags()).toEqual([])
+      await tick()
       expect(new URLSearchParams(window.location.search).has('tags')).toBe(false)
     })
 
-    it('works with array values (repeat format)', () => {
+    it('works with array values (repeat format)', async () => {
       const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
       tags.set(['x', 'y'])
+      await tick()
       expect(new URLSearchParams(window.location.search).getAll('tags')).toEqual(['x', 'y'])
 
       tags.remove()
       expect(tags()).toEqual([])
+      await tick()
       expect(new URLSearchParams(window.location.search).has('tags')).toBe(false)
     })
 
-    it('preserves other params when removing', () => {
+    it('preserves other params when removing', async () => {
       setSearch('?page=3&q=hello')
       const page = useUrlState('page', 1)
       page.remove()
+      await tick()
       expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
       expect(new URLSearchParams(window.location.search).get('q')).toBe('hello')
     })
@@ -375,9 +387,10 @@ describe('useUrlState', () => {
         expect(tags()).toEqual(['a', 'b', 'c'])
       })
 
-      it('writes comma-separated values to URL', () => {
+      it('writes comma-separated values to URL', async () => {
         const tags = useUrlState('tags', [] as string[])
         tags.set(['x', 'y', 'z'])
+        await tick()
         expect(new URLSearchParams(window.location.search).get('tags')).toBe('x,y,z')
       })
 
@@ -395,9 +408,10 @@ describe('useUrlState', () => {
         expect(tags()).toEqual(['a', 'b', 'c'])
       })
 
-      it('writes repeated keys to URL', () => {
+      it('writes repeated keys to URL', async () => {
         const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
         tags.set(['x', 'y'])
+        await tick()
         const params = new URLSearchParams(window.location.search)
         expect(params.getAll('tags')).toEqual(['x', 'y'])
       })
@@ -407,12 +421,14 @@ describe('useUrlState', () => {
         expect(tags()).toEqual(['default'])
       })
 
-      it('removes repeated keys when value equals default (empty array)', () => {
+      it('removes repeated keys when value equals default (empty array)', async () => {
         const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
         tags.set(['a', 'b'])
+        await tick()
         expect(new URLSearchParams(window.location.search).getAll('tags')).toEqual(['a', 'b'])
 
         tags.set([]) // back to default
+        await tick()
         expect(new URLSearchParams(window.location.search).has('tags')).toBe(false)
       })
 
@@ -508,94 +524,6 @@ describe('useUrlState', () => {
       setSearch('?tags=a&tags=b')
       window.dispatchEvent(new Event('popstate'))
       expect(changes).toEqual([['a', 'b']])
-    })
-  })
-
-  // ── Router integration ────────────────────────────────────────────────
-
-  describe('router integration', () => {
-    it('uses router.replace() when router is set', () => {
-      const replaceCalls: string[] = []
-      setUrlRouter({
-        replace: (path: string) => {
-          replaceCalls.push(path)
-          // Simulate what a real router does — update the URL
-          history.replaceState(null, '', path)
-        },
-      })
-
-      const page = useUrlState('page', 1)
-      page.set(3)
-
-      expect(replaceCalls.length).toBe(1)
-      expect(replaceCalls[0]).toContain('page=3')
-    })
-
-    it('does not call history.replaceState directly when router is set', () => {
-      const spy = vi.spyOn(history, 'replaceState')
-
-      setUrlRouter({
-        replace: (_path: string) => {
-          // No-op — intentionally doesn't call history API
-        },
-      })
-
-      const page = useUrlState('page', 1)
-      page.set(3)
-
-      // replaceState should NOT have been called by setParams (only by setSearch in beforeEach)
-      // We need to account for the beforeEach call
-      const callCountBefore = spy.mock.calls.length
-      page.set(4)
-      expect(spy.mock.calls.length).toBe(callCountBefore) // no new calls
-
-      spy.mockRestore()
-    })
-
-    it('falls back to history API when no router is set', () => {
-      const spy = vi.spyOn(history, 'replaceState')
-      setUrlRouter(null)
-
-      const page = useUrlState('page', 1)
-      page.set(2)
-
-      expect(spy).toHaveBeenCalled()
-      spy.mockRestore()
-    })
-
-    it('router.replace() receives correct URL for repeat arrays', () => {
-      const replaceCalls: string[] = []
-      setUrlRouter({
-        replace: (path: string) => {
-          replaceCalls.push(path)
-          history.replaceState(null, '', path)
-        },
-      })
-
-      const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-      tags.set(['a', 'b'])
-
-      expect(replaceCalls.length).toBe(1)
-      expect(replaceCalls[0]).toContain('tags=a&tags=b')
-    })
-
-    it('router.replace() used for remove()', () => {
-      const replaceCalls: string[] = []
-      setUrlRouter({
-        replace: (path: string) => {
-          replaceCalls.push(path)
-          history.replaceState(null, '', path)
-        },
-      })
-
-      const page = useUrlState('page', 1)
-      page.set(5)
-      replaceCalls.length = 0
-
-      page.remove()
-      expect(replaceCalls.length).toBe(1)
-      // The param should not be in the URL
-      expect(replaceCalls[0]).not.toContain('page=')
     })
   })
 

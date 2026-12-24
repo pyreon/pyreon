@@ -16,7 +16,7 @@
 // WEB (v1): a real biometric assertion on the web is a WebAuthn ceremony, which
 // needs a server-issued challenge AND a previously-registered credential — a
 // client-only hook cannot complete it. So the web `authenticate` resolves
-// `false` (never authenticated) and never rejects, and `isAvailable`
+// `false` (never authenticated) and never rejects, and `supported`
 // feature-detects a platform authenticator (`PublicKeyCredential`). For real
 // web biometric auth, drive the WebAuthn API with your backend. Native
 // (iOS/Android) is the primary target — this mirrors the shape the PMTC native
@@ -37,7 +37,7 @@ export interface UseBiometricsResult {
    * `window.PublicKeyCredential`. Native: always `true` — the runtime's
    * `authenticate` collapses the unavailable / unenrolled case to `false`.
    */
-  isAvailable: () => boolean
+  supported: () => boolean
 }
 
 /**
@@ -61,7 +61,7 @@ export function useBiometrics(): UseBiometricsResult {
     // registered credential — out of scope for a client-only hook — so resolve
     // false (never authenticated) without rejecting.
     authenticate: (_reason: string) => Promise.resolve(false),
-    isAvailable: () => {
+    supported: () => {
       /* v8 ignore next — SSR arm; `isClient` is a module-load constant and this suite runs under happy-dom, so this is unreachable without mocking @pyreon/reactivity (forbidden by the test-environment rules). */
       if (!isClient) return false
       return typeof (window as { PublicKeyCredential?: unknown }).PublicKeyCredential === 'function'

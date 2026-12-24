@@ -1319,7 +1319,7 @@ const toError = (err: unknown): Error => (err instanceof Error ? err : new Error
 const loadFailed = (error: Error): null => raise(error, 'async component loader')
 
 /** Mounted where a failed async component stood: its setup throws, so the error reaches the nearest `<ErrorBoundary>` exactly like any component that throws while mounting. */
-const AsyncComponentError = nativeCompat((props: { error: Error }): VNodeChild => loadFailed(props.error))
+const AsyncComponentError = /* @__PURE__ */ nativeCompat((props: { error: Error }): VNodeChild => loadFailed(props.error))
 
 /**
  * Defines an async component that lazily loads on first use — Vue 3's
@@ -1905,7 +1905,7 @@ function TransitionImpl(props: {
  * LIMITATIONS vs Vue 3:
  *  - Vue's `<TransitionGroup>` renders its children via slots and reads keys
  *    from the child VNode `key`. Pyreon's API is explicit: pass `items`
- *    (a reactive accessor), `keyFn` (stable key extractor), and `render`
+ *    (a reactive accessor), `by` (stable key extractor), and `render`
  *    (returns one DOM-element VNode per item). This is the faithful Pyreon
  *    shape — the animation behavior (enter/leave/FLIP-move) is identical.
  *  - `mode` and `css: false` are NOT supported (CSS-class transitions only).
@@ -1920,7 +1920,7 @@ function TransitionImpl(props: {
  *       tag="ul"
  *       name="list"
  *       items={() => items.value}
- *       keyFn={(it) => it.id}
+ *       by={(it) => it.id}
  *       render={(it) => <li class="item">{it.id}</li>}
  *     />
  *   )
@@ -1939,7 +1939,7 @@ function TransitionGroupImpl<T = unknown>(props: {
   /** Vue class-name prop — mapped to Pyreon's `moveClass`. */
   moveClass?: string
   items: () => T[]
-  keyFn: (item: T, index: number) => string | number
+  by: (item: T, index: number) => string | number
   render: (item: T, index: number) => ReturnType<typeof pyreonH>
   onBeforeEnter?: (el: HTMLElement) => void
   onAfterEnter?: (el: HTMLElement) => void
@@ -1948,7 +1948,7 @@ function TransitionGroupImpl<T = unknown>(props: {
 }): VNodeChild {
   return PyreonTransitionGroup<T>({
     items: props.items,
-    keyFn: props.keyFn,
+    by: props.by,
     render: props.render,
     ...(props.tag !== undefined ? { tag: props.tag } : {}),
     ...(props.name !== undefined ? { name: props.name } : {}),

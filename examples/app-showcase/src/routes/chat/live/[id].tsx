@@ -2,7 +2,7 @@
 import { useHead } from '@pyreon/head'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useSSE } from '@pyreon/query'
 import { effect, untrack } from '@pyreon/reactivity'
-import { RouterLink, useRouter } from '@pyreon/router'
+import { Link, useRouter } from '@pyreon/router'
 import { Toaster, toast } from '@pyreon/toast'
 import { useUrlState } from '@pyreon/url-state'
 import { state, derived } from '@pyreon/core/plain'
@@ -67,7 +67,7 @@ export default function LiveChatRoute() {
           <div>
             <SidebarLabel>Channels</SidebarLabel>
             {channels.map((channel) => (
-              <RouterLink
+              <Link
                 to={`/chat/live/${channel.id}`}
                 data-testid={`channel-link-${channel.id}`}
                 style="display: flex; justify-content: space-between; padding: 8px 12px; text-decoration: none; color: inherit;"
@@ -77,7 +77,7 @@ export default function LiveChatRoute() {
                   {channel.name}
                 </span>
                 <ChannelMembers>{channel.memberCount}</ChannelMembers>
-              </RouterLink>
+              </Link>
             ))}
           </div>
         </ChannelSidebar>

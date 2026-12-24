@@ -23,7 +23,7 @@ export interface UseFocusTrapOptions {
    * it reactively — while inactive the keydown listener is removed and no
    * cycling happens. Defaults to `true` (armed for the hook's whole lifetime).
    */
-  active?: boolean | (() => boolean)
+  enabled?: boolean | (() => boolean)
   /**
    * Move focus INTO the container when the trap activates. Defaults to `false`
    * (no focus move — byte-identical to the pre-0.x single-arg behavior). Set
@@ -237,7 +237,7 @@ function resolveInitialFocus(
 // stacked modals (both armed) then both reacted to the same Tab event and a
 // background trap could keep cycling focus BEHIND the top-most dialog. The
 // stack makes "who owns focus" explicit: traps push a frame on activation
-// (activation order = stacking order — arm traps with `active` tied to their
+// (activation order = stacking order — arm traps with `enabled` tied to their
 // open state) and only the topmost frame whose `getEl()` is non-null acts.
 //
 // Cleanup contract (Memory-Leak-Class A): frames are removed by IDENTITY
@@ -251,7 +251,7 @@ interface TrapFrame {
   getEl: () => HTMLElement | null
   /**
    * Live re-check at event time. The reactive `watch` already pushes /
-   * removes the frame on tracked `active` flips; this covers a NON-reactive
+   * removes the frame on tracked `enabled` flips; this covers a NON-reactive
    * getter (a plain `let` the watch can't observe) flipping false while the
    * frame is still pushed — the pre-stack listener had the same guard.
    */
@@ -404,10 +404,10 @@ function removeFrame(frame: TrapFrame): void {
  * Concurrent traps form a STACK: activation order is stacking order, only the
  * topmost trap whose container exists handles events, and deactivating /
  * unmounting the top trap reactivates the one beneath (two stacked modals no
- * longer fight over the same Tab event). Arm each trap with `active` tied to
+ * longer fight over the same Tab event). Arm each trap with `enabled` tied to
  * its open state so the stack tracks OPEN order, not mount order.
  *
- * The second argument accepts either a plain `active` getter/boolean (the
+ * The second argument accepts either a plain `enabled` getter/boolean (the
  * shorthand documented on this hook) or a full options object:
  *
  * @example
@@ -442,7 +442,7 @@ export function useFocusTrap(
      no-window-in-ssr lint rule. Same shape as `useDatabase`'s isServer arm. */
   if (isServer) return
 
-  // Normalize the overloaded 2nd arg. A boolean / function is the `active`
+  // Normalize the overloaded 2nd arg. A boolean / function is the `enabled`
   // shorthand (the form the README + manifest already document positionally);
   // an object is the full options bag; undefined is the single-arg call.
   let opts: UseFocusTrapOptions
@@ -451,10 +451,10 @@ export function useFocusTrap(
   } else if (options === undefined) {
     opts = {}
   } else {
-    opts = { active: options }
+    opts = { enabled: options }
   }
 
-  const rawActive = opts.active
+  const rawActive = opts.enabled
   const isActive: () => boolean =
     rawActive === undefined
       ? () => true
@@ -521,7 +521,7 @@ export function useFocusTrap(
       })
     }
 
-    // Arm / disarm on the reactive `active` state. `immediate` runs the current
+    // Arm / disarm on the reactive `enabled` state. `immediate` runs the current
     // state at mount, so a trap that mounts already-active is armed straight
     // away (matching the pre-0.x always-on behavior for the default case).
     const stop = watch(

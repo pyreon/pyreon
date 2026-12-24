@@ -268,6 +268,18 @@ impl TakenValues {
     pub(crate) fn is_fixed(&self, name: &str, position: u32) -> bool {
         self.resolve(name, position).is_some_and(|b| b.is_fixed && !b.is_shared && b.changes.is_empty())
     }
+    /// Where the variable is declared that `name` is at `position`.
+    pub(crate) fn declared_at(&self, name: &str, position: u32) -> Option<u32> {
+        self.resolve(name, position).map(|b| b.at)
+    }
+    /// Is the value it is declared with its only one, and has no other file the variable?
+    /// Mirrors `keepsValue`.
+    pub(crate) fn keeps_value(&self, name: &str, at: u32) -> bool {
+        self.resolve(name, at).is_some_and(|b| {
+            let is_only = self.bindings[name].iter().filter(|other| other.scope.id == b.scope.id).count() == 1;
+            is_only && b.changes.is_empty() && !self.is_exported(b, name)
+        })
+    }
     fn resolve_mut(&mut self, id: &IdentifierReference) -> Option<&mut Binding> {
         let i = self.find(id.name.as_str(), id.span.start)?;
         self.bindings.get_mut(id.name.as_str())?.get_mut(i)

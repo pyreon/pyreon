@@ -154,10 +154,12 @@ export function extractDirectiveSource(
   // Drop the opening directive line + the closing fence.
   const firstNewline = raw.indexOf('\n')
   if (firstNewline < 0) return ''
-  let body = raw.slice(firstNewline + 1)
-  if (body.endsWith('\n:::')) body = body.slice(0, -4)
-  else if (body.endsWith(':::')) body = body.slice(0, -3)
-  return body.trim()
+  const body = raw.slice(firstNewline + 1).trimEnd()
+  // The closing fence has as many colons as the opening one or more, and that can be more than three.
+  let end = body.length
+  while (body[end - 1] === ':') end--
+
+  return (body.length - end >= 3 ? body.slice(0, end) : body).trim()
 }
 
 export function remarkMathMermaidDetails(

@@ -9,12 +9,12 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   cleanVersion,
-  compareVersions,
   computeUpgradePlan,
   resolveTarget,
   rewriteDeps,
   upgrade,
 } from '../upgrade'
+import { compareVersions } from '../version-order'
 
 const dirs: string[] = []
 afterAll(() => {

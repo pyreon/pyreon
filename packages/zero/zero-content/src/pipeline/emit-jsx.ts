@@ -634,6 +634,16 @@ async function emitMdxJsxElement(
 }
 
 /**
+ * JSX reads `name="…"` like HTML: an escape in it stays as it is, a quote ends the value, and an entity becomes its character.
+ * A value with one of these goes out as an expression. The others keep the short form.
+ */
+function emitAttribute(name: string, value: string): string {
+  const text = JSON.stringify(value)
+
+  return /["\\&\p{Cc}]/u.test(value) ? `${name}={${text}}` : `${name}=${text}`
+}
+
+/**
  * Convert an MDX JSX attribute into its source representation. Three
  * shapes:
  *   - `{...obj}` spread → `mdxJsxExpressionAttribute`
@@ -647,9 +657,7 @@ function emitMdxAttribute(attr: MdxJsxAttribute | MdxJsxExpressionAttribute): st
   }
   const name = attr.name
   if (attr.value == null) return name
-  if (typeof attr.value === 'string') {
-    return `${name}=${JSON.stringify(attr.value)}`
-  }
+  if (typeof attr.value === 'string') return emitAttribute(name, attr.value)
   // Expression attribute — value is `{ type: 'mdxJsxAttributeValueExpression', value: 'expr' }`
   return `${name}={${attr.value.value}}`
 }

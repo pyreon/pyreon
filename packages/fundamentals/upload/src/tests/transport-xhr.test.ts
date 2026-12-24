@@ -78,7 +78,7 @@ describe('xhrTransport: the request it sends', () => {
 
   it('honours method, field, url as a function, credentials, timeout and async per-file headers', async () => {
     const headers = vi.fn(async (f: TransportFile) => ({ authorization: `Bearer for-${f.id}` }))
-    const done = xhrTransport({ url: (f) => `/files/${f.id}`, method: 'PUT', field: 'upload', withCredentials: true, timeout: 5000, headers }).upload(tf(), ctxOf())
+    const done = xhrTransport({ url: (f) => `/files/${f.id}`, method: 'PUT', field: 'upload', withCredentials: true, timeoutMs: 5000, headers }).upload(tf(), ctxOf())
 
     await tick()
     const r = xhr.last()
@@ -144,20 +144,20 @@ describe('xhrTransport: answers', () => {
     const e = await rejection(send({ status: 422, body: '{"error":"bad"}', headers: { 'content-type': 'application/json' } }))
 
     expect(e).toMatchObject({ kind: 'server', status: 422, retryable: false, body: { error: 'bad' } })
-    expect(e.retryAfter).toBeUndefined()
+    expect(e.retryAfterMs).toBeUndefined()
   })
 
   it('a 429 and a 503 are retryable and carry Retry-After in ms', async () => {
-    expect(await rejection(send({ status: 429, headers: { 'Retry-After': '2' } }))).toMatchObject({ kind: 'server', status: 429, retryable: true, retryAfter: 2000 })
+    expect(await rejection(send({ status: 429, headers: { 'Retry-After': '2' } }))).toMatchObject({ kind: 'server', status: 429, retryable: true, retryAfterMs: 2000 })
     const e = await rejection(send({ status: 503 }))
 
     expect(e).toMatchObject({ kind: 'server', status: 503, retryable: true })
-    expect(e.retryAfter).toBeUndefined()
+    expect(e.retryAfterMs).toBeUndefined()
     expect(e.body).toBeUndefined()
   })
 
   it('a connection failure is a retryable network error; a timeout is a retryable timeout', async () => {
-    const t = xhrTransport({ url: '/u', timeout: 10 })
+    const t = xhrTransport({ url: '/u', timeoutMs: 10 })
     const a = t.upload(tf(), ctxOf())
 
     await tick()
@@ -422,7 +422,7 @@ describe('xhrHttpTransport: the http-client transport', () => {
       }],
     })
 
-    const timedOut = await rejection(xhrTransport({ client, url: '/slow', timeout: 20 }).upload(tf(), ctxOf()))
+    const timedOut = await rejection(xhrTransport({ client, url: '/slow', timeoutMs: 20 }).upload(tf(), ctxOf()))
 
     expect((seen[0] as Error | undefined)?.name).toBe('TimeoutError')
     expect(seen[1]).toBe(seen[0])
@@ -484,13 +484,22 @@ describe('xhrTransport with a real @pyreon/http client', () => {
     await expect(p).resolves.toEqual({ id: 1 })
   })
 
+  it('without `timeoutMs` the upload has no deadline, also when the client has one', async () => {
+    const client = createHttp({ baseUrl: 'https://api.test', timeoutMs: 20 })
+    const p = xhrTransport({ client, url: '/slow' }).upload(tf(), ctxOf())
+
+    await tick(60)
+    xhr.last().respond({ status: 200, body: '{"id":1}', headers: { 'content-type': 'application/json' } })
+    await expect(p).resolves.toEqual({ id: 1 })
+  })
+
   it('a non-2xx from the client is an upload error with status, Retry-After and body', async () => {
     const client = createHttp({ baseUrl: 'https://api.test' })
     const p = xhrTransport({ client, url: '/u' }).upload(tf(), ctxOf())
 
     await tick(30)
     xhr.last().respond({ status: 503, body: '{"busy":true}', headers: { 'content-type': 'application/json', 'retry-after': '3' } })
-    expect(await rejection(p)).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfter: 3000, body: { busy: true } })
+    expect(await rejection(p)).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfterMs: 3000, body: { busy: true } })
   })
 
   it('a 4xx from the client is not retryable; a network failure is a non-retryable network error (the client reports it as a bug-shaped TypeError)', async () => {

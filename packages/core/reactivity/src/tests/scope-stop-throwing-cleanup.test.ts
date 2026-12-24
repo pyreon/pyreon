@@ -3,12 +3,12 @@ import { effect, effectScope, setErrorHandler, signal } from '../index'
 import { _setStoppedScopeAddHook } from '../internal'
 
 /**
- * `EffectScope.stop()` runs user code (a registered cleanup: an `onCleanup` in
+ * `EffectScope.dispose()` runs user code (a registered cleanup: an `onCleanup` in
  * a component's `onMount`, a `runInScope` callback's). One that throws is
  * reported through the effect error handler and never stops the rest of the
  * scope's teardown: the later cleanups run and the effects are disposed.
  */
-describe('EffectScope.stop with a cleanup that throws', () => {
+describe('EffectScope.dispose with a cleanup that throws', () => {
   it('reports it and still runs the rest', () => {
     const errors: unknown[] = []
     setErrorHandler((err) => errors.push(err))
@@ -26,7 +26,7 @@ describe('EffectScope.stop with a cleanup that throws', () => {
         })
         scope.add(() => ran.push('second'))
       })
-      expect(() => scope.stop()).not.toThrow()
+      expect(() => scope.dispose()).not.toThrow()
       expect(ran).toEqual(['second'])
       expect(errors.map(String)).toEqual(['Error: first'])
       // The effect was disposed despite the throw before it.
@@ -49,7 +49,7 @@ describe('EffectScope.add after stop()', () => {
     const told: string[] = []
     _setStoppedScopeAddHook(() => told.push('made too late'))
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
 
     return { scope, told }
   }

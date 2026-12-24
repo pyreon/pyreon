@@ -1,4 +1,7 @@
 {
   "package": "@pyreon/solid-compat",
-  "bundle": 9344
+  "bundle": 9344,
+  "imports": {
+    "render": 2159
+  }
 }

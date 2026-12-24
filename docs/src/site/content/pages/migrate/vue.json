@@ -8,13 +8,13 @@
     "lede": "`@pyreon/vue-compat` runs the Composition API on Pyreon's engine: `ref`, `reactive`, `computed`, `watch`, the lifecycle hooks, `provide`/`inject`, `createApp`. It is a runtime layer, so components are TSX functions: `.vue` files are ported to TSX, and the composables they import keep running unchanged."
   },
   "covers": [
-    "Refs: `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
+    "Refs: `ref`, `shallowRef`, `triggerRef`, `customRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
     "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isShallow`, `isProxy`.",
-    "`watch` (single source, getter or array) and `watchEffect`.",
+    "`watch` (single source, getter or array), `watchEffect`, `watchPostEffect` and `watchSyncEffect`.",
     "Lifecycle: `onMounted`, `onUnmounted`, `onBeforeUpdate`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onServerPrefetch`; `nextTick`.",
     "`provide` / `inject`, `hasInjectionContext`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
-    "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `createApp(component, props)`.",
-    "Built-ins: `Teleport`, `KeepAlive`, `Transition`."
+    "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `getCurrentInstance`, `useAttrs`, `useSlots`, `createApp(component, props)`.",
+    "Built-ins: `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`."
   ],
   "doesNotCover": [
     "The `.vue` single-file component compiler, and with it `<script setup>`.",

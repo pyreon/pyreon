@@ -80,7 +80,7 @@
   },
   "peerDependencies": {
     "@pyreon/native-compiler": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "ws": "^8.21.3"
   },
   "peerDependenciesMeta": {

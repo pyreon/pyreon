@@ -367,4 +367,4 @@ It compiles to `WKWebView` on iOS, an Android `WebView`, and an `<iframe srcdoc>
 
 ## API reference
 
-Exported types include `RichTextConfig`, `RichTextProps`, `BindRichTextToSignalOptions`, `RichTextBinding` and `SignalLike`. See the generated [`@pyreon/rich-text` API reference](/docs/reference/rich-text) for the full typed surface.
+Exported types include `RichTextConfig`, `RichTextProps`, `BindRichTextToSignalOptions`, `RichTextBinding` and `Signal`. See the generated [`@pyreon/rich-text` API reference](/docs/reference/rich-text) for the full typed surface.

@@ -710,6 +710,8 @@ const TPL_BEHIND = 8
  * `<title>`, …), so its namespace is that of the parent it goes into (#5285).
  */
 const TPL_PLACED = 64
+/** `_tpl` flag, for the warning in development: such a tag that is HTML. */
+const TPL_SHOWN_IN_HTML = 128
 let _tplAdoptConsumed = false
 let _tplAdoptAllowPlan = false
 
@@ -932,6 +934,9 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  *   its parent's: `_intoNs` says which parent is being mounted into. The same
  *   component is HTML under a `<div>` and SVG under an `<svg>`, as the HTML
  *   parser builds the server's markup.
+ * - `TPL_SHOWN_IN_HTML` (128): the same tags, kept in a variable that this component shows
+ *   in HTML only. It is HTML. Only the development build reads this bit, to warn
+ *   when the element goes into an `<svg>` after all.
  *
  * The compiler decides the foreign root at build time from the tag (its tables
  * are every SVG and MathML element name that is not also an HTML one),
@@ -993,7 +998,7 @@ export function _tpl(
   // CSR path always has.
   const item =
     _hydrationActive && !takesTarget(tpl, flags) ? deferTpl(tpl, html, bind) : buildTpl(tpl, html, bind)
-  if (process.env.NODE_ENV !== 'production' && placed) devBuiltIn(item, (flags >> 1) & 3)
+  if (process.env.NODE_ENV !== 'production' && (placed || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, (flags >> 1) & 3)
 
   return item
 }

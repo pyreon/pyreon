@@ -1,0 +1,185 @@
+/**
+ * Whether an app has users that sign out, read from its sources and from the
+ * packages it uses (`globalThis.__PYREON_USERS__`, `users-flag.ts`), and
+ * whether a finished file has `resetScope` or `<UserScope>` in it. A wrong "no"
+ * would leave the data of a user behind, so every doubt has to answer "yes".
+ * Which builds are asked at all is in `users-flag-build.test.ts`.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { _NO_USERS } from '@pyreon/reactivity/internal'
+import { afterEach, describe, expect, it } from 'vitest'
+import { mayHaveUsers, usesReset } from '../users-flag'
+
+const dirs: string[] = []
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const PAGE = 'export default function P() { return null }\n'
+
+function project(): string {
+  const root = mkdtempSync(join(tmpdir(), 'pyreon-users-flag-'))
+  dirs.push(root)
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src/index.tsx'), PAGE)
+
+  return root
+}
+
+/** A project whose package.json depends on `deps`, each installed under node_modules. */
+function withDeps(deps: Record<string, { pkg: object; files: Record<string, string> }>, rootDeps = Object.keys(deps)): string {
+  const root = project()
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: Object.fromEntries(rootDeps.map((d) => [d, '*'])) }))
+  for (const [name, { pkg, files }] of Object.entries(deps)) {
+    const dir = join(root, 'node_modules', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, ...pkg }))
+    for (const [rel, src] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true })
+      writeFileSync(join(dir, rel), src)
+    }
+  }
+
+  return root
+}
+
+describe('mayHaveUsers', () => {
+  /** Whether a project with one page and this file has users. */
+  const says = (source: string, file = 'src/app.ts'): boolean => {
+    const root = withDeps({})
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), source)
+
+    return mayHaveUsers(root)
+  }
+
+  it.each([
+    ['a direct import of resetScope', "import { resetScope } from '@pyreon/reactivity'\n"],
+    ['a renamed import', "import { resetScope as signOff } from '@pyreon/reactivity'\n"],
+    ['a re-export', "export { resetScope as signOff } from '@pyreon/reactivity'\n"],
+    ['everything re-exported', "export * from '@pyreon/reactivity'\n"],
+    ['everything re-exported under a name', "export * as core from '@pyreon/core'\n"],
+    ['everything imported', "import * as r from '@pyreon/reactivity'\nr['reset' + 'Scope']('user')\n"],
+    ['a dynamic import', "const { [name]: run } = await import('@pyreon/reactivity')\n"],
+    ['a dynamic import in a template', 'const all = await import(`@pyreon/core`)\n'],
+    ['a dynamic import after a comment', "const all = await import(/* @vite-ignore */ '@pyreon/core')\n"],
+    ['a module only known when it runs', 'export const load = (name: string) => import(name)\n'],
+    ['a module only known when it runs, after a comment', 'export const load = (name: string) => import(/* @vite-ignore */ name)\n'],
+    ['a module only known when it runs, after a comment before the parenthesis', 'export const load = (name: string) => import/* @vite-ignore */(name)\n'],
+    ['a module under an alias with a name only known when it runs', 'export const load = (name: string) => import(`@/plugins/${name}.ts`)\n'],
+    ['<UserScope>', "import { UserScope } from '@pyreon/core'\nexport const Shell = () => <UserScope>hi</UserScope>\n", 'src/shell.tsx'],
+    ['registerReset', "import { registerReset } from '@pyreon/reactivity'\n"],
+    ['resetSignal', "import { resetSignal } from '@pyreon/reactivity'\n"],
+    ['perUser', "const theme = useStorage('theme', 'light', { perUser: false })\n"],
+    ['@pyreon/auth', "import { createAuth } from '@pyreon/auth'\n"],
+    ['@pyreon/auth/server', "import '@pyreon/auth/server'\n"],
+    ['a page that carries Pyreon twice', "globalThis.process = { env: { PYREON_SINGLE_INSTANCE: 'silent' } }\n"],
+    ['a file beside src/', "import { resetScope } from '@pyreon/reactivity'\n", 'shared/sign-out.js'],
+    ['JSX in a .js file', "import { UserScope } from '@pyreon/core'\nexport const Shell = () => <UserScope>hi</UserScope>\n", 'src/shell.js'],
+    ['a file with a syntax error', "import { signal } from '@pyreon/reactivity'\nconst = 3\n"],
+  ])('yes: %s', (_name, source, file?: string) => {
+    expect(says(source, file)).toBe(true)
+  })
+
+  it.each([
+    ['a page', PAGE],
+    ['other names of the packages', "import { signal } from '@pyreon/reactivity'\nimport { h, type Props } from '@pyreon/core'\nexport { batch } from '@pyreon/reactivity'\n"],
+    ['a comment', "// resetScope() and `@pyreon/auth` are for apps with users\n/* import (which one?) */\nimport { signal } from '@pyreon/reactivity'\n"],
+    ['a type', "import type * as r from '@pyreon/reactivity'\nexport type * from '@pyreon/core'\nexport type Node = import('@pyreon/core').VNodeChild\n"],
+    ['the app\'s own modules', "void import('./page')\nexport const load = (name: string) => import(`./pages/${name}.ts`)\nvoid import('@/other')\nvoid import('chart.js')\n"],
+    ['a module from another site', "import { widget } from 'https://cdn.example.com/widget.js'\nvoid import('//cdn.example.com/more.js')\n"],
+    ['a link', "export const docs = 'https://pyreon.dev'\n"],
+    ['a test', "import { resetScope } from '@pyreon/reactivity'\n", 'src/app.test.ts'],
+    ['the build before this one', "import { resetScope } from '@pyreon/reactivity'\n", 'dist/server/entry-server.js'],
+  ])('no: %s', (_name, source, file?: string) => {
+    expect(says(source, file)).toBe(false)
+  })
+
+  it('skips the output folder of the build, wherever it is, and no other', () => {
+    const root = withDeps({})
+    mkdirSync(join(root, 'out'))
+    writeFileSync(join(root, 'out/app.js'), "import { resetScope } from '@pyreon/reactivity'\n")
+    expect(mayHaveUsers(root)).toBe(true)
+    expect(mayHaveUsers(root, [join(root, 'out')])).toBe(false)
+  })
+
+  const signsOut = { pkg: { dependencies: { '@pyreon/reactivity': '*' } }, files: { 'lib/index.js': 'import{resetScope as r}from"@pyreon/reactivity";export{r}\n' } }
+  const uses = (...names: string[]) => ({ pkg: { dependencies: Object.fromEntries(names.map((name) => [name, '*'])) }, files: { 'lib/index.js': 'export {}\n' } })
+
+  it('yes: a dependency that signs out, at any depth, also below one that does not use Pyreon', () => {
+    expect(mayHaveUsers(withDeps({ 'our-auth': signsOut }))).toBe(true)
+    expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': signsOut }, ['kit']))).toBe(true)
+    expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': { ...signsOut, pkg: { peerDependencies: { '@pyreon/reactivity': '*' } } } }, ['kit']))).toBe(true)
+  })
+
+  it('yes: @pyreon/auth in the package.json of the app, or of a dependency', () => {
+    expect(mayHaveUsers(withDeps({}, ['@pyreon/auth']))).toBe(true)
+    expect(mayHaveUsers(withDeps({ kit: uses('@pyreon/auth') }))).toBe(true)
+  })
+
+  it("no: Pyreon's own packages, and a dependency that uses Pyreon and signs nobody out", () => {
+    expect(mayHaveUsers(withDeps({ '@pyreon/storage': signsOut }))).toBe(false)
+    expect(mayHaveUsers(withDeps({ kit: uses('@pyreon/core') }))).toBe(false)
+  })
+
+  it('no: a dependency that does not use Pyreon and loads what it is told to, or that tests with @pyreon/auth', () => {
+    const loader = { pkg: {}, files: { 'lib/index.js': 'export const load = (name) => import(name)\n' } }
+    expect(mayHaveUsers(withDeps({ loader }))).toBe(false)
+    expect(mayHaveUsers(withDeps({ kit: { ...uses('@pyreon/core'), pkg: { dependencies: { '@pyreon/core': '*' }, devDependencies: { '@pyreon/auth': '*' } } } }))).toBe(false)
+  })
+
+  it('yes: nobody can tell, without a package.json, or with a dependency that is not where it should be', () => {
+    const root = project()
+    expect(mayHaveUsers(root)).toBe(true)
+    expect(mayHaveUsers(withDeps({}, ['missing']))).toBe(true)
+    expect(mayHaveUsers(withDeps({ kit: uses('missing') }))).toBe(true)
+    // Not installed for this system: nothing can import it.
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ optionalDependencies: { fsevents: '*' } }))
+    expect(mayHaveUsers(root)).toBe(false)
+  })
+})
+
+it('every package of Pyreon that signs out is known to the build', () => {
+  // `mayHaveUsers` does not look into `@pyreon/*`. The ones that call `resetScope`: `@pyreon/auth` and
+  // `@pyreon/zero/session` count as users by their name, and `@pyreon/testing` runs in tests only.
+  // No app can install `internals`: its files hold the cases that several test suites share.
+  const packages = join(import.meta.dirname, '../../../..')
+  const callers = readdirSync(packages)
+    .filter((group) => group !== 'internals')
+    .flatMap((group) => readdirSync(join(packages, group), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => `${group}/${name}/src`))
+    .filter((src) => existsSync(join(packages, src)))
+    .flatMap((src) => readdirSync(join(packages, src), { recursive: true, encoding: 'utf8' }).map((file) => `${src}/${file}`))
+    .filter((file) => /\.tsx?$/.test(file) && !/\/(?:tests?|__tests__)\/|\/manifest\.ts$|\.test\./.test(file))
+    .filter((file) => /^import\s*\{[^}]*\b(?:resetScope|_resetUser)\b/m.test(readFileSync(join(packages, file), 'utf8')))
+  expect(callers.sort()).toEqual(['fundamentals/auth/src/auth.ts', 'tools/testing/src/vitest.ts', 'zero/zero/src/signed-out.ts'])
+})
+
+describe('usesReset', () => {
+  it('what is built in carries its name', () => {
+    expect(usesReset(`function r(){s[${JSON.stringify(_NO_USERS)}]=t}`)).toBe(true)
+  })
+
+  it('what stayed outside a server build says so in its imports', () => {
+    for (const code of [
+      'import { h, UserScope as U } from "@pyreon/core";',
+      'import{resetScope}from"@pyreon/reactivity";',
+      'export { resetScope } from "@pyreon/reactivity";',
+      'import * as r from "@pyreon/reactivity"; r.resetScope("user");',
+      'export * from "@pyreon/reactivity"; const doc = "resetScope";',
+      'const { resetScope } = await import("@pyreon/reactivity");',
+      'import { createAuth } from "@pyreon/auth";',
+      'import "@pyreon/auth/server";',
+    ]) expect(usesReset(code), code).toBe(true)
+    for (const code of [
+      'import { h } from "@pyreon/core"; const doc = "import { resetScope } from \'@pyreon/reactivity\'";',
+      'import * as r from "@pyreon/reactivity"; r.signal(1);',
+      'import { resetScope } from "./my-own.js"; import "@pyreon/core";',
+      'const doc = "@pyreon/auth";',
+      // A server file keeps its comments, and this package has no reset to give.
+      '/** `resetScope()` ends one. */ let s; try { s = await import("@pyreon/styler") } catch {}',
+    ]) expect(usesReset(code), code).toBe(false)
+  })
+})

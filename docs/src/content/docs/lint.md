@@ -1,6 +1,6 @@
 ---
 title: '@pyreon/lint'
-description: Pyreon-specific linter — 145 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices (frontend a11y/CLS, query/rx/form/i18n/router/storage library usage), and a readable style preset. CLI, programmatic API, watch mode, AST cache, and an LSP server.
+description: Pyreon-specific linter — 146 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices (frontend a11y/CLS, query/rx/form/i18n/router/storage library usage), and a readable style preset. CLI, programmatic API, watch mode, AST cache, and an LSP server.
 ---
 
 `@pyreon/lint` is a framework-specific linter that catches Pyreon anti-patterns at the AST level — bare signal reads in JSX, props destructuring that breaks reactivity, browser globals in SSR code, bundler-coupled dev gates, and dozens more. It is powered by [`oxc-parser`](https://oxc.rs) for fast ESTree/TS-ESTree parsing, ships a CLI (`pyreon-lint`), a programmatic API (`lint` / `lintFile`), watch mode, an AST cache, and an LSP server for editor integration.
@@ -518,7 +518,7 @@ pyreon-lint --why-off pyreon/rx-prefer-pipe
 
 The dependency gate is checked relative to a file, so pass a path (`pyreon-lint --why-off <id> src/`) when you want that reason evaluated. An unknown id exits non-zero and suggests the near miss. Programmatic equivalent: `explainRuleState(id, { config, filePath })`.
 
-There are **145 rules across 26 categories**. Six of them are **monorepo-scoped** (`meta.scope: 'monorepo'`) — `no-circular-import`, `no-cross-layer-import`, `no-error-without-prefix`, `no-query-selector-cast-in-test`, `require-browser-smoke-test`, `vitest-config-uses-shared`. They encode the Pyreon repository's own conventions (its layer order, its private internal packages, its `[Pyreon]` error prefix) rather than anything about Pyreon-the-framework, so **every preset a consumer selects forces them off**, `best-practices` included. The Pyreon repo re-enables them by id in its own `.pyreonlintrc.json`, which keeps that dependency visible in config instead of hidden inside a shared preset. `query`, `rx`, `i18n`, `storage`, `http`, and `portable` are wholesale opt-in best-practice categories — off in the standard presets. `frontend` is mixed (6 of 12 on by default); the rest of the opt-in surface is individual rules scattered across otherwise-mandatory categories, marked `ᵒ` below. Run `pyreon-lint --list` for the authoritative list with live severities.
+There are **146 rules across 26 categories**. Six of them are **monorepo-scoped** (`meta.scope: 'monorepo'`) — `no-circular-import`, `no-cross-layer-import`, `no-error-without-prefix`, `no-query-selector-cast-in-test`, `require-browser-smoke-test`, `vitest-config-uses-shared`. They encode the Pyreon repository's own conventions (its layer order, its private internal packages, its `[Pyreon]` error prefix) rather than anything about Pyreon-the-framework, so **every preset a consumer selects forces them off**, `best-practices` included. The Pyreon repo re-enables them by id in its own `.pyreonlintrc.json`, which keeps that dependency visible in config instead of hidden inside a shared preset. `query`, `rx`, `i18n`, `storage`, `http`, and `portable` are wholesale opt-in best-practice categories — off in the standard presets. `frontend` is mixed (6 of 12 on by default); the rest of the opt-in surface is individual rules scattered across otherwise-mandatory categories, marked `ᵒ` below. Run `pyreon-lint --list` for the authoritative list with live severities.
 
 ### Categories at a glance
 
@@ -653,7 +653,7 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 | Rule                                        | Severity | Description                                        |
 | ---------------------------------------------- | -------- | -------------------------------------------------- |
 | `pyreon/no-unregistered-field`              | warn     | `useField()` without `register()`                  |
-| `pyreon/no-id-with-register-spread`         | warn     | `id` beside `{...form.register(…)}`: ids collide   |
+| `pyreon/no-id-with-register-spread`         | warn     | `id` beside, or `name` before, `{...form.register(…)}` |
 | `pyreon/no-submit-without-validation`       | warn     | `useForm({ onSubmit })` without validators         |
 | `pyreon/prefer-field-array`                 | info     | `signal([])` in form files — use `useFieldArray()` |
 | `pyreon/no-signal-in-form-initial-values` ᵒ | warn     | `useForm({ initialValues: { x: sig() } })` snapshots the signal once — pass the plain value / use a reactive field |
@@ -671,13 +671,14 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 | `pyreon/no-raw-css-string`         | error    | Raw CSS text (a string or an untagged template, also per breakpoint or through an `as` cast) in `css` / `contentCss` / `beforeContentCss` / `afterContentCss` on a component, in JSX, `h()` or `.attrs({ … })` — unchecked text the type no longer accepts (auto-gated on `@pyreon/elements`; skips `@pyreon/coolgrid`) |
 | `pyreon/no-theme-props-in-style` ᵒ | warn     | Inline `style` on a rocketstyle / Element component fixing a layout or theme-owned property to a literal value — use a modifier, a typed prop or a variant. Computed values and custom properties are never flagged (auto-gated on `@pyreon/elements`) |
 
-### Hooks (3)
+### Hooks (4)
 
 | Rule                             | Severity | Description                                            |
 | ---------------------------------- | -------- | ------------------------------------------------------ |
 | `pyreon/no-raw-addeventlistener` | info     | Use `useEventListener()` — auto-cleanup                |
 | `pyreon/no-raw-setinterval`      | info     | Use `onMount` with cleanup return                      |
 | `pyreon/no-raw-localstorage`     | info     | Use `useStorage()` — reactive, SSR-safe                |
+| `pyreon/no-uncalled-hook-accessor` | error  | `!user`, `user === null`, `user.name` or a template string with the state of `useAuth`, `usePush`, `useGeolocation`, `useWebSocket`, `usePayments`, `useMap`, `useCrashReporter` or `useBackgroundTasks` — it is an accessor, read it with `user()`. Auto-fixable. TypeScript reports only `if (user)`, `user && …` and `user ? … : …` |
 
 ### Accessibility (3)
 
@@ -695,7 +696,7 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 | `pyreon/no-imperative-navigate-in-render` | error    | `navigate()` in component body causes infinite loops |
 | `pyreon/no-missing-fallback`              | warn     | Route config without a catch-all / 404 route         |
 | `pyreon/prefer-use-is-active`             | info     | `location.pathname ===` — use `useIsActive()`        |
-| `pyreon/prefer-typed-search-params` ᵒ     | info     | Manual `new URLSearchParams(...)` — use `useTypedSearchParams()` (auto-gated on `@pyreon/router`) |
+| `pyreon/prefer-typed-search-params` ᵒ     | info     | Manual `new URLSearchParams(...)` — use `useSearch()` or `useUrlState(search)` (auto-gated on `@pyreon/router`) |
 
 ### SSG (3)
 
@@ -742,7 +743,7 @@ Auto-gated on a `@pyreon/query` dependency.
 
 | Rule                               | Severity | Description                                                                                          |
 | ------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `pyreon/query-options-as-function` | error (**fixable**) | `useQuery`/`useInfiniteQuery`/`useQueries`/`useSuspenseQuery` with an options **object literal** — `--fix` wraps it in `() => ({ ... })` so `queryKey` tracks signals and refetches reactively (`useMutation` excluded). Also a proactive MCP `validate` detector (flagged before commit). |
+| `pyreon/query-options-as-function` | error (**fixable**) | `useQuery`/`useInfiniteQuery`/`useQueries` with an options **object literal** — `--fix` wraps it in `() => ({ ... })` so `queryKey` tracks signals and refetches reactively (`useMutation` excluded). Also a proactive MCP `validate` detector (flagged before commit). |
 | `pyreon/query-fn-must-forward-signal` | warn  | A `queryFn` that performs a request must forward the `AbortSignal` it is given, or TanStack cancellation silently does nothing |
 
 ### Rx (1) ᵒ

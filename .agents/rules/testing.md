@@ -7,6 +7,7 @@ Environment choice (happy-dom vs real browser vs e2e) and browser smoke tests li
 - Run `bun run test` (all packages) or `bun run --filter='@pyreon/<pkg>' test`. Never `bun test` — the suites are vitest.
 - Every package `vitest.config.ts` uses `defineNodeConfig` from `@pyreon/vitest-config`; every `vitest.browser.config.ts` uses `defineBrowserConfig`. They apply the shared base in one fixed merge order: 20s `testTimeout`, CI `retry: 2`, the bun condition, and per-category coverage defaults. Hand-rolled `mergeConfig` chains are rejected by the lint rule `pyreon/vitest-config-uses-shared`. Shape: `defineNodeConfig({ category: 'core' | 'fundamentals' | 'ui' | 'tools' | 'zero' | 'internals', environment: 'happy-dom' })`. See `packages/internals/vitest-config/README.md`.
 - The root `vitest.config.mts` is a router, not a config: its `test.projects` maps every package and example config, so `bunx vitest run <path>` from the root runs each file under its own package's config (otherwise it would run on vitest defaults — 5s timeout, parallel files). `packages/internals/test-utils/src/tests/root-vitest-projects.test.ts` asserts the mapping is total.
+- Update one file's snapshots with the file first: `bunx vitest run <file> -u`. `bunx vitest run -u <file>` reads the file as the value of `-u` and runs the whole suite.
 - Vitest globals are on; do not import `describe`/`it`/`expect`/`vi`.
 - Every root-level Playwright config uses `definePlaywrightConfig` from `@pyreon/playwright-config`. It supplies `testDir: './e2e'`, `retries: process.env.CI ? 2 : 0`, headless Chromium, and per-webServer `reuseExistingServer: !process.env.CI` plus a default timeout. A project's `port` becomes its `baseURL`; use `viteDevServer(filter, port)` for the common dev-server boot and a raw `{ command, port, cwd?, env?, timeout? }` for anything else. The package (private) exports `src/index.ts` under a `default` condition because Playwright's config loader resolves through Node CJS. See `packages/internals/playwright-config/README.md`.
 
@@ -62,6 +63,10 @@ Enable only the item under test so a neighbour cannot stand in for it, and asser
 
 Specs can assert broken behaviour (a `??` that swallowed an explicit `null`; an adapter output asserted at the wrong path; `props.children` compared to an eagerly-read value). When an existing test blocks your fix, find the invariant it protects, keep that invariant, rewrite only the assertion, and say so in the PR body.
 
+### An `expect` inside a mock can be swallowed
+
+Code that handles the mock's rejection (`router.push(to).catch(report)`) handles the failed assertion too, and the test passes without the feature. Record what the mock saw and assert on it after the call.
+
 ## `expect(() => s.set(x)).not.toThrow()` proves nothing about the page
 
 An error in a binding, a listener or an effect goes to the error handler, never to the code that writes the signal, so the write returns while the page is broken. Use `expectCleanUpdate(() => s.set(x))` from `@pyreon/test-utils`: it runs the update and throws the first error that anything had in it. A test that expects the error collects it with `setErrorHandler`. 23 cases in runtime-dom had the empty form.
@@ -97,6 +102,10 @@ Reference: `packages/fundamentals/sync/src/tests/ws-relay.test.ts`.
   - Force a timeout once and read the message; an unseen diagnostic is a guess.
 
   This applies to any assertion that fails only remotely (CI, device, load): print the observed state, not just the expectation.
+
+## Never assert a `history.length` delta in a shared-tab browser suite
+
+Chromium caps `history.length` at 50. A browser suite runs its files in one tab, so once earlier tests have pushed 50 entries a `+ 1` assertion fails and an "unchanged" assertion passes whatever the code did. Spy on `history.pushState` and `history.replaceState` and count the calls, or assert the URL or `history.state`.
 
 ## `toEqual` does not see that an element was replaced
 

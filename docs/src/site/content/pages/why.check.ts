@@ -205,7 +205,7 @@ export const checked = {
         },
         {
           "kind": "note",
-          "text": "We publish where we lose, so you can trust where we win: in the same record a mounted 2,047-component tree holds 1.72× the memory it takes in Solid 1.9, creating a signal is about 5× slower than in Preact Signals, and the same keyed-table app is 18.5 KB gzip against Solid's 7.7 KB.",
+          "text": "We publish where we lose, so you can trust where we win: in the same record a mounted 2,047-component tree holds 1.72× the memory it takes in Solid 1.9, creating a signal is about 5× slower than in Preact Signals, and the same keyed-table app is 21.7 KB gzip against Solid's 7.7 KB.",
           "href": "/benchmarks"
         },
         {
@@ -287,8 +287,8 @@ export const checked = {
           "path": "BENCHMARKS.md §8"
         },
         {
-          "claim": "Deep-tree retained heap 355.7 vs Solid 1.9 207.2 / 206.8 KB (1.72×); bundle 18.5 vs Solid 7.7 KB",
-          "path": "BENCHMARKS.md §2b, §13 (re-measured 2026-11-26), §7 (2026-11-24)"
+          "claim": "Deep-tree retained heap 355.7 vs Solid 1.9 207.2 / 206.8 KB (1.72×); bundle 21.7 vs Solid 7.7 KB",
+          "path": "BENCHMARKS.md §2b, §13 (re-measured 2026-11-26), §7 (2026-12-24)"
         },
         {
           "claim": "Counter compiles to _tpl + _bindText(count, __t2)",
@@ -873,15 +873,15 @@ export const checked = {
               "source": "BENCHMARKS.md §1"
             },
             {
-              "stat": "3.8×",
-              "label": "less JavaScript than React for the same keyed-table app (18.5 KB vs 69.6 KB gzip)",
-              "condition": "2026-11-24, one run (sizes are deterministic)",
+              "stat": "3.2×",
+              "label": "less JavaScript than React for the same keyed-table app (21.7 KB vs 69.6 KB gzip)",
+              "condition": "2026-12-24, one run (sizes are deterministic)",
               "source": "BENCHMARKS.md §7"
             },
             {
               "stat": "6.5×",
               "label": "faster compiled server rendering than React 19 at 1,000 rows (109.9 vs 714.4 µs)",
-              "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+              "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
               "source": "BENCHMARKS.md §5"
             }
           ],
@@ -1034,8 +1034,8 @@ export const checked = {
           "path": "BENCHMARKS.md §0, §1 (re-measured 2026-11-26)"
         },
         {
-          "claim": "Bundle 18.5 vs 69.6 KB (3.76×)",
-          "path": "BENCHMARKS.md §7 (2026-11-24)"
+          "claim": "Bundle 21.7 vs 69.6 KB (3.21×)",
+          "path": "BENCHMARKS.md §7 (2026-12-24)"
         },
         {
           "claim": "Compiled SSR 109.9 vs React 714.4 µs at 1,000 rows (6.50×), one run",
@@ -1086,7 +1086,7 @@ export const checked = {
       "hook": {
         "eyebrow": "Pyreon Zero",
         "title": "SSG, SSR, ISR or SPA. Per route, in one line.",
-        "lede": "`@pyreon/zero` lets every route pick how it renders, prints what it chose at build time, and hydrates by adopting the server's DOM, so what your users typed before the JavaScript landed is still there. Compiled server rendering runs 6.5× faster than React 19 at 1,000 rows (one run).",
+        "lede": "`@pyreon/zero` lets every route pick how it renders, prints what it chose at build time, and hydrates by adopting the server's DOM, so what your users typed before the JavaScript landed is still there. Compiled server rendering runs 6.5× faster than React 19 at 1,000 rows (one run under Bun, 2026-11-05).",
         "cta": {
           "label": "Start building",
           "command": "npm create @pyreon/zero@latest"
@@ -1100,13 +1100,13 @@ export const checked = {
             {
               "stat": "5.7–6.6×",
               "label": "faster compiled SSR than React 19 at 10 / 100 / 1,000 rows",
-              "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+              "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
               "source": "BENCHMARKS.md §5"
             },
             {
               "stat": "1.64–4.68×",
               "label": "`renderToString` throughput vs Solid across four scenarios, byte-identical output enforced",
-              "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+              "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
               "source": "BENCHMARKS.md §5"
             },
             {
@@ -1116,7 +1116,7 @@ export const checked = {
               "source": "BENCHMARKS.md §4"
             }
           ],
-          "note": "Compiled SSR also leads Vue 3 (1.14–1.68×) and Svelte 5 (1.21–1.55×) at every size measured, one run. Synthetic, author-run, Apple M3 Max."
+          "note": "Compiled SSR also leads Vue 3 (1.14–1.68×) and Svelte 5 (1.21–1.55×) at every size measured (one run under Bun, 2026-11-05). Synthetic, author-run, Apple M3 Max."
         },
         {
           "kind": "code",
@@ -1296,7 +1296,7 @@ export const checked = {
       },
       "share": {
         "ogTitle": "SSG, SSR, ISR or SPA. Per route, in one line.",
-        "ogSub": "Pyreon Zero: per-route render modes, hydration that keeps what users typed, and SSR 6.5× faster than React 19 (one run)."
+        "ogSub": "Pyreon Zero: per-route render modes, hydration that keeps what users typed, and SSR 6.5× faster than React 19 (one run under Bun, 2026-11-05)."
       },
       "sources": [
         {

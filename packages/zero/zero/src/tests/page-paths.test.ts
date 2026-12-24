@@ -1,6 +1,5 @@
 import { parseFileRoutes } from '../fs-router'
 import { createPageFinder } from '../page-paths'
-import { buildRevalidateManifest } from '../ssg-plugin'
 
 describe('createPageFinder', () => {
   it.each<[path: string, files: string[], page: string | null]>([
@@ -30,13 +29,5 @@ describe('createPageFinder', () => {
     for (const order of [files, [...files].reverse()]) {
       expect(createPageFinder(parseFileRoutes(order, 'ssg'))(path)?.filePath ?? null).toBe(page)
     }
-  })
-
-  it('gives the revalidate manifest the value of the index page, not of the catch-all', () => {
-    const routes = parseFileRoutes(['docs/index.tsx', 'docs/[...slug].tsx'], 'ssg').map((route) => ({
-      ...route,
-      exports: { revalidateLiteral: route.filePath === 'docs/index.tsx' ? '60' : '3600' },
-    }))
-    expect(buildRevalidateManifest(routes, ['/docs', '/docs/a'])).toEqual({ '/docs': 60, '/docs/a': 3600 })
   })
 })

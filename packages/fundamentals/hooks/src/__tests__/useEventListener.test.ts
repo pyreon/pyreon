@@ -8,7 +8,7 @@ describe('useEventListener', () => {
 
     useEventListener('click', handler)
 
-    expect(spy).toHaveBeenCalledWith('click', expect.any(Function), undefined)
+    expect(spy).toHaveBeenCalledWith('click', expect.any(Function), {})
     spy.mockRestore()
   })
 
@@ -17,9 +17,9 @@ describe('useEventListener', () => {
     const el = document.createElement('div')
     const spy = vi.spyOn(el, 'addEventListener')
 
-    useEventListener('click', handler, undefined, () => el)
+    useEventListener('click', handler, { target: () => el })
 
-    expect(spy).toHaveBeenCalledWith('click', expect.any(Function), undefined)
+    expect(spy).toHaveBeenCalledWith('click', expect.any(Function), {})
     spy.mockRestore()
   })
 

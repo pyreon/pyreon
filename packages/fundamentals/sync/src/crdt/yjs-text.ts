@@ -29,7 +29,7 @@ export interface SyncedText extends Signal<string> {
  * positional merge, so prefer the positional ops where concurrency matters.
  */
 export function syncedText(doc: YjsCrdtDoc, key: string): SyncedText {
-  const ytext = doc.yDoc.getText(key)
+  let ytext = doc.yDoc.getText(key)
   const base = signal(ytext.toString())
   let disposed = false
 
@@ -37,7 +37,13 @@ export function syncedText(doc: YjsCrdtDoc, key: string): SyncedText {
   // remote). Whole-string re-read keeps the bridge simple; the signal's Object.is
   // guard skips a no-op echo.
   const observer = () => base.set(ytext.toString())
-  ytext.observe(observer)
+  const unbind = doc._bind(() => {
+    const own = (ytext = doc.yDoc.getText(key))
+    own.observe(observer)
+    observer()
+
+    return () => own.unobserve(observer)
+  })
 
   // `prev` for the .set diff. FAST PATH: the observer above is the SOLE base
   // writer and Yjs fires it synchronously when the OUTERMOST transaction
@@ -97,7 +103,7 @@ export function syncedText(doc: YjsCrdtDoc, key: string): SyncedText {
   facade.dispose = () => {
     if (disposed) return
     disposed = true
-    ytext.unobserve(observer)
+    unbind()
   }
   onCleanup(facade.dispose)
 

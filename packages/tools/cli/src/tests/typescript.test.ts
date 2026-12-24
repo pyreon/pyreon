@@ -72,8 +72,9 @@ describe('loadTs', () => {
     const source = `import { _resetIdCounter } from '@pyreon/core'\n`
     writeFileSync(join(dir, 'package.json'), manifest)
     writeFileSync(join(dir, 'a.ts'), source)
-    vi.spyOn(console, 'log').mockImplementation(() => {})
-    expect(() => upgrade({ cwd: dir!, to: '0.55.0', write: true })).toThrow(/has no parser API.*Nothing was changed\.$/)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(upgrade({ cwd: dir, to: '0.55.0', write: true })).toBe(1)
+    expect(said.mock.calls.join('\n').replaceAll(/\s+/g, ' ')).toMatch(/has no parser API.*Nothing was changed\.$/)
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifest)
     expect(readFileSync(join(dir, 'a.ts'), 'utf8')).toBe(source)
   })

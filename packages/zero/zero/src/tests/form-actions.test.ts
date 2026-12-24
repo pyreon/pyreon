@@ -57,8 +57,9 @@ function routeActionEntry(action: unknown): RouteMiddlewareEntry {
   }
 }
 
+/** A form post as a browser sends it: with the page's `Origin`, unless `headers` says otherwise. */
 const post = (path: string, body: BodyInit, headers: Record<string, string> = {}) =>
-  new Request(`http://localhost${path}`, { method: 'POST', body, headers })
+  new Request(`http://localhost${path}`, { method: 'POST', body, headers: { origin: 'http://localhost', ...headers } })
 
 const form = (fields: Record<string, string>) => new URLSearchParams(fields)
 
@@ -87,7 +88,7 @@ describe('no-JS form post', () => {
       origin: 'http://localhost',
     }))
     expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     const html = await res.text()
     expect(created).toEqual(['hello'])
     expect(html).toContain('<p id="result">created:hello</p>')
@@ -219,7 +220,7 @@ describe('security', () => {
       new Request('http://localhost/new?_action=action_test_create', {
         method: 'POST',
         body: stream,
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost' },
         duplex: 'half',
       } as RequestInit),
     )

@@ -20,7 +20,7 @@ function inScope<T>(fn: () => T): { result: T; empty: boolean } {
     return { result, empty: scope._isEmpty() }
   } finally {
     setCurrentScope(prev)
-    scope.stop()
+    scope.dispose()
   }
 }
 
@@ -73,7 +73,7 @@ describe.each([
     expect(scope._isEmpty()).toBe(!registers)
     s.set(2)
     expect(seen).toBe(2)
-    scope.stop()
+    scope.dispose()
     if (!registers) {
       // Template-owned: the scope does not own it; its returned disposer does.
       s.set(3)

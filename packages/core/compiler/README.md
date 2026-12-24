@@ -34,7 +34,7 @@ The compiler transforms JSX expression containers and props so the runtime recei
 
 ### Static hoisting
 
-Fully static JSX subtrees are hoisted to module-level constants, so they're created once at module initialization:
+Fully static DOM elements and fragments are hoisted to module-level constants, so they're created once at module initialization:
 
 ```tsx
 // Before

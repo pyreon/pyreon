@@ -398,7 +398,16 @@ function extractIslands(files: string[], cwd: string): IslandInfo[] {
 
 /** The identifier of an enclosing `const/let/var <Name> = <call>` binding, if any. */
 function bindingNameOf(call: ts.CallExpression): string | undefined {
-  const parent = call.parent
+  let { parent }: ts.Node = call
+  // `const X = island(…) as Widget`, as the vite-plugin reads it.
+  while (
+    ts.isParenthesizedExpression(parent) ||
+    ts.isAsExpression(parent) ||
+    ts.isSatisfiesExpression(parent) ||
+    ts.isNonNullExpression(parent)
+  ) {
+    parent = parent.parent
+  }
   if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
     return parent.name.text
   }

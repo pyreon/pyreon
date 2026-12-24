@@ -7,12 +7,12 @@ import { isProjectDependency } from '../../utils/project-deps'
  * Opt-in, dependency-gated `@pyreon/router` best-practice rule.
  *
  * Hand-parsing the query string with `new URLSearchParams(...)` inside
- * a routed component throws away the router's typed, reactive search
- * params. `useTypedSearchParams({ page: 'number', q: 'string' })`
- * returns auto-coerced, structurally-shared values that re-render only
- * when the tracked param actually changes — the manual
+ * a routed component goes past the `search` of the route: `useSearch()`
+ * reads what that schema or function made of the address, typed, checked
+ * and reactive, and a URL cell (`useUrlState(search)` of
+ * `@pyreon/url-state`) writes a key of it. The manual
  * `new URLSearchParams(location.search).get('page')` path is stringly
- * typed, not reactive, and re-coerces on every read.
+ * typed, not reactive, and unchecked.
  *
  * Conservative, zero-false-positive shape: fires ONLY on a literal
  * `new URLSearchParams(` construction in a file that ALSO imports from
@@ -29,7 +29,7 @@ export const preferTypedSearchParams: Rule = {
     id: 'pyreon/prefer-typed-search-params',
     category: 'router',
     description:
-      'In @pyreon/router projects, parse query strings via useTypedSearchParams instead of constructing URLSearchParams manually.',
+      'In @pyreon/router projects, declare the `search` of the route and read it with useSearch() instead of constructing URLSearchParams manually.',
     severity: 'info',
     requiresDependency: '@pyreon/router',
     fixable: false,
@@ -64,7 +64,7 @@ export const preferTypedSearchParams: Rule = {
 
         context.report({
           message:
-            'Manual `new URLSearchParams(...)` in a routed file — use `useTypedSearchParams({ page: \'number\', q: \'string\' })` from @pyreon/router for auto-coerced, reactive, structurally-shared search params.',
+            'Manual `new URLSearchParams(...)` in a routed file — declare the keys in the `search` of the route and read them with `useSearch()` from @pyreon/router: typed, checked and reactive. To write one, use `useUrlState(search)` from @pyreon/url-state.',
           span: getSpan(node),
         })
       },

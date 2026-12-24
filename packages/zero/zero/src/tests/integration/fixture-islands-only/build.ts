@@ -40,6 +40,8 @@ export async function buildIslandsOnlyFixture(
       }),
     ],
     resolve: { conditions: ['bun'] },
+    // An app without users. The search would find some: it reads the package this fixture is in, which is zero itself.
+    define: { 'globalThis.__PYREON_USERS__': 'false' },
     build: { outDir, emptyOutDir: true },
   })
 }

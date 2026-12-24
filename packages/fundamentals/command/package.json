@@ -69,7 +69,7 @@
     "@pyreon/hotkeys": "workspace:^"
   },
   "peerDependencies": {
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {

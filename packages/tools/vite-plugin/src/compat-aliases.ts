@@ -142,7 +142,7 @@ export function _isUnaliasedFrameworkImport(compat: CompatFramework, id: string)
  * to `@pyreon/core` and the resolveId hook redirects `@pyreon/core/jsx-runtime`
  * to the compat package. That's correct for user code (the whole point of
  * compat mode) but WRONG for framework-internal sources like
- * `@pyreon/zero/src/link.tsx`, which need the real `@pyreon/core` runtime.
+ * `@pyreon/zero/src/image.tsx`, which need the real `@pyreon/core` runtime.
  * The fix skips the redirect when the importer is a `@pyreon/*` framework
  * file. Result: published-package consumers (where `@pyreon/zero` resolves
  * to its pre-built `lib/`) and workspace-dev consumers (where it resolves

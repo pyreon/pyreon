@@ -90,12 +90,19 @@ atlas init          # detects your packages, writes pyreon.config.ts
 atlas dev           # the workbench, against your real components
 ```
 
-`atlas scan` needs nothing else. `atlas dev` and `atlas build` run the workbench,
-which is a `@pyreon/zero` app shipped inside this package, so they need the web
-stack as dev dependencies:
+`atlas scan` reads your components without anything else installed. Its checks that
+run a component need a DOM, a compiler for `.tsx` files and a server renderer, and
+the report names each check that did not run:
 
 ```bash
-bun add -d vite @pyreon/vite-plugin @pyreon/zero
+bun add -d happy-dom vite @pyreon/vite-plugin @pyreon/runtime-server
+```
+
+`atlas dev` and `atlas build` run the workbench, which is a `@pyreon/zero` app
+shipped inside this package, so they need zero as well:
+
+```bash
+bun add -d @pyreon/zero
 ```
 
 ### How the workbench runs

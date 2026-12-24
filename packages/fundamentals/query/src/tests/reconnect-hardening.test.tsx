@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import {
@@ -99,10 +100,10 @@ function withProvider(component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -140,16 +141,16 @@ describe('computeReconnectDelay', () => {
 })
 
 describe('useSubscription — reconnect backoff', () => {
-  it('with unlimited attempts, the delay never exceeds maxReconnectDelay', () => {
+  it('with unlimited attempts, the delay never exceeds maxReconnectDelayMs', () => {
     vi.useFakeTimers()
     const delays = captureDelays()
     const unmount = withProvider(() => {
       useSubscription({
         url: 'wss://x',
         onMessage: () => {},
-        reconnectDelay: 1000,
+        reconnectDelayMs: 1000,
         maxReconnectAttempts: 0,
-        maxReconnectDelay: 5000,
+        maxReconnectDelayMs: 5000,
       })
     })
 
@@ -167,11 +168,11 @@ describe('useSubscription — reconnect backoff', () => {
 })
 
 describe('useSSE — reconnect backoff', () => {
-  it('with unlimited attempts, the delay never exceeds maxReconnectDelay', () => {
+  it('with unlimited attempts, the delay never exceeds maxReconnectDelayMs', () => {
     vi.useFakeTimers()
     const delays = captureDelays()
     const unmount = withProvider(() => {
-      useSSE({ url: '/e', reconnectDelay: 1000, maxReconnectAttempts: 0, maxReconnectDelay: 5000 })
+      useSSE({ url: '/e', reconnectDelayMs: 1000, maxReconnectAttempts: 0, maxReconnectDelayMs: 5000 })
     })
     for (let i = 0; i < 40; i++) {
       sources.at(-1)!.fail()
@@ -201,7 +202,7 @@ describe('useSSE — parse + handler errors', () => {
 
     // The next good message clears it.
     sources[0]!.message('{"n":2}')
-    expect(sse!.error()).toBeNull()
+    expect(sse!.error()).toBeUndefined()
     unmount()
   })
 

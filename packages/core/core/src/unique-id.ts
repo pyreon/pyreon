@@ -4,6 +4,7 @@
 // `check-import-budgets`).
 import { nativeCompat } from './compat-marker'
 import { createContext, provide, useContext } from './context'
+import { _notCounted, _placeCount } from './place-count'
 import { _showsChildren } from './shows-children'
 import type { VNodeChild } from './types'
 
@@ -29,8 +30,10 @@ interface IdScope {
   n: number
   /** How many islands this scope has handed out (their prefixes nest: `pyreon-i1-i2-`). */
   islands: number
-  /** Server: an island the browser does not run (`hydrate: 'never'`, or an island inside one). */
+  /** Server: the browser runs nothing of this island (`hydrate: 'never'`, or it is inside one). */
   still?: boolean | undefined
+  /** Server, on the page's scope (`_Page`): the browser runs only its islands (each has a scope of its own). */
+  islandsOnly?: boolean
 }
 
 const IdScopeContext = /* @__PURE__ */ createContext<IdScope | undefined>(undefined)
@@ -96,6 +99,38 @@ export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props:
 /** Server: is this island inside one the browser does not run? Then the browser does not run it either. */
 export function _inStillIsland(): boolean {
   return currentScope().still === true
+}
+
+/** Server: is what renders now the page the visitor gets? Only `_Page` says so, and every render starts without it. */
+const PageContext = /* @__PURE__ */ createContext<boolean>(false)
+
+/**
+ * Server: the root of the page a handler renders, around its app. Any other render of the request (an e-mail in a
+ * loader, a preview in a component) is not the page, whatever it reads. The page has an id scope of its own, so
+ * such a render before it does not move the page's ids. `islandsOnly`: the browser runs only the page's islands.
+ */
+function Page(props: { islandsOnly: boolean; children?: VNodeChild }): VNodeChild {
+  provide(PageContext, true)
+  provide(IdScopeContext, { prefix: 'pyreon-', n: 0, islands: 0, islandsOnly: props.islandsOnly })
+  return props.children ?? null
+}
+
+/** Not counted: the browser has the app without it. */
+export const _Page = /* @__PURE__ */ _placeCount(/* @__PURE__ */ nativeCompat(Page), _notCounted)
+
+/** Server: the context frame every render that joins a request starts with: not the page, until `_Page` says so. */
+export function _renderFrame(): Map<symbol, unknown> {
+  return new Map<symbol, unknown>([[PageContext.id, false]])
+}
+
+/**
+ * Server: is what renders now part of the page, and does the browser run it too? Its island decides, or outside
+ * islands the page.
+ */
+export function _runsInBrowser(): boolean {
+  const scope = currentScope()
+
+  return useContext(PageContext) && !scope.still && !scope.islandsOnly
 }
 
 /** Gives a Portal's content an id namespace of its own (the server renders no Portal content to agree with). */

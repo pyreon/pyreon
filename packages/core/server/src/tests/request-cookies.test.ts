@@ -1,5 +1,6 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
+import { _provideTransfer, type TransferPart } from '@pyreon/reactivity/internal'
 import { notFound, redirect, RouterView } from '@pyreon/router'
 import type { RouteRecord } from '@pyreon/router'
 import { createHandler } from '../handler'
@@ -270,11 +271,20 @@ describe('streamed transfer scripts leave the cookies and the private rule alone
   const SSR = Symbol.for('pyreon.ssr')
   const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-  /** An entry that follows the transfer writer's contract, in the active request's store registry. */
-  function storeEntry(id: string, state: Record<string, unknown>): void {
+  /** The active request's store registry. */
+  function storeRegistry(): Map<string, unknown> {
     const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
       .__PYREON_REQUEST_REGISTRY__
-    resolve!('store')!.set(id, {
+
+    return resolve!('store')!
+  }
+
+  // The producer @pyreon/store registers when it loads.
+  _provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
+
+  /** An entry that follows the transfer writer's contract, in the active request's store registry. */
+  function storeEntry(id: string, state: Record<string, unknown>): void {
+    storeRegistry().set(id, {
       get state() {
         return { ...state }
       },

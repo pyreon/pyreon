@@ -25,12 +25,25 @@ No entry depends on a third-party charting library.
 ```tsx
 import { Axis, Bar, Legend, Line, Chart, Tooltip, currency } from '@pyreon/charts'
 
-<Chart<Row> data={rows} x="month">
-  <Bar y="revenue" label="Revenue" />
-  <Line y="target" label="Target" />
-  <Axis y format={currency('$')} />
-  <Tooltip /> <Legend />
-</Chart>
+interface Row {
+  month: string
+  revenue: number
+  target: number
+}
+
+const rows: Row[] = [
+  { month: 'Jan', revenue: 120, target: 100 },
+  { month: 'Feb', revenue: 180, target: 150 },
+]
+
+const Revenue = () => (
+  <Chart<Row> data={rows} x="month">
+    <Bar y="revenue" label="Revenue" />
+    <Line y="target" label="Target" />
+    <Axis y format={currency('$')} />
+    <Tooltip /> <Legend />
+  </Chart>
+)
 ```
 
 The same grammar covers the row-array families: `<Chart data={share}><Arc value="pct" label="browser" /></Chart>` is a pie or donut, `<Stage>` a funnel, `<Cell x y value>` a heatmap, `<Candle open high low close>` a candlestick — one family per plot, and `<Chart>` renders that host. `<Label text at="max" />` marks a datum, `<Rule x>` draws a vertical reference.

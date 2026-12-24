@@ -10,9 +10,10 @@
  * So the server has to transform the framework's own packages, and every
  * library that imports the framework itself, as it does with `@pyreon/*`.
  */
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { _compatAliasTable, type CompatFramework } from './compat-aliases'
+import { appPackage, isInstalled, type Names, packageDir } from './installed-packages'
 import { bareSpecifierPackage, readPackageJson } from './optional-peers'
 
 const REQUIRED = '\0pyreon-compat-required:'
@@ -25,30 +26,6 @@ export interface CompatPackages {
    * export conditions can load: a dev server has to pre-bundle them.
    */
   commonjs: (conditions: readonly string[]) => string[]
-}
-
-type Names = Record<string, string> | undefined
-
-/**
- * Where `name` lives for a file in `from`, by Node's own rule: the real folder,
- * because pnpm and Bun link a package, and what it brought along is next to the
- * real one.
- */
-function packageDir(name: string, from: string): string | undefined {
-  for (let dir = from; ; dir = dirname(dir)) {
-    const candidate = join(dir, 'node_modules', name)
-    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)
-    if (dirname(dir) === dir) return undefined
-  }
-}
-
-/** The app's `package.json`: Vite's `root` may be a folder below it, as in `root: 'src'`. */
-function appPackage(root: string): ReturnType<typeof readPackageJson> {
-  for (let dir = root; ; dir = dirname(dir)) {
-    const file = join(dir, 'package.json')
-    if (existsSync(file)) return readPackageJson(file)
-    if (dirname(dir) === dir) return undefined
-  }
 }
 
 const hasImport = (exports: unknown): boolean =>
@@ -112,9 +89,6 @@ function pathsOf(
     return target && VALID_RE.test(target) && isScript(fileAt(dir, target)) ? [way + key.slice(1)] : []
   })
 }
-
-/** A package that is linked from a workspace is source, for Vite too: a pre-bundle would not see an edit. */
-const isInstalled = (dir: string): boolean => /[\\/]node_modules[\\/]/.test(dir)
 
 export function compatPackages(compat: CompatFramework, root: string): CompatPackages {
   const framework = new Set(Object.keys(_compatAliasTable(compat)).map((id) => bareSpecifierPackage(id)!))

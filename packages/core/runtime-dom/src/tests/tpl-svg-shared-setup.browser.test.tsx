@@ -138,6 +138,46 @@ describe('a shared-tag root is built for the parent it goes into', () => {
     }
   })
 
+  it('an element kept in a variable for a <foreignObject> is HTML, and one can see it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { el } = render(h('svg', { width: 300, height: 100 }, h(F.KeptForHtml, { names: ['one', 'two'] })))
+      expect(nsOf(el, 'for-html')).toEqual(Array.from({ length: 8 }, () => 'xhtml'))
+      for (const link of el.querySelectorAll('a, font')) expect(link.getBoundingClientRect().width).toBeGreaterThan(0)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('one that is also used in SVG goes with the component, and warns in HTML', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(nsOf(render(h('svg', null, h(F.KeptForBoth, { inHtml: false }))).el, 'for-both')).toEqual(['svg'])
+      expect(warn).not.toHaveBeenCalled()
+      expect(nsOf(render(h('svg', null, h(F.KeptForBoth, { inHtml: true }))).el, 'for-both')).toEqual(['svg'])
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it.each([
+    ['as its child', () => h(F.KeptForDrawing, { how: 'child' })],
+    ['as a prop', () => h(F.KeptForDrawing, { how: 'prop' })],
+    ['a title as a prop', () => h(F.KeptForDrawing, { how: 'title' })],
+    ['in a <foreignObject>', () => h('svg', null, h(F.KeptForDrawingInHtml, null))],
+  ])('an HTML element that another component puts into its <svg> warns: %s', (_, page) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(nsOf(render(page()).el, 'for-drawing')).toEqual(['xhtml'])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]?.[0]).toContain('a tag HTML shares with SVG')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('content that is mounted while a <Suspense> holds it off the screen', async () => {
     let done: (m: { default: () => null }) => void = () => undefined
     const Slow = lazy(() => new Promise<{ default: () => null }>((resolve) => (done = resolve)))

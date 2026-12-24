@@ -531,4 +531,23 @@ describe('the request records that a boundary showed its fallback (#5185)', () =
     expect(other.showedFallback).toBe(false)
     other.release()
   })
+
+  it('a <Suspense> boundary that timed out counts too: the page keeps its fallback', async () => {
+    quiet()
+    async function Slow(): Promise<VNodeChild> {
+      await tick(30)
+      return h('i', null, 'late')
+    }
+    const suspended = (): VNodeChild =>
+      h('div', null, h(Suspense, { fallback: h('b', null, 'waiting') }, h(Slow as unknown as ComponentFn, null)))
+    for (const [suspenseTimeoutMs, showed] of [[1, true], [5_000, false]] as const) {
+      const scope = _openHandlerScope(new Request('http://localhost/'))
+      const html = await scope.run(() => collect(renderToStream(suspended() as never, { suspenseTimeoutMs })))
+      expect(html.includes('<i>late</i>')).toBe(!showed)
+      expect(scope.showedFallback).toBe(showed)
+      scope.release()
+    }
+    // A boundary that failed counts as well: this one only timed out.
+    expect(console.error).not.toHaveBeenCalled()
+  })
 })

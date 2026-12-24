@@ -1,5 +1,5 @@
 import { sanitizeHref, sanitizeImageSrc } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -8,7 +8,7 @@ import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../no
  * Can be posted to Confluence pages, Jira issue descriptions, and comments.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -108,7 +108,7 @@ function nodeToAdf(node: DocNode): AdfNode[] {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       const headerRow: AdfNode = {

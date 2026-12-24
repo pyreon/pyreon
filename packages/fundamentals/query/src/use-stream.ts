@@ -1,6 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch, effect, isServer, signal } from '@pyreon/reactivity'
+import { _holdsUntil } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 
@@ -111,6 +112,15 @@ export function useStream<T>(
     controller = null
   }
 
+  function clear(next: StreamState): void {
+    batch(() => {
+      events.set([])
+      latest.set(undefined)
+      error.set(undefined)
+      status.set(next)
+    })
+  }
+
   function isEnabled(): boolean {
     if (options.enabled === undefined) return true
     return typeof options.enabled === 'function' ? options.enabled() : options.enabled
@@ -150,12 +160,7 @@ export function useStream<T>(
       status.set('idle')
       return
     }
-    batch(() => {
-      events.set([])
-      latest.set(undefined)
-      error.set(undefined)
-      status.set('connecting')
-    })
+    clear('connecting')
     // TRACKED, like the source call above. `consume` is async, so the
     // iterator's creation and its FIRST `next()` run synchronously right here,
     // inside the effect — and for `openEventStream` / `openNdjsonStream` that
@@ -197,7 +202,27 @@ export function useStream<T>(
     start(() => source(ctx), gen)
   })
 
+  const restart = (): void => {
+    aborted = false
+    // Through the effect, not a direct call: the source must run TRACKED
+    // again, or an input change after a restart would be ignored.
+    restartTick.set(restartTick.peek() + 1)
+  }
+
+  // The stream runs as the signed-in user: `resetScope()` ends it and drops
+  // its events, and where the component stays on the page it starts again for
+  // the next one.
+  const forget = _holdsUntil(() => {
+    const again = aborted ? () => {} : restart
+    aborted = true
+    stop()
+    clear('closed')
+
+    return again
+  }, 'page')
+
   onUnmount(() => {
+    forget()
     aborted = true
     stop()
   })
@@ -212,11 +237,6 @@ export function useStream<T>(
       stop()
       status.set('closed')
     },
-    restart: () => {
-      aborted = false
-      // Through the effect, not a direct call: the source must run TRACKED
-      // again, or an input change after a restart would be ignored.
-      restartTick.set(restartTick.peek() + 1)
-    },
+    restart,
   }
 }

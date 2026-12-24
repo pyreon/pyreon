@@ -103,13 +103,13 @@ export default function About() {
         </h2>
         <div style="display: flex; gap: var(--space-md); justify-content: center;">
           <Link
-            href="/"
+            to="/"
             class="btn btn-primary"
           >
             Get Started
           </Link>
           <Link
-            href="/counter"
+            to="/counter"
             class="btn btn-secondary"
           >
             Try the Demo

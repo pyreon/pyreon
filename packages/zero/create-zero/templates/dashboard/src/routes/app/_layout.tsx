@@ -1,7 +1,7 @@
 import { redirect, RouterView, useLoaderData } from '@pyreon/router'
 import type { LoaderContext } from '@pyreon/router'
+import { ColorModeToggle } from '@pyreon/zero/color-mode'
 import { Link } from '@pyreon/zero/link'
-import { ThemeToggle } from '@pyreon/zero/theme'
 
 import type { SessionInfo } from '../../lib/auth'
 
@@ -68,29 +68,29 @@ export function layout() {
       <aside class="app-sidebar">
         <div class="brand">Dashboard</div>
         <Link
-          href="/app/dashboard"
-          prefetch="hover"
+          to="/app/dashboard"
+          prefetch="intent"
           exactActiveClass="nav-active"
         >
           Overview
         </Link>
         <Link
-          href="/app/users"
-          prefetch="hover"
+          to="/app/users"
+          prefetch="intent"
           exactActiveClass="nav-active"
         >
           Users
         </Link>
         <Link
-          href="/app/invoices"
-          prefetch="hover"
+          to="/app/invoices"
+          prefetch="intent"
           activeClass="nav-active"
         >
           Invoices
         </Link>
         <Link
-          href="/app/settings"
-          prefetch="hover"
+          to="/app/settings"
+          prefetch="intent"
           activeClass="nav-active"
         >
           Settings
@@ -111,7 +111,7 @@ export function layout() {
                 Sign out
               </button>
             </form>
-            <ThemeToggle />
+            <ColorModeToggle />
           </div>
         </div>
       </aside>

@@ -9,11 +9,11 @@
     "/blog/components-run-once": 61219,
     "/blog/tags/reactivity": 60090,
     "/brand": 60090,
-    "/brand/kit": 108234,
+    "/brand/kit": 110763,
     "/community": 60090,
     "/compare/react": 60090,
     "/docs": 63869,
-    "/docs/form": 123020,
+    "/docs/form": 125479,
     "/docs/guides/testing": 63133,
     "/docs/reference/core": 63133,
     "/docs/reference/form": 63133,
@@ -22,12 +22,12 @@
     "/open": 60090,
     "/products": 60090,
     "/products/charts": 60090,
-    "/products/form": 110996,
+    "/products/form": 113472,
     "/products/format": 126278,
     "/products/time": 131348,
     "/releases": 60090,
     "/showcase": 60090,
     "/status": 60090,
-    "/why/components-run-once": 104707
+    "/why/components-run-once": 107214
   }
 }

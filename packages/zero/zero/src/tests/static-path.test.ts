@@ -333,7 +333,9 @@ describe.each(runners)('$name runner, client built into the output folder', ({ k
     const runner = await start(outDir)
     try {
       for (const name of files) expect((await send(runner.port, `GET /${name}`)).body).toBe(`file ${name}`)
-      expect(await readdir(join(outDir, 'client'))).toEqual(expect.arrayContaining(records))
+      // All but the list of prerendered pages, which only the adapter and the server read.
+      const staged = records.filter((name) => name !== '_pyreon-ssg-paths.json')
+      expect((await readdir(join(outDir, 'client'))).filter((name) => records.includes(name)).sort()).toEqual(staged.sort())
       for (const record of records) {
         const siblings = [`/${record}.br`, `/${record}.gz`]
         for (const target of [`/${record}`, `//${record}`, `/${record.toUpperCase()}`, `/%5F${record.slice(1)}`, `/docs/../${record}`, ...siblings]) {

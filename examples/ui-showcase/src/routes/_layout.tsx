@@ -1,21 +1,21 @@
 import type { Props } from '@pyreon/core'
-import { RouterLink, RouterView, useIsActive, useRoute } from '@pyreon/router'
+import { Link, RouterView, useIsActive, useRoute } from '@pyreon/router'
 import { PyreonUI } from '@pyreon/ui-core'
 import { brandTheme, theme } from '@pyreon/ui-theme'
 import { navGroups } from '../nav'
 
 function NavItem(props: { path: string; label: string }) {
-  const isActive = useIsActive(props.path, true)
+  const isActive = useIsActive(props.path, { exact: true })
 
   return (
-    <RouterLink
+    <Link
       to={props.path}
       style={() =>
         `display: block; width: 100%; text-align: left; padding: 4px 16px 4px 24px; font-size: 13px; text-decoration: none; background: ${isActive() ? '#eff6ff' : 'transparent'}; color: ${isActive() ? '#2563eb' : '#374151'}; font-weight: ${isActive() ? '500' : '400'};`
       }
     >
       {props.label}
-    </RouterLink>
+    </Link>
   )
 }
 

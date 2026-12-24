@@ -57,6 +57,21 @@ const slot = (root: HTMLElement, date: string, minute: number): HTMLElement => r
 const live = (root: HTMLElement): string => root.querySelector('.pcal-live')!.textContent ?? ''
 const tabStops = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role=gridcell][tabindex="0"]')]
 
+describe('the shared CSS variables', () => {
+  it('style the calendar from an ancestor, and its own variable wins', () => {
+    const { root } = make()
+    const calendar = root.querySelector('.pcal')!
+    const background = (): string => getComputedStyle(calendar).backgroundColor
+    const before = background()
+    root.style.setProperty('--pyreon-bg', 'rgb(1, 2, 3)')
+    root.style.setProperty('--pyreon-fg', 'rgb(4, 5, 6)')
+    expect(before).not.toBe('rgb(1, 2, 3)')
+    expect([background(), getComputedStyle(calendar).color]).toEqual(['rgb(1, 2, 3)', 'rgb(4, 5, 6)'])
+    calendar.setAttribute('style', '--pyreon-calendar-bg: rgb(7, 8, 9)')
+    expect(background()).toBe('rgb(7, 8, 9)')
+  })
+})
+
 describe('the month view', () => {
   it('is a labelled ARIA grid with weekday headers, a day cell per day, today and the outside days marked', async () => {
     const { root } = make()

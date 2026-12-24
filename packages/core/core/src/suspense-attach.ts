@@ -25,13 +25,16 @@ export type SuspenseMount = (child: VNodeChild, parent: Node, anchor: Node | nul
  * parent through its own marker) and the fallback is mounted in their place;
  * when the last load settles, the fallback goes and the same nodes move back.
  * No descendant is torn down, so nothing is lost and nothing runs twice.
+ *
+ * What it returns ends the boundary, and with it what it is given: the cleanup
+ * of the content.
  */
 export function attachSuspenseBoundary(
   boundary: SuspenseBoundary,
   start: Comment,
   end: Comment,
   mount: SuspenseMount,
-): Cleanup {
+): (endContent?: Cleanup) => void {
   const owner = getContextOwner()
   // An element, not a fragment: the renderer takes a fragment for nodes that
   // are already gone, and content replaced while off-screen came back twice.
@@ -74,12 +77,14 @@ export function attachSuspenseBoundary(
     })
   })
 
-  return () => {
+  return (endContent) => {
+    // First, or content that ends would be put back: the last one in it that waits is gone then.
     e.dispose()
+    // Before the fallback, whose cleanup may write what the content reads. Content
+    // still off-screen resolves its live parent; only the delimiters are ours.
+    endContent?.()
     fallbackCleanup?.()
     fallbackCleanup = null
-    // Content still off-screen is torn down by the subtree's own cleanup (it
-    // resolves its live parent); only the delimiters are ours.
     offscreen = null
     start.parentNode?.removeChild(start)
     end.parentNode?.removeChild(end)

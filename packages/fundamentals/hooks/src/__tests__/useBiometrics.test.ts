@@ -18,10 +18,10 @@ describe('useBiometrics', () => {
     await expect(bio.authenticate('Confirm payment')).resolves.toBe(false)
   })
 
-  it('isAvailable() reflects PublicKeyCredential presence (feature-detect)', () => {
+  it('supported() reflects PublicKeyCredential presence (feature-detect)', () => {
     // Absent → not available.
     delete (window as unknown as Record<string, unknown>).PublicKeyCredential
-    expect(useBiometrics().isAvailable()).toBe(false)
+    expect(useBiometrics().supported()).toBe(false)
 
     // Present (a platform authenticator) → available.
     Object.defineProperty(window, 'PublicKeyCredential', {
@@ -29,6 +29,6 @@ describe('useBiometrics', () => {
       writable: true,
       configurable: true,
     })
-    expect(useBiometrics().isAvailable()).toBe(true)
+    expect(useBiometrics().supported()).toBe(true)
   })
 })

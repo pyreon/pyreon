@@ -1,13 +1,34 @@
-import type { Props, VNode, VNodeChild } from '@pyreon/core'
+import type { Props, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
 import type { FormState } from './types'
+
+/**
+ * The form whose `<Form of={form}>` element is rendered above: the one place
+ * where the form element is known to be `method="post"`. `register()` reads it.
+ * Not provided by `FormProvider`, which renders no element.
+ */
+export const PostedFormContext = createContext<object | null>(null)
 
 const FormContext = createContext<FormState<Record<string, unknown>> | null>(null)
 
 export interface FormProviderProps<TValues extends Record<string, unknown>> extends Props {
   form: FormState<TValues>
   children?: VNodeChild
+}
+
+/**
+ * Make `form` the one `useFormContext()` returns below the calling component: the function form of `<FormProvider>`.
+ *
+ * @example
+ * function CheckoutLayout(props: { children?: VNodeChild }) {
+ *   provideForm(useForm({ initialValues: { email: '' }, onSubmit: save }))
+ *
+ *   return <form>{props.children}</form>
+ * }
+ */
+export function provideForm<TValues extends Record<string, unknown>>(form: FormState<TValues>): void {
+  provide(FormContext, form as FormState<Record<string, unknown>>)
 }
 
 /**
@@ -24,11 +45,10 @@ export interface FormProviderProps<TValues extends Record<string, unknown>> exte
  */
 function FormProvider<TValues extends Record<string, unknown>>(
   props: FormProviderProps<TValues>,
-): VNode {
-  provide(FormContext, props.form as FormState<Record<string, unknown>>)
+): VNodeChild {
+  provideForm(props.form)
 
-  const ch = props.children
-  return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode
+  return props.children
 }
 
 // Mark as native — compat-mode jsx() runtimes skip wrapCompatComponent so

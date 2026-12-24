@@ -21,6 +21,7 @@ export {
   memo,
   noteHook,
   renderBody,
+  tooOften,
   use,
   useCallback,
   useContext,
@@ -48,9 +49,9 @@ export {
   INSERTION,
   LAYOUT,
   PASSIVE,
-  rootKids,
-  showValue,
 } from './compat-instance'
+export { rootKids } from './compat-kind'
+export { showValue } from './compat-field'
 export type {
   AriaOf,
   AttributesOf,

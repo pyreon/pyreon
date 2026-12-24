@@ -6,7 +6,7 @@ Kotlin runtime implementing [`@pyreon/router`](../../core/router/)'s API surface
 
 ## Installation
 
-You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --native`) scaffolds a `package.json` dependency on it, and `pyreon-native wire --android-out` writes it into the resolved `srcDir` list `android/app/build.gradle.kts` reads. `import com.pyreon.router.*` in emitted (or hand-written) Kotlin then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#android--a-generated-srcdir-list) for the full wiring mechanism.
+You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --native`) scaffolds a `package.json` dependency on it, and `pyreon-native wire --android-out` writes it into the resolved `srcDir` list `android/app/build.gradle.kts` reads. `import com.pyreon.router.*` in emitted (or hand-written) Kotlin then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#android-a-generated-srcdir-list) for the full wiring mechanism.
 
 ## What's here
 
@@ -98,7 +98,7 @@ PyreonLink("/users/123") { navigate ->
 The PMTC compiler's canonical-primitive emit table targets this package's symbols — the intent is that the same `.tsx` compiles to this runtime on Android and to [`@pyreon/native-router-swift`](../router-swift/) on iOS:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink, useNavigate } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, Link, useNavigate } from '@pyreon/router'
 
 function App() {
   const router = createRouter({
@@ -107,7 +107,7 @@ function App() {
 
   return (
     <RouterProvider router={router}>
-      <RouterLink to="/users/123">View Profile</RouterLink>
+      <Link to="/users/123">View Profile</Link>
       <RouterView />
     </RouterProvider>
   )

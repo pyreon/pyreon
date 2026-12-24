@@ -2,8 +2,7 @@
  * `revalidate` has ONE meaning at both levels, in every topology (#5083
  * review 4): `N` s, `0` = never cached, `false` = until explicitly
  * revalidated. A route's own `export const revalidate` (`meta.revalidate`)
- * wins over the app's `revalidate`, also when a `createISRHandler` wraps
- * `createServer` (the server's cache front records how it resolves routes).
+ * wins over the app's `revalidate`, also when only single pages are cached.
  *
  * Matrix: route {none, 0, 30, false} × app {0, 60, false} × three topologies
  * × {default, sharedCache}.
@@ -12,7 +11,6 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServer } from '../entry-server'
-import { createISRHandler } from '../isr'
 
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- only the declared pages are requested
 const routes: RouteRecord[] = [
@@ -38,7 +36,8 @@ const TOPOLOGIES: Array<[string, Make]> = [
     return createServer({ routes })
   }],
   ['createServer({ config })', (isr) => createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: isr as never } })],
-  ['createISRHandler(createServer(...))', (isr) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } }), isr as never)],
+  ["a page's renderMode", (isr) =>
+    createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' }, isr: isr as never, routeRules: { '/**': { renderMode: 'isr' } } } })],
 ]
 
 /** What two GETs must answer, from the effective window. */

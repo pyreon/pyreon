@@ -93,7 +93,7 @@ test.describe('cpa-dash — runtime', () => {
   test('CSR-side redirect: cleared cookies mid-session redirects on next nav', async ({ page }) => {
     // The SSR-redirect spec above covers initial navigation. This spec
     // covers the CSR loader-runner half of the contract: client-side
-    // navigation through `RouterLink` after the session is invalidated
+    // navigation through `Link` after the session is invalidated
     // mid-session. The `/app/_layout` loader exports a cookie-derived
     // `loaderKey`, so clearing cookies invalidates the cache; the next
     // navigation re-runs the loader → `getSession(undefined)` → null →

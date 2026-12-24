@@ -1,5 +1,5 @@
 /**
- * Abort-signal composition (caller cancellation × timeout).
+ * Abort-signal composition (caller cancellation × timeout × reset).
  *
  * Implemented with a plain `AbortController` + `setTimeout` rather than
  * `AbortSignal.any` / `AbortSignal.timeout` for two reasons: those are
@@ -30,39 +30,24 @@
  *   one listener per request.
  */
 
+import { endWithReset } from './in-flight'
+
 /** A composed signal plus its mandatory cleanup. */
 export interface LinkedSignal {
-  /** `undefined` when there is nothing to cancel on. */
-  signal: AbortSignal | undefined
+  signal: AbortSignal
   /** MUST be called when the request settles, on every path. */
   cleanup: () => void
   /** True once the timeout (rather than the caller) fired the abort. */
   timedOut: () => boolean
   /**
    * Run `cb` when this link aborts; returns a remover. Every abort of the
-   * composed signal goes through this module (the timer or the forwarded
-   * caller abort), so a reader can watch it with a plain callback instead of
+   * composed signal goes through this module (the timer, the forwarded
+   * caller abort, a reset), so a reader can watch it with a plain callback instead of
    * an `addEventListener` / `removeEventListener` pair on the signal, which
    * measured ~190 ns more per request.
    */
   onAbort: (cb: () => void) => () => void
 }
-
-const NOOP = (): void => {}
-const NEVER_TIMED_OUT = (): boolean => false
-const NO_WATCH = (): (() => void) => NOOP
-
-/**
- * The shared nothing-to-cancel-on link. Frozen and stateless, so one
- * instance serves every request — the no-signal/no-timeout case allocates
- * nothing per call.
- */
-const NO_LINK: LinkedSignal = Object.freeze({
-  signal: undefined,
-  cleanup: NOOP,
-  timedOut: NEVER_TIMED_OUT,
-  onAbort: NO_WATCH,
-})
 
 /** What `AbortSignal.timeout()` aborts with. */
 function defaultTimeoutReason(): unknown {
@@ -72,7 +57,8 @@ function defaultTimeoutReason(): unknown {
 }
 
 /**
- * Compose a caller signal and a timeout into one signal.
+ * Compose a caller signal, a timeout and a reset (`resetScope()`) into one
+ * signal.
  *
  * A caller abort forwards the caller's reason unchanged. The timeout aborts
  * with `timeoutReason()` (the client passes the request's own `TimeoutError`),
@@ -87,8 +73,6 @@ export function linkSignals(
   timeoutReason?: () => unknown,
 ): LinkedSignal {
   const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
-  if (!userSignal && !hasTimeout) return NO_LINK
-
   const controller = new AbortController()
   let timedOut = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -102,15 +86,16 @@ export function linkSignals(
     hooks = null
     for (let i = 0; i < hs.length; i++) (hs[i] as () => void)()
   }
+  const abort = (reason: unknown): void => {
+    controller.abort(reason)
+    fireHooks()
+  }
 
   if (userSignal) {
     if (userSignal.aborted) {
       controller.abort(userSignal.reason)
     } else {
-      onUserAbort = () => {
-        controller.abort(userSignal.reason)
-        fireHooks()
-      }
+      onUserAbort = () => abort(userSignal.reason)
       userSignal.addEventListener('abort', onUserAbort, { once: true })
     }
   }
@@ -119,14 +104,16 @@ export function linkSignals(
     timer = setTimeout(() => {
       timer = undefined
       timedOut = true
-      controller.abort(timeoutReason ? timeoutReason() : defaultTimeoutReason())
-      fireHooks()
+      abort(timeoutReason ? timeoutReason() : defaultTimeoutReason())
     }, timeoutMs)
   }
+
+  const settled = endWithReset(abort)
 
   return {
     signal: controller.signal,
     cleanup: () => {
+      settled()
       if (timer !== undefined) {
         clearTimeout(timer)
         timer = undefined

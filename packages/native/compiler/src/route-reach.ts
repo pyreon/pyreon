@@ -132,6 +132,77 @@ function exportedNames(program: AnyNode): string[] {
 
 const isCall = (node: AnyNode): boolean => node.type === 'CallExpression' || node.type === 'NewExpression'
 
+/** What `callee` can run: the functions it is known to be, or every one that the app holds under the name it calls. */
+function runBy(callee: AnyNode, file: RouteSource): readonly Reached[] {
+  const at = plainValue(callee)!
+  const values = valueOf(at, file)
+  if (values !== undefined) return values.filter((it) => it.made === undefined)
+  const name = at.type === 'MemberExpression' ? readName(at) : undefined
+
+  return name === undefined ? [] : (appOf(file).held.get(name) ?? []).map(({ value, file: from }) => ({ node: value, file: from }))
+}
+
+/** The `import()` that `node`, a value or the declaration of a variable, is. */
+function importedBy(node: AnyNode): AnyNode | undefined {
+  const value = plainValue(node.type === 'VariableDeclarator' ? (node.init as AnyNode | null) : node)
+
+  return value?.type === 'ImportExpression' ? value : undefined
+}
+
+/** `import('./a').then((a) => …)`: the `import()`, and what the function has its module as. */
+function importWithThen(call: AnyNode): { readonly pattern: AnyNode | undefined; readonly value: AnyNode } | undefined {
+  const callee = plainValue(call.callee as AnyNode)!
+  if (!isPromiseStep(callee) || readName(callee) !== 'then') return undefined
+  const value = plainValue(callee.object as AnyNode)
+  const then = plainValue(list(call.arguments)[0])
+  if (value?.type !== 'ImportExpression' || then?.type !== 'ArrowFunctionExpression') return undefined
+
+  return { pattern: list(then.params)[0], value }
+}
+
+/** What code uses of the modules around it. One that it only reads members of by name, `(await import('./a')).load()`, is not kept. */
+interface Uses {
+  readonly called: readonly Reached[]
+  /** The modules that it uses whole, and the `import()` that give it such. */
+  readonly modules: readonly Reached[]
+  readonly imports: readonly AnyNode[]
+  /** The variables from around it, and whether it uses more of them than members by name. */
+  readonly free: ReadonlyMap<string, boolean>
+}
+
+function usesIn({ node: from, file }: Reached): Uses {
+  const called: Reached[] = []
+  const modules: Reached[] = []
+  const imports: AnyNode[] = []
+  const free = new Set<string>()
+  const whole = new Set<string>()
+  const byName = new Set<AnyNode>()
+  /** The `import()` that only variables of this code have. */
+  const names = new Map<AnyNode, readonly string[]>()
+  const give = (pattern: AnyNode | undefined, value: AnyNode | undefined): void => {
+    if (value !== undefined && (pattern?.type === 'Identifier' || (pattern?.type === 'ObjectPattern' && !takesUnnamed(pattern)))) names.set(value, [...namesBoundBy(pattern)])
+  }
+  walkFree(from, (name) => free.add(name), (node) => {
+    const object = node.type === 'MemberExpression' ? plainValue(node.object as AnyNode) : undefined
+    if (object !== undefined && readName(node) !== undefined && !(object.type === 'ImportExpression' && isPromiseStep(node))) byName.add(object)
+    // A `var` can be used after the block it is in.
+    if (node.type === 'VariableDeclaration' && node.kind !== 'var') for (const d of list(node.declarations)) give(d.id as AnyNode, plainValue(d.init as AnyNode | null))
+    if (node.type === 'Identifier' && !byName.has(node)) whole.add(node.name as string)
+    if (node.type === 'ImportExpression' && !byName.has(node)) imports.push(node)
+    if (object !== undefined && !byName.has(node)) modules.push(...(valueOf(node, file) ?? []).filter((it) => it.node.type === 'Program'))
+    if (!isCall(node)) return true
+    called.push(...runBy(node.callee as AnyNode, file))
+    const callee = plainValue(node.callee as AnyNode)!
+    if (callee.type === 'Identifier') byName.add(callee)
+    const loaded = importWithThen(node)
+    if (loaded !== undefined) give(loaded.pattern, loaded.value)
+
+    return true
+  })
+
+  return { called, modules, imports: imports.filter((node) => names.get(node)?.some((name) => whole.has(name)) ?? true), free: new Map([...free].map((name) => [name, whole.has(name)])) }
+}
+
 /** What the platform makes from data, without calling anything in it: `new URL(to.path)`, `console.log(user())`. */
 const CALLS_NOTHING = /^(?:URL|URLSearchParams|String|Number|Boolean|BigInt|Date|\w*Error|RegExp|Headers|Math|console|parseInt|parseFloat|isNaN|isFinite|(?:en|de)codeURI(?:Component)?)$/
 
@@ -152,6 +223,16 @@ function partsHandedOn(node: AnyNode): readonly (AnyNode | null | undefined)[] |
   if (node.type === 'SpreadElement') return [node.argument as AnyNode]
 
   return node.type === 'ArrayExpression' ? list(node.elements) : resultsOf(node)
+}
+
+/** Methods of lists, texts and promises that call the function they are given, and do not keep it. */
+const CALLS_BACK = /^(?:then|catch|finally|map|flatMap|filter|find|findLast|findIndex|findLastIndex|some|every|reduce|reduceRight|sort|toSorted|replace|replaceAll)$/
+
+/** `Promise.all`, `Promise.resolve`: what they are given is what the promise has. */
+function isPromiseOf(callee: AnyNode, file: RouteSource): boolean {
+  const object = callee.type === 'MemberExpression' ? (callee.object as AnyNode) : undefined
+
+  return object?.type === 'Identifier' && object.name === 'Promise' && declaredAt('Promise', object, file) === undefined && /^(?:all|allSettled|any|race|resolve)$/.test(readName(callee) ?? '')
 }
 
 /** The expressions a statement throws away: `f()`, `await f()`, `ok || f()`. */
@@ -193,6 +274,8 @@ class Search implements Reaching {
   /** The members of these names that it calls. */
   readonly calledNames = new Set<string>()
   private readonly files = new Set<RouteSource>()
+  /** The code whose errors are handled, looked through for modules. */
+  private readonly noted = new Set<AnyNode>()
   private readonly doors: { readonly door: Door; readonly file: RouteSource }[] = []
   /** The modules reached code holds whole, each with the exports already searched. */
   private readonly modules = new Map<AnyNode, { readonly file: RouteSource; readonly read: Set<string> }>()
@@ -297,7 +380,7 @@ class Search implements Reaching {
   private openDoors(): void {
     for (const { door, file } of this.doors) {
       if (this.everything) this.openAll(door.value, file)
-      else if (!this.seen.has(door.value) && this.isRun(door)) this.run(door.value, file)
+      else if (this.isRun(door)) this.hold(door.value, file)
       // `{ save: f }` and a call of `x.save`: `f` is called.
       if (door.name !== undefined && this.calledNames.has(door.name) && !isFunctionNode(door.value)) this.follower.call(door.value, [], file, false)
     }
@@ -320,15 +403,26 @@ class Search implements Reaching {
     } else if (home !== undefined) this.runDeclared(home.node, home.file)
   }
 
-  /** Search a declaration, and what its variables are given later, by whatever code. */
+  /** The exports of a module that `import()` names are searched where they are read. */
+  private readModule(node: AnyNode, file: RouteSource): void {
+    const module = importedModule(node)
+    if (module !== undefined) this.runHome(exportHome(module, file).home)
+  }
+
+  /** Search a declaration, and what its variables are given later. */
   private runDeclared(node: AnyNode, file: RouteSource): void {
     if (!this.seen.has(node)) this.run(node, file)
+    this.holdGiven(node, file)
+  }
+
+  /** What the variables of a declaration are given later, by whatever code. */
+  private holdGiven(node: AnyNode, file: RouteSource): void {
     if (this.held.has(node) || node.id == null) return
     this.held.add(node)
     for (const own of namesBoundBy(node.id as AnyNode)) {
       for (const { target, value } of givenLater(own, file)) {
         if (declaredAt(own, target, file)?.node !== node) continue
-        for (const name of objectPatternsIn(target).flatMap((p) => list(p.properties)).map(readByPattern)) if (name !== undefined) this.names.add(name)
+        this.takeNames(objectPatternsIn(target))
         if (takesUnnamed(target)) this.open(value, file)
         else this.hold(value, file)
       }
@@ -341,15 +435,13 @@ class Search implements Reaching {
     if (node === undefined || this.held.has(node) || this.isDone || valueOf(node, file)?.length === 0) return
     this.held.add(node)
     if (isCall(node)) return this.holdResult(node, file)
+    const results = resultsOf(node)
+    if (results !== undefined) return results.forEach((part) => this.hold(part, file))
     switch (node.type) {
-      case 'ConditionalExpression':
-        this.hold(node.consequent as AnyNode, file)
-
-        return this.hold(node.alternate as AnyNode, file)
-      case 'LogicalExpression':
-        this.hold(node.left as AnyNode, file)
-
-        return this.hold(node.right as AnyNode, file)
+      case 'Identifier':
+        return this.holdVariable(node, file)
+      case 'SpreadElement':
+        return this.hold(node.argument as AnyNode, file)
       case 'ArrayExpression':
         for (const element of list(node.elements)) this.hold(element, file)
 
@@ -362,12 +454,49 @@ class Search implements Reaching {
         }
 
         return
+      case 'ImportExpression':
+        return this.readModule(node, file)
+      case 'MemberExpression':
+        this.read(node, file)
+
+        return this.hold(node.object as AnyNode, file)
       default:
         this.run(node, file)
     }
   }
 
+  /** What a function that is called back answers can be in the result; what it throws belongs to the call. */
+  private holdAnswers(arg: AnyNode, file: RouteSource): void {
+    const values = valueOf(arg, file)
+    if (values === undefined) return this.open(arg, file)
+    for (const it of values) if (it.made === undefined && isFunctionNode(it.node)) for (const result of returnedBy(it.node)) this.hold(result, it.file)
+  }
+
+  /** `value = data`: what `data` holds is searched, the code that `data` gets it from is not run. */
+  private holdVariable(node: AnyNode, file: RouteSource): void {
+    const name = node.name as string
+    const declared = declaredAt(name, node, file)
+    if (declared?.parameter === true) for (const it of valueOf(node, file) ?? []) if (it.node.type === 'Program') this.runHome(it)
+    if (declared === undefined || declared.parameter || declared.node.type !== 'VariableDeclarator') return this.run(node, file)
+    this.variables.add(name)
+    const id = declared.node.id as AnyNode
+    const init = declared.node.init as AnyNode | null
+    this.takeNames(objectPatternsIn(id))
+    if (takesUnnamed(id)) this.open(init, file)
+    else this.hold(init, file)
+    this.holdGiven(declared.node, file)
+  }
+
   private holdResult(call: AnyNode, file: RouteSource): void {
+    const callee = plainValue(call.callee as AnyNode)!
+    const args = list(call.arguments)
+    if (isPromiseOf(callee, file)) return args.forEach((arg) => this.hold(arg, file))
+    if (callee.type === 'MemberExpression' && CALLS_BACK.test(readName(callee) ?? '') && !appOf(file).held.has(readName(callee)!)) {
+      const object = plainValue(callee.object as AnyNode)!
+      if (object.type !== 'ImportExpression' || usesIn({ node: call, file }).imports.includes(object)) this.hold(object, file)
+
+      return args.forEach((arg) => this.holdAnswers(arg, file))
+    }
     const callees = valueOf(call.callee as AnyNode, file)
     for (const it of callees ?? []) {
       if (it.made === undefined && isFunctionNode(it.node)) for (const result of returnedBy(it.node)) this.hold(result, it.file)
@@ -438,7 +567,10 @@ class Search implements Reaching {
       this.run(node.handler as AnyNode, file)
       if (node.finalizer != null) this.run(node.finalizer as AnyNode, file)
       if (this.canEnd((node.handler as AnyNode).body as AnyNode, file)) this.run(block, file)
-      else for (const answer of returnedBy({ type: 'ArrowFunctionExpression', body: block })) this.runPromise(answer, file)
+      else {
+        this.noteModules(block, file)
+        for (const answer of returnedBy({ type: 'ArrowFunctionExpression', body: block })) this.runPromise(answer, file)
+      }
 
       return true
     }
@@ -447,10 +579,38 @@ class Search implements Reaching {
     const args = list(node.arguments)
     const handler = name === 'catch' ? args[0] : name === 'then' ? args[1] : undefined
     if (handler === undefined || !this.isFunction(handler, file) || this.canEnd(handler, file)) return false
+    this.noteModules(callee!.object as AnyNode, file)
     this.runNow(callee!.object as AnyNode, file)
     for (const arg of args) this.run(arg, file)
 
     return true
+  }
+
+  /**
+   * What `from` throws is handled, so what it runs is not searched. But a variable can keep a module that it names, also in
+   * what it calls, and what comes after it reads that: `try { api = await import('./api') } catch {}` and `api.load()`.
+   */
+  private noteModules(from: AnyNode, file: RouteSource): void {
+    const waiting: Reached[] = [{ node: from, file }]
+    for (const at of waiting) {
+      if (this.noted.has(at.node)) continue
+      this.noted.add(at.node)
+      this.step()
+      const used = usesIn(at)
+      waiting.push(...used.called)
+      for (const module of used.modules) this.runHome(module)
+      for (const node of used.imports) this.readModule(node, at.file)
+      for (const [name, isWhole] of used.free) {
+        const declared = declaredAt(name, at.node, at.file)
+        const imported = declared === undefined ? at.file.imported.get(name) : undefined
+        const home = imported === undefined ? undefined : exportHome(imported, at.file).home
+        if (home?.node.type !== 'Program') waiting.push(...(home === undefined ? [] : [home]))
+        else if (isWhole) this.runHome(home)
+        if (declared === undefined || declared.parameter) continue
+        const values = [declared.node, ...givenLater(name, at.file).map(({ value }) => value)]
+        waiting.push(...values.filter((node) => isWhole || importedBy(node) === undefined).map((node) => ({ node, file: at.file })))
+      }
+    }
   }
 
   private isFunction(node: AnyNode, file: RouteSource): boolean {
@@ -525,8 +685,7 @@ class Search implements Reaching {
       this.follower.call(node.tag as AnyNode, [], file, false)
       for (const part of list((node.quasi as AnyNode).expressions)) this.open(part, file)
     } else if (node.type === 'ImportExpression') {
-      const module = importedModule(node)
-      if (module !== undefined) this.runHome(exportHome(module, file).home)
+      this.readModule(node, file)
     } else if (node.type === 'ObjectExpression') this.spreads ||= list(node.properties).some((p) => p.type === 'SpreadElement')
     else if (node.type === 'JSXExpressionContainer') this.given.add(plainValue(node.expression as AnyNode)!)
     else if (node.type === 'ExpressionStatement') for (const value of unusedValues(node.expression as AnyNode)) this.dropped.add(value)
@@ -560,8 +719,13 @@ class Search implements Reaching {
     for (const it of values) this.doors.push({ door: { name: NO_NAME, value: it.node, getter: false }, file: it.file })
   }
 
-  private takeApart(node: AnyNode, patterns: readonly AnyNode[], file: RouteSource): void {
+  /** Patterns read the members they name. */
+  private takeNames(patterns: readonly AnyNode[]): void {
     for (const name of patterns.flatMap((p) => list(p.properties)).map(readByPattern)) if (name !== undefined) this.names.add(name)
+  }
+
+  private takeApart(node: AnyNode, patterns: readonly AnyNode[], file: RouteSource): void {
+    this.takeNames(patterns)
     if (isFunctionNode(node)) list(node.params).forEach((p, index) => takesUnnamed(p) && this.openParameter(node, index, file, p))
     else if (patterns.some(takesUnnamed)) {
       const value = (node.type === 'VariableDeclarator' ? node.init : node.right) as AnyNode | null

@@ -178,9 +178,8 @@ Make an element a drop target and track hover state.
 
 ```tsx
 import { useDroppable } from '@pyreon/dnd'
-import type { DragData } from '@pyreon/dnd'
 
-function DropColumn(props: { onAdd: (id: string) => void }) {
+function DropColumn(props: { id: string; onAdd: (id: string) => void }) {
   let el: HTMLElement | null = null
 
   const { isOver } = useDroppable({
@@ -467,7 +466,7 @@ A native-file drop zone with MIME-type and count filtering. Built on Pragmatic D
 ```tsx
 import { useFileDrop } from '@pyreon/dnd'
 
-function ImageUploader(props: { onFiles: (files: File[]) => void }) {
+function ImageUploader(props: { uploading: boolean; onFiles: (files: File[]) => void }) {
   let zone: HTMLElement | null = null
 
   const { isOver, isDraggingFiles } = useFileDrop({

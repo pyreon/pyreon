@@ -149,6 +149,7 @@ So a `signal()` or a `useForm()` made in the body starts over when that happens.
 #### `createSignal`
 
 ```ts
+function createSignal<T>(): [SignalGetter<T | undefined>, SignalSetter<T | undefined>]
 function createSignal<T>(initialValue: T): [SignalGetter<T>, SignalSetter<T>]
 function createSignal<T>(): [SignalGetter<T | undefined>, SignalSetter<T | undefined>]
 
@@ -217,7 +218,7 @@ function Display(props: { count: () => number }) {
 function createEffect(fn: () => void): void
 ```
 
-Runs `fn` immediately and re-runs it whenever any signal read inside `fn` changes. Backed by Pyreon's `effect()`.
+In a browser it runs `fn` immediately and re-runs it whenever any signal read inside `fn` changes. It does not run while a server renders a page, as in Solid. Backed by Pyreon's `effect()`.
 
 ```tsx
 createEffect(() => {
@@ -1425,16 +1426,7 @@ Several real SolidJS APIs are not implemented. They are not exported, so importi
 ### Reactive Todo App
 
 ```tsx
-import {
-  createSignal,
-  createMemo,
-  createEffect,
-  batch,
-  Show,
-  For,
-  Switch,
-  Match,
-} from '@pyreon/solid-compat'
+import { createSignal, createMemo, createEffect, batch, Show, For } from '@pyreon/solid-compat'
 
 interface Todo {
   id: number

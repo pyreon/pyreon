@@ -32,6 +32,16 @@
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
     },
+    "./issues": {
+      "bun": "./src/issues.ts",
+      "import": "./lib/issues.js",
+      "types": "./lib/types/issues.d.ts"
+    },
+    "./echo": {
+      "bun": "./src/echo.ts",
+      "import": "./lib/echo.js",
+      "types": "./lib/types/echo.d.ts"
+    },
     "./devtools": {
       "bun": "./src/devtools.ts",
       "import": "./lib/devtools.js",
@@ -58,6 +68,7 @@
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run",
+    "test:browser": "vitest run --config ./vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "bench": "bun ../../../scripts/bench/folded.ts bench/form-bench.ts",
@@ -68,12 +79,15 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
+    "@pyreon/http": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",
+    "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
+    "@vitest/browser-playwright": "^5.1.0",
     "@tanstack/form-core": "^1.33.6",
     "arktype": "^3.0.4",
     "formik": "^2.4.9",
@@ -84,7 +98,7 @@
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
-    "@pyreon/reactivity": "workspace:^"
+    "@pyreon/reactivity": "workspace:*"
   },
   "peerDependenciesMeta": {
     "@pyreon/native-compiler": {

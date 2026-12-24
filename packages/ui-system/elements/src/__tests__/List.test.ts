@@ -46,7 +46,7 @@ describe('List', () => {
         List({
           data,
           component: Comp,
-          itemKey: itemKeyFn,
+          by: itemKeyFn,
           itemProps: itemPropsFn,
           valueName: 'label',
           wrapComponent: WrapComp,
@@ -57,7 +57,7 @@ describe('List', () => {
       expect(result.type).toBe(Iterator)
       expect(result.props.data).toBe(data)
       expect(result.props.component).toBe(Comp)
-      expect(result.props.itemKey).toBe(itemKeyFn)
+      expect(result.props.by).toBe(itemKeyFn)
       expect(result.props.itemProps).toBe(itemPropsFn)
       expect(result.props.valueName).toBe('label')
       expect(result.props.wrapComponent).toBe(WrapComp)
@@ -189,7 +189,7 @@ describe('List', () => {
         'component',
         'wrapComponent',
         'data',
-        'itemKey',
+        'by',
         'valueName',
         'itemProps',
         'wrapProps',

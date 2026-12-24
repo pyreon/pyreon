@@ -9,7 +9,7 @@ export type Provisions = Map<string | symbol, unknown>
  * sees the values: not a sibling, not another app, and not the component
  * itself, whose own `inject()` asks its parents (as in Vue).
  */
-export const Provided = nativeCompat(
+export const Provided = /* @__PURE__ */ nativeCompat(
   ({ values, children }: { values: Provisions; children?: VNodeChild }): VNodeChild => {
     // The key is the identity of the context, so no list of used keys is needed.
     for (const [key, value] of values) provide({ id: key as symbol, defaultValue: undefined }, value)

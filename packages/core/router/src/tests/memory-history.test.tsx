@@ -9,7 +9,7 @@
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RouterLink, RouterProvider, RouterView, routerTabs, useBlocker } from '../index'
+import { Link, RouterProvider, RouterView, routerTabs, useBlocker } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { RouteRecord, Router, RouterInstance } from '../types'
 
@@ -19,7 +19,7 @@ const flush = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 async function settle(router: Router): Promise<void> {
   for (let i = 0; i < 50; i++) {
     await flush()
-    if (!router.loading()) return
+    if (!router.pending()) return
   }
   throw new Error('router did not settle')
 }
@@ -329,7 +329,7 @@ describe('memory mode — traversals run the full pipeline', () => {
   })
 })
 
-describe('memory mode — RouterLink', () => {
+describe('memory mode — Link', () => {
   it('renders the plain route path as href and navigates the memory router on click', async () => {
     const r = make()
     const root = document.createElement('div')
@@ -339,7 +339,7 @@ describe('memory mode — RouterLink', () => {
       h(
         RouterProvider,
         { router: r },
-        h(RouterLink, { to: '/user/7', id: 'l' }, 'user'),
+        h(Link, { to: '/user/7', id: 'l' }, 'user'),
         h(RouterView, null),
       ),
       root,
@@ -428,6 +428,6 @@ describe('memory mode — destroy', () => {
     r.back()
     await flush(10)
     expect(path(r)).toBe('/b')
-    expect(r.loading()).toBe(false)
+    expect(r.pending()).toBe(false)
   })
 })

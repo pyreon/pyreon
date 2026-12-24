@@ -100,18 +100,20 @@ describe('gen-docs — hooks snapshot', () => {
       const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
       const { position } = useWindowScroll()     // Signal<{ x, y }> scroll offset + scrollTo()
       const visibility = useDocumentVisibility()  // Signal<'visible' | 'hidden'> — pause work when hidden
-      const idle = useIdle(30_000)               // Signal<boolean> — true after 30s of no activity
+      const idle = useIdle({ timeoutMs: 30_000 })               // Signal<boolean> — true after 30s of no activity
       \`\`\`
 
       > **Use \`useControllableState\` for controlled/uncontrolled — never reimplement**: \`useControllableState({ value, defaultValue, onChange })\` is the canonical controlled/uncontrolled pattern. Every primitive in \`@pyreon/ui-primitives\` uses it. Reimplementing the \`isControlled + signal + getter\` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass \`value\` as a FUNCTION (\`() => props.checked\`) so the controlled prop read tracks reactively; \`defaultValue\` is a PLAIN value captured once as the uncontrolled initial.
       >
-      > **Two ways to read a value**: Most hooks give functions that you call: \`size().width\`, \`online()\`, \`open()\`. Some, such as \`useGeolocation\`, give an object whose properties read a signal: \`geo.latitude\`. In JSX write such a property in a function, \`{() => geo.latitude}\`, and never take it out by destructuring, or it stops changing. Both kinds work in \`effect\` and \`computed\`.
+      > **Read a value**: Hooks give functions that you call: \`size().width\`, \`online()\`, \`open()\`, \`geo.latitude()\`. Call them in JSX, \`effect\` or \`computed\`, and the place follows the value. You can take them out by destructuring: \`const { latitude } = useGeolocation()\`, then \`latitude()\`.
       >
       > **SSR-safe by construction**: Every hook that touches a browser API (\`window\`, \`document\`, \`navigator\`, \`IntersectionObserver\`, \`ResizeObserver\`, \`MediaQueryList\`) is guarded so SSR returns a sensible default and the listener is registered inside \`onMount\`. Do not wrap hook calls in \`if (typeof window !== "undefined")\` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
       >
       > **Auto-cleanup on unmount — never call \`addEventListener\` directly**: Every observer/listener/timer hook (\`useEventListener\`, \`useClickOutside\`, \`useElementSize\`, \`useIntersection\`, \`useInterval\`, \`useTimeout\`, \`useIdle\`, etc.) registers an \`onUnmount\` cleanup. In primitives, never reach for raw \`addEventListener\` / \`removeEventListener\` — use \`useEventListener\`. The framework lint rules \`pyreon/no-raw-addeventlistener\` and \`pyreon/no-raw-setinterval\` flag direct DOM listener / timer registration in component code.
       >
       > **\`useBreakpoint\` gives a name, \`useMediaQuery\` answers one query**: \`useBreakpoint()\` gives the name of the current breakpoint, such as \`"md"\`. It has its own widths and does not read the theme: pass your map, \`useBreakpoint({ phone: 0, tablet: 768 })\`, to use yours. \`useMediaQuery("(prefers-contrast: more)")\` is \`true\` or \`false\` for any media query.
+      >
+      > **Sign-out**: \`resetScope('user')\` (from \`@pyreon/reactivity\`) clears what these hooks keep for the user: the collections of \`useDatabase()\` (also those an earlier page wrote; \`useDatabase({ perUser: false })\` keeps its own), the secrets of \`useSecureStorage()\`, picked files, and a crash report that waits to be sent. A \`useDatabase()\` or \`useSecureStorage()\` of a component writes nothing any more after its user signed out (\`write\` returns \`false\`). Theme and colour-scheme hooks keep their value.
       "
     `)
   })

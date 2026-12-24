@@ -159,6 +159,19 @@ return <div>{getMode()}</div>
 
 `<For>` uses **`by`** (not `key`) — JSX reserves `key` as a VNode reconciliation prop. For a condition that changes, give `Show` and `Match` a function: `when={() => isOpen()}`.
 
+### `<UserScope>`: what belongs to the signed-in user
+
+```tsx
+<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>
+```
+
+While `resetScope('user')` (from `@pyreon/reactivity`) runs at sign-out, what is inside leaves the page, and it is built again from cleared state. `<RouterView>` does this for the pages; `<UserScope>` is for the shell around it. Its page also starts over when another tab signs the user out.
+
 ## Suspense + lazy
 
 ```tsx
@@ -174,20 +187,22 @@ const Heavy = lazy(() => import('./Heavy'))
 ## Async data
 
 ```tsx
-import type { AsyncLike } from '@pyreon/core'
+import { Async, For, type AsyncLike } from '@pyreon/core'
 
-// Any source exposing isPending/isError/error/data satisfies AsyncLike<T> —
-// a @pyreon/query result, a @pyreon/http resource, or a hand-rolled one.
+// Any source with pending(), error() and data() is an AsyncLike<T>:
+// a @pyreon/query result, or your own.
 declare const todos: AsyncLike<{ id: number; title: string }[]>
 
-<Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-  {(rows) => <ul>{rows.map((r) => <li>{r.title}</li>)}</ul>}
+<Async of={todos} pending="Loading…" empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
+  {(rows) => <For each={rows} by={(r) => r.id}>{(r) => <p>{r.title}</p>}</For>}
 </Async>
 ```
 
-`<Async>` renders one of pending / error / empty / data instead of a hand-written guard chain, and re-evaluates on source change (same reactive-accessor shape as `Show`). `empty` covers both null/undefined data and an empty array — but only when you pass it: an empty array with no `empty` prop is handed to `children` instead, so a list that renders its own empty state keeps working.
+`<Async>` shows `pending`, `error`, `empty` or the content. The content gets an accessor (`rows()`), is built once and updates in place: rows keep their elements when new data arrives, and the content stays while a reload runs or fails. Read the accessor inside the JSX; a read outside it runs the content function again.
 
-There is **no default for `error`** — `<ErrorBoundary>` cannot catch it. A reactive re-run's throw happens outside the boundary's reach (only a throw during the *initial* mount is caught), which is exactly the common case: a request that fails after mount. Omitting `error` renders nothing and warns once in development; pass `error={(e) => …}` to surface it.
+- `of={[a, b]}` shows several sources together and hands the content one accessor each.
+- Without `empty`, an empty array goes to the content, so a list can render its own empty state.
+- Pass `error`: `<ErrorBoundary>` does not catch a request that fails after the mount. Without it, a failure shows nothing and warns once in development.
 
 ## Props utilities
 

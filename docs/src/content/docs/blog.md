@@ -167,7 +167,7 @@ Set `coverSize` to the intrinsic size of your covers: it becomes `og:image:width
 
 ## Styling and replacing parts
 
-The components render plain HTML with `pyreon-blog-*` classes. The optional stylesheet gives every rule the specificity of one class, so a site's element resets do not break the layout and any later class rule of the site wins. Colours follow the surrounding text unless you set the variables:
+The components render plain HTML with `pyreon-blog-*` classes. The optional stylesheet gives every rule the specificity of one class, so a site's element resets do not break the layout and any later class rule of the site wins. Colours follow the surrounding text unless you set [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-accent`, …) or the variables of the blog:
 
 ```css
 .pyreon-blog,

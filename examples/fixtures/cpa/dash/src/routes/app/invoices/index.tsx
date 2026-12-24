@@ -40,7 +40,7 @@ export default function Invoices() {
             {(inv) => (
               <tr>
                 <td>
-                  <Link href={`/app/invoices/${inv.id}`}>{inv.number}</Link>
+                  <Link to={`/app/invoices/${inv.id}`}>{inv.number}</Link>
                 </td>
                 <td>{inv.customer.name}</td>
                 <td>${formatMoney(invoiceTotal(inv))}</td>
@@ -50,7 +50,7 @@ export default function Invoices() {
                 <td>{formatDate(inv.issuedAt)}</td>
                 <td>
                   <Link
-                    href={`/app/invoices/${inv.id}`}
+                    to={`/app/invoices/${inv.id}`}
                     class="btn btn-secondary"
                   >
                     Open →

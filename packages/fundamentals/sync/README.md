@@ -12,6 +12,7 @@ When a collaborative or offline change arrives, a fine-grained signal framework 
 
 ```bash
 bun add @pyreon/sync @pyreon/reactivity
+bun add ws # only for the relay, @pyreon/sync/server
 ```
 
 ## Quick start
@@ -308,7 +309,7 @@ interface CrdtAdapter {
 interface CrdtDoc {
   getMap(name: string): CrdtMap
   transact(fn: () => void, origin?: CrdtOrigin): void
-  destroy(): void
+  dispose(): void
 }
 interface CrdtMap {
   get(key: string): unknown
@@ -390,7 +391,7 @@ const host = createNativeSyncHost({
 })
 const unobserve = host.observe('doc', 'title', (value) => { /* set native @State */ })
 host.set('doc', 'title', 'Hello') // a native UI edit
-host.destroy() // tears down the transport + document
+host.dispose() // tears down the transport + document
 ```
 
 The pure-TS engine and the Yjs engine are **not interchangeable on the wire**
@@ -415,6 +416,10 @@ a native target needs to be a real peer in the sync graph.
 | List collections | `Y.Array` via `syncedList` (positional merge) | ✅ shipped |
 | Relay on `@pyreon/zero` | mount `createSyncServer({ server })` on zero's Node/Bun adapter | planned |
 
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) ends the connections and the awareness of a document, deletes its database, and leaves an empty document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.
+
 ## Honest limits
 
 - **CRDTs prevent lost *updates*, not semantic conflicts.** A scalar last-writer-wins drops the loser's value; merged text can read nonsensically. Convergence ≠ sensible intent — real apps still want presence / conflict UX. This package never claims "never lose data."
@@ -423,7 +428,7 @@ a native target needs to be a real peer in the sync graph.
 
 ## Native (iOS / Android)
 
-`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `destroy`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `dispose`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

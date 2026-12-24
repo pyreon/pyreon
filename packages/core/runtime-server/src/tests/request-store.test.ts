@@ -7,7 +7,8 @@ import { expect, test } from 'vitest'
  * none of them hands the result to application code.
  */
 const RENDERER = [
-  '_setRequestOwnerReader', // the scope, for the computeds themselves
+  '_setRequestOwnerReader', // whose values the computeds have here
+  '_setRequestOwnerReader', // whether the reader of one is where it is evaluated
   'setActiveScopeReader', // whether a creation place answers in this request
   'setSnapshotCapture', // the creation place of a computed; its `lookupContext` notes the read
   '_setRequestOwnerReader', // what the callbacks of a request hold of it

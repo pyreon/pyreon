@@ -1,4 +1,4 @@
-import { AuthError, assertHttps, request, resolveTimeoutMs, timingSafeEqual } from './oidc'
+import { AuthError, assertHttps, optionsObject, request, resolveTimeoutMs, timingSafeEqual } from './oidc'
 import type { FetchLike, OidcMetadata, RequestOptions } from './oidc'
 import { numberOption } from './number-option'
 import { decodeBase64url } from './pkce'
@@ -69,11 +69,7 @@ function importVerifyKey(jwk: Jwk, alg: (typeof ALGS)[keyof typeof ALGS]['import
   return p
 }
 
-export async function fetchJwks(
-  meta: OidcMetadata,
-  fetchImpl: FetchLike = (i, o) => fetch(i, o),
-  opts: RequestOptions = {},
-): Promise<Jwk[]> {
+export async function fetchJwks(meta: OidcMetadata, opts: RequestOptions = {}): Promise<Jwk[]> {
   if (!meta.jwks_uri) throw new AuthError('no_jwks', 'provider metadata has no jwks_uri')
   // Same rule as discovery: https, or loopback http for a local dev provider.
   assertHttps(meta.jwks_uri, 'jwks_uri')
@@ -85,7 +81,7 @@ export async function fetchJwks(
       throw new AuthError('jwks_failed', 'jwks document is not JSON')
     }
   }
-  const body = await request(fetchImpl, meta.jwks_uri, { init: { redirect: 'error' }, read }, opts)
+  const body = await request(meta.jwks_uri, { init: { redirect: 'error' }, read }, opts)
   const keys = (body as { keys?: unknown } | null)?.keys
   if (!Array.isArray(keys)) throw new AuthError('jwks_failed', 'jwks document has no keys array')
 
@@ -111,6 +107,8 @@ export interface JwksCacheOptions {
    * `createAuth` passes its own `timeoutMs`.
    */
   timeoutMs?: number | undefined
+  /** Fetches the key set. Default: the global `fetch`; `createAuth` passes its own. */
+  fetch?: FetchLike | undefined
 }
 
 export interface JwksCache {
@@ -136,13 +134,9 @@ export function jwksTimes(opts: JwksCacheOptions, prefix = ''): { maxAge: number
  * fetch is not cached (the next call retries), and a token naming an unknown `kid`
  * triggers a throttled re-fetch so key rotation works without a restart.
  */
-export function createJwksCache(
-  meta: OidcMetadata,
-  fetchImpl: FetchLike = (i, o) => fetch(i, o),
-  opts: JwksCacheOptions = {},
-): JwksCache {
-  // A bad deadline is a configuration error now, not a failed key fetch on the first sign-in.
-  resolveTimeoutMs(opts.timeoutMs)
+export function createJwksCache(meta: OidcMetadata, opts: JwksCacheOptions = {}): JwksCache {
+  // Bad options are a configuration error now, not a failed key fetch on the first sign-in.
+  resolveTimeoutMs(optionsObject(opts, '{ fetch, timeoutMs, maxAgeMs }').timeoutMs)
   const { maxAge, minRefresh } = jwksTimes(opts)
   const now = opts.now ?? Date.now
   let cached: Jwk[] | null = null
@@ -151,7 +145,7 @@ export function createJwksCache(
 
   const load = (): Promise<Jwk[]> => {
     if (inflight) return inflight
-    const p = fetchJwks(meta, fetchImpl, { timeoutMs: opts.timeoutMs }).then(
+    const p = fetchJwks(meta, { fetch: opts.fetch, timeoutMs: opts.timeoutMs }).then(
       (k) => {
         cached = k
         fetchedAt = now()

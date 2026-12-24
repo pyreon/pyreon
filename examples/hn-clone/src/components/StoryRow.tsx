@@ -20,7 +20,7 @@ export default function StoryRow(props: StoryRowProps) {
               {story.title}
             </a>
           ) : (
-            <Link href={`/item/${story.id}`} class="story-link">
+            <Link to={`/item/${story.id}`} class="story-link">
               {story.title}
             </Link>
           )}
@@ -32,7 +32,7 @@ export default function StoryRow(props: StoryRowProps) {
               <span>{story.points} points</span>
               <span>by </span>
               {story.user && (
-                <Link href={`/user/${story.user}`} class="story-user">
+                <Link to={`/user/${story.user}`} class="story-user">
                   {story.user}
                 </Link>
               )}
@@ -40,7 +40,7 @@ export default function StoryRow(props: StoryRowProps) {
               <span> | </span>
             </>
           )}
-          <Link href={`/item/${story.id}`} class="story-comments">
+          <Link to={`/item/${story.id}`} class="story-comments">
             {story.comments_count > 0 ? `${story.comments_count} comments` : 'discuss'}
           </Link>
         </div>

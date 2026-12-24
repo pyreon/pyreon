@@ -41,13 +41,12 @@ export const DEV_ERROR_PRINTER_ID = '\0pyreon/dev-error-printer'
  * reaches the browser un-rewritten → `net::ERR_FAILED` (unsupported URL
  * scheme). A `src`-based script makes the browser FETCH the URL, which Vite
  * serves via this plugin's `load` hook with all imports resolved. `/@id/` is
- * served at the origin root regardless of the app's `base`. (Verified against a
- * real dev server: the inline form CORS-errored; the src form loads 200.)
+ * under Vite's `base`, which Vite writes only into the tags that are in the
+ * page before this one. (Verified against a real dev server: the inline form
+ * CORS-errored; the src form loads 200.)
  */
-export const DEV_ERROR_PRINTER_SCRIPT_TAG = `<script type="module" src="/@id/${DEV_ERROR_PRINTER_ID.replace(
-  '\0',
-  '__x00__',
-)}"></script>`
+export const devErrorPrinterScriptTag = (base: string): string =>
+  `<script type="module" src="${base}@id/${DEV_ERROR_PRINTER_ID.replace('\0', '__x00__')}"></script>`
 
 /**
  * The virtual module's source — runs in the browser (dev only). Self-contained

@@ -251,6 +251,14 @@ const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: 
 
 It is never serialized, and on the client it ignores any server snapshot.
 
+## Sign-out
+
+A store belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) ends it, and the next `useX()` runs `setup()` again. Call `useX()` where you use it: a store kept in a variable stays the old, emptied one, and a write to it is dropped. Keep one that every user of the browser shares:
+
+```ts
+const useSidebar = defineStore('sidebar', () => ({ open: signal(true) }), { perUser: false })
+```
+
 ## Testing pattern
 
 ```ts
@@ -260,7 +268,7 @@ import { resetAllStores } from '@pyreon/store'
 afterEach(resetAllStores)
 ```
 
-`resetStore(id)` clears one; `resetAllStores()` clears every store in the registry. Note: **detach is NOT dispose** — if a component still holds a reference to a previously-defined store, the next `useStore()` returns a NEW instance and the orphaned reference will silently diverge. Use `dispose()` to cleanly tear down a store while subscribers exist.
+`resetStore(id)` clears one; `resetAllStores()` clears every store in the registry. Both dispose the store: its effects end, and the next `useStore()` returns a NEW instance. A component that still holds the old one stays on it.
 
 ## Devtools
 
@@ -309,7 +317,7 @@ For schema stores, `StoreState` is the schema-inferred raw value shape (`TRaw`) 
 - `patch()` checks key membership against the store's signal fields FIRST, so unknown keys (including `__proto__`-shaped keys from parsed JSON) never touch anything — prototype pollution is structurally impossible, and a legitimate signal field named `constructor` IS patchable.
 - Redefining a store id from a **different setup function** warns in dev (once per id) — the registered instance keeps the OLD setup. This is the two-`defineStore`-calls-one-id mistake, and also what an HMR re-eval looks like: state is preserved but edited actions/computeds do NOT apply until `resetStore(id)` or a full reload.
 - `addStorePlugin` registrations persist across `resetAllStores()` (global registry).
-- `resetStore(id)` does NOT notify subscribers — orphaned references silently diverge.
+- A component that still holds a store after `resetStore(id)` stays on the old one. Call the hook again to get the new one.
 - `.state` is a `.peek()`-based snapshot (non-reactive). Reactive reads happen via the signals on `store.*`.
 
 ## Non-goals (deliberate — the paradigm covers them)

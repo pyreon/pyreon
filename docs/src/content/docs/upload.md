@@ -34,7 +34,7 @@ yarn add @pyreon/upload @pyreon/reactivity
 | Entry | Depends on | What |
 | --- | --- | --- |
 | `@pyreon/upload/core` | nothing | Validation, `sniffType`, chunk planning, progress math, the error taxonomy. Pure functions. |
-| `@pyreon/upload` | `@pyreon/reactivity` | The core, plus `createUploader` / `useUploader`, `useFilePicker` and `useFileDrop`. |
+| `@pyreon/upload` | `@pyreon/reactivity` | The core, plus `createUploader` / `useUploader`, `createResumeStore`, `useFilePicker` and `useFileDrop`. |
 | `@pyreon/upload/transport-xhr` | nothing | `xhrTransport`: one request per file with real upload progress. |
 | `@pyreon/upload/transport-chunked` | nothing | `chunkedTransport`: resumable parts with a small server contract. |
 | `@pyreon/upload/transport-s3` | nothing | `s3Transport`: presigned single and multipart uploads, no SDK. |
@@ -43,10 +43,10 @@ yarn add @pyreon/upload @pyreon/reactivity
 ## What exists already, and how this fits
 
 - **`@pyreon/http`** is fetch-based: `fetch` has no upload progress event, so it cannot report bytes sent. It has a pluggable transport and a middleware chain, and a request carries a free-form `meta` object. `xhrTransport({ client })` uses exactly that: it sends through your http client with an XHR transport, so the client's base URL, headers and middleware (auth, logging, tracing) apply to the upload, while progress comes back through `meta`. `@pyreon/upload` does not import `@pyreon/http`: the client is described structurally.
-- **`@pyreon/form`** already has file fields (`register(field, { type: 'file' })`, the value is a `FileList | null`). The form adapter that gives a file field validation messages from these rules comes with the components release.
+- **`@pyreon/form`** already has file fields (`register(field, { type: 'file' })`, the value is a `FileList | null`). `fileValidator` and `bindFileField` from `@pyreon/upload/form` give a file field these rules and their messages: see [Forms](#forms).
 - **`@pyreon/validate`** has no file schema; the rules here (`maxSize`, `accept`, dimensions, sniffing) are the file rules, and they run in the browser where the `File` is.
 - **`@pyreon/dnd`** wraps a native-drag library for lists and boards. A file dropped from outside the page is a native drag event with a `DataTransfer`, so `useFileDrop` uses those events directly.
-- **The private `FileUploadBase` primitive** in `@pyreon/ui-primitives` filters by `accept`, size and count. It drops files silently (no reason is reported), matches types case-sensitively, and uses `dragover` and `dragleave` without counting, so its drop state flickers over child elements. `@pyreon/upload/core` validates with reasons and counts enter and leave; the primitive can adopt `validateFile` and `useFileDrop` in a follow-up.
+- **The private `FileUploadBase` primitive** in `@pyreon/ui-primitives` filters by `accept`, size and count. It drops files silently (no reason is reported), matches types case-sensitively, and uses `dragover` and `dragleave` without counting, so its drop state flickers over child elements. `@pyreon/upload/core` validates with reasons and follows the element entered last; the primitive can adopt `validateFile` and `useFileDrop` in a follow-up.
 
 ## Quick start
 
@@ -139,13 +139,13 @@ Known: PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, AVIF, HEIC, PDF, ZIP (also DOCX, XL
 | --- | --- |
 | `status()` | `queued`, `validating`, `rejected`, `uploading`, `paused`, `done`, `failed` or `cancelled` |
 | `progress()` | `{ loaded, total, ratio }` in bytes; never goes backwards |
-| `speed()`, `remaining()` | smoothed bytes per second and milliseconds left; `null` until measurable |
-| `error()` | `{ kind, message, status?, retryable, retryAfter?, body? }` |
+| `speed()`, `remainingMs()` | smoothed bytes per second and milliseconds left; `null` until measurable |
+| `error()` | `{ kind, message, status?, retryable, retryAfterMs?, body? }` |
 | `result()` | what the transport resolved with (a URL, an id) |
 | `preview()` | an object URL for images and videos when `preview` is on |
 | `attempt()`, `rejections()` | tries made; the reasons a file was rejected |
 
-The queue has `add`, `remove`, `clear`, `start`, `pause`, `resume`, `cancel`, `retry`, and the aggregates `progress()`, `status()` and `isUploading()`. Options: `concurrency` (default 3, a whole number from 1), `autoStart` (default true), `retry`, `pauseWhenOffline` (default true), `meta`, `preview`, `keepRejected`, `dedupe`, and the callbacks `onDone`, `onError`, `onReject`, `onAllDone`.
+The queue has `add`, `remove`, `clear`, `start`, `pause`, `resume`, `cancel`, `retry`, and the aggregates `progress()`, `status()` and `pending()`. Options: `concurrency` (default 3, a whole number from 1), `autoStart` (default true), `retry`, `pauseWhenOffline` (default true), `meta`, `preview`, `keepRejected`, `dedupe`, and the callbacks `onDone`, `onError`, `onReject`, `onAllDone`.
 
 ```ts
 // @check
@@ -182,7 +182,7 @@ isRetryableStatus(503) // => true
 isRetryableStatus(422) // => false
 parseRetryAfter('120') // => 120000
 parseRetryAfter('Wed, 18 Nov 2026 10:00:30 GMT', Date.parse('2026-11-18T10:00:00Z')) // => 30000
-errorFromStatus(429, { retryAfter: '3', body: { error: 'slow down' } }) // => { kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfter: 3000, body: { error: 'slow down' } }
+errorFromStatus(429, { retryAfter: '3', body: { error: 'slow down' } }) // => { kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfterMs: 3000, body: { error: 'slow down' } }
 ```
 
 While the browser reports itself offline the queue pauses uploads and resumes them when it is back. `pause()`, `resume()` and `cancel()` use an `AbortSignal` per attempt: the transport gets `ctx.signal` and must stop when it aborts. A transport that never settles cannot block the queue: the queue moves on when you pause, cancel or remove the file, and ignores a late answer.
@@ -204,7 +204,7 @@ const transport = xhrTransport({
   field: 'photo',
   headers: async () => ({ authorization: `Bearer ${await getToken()}` }),
   withCredentials: true,
-  timeout: 60_000,
+  timeoutMs: 60_000,
 })
 
 async function getToken(): Promise<string> {
@@ -231,7 +231,7 @@ const transport = xhrTransport({ client: api, url: '/photos' })
 typeof transport.upload // => 'function'
 ```
 
-A middleware in that chain sees a timeout and a cancellation the way it does with the fetch transport. The client's `timeout` (or an `AbortSignal.timeout()`) reaches it as a `TimeoutError`, and the upload fails with a retryable `timeout` error. Cancelling or removing the file reaches it as an abort (`isAbortError(e)` is true), and the upload is `aborted`, never retried and never a failure to report.
+A middleware in that chain sees a timeout and a cancellation the way it does with the fetch transport. The client's `timeoutMs` (or an `AbortSignal.timeout()`) reaches it as a `TimeoutError`, and the upload fails with a retryable `timeout` error. Cancelling or removing the file reaches it as an abort (`isAbortError(e)` is true), and the upload is `aborted`, never retried and never a failure to report.
 
 ## Resumable uploads
 
@@ -718,7 +718,7 @@ typeof transport.upload // => 'function'
 
 ### Continuing after a page reload
 
-Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default (`maxAge`). Set it to the time your server keeps an unfinished upload: one hour in the chunked example above, a day in the S3 one. When the server has already forgotten an upload (404 or 410), all three transports start again from the beginning. For `s3Transport`, let your functions report it with `errorFromStatus(response.status)`, as `api` does above. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
+Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default (`maxAgeMs`). Set it to the time your server keeps an unfinished upload: one hour in the chunked example above, a day in the S3 one. When the server has already forgotten an upload (404 or 410), all three transports start again from the beginning. For `s3Transport`, let your functions report it with `errorFromStatus(response.status)`, as `api` does above. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
 
 ```ts
 // @check
@@ -749,7 +749,7 @@ A resumable video upload that survives a reload is therefore: `createUploader({ 
 
 `useFileDrop({ accept, multiple, disabled, directories, paste, onDrop, onReject })` returns `dropProps` to spread on the zone, `isOver()` and `isValid()`.
 
-- Enter and leave are counted, so moving over the zone's children does not make it flicker.
+- The zone follows the element entered last, so moving over its children does not make it flicker, also when the content changes under the pointer.
 - While dragging, `isValid()` judges the dragged types against `accept` (a browser tells only the MIME type during a drag, not the name; an item with no type passes) and the count against `multiple`.
 - Dropped folders are read and flattened when the browser supports `webkitGetAsEntry`.
 - `paste: true` also takes files pasted onto the element (it must be focusable to receive paste) and leaves pasted text alone.
@@ -797,7 +797,7 @@ export function Zone(props: { onFiles: (files: File[]) => void }) {
 | `onReject(rejected)`, `rejected(list)` | the refused files with every reason (`code`, `message`, `params`): a callback, and a render slot for a list under the zone |
 | `accept`, `multiple`, `rules` | `accept` ignores case; `rules` are the `validateFile` rules (`maxSize`, `minSize`, `maxFiles`, `image`, `sniff`, `custom`); `multiple={false}` keeps one file |
 | `label`, `labelledby` | the accessible name (`aria-label`, or `aria-labelledby`) |
-| `disabled`, `busy` | `aria-disabled` and the tab order, `aria-busy` |
+| `disabled`, `pending` | `aria-disabled` and the tab order, `aria-busy` |
 | `paste`, `directories` | also take pasted files; read dropped folders |
 | `class`, `liveClass`, `live` | styling hooks; restyle or drop the default live region |
 
@@ -809,7 +809,7 @@ State for the render function and the data attributes: `isOver()` / `data-drag-o
 - The name is `aria-label` (default "Upload files"). When the zone shows text, **make the label contain it** (WCAG 2.5.3 "label in name"; the automated check flags a mismatch), or name the zone by another element with `labelledby`.
 - A visually hidden `role="status"` region announces the outcome after every drop, pick or paste: "1 file added. 2 files were not accepted. doc.pdf: Files of this type are not accepted (allowed: image/*). ..." Place it yourself with `live={false}` and `{...state.liveRegionProps}` on an element of your own.
 - After a drop, a pick or a refusal **focus returns to the zone** (or the button), so a keyboard user stays where they were.
-- The drag state counts enter and leave, so it does not flicker while the pointer crosses children, and `data-drop-valid` says whether the dragged types fit before the drop.
+- The drag state follows the element entered last, so it does not flicker while the pointer crosses children, and `data-drop-valid` says whether the dragged types fit before the drop.
 - Server rendering gives the static markup: the labelled button, the hidden input and an empty live region. Hydration adopts it without a mismatch and adds the behaviour. The Chromium tests of the package check all of the above in a real browser, including right-to-left pages, hydration and an automated axe-core run.
 
 `<FilePicker>` is the same intake on a native `<button>`:
@@ -827,7 +827,7 @@ export const Choose = (props: { onFiles: (files: File[]) => void }) => (
 
 ## Forms
 
-`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`, `error`). `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
+`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`) and writes a rejected file's reason through `form.setFieldError`. `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
 
 ```tsx
 // @check
@@ -846,10 +846,10 @@ export function AvatarForm() {
     onSubmit: () => uploader.start(),
   })
 
-  bindFileField(uploader, form.fields.avatar as never)
+  bindFileField(uploader, form, 'avatar')
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <FileDrop label="Choose a photo" accept={rules.accept} rules={rules} multiple={false} onFiles={(files) => uploader.add(files)}>
         Choose a photo
       </FileDrop>
@@ -943,7 +943,7 @@ export function Files() {
   const uploader = createUploader({ transport: xhrTransport({ url: '/api/upload' }), rules: { maxSize: '20 MB' }, concurrency: 2 })
 
   return (
-    <FileDrop label="Drop files here or press Enter to choose" onFiles={(files) => uploader.add(files)} busy={uploader.isUploading()}>
+    <FileDrop label="Drop files here or press Enter to choose" onFiles={(files) => uploader.add(files)} pending={uploader.pending()}>
       Drop files here or press Enter to choose
       {() => (
         <ul>

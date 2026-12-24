@@ -177,10 +177,11 @@ const Comments = island(() => import('./Comments'), { name: 'Comments' })
 ;<Comments>
   <p>Initial content</p> {/* stripped during JSON serialization */}
 </Comments>
-// The props of an island that hydrates are JSON-serialized for SSR →
-// client transit. Children (along with functions, symbols, undefined)
-// are stripped. The island renders only what its component returns from
-// its OWN body, not what the parent passes as children.
+// Island props are JSON-serialized for SSR → client transit. Children
+// (along with functions, symbols, undefined) are stripped, and the server
+// renders the island without them too. The island renders only what its
+// component returns from its OWN body, not what the parent passes as children.
+// (A `hydrate: 'never'` island keeps them: only the server renders it.)
 ```
 
 ```tsx
@@ -193,12 +194,11 @@ export const B = island(() => import('./B'), { name: 'Widget' })
 
 ## Why JSON-only props
 
-Island props are serialized to JSON to embed in `<pyreon-island data-props="...">` for the client to read on hydration (a `hydrate: 'never'` island has no `data-props`, so this section does not apply to it). Anything not JSON-native is dropped:
+Island props are serialized to JSON to embed in `<pyreon-island data-props="...">` for the client to read on hydration (a `hydrate: 'never'` island has no `data-props`, so this section does not apply to it). What survives:
 
-- ✅ Strings, finite numbers, booleans, null, arrays, plain objects
-- ❌ **Stripped**: `children`, functions, symbols, `undefined`
-- ❌ **Coerced**: `Date` → ISO string (no auto-revival), `Map` / `Set` / class instances lose their type
-- ⚠️ `BigInt` is unsupported by `JSON.stringify`; the framework catches the throw, logs in dev, emits `{}`
+- ✅ Strings, finite numbers, booleans, null, arrays, plain objects, and `Date`, `Map`, `Set`, `RegExp`, `BigInt` (restored with their type)
+- ❌ **Stripped**: `children`, functions, symbols, `undefined`. The server renders the island without them too, and dev mode names the `children`, functions and elements that were dropped
+- ❌ **Not sent at all**: an instance of a custom class makes the browser start the island with `{}`, with an error in dev mode
 
 For anything richer than JSON, pass an ID and have the island fetch / restore the live data on the client.
 

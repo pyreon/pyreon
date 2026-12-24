@@ -73,10 +73,15 @@ function ssr(outDir: string, extra: Record<string, unknown> = {}) {
 }
 
 describe('denoAdapter build', () => {
-  it('SSG builds are a no-op — the prerendered dist is already servable', async () => {
+  it('an SSG build gets only `_headers`: the prerendered dist is already servable', async () => {
     const outDir = join(root, 'deno-ssg')
+    await mkdir(outDir, { recursive: true })
+    await writeFile(join(outDir, 'index.html'), '<html></html>')
     await denoAdapter().build({ kind: 'ssg', outDir, projectRoot: outDir, config: {} })
-    expect(existsSync(outDir)).toBe(false)
+    expect((await readdir(outDir)).sort()).toEqual(['_headers', 'index.html'])
+    const off = join(root, 'deno-ssg-off')
+    await denoAdapter().build({ kind: 'ssg', outDir: off, projectRoot: off, config: { security: false } })
+    expect(existsSync(off)).toBe(false)
   })
 
   it('refuses an SSR build with no edge bundle, naming the fix', async () => {
@@ -147,12 +152,12 @@ describe('denoAdapter build', () => {
 
   it('revalidate is a no-op that warns in development and stays silent in production', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await denoAdapter().revalidate!('/x')).toEqual({ regenerated: false })
+    expect(await denoAdapter().revalidate!('/x')).toEqual({ accepted: false })
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/\[Pyreon\] denoAdapter\.revalidate\(\) is a no-op/))
     warn.mockClear()
     vi.stubEnv('NODE_ENV', 'production')
     try {
-      expect(await denoAdapter().revalidate!('/x')).toEqual({ regenerated: false })
+      expect(await denoAdapter().revalidate!('/x')).toEqual({ accepted: false })
       expect(warn).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllEnvs()
@@ -309,7 +314,7 @@ describe('bunAdapter scheduler', () => {
   })
 })
 
-// #4992: where the PLATFORM compresses, `compressionMiddleware` must stand
+// #4992: where the PLATFORM compresses, zero's own compression must stand
 // down (Cloudflare re-encodes a body that already carries Content-Encoding).
 // Every entry such an adapter emits sets the marker it reads; the node and
 // bun runners, which nothing in front compresses, never do.

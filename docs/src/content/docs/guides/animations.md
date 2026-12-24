@@ -41,7 +41,7 @@ An opacity + transform transition, live:
 
 - `.preset(fade)` — apply a preset from `@pyreon/kinetic-presets` (`fade`, `slideUp`, `scaleIn`, …).
 - `.collapse()` — height-based collapse/expand (accordions).
-- `.stagger({ interval: 50 })` — staggered children (`interval` = ms between children).
+- `.stagger({ intervalMs: 50 })` — staggered children (`intervalMs` = time between children).
 - `.group()` — `TransitionGroup` wrapper for animating list add/remove.
 
 Presets compose: `compose(preset1, preset2)`, and `withDuration(preset, ms)` overrides timing.

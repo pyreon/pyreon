@@ -116,7 +116,7 @@ describe('one value per request', () => {
     runIn(visit('anna'), () => {
       const scope = effectScope()
       expect(scope.runInScope(() => c.name())).toBe('anna0')
-      scope.stop()
+      scope.dispose()
       n.set(1)
       expect(c.name()).toBe('anna1')
     })
@@ -238,7 +238,7 @@ describe('a request that has ended', () => {
     const n = signal(0)
     const c = counted(n)
     const anna = visit('anna')
-    anna.stop()
+    anna.dispose()
     expect(runIn(anna, () => [c.name(), c.name()])).toEqual(['anna0', 'anna0'])
     expect(c.runs).toBe(1)
     expect(n.debug().subscriberCount).toBe(0)

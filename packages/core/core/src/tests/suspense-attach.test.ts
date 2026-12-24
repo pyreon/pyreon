@@ -74,6 +74,18 @@ describe('attachSuspenseBoundary', () => {
     expect(host.childNodes.length).toBe(0)
   })
 
+  it('dispose ends the content before the fallback, and puts nothing back when the content no longer waits', () => {
+    const { pending, host, detach } = setup()
+    pending.set(1)
+    let seen: string | null = null
+    detach(() => {
+      pending.set(0)
+      seen = host.textContent
+    })
+    expect(seen).toBe('loading')
+    expect(host.childNodes.length).toBe(0)
+  })
+
   it('dispose with nothing pending removes only the delimiters', () => {
     const { host, detach } = setup()
     detach()

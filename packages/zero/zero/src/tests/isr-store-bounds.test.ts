@@ -11,7 +11,7 @@
  *   (`revalidateNow`), forever, though an epoch only guards a render that is
  *   in flight.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   _isrRendersInProgress,
   _isrTagIndexSize,
@@ -104,7 +104,7 @@ describe('createISRHandler — tracks only the renders in flight', () => {
       { revalidate: 60 },
     )
     const pending = handler(new Request('http://x/a'))
-    await Promise.resolve()
+    await vi.waitFor(() => expect(renders).toBe(1))
     expect(_isrRendersInProgress(handler)).toBe(1)
     // Invalidated while the cold render runs: its result must not be stored.
     await handler.revalidateNow('/a')
@@ -130,7 +130,8 @@ describe('createISRHandler — tracks only the renders in flight', () => {
       { revalidate: 60 },
     )
     const pending = handler(new Request('http://x/a'))
-    await Promise.resolve()
+    // A render that starts after the purge has the new data, and its page stays.
+    await vi.waitFor(() => expect(renders).toBe(1))
     await handler.revalidateAll()
     release()
     await pending

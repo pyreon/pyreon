@@ -358,7 +358,7 @@ declare global {
 Children can be:
 
 - **Strings, numbers and bigints** -- rendered as text nodes
-- **Booleans, null, undefined** -- rendered as nothing (useful for conditional `&#123;flag && <Element />&#125;`)
+- **Booleans, null, undefined** -- rendered as nothing (useful for conditional `{flag && <Element />}`)
 - **VNodes** -- nested elements or components
 - **Arrays** -- automatically flattened; an array of text renders its items concatenated (`['a', 'b']` → `ab`)
 - **Accessor functions** `() => VNodeChild` -- evaluated reactively by the renderer
@@ -710,42 +710,128 @@ function Widget(props: { children: VNodeChild }) {
 
 **On the server** a boundary works the same way: the page is sent with the fallback in place of the failed part. In production the fallback then receives a general error without details. The real one goes to `registerErrorHandler` and to the server log. The page keeps its status code, and it is sent with `Cache-Control: no-store`, so nobody gets the failed page from a cache. The [reference](/docs/reference/core#errorboundary-component) has the rules for streams and for the error pages of the router.
 
+**Several children on the server.** An element that is one of several children is read before the boundary runs, so the boundary does not catch what it throws: the server answers 500 (in stream mode 200, with content missing). Pass the children as one function. A component among the children needs no change.
+
+```tsx
+<ErrorBoundary fallback={() => <p>No report today.</p>}>
+  {() => (
+    <>
+      <h2>Sales</h2>
+      <p>{report().total}</p>
+    </>
+  )}
+</ErrorBoundary>
+```
+
 ### Async
 
-Shows one of four things for data that you load: `pending`, `error`, `empty` or the data. `of` takes the result of [`useQuery`](/docs/query) or any object with the functions `isPending`, `isError`, `error` and `data`.
+`<Async>` shows data that has to load: a waiting state, a failure, an empty result, or the content.
 
 ```tsx
 import { Async, For } from '@pyreon/core'
-import { useQuery } from '@pyreon/query'
 
-type Todo = { id: number; title: string }
-
-async function loadTodos(): Promise<Todo[]> {
-  const response = await fetch('/api/todos')
-  if (!response.ok) throw new Error(`Error ${response.status}`)
-  return response.json()
-}
-
-function TodoList() {
-  const todos = useQuery(() => ({ queryKey: ['todos'], queryFn: loadTodos }))
-
-  return (
-    <Async of={todos} pending={<p>Loading…</p>} error={(e) => <p>Not loaded: {String(e)}</p>} empty={<p>Nothing to do.</p>}>
-      {(items) => (
-        <ul>
-          <For each={items} by={(todo) => todo.id}>
-            {(todo) => <li>{todo.title}</li>}
-          </For>
-        </ul>
-      )}
-    </Async>
-  )
-}
+<Async
+  of={todos}
+  pending={<Spinner />}
+  error={(e) => <p>Not loaded: {String(e)}</p>}
+  empty="No todos yet."
+>
+  {(rows) => (
+    <ul>
+      <For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For>
+    </ul>
+  )}
+</Async>
 ```
 
-- Always pass `error`. An `<ErrorBoundary>` does not catch a failed request, and without `error` nothing is shown.
-- `empty` is for `null`, `undefined` and an empty array. Without `empty`, an empty array goes to your function.
-- Your function runs again when new data arrives, and builds its content again. If the rows have text fields, keep the `<For>` outside of `<Async>`: `<For each={todos.data() ?? []} …>`. The rows then stay, also when an item has changed: see [When an item changes](#when-an-item-changes).
+`of` takes the source itself, for example the result of [`useQuery`](/docs/query). Anything with these three functions works (the type is `AsyncLike<T>`):
+
+| Function | Returns |
+| --- | --- |
+| `pending()` | `true` while a load is on its way |
+| `error()` | what the last load failed with, or `undefined` |
+| `data()` | the data, or `undefined` until there is some |
+
+| Prop | Shown when |
+| --- | --- |
+| `pending` | a source has no data yet. Default: nothing |
+| `error` | a source failed and has no data. It gets the error. Without it, a failure shows nothing and warns once in development |
+| `empty` | the data is `null`, `undefined` or an empty array. Without it, an empty array goes to the content, and `null` or `undefined` shows nothing |
+| `children` | there is data |
+
+**The content stays while the data changes.** It is built once, and new data updates it in place: rows keep their elements, and a half-typed input keeps its text. It also stays while a reload runs and when a reload fails. To mention a failed reload, read the source:
+
+```tsx
+<Async of={todos} error={(e) => <p>Not loaded: {String(e)}</p>}>
+  {(rows) => (
+    <>
+      <Show when={() => todos.error()}>
+        <p role="status">Could not refresh. This list may be old.</p>
+      </Show>
+      <For each={rows} by={(r) => r.id}>{(r) => <TodoRow todo={r} />}</For>
+    </>
+  )}
+</Async>
+```
+
+#### Read the data inside the JSX
+
+The content function gets an accessor, not a value. Where you call it decides what updates:
+
+```tsx
+// Inside the JSX: only this text changes when new data arrives.
+<Async of={todos}>
+  {(rows) => <p>{rows().length} todos</p>}
+</Async>
+
+// Outside the JSX: the whole function runs again and builds its content anew.
+<Async of={todos}>
+  {(rows) => (rows().length > 3 ? <LongList rows={rows()} /> : <ShortList rows={rows()} />)}
+</Async>
+```
+
+Both show the right data. The second form is for content that really is a different one; it loses focus, scroll position and typed text whenever new data arrives. `<Show>` or `<For>` inside the JSX is usually what you want.
+
+The accessor never returns `null` or `undefined`, and its type says so, so `{(user) => <h1>{user().name}</h1>}` needs no `?.`.
+
+#### A load that has not started
+
+A source that waits for something, such as a query with `enabled: false`, is pending until it starts. Say what is missing with a `<Show>` around it:
+
+```tsx
+<Show when={() => userId() !== null} fallback={<p>Choose a user.</p>}>
+  <Async of={user} pending={<Spinner />} error={(e) => <p>Not loaded: {String(e)}</p>}>
+    {(data) => <h1>{data().name}</h1>}
+  </Async>
+</Show>
+```
+
+#### Several sources
+
+Pass an array, and the content gets one accessor per source, in the same order. It shows once every source has data.
+
+```tsx
+<Async of={[user, invoices]} pending={<Spinner />} error={(e) => <p>Not loaded: {String(e)}</p>}>
+  {(me, list) => <Summary name={me().name} total={list().length} />}
+</Async>
+```
+
+The first failure without data shows `error` at once, also while another source is still loading. `empty` shows when a source has no value at all, or when all of them are empty arrays.
+
+### UserScope
+
+The part of the page that belongs to the signed-in user. While `resetScope('user')` (from `@pyreon/reactivity`) runs at a sign-out, everything inside is unmounted, and it is built again from cleared state. `<RouterView>` does this for the pages; wrap the shell around it:
+
+```tsx
+<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>
+```
+
+Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/signing-out).
 
 ## Lifecycle Hooks
 
@@ -898,7 +984,7 @@ function Messages(props: { messages: Message[] }) {
 
 ## Context
 
-Context gives a value to all components below, at any depth, without passing it through props. Create it once, call `provide` in a component, and read it below with `useContext`:
+Context gives a value to all components below, at any depth, without passing it through props. Create it once, call `provide` in a component, and read it below with `useContext`. Context is web only; on iOS and Android, share a value with [`defineStore`](/docs/store).
 
 ```tsx
 import { createReactiveContext, provide, useContext } from '@pyreon/core'
@@ -1228,6 +1314,8 @@ function EditPage() {
 }
 ```
 
+Web only. An app for iOS and Android is installed as a whole, so use a plain import there.
+
 - The file needs a `default` export. For a named one: `lazy(async () => ({ default: (await import('./Editor')).Editor }))`.
 - Without a `<Suspense>`, nothing is shown until the component is there.
 - `Editor.preload()` starts the download early, for example with `onPointerEnter` on a link. It returns a promise that never rejects.
@@ -1344,6 +1432,8 @@ function Button(props: ButtonProps) {
 }
 ```
 
+Web only. On iOS and Android, read each prop directly, such as `props.title`.
+
 The spread is last, so a prop of the caller wins over the same attribute here. A later change of a prop reaches the element wherever the spread stands. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
 
 ### mergeProps
@@ -1362,11 +1452,13 @@ function Tag(props: TagProps) {
 }
 ```
 
+Web only. On iOS and Android, write the default where you use it, such as `props.size ?? 'm'`.
+
 For one or two defaults, `const size = props.size ?? 'small'` is shorter, and it stays live in JSX without a function.
 
 ### createUniqueId
 
-Returns an id that is the same on the server and in the browser. Use it to connect a label or an ARIA attribute with an element:
+Returns an id that is the same on the server and in the browser. Use it to connect a label or an ARIA attribute with an element. Web only. On iOS and Android, write a fixed id.
 
 ```tsx
 import { createUniqueId } from '@pyreon/core'
@@ -1636,13 +1728,15 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="Switch/Match" type="component" signature={"Switch(props: { fallback?: VNodeChild; children?: VNodeChild }): VNode | null / Match(props: { when: unknown | (() => unknown); children?: VNodeChild }): VNode | null"} description="Renders the first Match whose `when` is truthy, or `fallback`." />
 
-<APICard name="Portal" type="component" signature="Portal(props: { target: Element | ShadowRoot; children: VNodeChild }): VNode" description="Renders its children into another element." />
+<APICard name="Portal" type="component" signature="Portal(props: { target?: Element | ShadowRoot | (() => Element | ShadowRoot | null | undefined); children?: VNodeChild }): VNode" description="Renders its children into another element, document.body without a target." />
 
 <APICard name="Suspense" type="component" signature="Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode" description="Renders `fallback` while a lazy component below is loading." />
 
+<APICard name="UserScope" type="component" signature="UserScope(props: { children?: VNodeChild }): VNodeChild" description="The part of the page that belongs to the signed-in user: it leaves while resetScope('user') runs, is built again after it, and follows a sign-out in another tab." />
+
 <APICard name="ErrorBoundary" type="component" signature={"ErrorBoundary(props: { fallback: (err: unknown, reset: () => void) => VNodeChild; children?: VNodeChild }): VNodeChild"} description="Renders `fallback` when a component below fails. `reset` builds the children again." />
 
-<APICard name="Async" type="component" signature={"Async<T>(props: { of: AsyncLike<T>; pending?: VNodeChild; error?: (error: unknown) => VNodeChild; empty?: VNodeChild; children: (value: T) => VNodeChild }): VNode | null"} description="Renders one of pending, error, empty or the data." />
+<APICard name="Async" type="component" signature={"Async<S extends AsyncSources>(props: { of: S; pending?: VNodeChild; error?: (error: unknown) => VNodeChild; empty?: VNodeChild; children: (...data: AsyncAccessors<S>) => VNodeChild }): VNode | null"} description="Shows pending, error, empty or the data, of one source or of several together." />
 
 <APICard name="Dynamic" type="component" signature="Dynamic(props: { component: ComponentFn | string }): VNodeChild" description="Renders the component or tag in `component`. All other props go to it." />
 
@@ -1676,6 +1770,25 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="registerErrorHandler" type="function" signature={"registerErrorHandler(handler: (context: ErrorContext) => void): () => void"} description="Reports errors from components, hooks and effects. Returns a function that removes the handler." />
 
+## iOS and Android
+
+These work in an app for iOS and Android: `Show`, `For`, `Fragment`, `UserScope`, `ColorModeProvider`, `useColorMode()` and `onMount`, with the function that it returns.
+
+`Suspense` and `ErrorBoundary` work on iOS and Android when the component that renders them also calls `useFetch` or `useQuery`: they show the `fallback` while the data loads, or after it failed. In other cases they show their content. The `fallback` of `ErrorBoundary` gets no error and no `reset` there, so write it without parameters: `fallback={() => <Text>Something went wrong</Text>}`.
+
+| Web only | On iOS and Android |
+| --- | --- |
+| `Switch`, `Match`, `Async` | `Show` |
+| `createContext`, `createReactiveContext`, `provide`, `useContext`, `withContext` | [`defineStore`](/docs/store) |
+| `splitProps`, `mergeProps` | each prop by name |
+| `onUnmount` | a function returned from `onMount` |
+| `lazy`, `Defer` | a plain import |
+| `defineComponent` | a function |
+| `provideColorMode` | `ColorModeProvider` |
+| `createUniqueId` | a fixed id |
+
+Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `onUpdate`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
+
 ## Type Exports
 
 | Type                           | Description                                                                                                                             |
@@ -1684,7 +1797,7 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 | `VNode`                        | What JSX and `h()` return: type, props, children and key                                                                                |
 | `VNodeChild`                   | Union type for all renderable values (VNode, string, number, null, boolean, function, array)                                            |
 | `Props`                        | Base props interface for elements and components                                                                                        |
-| `Ref<T>`                       | Mutable ref container `&#123; current: T \| null &#125;`                                                                                |
+| `Ref<T>`                       | Mutable ref container `{ current: T \| null }`                                                                                |
 | `RefCallback<T>`               | Function ref callback `(el: T \| null) => void` -- called with the element on mount and `null` on unmount                               |
 | `RefProp<T>`                   | Union of `Ref<T> \| RefCallback<T>` -- the type accepted by the JSX `ref` prop                                                          |
 | `ExtractProps<T>`              | Extracts the props type from a `ComponentFn<P>`, or passes through if already a props object                                            |

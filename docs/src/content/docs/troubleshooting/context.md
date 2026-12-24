@@ -8,7 +8,7 @@ description: "Common context & provider mistakes in Pyreon and how to fix them."
 ### A component reading context bare while sibling hooks use a fallback
 
 Route every consumer of a context+singleton pair through one resolver.
-  - `@pyreon/router` hooks and `RouterLinkImpl` resolve through `getActiveRouter()` (context, then the active router). A bare `useContext` read made `<RouterLink>` render a `#/path` href and swallow clicks after `setActiveRouter(router)` with no provider.
+  - `@pyreon/router` hooks and `LinkImpl` resolve through `getActiveRouter()` (context, then the active router). A bare `useContext` read made `<Link>` render a `#/path` href and swallow clicks after `setActiveRouter(router)` with no provider.
   - A component that cannot resolve its dependency degrades to native behaviour (plain `href`, unintercepted click, dev warning). Guard-bails run before `preventDefault()`.
   - Test: `packages/core/router/src/tests/link-dx.test.ts`.
 

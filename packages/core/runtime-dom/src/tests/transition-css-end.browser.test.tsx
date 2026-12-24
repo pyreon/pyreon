@@ -137,7 +137,7 @@ const mountGroup = (name: string) => {
     h(TransitionGroup, {
       name,
       items: () => items(),
-      keyFn: (id: number) => id,
+      by: (id: number) => id,
       render: (id: number) => h('p', { id: `e${id}` }, h('span', { class: 'css-end-child' }, 'x')),
       ...r.callbacks,
     }),

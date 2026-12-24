@@ -20,7 +20,7 @@
  *  - TIMEOUT PARITY: base clients disable timeouts explicitly where a lib
  *    has a default (pyreon 30s, ky 10s) because ofetch/redaxios/axios
  *    default to none — the composed-signal tax is measured by its OWN row
- *    (`GET with 5s timeout`) for the libs that support timeouts at all.
+ *    (`GET with 5s timeoutMs`) for the libs that support timeouts at all.
  *    Because that makes every other row a non-default configuration for
  *    pyreon and ky, `GET → decoded JSON (library defaults)` creates each
  *    client with NOTHING but baseUrl + the shared header, so each pays its
@@ -134,7 +134,7 @@ function makeClients() {
     pyreon: createHttp({
       baseUrl: BASE,
       headers: { 'x-app': 'bench' },
-      timeout: false,
+      timeoutMs: false,
     }),
     ky: ky.create({
       prefix: BASE,
@@ -404,7 +404,7 @@ const OPS: Record<string, OpSpec> = {
     note: 'composed cancel signal + timer per request. redaxios = n/a: no first-class per-client timeout over fetch, so there is nothing comparable to measure (it previously ran a PLAIN GET here, doing none of the work this row exists to measure, while still printing a ratio).',
     na: ['redaxios'],
     make: () => {
-      const pyreonT = createHttp({ baseUrl: BASE, timeout: 5_000 })
+      const pyreonT = createHttp({ baseUrl: BASE, timeoutMs: 5_000 })
       const kyT = ky.create({ prefix: BASE, timeout: 5_000, retry: 0 })
       const ofetchT = ofetch.create({ baseURL: BASE, timeout: 5_000 })
       // wretch: the AbortAddon's per-request `setTimeout` (cleared on settle).
@@ -497,7 +497,7 @@ const OPS: Record<string, OpSpec> = {
     make: () => {
       const pyreonM = createHttp({
         baseUrl: BASE,
-        timeout: false,
+        timeoutMs: false,
         use: [
           (req, next) => next({ ...req, meta: { ...req.meta, tagged: true } }),
           async (req, next) => {

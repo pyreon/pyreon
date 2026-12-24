@@ -281,7 +281,7 @@ A JSX-child render callback (`<For each={rows}>{(row) => <td>{row.id}</td>}</For
 
 ### An `id` beside a form `register()` spread
 
-`<input id="email" {...form.register('email')} />`. `register()` (from `@pyreon/form`) returns its own `id`, which `labelProps()` and focus-on-error use, so in either order something misses the field (spread last: your `<label for>`; `id` last: `labelProps().for` and `focusFirstError`). The error's `aria-describedby` names the error element and is unaffected. No runtime warning is possible on a spread. Drop the `id` and label with `<label {...form.labelProps('email')}>`. Lint: `pyreon/no-id-with-register-spread`.
+`<input id="email" {...form.register('email')} />`. `register()` (from `@pyreon/form`) returns its own `id`, which `labelProps()` and focus-on-error use, so in either order something misses the field (spread last: your `<label for>`; `id` last: `labelProps().for` and `focusFirstError`). The error's `aria-describedby` names the error element and is unaffected. No runtime warning is possible on a spread. Drop the `id` and label with `<label {...form.labelProps('email')}>`. A `name` BEFORE the spread is reported too: `register()` returns a `name` accessor, so yours is lost (in a form that is not `<Form of>` the input then has no name). Write it after the spread. Lint: `pyreon/no-id-with-register-spread`.
 
 **Detected by:** `register-spread-with-id` — surfaced by `@pyreon/lint` / `pyreon doctor` / MCP `validate`.
 

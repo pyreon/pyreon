@@ -474,7 +474,7 @@ fired with a placeholder.
 
 Every read hook takes the args accessor first, including one for an operation
 with no parameters, where it is optional. It is how per-call request options
-reach the request — `meta` for a middleware, `headers`, `timeout`:
+reach the request — `meta` for a middleware, `headers`, `timeoutMs`:
 
 ```ts
 const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-tenant': tenant() } }))
@@ -652,7 +652,7 @@ it('shows the empty state', async () => {
   // …
 })
 it('shows the error state', async () => {
-  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delay: 50 })
+  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delayMs: 50 })
 })
 ```
 

@@ -371,7 +371,7 @@ describe('pyreon upgrade', () => {
     expect(readFileSync(join(dir, 'src', 'a.ts'), 'utf8')).toBe(source)
     const printed = log.mock.calls.map((c) => String(c[0])).join('\n')
     expect(printed).toContain('by hand: the codemods leave this place to you')
-    expect(printed).toContain('the versions are raised now')
+    expect(printed).toContain('from the new versions on')
     expect(printed).toContain('src/a.ts:4: the rewrite would delete the comment `// the address we bill`. ')
     log.mockClear()
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@pyreon/form': '0.54.0' } }))

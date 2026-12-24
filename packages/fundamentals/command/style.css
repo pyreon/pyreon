@@ -5,25 +5,25 @@
  * mirrors in right-to-left text, and it animates only when the user has not asked for reduced motion.
  */
 .pcmd {
-  --pcmd-bg: Canvas;
-  --pcmd-fg: CanvasText;
-  --pcmd-muted: color-mix(in srgb, CanvasText 62%, Canvas);
-  --pcmd-border: color-mix(in srgb, CanvasText 18%, Canvas);
-  --pcmd-active-bg: color-mix(in srgb, Highlight 16%, Canvas);
-  --pcmd-mark: color-mix(in srgb, Highlight 30%, Canvas);
-  --pcmd-radius: 12px;
-  --pcmd-width: min(640px, calc(100vw - 32px));
-  --pcmd-list-height: min(420px, 60vh);
+  --pyreon-command-bg: var(--pyreon-bg, Canvas);
+  --pyreon-command-fg: var(--pyreon-fg, CanvasText);
+  --pyreon-command-muted: var(--pyreon-muted, color-mix(in srgb, var(--pyreon-command-fg) 62%, var(--pyreon-command-bg)));
+  --pyreon-command-border: var(--pyreon-border, color-mix(in srgb, var(--pyreon-command-fg) 18%, var(--pyreon-command-bg)));
+  --pyreon-command-active-bg: color-mix(in srgb, var(--pyreon-accent, Highlight) 16%, var(--pyreon-command-bg));
+  --pyreon-command-mark: color-mix(in srgb, var(--pyreon-accent, Highlight) 30%, var(--pyreon-command-bg));
+  --pyreon-command-radius: var(--pyreon-radius, 12px);
+  --pyreon-command-width: min(640px, calc(100vw - 32px));
+  --pyreon-command-list-height: min(420px, 60vh);
 
   box-sizing: border-box;
-  inline-size: var(--pcmd-width);
+  inline-size: var(--pyreon-command-width);
   max-inline-size: 100%;
   margin: 12vh auto auto;
   padding: 0;
-  border: 1px solid var(--pcmd-border);
-  border-radius: var(--pcmd-radius);
-  background: var(--pcmd-bg);
-  color: var(--pcmd-fg);
+  border: 1px solid var(--pyreon-command-border);
+  border-radius: var(--pyreon-command-radius);
+  background: var(--pyreon-command-bg);
+  color: var(--pyreon-command-fg);
   color-scheme: light dark;
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.28);
   font: inherit;
@@ -44,7 +44,7 @@
   align-items: center;
   gap: 4px;
   padding: 8px;
-  border-block-end: 1px solid var(--pcmd-border);
+  border-block-end: 1px solid var(--pyreon-command-border);
 }
 
 .pcmd-input {
@@ -60,7 +60,7 @@
 }
 
 .pcmd-input::placeholder {
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
 }
 
 .pcmd-header:focus-within {
@@ -75,7 +75,7 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   font: inherit;
   font-size: 1.4em;
   line-height: 1;
@@ -83,8 +83,8 @@
 }
 
 .pcmd-btn:hover {
-  background: var(--pcmd-active-bg);
-  color: var(--pcmd-fg);
+  background: var(--pyreon-command-active-bg);
+  color: var(--pyreon-command-fg);
 }
 
 .pcmd-btn:focus-visible {
@@ -102,7 +102,7 @@
 }
 
 .pcmd-list {
-  max-block-size: var(--pcmd-list-height);
+  max-block-size: var(--pyreon-command-list-height);
   overflow: auto;
   padding: 6px;
   overscroll-behavior: contain;
@@ -110,7 +110,7 @@
 
 .pcmd-heading {
   padding: 8px 10px 4px;
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   font-size: 0.8em;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -129,11 +129,11 @@
 }
 
 .pcmd-item[data-active] {
-  background: var(--pcmd-active-bg);
+  background: var(--pyreon-command-active-bg);
 }
 
 .pcmd-item[data-disabled] {
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   cursor: default;
 }
 
@@ -165,12 +165,12 @@
 
 .pcmd-subtitle,
 .pcmd-reason {
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   font-size: 0.85em;
 }
 
 .pcmd-mark {
-  background: var(--pcmd-mark);
+  background: var(--pyreon-command-mark);
   color: inherit;
   border-radius: 2px;
 }
@@ -178,23 +178,23 @@
 .pcmd-kbd {
   flex: none;
   padding: 1px 6px;
-  border: 1px solid var(--pcmd-border);
+  border: 1px solid var(--pyreon-command-border);
   border-radius: 5px;
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   font: inherit;
   font-size: 0.8em;
 }
 
 .pcmd-chevron {
   flex: none;
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
 }
 
 .pcmd-empty,
 .pcmd-loading,
 .pcmd-error {
   padding: 16px;
-  color: var(--pcmd-muted);
+  color: var(--pyreon-command-muted);
   text-align: center;
 }
 
@@ -202,16 +202,16 @@
   display: block;
   margin: 8px auto 0;
   padding: 4px 12px;
-  border: 1px solid var(--pcmd-border);
+  border: 1px solid var(--pyreon-command-border);
   border-radius: 8px;
   background: transparent;
-  color: var(--pcmd-fg);
+  color: var(--pyreon-command-fg);
   font: inherit;
   cursor: pointer;
 }
 
 .pcmd-retry:hover {
-  background: var(--pcmd-active-bg);
+  background: var(--pyreon-command-active-bg);
 }
 
 .pcmd-retry:focus-visible {

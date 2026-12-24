@@ -271,16 +271,16 @@ const SlowAccordion = kinetic('div').collapse({ transition: 'height 500ms ease-i
 | `show` | `() => boolean` | — | Reactive accessor for expanded/collapsed state |
 | `transition` | `string` | `"height 300ms ease"` | CSS transition for the height animation |
 | `appear` | `boolean` | `false` | Animate open on initial mount |
-| `timeout` | `number` | `5000` | Safety timeout (ms) for the animation-end fallback |
+| `timeoutMs` | `number` | `5000` | Safety timeout (ms) for the animation-end fallback |
 
 ## Stagger Mode
 
-`.stagger()` sequences a list of children — each child's animation starts `interval` ms after the previous one. The `tag` wraps the children as a container; each child is animated individually.
+`.stagger()` sequences a list of children — each child's animation starts `intervalMs` ms after the previous one. The `tag` wraps the children as a container; each child is animated individually.
 
 ```tsx
 const StaggerList = kinetic('ul')
   .preset(slideUp)
-  .stagger({ interval: 80, reverseLeave: true })
+  .stagger({ intervalMs: 80, reverseLeave: true })
 
 function Menu() {
   const open = signal(true)
@@ -294,17 +294,17 @@ function Menu() {
 }
 ```
 
-`interval` and `reverseLeave` can be set on the chain (`.stagger({ interval, reverseLeave })`) or as props on the rendered component:
+`intervalMs` and `reverseLeave` can be set on the chain (`.stagger({ intervalMs, reverseLeave })`) or as props on the rendered component:
 
 | Prop / option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `show` | `() => boolean` | — | Reactive accessor controlling all children |
-| `interval` | `number` | `50` | Delay (ms) between each child's animation start |
+| `intervalMs` | `number` | `50` | Delay (ms) between each child's animation start |
 | `reverseLeave` | `boolean` | `false` | Reverse the stagger order on leave (last in, first out) |
 | `appear` | `boolean` | `false` | Animate on initial mount |
-| `timeout` | `number` | `5000` | Safety timeout (ms) per child |
+| `timeoutMs` | `number` | `5000` | Safety timeout (ms) per child |
 
-Each child also receives the CSS custom properties `--stagger-index` and `--stagger-interval`, plus a computed `transition-delay`, so you can reference the stagger position from your own CSS if needed.
+Each child also receives the CSS custom properties `--pyreon-kinetic-index` and `--pyreon-kinetic-interval`, plus a computed `transition-delay`, so you can reference the stagger position from your own CSS if needed.
 
 :::note{title="Stagger snapshots its children once"}
 Stagger reads its children at render time and builds one animated item per child — it does not observe later changes to the child list. For a list whose entries are **added and removed at runtime**, use [Group Mode](#group-mode) instead, which is built for keyed enter/exit.
@@ -341,7 +341,7 @@ Rows that stay are kept, not rebuilt: a reorder moves them, and each keeps its o
 | --- | --- | --- | --- |
 | `children` | `VNode[] \| (() => VNode[])` | — | Keyed children, or an accessor returning them |
 | `appear` | `boolean` | `false` | Animate the initial children on first mount |
-| `timeout` | `number` | `5000` | Safety timeout (ms) per child |
+| `timeoutMs` | `number` | `5000` | Safety timeout (ms) per child |
 
 :::tip
 Group mode is the runtime-list analog of stagger mode. Reach for **stagger** when the list is fixed and you want a sequenced reveal; reach for **group** when items come and go and each addition/removal should animate.
@@ -410,7 +410,7 @@ const { stage, ref, shouldMount, complete } = useTransitionState({
 
 ### `useAnimationEnd`
 
-Listens for `transitionend` / `animationend` on an element while `active` is true, and calls `onEnd` exactly once when the animation finishes — or after `timeout` ms as a safety fallback if the event never fires. It ignores events bubbling from child elements.
+Listens for `transitionend` / `animationend` on an element while `active` is true, and calls `onEnd` exactly once when the animation finishes — or after `timeoutMs` as a safety fallback if the event never fires. It ignores events bubbling from child elements.
 
 ```tsx
 import { createRef } from '@pyreon/core'
@@ -421,7 +421,7 @@ const box = createRef<HTMLElement>() // <div ref={box}>
 useAnimationEnd({
   ref: box,
   active: () => stage() === 'entering' || stage() === 'leaving',
-  timeout: 5000,
+  timeoutMs: 5000,
   onEnd: () => complete(),
 })
 ```
@@ -431,7 +431,7 @@ useAnimationEnd({
 | `ref` | `Ref<HTMLElement>` | — | Ref to the element to watch |
 | `active` | `() => boolean` | — | Reactive accessor — listen only while true |
 | `onEnd` | `() => void` | — | Called once when the animation finishes (or on timeout) |
-| `timeout` | `number` | `5000` | Safety timeout (ms) — guards against a never-firing event |
+| `timeoutMs` | `number` | `5000` | Safety timeout (ms) — guards against a never-firing event |
 
 ## Transition Stages
 
@@ -470,12 +470,12 @@ function kinetic<Tag extends string>(tag: Tag): KineticComponent<Tag, 'transitio
 | `.enterClass({ active, from, to })` | same mode | Set enter classes (`enter` / `enterFrom` / `enterTo`) |
 | `.leaveClass({ active, from, to })` | same mode | Set leave classes (`leave` / `leaveFrom` / `leaveTo`) |
 | `.on(callbacks)` | same mode | Attach lifecycle callbacks |
-| `.config(opts)` | same mode | Set mode-specific options (`appear`, `unmount`, `timeout`, `transition`, `interval`, `reverseLeave`) |
+| `.config(opts)` | same mode | Set mode-specific options (`appear`, `unmount`, `timeoutMs`, `transition`, `intervalMs`, `reverseLeave`) |
 | `.collapse(opts?)` | `'collapse'` mode | Switch to collapse mode; `opts.transition` sets the height transition |
-| `.stagger(opts?)` | `'stagger'` mode | Switch to stagger mode; `opts.interval`, `opts.reverseLeave` |
+| `.stagger(opts?)` | `'stagger'` mode | Switch to stagger mode; `opts.intervalMs`, `opts.reverseLeave` |
 | `.group()` | `'group'` mode | Switch to keyed-list group mode |
 
-`.config(opts)` accepts only the options valid for the current mode — `{ appear, unmount, timeout }` in transition mode, `{ appear, timeout, transition }` in collapse, `{ appear, timeout, interval, reverseLeave }` in stagger, `{ appear, timeout }` in group.
+`.config(opts)` accepts only the options valid for the current mode — `{ appear, unmount, timeoutMs }` in transition mode, `{ appear, timeoutMs, transition }` in collapse, `{ appear, timeoutMs, intervalMs, reverseLeave }` in stagger, `{ appear, timeoutMs }` in group.
 
 ### Component props
 
@@ -486,10 +486,10 @@ The props a kinetic component accepts depend on its mode:
 | `show` | ✓ | ✓ | ✓ | — | Reactive `() => boolean` visibility accessor |
 | `children` | one child | content | array | keyed array / accessor | The content to animate |
 | `appear` | ✓ | ✓ | ✓ | ✓ | Animate on initial mount (default `false`) |
-| `timeout` | ✓ | ✓ | ✓ | ✓ | Safety timeout in ms (default `5000`) |
+| `timeoutMs` | ✓ | ✓ | ✓ | ✓ | Safety timeout in ms (default `5000`) |
 | `unmount` | ✓ | — | — | — | Unmount on leave vs. `display:none` (default `true`) |
 | `transition` | — | ✓ | — | — | Height transition (default `"height 300ms ease"`) |
-| `interval` | — | — | ✓ | — | Delay between children in ms (default `50`) |
+| `intervalMs` | — | — | ✓ | — | Delay between children in ms (default `50`) |
 | `reverseLeave` | — | — | ✓ | — | Reverse stagger order on leave (default `false`) |
 | `onEnter` / `onAfterEnter` / `onLeave` / `onAfterLeave` | ✓ | ✓ | ✓ | ✓ | Lifecycle callbacks |
 
@@ -520,7 +520,7 @@ For the full library see [`@pyreon/kinetic-presets`](/docs/kinetic-presets).
 | Export | Signature | Description |
 | --- | --- | --- |
 | `useTransitionState` | `({ show, appear? }) => { stage, ref, shouldMount, complete }` | Enter/leave state machine |
-| `useAnimationEnd` | `({ ref, active, onEnd, timeout? }) => void` | One-shot transition/animation-end listener with timeout fallback |
+| `useAnimationEnd` | `({ ref, active, onEnd, timeoutMs? }) => void` | One-shot transition/animation-end listener with timeout fallback |
 
 ### Types
 

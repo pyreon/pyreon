@@ -8,7 +8,7 @@
 // every warned drop asserted BY ITS MESSAGE rather than by absence.
 
 import { describe, expect, it } from 'vitest'
-import { parseRocketstyle } from '../../../../ui-system/rocketstyle/src/native-plugin/parse-rocketstyle'
+import { parseRocketstyle } from './parse-rocketstyle'
 
 const irs = (src: string) => parseRocketstyle(src).rocketstyles
 const names = (src: string) => irs(src).map((r) => r.name)

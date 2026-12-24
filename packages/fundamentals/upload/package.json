@@ -80,7 +80,7 @@
     "lint": "oxlint ."
   },
   "peerDependencies": {
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {

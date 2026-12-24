@@ -131,7 +131,7 @@ export default function InvoiceDetail() {
         <>
           <h1>Invoice not found</h1>
           <p>
-            <Link href="/app/invoices">← Back to invoices</Link>
+            <Link to="/app/invoices">← Back to invoices</Link>
           </p>
         </>
       )

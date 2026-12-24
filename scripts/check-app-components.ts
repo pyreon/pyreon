@@ -42,10 +42,10 @@ function childrenOf(node: Node): Node[] {
   return out
 }
 
-/** `x as T`, `x!`, `(x)`, `x satisfies T`: the value inside. */
+/** `x as T`, `x!`, `(x)`, `x satisfies T`, `x<T>`: the value inside. */
 function bare(node: Node): Node {
   let n = node
-  while (/^(TSAsExpression|TSNonNullExpression|TSSatisfiesExpression|TSTypeAssertion|ParenthesizedExpression)$/.test(n.type)) {
+  while (/^(TSAsExpression|TSNonNullExpression|TSSatisfiesExpression|TSTypeAssertion|TSInstantiationExpression|ParenthesizedExpression)$/.test(n.type)) {
     n = n.expression as Node
   }
 

@@ -243,7 +243,7 @@ it.each([
     'x',
   )
   const List = kinetic('div').enterClass({ active: 'is-moving', from: 'is-from' }).leaveClass({ active: 'is-moving', to: 'is-gone' }).stagger()
-  const root = render(page(h(List as never, { show, timeout: 10_000 } as never, button)))
+  const root = render(page(h(List as never, { show, timeoutMs: 10_000 } as never, button)))
   show.set(!visible)
   const el = root.querySelector('[data-t]')!
   const before = el.getAttribute('class')!

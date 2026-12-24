@@ -589,7 +589,7 @@ export interface InputAttributes extends PyreonHTMLAttributes<HTMLInputElement> 
   maxLength?: InputAttributes['maxlength']
   pattern?: string | undefined
   multiple?: boolean | undefined
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   accept?: string | undefined
   autocomplete?: string | undefined
   /** Same as `autocomplete`. */
@@ -694,7 +694,7 @@ export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaEle
   maxlength?: number | undefined
   /** Same as `maxlength`. */
   maxLength?: TextareaAttributes['maxlength']
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   autoFocus?: boolean | undefined
   form?: string | undefined
   wrap?: 'hard' | 'soft' | 'off' | undefined
@@ -713,7 +713,7 @@ export interface SelectAttributes extends PyreonHTMLAttributes<HTMLSelectElement
   disabled?: boolean | (() => boolean) | undefined
   required?: boolean | (() => boolean) | undefined
   multiple?: boolean | undefined
-  name?: string | undefined
+  name?: string | (() => string | undefined) | undefined
   size?: number | undefined
   form?: string | undefined
   autoFocus?: boolean | undefined
@@ -776,7 +776,7 @@ export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
   alt?: string | (() => string) | undefined
   width?: number | string | (() => number | string) | undefined
   height?: number | string | (() => number | string) | undefined
-  loading?: 'lazy' | 'eager' | undefined
+  loading?: 'lazy' | 'eager' | (() => 'lazy' | 'eager') | undefined
   decoding?: 'auto' | 'async' | 'sync' | undefined
   crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
   /** Same as `crossorigin`. */
@@ -788,7 +788,7 @@ export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
   /** Same as `srcset`. */
   srcSet?: ImgAttributes['srcset']
   sizes?: string | (() => string) | undefined
-  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  fetchpriority?: 'high' | 'low' | 'auto' | (() => 'high' | 'low' | 'auto' | undefined) | undefined
   /** Same as `fetchpriority`. */
   fetchPriority?: ImgAttributes['fetchpriority']
   ismap?: boolean | undefined

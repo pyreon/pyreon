@@ -5,8 +5,9 @@ import { signal } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import type { PersistQueryClientOptions } from '@tanstack/query-persist-client-core'
 import { IsRestoringContext } from './is-restoring'
+import { _mountClient } from './mounted-clients'
 import { persistQueryClient } from './persist-mutations'
-import { QueryClientContext } from './query-client'
+import { _provideClient } from './query-client'
 
 export interface PersistQueryClientProviderProps {
   /** The QueryClient to persist + provide. */
@@ -53,11 +54,11 @@ export interface PersistQueryClientProviderProps {
 function PersistQueryClientProvider(props: PersistQueryClientProviderProps): VNodeChild {
   const isRestoring = signal(true)
 
-  provide(QueryClientContext, props.client)
+  _provideClient(props.client)
   provide(IsRestoringContext, () => isRestoring())
 
   onMount(() => {
-    props.client.mount()
+    const unmountClient = _mountClient(props.client)
     let cancelled = false
     isRestoring.set(true)
 
@@ -99,13 +100,11 @@ function PersistQueryClientProvider(props: PersistQueryClientProviderProps): VNo
     return () => {
       cancelled = true
       unsubscribe()
-      props.client.unmount()
+      unmountClient()
     }
   })
 
-  const ch = props.children
-
-  return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNodeChild
+  return props.children
 }
 
 // Marked native — provide() + onMount() must run in Pyreon's setup frame under

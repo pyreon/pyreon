@@ -159,7 +159,7 @@ describe('createCalendar', () => {
     expect(cal.announcement()).toBe('')
     cal.next()
     expect(cal.announcement()).toBe('December 2026, Month')
-    scope.stop()
+    scope.dispose()
   })
 
   it('the messages follow the locale and the app\'s own translations when they change', () => {

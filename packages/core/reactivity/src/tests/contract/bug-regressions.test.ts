@@ -77,9 +77,9 @@ describe('B2 — the first read of a stale computed re-queues the reader (extra 
 describe('B3 — the nested duplicate first run (B2) leaks an inner effect', () => {
   // The duplicate run happens NESTED inside the first run; both create an
   // inner effect, and the outer keeps only the second one's list, so the
-  // first inner effect is never disposed — not on re-run, not on scope.stop().
+  // first inner effect is never disposed — not on re-run, not on scope.dispose().
   // Violates C12 (inner effects are owned and disposed).
-  test('B3: scope.stop() disposes every inner effect', () => {
+  test('B3: scope.dispose() disposes every inner effect', () => {
     const s = signal(0)
     const t = signal(0)
     const c = computed(() => s())
@@ -94,7 +94,7 @@ describe('B3 — the nested duplicate first run (B2) leaks an inner effect', () 
         })
       }),
     )
-    scope.stop()
+    scope.dispose()
     expect(t.debug().subscriberCount).toBe(0) // today: 1
   })
 })
@@ -102,7 +102,7 @@ describe('B3 — the nested duplicate first run (B2) leaks an inner effect', () 
 describe('B3 — a first run that writes what it read: the inner effects and cleanups of both runs end', () => {
   // The second run comes after the first (D9, `first-run-request.test.ts`), so
   // it ends what the first one made, like any other run.
-  test('B3: the next run ends those of the first, scope.stop() those of the second', () => {
+  test('B3: the next run ends those of the first, scope.dispose() those of the second', () => {
     const s = signal(0)
     const t = signal(0)
     const log: string[] = []
@@ -120,7 +120,7 @@ describe('B3 — a first run that writes what it read: the inner effects and cle
     )
     expect(t.debug().subscriberCount).toBe(1)
     expect(log).toEqual(['cleanup0', 'ret0'])
-    scope.stop()
+    scope.dispose()
     expect(t.debug().subscriberCount).toBe(0)
     expect(log).toEqual(['cleanup0', 'ret0', 'cleanup1', 'ret1'])
   })

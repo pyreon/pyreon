@@ -6,12 +6,8 @@
  */
 import { h } from '@pyreon/core'
 import { toast } from '@pyreon/toast'
-import { afterEach, describe, expect, it } from 'vitest'
-import { clearToasts, expectToast, findToast, getToasts } from '../toast'
-
-afterEach(() => {
-  clearToasts()
-})
+import { describe, expect, it } from 'vitest'
+import { expectToast, findToast, getToasts } from '../toast'
 
 describe('expectToast', () => {
   it('matches by substring and RegExp on message', () => {
@@ -73,7 +69,7 @@ describe('findToast', () => {
   }, 10_000)
 })
 
-describe('getToasts / clearToasts', () => {
+describe('getToasts', () => {
   it('getToasts snapshots the store with the same filters', () => {
     toast('a')
     toast.error('b')
@@ -85,10 +81,7 @@ describe('getToasts / clearToasts', () => {
     expect(getToasts({ includeExiting: true })).toHaveLength(3)
   })
 
-  it('clearToasts hard-resets the store (timers included)', () => {
-    toast('a', { duration: 60_000 })
-    toast('b')
-    clearToasts()
-    expect(getToasts()).toHaveLength(0)
+  it('no toast of another test is left (the setup file resets after each one)', () => {
+    expect(getToasts({ includeExiting: true })).toEqual([])
   })
 })

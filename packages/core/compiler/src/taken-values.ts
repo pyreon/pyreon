@@ -278,6 +278,14 @@ export class TakenValues {
     return b !== undefined && b.isFixed && !b.isShared && b.changes.length === 0
   }
 
+  /** The variable that `id` declares, when that is its only value and no other file has it. */
+  keepsValue(id: N): Binding | undefined {
+    const b = this.resolve(id.name, id.start)
+    const isOnly = this.bindings.get(id.name)?.filter((other) => other.scope === b?.scope).length === 1
+
+    return b && isOnly && b.changes.length === 0 && !this.isExported(b, id.name) ? b : undefined
+  }
+
   private change(target: N, { fn, inJsx }: Around): void {
     const { root, depth } = rootOf(target)
     if (root.type !== 'Identifier') return this.shareAll(target)

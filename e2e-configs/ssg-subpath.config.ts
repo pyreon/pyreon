@@ -2,9 +2,9 @@ import { definePlaywrightConfig } from '@pyreon/playwright-config'
 
 /**
  * SSG subpath / base-path real-Chromium gate (PR E). verify-modes
- * asserts asset URLs + RouterLink hrefs in emitted HTML carry the
+ * asserts asset URLs + Link hrefs in emitted HTML carry the
  * `/blog/` prefix; this gate asserts the RUNTIME — Chromium loads the
- * prerendered page under `/blog/`, clicks a RouterLink, and confirms
+ * prerendered page under `/blog/`, clicks a Link, and confirms
  * client-side navigation works under the base prefix.
  *
  * Served by `vite preview`, which answers a static build like a static host

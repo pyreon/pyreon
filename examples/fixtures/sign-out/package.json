@@ -1,0 +1,40 @@
+{
+  "name": "@pyreon/example-sign-out",
+  "version": "0.50.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint ."
+  },
+  "dependencies": {
+    "@pyreon/a11y": "workspace:*",
+    "@pyreon/command": "workspace:*",
+    "@pyreon/core": "workspace:*",
+    "@pyreon/head": "workspace:*",
+    "@pyreon/http": "workspace:*",
+    "@pyreon/permissions": "workspace:*",
+    "@pyreon/query": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
+    "@pyreon/router": "workspace:*",
+    "@pyreon/runtime-dom": "workspace:*",
+    "@pyreon/state-tree": "workspace:*",
+    "@pyreon/storage": "workspace:*",
+    "@pyreon/store": "workspace:*",
+    "@pyreon/sync": "workspace:*",
+    "@pyreon/toast": "workspace:*",
+    "@pyreon/upload": "workspace:*",
+    "@pyreon/zero": "workspace:*"
+  },
+  "devDependencies": {
+    "@pyreon/tsconfig": "workspace:*",
+    "@pyreon/vite-plugin": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8"
+  }
+}

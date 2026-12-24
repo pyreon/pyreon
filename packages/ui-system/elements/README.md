@@ -115,7 +115,7 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
     { id: 1, name: 'Alice' },
     { id: 2, name: 'Bob' },
   ]}
-  itemKey="id"
+  by="id"
   itemProps={(item, { first, last, odd, even, index }) => ({
     highlighted: first,
     separator: !last,
@@ -137,12 +137,12 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | `data` | `Array<string \| number \| object>` | Source data |
 | `component` | `ComponentFn` | Renders per item |
 | `valueName` | `string` | Prop name for scalar values (default `'children'`) |
-| `itemKey` | `string \| (item) => Key` | Key extractor |
+| `by` | `string \| (item) => Key` | Key extractor |
 | `itemProps` | `object \| (item, meta) => object` | Extra props injected per item |
 | `wrapComponent` | `ComponentFn` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 
-Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `itemKey` and `itemProps` callbacks.
+Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `by` and `itemProps` callbacks.
 
 ## `Iterator` — lower-level data iterator
 
@@ -196,9 +196,9 @@ const o = useOverlay({
 Built-in behaviour:
 - **Viewport-edge flipping** — automatically flips align when the content would overflow.
 - **Position-on-open** — content is anchored to the trigger the moment it opens (no scroll/resize needed).
-- **Throttled positioning** — scroll + resize listeners throttled (default `throttleDelay` 200ms).
+- **Throttled positioning** — scroll + resize listeners throttled (default `throttleMs` 200ms).
 - **ESC + click-outside** — opt-in via `closeOnEsc` / `closeOn: 'clickOutsideContent'`.
-- **Hover delay + reachable content** — `hoverDelay` debounces open/close for `openOn: 'hover'`, and the tooltip/dropdown STAYS OPEN while the pointer is over its content (the content-hover listeners re-bind as the content mounts).
+- **Hover delay + reachable content** — `hoverDelayMs` debounces open/close for `openOn: 'hover'`, and the tooltip/dropdown STAYS OPEN while the pointer is over its content (the content-hover listeners re-bind as the content mounts).
 - **Focus management** — focus returns to the opener on close (all types); `type: 'modal'` also focuses into the content on open and traps Tab / Shift+Tab (the WAI-ARIA dialog pattern).
 - **Modal overflow lock** — `type: 'modal'` ref-counts `document.body` overflow so nested modals don't double-lock.
 

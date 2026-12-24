@@ -5,7 +5,7 @@
     "SPA apps ship without hydration code": "no cell asserts the hydration runtime is ABSENT from a pure-SPA client bundle",
     "Route Groups": "no example uses a (group)/_layout directory in a built app",
     "Virtual Modules": "exercised implicitly by every build; no test imports virtual:zero/* from user code",
-    "Typed routes": "type-level unit tests only; no built example typechecks RouterLink against generated route types",
+    "Typed routes": "type-level unit tests only; no built example typechecks Link against generated route types",
     "Streaming is opt-in (`ssr: { mode: 'stream' }`)": "no e2e asserts an SSR page response is chunked / streamed",
     "Delivery polish (SSG toggles)": "no verify-modes cell toggles these SSG options",
     "ISR: tag-based invalidation + filesystem store": "revalidateTag and createFsStore have no built-server test",
@@ -28,7 +28,6 @@
     "Testing Utilities": "a test-helper API; exercised by unit tests, which is its real-world use",
     "Signed cookie sessions (`@pyreon/zero/session`)": "unit-tested only; no built server exercises signed session cookies",
     "Preview / draft mode (`@pyreon/zero/preview`)": "unit-tested only; no built server exercises preview-cookie cache bypass",
-    "Web Vitals (`@pyreon/zero/web-vitals`)": "unit-tested only; no built app reports vitals to an endpoint",
-    "Router loaders are compiled out when unused": "covered by a real Vite build inside vitest (packages/zero/zero/src/tests/router-loaders-flag.test.ts), not by an e2e spec or verify-modes cell"
+    "Web Vitals (`@pyreon/zero/web-vitals`)": "unit-tested only; no built app reports vitals to an endpoint"
   }
 }

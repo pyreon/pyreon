@@ -96,7 +96,7 @@ describe('byHand: a place left to the author', () => {
     expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('// migrated\nnext()\nmaybe()\nmaybe()\n')
     expect(written.text).toContain('src/a.ts:3: ')
     expect(written.text).toContain('src/a.ts:4: ')
-    expect(written.text).toContain('the versions are raised now')
+    expect(written.text).toContain('from the new versions on')
   })
 
   it('also for a codemod that sees the whole project: it runs last, on the text of the others', () => {
@@ -108,7 +108,7 @@ describe('byHand: a place left to the author', () => {
     expect(runCodemods(root, selected, true)[1]!.byHand).toEqual([{ path: 'src/a.ts', line: 3, message: 'after' }])
   })
 
-  it('a codemod for the whole project that fails is named, and the others are still written', () => {
+  it('a codemod for the whole project that fails stops the upgrade: with raised versions it would never run again', () => {
     write('src/a.ts', 'old()\n')
     const broken: ProjectCodemod = {
       ...typed,
@@ -116,10 +116,36 @@ describe('byHand: a place left to the author', () => {
         throw new Error('boom')
       },
     }
-    const { code, text } = run([broken, rename], { write: true })
-    expect(code).toBe(2)
-    expect(text).toContain('package.json:1: the codemod failed: boom (a-typed)')
-    expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toContain('next()')
+    const manifest = readFileSync(join(root, 'package.json'), 'utf8')
+    const { code, text } = run([broken, rename], { write: true, json: true })
+    expect(code).toBe(1)
+    expect(JSON.parse(text)).toEqual({ ok: false, reason: 'stopped', changes: [], message: 'a-typed: the codemod failed: boom. Nothing was changed. Please report it: https://github.com/pyreon/pyreon/issues' })
+    expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('old()\n')
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(manifest)
+  })
+
+  it('names each package.json of a workspace that stays on an older version', () => {
+    write('packages/a/package.json', JSON.stringify({ dependencies: { '@pyreon/core': '^0.54.0' } }))
+    write('packages/a/src/a.ts', 'old()\n')
+    write('packages/b/package.json', JSON.stringify({ dependencies: { '@pyreon/core': '^0.55.0' } }))
+    write('packages/c/package.json', JSON.stringify({ dependencies: { '@pyreon/core': 'workspace:*' } }))
+    write('packages/d/package.json', '{{#if x}}')
+    const { code, text } = run([rename], { write: true })
+    expect(code).toBe(1)
+    expect(text).toContain('not raised: ')
+    expect(text.match(/^ +packages\/.*package\.json$/gm)).toEqual(['    packages/a/package.json'])
+    expect((JSON.parse(run([rename], { json: true }).text) as { notRaised: string[] }).notRaised).toEqual(['packages/a/package.json'])
+    // Its code waits for its versions, so the same command in that folder does both.
+    expect(readFileSync(join(root, 'packages/a/src/a.ts'), 'utf8')).toBe('old()\n')
+    root = join(root, 'packages/a')
+    try {
+      const again = run([rename], { write: true })
+      expect(again.text).not.toContain('not raised')
+      expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('// migrated\nnext()\n')
+      expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('^0.55.0')
+    } finally {
+      root = join(root, '../..')
+    }
   })
 
   it('a codemod that cannot do its work in this project stops all of it: no source changes, and no version', () => {
@@ -131,7 +157,19 @@ describe('byHand: a place left to the author', () => {
         throw new UpgradeStopped('[Pyreon] install first.')
       },
     }
-    expect(() => run([rename, stopped], { write: true })).toThrow('[Pyreon] install first. Nothing was changed.')
+    const errors: string[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((text) => void errors.push(String(text)))
+    try {
+      expect(run([rename, stopped], { write: true })).toEqual({ code: 1, text: '' })
+      // A message, not a stack trace.
+      expect(errors).toEqual([expect.stringMatching(/pyreon upgrade . install first\. Nothing was changed\.$/)])
+      const { code, text } = run([rename, stopped], { write: true, json: true })
+      expect(code).toBe(1)
+      expect(JSON.parse(text)).toEqual({ ok: false, reason: 'stopped', message: 'install first. Nothing was changed.', changes: [] })
+      expect(errors).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+    }
     expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('old()\n')
     expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(manifest)
   })
@@ -175,7 +213,7 @@ describe('a file that cannot be written', () => {
     else {
       expect(text).toContain('src/a.ts:3: call next() here yourself (rename-old)')
       expect(text).toContain('does not find all of these places again')
-      expect(text).not.toContain('the versions are raised now')
+      expect(text).not.toContain('from the new versions on')
     }
     write('src/a.ts', readFileSync(join(root, 'src/a.ts'), 'utf8').replace('maybe()\n', ''))
     chmodSync(join(root, 'src/b.ts'), 0o644)

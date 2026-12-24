@@ -58,7 +58,7 @@ Open [http://localhost:3000/books](http://localhost:3000/books). The file name i
 To get there from the other pages, add a link to the navigation in `src/routes/_layout.tsx`, next to the ones that are there:
 
 ```tsx
-<Link href="/books">Books</Link>
+<Link to="/books">Books</Link>
 ```
 
 `_layout.tsx` wraps every page. It is the place for your header and footer.

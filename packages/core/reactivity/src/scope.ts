@@ -115,7 +115,7 @@ export class EffectScope {
     const prev = _sc.s
     _sc.s = this
     // `onCleanup()` called in `fn` (outside any effect it creates) belongs to
-    // THIS scope and runs on `stop()` — the same ownership rule as effects. It
+    // THIS scope and runs on `dispose()` — the same ownership rule as effects. It
     // must not inherit an enclosing effect run's window (a store first created
     // inside a component would otherwise hand its cleanups to that component)
     // nor vanish when no window is open (onCleanup inside onMount).
@@ -138,7 +138,7 @@ export class EffectScope {
   /** Register a callback to run after any reactive update in this scope. */
   addUpdateHook(fn: () => void): void {
     // Mirror `add()`'s behavior: silently no-op when scope is stopped.
-    // Without this, hooks pushed after `stop()` would leak into a freshly-
+    // Without this, hooks pushed after `dispose()` would leak into a freshly-
     // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
     // checks `_active` first), giving the caller no feedback that the
     // registration was futile.
@@ -168,7 +168,7 @@ export class EffectScope {
   }
 
   /** Dispose all tracked effects. */
-  stop(): void {
+  dispose(): void {
     if (!this._active) return
     const effects = this._effects
     if (effects) {
@@ -547,7 +547,7 @@ export function _captureOwners(): <T>(mount: () => T) => T {
  * scope.runInScope(() => {
  *   const ws = new WebSocket(url)
  *   onScopeDispose(() => ws.close())
- *   // ws.close() runs when scope.stop() is called
+ *   // ws.close() runs when scope.dispose() is called
  * })
  */
 export function onScopeDispose(fn: () => void): void {

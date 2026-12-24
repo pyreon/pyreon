@@ -17,6 +17,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _provideTransfer, type TransferPart } from '@pyreon/reactivity/internal'
 import { createRouter, RouterView, stringifyLoaderDataForScript } from '@pyreon/router'
 import { parse } from 'parse5'
 import { describe, expect, test } from 'vitest'
@@ -25,13 +26,21 @@ import { renderPage } from '../render-page'
 
 const SSR = Symbol.for('pyreon.ssr')
 
-/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
-function putStore(id: string, state: unknown): void {
+/** The active request's store registry. */
+function storeRegistry(): Map<string, unknown> {
   const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
     .__PYREON_REQUEST_REGISTRY__
-  resolve!('store')!.set(id, { state, [SSR]: true })
+
+  return resolve!('store')!
 }
 
+// The producer @pyreon/store registers when it loads.
+_provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
+
+/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
+function putStore(id: string, state: unknown): void {
+  storeRegistry().set(id, { state, [SSR]: true })
+}
 
 function rng(seed: number) {
   let s = seed >>> 0

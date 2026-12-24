@@ -252,9 +252,9 @@ describe('errors', () => {
   })
 
   it('builds typed errors from a status, a thrown value and an abort', () => {
-    expect(errorFromStatus(429, { retryAfter: '3', body: { error: 'slow' } })).toEqual({ kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfter: 3000, body: { error: 'slow' } })
+    expect(errorFromStatus(429, { retryAfter: '3', body: { error: 'slow' } })).toEqual({ kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfterMs: 3000, body: { error: 'slow' } })
     expect(errorFromStatus(422, { retryAfter: '3', body: { field: 'x' } })).toMatchObject({ retryable: false, body: { field: 'x' } })
-    expect(errorFromStatus(422)).not.toHaveProperty('retryAfter')
+    expect(errorFromStatus(422)).not.toHaveProperty('retryAfterMs')
     expect(toUploadError(new DOMException('x', 'AbortError'))).toMatchObject({ kind: 'aborted', retryable: false })
     expect(toUploadError(new Error('bug'))).toMatchObject({ kind: 'network', retryable: false, message: 'bug' })
     // A timeout (`@pyreon/http`'s TimeoutError, or AbortSignal.timeout()'s DOMException) is a retryable timeout.

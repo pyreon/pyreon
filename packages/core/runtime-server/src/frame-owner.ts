@@ -101,8 +101,8 @@ export class FrameOwner extends EffectScope {
   }
 
   /** Holds nothing of its request any more, for a computed that the application keeps. */
-  override stop(): void {
-    super.stop()
+  override dispose(): void {
+    super.dispose()
     this.request = null
     this.top = null
     this.open = null
@@ -123,7 +123,7 @@ export class FrameOwner extends EffectScope {
 function newOwner(host: FrameHost, parent: FrameOwner | null, base: number, top: Frame | null, open: Frame[] | null) {
   const owner = new FrameOwner(host.scope, parent, base, top, open)
   // Released with the request, so a computed that outlives it retains no visitor's values.
-  host.scope.add(() => owner.stop())
+  host.scope.add(() => owner.dispose())
 
   return owner
 }

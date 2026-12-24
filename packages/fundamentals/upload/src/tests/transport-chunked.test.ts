@@ -164,7 +164,7 @@ describe('chunkedTransport: a new upload against the reference handler', () => {
     serve(reference)
     const headers = vi.fn(async () => ({ authorization: 'Bearer t' }))
 
-    await chunkedTransport({ url: (f) => `${BASE}/?for=${f.id}`.replace('/?for=u1', '/'), headers, withCredentials: true, timeout: 999, chunkSize: 5 }).upload(tf(9), ctxOf())
+    await chunkedTransport({ url: (f) => `${BASE}/?for=${f.id}`.replace('/?for=u1', '/'), headers, withCredentials: true, timeoutMs: 999, chunkSize: 5 }).upload(tf(9), ctxOf())
     expect(headers).toHaveBeenCalledTimes(1)
     for (const r of xhr.requests) {
       expect(r.header('authorization')).toBe('Bearer t')
@@ -268,7 +268,7 @@ describe('chunkedTransport: failures and cancel', () => {
     })
     const e = await failure(chunkedTransport({ url: BASE, chunkSize: 10, parallel: 2 }).upload(tf(100), ctxOf()))
 
-    expect(e).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfter: 7000 })
+    expect(e).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfterMs: 7000 })
     expect(s.log.filter((l) => l.startsWith('PUT')).length).toBeLessThanOrEqual(3)
     expect(s.log.some((l) => l.endsWith('/complete'))).toBe(false)
   })

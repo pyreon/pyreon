@@ -23,14 +23,14 @@
  * for unit-test access, never re-exported from `@pyreon/zero/server`.
  */
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { applyDocumentAttrs } from '@pyreon/head/ssr'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
-import { innerPyreonOptions } from './inner-pyreon-options'
+import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
 
 /**
@@ -713,7 +713,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // the deployed server ran in development mode: dev-only diagnostics
       // on, server-action errors returning raw `err.message`. This bundle is
       // a production artifact by definition.
-      define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...options.define },
+      define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
       build: buildInnerBuildOptions(options),
     })
   } finally {
@@ -786,7 +786,7 @@ export async function materializeEntry(entryPath: string, source: string): Promi
  * content or the FULL new content, never a half-written file.
  *
  * Used for manifests that adapters consume (`_redirects`,
- * `_pyreon-ssg-paths.json`, `_pyreon-revalidate.json`, etc.). A SIGINT
+ * `_pyreon-ssg-paths.json`, etc.). A SIGINT
  * during a sequential plain-`writeFile` chain in `closeBundle` would
  * leave partial state: half the manifests pointing at the new render,
  * half the old. Atomic writes mean each manifest is independently
@@ -797,12 +797,13 @@ export async function materializeEntry(entryPath: string, source: string): Promi
  * invariants), and the rename-per-page cost on 10k-path sites would
  * be significant.
  *
+ * The temp name is random: containers that share a folder can have the same
+ * process id, and would write and rename one temp file.
+ *
  * @internal
  */
-let _atomicSeq = 0
-
 export async function writeFileAtomic(target: string, content: string | Uint8Array): Promise<void> {
-  const tmp = `${target}.tmp.${process.pid}.${++_atomicSeq}`
+  const tmp = `${target}.tmp.${randomUUID()}`
   try {
     await writeFile(tmp, content)
     await rename(tmp, target)

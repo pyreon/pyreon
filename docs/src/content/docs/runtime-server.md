@@ -123,6 +123,8 @@ The renderer walks the VNode tree recursively and handles each node type:
 
 Each `renderToString` call runs in its own `AsyncLocalStorage` store with a fresh context stack. Concurrent requests never share context frames, making it safe for multi-request server environments.
 
+A call made while a request renders or loads (an e-mail in a loader, a preview in a component) joins that request: it sees the context provided so far, the stores and the `Request`, on a context stack of its own. Such a render is not the page, so a [query](/docs/query#what-is-sent) only it reads is not sent to the browser.
+
 ```tsx
 // These two renders run concurrently -- their contexts are completely isolated
 app.get('/page-a', async (req, res) => {
@@ -210,8 +212,6 @@ The `<!--pyreon-for-->` and `<!--/pyreon-for…-->` markers bracket the list, an
 Fragments render their children without any wrapper element:
 
 ```tsx
-import { Fragment, h } from '@pyreon/core'
-
 const html = await renderToString(
   <>
     <span>a</span>
@@ -259,7 +259,7 @@ If `props.children` is explicitly provided, it is not overridden by positional c
 
 ## renderToStream
 
-Render a VNode tree to a Web-standard `ReadableStream<Uint8Array>` for progressive streaming. The chunks are UTF-8 bytes, so the stream is the body of a `Response` in Node, Bun, Deno and edge runtimes. HTML is flushed to the client as soon as each node is ready.
+Render a VNode tree to a Web-standard `ReadableStream<Uint8Array>` for progressive streaming. The chunks are UTF-8 bytes, so the stream is the body of a `Response` in Node, Bun, Deno and edge runtimes. The server sends what is ready before each part that waits, and sends a large page in batches.
 
 ### Basic Usage
 
@@ -278,7 +278,7 @@ export function handler(_req: Request): Response {
 
 The streaming renderer has three distinct behaviors depending on the node type:
 
-1. **Synchronous subtrees** -- opening tags, text content, and attributes are enqueued to the stream immediately as they are encountered
+1. **Synchronous subtrees** -- opening tags, text and attributes are collected and sent in batches of about 4 KB, and always before a part that waits
 2. **Async component boundaries** -- awaited in document order; their output is enqueued as it resolves
 3. **Suspense boundaries** -- streamed out-of-order; the fallback is emitted immediately, and the resolved children are sent later without blocking the rest of the page
 
@@ -401,7 +401,7 @@ The server does not put them inside an element that cannot hold a `<style>`, suc
 
 ```tsx
 import { renderToStream } from '@pyreon/runtime-server'
-import { h, Suspense } from '@pyreon/core'
+import { Suspense } from '@pyreon/core'
 
 async function UserData() {
   const user = await fetchUser() // takes 500ms
@@ -422,7 +422,7 @@ const stream = renderToStream(
 The stream produces chunks in this order:
 
 1. `<div><h1>Dashboard</h1>` -- immediate
-2. `<script>function __NS(s,t)&#123;...&#125;</script>` -- swap helper (first Suspense)
+2. `<script>function __NS(s,t){...}</script>` -- swap helper (first Suspense)
 3. `<!--$--><template id="pyreon-s-0"></template><p>Loading user...</p><!--/$-->` -- the fallback in its place
 4. `<p>Footer content</p></div>` -- sibling content (not blocked!)
 5. `<template id="pyreon-t-0"><div class="user">Alice</div></template>` -- resolved content
@@ -498,7 +498,7 @@ function Card(props) {
 }
 ```
 
-`statics` is the array of literal HTML chunks (`statics.length === holes.length + 1`); each hole is PRE-STRINGIFIED by `_esc`/`_escSole`/`_ssrAttr` before `_ssr` ever sees it, so the concatenation itself does one type check per hole rather than a full `renderNode` dispatch. The whole family — `_esc` (a text-position value), `_escSole` (the same, for an element's SOLE child, which additionally elides the `<!--$-->…<!--/$-->` hydration-range markers the general path would add — see [Runtime-DOM's hydration adoption](/docs/runtime-dom#reactive-children-adopt-the-server-dom-they-dont-rebuild-it)), `_ssrAttr`/`_ssrAttrGen`/`_ssrAttrUrl` (a dynamic attribute fragment), `_ssrChildren`/`_ssrItem`/`_ssrForKeyed` (list rendering), `_ssrNode` (a nested VNode), `_ssrDeferred` (a Suspense-deferred fragment) — is engineered to be **byte-identical** to what the general `h()`-path renderer would have produced for the same input: `_esc` matches `renderNode`'s per-value output exactly, and `_ssrAttr` is `renderProp` called verbatim (the very same function the general element-attribute path uses), including its URL-injection guard, `cx()`/style-object normalization, and boolean/aria rules.
+`statics` is the array of literal HTML chunks (`statics.length === holes.length + 1`); each hole is PRE-STRINGIFIED by `_esc`/`_escSole`/`_ssrAttr` before `_ssr` ever sees it, so the concatenation itself does one type check per hole rather than a full `renderNode` dispatch. The whole family — `_esc` (a text-position value), `_escSole` (the same, for an element's SOLE child, which additionally elides the `<!--$-->…<!--/$-->` hydration-range markers the general path would add — see [Runtime-DOM's hydration adoption](/docs/runtime-dom#reactive-children-adopt-the-server-dom-they-dont-rebuild-it)), `_ssrAttr`/`_ssrAttrGen`/`_ssrAttrUrl` (a dynamic attribute fragment), `_ssrChildren`/`_ssrItem`/`_ssrForKeyed` (list rendering), `_ssrNode` (a nested VNode), `_ssrDeferred` (an element that is rendered where it is placed) — is engineered to be **byte-identical** to what the general `h()`-path renderer would have produced for the same input: `_esc` matches `renderNode`'s per-value output exactly, and `_ssrAttr` is `renderProp` called verbatim (the very same function the general element-attribute path uses), including its URL-injection guard, `cx()`/style-object normalization, and boolean/aria rules.
 
 This is default-on in `@pyreon/vite-plugin` and requires no application code changes — you'll see the `_ssr*` imports if you read compiled server output or a server-side stack trace, but you never call them directly. A subtree that doesn't qualify (contains a component, a spread on a non-root element, etc.) falls back to the ordinary `h()` render path exactly as on the client, with identical output either way.
 
@@ -656,7 +656,7 @@ The `class` attribute accepts three formats:
 **Object (truthy keys included):**
 
 ```tsx
-<div class={{ active: true, hidden: false, bold: 1 }} />
+<div class={{ active: true, hidden: false, bold: true }} />
 // => '<div class="active bold"></div>'
 ```
 
@@ -1229,7 +1229,7 @@ SVG keeps the capital letters of some names, and browsers ignore any other spell
 SVG's presentation attributes are named like CSS properties, with dashes. Write them that way (`stroke-width`), as the JSX types do. The server also takes the camelCase spelling, except on a custom element, where `strokeWidth` is a name like any other:
 
 ```tsx
-<path strokeWidth={2} strokeLinecap="round" textAnchor="middle" />
+h('path', { strokeWidth: 2, strokeLinecap: 'round', textAnchor: 'middle' })
 // => <path stroke-width="2" stroke-linecap="round" text-anchor="middle"></path>
 ```
 

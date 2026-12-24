@@ -48,10 +48,13 @@ import {
   _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
+import { type Field, keepField, shows, writeProp } from './compat-field'
+import { COMPONENT, EMPTY, FOREIGN, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
+import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endRun, run, startHooks } from './compat-run'
-import { keepsItself, type LiveFragment } from './live-fragment'
+import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
-import { applyProp } from './props'
+import { clearContent } from './portal-targets'
 import { releaseRef } from './teardown'
 
 type Cleanup = () => void
@@ -175,6 +178,8 @@ export interface CompatState {
 }
 
 const ALWAYS: CompatState = { value: 1 }
+/** An answer that a body waited for asks for the run: nothing it reads has changed. */
+export const ANSWER: CompatState = { value: 1 }
 
 /** One component at one position, from mount to unmount. */
 export class CompatInstance {
@@ -196,7 +201,14 @@ export class CompatInstance {
   above: ((err: unknown) => boolean) | null = null
   /** Set by a hook that threw to stop the body: what was shown stays, or is what the hook put into `out`. */
   waits = false
-  /** @internal The pass that rendered it last. */
+  /**
+   * @internal The promises that `use` got, by their order in the body. A body that makes them itself makes new ones in every run: a
+   * run that only an answer started gets these. The server marks where the content of a component that has them starts and ends.
+   */
+  asks: PromiseLike<unknown>[] | null = null
+  /** @internal Tells the `<Suspense>` above that this one waits no longer. */
+  wait: Cleanup | undefined = undefined
+  /** @internal The pass that rendered it last. On a server: how often a state made it ask its promises anew. */
   pass = 0
   /** What it shows. */
   out: VNodeChild = null
@@ -295,7 +307,9 @@ function rerender(x: CompatInstance, [parent, anchor]: Place): void {
     })
     endRun(x, hooks, error !== undefined)
     if (error) return fail(x, error.err)
-    patchKids(x.slot, rootKids(x.out), parent, anchor)
+    const { t } = x.slot
+    if (!t) patchKids(x.slot, rootKids(x.out), parent, anchor)
+    else if (!x.waits) t()
     settle(x)
   })
 }
@@ -322,6 +336,7 @@ export function compatComponent(render: Render, given = false): ComponentFn {
       x.track?.dispose()
       x.shown?.dispose()
       x.stops?.()
+      x.wait?.()
       _disposeAll(x.ends)
     }
     // The scope ends before the subtree: a parent's cleanups run before its children's.
@@ -343,28 +358,6 @@ export function compatComponent(render: Render, given = false): ComponentFn {
 
 type Place = [parent: Node, anchor: Node | null]
 
-const EMPTY = 0
-const TEXT = 1
-const LIST = 2
-const HOST = 3
-const COMPONENT = 4
-const FOREIGN = 5
-
-function kindOf(v: VNodeChild): number {
-  if (v == null || typeof v === 'boolean' || v === '') return EMPTY
-  if (typeof v === 'function') return FOREIGN
-  if (typeof v !== 'object') return TEXT
-  if (Array.isArray(v)) return LIST
-  if (!_isVNodeLike(v)) return TEXT
-  const { type } = v as VNode
-  if (typeof type === 'string') return HOST
-  if ((type as { _compat?: true })?._compat) return COMPONENT
-
-  return type === Fragment && !('_mount' in v) ? LIST : FOREIGN
-}
-
-const EVENT_RE = /^on[A-Z]/
-
 /** What the renderer sees: a Fragment that mounts itself. The server renders its `children`. */
 abstract class Live {
   static {
@@ -379,6 +372,7 @@ abstract class Live {
     parent: Node,
     anchor: Node | null,
     h: Hydrate | null,
+    ...walk: HydrateWalk | []
   ): [Cleanup, ChildNode | null]
 
   _mount(parent: Node, anchor: Node | null): Cleanup {
@@ -407,9 +401,11 @@ class Slot extends Live {
   p: Props | null = null
   /** Host: keys that go through a stable function. Foreign: the props it sees. */
   w: Props | null = null
-  /** Tells accessors that a function (or a Pyreon component's prop) changed. */
+  /** Host: tells accessors that a function changed. */
   r: Signal<number> | null = null
   h: Holes | null = null
+  /** Shows the content on the nodes the server sent. Set while the component still waits for it. */
+  t: Cleanup | null = null
 
   constructor(
     readonly up: Slot | null,
@@ -420,7 +416,11 @@ class Slot extends Live {
   }
 
   get children(): VNodeChild[] {
-    return [this.x ? this.x.out : this.v]
+    const { x } = this
+    // The server puts marks around the content of a function.
+    if (x?.asks) return [(() => x.out) as VNodeChild]
+
+    return [x ? x.out : this.v]
   }
 
   _hydrate(
@@ -428,24 +428,35 @@ class Slot extends Live {
     parent: Node,
     anchor: Node | null,
     h: Hydrate | null,
+    ...walk: HydrateWalk | []
   ): [Cleanup, ChildNode | null] {
+    const { x } = this
+    // One inside another slot is ended by that slot.
+    const end = this.up ? noop : (): void => remove(this)
+    if (x && h && walk.length && isMarked(x, node)) {
+      const close = walk[0](node)
+      if (close) return [end, keep(this, node, close, h, walk)]
+    }
     const outerHydrate = hydrate
     const outerAt = at
     hydrate = h
     at = node
     try {
       pass(() => {
-        const { x } = this
         this.o = getContextOwner()
         if (this.up && !x) fill(this, this.v, parent, anchor)
         else mountKids(this, rootKids(x ? x.out : this.v), parent, anchor)
         if (x) settle(x)
         // Without a parent slot nobody else knows where this content ends.
         if (!this.up) this.e = parent.insertBefore(document.createComment(''), at ?? anchor)
+        // The server did not wait here and marked nothing. A walk that has an element of ours removes the nodes that nobody takes.
+        if (x?.waits && at) {
+          const ours = parent.insertBefore(document.createElement('i'), at)
+          queueMicrotask(() => ours.remove())
+        }
       })
 
-      // One inside another slot is ended by that slot.
-      return [this.up ? noop : () => remove(this), at]
+      return [end, at]
     } finally {
       hydrate = outerHydrate
       at = outerAt
@@ -453,19 +464,60 @@ class Slot extends Live {
   }
 }
 
+/** Does what the server sent for `x` start at `node`, a mark? In this browser its body may not ask, when it has the answer elsewhere. */
+function isMarked(x: CompatInstance, node: ChildNode | null): node is Comment {
+  if ((node as Comment | null)?.data !== '$' || node!.nodeType !== 8) return false
+  const kind = kindOf(rootKids(x.out)[0])
+
+  return x.asks !== null || kind === TEXT || kind === HOST
+}
+
+/**
+ * The server marked where the content of `s` starts and ends: it is shown on these nodes. While the component waits they stay
+ * as they are, and they go with it. Gives back the node a walk goes on at.
+ */
+function keep(s: Slot, open: Comment, close: Comment, h: Hydrate, [, next, walking]: HydrateWalk): ChildNode | null {
+  const after = next(close.nextSibling)
+  s.o = getContextOwner()
+  s.n = open
+  s.e = close
+  s.k = []
+  s.t = () =>
+    pass(() => {
+      const parent = close.parentNode!
+      const was = walking(true)
+      s.t = s.n = s.e = null
+      try {
+        // What is left the server showed, and this browser does not.
+        clearContent(parent, s._hydrate(next(open.nextSibling), parent, close, h)[1], close)
+      } finally {
+        walking(was)
+      }
+      open.remove()
+      close.remove()
+    })
+  if (!s.x!.waits) s.t()
+
+  return after
+}
+
 /**
  * Children handed to a PYREON component. It decides when and where to show
  * them, so each mount is its own position; a new render reaches all of them.
  */
-class Hole extends Live {
+export class Hole extends Live {
   live: Set<Slot> = new Set()
+  /** Somebody took it apart, as a list does to wrap each child: that is not live, so it needs the next ones as well. */
+  taken = false
 
   constructor(public v: VNodeChild) {
     super()
   }
 
   get children(): VNodeChild[] {
-    return [this.v]
+    this.taken = true
+
+    return rootKids(this.v)
   }
 
   /** The first element shown, for a component that animates its child. */
@@ -503,19 +555,8 @@ class Hole extends Live {
       }
     }
 
-    return changed && !this.live.size
+    return changed && (this.taken || !this.live.size)
   }
-}
-
-/** The live positions in the props of a Pyreon component, and how it reads its children. */
-class Holes {
-  at: Record<string, Hole> = {}
-  /** The children, once a provider has returned them. */
-  own: Hole | null = null
-  /** Whether an effect reads them, and not only a setup. Undefined: nobody did. */
-  follows: boolean | undefined
-  /** Whether it returned them, and is no provider. */
-  once = false
 }
 
 // ─── Where a position is ─────────────────────────────────────────────────────
@@ -565,18 +606,6 @@ function nodesOf(s: Slot): Node[] {
 }
 
 // ─── Mount ───────────────────────────────────────────────────────────────────
-
-/**
- * What a component returned, or an element's children, as a list. A fragment
- * without a key is only its children here, as in React.
- */
-export function rootKids(out: VNodeChild): VNodeChild[] {
-  return kindOf(out) === LIST && ((out as VNode).key ?? null) === null ? listOf(out) : [out]
-}
-
-function listOf(v: VNodeChild): VNodeChild[] {
-  return Array.isArray(v) ? v : (v as VNode).children
-}
 
 function mountKids(s: Slot, list: VNodeChild[], parent: Node, anchor: Node | null): void {
   s.k = []
@@ -638,59 +667,12 @@ function fillHost(s: Slot, vnode: VNode, parent: Node, anchor: Node | null): voi
   attach(s)
 }
 
-/** What is read from an `<input>`, a `<textarea>` and a `<select>`. */
-interface Field extends Element {
-  value: string
-  defaultValue: string
-  checked: boolean
-  type: string
-  options: Iterable<HTMLOptionElement>
-}
-
-/** Fields with a `value` and a handler for what is typed: the position knows the value of the last render. */
-const fields = new WeakMap<Node, Slot>()
-
-/** The `value` may come with a later render. One that went is `undefined` in the last render: the text is the user's. */
-function keepField(s: Slot): void {
-  if (s.p!.value != null && s.p!.onInput) fields.set(s.n!, s)
-}
-
-/** A field shows the `value` of the last render again, whatever the user made of it. */
-export function showValue(el: Node): void {
-  const value = fields.get(el)?.p?.value
-  if (value != null && typeof value !== 'function' && !shows(el as Field, value)) writeProp(el as Field, 'value', value)
-}
-
-const isList = (el: Element, value: unknown): value is unknown[] =>
-  Array.isArray(value) && (el as Field).type === 'select-multiple'
-
-/** As in React, `1.0` in a number field is the number 1: the user may go on with `1.05`. A text is compared as one. */
-function shows(el: Field, value: unknown): boolean {
-  if (typeof value === 'number' && el.type === 'number' && el.value !== '') return +el.value === value
-
-  return (el.value as unknown) === value || (el.value === String(value) && !isList(el, value))
-}
-
-/** `applyProp`, and a list as the value of a `<select multiple>`. */
-function writeProp(el: Element, key: string, value: unknown): Cleanup | null {
-  if (key !== 'value' || !isList(el, value)) return applyProp(el, key, value)
-  for (const option of (el as Field).options) option.selected = value.some((v) => String(v) === option.value)
-
-  return null
-}
-
-/** A prop as written. A live one (a getter) is its function: it must not be read once. */
-function raw(props: Props, key: string): unknown {
-  const d = Object.getOwnPropertyDescriptor(props, key)
-
-  return d && (d.get ?? d.value)
-}
-
 /** A handler or accessor that calls the CURRENT render's function. */
 function wire(s: Slot, key: string, value: unknown): unknown {
   if (typeof value !== 'function') return value
   const now = (): unknown => (s.p ?? (s.v as VNode | null)?.props)?.[key]
-  s.w![key] = 1
+  // A Pyreon component has its props there, as they were written: frozen, or with a getter.
+  if (!s.h) s.w![key] = 1
   if (EVENT_RE.test(key)) {
     return (...args: unknown[]) => {
       try {
@@ -772,8 +754,10 @@ function convert(s: Slot, path: string, v: unknown): unknown {
     return { ...v, props: { ...props, children: convert(s, `children.${path}`, props.children) } }
   }
   const hole = holes.at[path]
+  // A live position of a component above, passed on: the one that made it keeps it up to date.
+  if (!hole && v instanceof Hole) return v
   if (!hole) return (holes.at[path] = new Hole(v as VNodeChild))
-  if (hole.set(v as VNodeChild)) s.r!.set(s.r!.peek() + 1)
+  if (hole.set(v as VNodeChild)) holes.tell(shown ? 'children' : path)
 
   return hole
 }
@@ -810,7 +794,7 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
       const { value, get } = Object.getOwnPropertyDescriptor(s.w!, 'children')!
       if (get || Array.isArray(out) || !(out === value || (out == null && value == null))) return out
       if (_isShowingChildren(type)) return (holes.own = holes.at.children ??= new Hole(value as VNodeChild))
-      if (holes.follows !== undefined) holes.once = true
+      if (holes.setup.has('children') || holes.followers.children) holes.once = true
 
       return out
     },
@@ -821,7 +805,6 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
 function foreign(s: Slot, vnode: VNode): VNode {
   const live = {}
   const holes = (s.h = new Holes())
-  s.r = signal(0)
   const props = look(s, vnode.type, componentProps(vnode))
   for (const key in props) {
     const v = raw(props, key)
@@ -832,10 +815,12 @@ function foreign(s: Slot, vnode: VNode): VNode {
         ? { value: wire(s, key, v) }
         : {
             get: () => {
-              // Not in a callback: what that reads, it reads again the next time.
-              if (key === 'children' && (_t.e || _peekCurrentHooks())) holes.follows ||= _t.e !== null
-              s.r!()
-              return s.w?.[key]
+              const value: unknown = s.w?.[key]
+              holes.follow(key)
+              if (_peekCurrentHooks()) holes.setup.add(key)
+
+              // An effect runs again with the next one. Anybody else gets the same function every time, so a listener can go.
+              return !_t.e && isPlain(key, value) ? (holes.calls[key] ??= newest(s, key, value)) : value
             },
           }),
     })
@@ -846,9 +831,18 @@ function foreign(s: Slot, vnode: VNode): VNode {
   return _createVNode(typeof type === 'function' && 'children' in props ? returning(s, type) : type, live, [], vnode.key)
 }
 
-/** Whether the page shows what a setup read, so that other children need another setup. */
-const readsOnce = (holes: Holes, was: unknown, now: unknown): boolean =>
-  (holes.once || holes.follows === false) && was !== now && !(was instanceof Hole && (Array.isArray(now) || _isVNodeLike(now)))
+/** Whether a prop needs another setup: it has changed, and the page shows what the last setup read. */
+function needsSetup(holes: Holes, key: string, was: Props, props: Props): boolean {
+  if (key === 'ref' || !(holes.stays(key) || (key === 'children' && holes.once))) return false
+  const old = raw(was, key)
+  const now = raw(props, key)
+  // A live position shows other elements by itself.
+  if (old instanceof Hole) return old.v !== now && (old.taken || !(Array.isArray(now) || _isVNodeLike(now)))
+  if (old === now) return false
+  if (EVENT_RE.test(key) && typeof now === 'function') return false
+
+  return holes.called.has(key) || !isSame(key, was[key], props[key])
+}
 
 /** Give a mounted Pyreon component its new props. False: it has to be mounted again. */
 function patchForeign(s: Slot, vnode: VNode): boolean {
@@ -857,19 +851,21 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   if (!was) return false
   const props = componentProps(vnode)
   for (const key in props) if (!(key in was)) return false
-  if (!s.h!.own) {
-    const { children } = props
-    if (typeof children === 'function' && children !== was.children) return false
-    if (readsOnce(s.h!, raw(was, 'children'), raw(props, 'children'))) return false
-  }
+  const holes = s.h!
+  const { children } = props
+  if (!holes.own && typeof children === 'function' && children !== was.children) return false
+  for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
   for (const key in was) {
     const v = raw(now, key)
-    if (v === raw(was, key) || (EVENT_RE.test(key) && typeof v === 'function')) continue
+    const old = raw(was, key)
+    if (v === old || (EVENT_RE.test(key) && typeof v === 'function')) continue
+    // The first run of a component gets live props, one with hooks a copy from then on: the same value is no change.
+    if (typeof old === 'function' && Object.getOwnPropertyDescriptor(was, key)!.get && was[key] === now[key]) continue
     // A portal's target, a list's key function: read once.
     if (typeof type !== 'function') return false
-    s.r!.set(s.r!.peek() + 1)
+    holes.tell(key)
   }
 
   return true
@@ -889,7 +885,7 @@ function drop(s: Slot): void {
   for (const child of k ?? []) drop(child)
   if (!x) c?.()
   // The cleanups had it still: an error of one goes to the boundary above.
-  s.v = s.w = s.h = s.r = s.n = s.e = s.o = null
+  s.v = s.w = s.h = s.r = s.n = s.e = s.o = s.t = null
 }
 
 function remove(s: Slot): void {
@@ -925,6 +921,8 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
       if (kind === COMPONENT && s.x && !s.x.dead) {
         s.v = v
         s.x.props = componentProps(vnode)
+        s.x.asked.push(ALWAYS)
+
         return rerender(s.x, [parent, anchor])
       }
       if (kind === FOREIGN && patchForeign(s, vnode)) return

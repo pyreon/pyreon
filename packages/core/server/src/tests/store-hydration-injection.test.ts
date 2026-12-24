@@ -1,13 +1,14 @@
 // @vitest-environment node
 /**
  * The server half of the transfer channel: `renderPage` writes the state of
- * the request's stores once the render is done. The writer walks the
- * request's store registry itself, reading each entry through a structural
- * contract (a `state` snapshot and the `ssr` option under
- * `Symbol.for('pyreon.ssr')`), so `@pyreon/store` ships none of this.
+ * the request's stores once the render is done. The writer asks the
+ * producer `@pyreon/store` registers for the request's registry and reads each
+ * entry through a structural contract (a `state` snapshot and the `ssr` option
+ * under `Symbol.for('pyreon.ssr')`).
  *
- * These specs put FAKE entries into the registry (no @pyreon/store import —
- * that would be a core→fundamentals layering violation). The store package's
+ * These specs put FAKE entries into the registry and register that producer
+ * themselves (no @pyreon/store import — that would be a core→fundamentals
+ * layering violation). The store package's
  * own tests (`stream-transfer.ssr.test.ts`) cover the real store in both modes.
  *
  * Bisect anchor: removing the transfer writer call in render-page.ts makes
@@ -15,6 +16,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _provideTransfer, _transferProducers, type TransferPart } from '@pyreon/reactivity/internal'
 import { createRouter, RouterView } from '@pyreon/router'
 import { _ssr, _ssrDeferred } from '@pyreon/runtime-server'
 import { describe, expect, test, vi } from 'vitest'
@@ -27,6 +29,9 @@ function makeRouter(routes: import('@pyreon/router').RouteRecord[], url: string)
 
 const SSR = Symbol.for('pyreon.ssr')
 
+/** The last write of a page that rendered whole. */
+const WHOLE = { complete: true, loaderData: null }
+
 /** The active request's store registry. */
 function storeRegistry(): Map<string, unknown> {
   const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
@@ -35,8 +40,14 @@ function storeRegistry(): Map<string, unknown> {
   return resolve!('store')!
 }
 
-/** Put one entry per store into the request's registry, as `@pyreon/store` does (`'legacy'`: an older store, no `ssr` key). */
+/**
+ * Put one entry per store into the request's registry, as `@pyreon/store`
+ * does, with the producer it registers when it loads (`'legacy'`: an older
+ * store, which has no `ssr` key and registers none).
+ */
 function putStores(stores: Record<string, Record<string, unknown>>, ssr: boolean | 'legacy' = true): void {
+  if (ssr === 'legacy') _transferProducers().delete('store')
+  else _provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
   for (const [id, state] of Object.entries(stores)) {
     storeRegistry().set(id, ssr === 'legacy' ? { state } : { state, [SSR]: ssr })
   }
@@ -164,8 +175,8 @@ describe('renderPage — the transfer script (server → browser state)', () => 
       const written: unknown[] = []
       const Page: ComponentFn = () => {
         storeRegistry().set('ui', { state, [SSR]: true, _initial: () => setup })
-        const write = createTransferWriter('', false)
-        const next = () => written.push(queueOf(write()).map((entry) => (entry.v as { ui: unknown }).ui))
+        const write = createTransferWriter('')
+        const next = () => written.push(queueOf(write(WHOLE)).map((entry) => (entry.v as { ui: unknown }).ui))
         next()
         next()
         // The same content in a new array: it was written, so the setup no longer answers for it.
@@ -243,10 +254,10 @@ describe('renderPage — the transfer script (server → browser state)', () => 
       const written: unknown[] = []
       const Page: ComponentFn = () => {
         putStores({ ui: { rows } })
-        const write = createTransferWriter('', false)
-        written.push(queueOf(write()), queueOf(write()))
+        const write = createTransferWriter('')
+        written.push(queueOf(write(WHOLE)), queueOf(write(WHOLE)))
         rows[0]!.name = 'b'
-        written.push(queueOf(write()))
+        written.push(queueOf(write(WHOLE)))
 
         return h('main', null, 'hi')
       }
@@ -316,6 +327,35 @@ describe('mixed versions: an @pyreon/store from before the transfer channel', ()
       expect(result.loaderScript).not.toContain('__PYREON_STORE_STATE__')
       expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
     })
+  })
+
+  test('an old snapshot that is not JSON-serializable is left out, with one error saying so', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await withOldStore({ cart: { count: 4n } }, async () => {
+        const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
+        const result = await renderPage(() => h(RouterView, null), router as never, '/')
+        if (result.kind !== 'html') throw new Error('expected html')
+        expect(result.loaderScript).toBe('')
+      })
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]?.[0])).toContain('The "store" state was left out of the page: it is not JSON-serializable.')
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test('old-style entries without the old bridge write nothing', async () => {
+    const previous = g.__PYREON_DEHYDRATE_STORES__
+    g.__PYREON_DEHYDRATE_STORES__ = undefined
+    try {
+      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(result.loaderScript).toBe('')
+    } finally {
+      g.__PYREON_DEHYDRATE_STORES__ = previous
+    }
   })
 
   test('an empty old snapshot, or a request without stores, writes nothing', async () => {

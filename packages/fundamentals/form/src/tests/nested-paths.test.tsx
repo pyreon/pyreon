@@ -74,7 +74,7 @@ describe('dot-path leaf fields — per-field validators route to the leaf', () =
 })
 
 describe('dot-path leaf fields — flat-keyed schema routes to the leaf (B1 leaf fix)', () => {
-  it('routes the leaf error to the leaf field and does NOT set a spurious submitError', async () => {
+  it('routes the leaf error to the leaf field and does NOT set a spurious error', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm<DotForm>({
       initialValues: { name: 'x', 'address.city': '', 'address.zip': '00000' },
@@ -87,8 +87,8 @@ describe('dot-path leaf fields — flat-keyed schema routes to the leaf (B1 leaf
     // routes to the LEAF field
     expect(form.fields['address.city'].error()).toBe('City is required')
     // BUG FIX: `address.city` is an exact field, so orphan detection must NOT
-    // flag it — no spurious submitError, no "matches no field" warning.
-    expect(form.submitError()).toBeUndefined()
+    // flag it — no spurious error, no "matches no field" warning.
+    expect(form.error()).toBeUndefined()
     const orphanWarned = warn.mock.calls.some((c) =>
       String(c[0]).includes('match no registered field'),
     )
@@ -104,7 +104,7 @@ describe('dot-path leaf fields — flat-keyed schema routes to the leaf (B1 leaf
       onSubmit: () => {},
     })
     expect(await form.validate()).toBe(false)
-    expect(String(form.submitError())).toContain('billing.zip')
+    expect(String(form.error())).toContain('billing.zip')
     warn.mockRestore()
   })
 

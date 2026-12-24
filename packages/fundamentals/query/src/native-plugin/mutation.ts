@@ -921,6 +921,7 @@ export const MUTATION_FIELDS: ReadonlySet<string> = new Set([
   'data',
   'error',
   'status',
+  'pending',
   'isPending',
   'isSuccess',
   'isError',
@@ -937,6 +938,7 @@ export function mutationFieldType(d: ExtDecl, property: string, callForm: boolea
       return { kind: 'union', branches: [ERROR_TYPE, { kind: 'null' }] }
     case 'status':
       return { kind: 'string' }
+    case 'pending':
     case 'isPending':
     case 'isSuccess':
     case 'isError':

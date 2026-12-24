@@ -47,8 +47,8 @@ describe('optional options accept an explicit undefined', () => {
         onClose: undefined,
         onError: undefined,
         reconnect: maybe(true),
-        reconnectDelay: maybe(1),
-        maxReconnectDelay: maybe(1),
+        reconnectDelayMs: maybe(1),
+        maxReconnectDelayMs: maybe(1),
         maxReconnectAttempts: maybe(1),
         enabled: maybe(true),
       })

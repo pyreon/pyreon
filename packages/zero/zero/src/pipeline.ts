@@ -12,7 +12,7 @@
  * the server package — and so the action / island registries it reads are
  * the same instances the user's route modules register into.
  */
-import { _holdEventStream, _openHandlerScope, type HandlerScope } from '@pyreon/runtime-server/internal'
+import { _contextOfRequest, _holdEventStream, _noteAppMiddleware, _openHandlerScope, type HandlerScope } from '@pyreon/runtime-server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
@@ -29,7 +29,7 @@ import {
   _withRequestCookies,
 } from '@pyreon/server/internal'
 import type { CreateActionMiddlewareOptions } from './actions-core'
-import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveActionOptions } from './actions-core'
+import { _actionDeclaringRoute, _createActionEndpoint, _isKnownAction, resolveActionOptions } from './actions-core'
 import { ACTION_QUERY_PARAM } from './form'
 import type { PageRequestMark } from './data-request'
 import { _endpointUrlOf, _markPageRequest } from './data-request'
@@ -38,7 +38,9 @@ import { actionGateAnswer, actionGateRequest, formGateRedirect } from './action-
 import { ACTION_ANSWER_HEADER } from './action-wire'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
+import { _createCompressionMiddleware } from './compression-middleware'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
+import { normalizedBase, stripBase, trimTrailingSlashes } from './base-path'
 import {
   createDataEndpointMiddleware,
   dataEndpointTarget,
@@ -49,6 +51,7 @@ import {
 } from './data-endpoint-middleware'
 import { createLocaleMiddleware } from './locale-negotiation'
 import { createOgImageMiddleware } from './og-route'
+import { _createSecurityMiddleware, resolveSecurity } from './security-headers'
 import { _markRouteMiddlewareRan } from './shared-cache-gate'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import type { ActionPages, EndpointKind, PipelineEndpoint } from './request-pages'
@@ -60,6 +63,7 @@ import {
   createIslandSigner,
   hasSharedIslandSecret,
 } from './server-island-token'
+import { onDemandLookup } from './route-revalidate'
 import type { RouteMiddlewareEntry, ZeroConfig } from './types'
 
 export const DATA_ENDPOINT = '/_pyreon/data'
@@ -147,8 +151,9 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
       apiPatterns.some((p) => matchApiRoute(p, pathname) !== null)
     )
   }
-  const endpoints = pipelineEndpoints(options, islandSigner)
+  const endpoints = pipelineEndpoints(options, islandSigner, isEndpoint)
   const middleware: Middleware[] = [
+    ...createAnswerSteps(config),
     _canonicalRequest((pathname) => options.proxied === true || isEndpoint(pathname)),
     // The GATE phase: everything that can refuse or redirect a request before
     // an endpoint or the render answers it.
@@ -184,7 +189,11 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
  * request to it acts for. The gate phase runs the app's and the route's
  * middleware for THAT page before `handle` runs.
  */
-function pipelineEndpoints(options: RequestPipelineOptions, islandSigner: IslandSigner): PipelineEndpoint[] {
+function pipelineEndpoints(
+  options: RequestPipelineOptions,
+  islandSigner: IslandSigner,
+  isEndpoint: RequestPipeline['isEndpoint'],
+): PipelineEndpoint[] {
   const { config, routes } = options
   const base = normalizedBase(config)
   const app: ActionPages = { routes, config, base }
@@ -194,7 +203,7 @@ function pipelineEndpoints(options: RequestPipelineOptions, islandSigner: Island
     endpoints.push({
       kind: 'api',
       pages: (_ctx, pathname) => (patterns.some((p) => matchApiRoute(p, pathname) !== null) ? [] : null),
-      handle: createApiMiddleware(options.apiRoutes),
+      handle: createApiMiddleware(options.apiRoutes, onDemandLookup(routes, config, isEndpoint)),
     })
   }
   // Server-island fragments, the single-fetch data endpoint and server
@@ -226,7 +235,7 @@ function pipelineEndpoints(options: RequestPipelineOptions, islandSigner: Island
 
         return target === null ? [] : [new URL(base + target, url.origin)]
       },
-      handle: createDataEndpointMiddleware(routes),
+      handle: createDataEndpointMiddleware(routes, base),
     },
     {
       // Route OG images for SSR/ISR routes (`GET /_zero/og/<path>.png`). `og`
@@ -257,7 +266,7 @@ function pipelineEndpoints(options: RequestPipelineOptions, islandSigner: Island
 
           return page === null ? [] : [page]
         },
-        handle: actionAnswers(createActionMiddleware(resolvedActions)),
+        handle: actionAnswers(_createActionEndpoint(resolvedActions, base)),
       },
       {
         // Page form posts (`<Form>` without JS, a route's `action` export):
@@ -279,6 +288,22 @@ function pipelineEndpoints(options: RequestPipelineOptions, islandSigner: Island
   }
 
   return endpoints
+}
+
+/**
+ * What zero does to every answer whoever builds it: `zero({ security })` and
+ * `zero({ compression })`, both on unless `false`. First in the chain, so an
+ * answer (or a failure) of any later middleware is covered. Each registers a
+ * response hook and never answers; compression's runs after the security
+ * headers are on.
+ */
+function createAnswerSteps(config: ZeroConfig): Middleware[] {
+  const plan = resolveSecurity(config)
+
+  return [
+    ...(plan === null ? [] : [_createSecurityMiddleware(plan)]),
+    ...(config.compression === false ? [] : [_createCompressionMiddleware(config.compression ?? {})]),
+  ]
 }
 
 /**
@@ -394,7 +419,7 @@ function createGatePhase({ mint, appGates, pageGates, routeAction, endpoints, ro
     // shows only its page: its own URL is `requestUrl(ctx)`.
     const sentAs = data ? [] : [sent, ..._otherSpellings(sent, kind === null || kind === 'page-action' ? routes : [], base)]
     const varies = sentAs.length > 1
-    const about = { kind, varies, missingBase: _underBase(sent, base) === sent ? '' : base }
+    const about = { kind, varies, base, missingBase: _underBase(sent, base) !== sent }
     const own = sentAs.map((url): Showing => {
       // With one form, the URL sent is the same for every page shown.
       return { url, page: null, mark: { ...about, page: url, endpointUrl: varies || pages.length === 0 ? null : sent } }
@@ -407,6 +432,7 @@ function createGatePhase({ mint, appGates, pageGates, routeAction, endpoints, ro
     const showings = kind === 'page-action' ? [...acting, ...own] : [...own, ...acting]
 
     await mint(ctx)
+    if (appGates.length > 0) _noteAppMiddleware()
     try {
       const refused = await _forEachUrl(ctx, showings.map(({ url }) => url), async (_url, index) => {
         const { url, page, mark } = showings[index] as Showing
@@ -562,6 +588,7 @@ export async function runRequestPipeline(
   let answered: Response | undefined
   try {
     answered = await scope.run(async () => {
+      _contextOfRequest(ctx)
       for (const mw of pipeline.middleware) {
         const result = await mw(ctx)
         // The cookies earlier middleware set go out with it, as in production (#5176).
@@ -582,30 +609,6 @@ export async function runRequestPipeline(
   }
 
   return scope.run(() => scope.finish(answered))
-}
-
-/**
- * `base` without its trailing slashes. A loop, not `/\/+$/`: that regex backtracks
- * quadratically on a long run of `/`, and a linear strip costs nothing.
- */
-export function trimTrailingSlashes(value: string): string {
-  let end = value.length
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end--
-  return value.slice(0, end)
-}
-
-/** `config.base` without its trailing slashes, `''` for the root. */
-function normalizedBase(config: ZeroConfig): string {
-  return config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
-}
-
-/** `pathname` with `config.base` removed when it is under it (else unchanged). */
-export function stripBase(pathname: string, config: ZeroConfig): string {
-  const base = normalizedBase(config)
-  if (!base) return pathname
-  if (pathname === base) return '/'
-
-  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
 }
 
 /**
@@ -771,6 +774,7 @@ export function createRouteMiddlewareDispatcher(
         // image) must not let a CDN replay what this request was allowed to
         // see: they read this flag and answer `private` instead.
         _markRouteMiddlewareRan(ctx)
+        _noteAppMiddleware()
         const mw = Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware]
         const answer = await _runAllMiddleware(ctx, mw, `of route "${entry.pattern}"`)
         if (answer !== undefined) return answer

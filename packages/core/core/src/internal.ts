@@ -63,4 +63,14 @@ export {
   safeAttrText,
   safeDomValue,
 } from './url-guard'
-export { _inStillIsland, _IslandIds, _nextIslandIdPrefix, _requestIdFrame, _resetIdCounter } from './unique-id'
+export {
+  _inStillIsland,
+  _IslandIds,
+  _nextIslandIdPrefix,
+  _Page,
+  _renderFrame,
+  _requestIdFrame,
+  _resetIdCounter,
+  _runsInBrowser,
+} from './unique-id'
+export { _missingLocale } from './missing-locale'

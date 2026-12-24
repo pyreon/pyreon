@@ -5,7 +5,7 @@ description: "File selection, validation, preview and upload with progress as si
 
 > **Generated** from `upload`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [upload](/docs/upload).
 
-A reactive upload queue. `createUploader({ transport })` validates files (size, type, image dimensions, magic-number sniffing, your own rule), uploads them with a concurrency limit, retries only failures a retry can fix (network, 408, 429 with Retry-After honoured, 5xx; never a 4xx), pauses, resumes, cancels and reports progress, speed and time left as signals that never go backwards and are written once per animation frame. `xhrTransport` sends with XMLHttpRequest because fetch has no upload progress; pass an `@pyreon/http` client and its base URL, headers and middleware apply. Headless `<FileDrop>` and `<FilePicker>` (keyboard operable, labelled, with a live region for refusals; SSR-safe), a form adapter and a query mutation adapter are separate entries. `chunkedTransport`, `s3Transport` (presigned single and multipart, no SDK) and `tusTransport` (tus 1.0) resume after a failure, a pause or a page reload (`createResumeStore` persists the state). `useFilePicker` and `useFileDrop` are the state of a picker and a drop zone: enter and leave are counted across children, files are judged while dragging, folders are read, paste is an option, and picking the same file twice works. `@pyreon/upload/core` has the pure parts (validation, `sniffType`, chunk planning, progress math, the error taxonomy) with no dependencies. Dispose aborts in-flight requests and removes timers, listeners and object URLs; creating anything on the server is inert. Client validation is UX: the server must check type, size and content.
+A reactive upload queue. `createUploader({ transport })` validates files (size, type, image dimensions, magic-number sniffing, your own rule), uploads them with a concurrency limit, retries only failures a retry can fix (network, 408, 429 with Retry-After honoured, 5xx; never a 4xx), pauses, resumes, cancels and reports progress, speed and time left as signals that never go backwards and are written once per animation frame. `xhrTransport` sends with XMLHttpRequest because fetch has no upload progress; pass an `@pyreon/http` client and its base URL, headers and middleware apply. Headless `<FileDrop>` and `<FilePicker>` (keyboard operable, labelled, with a live region for refusals; SSR-safe), a form adapter and a query mutation adapter are separate entries. `chunkedTransport`, `s3Transport` (presigned single and multipart, no SDK) and `tusTransport` (tus 1.0) resume after a failure, a pause or a page reload (`createResumeStore` persists the state). `useFilePicker` and `useFileDrop` are the state of a picker and a drop zone: the drag state does not flicker over children, files are judged while dragging, folders are read, paste is an option, and picking the same file twice works. `@pyreon/upload/core` has the pure parts (validation, `sniffType`, chunk planning, progress math, the error taxonomy) with no dependencies. Dispose aborts in-flight requests and removes timers, listeners and object URLs; creating anything on the server is inert. Client validation is UX: the server must check type, size and content.
 
 ## Multiplatform
 
@@ -22,8 +22,9 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Retry only what a retry can fix: network errors, timeouts, 408, 425, 429 (Retry-After in seconds or as a date) and 5xx; backoff with jitter; never a 4xx
 - Validation: size ("10 MB"), accept (MIME, wildcards, extensions), image dimensions, magic-number sniffing, custom; plain-English messages with params for i18n
 - XHR transport with real upload progress and an optional @pyreon/http client (base URL, auth headers, middleware)
-- useFilePicker (same file twice works, cancel detected) and useFileDrop (counted enter/leave, folders, paste, judged while dragging)
+- useFilePicker (same file twice works, cancel detected) and useFileDrop (no flicker over children, folders, paste, judged while dragging)
 - Dispose leaves nothing: aborts requests, clears timers and listeners, revokes object URLs; inert on the server
+- resetScope('user') cancels every upload and forgets the files and resume entries
 
 ## Complete example
 
@@ -48,7 +49,7 @@ uploader.status()   // => 'idle'
 | [`xhrTransport`](#xhrtransport-function-experimental) | function | Upload each file as one request with XMLHttpRequest and report real upload progress. |
 | [`xhrHttpTransport`](#xhrhttptransport-function-experimental) | function | The XHR transport as an `@pyreon/http` transport: it reports upload progress through `request.meta.onUploadProgress`. |
 | [`useFilePicker`](#usefilepicker-function-experimental) | function | State for a file picker: `open()`, the picked `files()` and `inputProps` for a hidden input. |
-| [`useFileDrop`](#usefiledrop-function-experimental) | function | State and handlers for a drop zone: `isOver()` (enter and leave are counted, so children do not make it flicker),… |
+| [`useFileDrop`](#usefiledrop-function-experimental) | function | State and handlers for a drop zone: `isOver()` (it follows the element entered last, so children, also replaced ones, do… |
 | [`validateFile`](#validatefile-function-experimental) | function | Check one file against `maxSize`, `minSize`, `accept`, and (asynchronously) `image` dimensions, `sniff` and `custom`. |
 | [`validateFileAsync`](#validatefileasync-function-experimental) | function | `validateFile` as a Promise, whichever way it answers. |
 | [`validateFiles`](#validatefiles-function-experimental) | function | Check a batch, one array of rejections per file, with `maxFiles` counted across the batch (and the `existing` files… |
@@ -70,7 +71,7 @@ uploader.status()   // => 'idle'
 | [`isUploadError`](#isuploaderror-function-experimental) | function | Whether a value has the shape of an `UploadError`. |
 | [`isRetryableStatus`](#isretryablestatus-function-experimental) | function | Is this HTTP status worth another attempt? 408, 425, 429 and 5xx are; other 4xx (validation, auth, size) never are. |
 | [`parseRetryAfter`](#parseretryafter-function-experimental) | function | `Retry-After` as milliseconds: whole seconds or an HTTP date; a date in the past is 0; anything else is `undefined`. |
-| [`errorFromStatus`](#errorfromstatus-function-experimental) | function | The error for a failed HTTP response: retryable by `isRetryableStatus`, with `retryAfter` and the parsed `body`. |
+| [`errorFromStatus`](#errorfromstatus-function-experimental) | function | The error for a failed HTTP response: retryable by `isRetryableStatus`, with `retryAfterMs` and the parsed `body`. |
 | [`toUploadError`](#touploaderror-function-experimental) | function | Any thrown value as an `UploadError`: an `AbortError` is `aborted`; a `TimeoutError` (`@pyreon/http`'s, or… |
 | [`defaultBackoff`](#defaultbackoff-function-experimental) | function | The delay before the next try: 500 ms doubling to a minute, with jitter between half and all of it. |
 | [`collectDropped`](#collectdropped-function-experimental) | function | The files of a drop, with folders read and flattened when the browser supports `webkitGetAsEntry`. |
@@ -82,7 +83,7 @@ uploader.status()   // => 'idle'
 | [`fingerprint`](#fingerprint-function-experimental) | function | What identifies a file across page loads: name, size, type and last-modified time. |
 | [`FileDrop`](#filedrop-function-experimental) | function | A headless drop zone: a `role="button"` element (focusable, `aria-label`, `aria-busy`, `aria-disabled`, out of the tab… |
 | [`FilePicker`](#filepicker-function-experimental) | function | A headless picker button: a native `<button type="button">` (so Enter and Space work as on any button) that opens the… |
-| [`bindFileField`](#bindfilefield-function-experimental) | function | Make an uploader's files the value of an `@pyreon/form` field (`form.fields.avatar`): the value is the list of accepted… |
+| [`bindFileField`](#bindfilefield-function-experimental) | function | Make an uploader's files the value of an `@pyreon/form` field (`bindFileField(uploader, form, 'avatar')`): the value is… |
 | [`fileValidator`](#filevalidator-function-experimental) | function | A validator for `useForm({ validators: { avatar: fileValidator({ required: "Choose a photo", rules }) } })`: the… |
 | [`uploadMutation`](#uploadmutation-function-experimental) | function | An upload as an `@pyreon/query` mutation: `useMutation(uploadMutation(uploader))`. |
 | [`UploadFile`](#uploadfile-type-experimental) | type | One item of a queue: plain data and functions that read signals. |
@@ -190,7 +191,7 @@ useFilePicker({ multiple: true }).inputProps.multiple   // => true
 (options?: { accept?, multiple?, disabled?, directories?, paste?, onDrop?, onReject? }) => FileDrop
 ```
 
-State and handlers for a drop zone: `isOver()` (enter and leave are counted, so children do not make it flicker), `isValid()` (the dragged types judged against `accept` while dragging) and `dropProps` to spread. Folders are read and flattened when the browser can; `paste: true` also takes pasted files. Accepted files go to `onDrop`, the others to `onReject`.
+State and handlers for a drop zone: `isOver()` (it follows the element entered last, so children, also replaced ones, do not make it flicker), `isValid()` (the dragged types judged against `accept` while dragging) and `dropProps` to spread. Folders are read and flattened when the browser can; `paste: true` also takes pasted files. Accepted files go to `onDrop`, the others to `onReject`.
 
 **Example**
 
@@ -560,12 +561,12 @@ parseRetryAfter('soon')   // => undefined
 (status, options?: { retryAfter?, body? }) => UploadError
 ```
 
-The error for a failed HTTP response: retryable by `isRetryableStatus`, with `retryAfter` and the parsed `body`.
+The error for a failed HTTP response: retryable by `isRetryableStatus`, with `retryAfterMs` and the parsed `body`.
 
 **Example**
 
 ```tsx
-errorFromStatus(429, { retryAfter: '3' }).retryAfter   // => 3000
+errorFromStatus(429, { retryAfter: '3' }).retryAfterMs   // => 3000
 errorFromStatus(422).retryable   // => false
 ```
 
@@ -696,10 +697,10 @@ typeof tusTransport({ endpoint: '/files' }).upload   // => 'function'
 ### `createResumeStore` `function` — **experimental**
 
 ```ts
-(storage: { getItem, setItem, removeItem }, options?: { prefix?, maxAge?, now? }) => ResumeStore
+(storage: { getItem, setItem, removeItem }, options?: { prefix?, maxAgeMs?, now? }) => ResumeStore
 ```
 
-Persist resume state in `localStorage` (or an `@pyreon/storage` adapter) so an upload continues after a page reload: pass the store as `createUploader({ resume })`. The state is saved by file fingerprint, loaded when a file is added, and cleared when the upload finishes, fails for good, or is cancelled or removed. Entries expire after `maxAge` (default 7 days); a corrupt entry is removed; a storage that throws makes saving a no-op.
+Persist resume state in `localStorage` (or an `@pyreon/storage` adapter) so an upload continues after a page reload: pass the store as `createUploader({ resume })`. The state is saved by file fingerprint, loaded when a file is added, and cleared when the upload finishes, fails for good, or is cancelled or removed. Entries expire after `maxAgeMs` (default 7 days); a corrupt entry is removed; a storage that throws makes saving a no-op.
 
 **Example**
 
@@ -767,10 +768,10 @@ typeof FilePicker   // => 'function'
 ### `bindFileField` `function` — **experimental**
 
 ```ts
-(uploader, field, options?) => () => void
+(uploader, form, name, options?) => () => void
 ```
 
-Make an uploader's files the value of an `@pyreon/form` field (`form.fields.avatar`): the value is the list of accepted `File`s; adding touches the field; the reason a file was rejected is the field's error; and resetting the form (the value goes back to empty) clears the queue. Structural: neither package imports the other. From `@pyreon/upload/form`.
+Make an uploader's files the value of an `@pyreon/form` field (`bindFileField(uploader, form, 'avatar')`): the value is the list of accepted `File`s; adding touches the field; the reason a file was rejected is the field's error; and resetting the form (the value goes back to empty) clears the queue. Structural: neither package imports the other. From `@pyreon/upload/form`.
 
 **Example**
 
@@ -818,7 +819,7 @@ typeof uploadMutation({ add: () => [] } as never).mutationFn   // => 'function'
 ### `UploadFile` `type` — **experimental**
 
 ```ts
-interface UploadFile { id; file; name; size; type; meta; status(); progress(); speed(); remaining(); error(); result(); preview(); attempt(); rejections() }
+interface UploadFile { id; file; name; size; type; meta; status(); progress(); speed(); remainingMs(); error(); result(); preview(); attempt(); rejections() }
 ```
 
 One item of a queue: plain data and functions that read signals.
@@ -834,7 +835,7 @@ const f = null as unknown as UploadFile
 ### `Uploader` `type` — **experimental**
 
 ```ts
-interface Uploader { files(); add(); remove(); clear(); start(); pause(); resume(); cancel(); retry(); progress(); status(); isUploading(); dispose() }
+interface Uploader { files(); add(); remove(); clear(); start(); pause(); resume(); cancel(); retry(); progress(); status(); pending(); dispose() }
 ```
 
 The queue returned by `createUploader`.
@@ -882,7 +883,7 @@ const rule: FileRule = { maxSize: '10 MB', accept: ['image/*'] }
 ### `UploadError` `type` — **experimental**
 
 ```ts
-interface UploadError { kind: "rejected" | "network" | "server" | "aborted" | "timeout"; message; status?; retryable; retryAfter?; body?; cause? }
+interface UploadError { kind: "rejected" | "network" | "server" | "aborted" | "timeout"; message; status?; retryable; retryAfterMs?; body?; cause? }
 ```
 
 Why an upload did not work, and whether a retry can help.
@@ -912,3 +913,5 @@ const e: UploadError = { kind: 'network', message: 'down', retryable: true }
 > **Server and SSR:** Creating an uploader, a picker or a drop zone on the server touches no browser API and starts no timer. Files only exist in the browser; `xhrTransport` fails with a clear error if it is ever called where there is no XMLHttpRequest.
 
 > **Folders and DataTransfer:** `uploader.add(dataTransfer)` takes the top-level files. To read dropped folders use `collectDropped` (what `useFileDrop` does) from the drop handler: the items are only valid while the event runs.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) cancels the uploads in flight, empties every queue without starting the files that waited, and forgets the resume entries of tus uploads. What the server has received already is the server's to clean up.

@@ -68,8 +68,9 @@ function installed(pkg: string, dirs: readonly string[]): boolean {
 }
 
 /**
- * The `window.CM` entry for the grammars the app has installed. Every grammar is an optional peer, so the entry names
- * only those that resolve — importing one that does not would fail the whole bundle for a language the app never uses.
+ * The `window.CM` entry for the grammars the app has. Those of JavaScript and JSON install with this package, the
+ * others are optional peers, so the entry names only those that resolve — importing one that does not would fail the
+ * whole bundle for a language the app never uses.
  */
 export function codeHostEntry(dirs: readonly string[]): string {
   const have = GRAMMARS.filter((g) => installed(g.pkg, dirs))

@@ -50,7 +50,6 @@ export default function Late() {
 `
 
 const config = (root: string, zero: ZeroConfig = {}) => ({
-  cacheDir: testCacheDir(),
   root,
   configFile: false as const,
   logLevel: 'error' as const,
@@ -69,7 +68,7 @@ async function buildApp(root: string, zero?: ZeroConfig): Promise<Set<string>> {
     },
   }
   const base = config(root, zero)
-  await build({ ...base, plugins: [...base.plugins, collect], build: { outDir: 'dist-one', emptyOutDir: true } })
+  await build({ cacheDir: testCacheDir(), ...base, plugins: [...base.plugins, collect], build: { outDir: 'dist-one', emptyOutDir: true } })
 
   return files
 }
@@ -180,7 +179,7 @@ describe.each([
     let server: ViteDevServer
 
     beforeAll(async () => {
-      server = await createServer({ ...config(root), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
+      server = await createServer({ cacheDir: testCacheDir(), ...config(root), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
     }, 60_000)
 
     afterAll(() => server.close())
@@ -194,6 +193,7 @@ describe.each([
 
     it('loads no package twice when `ssr.external` names one', async () => {
       const external = await createServer({
+        cacheDir: testCacheDir(),
         ...config(root),
         server: { middlewareMode: true, hmr: false, ws: false },
         appType: 'custom',

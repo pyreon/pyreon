@@ -28,6 +28,7 @@ import {
   warnMiddlewareElsewhere,
 } from './config-code'
 import { collectFileRouteModes } from './fs-router'
+import { type PageKeeper, secondCacheProblem } from './page-cache-problem'
 import type { ZeroConfig } from './types'
 
 /** A server is made by zero, or by the package below it. */
@@ -73,26 +74,19 @@ const isStatic = (config: ZeroConfig): boolean => config.mode === 'ssg' || confi
  * alike. `undefined`: zero generates it. `src/entry-server.ts` comes first. A
  * `.tsx` or `.js` file is the entry only when it certainly is a server: the
  * build ignored these names up to 0.59.0, and such a file may belong to another
- * setup. Two servers are an error in an app with a server, because only one can
- * be it. `warn` hears about a file that is not used.
+ * setup. A second server is an error in an app with a server, because only one
+ * can be it. `warn` hears about a file that is not used.
  */
 export function findServerEntry(root: string, config: ZeroConfig, warn?: Warn): string | undefined {
   const others = ['src/entry-server.tsx', 'src/entry-server.js']
     .filter((file) => existsSync(join(root, file)))
     .map((file) => ({ file, reason: whyNotServer(root, file) }))
-  const servers = others.filter(({ reason }) => reason === undefined).map(({ file }) => file)
-  if (existsSync(join(root, DEFAULT_ENTRY))) {
-    if (servers.length > 0) {
-      warn?.(
-        `[Pyreon] This app has ${servers.length + 1} server entries. zero uses ${DEFAULT_ENTRY} and not ${servers.join(' and ')}: ` +
-          'keep one and remove the other. This will be an error in 0.60.',
-      )
-    }
-
-    return DEFAULT_ENTRY
-  }
+  const servers = [
+    ...(existsSync(join(root, DEFAULT_ENTRY)) ? [DEFAULT_ENTRY] : []),
+    ...others.filter(({ reason }) => reason === undefined).map(({ file }) => file),
+  ]
   if (servers.length > 1) {
-    const text = `[Pyreon] This app has 2 server entries: ${servers.join(' and ')}. Only one can be the server: keep one and remove the other.`
+    const text = `[Pyreon] This app has ${servers.length} server entries: ${servers.join(', ')}. Only one can be the server: keep one and remove the rest.`
     if (!isStatic(config)) throw new Error(text)
     warn?.(text)
   }
@@ -197,13 +191,13 @@ function calledFromZero(node: AstNode | null, imports: ZeroImports): string | un
   return object.type === 'Identifier' && imports.get(object.name) === '*' ? property.name : undefined
 }
 
-/** Every call of zero's `createServer` in the module. */
-function serverCalls(node: unknown, imports: ZeroImports): AstNode[] {
-  if (Array.isArray(node)) return node.flatMap((item) => serverCalls(item, imports))
+/** Every call of zero's `factory` in the module. */
+function callsOf(factory: string, node: unknown, imports: ZeroImports): AstNode[] {
+  if (Array.isArray(node)) return node.flatMap((item) => callsOf(factory, item, imports))
   if (!node || typeof node !== 'object') return []
-  const inside = Object.values(node).flatMap((value) => serverCalls(value, imports))
+  const inside = Object.values(node).flatMap((value) => callsOf(factory, value, imports))
 
-  return calledFromZero(node as AstNode, imports) === 'createServer' ? [node as AstNode, ...inside] : inside
+  return calledFromZero(node as AstNode, imports) === factory ? [node as AstNode, ...inside] : inside
 }
 
 /**
@@ -264,7 +258,7 @@ function cacheOptionsIn(config: ReturnType<typeof literal>): readonly string[] |
 export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode {
   const body = statementsOf(source, file)
   const imports = importsFromZero(body)
-  const [server, second] = serverCalls(body, imports)
+  const [server, second] = callsOf('createServer', body, imports)
   const options = server && !second ? literal((server.arguments as AstNode[])[0]) : undefined
   if (!options) return { middleware: 'unknown', configMiddleware: 'unknown', isr: 'unknown' }
 
@@ -308,7 +302,7 @@ export function readEntryMiddleware(source: string, file: string): EntryMiddlewa
   const body = statementsOf(source, file)
   const imports = importsFromZero(body)
   const constants = constantsIn(body)
-  const servers = serverCalls(body, imports)
+  const servers = callsOf('createServer', body, imports)
   const called: (string | undefined)[] = []
   let open = servers.length > 1
   // A `const` can be changed after its declaration: it shows what is in it, and not that this is all.
@@ -348,11 +342,47 @@ export function readEntryMiddleware(source: string, file: string): EntryMiddlewa
   return { mayRefuse: called.some((name) => !PASSES_ON.has(name ?? '')), setsCsp: called.includes('cspMiddleware'), open }
 }
 
+/** `node` without the functions in it: what runs when the module is loaded. */
+function outsideFunctions(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(outsideFunctions)
+  if (!node || typeof node !== 'object') return node
+  if (/Function/.test((node as AstNode).type)) return null
+
+  return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, outsideFunctions(value)]))
+}
+
+/**
+ * Why the server that `source` spells out will not start: a `createISRHandler`
+ * around a server that keeps pages itself, also one in a `const` or in
+ * `wrapServer`. What the source does not say, the server says when it starts.
+ */
+export function readSecondCache(source: string, file: string): string | undefined {
+  const body = statementsOf(source, file)
+  const imports = importsFromZero(body)
+  const constants = constantsIn(body)
+  const keeperOf = (node: AstNode | undefined, seen: readonly AstNode[] = []): PageKeeper | undefined => {
+    if (!node || seen.includes(node)) return undefined
+    const follow = (next: AstNode | undefined): PageKeeper | undefined => keeperOf(next, [...seen, node])
+    if (node.type === 'Identifier') return follow(constants.get(node.name as string))
+    const name = calledFromZero(node, imports)
+    if (name === 'createServer' || name === 'createISRHandler') return name
+
+    return name === 'wrapServer' ? follow((node.arguments as AstNode[])[0]) : undefined
+  }
+  for (const { arguments: args } of callsOf('createISRHandler', outsideFunctions(body), imports)) {
+    const [inner, options] = args as AstNode[]
+    const keeper = keeperOf(inner)
+    if (keeper) return secondCacheProblem(keeper, [...(literal(options)?.props.keys() ?? [])])
+  }
+
+  return undefined
+}
+
 /** What the build found out about the functions in `zero({ … })`. */
 export interface EntryCheck {
   /** For `__ZERO_CONFIG_CODE__`. */
   code: ConfigCode
-  /** The rules that the server has to compare when it starts, by option. */
+  /** What the server has to compare when it starts, by option. */
   unknown: readonly string[]
   /** `createServer` has an ISR cache in this app. */
   cached: boolean
@@ -361,7 +391,7 @@ export interface EntryCheck {
 /**
  * The build's check of the functions in `zero({ … })` against the server entry
  * `file` in `root` (`undefined`: the generated one). `cached`: `createServer` has
- * an ISR cache in this app. Throws when the entry certainly lacks a rule; what
+ * an ISR cache in this app. Throws when the entry certainly lacks one; what
  * the source does not say is left to the server's start. `dev` prints instead.
  */
 export function checkEntry(config: ZeroConfig, root: string, file: string | undefined, cached: boolean, dev?: Warn): EntryCheck | undefined {
@@ -400,8 +430,8 @@ export async function reportBundle({ code, unknown, cached }: EntryCheck, server
   const leftOpen = (what: string): void =>
     logInfo(`[Pyreon] The build cannot tell from ${code.entry} whether ${what} of zero({ … }). The server compares when it starts, and does not start without it.`)
   if (hasServer && unknown.includes('middleware')) leftOpen('createServer gets the middleware')
-  const rules = isrNames(unknown).map((name) => `\`${name}\``)
-  if (rules.length > 0 && ((hasServer && cached) || hasIsrHandler)) leftOpen(`the ISR cache gets the ${rules.join(' and ')}`)
+  const options = isrNames(unknown).map((name) => `\`${name}\``)
+  if (options.length > 0 && ((hasServer && cached) || hasIsrHandler)) leftOpen(`the ISR cache gets the ${options.join(', ')}`)
   if (hasServer || !code.options.includes('middleware')) return
   consoleWarn(
     `[Pyreon] zero({ middleware }) in vite.config.ts does not reach the server, and ${code.entry} does not use createServer from ` +

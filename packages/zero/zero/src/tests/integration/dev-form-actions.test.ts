@@ -65,7 +65,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		const res = await devFetch(`${baseUrl}/guest?tab=1`, "no-JS form post", {
 			observe: state,
 			method: "POST",
-			headers: { ...form, accept: "text/html" },
+			headers: { ...form, origin: baseUrl, accept: "text/html" },
 			body: "name=ann",
 		});
 		expect(res.status).toBe(200);
@@ -84,7 +84,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		const res = await devFetch(`${baseUrl}/guest?_action=${ID}`, "no-JS fail", {
 			observe: state,
 			method: "POST",
-			headers: { ...form, accept: "text/html" },
+			headers: { ...form, origin: baseUrl, accept: "text/html" },
 			body: "name=",
 		});
 		expect(res.status).toBe(422);
@@ -96,7 +96,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 			observe: state,
 			method: "POST",
 			redirect: "manual",
-			headers: { ...form, accept: "text/html" },
+			headers: { ...form, origin: baseUrl, accept: "text/html" },
 			body: "name=",
 		});
 		expect(posted.status).toBe(303);
@@ -113,7 +113,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		const res = await devFetch(`${baseUrl}/guest?_action=${ID}`, "enhanced submit", {
 			observe: state,
 			method: "POST",
-			headers: { ...form, "x-zero-action": "1", accept: "application/json" },
+			headers: { ...form, origin: baseUrl, "x-zero-action": "1", accept: "application/json" },
 			body: "name=bea",
 		});
 		expect(res.status).toBe(200);
@@ -144,7 +144,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		const withAction = await devFetch(`${baseUrl}/guest`, "POST to a page with an action", {
 			observe: state,
 			method: "POST",
-			headers: { ...form, "x-zero-action": "1" },
+			headers: { ...form, origin: baseUrl, "x-zero-action": "1" },
 			body: "name=zed",
 		});
 		expect(withAction.status).toBe(200);
@@ -152,7 +152,7 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		const without = await devFetch(`${baseUrl}/`, "POST to a page without an action", {
 			observe: state,
 			method: "POST",
-			headers: form,
+			headers: { ...form, origin: baseUrl },
 			body: "name=zed",
 		});
 		expect(without.status).toBe(405);

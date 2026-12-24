@@ -27,13 +27,13 @@ export default function Home() {
         </p>
         <div class="hero-actions">
           <Link
-            href="/signup"
+            to="/signup"
             class="btn btn-primary"
           >
             Create an account
           </Link>
           <Link
-            href="/login"
+            to="/login"
             class="btn btn-secondary"
           >
             Sign in

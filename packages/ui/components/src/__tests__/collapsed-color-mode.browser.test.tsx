@@ -1,10 +1,10 @@
 /** @jsxImportSource @pyreon/core */
-import { ColorModeProvider, h, onUnmount, useColorMode, useContext, type VNodeChild } from '@pyreon/core'
+import { ColorModeProvider, h, onUnmount, useColorMode, useContext, type VNodeChild, type ColorModeInput } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { Provider } from '@pyreon/rocketstyle'
 import { _rsCollapse } from '@pyreon/runtime-dom'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
-import { context, PyreonUI, type ThemeModeInput } from '@pyreon/ui-core'
+import { context, PyreonUI } from '@pyreon/ui-core'
 import { theme } from '@pyreon/ui-theme'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Button } from '../index'
@@ -51,8 +51,8 @@ describe('the mode of a collapsed component', () => {
   })
 
   type Wrap = (child: VNodeChild) => VNodeChild
-  const ui = (props: { mode?: ThemeModeInput; inversed?: boolean; theme?: typeof theme }): Wrap => (child) => h(PyreonUI, props, child)
-  const colorMode = (mode: ThemeModeInput): Wrap => (child) => h(ColorModeProvider, { mode }, child)
+  const ui = (props: { mode?: ColorModeInput; inversed?: boolean; theme?: typeof theme }): Wrap => (child) => h(PyreonUI, props, child)
+  const colorMode = (mode: ColorModeInput): Wrap => (child) => h(ColorModeProvider, { mode }, child)
   const provider = (mode: 'light' | 'dark'): Wrap => (child) => h(Provider, { theme, mode }, child)
 
   it('the cases below can tell the modes apart, and the page is dark', () => {
@@ -92,7 +92,7 @@ describe('the mode of a collapsed component', () => {
   })
 
   it('changes with the provider, and is light without one', () => {
-    const mode = signal<ThemeModeInput>('dark')
+    const mode = signal<ColorModeInput>('dark')
     const below = mountInBrowser(h(PyreonUI, { theme, mode: () => mode() }, h(Both, null)))
     expect(modes(below.container)).toEqual(['dark', 'dark'])
     mode.set('light')

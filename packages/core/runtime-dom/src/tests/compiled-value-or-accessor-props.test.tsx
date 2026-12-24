@@ -188,7 +188,7 @@ import { h } from '@pyreon/core'
 function Page() {
   const list = signal([{ id: 1 }])
   expose(list)
-  return <TransitionGroup tag="ul" items={list} keyFn={(r) => r.id} render={(r) => h('li', { class: 'row' }, String(r.id))} />
+  return <TransitionGroup tag="ul" items={list} by={(r) => r.id} render={(r) => h('li', { class: 'row' }, String(r.id))} />
 }
 return Page`,
         { expose: (s: reactivity.Signal<{ id: number }[]>) => (list = s) },
@@ -244,7 +244,7 @@ describe('<TransitionGroup items> that is undefined at first', () => {
     const rows = reactivity.signal<{ id: number }[] | undefined>(undefined)
     const props = {
       tag: 'ul',
-      keyFn: (r: { id: number }) => r.id,
+      by: (r: { id: number }) => r.id,
       render: (r: { id: number }) => core.h('li', { class: 'row' }, String(r.id)),
     } as Record<string, unknown>
     Object.defineProperty(props, 'items', { get: () => rows(), enumerable: true, configurable: true })

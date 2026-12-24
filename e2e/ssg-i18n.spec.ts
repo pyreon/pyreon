@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test'
  * (per-locale `index.html` files at the right prefixes). This spec
  * asserts the RUNTIME contract: real Chromium loads each per-locale
  * page, runs hydration, the router matches the duplicated route record,
- * and a RouterLink click triggers client-side navigation that lands at
+ * and a Link click triggers client-side navigation that lands at
  * the right URL.
  *
  * Strategy `prefix-except-default`:
@@ -33,7 +33,7 @@ import { expect, test } from '@playwright/test'
  *      route record at the prefixed pattern AND the router's matcher
  *      finds it at request time. Hydration succeeds with no console
  *      errors.
- *   3. **Cross-locale RouterLink navigation** — clicking the home link
+ *   3. **Cross-locale Link navigation** — clicking the home link
  *      from `/de/about` does NOT do a full reload (the click is a
  *      client-side push). The current rendered nav uses unprefixed
  *      hrefs, so the click lands at `/` (the default-locale home). This
@@ -50,7 +50,7 @@ import { expect, test } from '@playwright/test'
  *     `@pyreon/zero` and translate strings. That's user-side concern;
  *     the framework's job is just to make the URL pattern AND the
  *     route record exist.
- *   - Locale-aware nav (RouterLinks that flip prefix on locale change).
+ *   - Locale-aware nav (Links that flip prefix on locale change).
  *     `prefix-except-default` doesn't currently expose route-level
  *     `meta.locale` to consumers; that's a follow-up after PR I.
  *   - Direct-link navigation — same caveat as the ssg-subpath spec.
@@ -151,7 +151,7 @@ test.describe('SSG i18n route duplication runtime', () => {
     expect(loaderData).toEqual(['/cs/posts'])
   })
 
-  test('RouterLink click from /de/about does client-side push (not full reload)', async ({
+  test('Link click from /de/about does client-side push (not full reload)', async ({
     page,
   }) => {
     // Stash a sentinel on the window — a client-side push preserves
@@ -169,7 +169,7 @@ test.describe('SSG i18n route duplication runtime', () => {
         = 'preserved'
     })
 
-    // The current nav renders unprefixed RouterLinks regardless of
+    // The current nav renders unprefixed Links regardless of
     // current locale (no locale-aware nav yet — that's a follow-up).
     // So clicking "Home" from /de/about lands at /, the default-locale
     // home. What we're testing: the click is a client-side push, the
@@ -289,5 +289,57 @@ test.describe('SSG i18n route duplication runtime', () => {
     expect(xml).toContain(
       '<xhtml:link rel="alternate" hreflang="de" href="https://example.com/de/posts/1"/>',
     )
+  })
+})
+
+/**
+ * The one locale source (`/locale-probe`): with `zero({ i18n })` the routed
+ * locale is provided to the whole app. A module-level i18n instance bound to
+ * `routeLocale`, `@pyreon/format` and `<html lang dir>` all follow the URL in
+ * the prerendered HTML, keep it through hydration, and move together on a
+ * `switchLocale`.
+ */
+test.describe('one locale source', () => {
+  const num = (locale: string) => new Intl.NumberFormat(locale).format(1234.5)
+
+  test('each locale prerenders its own <html lang>, translation and number', async ({ request }) => {
+    for (const [path, lang, text] of [
+      ['/locale-probe', 'en', `Hello|${num('en')}|en`],
+      ['/de/locale-probe', 'de', `Hallo|${num('de')}|de`],
+      ['/cs/locale-probe', 'cs', `Ahoj|${num('cs')}|cs`],
+    ] as const) {
+      const html = await (await request.get(path)).text()
+      expect(html.match(/<html[^>]*>/)?.[0], path).toContain(`lang="${lang}"`)
+      expect(html.match(/<html[^>]*>/)?.[0], path).toContain('dir="ltr"')
+      expect(html, path).toContain(`data-testid="locale-out">${text}</p>`)
+    }
+  })
+
+  test('hydration keeps the prerendered locale, and a switch moves lang, translation, number and cookie', async ({
+    page,
+  }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
+
+    await page.goto('/de/locale-probe')
+    const out = page.getByTestId('locale-out')
+    await expect(out).toHaveText(`Hallo|${num('de')}|de`)
+    // Hydrated: the switcher's handler is live (a click navigates without a reload).
+    await page.evaluate(() => {
+      ;(window as unknown as Record<string, unknown>).__pyreonLocaleSentinel = 'kept'
+    })
+    expect(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(['de', 'ltr'])
+
+    await page.getByTestId('locale-to-cs').click()
+    await expect(page).toHaveURL(/\/cs\/locale-probe$/)
+    await expect(out).toHaveText(`Ahoj|${num('cs')}|cs`)
+    await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe('cs')
+    expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).__pyreonLocaleSentinel)).toBe('kept')
+    const cookies = await page.context().cookies()
+    expect(cookies.find((c) => c.name === 'locale')).toMatchObject({ value: 'cs', sameSite: 'Lax' })
+    expect(errors).toEqual([])
   })
 })

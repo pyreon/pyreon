@@ -49,6 +49,11 @@ final class PyreonNumberTests: XCTestCase {
         XCTAssertEqual(pyreonInt(pyreonRound(Double.nan) + 1), 0)
     }
 
+    func testTextOfParts() {
+        XCTAssertEqual(pyreonText("a", "|", [1, 2].map { String($0) }.joined(separator: ","), "", "b"), "a|1,2b")
+        XCTAssertEqual(pyreonText(), "")
+    }
+
     func testChartCategoriesAndDates() {
         XCTAssertEqual(pyreonChartString(2024), "2024")
         XCTAssertEqual(pyreonChartString(2024.0), "2024")

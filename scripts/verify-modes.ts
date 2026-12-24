@@ -74,7 +74,7 @@ interface Cell {
   /**
    * Subpath / base-path setting (PR E). Forwarded to `zero({ base })` —
    * which propagates to Vite's `base` (asset URL rewriting) AND to
-   * `createRouter({ base })` (RouterLink href prefixing). Verifies the
+   * `createRouter({ base })` (Link href prefixing). Verifies the
    * end-to-end coordination across all three layers in a real build.
    * Defaults to `'/'` (no prefix).
    */
@@ -1345,6 +1345,13 @@ const MATRIX: Cell[] = [
       // Staged SSR artifact (see ssr-showcase × ssr — Bug A/C lock).
       assertFileContains(join(dist, 'client', 'index.html'), '<!--pyreon-app-->')
       assertFileExists(join(dist, 'index.js'))
+      // No route of this app has a `loader` or a `search`, so the browser gets
+      // neither part of the router. zero compiles the loaders out
+      // (`pendingMinMs` is read only where a loader renders), and the value of
+      // a `search` brings the code that reads one (the message is part of it).
+      assertClientClean(join(dist, 'client'), {
+        forbiddenSentinels: ['pendingMinMs', 'schema must be synchronous'],
+      })
     },
   },
   {
@@ -1440,40 +1447,6 @@ const MATRIX: Cell[] = [
       // were resolved.
       assertFileExists(join(dist, '404.html'))
 
-      // PR I — build-time ISR revalidate manifest. posts/[id].ts
-      // exports `revalidate = 60`; the SSG plugin emits
-      // `dist/_pyreon-revalidate.json` mapping each concrete post path
-      // to 60. Adapters consume the manifest at deploy time to wire
-      // platform-specific ISR (Vercel `output/config.json`, Cloudflare
-      // cache rules, Netlify build hooks).
-      //
-      // Bisect-verifiable: remove the `export const revalidate = 60`
-      // line from posts/[id].ts → manifest is `{}` → file isn't
-      // emitted → assertion fails. Restore → manifest contains all
-      // 3 post paths.
-      const manifestPath = join(dist, '_pyreon-revalidate.json')
-      assertFileExists(manifestPath)
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as {
-        revalidate: Record<string, number | false>
-      }
-      // posts/[id].ts has `revalidate = 60` and 3 enumerated IDs →
-      // manifest must include all three. Static routes (/, /about)
-      // have NO revalidate export → must NOT appear.
-      if (manifest.revalidate['/posts/1'] !== 60) {
-        throw new Error(
-          `expected manifest.revalidate['/posts/1'] === 60, got ${JSON.stringify(manifest.revalidate)}`,
-        )
-      }
-      if (manifest.revalidate['/posts/2'] !== 60) {
-        throw new Error(`expected /posts/2 in manifest`)
-      }
-      if (manifest.revalidate['/posts/3'] !== 60) {
-        throw new Error(`expected /posts/3 in manifest`)
-      }
-      if ('/about' in manifest.revalidate) {
-        throw new Error(`expected /about NOT in manifest (no revalidate export)`)
-      }
-
       // <Image priority> preload gate (closes #1351). The probe route
       // mounts `<Image priority>` with a responsive `srcset`; the
       // preload emit path runs at render time via `useHead`, so the
@@ -1560,7 +1533,7 @@ const MATRIX: Cell[] = [
 
   // ssr-showcase × ssg-subpath — PR E. Subpath / base-path verification.
   // Sets `zero({ base: '/blog/' })` and asserts the value flows through
-  // BOTH the Vite asset-URL rewriter AND the router's RouterLink hrefs
+  // BOTH the Vite asset-URL rewriter AND the router's Link hrefs
   // — the two coordination points that pre-PR-E were silently
   // disconnected (`zero({ base })` was a typed-but-unimplemented field;
   // `__ZERO_BASE__` was defined as a Vite global with zero consumers,
@@ -1575,7 +1548,7 @@ const MATRIX: Cell[] = [
   // `base: config.base` line in vite-plugin.ts → asset assertion fails
   // (URLs lose the prefix); revert the `createApp({ base })` plumbing
   // in entry-server.ts / client.ts / ssg-plugin.ts → router-href
-  // assertion fails (RouterLinks render `/about` not `/blog/about`).
+  // assertion fails (Links render `/about` not `/blog/about`).
   {
     example: 'ssr-showcase',
     mode: 'ssg',
@@ -1592,9 +1565,9 @@ const MATRIX: Cell[] = [
       assertFileContains(join(dist, 'index.html'), 'src="/blog/assets/')
       assertFileContains(join(dist, 'index.html'), 'href="/blog/assets/')
 
-      // RouterLink hrefs must include `/blog/` prefix — proves the SSG
+      // Link hrefs must include `/blog/` prefix — proves the SSG
       // entry's createApp call forwarded base to createRouter, AND that
-      // RouterLink correctly prepends the base when emitting hrefs.
+      // Link correctly prepends the base when emitting hrefs.
       assertFileContains(join(dist, 'about', 'index.html'), 'href="/blog/about"')
       assertFileContains(join(dist, 'about', 'index.html'), 'href="/blog/posts"')
     },
@@ -1857,8 +1830,6 @@ const MATRIX: Cell[] = [
   //   PR C: _404.tsx emits dist/404.html
   //   PR F: seoPlugin({ useSsgPaths: true }) reads the resolved-paths
   //         manifest and includes dynamic blog post URLs in sitemap.xml
-  //   PR I (M3.B follow-up): `revalidate = 3600` on `[slug].tsx` produces
-  //         per-route ISR manifest entries for every prerendered post URL
   // Uses the example's own vite.config.ts (which wires getStaticPaths +
   // seoPlugin + fontPlugin together) — see useExampleConfig: true.
   {
@@ -1892,18 +1863,6 @@ const MATRIX: Cell[] = [
       assertFileContains(sitemapPath, '/blog/welcome')
       assertFileContains(sitemapPath, '/blog/why-signals')
       assertFileContains(sitemapPath, '/blog/static-vs-ssr')
-
-      // PR I (M3.B) — `revalidate = 3600` on [slug].tsx produces a
-      // manifest entry per prerendered post. The `vercelRevalidateHandler`
-      // at `api/_pyreon-revalidate.ts` validates incoming webhook
-      // requests against this manifest (it's the path allowlist).
-      // Pre-fix (no `revalidate` export): manifest is absent OR empty.
-      // Post-fix: every dynamic blog post URL gets a 3600s TTL entry.
-      const revalidatePath = join(dist, '_pyreon-revalidate.json')
-      assertFileExists(revalidatePath)
-      assertFileContains(revalidatePath, '"/blog/welcome": 3600')
-      assertFileContains(revalidatePath, '"/blog/why-signals": 3600')
-      assertFileContains(revalidatePath, '"/blog/static-vs-ssr": 3600')
 
       // PR F cleanup — the manifest is an internal artifact and must
       // NOT ship to the static host (no `_pyreon-ssg-paths.json` in dist).

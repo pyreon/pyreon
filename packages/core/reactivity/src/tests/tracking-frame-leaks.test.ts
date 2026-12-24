@@ -103,7 +103,7 @@ describe('no tracking-frame leak into the enclosing run', () => {
     let runs = 0
     effect(() => {
       runs++
-      if (go() === 1) scope.stop()
+      if (go() === 1) scope.dispose()
     })
     go.set(1)
     expect(runs).toBe(2)

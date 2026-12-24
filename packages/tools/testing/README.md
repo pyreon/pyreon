@@ -89,31 +89,38 @@ Run the suite with `--expose-gc` (`execArgv: ['--expose-gc']` in the vitest conf
 
 ## Library helpers (subpaths)
 
-Seven subpaths kill the provider/setup boilerplate for code built on Pyreon's libraries. Each is gated on its **optional peer** (`@pyreon/testing/form` needs `@pyreon/form` installed, etc.) — the main entry stays dependency-light. Every render harness takes a `wrapper` option so providers compose (theme + router + query together); there is deliberately no mega `renderApp`.
+Six subpaths kill the provider/setup boilerplate for code built on Pyreon's libraries. Each is gated on its **optional peer** (`@pyreon/testing/form` needs `@pyreon/form` installed, etc.) — the main entry stays dependency-light. What a tree needs around it goes into one list, `render(ui, { wrap: [...] })`, the first one outermost. An entry is what a `withX()` helper returns, or a function of your own: `(children) => <Providers>{children}</Providers>`. `renderHook` takes `wrap` too.
 
 | Subpath | API | Peer |
 | --- | --- | --- |
 | `/form` | `renderForm` (headless `useForm` harness: `fill`/`submit`), `fillForm`/`submitForm` (rendered forms, by accessible label), `expectForm` (`toBeValid`/`toHaveFieldError`/`toBeDirty`/`toHaveValues`, …) | `@pyreon/form` |
-| `/ui` | `renderWithTheme` (PyreonUI wrap + reactive `setMode`), `expectComputedStyle` (normalized computed-style assertion), `normalizeCssValue` | `@pyreon/ui-core` |
-| `/router` | `renderWithRouter` (async — initial route SETTLED: lazy components + loaders pre-resolved; `navigate()` resolves after commit; a `'memory'` router by default, so tests never touch `location` — pass `mode: 'hash'` or `'history'` for code that reads the URL), `expectRouter` (`toBeAt('/posts/:id')` — pattern or concrete path) | `@pyreon/router` |
-| `/store` | `installStoreReset` (afterEach `resetAllStores`), `withFreshStore` (scoped fresh singleton), re-exported `resetStore`/`resetAllStores` | `@pyreon/store` |
-| `/i18n` | `renderWithI18n` (I18nProvider wrap + reactive `setLocale` + bound `t()`) | `@pyreon/i18n` |
-| `/toast` | `expectToast`/`findToast`/`getToasts`/`clearToasts` (store-level — headless or with a mounted `<Toaster>`) | `@pyreon/toast` |
-| `/query` | `renderWithQueryClient` + `createTestQueryClient` (fresh isolated client, retry off, `gcTime: Infinity`) + `setQueryData` passthrough | `@pyreon/query` |
+| `/ui` | `withTheme` (PyreonUI + reactive `setMode`), `expectComputedStyle` (normalized computed-style assertion), `normalizeCssValue` | `@pyreon/ui-core` |
+| `/router` | `withRouter` (async — initial route SETTLED: lazy components + loaders pre-resolved; `navigate()` resolves after commit; a `'memory'` router by default, so tests never touch `location` — pass `mode: 'hash'` or `'history'` for code that reads the URL), `expectRouter` (`toBeAt('/posts/:id')` — pattern or concrete path) | `@pyreon/router` |
+| `/i18n` | `withI18n` (I18nProvider + reactive `setLocale` + bound `t()`) | `@pyreon/i18n` |
+| `/toast` | `expectToast`/`findToast`/`getToasts` (store-level — headless or with a mounted `<Toaster>`) | `@pyreon/toast` |
+| `/query` | `withQueryClient` + `createTestQueryClient` (fresh isolated client, retry off, `gcTime: Infinity`) | `@pyreon/query` |
 
 ```tsx
 import { renderForm, expectForm } from '@pyreon/testing/form'
-import { renderWithRouter, expectRouter } from '@pyreon/testing/router'
+import { withRouter, expectRouter } from '@pyreon/testing/router'
+import { withQueryClient } from '@pyreon/testing/query'
+import { render } from '@pyreon/testing'
 
 const { form, fill, submit } = renderForm(() => useForm({ initialValues: { email: '' }, onSubmit }))
 fill({ email: 'ada@lovelace.dev' })
 await submit()
 expectForm(form).toBeValid()
 
-const { router, navigate } = await renderWithRouter(null, { routes, route: '/posts/1' })
-expectRouter(router).toBeAt('/posts/:id')
-await navigate('/posts/2') // settles guards + loaders + DOM before resolving
+const app = await withRouter({ routes, route: '/posts/1' })
+const query = withQueryClient()
+render(null, { wrap: [app, query] }) // `null`: the routes alone; or your app shell
+expectRouter(app.router).toBeAt('/posts/:id')
+await app.navigate('/posts/2') // settles guards + loaders + DOM before resolving
 ```
+
+### Nothing is left for the next test
+
+`@pyreon/testing/vitest` in `setupFiles` unmounts every tree after each test and then runs `resetScope('test')` (from `@pyreon/reactivity`). Every loaded Pyreon package forgets its state: stores, state-tree hooks, query clients, toasts, permissions, storage it wrote, requests in flight, the clock and the locale of `@pyreon/ambient/testing`. State of your own joins with `registerReset(() => recent.set([]))`.
 
 Honest limit: `expectComputedStyle` normalizes through the engine's computed-style serialization — full color canonicalization needs a real browser; happy-dom's `getComputedStyle` is partial, so class-based computed-style assertions belong in `*.browser.test.tsx`.
 

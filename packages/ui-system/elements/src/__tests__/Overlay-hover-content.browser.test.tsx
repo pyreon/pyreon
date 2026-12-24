@@ -37,7 +37,7 @@ function mountHoverTooltip() {
       openOn: 'hover',
       closeOn: 'hover',
       type: 'tooltip',
-      hoverDelay: 40,
+      hoverDelayMs: 40,
       trigger: (p: Record<string, unknown>) =>
         h('button', { ref: p.ref, 'data-testid': 'trg' }, 'hover me'),
       children: (p: Record<string, unknown>) =>
@@ -59,7 +59,7 @@ describe('Overlay — hover overlay content is reachable', () => {
     expect(tip, 'tooltip should open on trigger hover').not.toBeNull()
 
     // trigger→content: leave trigger (arms hide timer) then enter content
-    // (must cancel it). Wait past hoverDelay.
+    // (must cancel it). Wait past hoverDelayMs.
     leave(trg)
     enter(tip)
     await sleep(80)

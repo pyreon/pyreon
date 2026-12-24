@@ -1,3 +1,5 @@
+import { resetScope } from '@pyreon/reactivity'
+import { _resetState } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { MutationCache, onlineManager, QueryClient } from '@tanstack/query-core'
 import {
@@ -1469,5 +1471,30 @@ describe('#4752 final review', () => {
     expect(cSent).toEqual([])
     expect(storage.mutations()).toEqual([])
     c.unsubscribe()
+  })
+})
+
+describe('a sign-out', () => {
+  it("drops the copy this page keeps of another tab's mutation: not written back, not sent as the next user", async () => {
+    const locks = new FakeLocks()
+    const storage = memoryStorage()
+    const sent = vi.fn(async (_: unknown) => 'ok')
+    const a = openTab(locks, 'a', storage, (c) => c.setMutationDefaults(['add'], { mutationFn: () => never() }))
+    await a.restored
+    void start(a.client, ['add'], 'book for Ada')
+    await tick(5)
+    _resetState().own = undefined // What is held so far is held in the other tab.
+    const b = openTab(locks, 'b', storage, (c) => c.setMutationDefaults(['add'], { mutationFn: sent }))
+    await b.restored
+    a.unsubscribe()
+    expect(storage.mutations()).toHaveLength(1)
+    await resetScope('user', { tabs: false })
+    expect(storage.raw() ?? '').not.toContain('book for Ada')
+    locks.kill('a')
+    await tick(5)
+    expect(sent).not.toHaveBeenCalled()
+    expect(storage.raw() ?? '').not.toContain('book for Ada')
+    b.unsubscribe()
+    localStorage.clear()
   })
 })

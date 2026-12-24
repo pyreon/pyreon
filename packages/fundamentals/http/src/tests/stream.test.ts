@@ -332,13 +332,13 @@ describe('openEventStream over a real server', () => {
   })
 
   it('retries a 503 with backoff and recovers', async () => {
-    const events = await collect(openEventStream(via('/flaky'), { reconnect: { delay: 1 } }))
+    const events = await collect(openEventStream(via('/flaky'), { reconnect: { delayMs: 1 } }))
     expect(events.map((e) => e.data)).toEqual([{ ok: true }])
     expect(hits['/flaky']).toBe(3)
   })
 
   it('gives up after the configured attempts', async () => {
-    const err = await collect(openEventStream(via('/down'), { reconnect: { delay: 1, attempts: 2 } })).catch(
+    const err = await collect(openEventStream(via('/down'), { reconnect: { delayMs: 1, attempts: 2 } })).catch(
       (e: unknown) => e,
     )
     expect((err as { status: number }).status).toBe(503)
@@ -346,7 +346,7 @@ describe('openEventStream over a real server', () => {
   })
 
   it('close() during a backoff wait ends the stream at once, not after the delay', async () => {
-    const stream = openEventStream(via('/down'), { reconnect: { delay: 60_000 } })
+    const stream = openEventStream(via('/down'), { reconnect: { delayMs: 60_000 } })
     const started = Date.now()
     const done = collect(stream)
     while (hits['/down'] !== 1) await new Promise((r) => setTimeout(r, 2))

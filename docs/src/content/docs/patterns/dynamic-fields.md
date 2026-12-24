@@ -65,14 +65,14 @@ const BadList = () => (
 function Bad() {
   // BROKEN — stored items array at setup, loses reactivity
   const items = tags.items()
-  return <For each={items}>{() => null}</For>
+  return <For each={items} by={(tag) => tag.key}>{(tag) => <li>{tag.value()}</li>}</For>
 }
 
 function Good() {
   // Correct — read inside a reactive scope
   return (
-    <For each={tags.items()} by={(i) => i.key}>
-      {() => null}
+    <For each={tags.items()} by={(tag) => tag.key}>
+      {(tag) => <li>{tag.value()}</li>}
     </For>
   )
 }

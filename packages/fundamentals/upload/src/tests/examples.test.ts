@@ -121,14 +121,16 @@ describe('the published shape', () => {
     for (const target of Object.values(pkg.exports)) expect(existsSync(join(ROOT, target.bun!)), target.bun).toBe(true)
   })
 
-  it('the core files import nothing from @pyreon; only the queue, picker and drop import @pyreon/reactivity; no node: import', () => {
+  it('the core files import nothing from @pyreon; only the queue, picker, drop and resume import @pyreon/reactivity; no node: import', () => {
     const reactive = new Set(['uploader.ts', 'queue.ts', 'picker.ts', 'drop.ts', 'intake.ts', 'form.ts'])
 
     for (const f of sources.filter((n) => n !== 'manifest.ts' && n !== 'manifest-parts.ts')) {
       const found = imports(readFileSync(join(SRC, f), 'utf8'))
 
       expect(found.filter((s) => s.startsWith('node:')), f).toEqual([])
-      expect(found, f).toEqual(f === 'components.tsx' ? ['@pyreon/core'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
+      expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
+      // The user's files and their saved state, for `resetScope()`.
+      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(f === 'uploader.ts' || f === 'resume.ts')
     }
   })
 
@@ -192,7 +194,7 @@ describe('the published shape', () => {
     expect(all('core.js')).toEqual([])
     expect(all('transport-xhr.js')).toEqual([])
     for (const t of ['transport-chunked.js', 'transport-s3.js', 'transport-tus.js']) expect(all(t), t).toEqual([])
-    expect(all('index.js')).toEqual(['@pyreon/reactivity'])
+    expect(all('index.js')).toEqual(['@pyreon/reactivity', '@pyreon/reactivity/internal'])
     expect(all('form.js')).toEqual(['@pyreon/reactivity'])
     expect(all('query.js')).toEqual([])
     expect(all('components.js')).toEqual(['@pyreon/core/jsx-runtime', '@pyreon/reactivity'])

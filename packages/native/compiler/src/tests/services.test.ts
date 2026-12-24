@@ -263,12 +263,12 @@ describe('service descriptors — invariants', () => {
 // fails exactly the matching rows.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** `x.m()` accessor reads: [hook, member, Kotlin appends `.value`]. */
-const ACCESSOR_READS: readonly (readonly [string, string, boolean])[] = [
+/** `x.m()` accessor reads: [hook, member, Kotlin appends `.value`, the container's name when it is another one]. */
+const ACCESSOR_READS: readonly (readonly [string, string, boolean, string?])[] = [
   ['useBluetooth', 'scanning', true],
   ['useBluetooth', 'devices', true],
   ['useBluetooth', 'error', true],
-  ['useBluetooth', 'available', false],
+  ['useBluetooth', 'supported', false, 'available'],
   ['useWakeLock', 'active', true],
   ['useWakeLock', 'supported', false],
   ['useDeviceInfo', 'platform', false],
@@ -299,19 +299,21 @@ export function App() {
 }`
 
 describe('service descriptors — accessorReads (web accessor call → native property)', () => {
-  it.each(ACCESSOR_READS)('%s: x.%s() drops its parens on both targets', (hook, member, kotlinValue) => {
-    const sw = transform(readSrc(hook, `x.${member}()`), { target: 'swift' }).code
-    expect(sw).toContain(`x.${member}`)
-    expect(sw).not.toContain(`x.${member}()`)
-    expect(sw).not.toContain(`x.${member}.value`)
-    const kt = transform(readSrc(hook, `x.${member}()`), { target: 'kotlin' }).code
-    expect(kt).not.toContain(`x.${member}()`)
-    if (kotlinValue) expect(kt).toContain(`x.${member}.value`)
-    else {
-      expect(kt).toContain(`x.${member}`)
-      expect(kt).not.toContain(`x.${member}.value`)
-    }
-  })
+  for (const [hook, member, kotlinValue, native = member] of ACCESSOR_READS) {
+    it(`${hook}: x.${member}() drops its parens on both targets`, () => {
+      const sw = transform(readSrc(hook, `x.${member}()`), { target: 'swift' }).code
+      expect(sw).toContain(`x.${native}`)
+      expect(sw).not.toContain(`x.${native}()`)
+      expect(sw).not.toContain(`x.${native}.value`)
+      const kt = transform(readSrc(hook, `x.${member}()`), { target: 'kotlin' }).code
+      expect(kt).not.toContain(`x.${native}()`)
+      if (kotlinValue) expect(kt).toContain(`x.${native}.value`)
+      else {
+        expect(kt).toContain(`x.${native}`)
+        expect(kt).not.toContain(`x.${native}.value`)
+      }
+    })
+  }
 
   it('a member NOT in accessorReads is a method call and keeps its parens', () => {
     const sw = transform(readSrc('useClipboard', 'x.copy("a")'), { target: 'swift' }).code
@@ -539,7 +541,7 @@ export function App() {
       `import { usePush } from '@pyreon/hooks'
 export function App() {
   const x = usePush()
-  return <Text>{x.error ? 'bad' : 'ok'}</Text>
+  return <Text>{x.error() ? 'bad' : 'ok'}</Text>
 }`,
       { target: 'swift' },
     ).code

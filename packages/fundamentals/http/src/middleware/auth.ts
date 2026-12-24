@@ -7,6 +7,7 @@
  * because a response interceptor has no way back into the chain.
  */
 
+import { endWithReset, inFlight } from '../in-flight'
 import { isSameOrigin } from '../origin'
 import type { HttpMiddleware, HttpRequest } from '../types'
 import { discardBody, isReplayable } from './body'
@@ -74,8 +75,14 @@ export function bearer(token: TokenSource, options: BearerOptions = {}): HttpMid
 }
 
 export interface RefreshOptions {
-  /** Performs the refresh. Resolve `false` to give up (e.g. logged out). */
-  refresh: () => Promise<boolean | void>
+  /**
+   * Performs the refresh. Resolve `false` to give up (e.g. logged out).
+   *
+   * `signal` aborts when the user signs out (`resetScope('user')`). Pass it to
+   * the request, so a token that arrives after that is not stored for the
+   * next user. A refresh that ends after a sign-out sends nothing again.
+   */
+  refresh: (signal: AbortSignal) => Promise<boolean | void>
   /** Statuses that trigger a refresh. Default `[401]`. */
   statuses?: readonly number[] | undefined
   /** Maximum consecutive refresh attempts per request. Default 1. */
@@ -90,21 +97,32 @@ export interface RefreshOptions {
  * nine of them invalidate the token the tenth just stored. The in-flight
  * promise is cleared in `finally` so a failed refresh does not wedge every
  * later request against a permanently-rejected promise.
+ *
+ * Only requests of one user share it: those of one page until `resetScope()`,
+ * or of one request on a server.
  */
 export function refresh(options: RefreshOptions): HttpMiddleware {
   const statuses = options.statuses ?? [401]
   const limit = options.limit ?? 1
-  let inFlight: Promise<boolean | void> | null = null
+  // Keyed by the set that a reset replaces; a weak key, and cleared when it settles.
+  const running = new WeakMap<ReturnType<typeof inFlight>, Promise<boolean | void>>()
 
   const runRefresh = (): Promise<boolean | void> => {
-    inFlight ??= (async () => {
+    const user = inFlight()
+    const shared = running.get(user)
+    if (shared) return shared
+    const flight = new AbortController()
+    const settled = endWithReset((reason) => flight.abort(reason))
+    const started = (async () => {
       try {
-        return await options.refresh()
+        return await options.refresh(flight.signal)
       } finally {
-        inFlight = null
+        settled()
+        running.delete(user)
       }
     })()
-    return inFlight
+    running.set(user, started)
+    return started
   }
 
   return async function refreshMiddleware(request, next) {

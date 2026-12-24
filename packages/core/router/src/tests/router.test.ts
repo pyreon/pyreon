@@ -5,12 +5,16 @@ import { isNotFoundError, NotFoundBoundary, notFound } from '../not-found'
 import { getRedirectInfo, redirect } from '../redirect'
 import {
   createRouter,
+  defineSearch,
   hydrateLoaderData,
   lazy,
+  Link,
   onBeforeRouteLeave,
   onBeforeRouteUpdate,
   prefetchLoaderData,
-  RouterLink,
+  type ResolvedRoute,
+  type RouteMiddleware,
+  type RouteRecord,
   RouterProvider,
   RouterView,
   serializeLoaderData,
@@ -19,13 +23,8 @@ import {
   useLoaderData,
   useRoute,
   useRouter,
-  useSearchParams,
+  useSearch,
   useTransition,
-  useTypedSearchParams,
-  useValidatedSearch,
-  type ResolvedRoute,
-  type RouteMiddleware,
-  type RouteRecord,
 } from '../index'
 import {
   buildNameIndex,
@@ -748,10 +747,10 @@ describe('redirect routes', () => {
 
 // ─── loading signal ───────────────────────────────────────────────────────────
 
-describe('router.loading', () => {
+describe('router.pending', () => {
   test('is false when no navigation is in progress', () => {
     const router = createRouter({ routes: [{ path: '/', component: Home }], url: '/' })
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
   })
 
   test('is true during async guard execution', async () => {
@@ -770,10 +769,10 @@ describe('router.loading', () => {
     const router = createRouter({ routes: guardRoutes, url: '/a' })
     const nav = router.push('/b')
     await new Promise<void>((r) => setTimeout(r, 1))
-    loadingWhileGuard = router.loading()
+    loadingWhileGuard = router.pending()
     await nav
     expect(loadingWhileGuard).toBe(true)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
   })
 
   test('is true during loader execution', async () => {
@@ -792,10 +791,10 @@ describe('router.loading', () => {
     const router = createRouter({ routes: loaderRoutes, url: '/' })
     const nav = router.push('/data')
     await new Promise<void>((r) => setTimeout(r, 1))
-    loadingWhileLoader = router.loading()
+    loadingWhileLoader = router.pending()
     await nav
     expect(loadingWhileLoader).toBe(true)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
   })
 
   // ─── PR-S8: HMR loadingSignal leak ─────────────────────────────────────
@@ -804,7 +803,7 @@ describe('router.loading', () => {
   // never decremented). Pre-PR-S8 `_hmrSwap` bumped `_loadingSignal.update
   // ((n) => n + 1)` to force `RouterView`'s `depthEntry` computed to
   // re-emit after the component cache swap — but never paired a `- 1`,
-  // so `router.loading()` (i.e. `useTransition()`) stayed `true` forever
+  // so `router.pending()` (i.e. `useTransition()`) stayed `true` forever
   // after the first HMR swap. Visible to users via permanent loading
   // indicators / disabled transition-pending UI.
   //
@@ -812,9 +811,9 @@ describe('router.loading', () => {
   // too, #5109) that `depthEntry` subscribes to independently. HMR bumps the
   // tick, navigation bumps `_loadingSignal`, the two never interfere.
 
-  test('PR-S8: _hmrSwap does NOT leak into _loadingSignal (router.loading stays false)', async () => {
+  test('PR-S8: _hmrSwap does NOT leak into _loadingSignal (router.pending stays false)', async () => {
     // The bug: pre-PR-S8 a single _hmrSwap call bumped loadingSignal
-    // from 0 → 1 with no paired decrement, leaving router.loading() === true
+    // from 0 → 1 with no paired decrement, leaving router.pending() === true
     // forever. The fix routes HMR through _viewTick instead.
     //
     // Test shape: synchronous run before any awaits. createRouter
@@ -838,7 +837,7 @@ describe('router.loading', () => {
     // initial url. Skipping isReady() keeps `_loadingSignal` at 0 since
     // no navigation cycle ran.
     expect(router.currentRoute().matched.length).toBeGreaterThan(0)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     expect(router._loadingSignal()).toBe(0)
 
     // Simulate an HMR swap — this is what @pyreon/vite-plugin's
@@ -850,7 +849,7 @@ describe('router.loading', () => {
     // CRITICAL: loading must STILL be false after the swap.
     // Pre-PR-S8 this would be `true` and stay `true` for the page lifetime.
     expect(router._loadingSignal()).toBe(0)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     // The hmr tick correctly accumulated.
     expect(router._viewTick()).toBe(1)
   })
@@ -896,7 +895,7 @@ describe('router.loading', () => {
     // After 10 swaps, _loadingSignal stays at 0.
     // Pre-PR-S8 this would be 10.
     expect(router._loadingSignal()).toBe(0)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     // But _viewTick correctly accumulated.
     expect(router._viewTick()).toBe(10)
   })
@@ -1475,9 +1474,9 @@ describe('RouterView', () => {
   })
 })
 
-// ─── RouterLink ──────────────────────────────────────────────────────────────
+// ─── Link ──────────────────────────────────────────────────────────────
 
-describe('RouterLink', () => {
+describe('Link', () => {
   beforeEach(() => {
     setActiveRouter(null)
   })
@@ -1485,7 +1484,7 @@ describe('RouterLink', () => {
   test('renders an <a> tag with correct href (hash mode)', () => {
     const el = container()
     const router = createRouter({ routes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/about' }, 'About')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/about' }, 'About')), el)
     const anchor = el.querySelector('a')
     expect(anchor).not.toBeNull()
     expect(anchor?.getAttribute('href')).toBe('#/about')
@@ -1495,7 +1494,7 @@ describe('RouterLink', () => {
   test('renders an <a> tag with correct href (history mode)', () => {
     const el = container()
     const router = createRouter({ routes, mode: 'history', url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/about' }, 'About')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/about' }, 'About')), el)
     const anchor = el.querySelector('a')
     expect(anchor?.getAttribute('href')).toBe('/about')
   })
@@ -1503,7 +1502,7 @@ describe('RouterLink', () => {
   test('uses to as default children text', () => {
     const el = container()
     const router = createRouter({ routes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/about' })), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/about' })), el)
     const anchor = el.querySelector('a')
     expect(anchor?.textContent).toBe('/about')
   })
@@ -1511,7 +1510,7 @@ describe('RouterLink', () => {
   test('applies active class when route matches', () => {
     const el = container()
     const router = createRouter({ routes, url: '/about' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/about' }, 'About')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/about' }, 'About')), el)
     const anchor = el.querySelector('a')
     const cls = anchor?.getAttribute('class') ?? ''
     expect(cls).toContain('router-link-active')
@@ -1526,7 +1525,7 @@ describe('RouterLink', () => {
         RouterProvider,
         { router },
         h(
-          RouterLink,
+          Link,
           { to: '/about', activeClass: 'my-active', exactActiveClass: 'my-exact' },
           'About',
         ),
@@ -1545,7 +1544,7 @@ describe('RouterLink', () => {
       { path: '/admin', component: Home, children: [{ path: 'users', component: About }] },
     ]
     const router = createRouter({ routes: nestedRoutes, url: '/admin/users' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/admin' }, 'Admin')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/admin' }, 'Admin')), el)
     const anchor = el.querySelector('a')
     const cls = anchor?.getAttribute('class') ?? ''
     expect(cls).toContain('router-link-active')
@@ -1559,7 +1558,7 @@ describe('RouterLink', () => {
       { path: '/admin', component: Home, children: [{ path: 'users', component: About }] },
     ]
     const router = createRouter({ routes: nestedRoutes, url: '/admin/users' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/admin', exact: true }, 'Admin')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/admin', exact: true }, 'Admin')), el)
     const anchor = el.querySelector('a')
     const cls = anchor?.getAttribute('class') ?? ''
     expect(cls).not.toContain('router-link-active')
@@ -1568,7 +1567,7 @@ describe('RouterLink', () => {
   test('root path / does not match all paths as prefix', () => {
     const el = container()
     const router = createRouter({ routes, url: '/about' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/' }, 'Home')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/' }, 'Home')), el)
     const anchor = el.querySelector('a')
     const cls = anchor?.getAttribute('class') ?? ''
     // "/" should not be active for "/about"
@@ -1578,7 +1577,7 @@ describe('RouterLink', () => {
   test('click triggers router.push', async () => {
     const el = container()
     const router = createRouter({ routes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/about' }, 'About')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/about' }, 'About')), el)
     const anchor = el.querySelector('a')
     expect(anchor).not.toBeNull()
     // Simulate click
@@ -1599,7 +1598,7 @@ describe('RouterLink', () => {
       return origReplace(location as string)
     }
     mount(
-      h(RouterProvider, { router }, h(RouterLink, { to: '/about', replace: true }, 'About')),
+      h(RouterProvider, { router }, h(Link, { to: '/about', replace: true }, 'About')),
       el,
     )
     const anchor = el.querySelector('a')
@@ -1611,7 +1610,7 @@ describe('RouterLink', () => {
   })
 
   test('mouseenter triggers prefetch (hover mode) via onMouseEnter prop', async () => {
-    // Render RouterLink and manually trigger the onMouseEnter handler
+    // Render Link and manually trigger the onMouseEnter handler
     const el = container()
     let loaderCalled = false
     const prefetchRoutes: RouteRecord[] = [
@@ -1627,7 +1626,7 @@ describe('RouterLink', () => {
       },
     ]
     const router = createRouter({ routes: prefetchRoutes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/data' }, 'Data')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/data' }, 'Data')), el)
     const anchor = query(el, 'a')
     expect(anchor).not.toBeNull()
     // applyProp converts onMouseEnter -> addEventListener("mouseEnter", ...) via:
@@ -1639,7 +1638,7 @@ describe('RouterLink', () => {
   })
 
   test('prefetch=none does not trigger on mouseenter', () => {
-    // Test that the rendered RouterLink with prefetch=none does not set up hover prefetch.
+    // Test that the rendered Link with prefetch=none does not set up hover prefetch.
     // We test the component behavior by verifying the props flow.
     const el = container()
     let loaderCalled = false
@@ -1656,7 +1655,7 @@ describe('RouterLink', () => {
     ]
     const router = createRouter({ routes: prefetchRoutes, url: '/' })
     mount(
-      h(RouterProvider, { router }, h(RouterLink, { to: '/data', prefetch: 'none' }, 'Data')),
+      h(RouterProvider, { router }, h(Link, { to: '/data', prefetch: 'none' }, 'Data')),
       el,
     )
     // No prefetch should have been called during mount
@@ -2182,7 +2181,7 @@ describe('history mode popstate', () => {
 // ─── Prefetch error path (components.tsx lines 198-199) ──────────────────────
 
 describe('prefetch error handling', () => {
-  test("prefetch error is silently caught in RouterLink's prefetchRoute", async () => {
+  test("prefetch error is silently caught in Link's prefetchRoute", async () => {
     // The prefetchRoute function in components.tsx catches errors from
     // prefetchLoaderData and removes the path from the prefetched set.
     // We test this by hovering over a link whose loader will fail.
@@ -2201,7 +2200,7 @@ describe('prefetch error handling', () => {
       },
     ]
     const router = createRouter({ routes: failRoutes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/fail' }, 'Fail')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/fail' }, 'Fail')), el)
     const anchor = query(el, 'a')
     anchor.dispatchEvent(new Event('mouseenter'))
     await new Promise<void>((r) => setTimeout(r, 100))
@@ -2522,28 +2521,28 @@ describe('component cache eviction', () => {
   })
 })
 
-// ─── RouterLink no-router edge cases ────────────────────────────────────────
+// ─── Link no-router edge cases ────────────────────────────────────────
 
-describe('RouterLink edge cases', () => {
-  test('RouterLink click without router does not throw', () => {
+describe('Link edge cases', () => {
+  test('Link click without router does not throw', () => {
     const el = container()
-    // Mount RouterLink without RouterProvider
+    // Mount Link without RouterProvider
     setActiveRouter(null)
-    mount(h(RouterLink, { to: '/test' }), el)
+    mount(h(Link, { to: '/test' }), el)
     const anchor = el.querySelector('a')
     const event = new MouseEvent('click', { bubbles: true, cancelable: true })
     // Should not throw
     expect(() => anchor?.dispatchEvent(event)).not.toThrow()
   })
 
-  test('RouterLink activeClass returns empty string without router', () => {
+  test('Link activeClass returns empty string without router', () => {
     const el = container()
     setActiveRouter(null)
     // Pop any leaked context entries from prior tests that mount RouterProvider
     // without unmounting (pushContext is not cleaned up without onUnmount).
     // Pop enough times to clear any stale entries (safe on empty stack).
     for (let i = 0; i < 50; i++) popContext()
-    mount(h(RouterLink, { to: '/test' }), el)
+    mount(h(Link, { to: '/test' }), el)
     const anchor = el.querySelector('a')
     // class should be empty or not set
     const cls = anchor?.getAttribute('class') ?? ''
@@ -2551,9 +2550,9 @@ describe('RouterLink edge cases', () => {
   })
 })
 
-// ─── RouterLink viewport prefetch (components.tsx lines 197-210) ─────────────
+// ─── Link viewport prefetch (components.tsx lines 197-210) ─────────────
 
-describe('RouterLink viewport prefetch', () => {
+describe('Link viewport prefetch', () => {
   test('viewport prefetch uses IntersectionObserver', async () => {
     const el = container()
     let loaderCalled = false
@@ -2613,7 +2612,7 @@ describe('RouterLink viewport prefetch', () => {
       h(
         RouterProvider,
         { router },
-        h(RouterLink, { to: '/visible', prefetch: 'viewport' }, 'Visible'),
+        h(Link, { to: '/visible', prefetch: 'viewport' }, 'Visible'),
       ),
       el,
     )
@@ -2676,7 +2675,7 @@ describe('RouterLink viewport prefetch', () => {
       h(
         RouterProvider,
         { router },
-        h(RouterLink, { to: '/hidden', prefetch: 'viewport' }, 'Hidden'),
+        h(Link, { to: '/hidden', prefetch: 'viewport' }, 'Hidden'),
       ),
       el,
     )
@@ -2751,7 +2750,7 @@ describe('RouterLink viewport prefetch', () => {
     } as unknown as typeof IntersectionObserver
 
     mount(
-      h(RouterProvider, { router }, h(RouterLink, { to: '/idle', prefetch: 'viewport' }, 'Idle')),
+      h(RouterProvider, { router }, h(Link, { to: '/idle', prefetch: 'viewport' }, 'Idle')),
       el,
     )
 
@@ -3048,7 +3047,7 @@ describe('router lifecycle', () => {
   const Home = () => h('div', null, 'home')
   const routes: RouteRecord[] = [{ path: '/', component: Home }]
 
-  test('destroy() clears guards, hooks, and caches', () => {
+  test('destroy() clears caches', () => {
     const router = createRouter({ routes, url: '/' }) as RouterInstance
     router.beforeEach(() => false)
     router.afterEach(() => {})
@@ -3304,23 +3303,23 @@ describe('ScrollManager numeric scroll behavior', () => {
   })
 })
 
-// ─── RouterLink: handleMouseEnter early return when no router ────────────────
+// ─── Link: handleMouseEnter early return when no router ────────────────
 
-describe('RouterLink handleMouseEnter without router', () => {
-  test('mouseenter on RouterLink without router does not throw', async () => {
+describe('Link handleMouseEnter without router', () => {
+  test('mouseenter on Link without router does not throw', async () => {
     const el = container()
     setActiveRouter(null)
     for (let i = 0; i < 50; i++) popContext()
-    mount(h(RouterLink, { to: '/test' }), el)
+    mount(h(Link, { to: '/test' }), el)
     const anchor = query(el, 'a')
     // Dispatch mouseEnter — handleMouseEnter should return early since no router
     expect(() => anchor.dispatchEvent(new Event('mouseenter'))).not.toThrow()
   })
 })
 
-// ─── RouterLink: prefetch deduplication via set.has(path) ────────────────────
+// ─── Link: prefetch deduplication via set.has(path) ────────────────────
 
-describe('RouterLink prefetch deduplication', () => {
+describe('Link prefetch deduplication', () => {
   test('hovering twice on same link only prefetches once', async () => {
     const el = container()
     let loaderCallCount = 0
@@ -3337,7 +3336,7 @@ describe('RouterLink prefetch deduplication', () => {
       },
     ]
     const router = createRouter({ routes: prefetchRoutes, url: '/' })
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/dedup' }, 'Dedup')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/dedup' }, 'Dedup')), el)
     const anchor = query(el, 'a')
     // First hover
     anchor.dispatchEvent(new Event('mouseenter'))
@@ -3769,7 +3768,7 @@ describe('navigation blockers (useBlocker)', () => {
 
   it('useBlocker hook works via RouterProvider', () => {
     const router = createRouter({ routes: blockerRoutes, url: '/' }) as unknown as RouterInstance
-    let blockerRef: { remove(): void } | undefined
+    let blockerRef: { dispose(): void } | undefined
     const container = document.createElement('div')
     const TestComp = () => {
       blockerRef = useBlocker(() => true)
@@ -3777,7 +3776,7 @@ describe('navigation blockers (useBlocker)', () => {
     }
     mount(h(RouterProvider, { router }, h(TestComp, {})), container)
     expect(router._blockers.size).toBe(1)
-    blockerRef!.remove()
+    blockerRef!.dispose()
     expect(router._blockers.size).toBe(0)
     router.destroy()
   })
@@ -3885,76 +3884,6 @@ describe('trailing slash normalization', () => {
     const route = router.currentRoute()
     expect(route.path).toBe('/about')
     expect(route.query.foo).toBe('bar')
-  })
-})
-
-// ─── Feature 5: Typed search params ──────────────────────────────────────────
-
-describe('useSearchParams', () => {
-  const spRoutes: RouteRecord[] = [
-    { path: '/', component: Home },
-    { path: '/search', component: About },
-  ]
-
-  it('returns current query params via RouterProvider', () => {
-    const router = createRouter({ routes: spRoutes, url: '/search?q=hello&page=2' })
-    const container = document.createElement('div')
-    let result: Record<string, string> | undefined
-    const TestComp = () => {
-      const [params] = useSearchParams()
-      result = params()
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), container)
-    expect(result!.q).toBe('hello')
-    expect(result!.page).toBe('2')
-    router.destroy()
-  })
-
-  it('merges URL params over defaults for missing keys', () => {
-    const router = createRouter({ routes: spRoutes, url: '/search?q=hello' })
-    const container = document.createElement('div')
-    let result: Record<string, string> | undefined
-    const TestComp = () => {
-      const [params] = useSearchParams({ q: '', page: '1', sort: 'name' })
-      result = params()
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), container)
-    expect(result!.q).toBe('hello')
-    expect(result!.page).toBe('1')
-    expect(result!.sort).toBe('name')
-    router.destroy()
-  })
-
-  it('URL params take precedence over defaults', () => {
-    const router = createRouter({ routes: spRoutes, url: '/search?page=5' })
-    const container = document.createElement('div')
-    let result: Record<string, string> | undefined
-    const TestComp = () => {
-      const [params] = useSearchParams({ page: '1' })
-      result = params()
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), container)
-    expect(result!.page).toBe('5')
-    router.destroy()
-  })
-
-  it('setSearchParams updates query and navigates', async () => {
-    const router = createRouter({ routes: spRoutes, url: '/search?page=1' })
-    const container = document.createElement('div')
-    let setter: ((updates: Partial<Record<string, string>>) => Promise<unknown>) | undefined
-    const TestComp = () => {
-      const [, setParams] = useSearchParams({ page: '1', sort: 'name' })
-      setter = setParams
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), container)
-    await setter!({ page: '3' })
-    expect(router.currentRoute().query.page).toBe('3')
-    expect(router.currentRoute().query.sort).toBe('name')
-    router.destroy()
   })
 })
 
@@ -4379,13 +4308,13 @@ describe('useIsActive', () => {
 
   test('exact match on static path', () => {
     setupRouter('/admin')
-    const isActive = useIsActive('/admin', true)
+    const isActive = useIsActive('/admin', { exact: true })
     expect(isActive()).toBe(true)
   })
 
   test('exact match rejects different path', () => {
     setupRouter('/admin/users')
-    const isActive = useIsActive('/admin', true)
+    const isActive = useIsActive('/admin', { exact: true })
     expect(isActive()).toBe(false)
   })
 
@@ -4405,13 +4334,13 @@ describe('useIsActive', () => {
 
   test('exact match with :param pattern', () => {
     setupRouter('/user/42')
-    const isActive = useIsActive('/user/:id', true)
+    const isActive = useIsActive('/user/:id', { exact: true })
     expect(isActive()).toBe(true)
   })
 
   test('exact :param pattern rejects extra segments', () => {
     setupRouter('/user/42/posts')
-    const isActive = useIsActive('/user/:id', true)
+    const isActive = useIsActive('/user/:id', { exact: true })
     expect(isActive()).toBe(false)
   })
 
@@ -4423,19 +4352,19 @@ describe('useIsActive', () => {
 
   test(':param matches any value in that segment position', () => {
     setupRouter('/user/abc')
-    const isActive = useIsActive('/user/:id', true)
+    const isActive = useIsActive('/user/:id', { exact: true })
     expect(isActive()).toBe(true)
   })
 
   test('multiple :param segments match', () => {
     setupRouter('/org/acme/team/frontend')
-    const isActive = useIsActive('/org/:orgId/team/:teamId', true)
+    const isActive = useIsActive('/org/:orgId/team/:teamId', { exact: true })
     expect(isActive()).toBe(true)
   })
 
   test(':param pattern does not match when static segments differ', () => {
     setupRouter('/org/acme/group/frontend')
-    const isActive = useIsActive('/org/:orgId/team/:teamId', true)
+    const isActive = useIsActive('/org/:orgId/team/:teamId', { exact: true })
     expect(isActive()).toBe(false)
   })
 
@@ -4448,134 +4377,8 @@ describe('useIsActive', () => {
 
   test(':param pattern with too few current segments rejects', () => {
     setupRouter('/user')
-    const isActive = useIsActive('/user/:id', true)
+    const isActive = useIsActive('/user/:id', { exact: true })
     expect(isActive()).toBe(false)
-  })
-})
-
-// ─── useTypedSearchParams ────────────────────────────────────────────────────
-
-describe('useTypedSearchParams', () => {
-  const tspRoutes: RouteRecord[] = [
-    { path: '/', component: Home },
-    { path: '/search', component: About },
-  ]
-
-  it('coerces number params from query string', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search?page=3' })
-    const ctr = document.createElement('div')
-    let result: { page: number } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ page: 'number' })
-      result = params() as { page: number }
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.page).toBe(3)
-    expect(typeof result!.page).toBe('number')
-    router.destroy()
-  })
-
-  it('coerces boolean params from query string', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search?active=true' })
-    const ctr = document.createElement('div')
-    let result: { active: boolean } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ active: 'boolean' })
-      result = params() as { active: boolean }
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.active).toBe(true)
-    expect(typeof result!.active).toBe('boolean')
-    router.destroy()
-  })
-
-  it('coerces multiple typed params together', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search?page=3&active=true&sort=name' })
-    const ctr = document.createElement('div')
-    let result: { page: number; active: boolean; sort: string } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ page: 'number', active: 'boolean', sort: 'string' })
-      result = params() as { page: number; active: boolean; sort: string }
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.page).toBe(3)
-    expect(result!.active).toBe(true)
-    expect(result!.sort).toBe('name')
-    router.destroy()
-  })
-
-  it('reads a number missing from the URL as undefined (not 0, which ?page=0 means)', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search' })
-    const ctr = document.createElement('div')
-    let result: { page: number | undefined } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ page: 'number' })
-      result = params()
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.page).toBeUndefined()
-    router.destroy()
-  })
-
-  it('guards NaN: a non-numeric string reads undefined instead of NaN', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search?page=abc' })
-    const ctr = document.createElement('div')
-    let result: { page: number | undefined } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ page: 'number' })
-      result = params()
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.page).toBeUndefined() // not NaN
-    router.destroy()
-  })
-
-  it('defaults boolean to false when missing from URL', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search' })
-    const ctr = document.createElement('div')
-    let result: { active: boolean } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ active: 'boolean' })
-      result = params() as { active: boolean }
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.active).toBe(false)
-    router.destroy()
-  })
-
-  it('defaults string to empty string when missing from URL', () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search' })
-    const ctr = document.createElement('div')
-    let result: { sort: string } | undefined
-    const TestComp = () => {
-      const [params] = useTypedSearchParams({ sort: 'string' })
-      result = params() as { sort: string }
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    expect(result!.sort).toBe('')
-    router.destroy()
-  })
-
-  it('setTypedSearchParams updates query and navigates', async () => {
-    const router = createRouter({ routes: tspRoutes, url: '/search?page=1' })
-    const ctr = document.createElement('div')
-    let setter: ((updates: Partial<{ page: number }>) => Promise<unknown>) | undefined
-    const TestComp = () => {
-      const [, setParams] = useTypedSearchParams({ page: 'number' })
-      setter = setParams as (updates: Partial<{ page: number }>) => Promise<unknown>
-      return null
-    }
-    mount(h(RouterProvider, { router }, h(TestComp, {})), ctr)
-    await setter!({ page: 5 })
-    expect(router.currentRoute().query.page).toBe('5')
-    router.destroy()
   })
 })
 
@@ -5271,7 +5074,7 @@ describe('notFound()', () => {
 
 // ─── Prefetch intent mode ────────────────────────────────────────────────────
 
-describe('RouterLink prefetch="intent"', () => {
+describe('Link prefetch="intent"', () => {
   test('focus triggers prefetch in intent mode (default)', async () => {
     const loaderCalled = vi.fn().mockResolvedValue({ data: 'prefetched' })
     const intRoutes: RouteRecord[] = [
@@ -5280,7 +5083,7 @@ describe('RouterLink prefetch="intent"', () => {
     ]
     const router = createRouter({ routes: intRoutes, url: '/' })
     const ctr = document.createElement('div')
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/target' })), ctr)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/target' })), ctr)
 
     const link = ctr.querySelector('a')!
     // Focus triggers prefetch in intent mode
@@ -5299,7 +5102,7 @@ describe('RouterLink prefetch="intent"', () => {
     ]
     const router = createRouter({ routes: intRoutes, url: '/' })
     const ctr = document.createElement('div')
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/target', prefetch: 'none' })), ctr)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/target', prefetch: 'none' })), ctr)
 
     const link = ctr.querySelector('a')!
     link.dispatchEvent(new Event('focus', { bubbles: true }))
@@ -5486,18 +5289,18 @@ describe('pendingComponent', () => {
   })
 })
 
-// ─── validateSearch + useValidatedSearch ──────────────────────────────────────
+// ─── search + useSearch ──────────────────────────────────────
 
-describe('validateSearch', () => {
-  test('resolveRoute runs validateSearch on matched route', () => {
+describe('search', () => {
+  test('resolveRoute runs search on matched route', () => {
     const vsRoutes: RouteRecord[] = [
       {
         path: '/search',
         component: Home,
-        validateSearch: (raw) => ({
+        search: defineSearch((raw) => ({
           page: Number(raw.page) || 1,
           q: raw.q ?? '',
-        }),
+        })),
       },
     ]
     const router = createRouter({ routes: vsRoutes, url: '/search?page=3&q=hello' })
@@ -5506,15 +5309,15 @@ describe('validateSearch', () => {
     router.destroy()
   })
 
-  test('validateSearch defaults when params missing', () => {
+  test('search defaults when params missing', () => {
     const vsRoutes: RouteRecord[] = [
       {
         path: '/search',
         component: Home,
-        validateSearch: (raw) => ({
+        search: defineSearch((raw) => ({
           page: Number(raw.page) || 1,
           q: raw.q ?? '',
-        }),
+        })),
       },
     ]
     const router = createRouter({ routes: vsRoutes, url: '/search' })
@@ -5523,44 +5326,45 @@ describe('validateSearch', () => {
     router.destroy()
   })
 
-  test('validateSearch error falls back to raw query', () => {
+  test('a search that refuses the address makes it not found, and hands no raw value on', () => {
     const vsRoutes: RouteRecord[] = [
       {
         path: '/broken',
         component: Home,
-        validateSearch: () => {
+        search: defineSearch(() => {
           throw new Error('schema fail')
-        },
+        }),
       },
     ]
     const router = createRouter({ routes: vsRoutes, url: '/broken?foo=bar' })
     const route = router.currentRoute()
-    expect(route.search).toEqual({ foo: 'bar' })
+    expect(route.search).toEqual({})
+    expect(route.matched).toEqual([])
     router.destroy()
   })
 
-  test('routes without validateSearch have empty search', () => {
+  test('routes without search have empty search', () => {
     const router = createRouter({ routes, url: '/about' })
     const route = router.currentRoute()
     expect(route.search).toEqual({})
     router.destroy()
   })
 
-  test('useValidatedSearch returns typed accessor with structural sharing', () => {
+  test('useSearch returns typed accessor with structural sharing', () => {
     const vsRoutes: RouteRecord[] = [
       {
         path: '/items',
         component: Home,
-        validateSearch: (raw) => ({
+        search: defineSearch((raw) => ({
           page: Number(raw.page) || 1,
-        }),
+        })),
       },
     ]
     const router = createRouter({ routes: vsRoutes, url: '/items?page=5' })
     const ctr = document.createElement('div')
     let searchResult: Record<string, unknown> | undefined
     const TestComp = () => {
-      const search = useValidatedSearch<{ page: number }>()
+      const search = useSearch<{ page: number }>()
       searchResult = search()
       return null
     }

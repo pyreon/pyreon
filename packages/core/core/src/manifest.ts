@@ -70,7 +70,7 @@ import type { AsyncLike, Directive } from "@pyreon/core"
 declare const todos: AsyncLike<{ id: number; title: string }[]>
 const TodoList = () => (
   <Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-    {(rows) => <ul>{rows.map(r => <li>{r.title}</li>)}</ul>}
+    {(rows) => <ul><For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For></ul>}
   </Async>
 )
 
@@ -104,9 +104,10 @@ const Card = () => {
     'splitProps / mergeProps / removeUndefinedProps — reactivity-preserving props utilities',
     'cx() — class value combiner (strings, objects, arrays, nested)',
     'createUniqueId — hydration-stable unique ID generation (per-request on the server, one namespace per island)',
-    'Async — pending/error/empty/data over any structural AsyncLike source (query results, http resources, hand-rolled)',
+    'Async — pending/error/empty/data over any structural AsyncLike source (query results or your own)',
     'use() — compose element directives (plain (el) => cleanup | void functions) into a single ref callback',
     'elementRef() — one value that is both a ref and the () => T | null accessor element-consuming hooks take',
+    'UserScope — the part of the page that belongs to the signed-in user: leaves while a sign-out clears, and follows a sign-out in another tab',
   ],
   api: [
     {
@@ -306,25 +307,37 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T`,
     {
       name: 'Async',
       kind: 'component',
-      signature: '<Async of={source} pending={…} error={(e) => …} empty={…}>{(data) => …}</Async>',
+      signature: '<Async of={source} pending={…} error={(e) => …} empty={…}>{(data) => …}</Async> // or of={[a, b]} with {(a, b) => …}',
       summary:
-        'Renders one of pending / error / empty / data from any async-shaped source, replacing the hand-written guard chain at a data boundary. The `of` prop is STRUCTURAL, not a dependency: anything exposing `isPending` / `isError` / `error` / `data` accessors satisfies `AsyncLike<T>`, so `@pyreon/query` results, `@pyreon/http` resources and hand-rolled sources all work without `@pyreon/core` importing any of them. Returns a reactive accessor (the same shape `Show` uses), so every branch re-evaluates on source change. `empty` covers BOTH null/undefined data and an empty array — but only when you pass it: an empty array with no `empty` prop is handed to `children` instead, so a list that renders its own empty state keeps working rather than silently vanishing.',
-      example: `import type { AsyncLike } from '@pyreon/core'
+        'Shows an async source: `pending` until it has data, `error` when it failed without data, `empty` when there is nothing to show, else the content. The content function gets an ACCESSOR per source (`rows()`), is built once, and updates in place when new data arrives, so list rows keep their elements and what was typed in them. Data stays on screen while a reload runs and when it fails; read `error()` of the source to mention that. The accessor never returns null or undefined, and its type says so. `of` also takes an array: the content shows once every source has data, and gets one accessor per source in the same order. `of` is STRUCTURAL: anything with `pending` / `error` / `data` accessors is an `AsyncLike<T>` (`error()` is undefined when nothing failed), so `@pyreon/query` results (`useQueries` too) and hand-rolled sources all work without `@pyreon/core` importing any of them. `empty` covers null/undefined data and an empty array (with several sources: all of them empty arrays). Without `empty`, an empty array goes to the content, so a list that renders its own empty state keeps working, and null/undefined shows nothing. A source that waits for its input, such as a query with `enabled: false`, is pending.',
+      example: `import { For, type AsyncLike } from '@pyreon/core'
 
-// any source with these four accessors — e.g. a useQuery() result
+// any source with pending(), error() and data(), e.g. a useQuery() result
 declare const todos: AsyncLike<{ id: number; title: string }[]>
+declare const user: AsyncLike<{ name: string }>
 
-<Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-  {(rows) => <ul>{rows.map((r) => <li>{r.title}</li>)}</ul>}
+<Async of={todos} pending="Loading…" empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
+  {(rows) => (
+    <ul>
+      <For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For>
+    </ul>
+  )}
+</Async>
+
+// several sources: one accessor each
+<Async of={[user, todos]} error={(e) => <p>{String(e)}</p>}>
+  {(me, rows) => <p>{me().name} has {rows().length} todos</p>}
 </Async>`,
       mistakes: [
-        'Expecting `<ErrorBoundary>` to catch the source error — it CANNOT. Only a throw during the initial mount is caught; a reactive re-run throws outside its reach, which is exactly the common case (a request that fails after mount). That is why `<Async>` has no rethrowing default: pass `error={(e) => …}` or nothing renders.',
-        'Omitting `error` and assuming the failure is visible — it renders nothing and warns ONCE in development. In production it is silent.',
-        'Passing `empty` and expecting it for a non-empty falsy value — `0` and `""` are DATA and reach `children`. Only null/undefined and an empty array are empty.',
-        'Reaching for `<Async>` to catch a THROWN error — it reads an error off the source, it does not trap exceptions. `<ErrorBoundary>` is still the tool for a component that throws at mount.',
-        'Assuming `pending` defaults to a spinner or text — it defaults to rendering nothing, deliberately, so the framework never injects English into your UI.',
+        'Reading the accessor OUTSIDE the JSX of the content: `{(rows) => rows().length > 3 ? <A /> : <B />}` and `{(rows) => { const first = rows()[0]; … }}` run the whole function again on new data and rebuild the content, as any `{() => …}` does. Read it inside the JSX (`<p>{rows().length}</p>`, `<For each={rows} …>`) and only that place updates',
+        '`rows.map(…)` or `{user.name}`: the parameter is an accessor. Call it (`user().name`), or hand it to `<For each={rows}>` as it is',
+        '`of={todos.data()}`: `of` takes the source itself, `of={todos}`; development throws and says so',
+        'Omitting `error`: a failed first load then shows nothing and warns ONCE in development. `<ErrorBoundary>` does not catch it, because the request fails after the mount. Pass `error={(e) => …}`',
+        'Passing `empty` and expecting it for `0`, `false`, `""`, an array of empty arrays (a week without events, `useQueries` over empty lists) or an object with an empty list inside (`{ pages: [] }` of `useInfiniteQuery`): those are data. Put a `<Show>` with a `fallback` into the content',
+        'A query with `enabled: false` in `of`: it is pending until it is switched on, so `pending` stays on screen. Wrap it: `<Show when={() => userId() !== null} fallback="Choose a user."><Async …></Show>`',
+        'Expecting a default for `pending`: it renders nothing, so the framework never puts English into your UI',
       ],
-      seeAlso: ['Show', 'Switch', 'ErrorBoundary', 'Suspense'],
+      seeAlso: ['Show', 'For', 'Switch', 'ErrorBoundary', 'Suspense'],
     },
     {
       name: 'use',
@@ -554,6 +567,31 @@ const Badge = () => {
       seeAlso: ['createReactiveContext', 'provide'],
     },
     {
+      name: 'useLocaleSource',
+      kind: 'function',
+      signature:
+        'useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source)',
+      summary:
+        "The locale and time zone in scope, one source for every package that reads them (`@pyreon/ambient`, and through it `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar`). A `LocaleSource` is a set of optional, read-only accessors, `locale` and `timeZone`: it says which locale is in scope, and changing it stays with its owner. Whoever owns the locale provides it with `provideLocaleSource(source)` (zero's i18n routing, `<I18nProvider>` and `@pyreon/ambient`'s `provideLocale` / `provideTimeZone` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. `locale` and `timeZone` are checked where they are provided, so every reader gets the same valid value: tags are canonical (`de_DE` reads as `'de-DE'`), a malformed tag reads as `'en'` and an unknown or empty zone as `'UTC'`, with a development warning. A nested provider merges over the outer one: an absent field is inherited. Owner-based on the client and request-scoped on a server: provide the same locale on both sides. Web-only: native apps use the host locale.",
+      example: `import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang })
+
+// anywhere below
+const Price = (props: { value: number }) => {
+  const source = useLocaleSource()
+  return <span>{() => props.value.toLocaleString(source?.locale?.() ?? 'en')}</span>
+}`,
+      mistakes: [
+        'Calling `useLocaleSource()` in an event handler — it reads context; capture it in the component setup and call its accessors later',
+        "Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; provide the locale on both sides and read the source",
+      ],
+      seeAlso: ['useColorMode', 'provide'],
+    },
+    {
       name: 'splitProps',
       kind: 'function',
       signature: 'splitProps<T, K extends keyof T>(props: T, keys: K[]): [Pick<T, K>, Omit<T, K>]',
@@ -735,7 +773,7 @@ export const RouterView = nativeCompat(function RouterView(props) {
       signature:
         'registerErrorHandler(handler: (ctx: ErrorContext) => void) => () => void · reportError(ctx: ErrorContext) => void',
       summary:
-        '`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` in `@pyreon/reactivity` throws (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can\'t depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won\'t see.',
+        '`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can\'t depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won\'t see.',
       example: `import { registerErrorHandler } from '@pyreon/core'
 import * as Sentry from '@sentry/browser'
 
@@ -904,6 +942,25 @@ export function EmailInput() {
       seeAlso: ['state / state.raw / state.from', 'derived / derived.from'],
       stability: 'experimental',
       since: '0.52.0',
+    },
+    {
+      name: 'UserScope',
+      kind: 'component',
+      signature: '<UserScope>{children}</UserScope>',
+      summary:
+        "The part of the page that belongs to the signed-in user. When `resetScope('user')` (from `@pyreon/reactivity`) runs, everything inside is unmounted first and built again once the state is cleared, so no component keeps a value it read at setup. Its page also follows a sign-out in another tab and starts over. `<RouterView>` takes the pages off by itself: wrap what lives outside it, the app shell with its header, menu and dialogs. `@pyreon/zero` wraps the `layout` it is given, and a `_layout.tsx` is inside `<RouterView>`.",
+      example: `<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>`,
+      mistakes: [
+        'Putting it outside `<RouterProvider>` — the provider ends its router when it unmounts, and the next build would start with a router that is gone.',
+        'Expecting it to clear state — it takes the page off and builds it again; `resetScope()` clears.',
+      ],
+      seeAlso: ['Show', 'resetScope (in @pyreon/reactivity)'],
+      since: 'next',
     },
   ],
   gotchas: [

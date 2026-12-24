@@ -15,7 +15,10 @@ description: The AI-native component workbench — derives, verifies, and serves
 
 ```bash
 pyreon add @pyreon/atlas
+bun add -d happy-dom vite @pyreon/vite-plugin @pyreon/runtime-server
 ```
+
+The second line is for the checks that run your components: `happy-dom` gives them a DOM, Vite and its Pyreon plugin compile the `.tsx` files, and `@pyreon/runtime-server` renders each component on the server to compare it with the browser's result. Without them `atlas scan` still writes the catalog, and its report names each check that did not run.
 
 Or run it through the CLI front door with zero setup — `pyreon atlas <cmd>` delegates to the project-local install.
 
@@ -26,7 +29,7 @@ pyreon atlas init
 # writes pyreon.config.ts (or prints it with --dry-run)
 ```
 
-Atlas works with **zero config** — `atlas scan` / `atlas dev` need nothing at all in a plain component library. `atlas init` exists for the moment right after that: it detects your workspace's packages (a monorepo becomes `AtlasConfig.projects`), guesses a site title from the root `package.json` name, and writes a `pyreon.config.ts` with every optional field present but **commented out** — `wrapper`, `pages`, `scenarios`, `matrix`, `parts`, `browserOnly` — so the file documents its own options instead of you having to look them up. It writes no story files and there is no `--generate-stories`: components, controls, and scenarios stay derived from source.
+Atlas works with **zero config**: in a plain component library `atlas scan` and `atlas dev` need no config file. `atlas init` exists for the moment right after that: it detects your workspace's packages (a monorepo becomes `AtlasConfig.projects`), guesses a site title from the root `package.json` name, and writes a `pyreon.config.ts` with every optional field present but **commented out** — `wrapper`, `pages`, `scenarios`, `matrix`, `parts`, `browserOnly` — so the file documents its own options instead of you having to look them up. It writes no story files and there is no `--generate-stories`: components, controls, and scenarios stay derived from source.
 
 `--force` overwrites an existing config; `--dry-run` prints what would be written instead of writing it; `--title <text>` overrides the guessed site title.
 
@@ -241,7 +244,7 @@ Explicit entries win — Vite matches in order, and these are placed first.
 pyreon atlas dev . --port=5210
 ```
 
-The workbench is a `@pyreon/zero` app that ships inside `@pyreon/atlas` (`/` and `/:component` file routes under one layout), served by zero's dev mode with the real Pyreon compiler over your source. Your components are imported by absolute path, so your own `src/routes` and `index.html` are never touched. `atlas dev` and `atlas build` need `vite` (`^8.3.8`, the range `@pyreon/zero` requires; Vite 6 and 7 do not work), `@pyreon/vite-plugin` and `@pyreon/zero` as dev dependencies (`atlas scan` needs none of them):
+The workbench is a `@pyreon/zero` app that ships inside `@pyreon/atlas` (`/` and `/:component` file routes under one layout), served by zero's dev mode with the real Pyreon compiler over your source. Your components are imported by absolute path, so your own `src/routes` and `index.html` are never touched. `atlas dev` and `atlas build` need `vite` (`^8.3.8`, the range `@pyreon/zero` requires; Vite 6 and 7 do not work), `@pyreon/vite-plugin` and `@pyreon/zero` as dev dependencies:
 
 ```bash
 bun add -d vite @pyreon/vite-plugin @pyreon/zero

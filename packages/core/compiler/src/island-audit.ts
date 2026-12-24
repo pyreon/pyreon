@@ -199,7 +199,7 @@ function stringLiteralValue(node: ts.Node): string | undefined {
 
 /**
  * Extract `island()` declarations recognized in the file. Mirrors the
- * shape recognized by `@pyreon/vite-plugin`'s `scanIslandDeclarations`
+ * shape recognized by `@pyreon/vite-plugin`'s `islandCalls`
  * and PR G's `collectNeverIslandNames` — only inline-arrow loaders +
  * string-literal options are captured. Other shapes fall through (false
  * negatives, by design).

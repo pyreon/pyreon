@@ -22,7 +22,7 @@ import {
   scanMutations,
 } from './mutation'
 import { infiniteDecl, infiniteReceiver, recognizeInfiniteQuery } from './infinite'
-import { INFINITE_QUERY_TYPE, MUTATION_TYPE, QUERY_CLIENT_TYPE, QUERY_PLUGIN_NAME, QUERY_TYPE, STREAM_TYPE } from './names'
+import { containerField, INFINITE_QUERY_TYPE, MUTATION_TYPE, QUERY_CLIENT_TYPE, QUERY_PLUGIN_NAME, QUERY_TYPE, STREAM_TYPE } from './names'
 import { recognizeQuery, recognizeStream, scanQuery } from './recognize'
 import {
   INVALIDATE_TYPE,
@@ -44,7 +44,7 @@ export { QUERY_PLUGIN_NAME }
 const ERROR_OBJECT: TypeIR = { kind: 'typeRef', name: 'Error', args: [] }
 
 /** The fields a query container exposes as plain reads (the web reads them as signals). */
-const QUERY_FIELDS: ReadonlySet<string> = new Set(['data', 'isPending', 'isFetching', 'error'])
+const QUERY_FIELDS: ReadonlySet<string> = new Set(['data', 'pending', 'isPending', 'isFetching', 'error'])
 const STREAM_FIELDS: ReadonlySet<string> = new Set(['events', 'latest', 'status', 'error'])
 
 /**
@@ -91,14 +91,14 @@ export const queryContainerDecl: DeclEmitter = {
   typing: {
     callRead: (d, property) => {
       if (property === 'data') return optionalData((d.payload as unknown as QueryPayload).type)
-      if (property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
+      if (property === 'pending' || property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
       return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] } : undefined
     },
     member: (d, property) => {
       // The property form is the native field itself, `T?` on both runtimes: a bare `T` here dropped the optional text
       // unwrap of `{q.data}` (Swift printed `Optional(…)`).
       if (property === 'data') return optionalData((d.payload as unknown as QueryPayload).type)
-      if (property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
+      if (property === 'pending' || property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
       return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] } : undefined
     },
   },
@@ -160,15 +160,16 @@ export const mutationDecl: DeclEmitter = {
 export const mutationReceiver: ReceiverLowering = {
   swift: {
     expr(site, ctx) {
-      if (site.kind !== 'call') return undefined
       const field = fieldOf(site, MUTATION_FIELDS)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${ctx.ident(field)}`
+      // A plain read is a property on both sides already; only `pending` has another name here.
+      if (field === undefined || (site.kind !== 'call' && field !== 'pending')) return undefined
+      return `${ctx.ident(site.receiver.name)}.${ctx.ident(containerField(field))}`
     },
   },
   kotlin: {
     expr(site, ctx) {
       const field = fieldOf(site, MUTATION_FIELDS)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${field}.value`
+      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${containerField(field)}.value`
     },
   },
 }
@@ -181,16 +182,17 @@ export const queryReceiver: ReceiverLowering = {
     // `q.data()` / `q.isPending()` → a plain @Observable property read. `refetch` is a real method
     // (parens preserved by the generic call emit), so it is not a field here.
     expr(site, ctx) {
-      if (site.kind !== 'call') return undefined
       const field = fieldOf(site, QUERY_FIELDS)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${ctx.ident(field)}`
+      // A plain read is a property on both sides already; only `pending` has another name here.
+      if (field === undefined || (site.kind !== 'call' && field !== 'pending')) return undefined
+      return `${ctx.ident(site.receiver.name)}.${ctx.ident(containerField(field))}`
     },
   },
   kotlin: {
     // Compose `MutableState` fields: both the call form and the property form read `.value`.
     expr(site, ctx) {
       const field = fieldOf(site, QUERY_FIELDS)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${field}.value`
+      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${containerField(field)}.value`
     },
   },
 }

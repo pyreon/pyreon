@@ -100,3 +100,11 @@ describe('diagnoseError — SSG and a guard notFound()', () => {
     expect(d?.fix).toContain("route's loader")
   })
 })
+
+describe("diagnoseError — a guard's notFound() after another step ran", () => {
+  it.each(['a step of the matched route "doc/:id" (its middleware or a beforeEnter)', 'another global guard'])('explains why the answer is a bare 404: %s', (what) => {
+    const d = diagnoseError(`[Pyreon Router] notFound() refused "/doc/7" after ${what} had run, so the answer is a bare 404`)
+    expect(d?.cause).toContain('/doc/7')
+    expect(d?.fix).toContain("route's loader")
+  })
+})

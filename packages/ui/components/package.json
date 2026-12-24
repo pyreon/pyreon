@@ -44,8 +44,11 @@
     "@pyreon/unistyle": "workspace:^"
   },
   "devDependencies": {
+    "@pyreon/attrs": "workspace:^",
     "@pyreon/kinetic": "workspace:^",
     "@pyreon/perf-harness": "workspace:*",
+    "@pyreon/preact-compat": "workspace:^",
+    "@pyreon/react-compat": "workspace:^",
     "@pyreon/router": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^",
     "@pyreon/runtime-server": "workspace:*",

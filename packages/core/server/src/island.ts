@@ -13,7 +13,7 @@
  * A `hydrate: 'never'` island, and an island inside one, carries no props: nothing in the browser reads them.
  *
  * ```tsx
- * import { island } from "@pyreon/server"
+ * import { island } from "@pyreon/server/client"
  *
  * const Counter = island(() => import("./Counter"), { name: "Counter" })
  * const Search  = island(() => import("./Search"),  { name: "Search" })
@@ -78,9 +78,10 @@
 
 import type { ComponentFn, Props, VNode } from '@pyreon/core'
 import { h, onMount } from '@pyreon/core'
-import { _appComponent, _inStillIsland, _IslandIds, _nextIslandIdPrefix } from '@pyreon/core/internal'
+import { _appComponent, _inStillIsland, _IslandIds, _isVNodeLike, _nextIslandIdPrefix } from '@pyreon/core/internal'
 import { getContextOwner, isClient } from '@pyreon/reactivity'
 import { encodeIslandProps } from './island-codec'
+import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -133,7 +134,7 @@ export interface IslandMeta {
  *
  * Returns an async ComponentFn that:
  *   1. Resolves the dynamic import
- *   2. Renders the component to VNodes
+ *   2. Renders the component to VNodes, with the props the browser will get
  *   3. Wraps the output in `<pyreon-island>` with the hydration strategy and, unless it is `never`, the serialized props
  */
 export function island<P extends Props = Props>(
@@ -156,13 +157,15 @@ export function island<P extends Props = Props>(
     // Only a browser that runs the island reads its props. It runs neither a `never` island nor an island inside
     // one (it renders the `never` marker empty, and `hydrateIslands` skips a nested island), so those write none.
     const still = hydrate === 'never' || _inStillIsland()
-    const serializedProps = still ? null : serializeIslandProps(props, name)
+    // `null` also when they could not be encoded: the browser then gets `{}`.
+    const sentProps = still ? null : serializeIslandProps(props, name)
+    const serializedProps = sentProps ?? '{}'
 
     // Only emit data-prefetch when it actually changes behavior. `none` is the
     // default and pointless on `load` / `never` — keep the rendered HTML clean.
     const attrs: Record<string, string> = {
       'data-component': name,
-      ...(serializedProps === null ? {} : { 'data-props': serializedProps }),
+      ...(still ? {} : { 'data-props': serializedProps }),
       'data-hydrate': hydrate,
     }
     if (prefetch !== 'none' && hydrate !== 'load' && hydrate !== 'never') {
@@ -181,7 +184,7 @@ export function island<P extends Props = Props>(
     // `hydrateIslandsAuto` scan. Owning hydration here sidesteps both: no inline
     // async render, no dependency on external scan timing.
     if (isClient) {
-      if (serializedProps === null) return h('pyreon-island', attrs)
+      if (still) return h('pyreon-island', attrs)
       let islandEl: HTMLElement | null = null
       // Capture the context owner NOW, synchronously during this component's
       // render — while its owner (and the ancestor provider chain: PyreonUI
@@ -202,6 +205,8 @@ export function island<P extends Props = Props>(
       // before the scheduler module has loaded.
       onMount(() => {
         if (!islandEl) return
+        // Its app ends it: `resetScope` takes only the islands of a page without one.
+        islandEl.setAttribute('data-island-owned', '')
         let gone = false
         let stop: (() => void) | null = null
         // Scheduler is client-only — the dynamic import keeps it out of the SSR
@@ -241,7 +246,13 @@ export function island<P extends Props = Props>(
 
     return loader().then((mod) => {
       const Comp = typeof mod === 'function' ? mod : mod.default
-      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix, still }, h(_appComponent(Comp), props)))
+      // An island that hydrates renders from the props the BROWSER gets, not from the live ones: its HTML is then what
+      // the browser renders, and nothing the browser is not given (children, a function, a getter over the page's
+      // data) runs in its place. The live props stay where the browser runs nothing (`still`), and where they could
+      // not be encoded: the component could throw on `{}`, and a prop must not turn a page into a 500.
+      const own = sentProps === null ? props : (decodeIslandProps(JSON.parse(sentProps), decodeIslandJsx) as P)
+
+      return h('pyreon-island', attrs, h(_IslandIds, { prefix: idPrefix, still: sentProps === null }, h(_appComponent(Comp), own)))
     })
   }
 
@@ -273,11 +284,11 @@ export function island<P extends Props = Props>(
  *   client unwraps the marker before passing props to the hydrated
  *   component. If your own data legitimately uses an object key called
  *   `__pyreon_t`, an `'e'`-escape wrapping kicks in automatically.
- * - ❌ **Dropped silently**: `children`, functions, symbols, `undefined`
+ * - ❌ **Dropped**: `children`, functions, symbols, `undefined`
  *   on plain objects (mirrors `JSON.stringify`); replaced with `null` in
  *   arrays / `Map` values / `Set` items (also matches `JSON.stringify`).
- *   A dev-mode warning fires when `children` is dropped — it's the most
- *   common surprise.
+ *   A dev-mode warning names dropped `children` and functions (`warnLostProps`). The server renders a hydrating island without them
+ *   too; a `never` island, which only the server renders, keeps them.
  * - ✅ **JSX in another prop** (`icon={<b>!</b>}` built with `h()`): elements
  *   and fragments, without their functions (handlers, accessors). A component
  *   cannot be serialized: it becomes `null`, with a dev error.
@@ -293,11 +304,13 @@ export function island<P extends Props = Props>(
  *
  * For anything more complex than JSON, pass an ID and have the island
  * component fetch / restore the rich value on the client.
+ *
+ * Returns `null` when the props could not be written: the browser gets `{}`.
  */
 function serializeIslandProps(
   props: Record<string, unknown>,
   islandName: string,
-): string {
+): string | null {
   // The `children` key is dropped explicitly (with a dev warning) BEFORE
   // the codec sees them — children carry VNode trees / closures and are
   // never portable, so the dev message about them stays focused.
@@ -310,7 +323,7 @@ function serializeIslandProps(
     }
     clean[key] = value
   }
-  if (droppedChildren && process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && droppedChildren) {
     // eslint-disable-next-line no-console
     console.warn(
       `[Pyreon] island "${islandName}" was passed children, but island props ` +
@@ -322,8 +335,10 @@ function serializeIslandProps(
   // The SSR renderer's renderProp() already applies escapeHtml() to attribute
   // values, so the JSON is safe to embed in HTML attributes without double-escaping.
   try {
-    const encoded = encodeIslandProps(clean, islandName, true)
-    return JSON.stringify(encoded)
+    const sent = JSON.stringify(encodeIslandProps(clean, islandName, true))
+    if (process.env.NODE_ENV !== 'production') warnLostProps(clean, sent, islandName)
+
+    return sent
   } catch (err) {
     // Encoder threw on a class instance, depth overflow, or circular
     // reference (the codec catches each with a named-path message). Don't
@@ -337,6 +352,38 @@ function serializeIslandProps(
       )
     }
 
-    return '{}'
+    return null
   }
+}
+
+/** Development: names the props an island does not get, because they cannot be sent to the browser. */
+function warnLostProps(props: Record<string, unknown>, sent: string, islandName: string): void {
+  const lost = lostIn(props, decodeIslandProps(JSON.parse(sent), decodeIslandJsx), '')
+  if (lost.length === 0) return
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] island "${islandName}" does not get these props: ${lost.join(', ')}. ` +
+      `They cannot be sent to the browser, so the server renders the island without them too: ` +
+      `calling a missing function throws. Pass data, and create the function inside the island. ` +
+      `If the browser has nothing to do in it, use ` +
+      `\`hydrate: 'never'\`: such an island keeps every prop.`,
+  )
+}
+
+/** Every function in `value`, at any depth, and every element that is not one any more in `arrived`. */
+function lostIn(value: unknown, arrived: unknown, path: string): string[] {
+  if (typeof value === 'function') return [`"${path}" (a function)`]
+  if (typeof value !== 'object' || value === null) return []
+  const there = typeof arrived === 'object' && arrived !== null ? arrived : {}
+  // An element that does not arrive: the codec reports it.
+  if (_isVNodeLike(value) && !_isVNodeLike(there)) return []
+  const arrivedItems = new Map(itemsOf(there))
+
+  return itemsOf(value).flatMap(([key, item]) => lostIn(item, arrivedItems.get(key), path === '' ? key : `${path}.${key}`))
+}
+
+function itemsOf(value: object): [string, unknown][] {
+  if (value instanceof Map) return [...value].map(([key, item]) => [String(key), item])
+
+  return Object.entries(value instanceof Set ? [...value] : value)
 }

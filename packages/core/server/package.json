@@ -38,6 +38,11 @@
       "bun": "./src/internal.ts",
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
+    },
+    "./internal-shared": {
+      "bun": "./src/internal-shared.ts",
+      "import": "./lib/internal-shared.js",
+      "types": "./lib/types/internal-shared.d.ts"
     }
   },
   "files": [
@@ -64,7 +69,7 @@
   },
   "dependencies": {
     "@pyreon/head": "workspace:^",
-    "@pyreon/router": "workspace:^",
+    "@pyreon/router": "workspace:*",
     "@pyreon/runtime-server": "workspace:*"
   },
   "devDependencies": {

@@ -30,16 +30,19 @@ export interface UseFetchInit {
 export interface UseFetchResult<T> {
   /** Decoded JSON result — `undefined` until the first successful fetch. */
   data: Signal<T | undefined>
-  /** The most recent failure — `undefined` on success / before first settle. */
+  /**
+   * The most recent failure — `undefined` on success / before first settle. A
+   * promise that rejects without a reason is an `Error` here too.
+   */
   error: Signal<unknown>
   /** True while a request is in flight. */
-  isPending: Signal<boolean>
+  pending: Signal<boolean>
   /** Re-run the fetch. Aborts any request still in flight. */
   refetch: () => void
 }
 
 /**
- * Thin reactive JSON fetch — `{ data, error, isPending, refetch }`.
+ * Thin reactive JSON fetch — `{ data, error, pending, refetch }`.
  *
  * The web half of Pyreon's multiplatform `useFetch<T>(url)` contract:
  * the SAME call in a shared `.tsx` source compiles to a `PyreonFetch<T>`
@@ -67,7 +70,7 @@ export interface UseFetchResult<T> {
  * ```tsx
  * type Quote = { id: number; text: string }
  * const quotes = useFetch<Quote[]>('/api/quotes.json')
- * <Show when={quotes.isPending}><Text>Loading…</Text></Show>
+ * <Show when={quotes.pending}><Text>Loading…</Text></Show>
  * <For each={() => quotes.data() ?? []} by={(q) => q.id}>
  *   {(q) => <Text>{q.text}</Text>}
  * </For>
@@ -84,7 +87,7 @@ export function useFetch<T>(
   // during setup), so the SSR HTML must be the pending branch too; starting
   // false rendered "loaded, no data" on the server and "loading" on the
   // client, a hydration mismatch on every page that used the hook.
-  const isPending = signal(true)
+  const pending = signal(true)
   let controller: AbortController | null = null
 
   // An `@pyreon/http` endpoint CALL is the shape `@pyreon/native-compiler`
@@ -106,14 +109,14 @@ export function useFetch<T>(
         batch(() => {
           data.set(json)
           error.set(undefined)
-          isPending.set(false)
+          pending.set(false)
         })
       },
       (err: unknown) => {
         if (disposed) return
         batch(() => {
-          error.set(err)
-          isPending.set(false)
+          error.set(err ?? new Error('[Pyreon] useFetch: the promise rejected without a reason. Reject with an Error.'))
+          pending.set(false)
         })
       },
     )
@@ -129,7 +132,7 @@ export function useFetch<T>(
         )
       }
     }
-    return { data, error, isPending, refetch: refetchPromise }
+    return { data, error, pending, refetch: refetchPromise }
   }
   const url = source
 
@@ -137,7 +140,7 @@ export function useFetch<T>(
     if (!isClient) return
     controller?.abort()
     const current = (controller = new AbortController())
-    isPending.set(true)
+    pending.set(true)
     fetch(url, {
       signal: current.signal,
       ...(init?.method ? { method: init.method } : {}),
@@ -153,23 +156,25 @@ export function useFetch<T>(
       .then((json) => {
         if (current.signal.aborted) return
         // Batched: three writes land in one flush, so a consumer reading
-        // `data()` and `isPending()` in the same effect sees the settled pair
+        // `data()` and `pending()` in the same effect sees the settled pair
         // instead of an intermediate "data arrived but still pending" state.
         batch(() => {
           data.set(json)
           error.set(undefined)
-          isPending.set(false)
+          pending.set(false)
         })
       })
       .catch((err: unknown) => {
         if (current.signal.aborted) return
-        error.set(err)
-        isPending.set(false)
+        batch(() => {
+          error.set(err ?? new Error(`[Pyreon] useFetch ${url}: the request failed without a reason.`))
+          pending.set(false)
+        })
       })
   }
 
   refetch()
   onHookCleanup(() => controller?.abort())
 
-  return { data, error, isPending, refetch }
+  return { data, error, pending, refetch }
 }

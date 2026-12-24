@@ -12,14 +12,14 @@
 // MEMBER NAMES AND TRANSITION SEMANTICS MIRROR `PyreonPushNotifications`
 // EXACTLY:
 //
-//   token             String?                  -> string | null
-//   lastNotification  PyreonPushNotification?  -> PyreonPushNotification | null
-//   notifications     [PyreonPushNotification] -> PyreonPushNotification[]
-//   isAuthorized      Bool                     -> boolean
-//   error             Error?                   -> string | null (rendered — the
+//   token             String?                  -> () => string | null
+//   lastNotification  PyreonPushNotification?  -> () => PyreonPushNotification | null
+//   notifications     [PyreonPushNotification] -> () => PyreonPushNotification[]
+//   isAuthorized      Bool                     -> () => boolean
+//   error             Error?                   -> () => string | undefined (rendered — the
 //                       compiler's SERVICE_OPTIONAL_FIELDS types `push.error`
 //                       as `string`)
-//   isRegistered      (NOT reactive — mirrors the native @ObservationIgnored)
+//   isRegistered      () => boolean (NOT reactive — mirrors the native @ObservationIgnored)
 //   tokenReceived / notificationReceived / authorize / fail
 //   start(register) / stop()
 //
@@ -71,21 +71,21 @@ export interface PyreonPushHandlers {
 /** Push-state handle. Mirrors the native `PyreonPushNotifications`. */
 export interface UsePushResult {
   /** The device/subscription token, or `null` until registered. */
-  readonly token: string | null
+  token: () => string | null
   /** Most recent inbound notification, or `null` before the first. */
-  readonly lastNotification: PyreonPushNotification | null
+  lastNotification: () => PyreonPushNotification | null
   /** Every inbound notification in arrival order. */
-  readonly notifications: PyreonPushNotification[]
+  notifications: () => PyreonPushNotification[]
   /** True once the user grants notification permission. */
-  readonly isAuthorized: boolean
-  /** Most recent failure, or `null` on success / before first start. */
-  readonly error: string | null
+  isAuthorized: () => boolean
+  /** Most recent failure, or `undefined` on success / before first start. */
+  error: () => string | undefined
   /**
    * True between a matched `start`/`stop` pair. Deliberately NOT reactive —
    * the native field is `@ObservationIgnored` for the same reason (it is
    * lifecycle bookkeeping, not render state).
    */
-  readonly isRegistered: boolean
+  isRegistered: () => boolean
   /** Record the device token (clears `error`). */
   tokenReceived(token: string): void
   /** Record an inbound notification. */
@@ -114,7 +114,7 @@ export function usePush(): UsePushResult {
   const lastNotification = signal<PyreonPushNotification | null>(null)
   const notifications = signal<PyreonPushNotification[]>([])
   const isAuthorized = signal(false)
-  const error = signal<string | null>(null)
+  const error = signal<string | undefined>(undefined)
 
   let started = false
   let unregister: (() => void) | null = null
@@ -122,7 +122,7 @@ export function usePush(): UsePushResult {
   const tokenReceived = (next: string): void => {
     batch(() => {
       token.set(next)
-      error.set(null)
+      error.set(undefined)
     })
   }
   const notificationReceived = (notification: PyreonPushNotification): void => {
@@ -139,24 +139,12 @@ export function usePush(): UsePushResult {
   }
 
   return {
-    get token() {
-      return token()
-    },
-    get lastNotification() {
-      return lastNotification()
-    },
-    get notifications() {
-      return notifications()
-    },
-    get isAuthorized() {
-      return isAuthorized()
-    },
-    get error() {
-      return error()
-    },
-    get isRegistered() {
-      return started
-    },
+    token,
+    lastNotification,
+    notifications,
+    isAuthorized,
+    error,
+    isRegistered: () => started,
     tokenReceived,
     notificationReceived,
     authorize,

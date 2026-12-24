@@ -18,7 +18,7 @@ import type {
   Program,
   VariableDeclaration,
 } from 'oxc-parser'
-import type { ModuleSyntax } from './module-syntax'
+import { bareValue, type ModuleSyntax } from './module-syntax'
 
 /** Module id → the names it exports a signal under (`default` included). */
 export type SignalExports = ReadonlyMap<string, ReadonlySet<string>>
@@ -133,15 +133,7 @@ function isPlainCall(value: Expression, { state, derived }: PlainMarkers): boole
 
 /** What a value calls when it is a call itself, with or without a type assertion around it. */
 function calleeOf(value: ExportDefaultDeclaration['declaration']): Expression | undefined {
-  let node = value
-  while (
-    node.type === 'TSAsExpression' ||
-    node.type === 'TSSatisfiesExpression' ||
-    node.type === 'TSNonNullExpression' ||
-    node.type === 'ParenthesizedExpression'
-  ) {
-    node = node.expression
-  }
+  const node = bareValue(value)
 
   return node.type === 'CallExpression' ? node.callee : undefined
 }

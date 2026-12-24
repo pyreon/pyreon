@@ -103,7 +103,7 @@ describe('useInfiniteScroll', () => {
 
     try {
       const onLoadMore = vi.fn()
-      const { ref } = useInfiniteScroll(onLoadMore, { loading: () => true })
+      const { ref } = useInfiniteScroll(onLoadMore, { pending: () => true })
       ref(document.createElement('div'))
       captured!([{ isIntersecting: true } as IntersectionObserverEntry])
       expect(onLoadMore).not.toHaveBeenCalled()

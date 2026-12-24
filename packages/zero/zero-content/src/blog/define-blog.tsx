@@ -4,7 +4,7 @@ import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
 import type { UseHeadInput } from '@pyreon/head'
 import { signal } from '@pyreon/reactivity'
-import { RouterLink, useParams } from '@pyreon/router'
+import { Link, useParams } from '@pyreon/router'
 import { trimChars, trimEndChars } from '../_shared/trim-chars'
 import { getCollection, getEntry, isEntryPublished } from '../runtime'
 import {
@@ -349,9 +349,9 @@ function DefaultTagView(view: BlogListView): VNodeChild {
   return (
     <div class="pyreon-blog pyreon-blog--tag">
       <header class="pyreon-blog__header">
-        <RouterLink class="pyreon-blog__back" to={view.config.basePath || '/'}>
+        <Link class="pyreon-blog__back" to={view.config.basePath || '/'}>
           ← All posts
-        </RouterLink>
+        </Link>
         <h1 class="pyreon-blog__title">{tagHeading(tag)}</h1>
         <p class="pyreon-blog__description">
           {tag.count} {tag.count === 1 ? 'post' : 'posts'}

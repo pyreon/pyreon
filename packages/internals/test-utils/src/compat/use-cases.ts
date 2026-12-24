@@ -1,23 +1,13 @@
 /* oxlint-disable max-lines-per-function -- one list of cases: a layer runs them all with one call */
 /** `use(promise)`. The expected texts are what React 19.3.1 and Preact 11.3 show for the same steps. */
 import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
-import { ErrorBoundary, onUnmount, Suspense } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { ErrorBoundary, onUnmount, Suspense, UserScope } from '@pyreon/core'
+import { effect, resetScope, signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import type { CompatLayer } from './layer'
-import { stage } from './stage'
-
-/** A promise that the case answers. */
-function question<T = string>() {
-  let answer!: (value: T) => void
-  let fail!: (error: Error) => void
-  const promise = new Promise<T>((yes, no) => {
-    answer = yes
-    fail = no
-  })
-
-  return { promise, answer, fail }
-}
+import { question, type Setter, stage } from './stage'
+import { serverUseCases } from './use-on-server-cases'
+import { ownPromiseCases } from './use-own-promise-cases'
 
 export function useCases(layer: CompatLayer): void {
   const { act, createContext, Fragment, h, memo, use, useContext, useEffect, useLayoutEffect, useState } = layer
@@ -135,6 +125,90 @@ export function useCases(layer: CompatLayer): void {
       expect(html()).toBe('<u>gone</u>')
     })
 
+    it('a component that is gone before the value comes keeps nobody waiting', async () => {
+      const gone = question()
+      const other = question()
+      const view = (first: VNodeChild, ...rest: VNodeChild[]) => () => waiting(h('main', null, first, ...rest))
+      const texts: string[] = []
+      const next = h('u', null, 'next')
+      await show(
+        [
+          view(h(Name, { of: gone.promise })),
+          view(next),
+          view(h(Name, { of: gone.promise }), h(Name, { of: other.promise })),
+          view(next, h(Name, { of: other.promise })),
+        ],
+        () => texts.push(html()),
+      )
+      expect(texts).toEqual(['<i>wait</i>', '<main><u>next</u></main>', '<i>wait</i>', '<i>wait</i>'])
+      await act(() => gone.answer('Ann'))
+      expect(html()).toBe('<i>wait</i>')
+      await act(() => other.answer('Bob'))
+      expect(html()).toBe('<main><u>next</u><p>Bob</p></main>')
+    })
+
+    it('a body that asks no longer is shown at once, and one that asks again waits again', async () => {
+      const never = question()
+      let ask!: Setter<boolean>
+      const Page = () => {
+        const [on, set] = useState(true)
+        ask = set
+
+        return h('p', null, on ? use(never.promise) : 'no question')
+      }
+      await show([() => waiting(h('main', null, h(Page)))])
+      expect(html()).toBe('<i>wait</i>')
+      await act(() => ask(false))
+      expect(html()).toBe('<main><p>no question</p></main>')
+      await act(() => ask(true))
+      expect(html()).toBe('<i>wait</i>')
+      await act(() => never.answer('late'))
+      expect(html()).toBe('<main><p>late</p></main>')
+    })
+
+    it('a body that catches the first question and asks a second one keeps nobody waiting once it is gone', async () => {
+      const first = question()
+      const second = question()
+      const Page = () => {
+        try {
+          use(first.promise)
+        } catch {
+          // Asks the next one.
+        }
+
+        return h('p', null, use(second.promise))
+      }
+      await show([() => waiting(h('main', null, h(Page))), () => waiting(h('main', null, h('u', null, 'next')))])
+      expect(html()).toBe('<main><u>next</u></main>')
+    })
+
+    it('a memo() waits on when its parent renders again, and no longer when it shows its last render', async () => {
+      const name = question()
+      const Page = memo(({ of }: { of?: Promise<string> }) => h('p', null, of ? use(of) : 'nobody'))
+      const view = (n: number, of?: Promise<string>) => () => waiting(h('main', null, h(Page, of ? { of } : {}), n))
+      const texts: string[] = []
+      await show(
+        [view(0), view(1, name.promise), view(2, name.promise), view(3), view(4, name.promise)],
+        () => texts.push(html()),
+      )
+      expect(texts).toEqual(['<main><p>nobody</p>0</main>', '<i>wait</i>', '<i>wait</i>', '<main><p>nobody</p>3</main>', '<i>wait</i>'])
+      await act(() => name.answer('Ann'))
+      expect(html()).toBe('<main><p>Ann</p>4</main>')
+    })
+
+    it('a component below <UserScope> keeps nobody waiting after a sign-out', async () => {
+      const never = question()
+      let user = 'anna'
+      const Page = () => h('p', null, user === 'anna' ? use(never.promise) : user)
+      await show([() => waiting(h('main', null, h(UserScope, {}, h(Page))))])
+      expect(html()).toBe('<i>wait</i>')
+      user = 'bert'
+      await act(() => {})
+      await resetScope('user')
+      await act(() => {})
+      expect(html()).toBe('<main><p>bert</p></main>')
+    })
+
     it('takes a value at once that a library put on the promise', async () => {
       const promise = Object.assign(Promise.resolve('late'), { status: 'fulfilled', value: 'Ann' })
       await show([() => waiting(h(Name, { of: promise }))])
@@ -157,4 +231,7 @@ export function useCases(layer: CompatLayer): void {
       expect(html()).toBe('<p>Ann dark</p>')
     })
   })
+
+  serverUseCases(layer)
+  ownPromiseCases(layer)
 }

@@ -72,7 +72,7 @@
   "after": {
    "label": "with @pyreon/feature",
    "caption": "One declaration. The form validates, posts and refreshes the list on its own.",
-   "code": "import { defineFeature } from '@pyreon/feature'\nimport { z } from 'zod'\n\nexport const Posts = defineFeature({\n  name: 'posts',\n  api: '/api/posts',\n  schema: z.object({\n    title: z.string().min(1), body: z.string(), published: z.boolean(),\n  }),\n})\n\nconst NewPost = () => {\n  const form = Posts.useForm()   // POST /api/posts, then the list refetches\n  return (\n    <form onSubmit={form.handleSubmit}>\n      <Posts.Field form={form} name=\"title\" />\n      <Posts.Field form={form} name=\"body\" />\n      <Posts.Field form={form} name=\"published\" />\n      <button disabled={() => form.isSubmitting()}>Create</button>\n    </form>\n  )\n}"
+   "code": "import { defineFeature } from '@pyreon/feature'\nimport { z } from 'zod'\n\nexport const Posts = defineFeature({\n  name: 'posts',\n  api: '/api/posts',\n  schema: z.object({\n    title: z.string().min(1), body: z.string(), published: z.boolean(),\n  }),\n})\n\nconst NewPost = () => {\n  const form = Posts.useForm()   // POST /api/posts, then the list refetches\n  return (\n    <form method=\"post\" onSubmit={form.handleSubmit}>\n      <Posts.Field form={form} name=\"title\" />\n      <Posts.Field form={form} name=\"body\" />\n      <Posts.Field form={form} name=\"published\" />\n      <button disabled={() => form.pending()}>Create</button>\n    </form>\n  )\n}"
   }
  },
  "extraSectionsHtml": null,
@@ -136,7 +136,7 @@
   {
    "title": "An edit page",
    "text": "Edit mode loads the record, refuses to submit until it has arrived (so blank defaults never overwrite it), and sends `PUT /api/posts/:id` on save.",
-   "code": "const EditPost = (props: { id: number }) => {\n  const form = Posts.useForm({\n    mode: 'edit',\n    id: props.id,\n    onSuccess: () => toast.success('Saved'),\n  })\n  return (\n    <Show when={() => !form.isLoading()} fallback={<p>Loading…</p>}>\n      <form onSubmit={form.handleSubmit}>\n        <Posts.Field form={form} name=\"title\" />\n        <Posts.Field form={form} name=\"body\" />\n        <button disabled={() => form.isSubmitting()}>Save</button>\n      </form>\n    </Show>\n  )\n}"
+   "code": "const EditPost = (props: { id: number }) => {\n  const form = Posts.useForm({\n    mode: 'edit',\n    id: props.id,\n    onSuccess: () => toast.success('Saved'),\n  })\n  return (\n    <Show when={() => !form.record.pending()} fallback={<p>Loading…</p>}>\n      <form method=\"post\" onSubmit={form.handleSubmit}>\n        <Posts.Field form={form} name=\"title\" />\n        <Posts.Field form={form} name=\"body\" />\n        <button disabled={() => form.pending()}>Save</button>\n      </form>\n    </Show>\n  )\n}"
   }
  ],
  "api": {

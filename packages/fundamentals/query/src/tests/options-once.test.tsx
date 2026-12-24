@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
@@ -6,9 +7,6 @@ import {
   useInfiniteQuery,
   useQueries,
   useQuery,
-  useSuspenseInfiniteQuery,
-  useSuspenseQueries,
-  useSuspenseQuery,
 } from '../index'
 
 function mountWith(component: () => void): () => void {
@@ -17,10 +15,10 @@ function mountWith(component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -36,10 +34,6 @@ describe('the options builder runs ONCE per change — not twice at mount', () =
   const cases: Array<[string, (key: () => number, count: () => void) => void]> = [
     ['useQuery', (key, count) => void useQuery(() => (count(), { queryKey: ['q', key()], queryFn }))],
     [
-      'useSuspenseQuery',
-      (key, count) => void useSuspenseQuery(() => (count(), { queryKey: ['s', key()], queryFn })),
-    ],
-    [
       'useInfiniteQuery',
       (key, count) =>
         void useInfiniteQuery(() => (count(), {
@@ -49,21 +43,7 @@ describe('the options builder runs ONCE per change — not twice at mount', () =
           getNextPageParam: () => undefined,
         })),
     ],
-    [
-      'useSuspenseInfiniteQuery',
-      (key, count) =>
-        void useSuspenseInfiniteQuery(() => (count(), {
-          queryKey: ['si', key()],
-          queryFn,
-          initialPageParam: 0,
-          getNextPageParam: () => undefined,
-        })),
-    ],
     ['useQueries', (key, count) => void useQueries(() => (count(), [{ queryKey: ['a', key()], queryFn }]))],
-    [
-      'useSuspenseQueries',
-      (key, count) => void useSuspenseQueries(() => (count(), [{ queryKey: ['b', key()], queryFn }])),
-    ],
   ]
 
   it.each(cases)('%s', (_name, use) => {

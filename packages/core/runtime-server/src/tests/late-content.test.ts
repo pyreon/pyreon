@@ -2,6 +2,7 @@
 import { type DefaultTreeAdapterTypes, parse, parseFragment, serialize } from 'parse5'
 import { ErrorBoundary, h, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { expectSubQuadratic } from '@pyreon/test-utils'
 import { renderToStream } from '../index'
 import { templateContent } from '../late-content'
 
@@ -111,12 +112,13 @@ describe('templateContent', () => {
 
   test('takes a time that grows with the length', () => {
     for (const part of ['<template>', '</template>', '<!--', '<a b="', "<a b='", '<a b= ', '<script>', '<svg>', '<svg><template>', '</svg>', '=', '= "', '<']) {
-      const start = performance.now()
-      templateContent(`</template>${part.repeat(100_000)}`)
-      templateContent(`</template>${part.repeat(50_000)}${'</math>'.repeat(50_000)}`)
-      expect(performance.now() - start, part).toBeLessThan(5000)
+      const both = (n: number): void => {
+        templateContent(`</template>${part.repeat(n)}`)
+        templateContent(`</template>${part.repeat(n / 2)}${'</math>'.repeat(n / 2)}`)
+      }
+      expectSubQuadratic(both, 4000, { label: part, samples: 3 })
     }
-  })
+  }, 60_000)
 })
 
 /** Each late part of a stream: the elements its `<template>` holds, and what stands behind it: its script. */

@@ -17,14 +17,18 @@
  * (two URLs, one page, which is the duplicate-content problem hreflang
  * exists to solve).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { _registerI18nConfig } from '../internal'
 import { buildMetaTags } from '../meta'
 
 type Tag = { name?: string; property?: string; content?: string }
+
 const prop = (t: { meta: Tag[] }, p: string) =>
   t.meta.filter((m) => m.property === p).map((m) => m.content)
+
 const named = (t: { meta: Tag[] }, n: string) =>
   t.meta.filter((m) => m.name === n).map((m) => m.content)
+
 const alternates = (t: { link: Array<{ rel?: string; hreflang?: string; href?: string }> }) =>
   t.link.filter((l) => l.rel === 'alternate').map((l) => `${l.hreflang}=${l.href}`)
 
@@ -99,6 +103,73 @@ describe('hreflang alternates are generated from the i18n config', () => {
     // `undefined` and every href reads `https://x.comundefined`.
     const t = buildMetaTags({ origin: 'https://x.com', i18n })
     for (const a of alternates(t)) expect(a).not.toContain('undefined')
+  })
+
+  describe('under the base /app/', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it.each([
+      { origin: 'https://x.com', canonical: 'https://x.com/app/de/blog' },
+      { origin: 'https://x.com/app', canonical: 'https://x.com/app/de/blog' },
+      { origin: 'https://x.com/app/', canonical: 'https://x.com/app/de/blog' },
+      { origin: 'https://x.com', canonical: 'https://x.com/de/blog' },
+      // A host with the name of the base.
+      { origin: 'http://app', canonical: 'http://app/app/de/blog', app: 'http://app/app' },
+      { origin: undefined, canonical: '/app/de/blog', app: '/app' },
+      // The path alone, with the base and without.
+      { origin: 'https://x.com', canonical: '/app/de/blog' },
+      { origin: 'https://x.com', canonical: '/de/blog' },
+      // Not a page of `/app`: the base ends at a slash.
+      { origin: 'https://x.com', canonical: 'https://x.com/application', page: '/application' },
+      // The base also ends at a query and at a hash.
+      { origin: 'https://x.com', canonical: 'https://x.com/app?p=2', page: '/', end: '?p=2' },
+      { origin: 'https://x.com/app', canonical: 'https://x.com/app#top', page: '/', end: '#top' },
+      { origin: 'https://x.com', canonical: 'https://x.com/app/de?next=/fr', page: '/', end: '?next=/fr' },
+      { origin: 'https://x.com', canonical: 'https://x.com/app/de/blog?p=2', end: '?p=2' },
+    ])('origin $origin and canonical $canonical', ({ origin, canonical, app = 'https://x.com/app', page = '/blog', end = '' }) => {
+      vi.stubGlobal('__ZERO_BASE__', '/app/')
+      const below = page === '/' ? '' : page
+
+      expect(alternates(buildMetaTags({ canonical, i18n, ...(origin === undefined ? {} : { origin }) }))).toEqual([
+        `en=${app}${page}${end}`,
+        `de=${app}/de${below}${end}`,
+        `fr=${app}/fr${below}${end}`,
+        `x-default=${app}${page}${end}`,
+      ])
+    })
+
+    it('without a canonical every alternate is a start page of the app', () => {
+      vi.stubGlobal('__ZERO_BASE__', '/app/')
+
+      expect(alternates(buildMetaTags({ origin: 'https://x.com', i18n }))).toEqual([
+        'en=https://x.com/app/',
+        'de=https://x.com/app/de',
+        'fr=https://x.com/app/fr',
+        'x-default=https://x.com/app/',
+      ])
+    })
+  })
+
+  it('keeps the query of a canonical that is the bare origin', () => {
+    expect(alternates(buildMetaTags({ canonical: 'https://x.com?p=2', origin: 'https://x.com', i18n }))).toEqual([
+      'en=https://x.com/?p=2',
+      'de=https://x.com/de?p=2',
+      'fr=https://x.com/fr?p=2',
+      'x-default=https://x.com/?p=2',
+    ])
+  })
+
+  it.each([
+    { canonical: 'https://other.com/post', origin: 'https://x.com' },
+    { canonical: 'https://x.com.evil/post', origin: 'https://x.com' },
+    { canonical: 'https://x.com:8080/post', origin: 'https://x.com' },
+    { canonical: '//other.com/post', origin: 'https://x.com' },
+    { canonical: 'https://x.com/post', origin: undefined },
+  ])('has no alternates for a canonical on another site: $canonical', ({ canonical, origin }) => {
+    const tags = buildMetaTags({ canonical, i18n, ...(origin === undefined ? {} : { origin }) })
+
+    expect(alternates(tags)).toEqual([])
+    expect(tags.link).toContainEqual({ rel: 'canonical', href: canonical })
   })
 
   it('produces relative hrefs when no origin is configured', () => {
@@ -259,5 +330,59 @@ describe('structured data and extras', () => {
   it('emits explicit alternateLocales alongside i18n-generated ones', () => {
     const t = buildMetaTags({ alternateLocales: [{ locale: 'ja', url: '/ja' }] })
     expect(alternates(t)).toEqual(['ja=/ja'])
+  })
+})
+
+describe('the zero({ i18n }) config is the default', () => {
+  afterEach(() => _registerI18nConfig(undefined))
+
+  it('with an origin, the registered config drives the alternates', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({ canonical: 'https://x.com/de/blog', origin: 'https://x.com' })
+    expect(alternates(t)).toEqual([
+      'en=https://x.com/blog',
+      'de=https://x.com/de/blog',
+      'x-default=https://x.com/blog',
+    ])
+  })
+
+  it('an origin with a trailing slash gives no double slash', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({ canonical: 'https://x.com/de/about', origin: 'https://x.com/' })
+    expect(alternates(t)).toEqual(['en=https://x.com/about', 'de=https://x.com/de/about', 'x-default=https://x.com/about'])
+  })
+
+  it('next to alternateLocales of the page, none: a language must not be listed twice', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({
+      canonical: 'https://x.com/about',
+      origin: 'https://x.com',
+      alternateLocales: [{ locale: 'de', url: 'https://x.de/ueber-uns' }],
+    })
+    expect(alternates(t)).toEqual(['de=https://x.de/ueber-uns'])
+  })
+
+  it('with autoCanonical off, none: the page has no known URL here', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    expect(alternates(buildMetaTags({ origin: 'https://x.com', autoCanonical: false }))).toEqual([])
+    expect(alternates(buildMetaTags({ origin: 'https://x.com' })), 'no canonical known').toEqual([])
+  })
+
+  it.each(['https://blog.org/post', 'https://x.com.evil.example/post'])('a canonical on another site (%s) has none', (canonical) => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    expect(alternates(buildMetaTags({ canonical, origin: 'https://x.com' }))).toEqual([])
+    const own = { locales: ['en', 'de'], defaultLocale: 'en' }
+    expect(alternates(buildMetaTags({ canonical, origin: 'https://x.com', i18n: own }))).toEqual([])
+  })
+
+  it('without an origin, none (a relative hreflang is ignored by search engines)', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    expect(alternates(buildMetaTags({ canonical: '/de/blog' }))).toEqual([])
+  })
+
+  it('a page-level i18n prop wins', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({ canonical: 'https://x.com/blog', origin: 'https://x.com', i18n: { locales: ['en', 'fr'], defaultLocale: 'en' } })
+    expect(alternates(t)).toEqual(['en=https://x.com/blog', 'fr=https://x.com/fr/blog', 'x-default=https://x.com/blog'])
   })
 })

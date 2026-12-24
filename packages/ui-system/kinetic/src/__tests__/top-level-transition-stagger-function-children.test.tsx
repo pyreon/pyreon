@@ -45,7 +45,7 @@ describe('top-level <Stagger> — function-wrapped children survive render', () 
     const tree = h(Stagger, {
       show: () => true,
       appear: true,
-      interval: 20,
+      intervalMs: 20,
       // Compiler-emitted shape: children is a function returning the array.
       children: (() => childArray) as unknown as VNode[],
     })
@@ -76,7 +76,7 @@ describe('top-level <Stagger> — function-wrapped children survive render', () 
   it('static-array children control — was always working', () => {
     const tree = h(
       Stagger,
-      { show: () => true, appear: true, interval: 20 },
+      { show: () => true, appear: true, intervalMs: 20 },
       h('h1', { 'data-id': 'st-static' }, 'Static'),
       h('p', { 'data-id': 'st-static-p' }, 't'),
     )

@@ -254,14 +254,14 @@ describe('TransitionGroup maps the same surface', () => {
   test('accepts the full Vue prop set over a keyed list', async () => {
     // TransitionGroup repeats the whole mapping block and adds two of its own
     // (`tag`, `moveClass`), so it repeats the risk. Its API is a keyed list —
-    // `items` / `keyFn` / `render` — not children.
+    // `items` / `by` / `render` — not children.
     const el = container()
     mount(
       h(
         TransitionGroup as ComponentFn,
         {
           items: () => [{ id: 'a' }, { id: 'b' }],
-          keyFn: (it: { id: string }) => it.id,
+          by: (it: { id: string }) => it.id,
           render: (it: { id: string }) => h('div', { class: `item-${it.id}` }, it.id),
           tag: 'ul',
           name: 'list',
@@ -296,7 +296,7 @@ describe('TransitionGroup maps the same surface', () => {
         TransitionGroup as ComponentFn,
         {
           items: () => [{ id: 'x' }],
-          keyFn: (it: { id: string }) => it.id,
+          by: (it: { id: string }) => it.id,
           render: (it: { id: string }) => h('div', { class: `bare-${it.id}` }, it.id),
         } as Record<string, unknown>,
       ),

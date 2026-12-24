@@ -21,6 +21,9 @@ export { COUNTED_STRING_METHODS, countStringOps } from './string-ops'
 
 export { expectCleanUpdate } from './clean-update'
 
+export type { FollowCase, FollowCases, NotCompared, PropForm, SweepOptions } from './follow-rows'
+export { expectFollows, followRows } from './follow-rows'
+
 export { installHappyDomHashchangeEchoGuard } from './happy-dom-hashchange-guard'
 // Framework-internal accessors (typed escape hatch for white-box tests)
 export { accessInternal, callInternal } from './internals'

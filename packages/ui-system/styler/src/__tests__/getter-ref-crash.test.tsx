@@ -61,7 +61,7 @@ describe('FW-1 — getter-shaped ref/innerRef through a reactive styled componen
         expect(container.querySelector('button')).not.toBeNull()
         expect(received).toBe(container.querySelector('button'))
       } finally {
-        scope.stop()
+        scope.dispose()
       }
     })
   }

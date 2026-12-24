@@ -60,6 +60,23 @@ describe('VNodeChild accepts accessors among multiple children', () => {
     expect(nested()).toHaveLength(2)
   })
 
+  it('lets an accessor return another accessor, as `() => props.children` can', () => {
+    // The forms a component uses in JSX are in `provider-children.types-fixture.tsx`.
+    const props: { children?: VNodeChild } = { children: accessor }
+    const nested: VNodeChildAccessor = () => props.children
+    expect(nested()).toBe(accessor)
+  })
+
+  it('still refuses what no renderer mounts, two functions deep too', () => {
+    // @ts-expect-error an object is no child
+    const object: VNodeChildAccessor = () => ({ a: 1 })
+    // @ts-expect-error neither is a Date
+    const date: VNodeChild = () => new Date()
+    // @ts-expect-error nor a symbol
+    const symbol: VNodeChild = () => () => Symbol('x')
+    expect([object, date, symbol]).toHaveLength(3)
+  })
+
   it('an accessor returning a bare atom still works', () => {
     const atom: VNodeChildAccessor = () => 'hello'
     expect(atom()).toBe('hello')

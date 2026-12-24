@@ -42,7 +42,7 @@ import { definePlaywrightConfig, viteDevServer } from '@pyreon/playwright-config
  *                   cross-tab storage events). 19 tests; ~7s wall-clock.
  *
  *                   Realigned in Phase C2 — the layout had moved to
- *                   RouterLink-based nav (renders `<a>`) and the legacy
+ *                   Link-based nav (renders `<a>`) and the legacy
  *                   tests still selected `nav.sidebar button`. `.first()`
  *                   selectors mirror the ssr-showcase double-mount
  *                   workaround.

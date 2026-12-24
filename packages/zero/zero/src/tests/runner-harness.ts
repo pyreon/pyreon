@@ -234,13 +234,14 @@ export interface RawResponse {
 }
 
 /** GET with raw bytes (no client-side decompression). */
-export function raw(port: number, path: string, acceptEncoding?: string): Promise<RawResponse> {
+export function raw(port: number, path: string, acceptEncoding?: string, method = 'GET'): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       {
         host: '127.0.0.1',
         port,
         path,
+        method,
         headers: acceptEncoding === undefined ? {} : { 'Accept-Encoding': acceptEncoding },
       },
       (res) => {

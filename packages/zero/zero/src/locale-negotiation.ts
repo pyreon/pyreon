@@ -39,6 +39,7 @@
  * under `prefix-except-default` means no redirect. Every locale stays
  * crawlable at its own prefixed URL, which hreflang links point to.
  */
+import { _noteAppMiddleware } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import { matchLocale } from './i18n-locale-guards'
 import type { I18nRoutingConfig } from './i18n-routing'
@@ -101,6 +102,7 @@ export function createLocaleMiddleware(i18n: I18nRoutingConfig | undefined, pref
     // cache may answer the root for anyone else (decided on the final
     // response, `page-cache-control.ts`).
     _markLocaleNegotiated(ctx.req)
+    _noteAppMiddleware()
 
     return undefined
   }

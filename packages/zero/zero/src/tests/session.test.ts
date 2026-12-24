@@ -4,10 +4,10 @@ import type { RouteRecord } from '@pyreon/router'
 import { useLoaderData } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
 import { createISRHandler } from '../isr'
-import { getSession, requireUser, sessionMiddleware, useSession } from '../session'
+import { getSession, requireUser, type Session, sessionMiddleware, type SessionOptions, useSession } from '../session'
 import { createSigner } from '../utils/signed-cookie'
 
 const SECRET = 'a'.repeat(32)
@@ -108,6 +108,75 @@ describe('sessionMiddleware', () => {
     expect(ctx.headers.getSetCookie()).toContain('other=1; Path=/')
     await getSession(ctx).destroy()
     expect(ctx.headers.getSetCookie().find((c) => c.startsWith('pyreon_session='))).toMatch(/Max-Age=0/)
+  })
+
+  describe('the mark that tells the browser to clear the page of the user who left', () => {
+    /** The mark in the answer to a request that came with `came` in its session. */
+    async function markAfter(came: Record<string, unknown> | null, handle: (session: Session) => Promise<void>, cookie?: SessionOptions['cookie']) {
+      const value = came && (await roundTrip(SECRET, came))
+      const ctx = ctxFor('https://x.test/', value ? `pyreon_session=${value}` : undefined)
+      ctx.headers.append('set-cookie', 'other=1; Path=/')
+      await sessionMiddleware({ secret: SECRET, ...(cookie && { cookie }) })(ctx)
+      await handle(getSession(ctx))
+      expect(ctx.headers.getSetCookie()).toContain('other=1; Path=/')
+
+      const mark = ctx.headers.getSetCookie().filter((c) => /^(__Host-)?pyreon_signed_out=/.test(c))
+      // The same in a header: which answer it was.
+      expect(ctx.headers.has('X-Zero-Signed-Out')).toBe(mark.length > 0)
+
+      return mark
+    }
+    const signedOut = [expect.stringMatching(/^__Host-pyreon_signed_out=\w+; Path=\/; Max-Age=34560000; Secure; SameSite=Lax$/)]
+    const A = { userId: 'A', theme: 'dark' }
+
+    it.each<[string, Record<string, unknown> | null, (session: Session) => Promise<void>]>([
+      ['destroy()', A, (s) => s.destroy()],
+      ['destroy(), in a session without userId', { user: { id: 1 } }, (s) => s.destroy()],
+      ['destroy(), when the session had expired', null, (s) => s.destroy()],
+      ['the userId goes', A, (s) => s.unset('userId')],
+      ['another user signs in over it', A, (s) => s.set('userId', 'B')],
+      ['another user signs in, the old session destroyed first', A, async (s) => (await s.destroy(), s.set('userId', 'B'))],
+      ['the same without userId', { user: 'A' }, async (s) => (await s.destroy(), s.set('user', 'B'))],
+    ])('is set: %s', async (_name, came, handle) => {
+      expect(await markAfter(came, handle)).toEqual(signedOut)
+    })
+
+    it.each<[string, Record<string, unknown> | null, (session: Session) => Promise<void>]>([
+      ['a visitor signs in', null, (s) => s.set('userId', 'A')],
+      ['a visitor with a cart signs in, the old session destroyed first', { cart: [1] }, async (s) => (await s.destroy(), s.set('userId', 'A'))],
+      ['a visitor signs in under a key of the app, the empty session destroyed first', null, async (s) => (await s.destroy(), s.set('user', 'A'))],
+      ['the same user signs in again', A, async (s) => (await s.destroy(), s.update(A))],
+      ['another value goes', A, (s) => s.unset('theme')],
+      ['the last value of a visitor goes', { flash: 'Saved' }, (s) => s.unset('flash')],
+      ['only a read', A, async (s) => void s.get('userId')],
+    ])('is not set: %s', async (_name, came, handle) => {
+      expect(await markAfter(came, handle)).toEqual([])
+    })
+
+    it('is readable and takes no Domain, whatever the session cookie has', async () => {
+      const [mark] = await markAfter(A, (s) => s.destroy(), { domain: 'x.test', path: '/app', secure: false, sameSite: 'strict' })
+      expect(mark).toMatch(/^pyreon_signed_out=\w+; Path=\/; Max-Age=34560000; SameSite=Strict$/)
+    })
+  })
+
+  it('userKey names the user of the session', async () => {
+    const value = await roundTrip(SECRET, { accountId: 'A', userId: 'shared' })
+    const after = async (handle: (session: Session) => Promise<void>): Promise<boolean> => {
+      const ctx = ctxFor('https://x.test/', `pyreon_session=${value}`)
+      await sessionMiddleware({ secret: SECRET, userKey: 'accountId' })(ctx)
+      await handle(getSession(ctx))
+
+      return ctx.headers.has('X-Zero-Signed-Out')
+    }
+    expect(await after((s) => s.set('accountId', 'B'))).toBe(true)
+    expect(await after((s) => s.unset('accountId'))).toBe(true)
+    expect(await after((s) => s.set('userId', 'other'))).toBe(false)
+  })
+
+  it('refuses to start in a build that left the client half of a sign-out out', () => {
+    vi.stubGlobal('__ZERO_SESSION__', false)
+    expect(() => sessionMiddleware({ secret: SECRET })).toThrow(/\[Pyreon\] sessionMiddleware: the build found no import/)
+    vi.unstubAllGlobals()
   })
 
   it('rejects short secrets', () => {

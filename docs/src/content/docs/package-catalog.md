@@ -86,7 +86,7 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 | [@pyreon/cli](/docs/cli) | CLI tools for Pyreon — doctor, generate, context |
 | [@pyreon/config](https://github.com/pyreon/pyreon/tree/main/packages/tools/config) | One pyreon.config.ts for the whole ecosystem — a typed section per package. |
 | [@pyreon/lathe](/docs/lathe) | Spec-to-Pyreon code generator — OpenAPI in, typed schemas / endpoints / queries out, with a multiplatform mode that proves its own output lowers to Swift and Kotlin. |
-| [@pyreon/lint](/docs/lint) | Pyreon-specific linter — 145 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices, and a readable style preset |
+| [@pyreon/lint](/docs/lint) | Pyreon-specific linter — 146 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices, and a readable style preset |
 | [@pyreon/loom](/docs/loom) | Monorepo dependency observatory — workspace graph, version-sync drift, cycles, phantom deps, and blast radius, as data. |
 | [@pyreon/mcp](/docs/mcp) | MCP server for Pyreon — AI-powered framework assistance |
 | [@pyreon/preact-compat](/docs/preact-compat) | Preact-compatible API shim for Pyreon — write Preact-style code that runs on Pyreon's reactive engine |
@@ -104,7 +104,7 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 | Package | Description |
 | --- | --- |
 | [@pyreon/attrs](/docs/attrs) | Attrs HOC chaining for Pyreon components |
-| [@pyreon/connector-document](/docs/connector-document) | Bridge between @pyreon/pyreon styled components and @pyreon/document rendering |
+| [@pyreon/connector-document](/docs/connector-document) | Bridge between @pyreon/document-primitives components and @pyreon/document rendering |
 | [@pyreon/coolgrid](/docs/coolgrid) | Responsive grid system for Pyreon |
 | [@pyreon/document-primitives](/docs/document-primitives) | Rocketstyle document components — render in browser, export to 18 formats |
 | [@pyreon/elements](/docs/elements) | Foundational UI components for Pyreon |

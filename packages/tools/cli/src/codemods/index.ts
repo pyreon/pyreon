@@ -8,19 +8,34 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readWorkspace, type Workspace } from '../nested-packages'
+import { compareReleases } from '../version-order'
+import { upgradeCommand } from '../upgrade-command'
 import { applyCodemod, failure, leaveBroken, sameLine } from './apply'
+import { asyncOneComponent } from './async-one-component'
+import { formFieldErrorWrites } from './form-field-error-writes'
 import { formRegisterNameLast } from './form-register-name-last'
 import { formUseFormFields } from './form-use-form-fields'
 import { internalExportsSubpath } from './internal-exports-subpath'
+import { linkUnify } from './link-unify'
 import { nativeCompilerValidators } from './native-compiler-validators'
+import { routerSearch } from './router-search'
+import { oneName } from './one-name'
 import { routerServerLoaderFunctions } from './router-server-loader-functions'
 import { routerTabsFunction } from './router-tabs-function'
 import { runtimeDomRenderToMount } from './runtime-dom-render-to-mount'
+import { UpgradeStopped } from './stop'
 import type { ByHand, Codemod, ProjectCodemod, ProjectFile } from './types'
 import { uiCoreUseColorMode } from './ui-core-use-color-mode'
 import { urlStateDebounceMs } from './url-state-debounce-ms'
+import { urlStateOwnRouter } from './url-state-own-router'
+import { validationFieldIssueNames } from './validation-field-issue-names'
+import { zeroOnePageCache } from './zero-one-page-cache'
 import { zeroPlaceholderColor } from './zero-placeholder-color'
+import { zeroRemoveI18nRouting } from './zero-remove-i18n-routing'
 import { zeroRemoveViteOption } from './zero-remove-vite-option'
+import { zeroRevalidateHandler } from './zero-revalidate-handler'
+import { zeroSecurityDefaults } from './zero-security-defaults'
+import { zeroSwitchLocale } from './zero-switch-locale'
 
 export type { ByHand, Codemod, ProjectCodemod } from './types'
 
@@ -35,24 +50,26 @@ export const CODEMODS: readonly AnyCodemod[] = [
   routerTabsFunction,
   formUseFormFields,
   internalExportsSubpath,
+  validationFieldIssueNames,
+  formFieldErrorWrites,
+  zeroOnePageCache,
+  linkUnify,
+  routerSearch,
+  urlStateOwnRouter,
+  zeroRevalidateHandler,
+  zeroSwitchLocale,
+  zeroRemoveI18nRouting,
+  zeroSecurityDefaults,
   formRegisterNameLast,
+  asyncOneComponent,
   uiCoreUseColorMode,
   nativeCompilerValidators,
+  oneName,
 ]
 
-function versionKey(v: string): number[] {
-  return (/^(\d+)\.(\d+)\.(\d+)/.exec(v) ?? [0, 0, 0, 0]).slice(1).map(Number)
-}
-
-/** -1 / 0 / 1 for release versions (prerelease tags ignored). */
-export function compareRelease(a: string, b: string): number {
-  const ka = versionKey(a)
-  const kb = versionKey(b)
-  for (let i = 0; i < 3; i++) {
-    const d = (ka[i] ?? 0) - (kb[i] ?? 0)
-    if (d !== 0) return d < 0 ? -1 : 1
-  }
-  return 0
+/** The newest version that has a codemod in this CLI. */
+export function newestChange(all: readonly AnyCodemod[] = CODEMODS): string {
+  return all.reduce((newest, c) => (compareReleases(c.introducedIn, newest) > 0 ? c.introducedIn : newest), '0.0.0')
 }
 
 /**
@@ -63,11 +80,11 @@ export function compareRelease(a: string, b: string): number {
  */
 export function selectCodemods(from: string, to: string, all: readonly AnyCodemod[] = CODEMODS): AnyCodemod[] {
   return all
-    .filter((c) => compareRelease(from, c.introducedIn) < 0 && compareRelease(c.introducedIn, to) <= 0)
+    .filter((c) => compareReleases(from, c.introducedIn) < 0 && compareReleases(c.introducedIn, to) <= 0)
     .sort(
       (a, b) =>
         Number(isProjectWide(a)) - Number(isProjectWide(b)) ||
-        compareRelease(a.introducedIn, b.introducedIn) ||
+        compareReleases(a.introducedIn, b.introducedIn) ||
         a.id.localeCompare(b.id),
     )
 }
@@ -102,14 +119,14 @@ export interface CodemodResult {
  * A package below `root` has versions of its own and is left out: its code changes together with them, by a run in its
  * folder.
  */
-export function runCodemods(root: string, codemods: readonly AnyCodemod[], isWritten = false, workspace: Workspace = readWorkspace(root)): CodemodResult[] {
+export function runCodemods(root: string, codemods: readonly AnyCodemod[], isWritten = false, workspace: Workspace = readWorkspace(root), command = upgradeCommand({ target: newestChange() })): CodemodResult[] {
   const paths = workspace.own.filter(isWanted(codemods))
   const onDisk = (path: string): string => readFileSync(join(root, path), 'utf-8')
   const current = new Map<string, string>()
   const seen: { result: CodemodResult; sources: ReadonlyMap<string, string> }[] = []
   for (const cm of codemods) {
     const files = paths.filter((path) => cm.matches(path)).map((path) => ({ path, source: current.get(path) ?? onDisk(path) }))
-    const found = isProjectWide(cm) ? wholeProject(cm, root, files) : eachFile(cm, files)
+    const found = isProjectWide(cm) ? wholeProject(cm, root, files, command) : eachFile(cm, files)
     for (const f of found.files) current.set(f.path, f.next)
     const hasFound = found.files.length + found.byHand.length > 0
     seen.push({
@@ -145,10 +162,11 @@ function eachFile(cm: Codemod, sources: readonly ProjectFile[]): Found {
   return { files, byHand }
 }
 
-function wholeProject(cm: ProjectCodemod, root: string, files: readonly ProjectFile[]): Found {
+/** Such a codemod changes all of the project or nothing, and raised versions would keep it from running again. */
+function wholeProject(cm: ProjectCodemod, root: string, files: readonly ProjectFile[], command: string): Found {
   try {
-    return leaveBroken(cm, files, cm.transformProject(root, files))
+    return leaveBroken(cm, files, cm.transformProject(root, files, command))
   } catch (err) {
-    return { files: [], byHand: [{ path: 'package.json', line: 1, message: failure(err) }] }
+    throw new UpgradeStopped(`[Pyreon] ${cm.id}: ${failure(err)}. Nothing was changed. Please report it: https://github.com/pyreon/pyreon/issues`)
   }
 }

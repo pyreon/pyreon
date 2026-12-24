@@ -140,7 +140,7 @@ describe('a plain object with the keys of a VNode is text', () => {
     mount(
       h(TransitionGroup, {
         items: () => [1],
-        keyFn: (n: unknown) => n as number,
+        by: (n: unknown) => n as number,
         render: () => data() as VNode,
       }),
       host,

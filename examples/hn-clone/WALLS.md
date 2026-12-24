@@ -199,6 +199,9 @@ minutes and would save every other user the same time.
 
 ### W5 — `useTypedSearchParams` returns a tuple, not an accessor object
 
+**Resolved in 0.60**: the hook is gone. `useUrlState('page', 1)` is a signal
+per parameter, on the server too.
+
 **Severity**: MEDIUM (my mistake, but API shape is unintuitive vs Pyreon norms)
 **Phase**: Building first feature
 **Hit at**: Wrote `const search = useTypedSearchParams({ page: 'number' })`

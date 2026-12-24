@@ -1,7 +1,7 @@
 /**
- * Build-time precompression for the self-hosted runners (node, bun), opt-in
- * with `precompress: true` — and the runtime snippet those runners use to
- * serve the result.
+ * Build-time precompression for the self-hosted runners (node, bun), on unless
+ * `zero({ compression: false })` or the adapter's `precompress: false` — and
+ * the runtime snippet those runners use to serve the result.
  *
  * ## Why this exists (#4992)
  *
@@ -17,6 +17,7 @@
  */
 
 import type { Dirent } from 'node:fs'
+import type { CompressionConfig } from '../compression-middleware'
 
 /**
  * Extensions worth compressing (text formats + wasm). Images, fonts and media
@@ -39,6 +40,28 @@ export const PRECOMPRESS_EXTENSIONS: readonly string[] = Object.freeze([
 /** Files under this size are left alone: the coding overhead eats the gain. */
 const MIN_BYTES = 1024
 
+export interface PrecompressOptions {
+  br: boolean
+  gzip: boolean
+  minBytes: number
+}
+
+/**
+ * What a runner precompresses, or `null` for nothing: the adapter's own
+ * `precompress` decides, else `zero({ compression })` does.
+ */
+export function precompressOptions(
+  own: boolean | undefined,
+  compression: false | CompressionConfig | undefined,
+): PrecompressOptions | null {
+  if (!(own ?? compression !== false)) return null
+  const { encodings, threshold } = compression || {}
+  const br = encodings?.includes('br') ?? true
+  const gzip = encodings?.includes('gzip') ?? true
+
+  return br || gzip ? { br, gzip, minBytes: threshold ?? MIN_BYTES } : null
+}
+
 /**
  * Write `.br` and `.gz` siblings for every compressible file under `dir`
  * (hidden entries skipped, existing `.br`/`.gz` files never recompressed). A
@@ -46,7 +69,10 @@ const MIN_BYTES = 1024
  *
  * @returns how many files got at least one sibling
  */
-export async function precompressStaticFiles(dir: string): Promise<number> {
+export async function precompressStaticFiles(
+  dir: string,
+  options: PrecompressOptions = { br: true, gzip: true, minBytes: MIN_BYTES },
+): Promise<number> {
   const { readdir, readFile, writeFile, unlink } = await import('node:fs/promises')
   const { join, extname } = await import('node:path')
   const zlib = await import('node:zlib')
@@ -76,22 +102,24 @@ export async function precompressStaticFiles(dir: string): Promise<number> {
   let count = 0
   const compressOne = async (file: string): Promise<void> => {
     const data = await readFile(file)
-    if (data.byteLength < MIN_BYTES) return
+    if (data.byteLength < options.minBytes) return
     const [br, gz] = await Promise.all([
-      brotli(data, {
-        params: {
-          [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY,
-          [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.byteLength,
-        },
-      }),
-      gzip(data, { level: 9 }),
+      options.br
+        ? brotli(data, {
+            params: {
+              [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY,
+              [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.byteLength,
+            },
+          })
+        : null,
+      options.gzip ? gzip(data, { level: 9 }) : null,
     ])
     let wrote = false
     for (const [suffix, out] of [
       ['.br', br],
       ['.gz', gz],
     ] as const) {
-      if (out.byteLength < data.byteLength) {
+      if (out !== null && out.byteLength < data.byteLength) {
         await writeFile(file + suffix, out)
         wrote = true
       } else {
@@ -162,7 +190,7 @@ function __pyreonStaticCodings(acceptEncoding, pathname) {
 
 /**
  * The node runner's static-file reader, for a file `clientFiles` returned (the
- * runner has `clientFiles` in scope, see `static-path.ts`). With `precompress` off (the default)
+ * runner has `clientFiles` in scope, see `static-path.ts`). With `precompress` off
  * it is a plain `readFile`: no sibling lookups, no `Vary`, so a static
  * response is exactly what the runner served before precompression existed.
  */
@@ -196,7 +224,7 @@ async function readStatic(filePath, acceptEncoding) {
 }
 
 /**
- * The bun runner's static `Response` builder; same opt-in contract as
+ * The bun runner's static `Response` builder; same contract as
  * `nodeStaticReadRuntime`.
  */
 export function bunStaticResponseRuntime(precompress: boolean): string {

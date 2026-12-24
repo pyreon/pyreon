@@ -1,4 +1,4 @@
-import { h, Suspense } from '@pyreon/core'
+import { ErrorBoundary, h, Suspense } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
 import { renderToStream } from '../index'
 
@@ -79,5 +79,32 @@ describe('renderToStream — Suspense boundary rejection', () => {
     expect(html).toContain('id="ok"')
     expect(html).not.toContain('__NS("pyreon-s-0"')
     expect(html).toContain('__NS("pyreon-s-1"')
+  })
+
+  test('a waiting part that is dropped neither ends the stream before the others nor holds it open', async () => {
+    const answers = (id: string, ms: number, fails = false) =>
+      (async () => {
+        await new Promise<void>((r) => setTimeout(r, ms))
+        if (fails) throw new Error(id)
+
+        return h('b', null, `<${id}>`)
+      }) as unknown as ComponentFn
+    const Never = (() => new Promise(() => {})) as unknown as ComponentFn
+    const content = (...children: ReturnType<typeof h>[]) => h(Suspense, { fallback: h('i', null, 'wait') }, h('main', null, ...children))
+    const vnode = h(
+      'div',
+      null,
+      // Its place is taken by the fallback of its own boundary; the one beside it is waited for.
+      content(h(ErrorBoundary, { fallback: () => h('u', null, 'dropped') }, h(answers('fails', 5, true), null)), h(answers('slow', 40), null)),
+      // Dropped at the limit.
+      content(h(answers('never shown', 5), null), h(Never, null)),
+    )
+    const started = Date.now()
+    const html = await collectStream(renderToStream(vnode, { suspenseTimeoutMs: 80 }))
+    expect(html).toContain('<u>dropped</u>')
+    expect(html).toContain('&lt;slow&gt;')
+    expect(html).not.toContain('never shown')
+    expect(html.match(/__NS\("pyreon-s-\d+"/g)).toHaveLength(1)
+    expect(Date.now() - started).toBeLessThan(2000)
   })
 })

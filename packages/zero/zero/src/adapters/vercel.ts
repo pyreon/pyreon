@@ -1,10 +1,14 @@
+import { readRevalidateSecret, REVALIDATE_SECRET, renamedSecretHint } from '../revalidate-secret'
+import { escapeRegExp } from '../route-globs'
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { assetUrlPrefix } from './cache-headers'
 import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
+import { vercelSecurityRoutes } from './host-headers'
 import { materialize, stageClientThenServer } from './stage'
-import { escapeRegExp, listStaticFiles } from './static-files'
+import { securityRuntime } from './security-runtime'
+import { listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -89,6 +93,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
         const config = {
           version: 3,
           routes: [
+            ...(await vercelSecurityRoutes(options.config, options.projectRoot)),
             // Long-cache hashed assets; mirrors the SSR config above. Scoped to
             // `<base><assetsDir>` so subpath / custom-assetsDir deploys match.
             {
@@ -134,7 +139,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
           `import "./${EDGE_INIT_FILE}"
 import handler from "./entry-server.js"
 
-${SENDABLE_RESPONSE_RUNTIME}
+${securityRuntime(options.config)}${SENDABLE_RESPONSE_RUNTIME}
 export default async function vercelEdgeHandler(request) {
 ${EDGE_HANDLER_BODY}
 }
@@ -160,12 +165,13 @@ import handler from "./entry-server.js"
 
 ${platformCompressionLine('vercel')}
 
+${securityRuntime(options.config)}
 export default async function vercelHandler(req) {
   try {
     return await handler(req)
   } catch (err) {
     console.error("[Pyreon SSR] handler failed:", err)
-    return new Response("Internal Server Error", { status: 500 })
+    return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(req.url)) })
   }
 }
 `.trimStart()
@@ -203,6 +209,12 @@ export default async function vercelHandler(req) {
       }
 
       const staticFiles = await listStaticFiles(staticDir, { assetsDir: options.assetsDir })
+      const assetPrefix = assetUrlPrefix(options.config.base, options.assetsDir)
+      // The function's answers carry their own security headers; the files need routes.
+      const securityRoutes = await vercelSecurityRoutes(options.config, options.projectRoot, [
+        { url: `/${options.assetsDir ?? 'assets'}/`, src: `${escapeRegExp(assetPrefix)}/.*` },
+        ...staticFiles.map((url) => ({ url, src: escapeRegExp(url) })),
+      ])
 
       // Vercel Build Output config
       const config: {
@@ -212,9 +224,10 @@ export default async function vercelHandler(req) {
       } = {
         version: 3,
         routes: [
+          ...securityRoutes,
           // Serve static assets directly (scoped to `<base><assetsDir>`).
           {
-            src: `${assetUrlPrefix(options.config.base, options.assetsDir)}/(.*)`,
+            src: `${assetPrefix}/(.*)`,
             headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
           },
           // Favicon and manifest
@@ -240,33 +253,24 @@ export default async function vercelHandler(req) {
       await writeFile(join(vercelDir, 'config.json'), JSON.stringify(config, null, 2))
     },
     async revalidate(path: string): Promise<AdapterRevalidateResult> {
-      // Vercel ISR API — POST to a deployment-relative
-      // revalidation endpoint with a secret token. Reads
-      // `VERCEL_DEPLOYMENT_URL` (auto-injected by Vercel runtime) and
-      // `VERCEL_REVALIDATE_TOKEN` (user-set in dashboard) from env.
-      // Mirrors Next.js's `res.revalidate()` shape — a HEAD request
-      // with the path + token, Vercel rebuilds the page in the
-      // background and serves stale-while-revalidate to subsequent
-      // visitors until the rebuild lands.
-      //
-      // No `regenerated: true` until Vercel acks 200 — partial-purge
-      // behaviour (the platform queues the regenerate but doesn't
-      // confirm it landed) is documented as a "false-positive
-      // possible" caveat in the Adapter.revalidate JSDoc.
+      // A request to the app's own endpoint, `src/routes/api/_pyreon-revalidate.ts`.
+      // Vercel itself has no call that refreshes a page deployed as a file. So
+      // `accepted` is what the endpoint answered, not that the page is new.
+      // `VERCEL_URL` comes from Vercel; the secret is the user's.
       const deploymentUrl = process.env.VERCEL_DEPLOYMENT_URL ?? process.env.VERCEL_URL
-      const token = process.env.VERCEL_REVALIDATE_TOKEN
-      if (!deploymentUrl || !token) {
+      const secret = readRevalidateSecret()
+      if (!deploymentUrl || !secret) {
         // M2.4 — warn even in production (dedupe per process). Pre-fix the
         // warn was DEV-gated, but production is exactly where missing env
         // vars surface — CMS triggers revalidate, nothing happens, no
         // signal. Now the FIRST call always warns; subsequent calls dedupe.
         const missing: string[] = []
         if (!deploymentUrl) missing.push('VERCEL_DEPLOYMENT_URL (or VERCEL_URL)')
-        if (!token) missing.push('VERCEL_REVALIDATE_TOKEN')
+        if (!secret) missing.push(REVALIDATE_SECRET)
         return warnMissingEnv(
           'vercel',
           missing,
-          'Set the token in Vercel project settings → Environment Variables. VERCEL_DEPLOYMENT_URL / VERCEL_URL is auto-injected by the Vercel runtime.',
+          `Set the secret in Vercel project settings → Environment Variables. VERCEL_DEPLOYMENT_URL / VERCEL_URL is auto-injected by the Vercel runtime.${secret ? '' : renamedSecretHint(REVALIDATE_SECRET)}`,
         )
       }
       const protocol = deploymentUrl.startsWith('http') ? '' : 'https://'
@@ -276,16 +280,16 @@ export default async function vercelHandler(req) {
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: { authorization: `Bearer ${token}` },
+          headers: { authorization: `Bearer ${secret}` },
         })
-        return { regenerated: res.ok }
+        return { accepted: res.ok }
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] vercelAdapter.revalidate(${path}) failed: ${err instanceof Error ? err.message : String(err)}`,
           )
         }
-        return { regenerated: false }
+        return { accepted: false }
       }
     },
   }

@@ -142,8 +142,8 @@ describe('compiled literal children of kinetic items keep their hidden state on 
       const App = compileServer(src, { List }, ssrTemplate)
       const [a, b] = shape(await renderToString(h(App as never, null) as never), 'li')
       expect(a!.style.color).toBe('red')
-      expect(a!.style['--stagger-index']).toBe('0')
-      expect(b!.style['--stagger-index']).toBe('1')
+      expect(a!.style['--pyreon-kinetic-index']).toBe('0')
+      expect(b!.style['--pyreon-kinetic-index']).toBe('1')
     }
   })
 

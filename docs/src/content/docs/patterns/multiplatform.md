@@ -1,6 +1,6 @@
 ---
 title: 'Multiplatform app (one source → web + iOS + Android)'
-summary: 'Write ONE .tsx that PMTC compiles to SwiftUI + Compose. Stay inside the supported declarative subset + the 22 canonical primitives. @pyreon/charts (first-party engine, <Chart> + marks) and @pyreon/flow render natively; from @pyreon/query, useQuery, useStream, useQueryClient, useMutation over a same-file @pyreon/http endpoint and useInfiniteQuery over a plain GET fetch lower, the Suspense hooks do not; web-only packages (code editor, rich-text, table) run only via a <WebView>. Knowing the boundary is how you build native correctly first-try.'
+summary: 'Write ONE .tsx that PMTC compiles to SwiftUI + Compose. Stay inside the supported declarative subset + the 22 canonical primitives. @pyreon/charts (first-party engine, <Chart> + marks) and @pyreon/flow render natively; from @pyreon/query, useQuery, useStream, useQueryClient, useMutation over a same-file @pyreon/http endpoint and useInfiniteQuery over a plain GET fetch lower, useQueries does not; web-only packages (code editor, rich-text) run only via a <WebView>. Knowing the boundary is how you build native correctly first-try.'
 seeAlso: [routing-setup, state-management, data-fetching]
 ---
 
@@ -77,7 +77,6 @@ Also lowering today (each verified against real `swiftc`/`kotlinc`): object-shap
 | TS `enum Color { … }` | `type Color = 'red' \| 'green'` (string-literal union) |
 | `class Foo { … }` | functions + signals (or `defineStore` / `model()`) |
 | a GENERIC or `extends` `interface` | a plain object-shape `type` alias |
-| `try` / `throw`, `JSON.parse` | `useFetch<T>` (typed decode) — `JSON.stringify(x)` DOES lower |
 | regex literals, computed object keys, call-argument spreads | string methods, plain keys, explicit arguments |
 | `for` / `while` / `switch` / `try` statements at a component-body top level | `.map` / `.filter`, `<For>`, ternary, `<Show>` |
 | JSX spread on a canonical primitive (`<Stack {...rest}>`) | pass the props explicitly |
@@ -112,7 +111,7 @@ Native-ported: reactivity, the 22 canonical primitives, `store`, `machine`, `sta
 | `useMutation` over a same-file `@pyreon/http` endpoint | ✅ lowers to `PyreonMutation` |
 | `useQueryClient()` with `invalidateQueries` | ✅ lowers to `PyreonQueryCache`, see [query](/docs/query#multiplatform) |
 | `useInfiniteQuery<Page>` with a fixed key and a plain GET `fetch` whose URL contains `pageParam` | ✅ lowers to `PyreonInfiniteQuery`; other shapes warn by name |
-| `useQueries`, `useSuspenseQuery`, query persistence/devtools | ❌ no native lowering — the compiler warns by name; call them only behind `<Web>` or hand-roll from signals + `useFetch` |
+| `useQueries`, query persistence/devtools | ❌ no native lowering — the compiler warns by name; call them only behind `<Web>` or hand-roll from signals + `useFetch` |
 
 `useQuery` native shape (anything else warns and bails rather than mis-lowering):
 
@@ -171,7 +170,7 @@ The package exports `.`, `./svg` and `./engine` (there is no separate plot subpa
 
 ## Web-only packages — only via a `<WebView>` bridge
 
-These can NOT be native-rendered (they're bound to DOM/vendors): **`@pyreon/code`** (CodeMirror — its `/webview` subpath hosts it), **`@pyreon/rich-text`**, **`@pyreon/dnd`** (list reorder lowers; the DOM drag hooks do not), **`@pyreon/document`**, **`@pyreon/table`** / **`@pyreon/virtual`**, and the whole CSS-in-JS UI stack (`elements`/`styler`/`rocketstyle`/`coolgrid`/`kinetic`). The per-package rationale is the `multiplatform` field of each package's manifest, rendered in the [multiplatform libraries](../multiplatform-libraries) table.
+These can NOT be native-rendered (they're bound to DOM/vendors): **`@pyreon/code`** (CodeMirror — its `/webview` subpath hosts it), **`@pyreon/rich-text`**, **`@pyreon/dnd`** (list reorder lowers; the DOM drag hooks do not), **`@pyreon/document`**, the TanStack `useTable` of **`@pyreon/table`** (`createTableState` lowers), **`@pyreon/virtual`**, and the CSS-in-JS runtime of the UI stack (`elements`/`styler`/`rocketstyle`/`coolgrid`/`kinetic`; the authored patterns lower). The per-package rationale is the `multiplatform` field of each package's manifest, rendered in the [multiplatform libraries](../multiplatform-libraries) table.
 
 You CAN still use them — host the web component in a **`<WebView>`** (a real browser engine) with the bidirectional bridge:
 
@@ -242,7 +241,7 @@ Reaching outside the multiplatform lane — the native build breaks (the compile
 // ❌ DON'T — every line here breaks the native (iOS/Android) build:
 import { Card, Button } from '@pyreon/ui-components'  // web-only CSS-in-JS — won't render native
 import { CodeEditor } from '@pyreon/code'             // CodeMirror (DOM) — web-only, host it in a <WebView>
-import { useSuspenseQuery } from '@pyreon/query'      // no native lowering — warns by name
+import { useQueries } from '@pyreon/query'            // no native lowering — warns by name
 enum Status { Open, Done }                            // enum — out of the subset, warns
 class TodoStore { items = [] }                        // class — out of the subset, warns
 
@@ -255,7 +254,7 @@ function Dashboard({ title }: { title: string }) {    // destructured prop loses
 
 ```tsx
 // ✅ DO — stay in the lane (or bridge):
-import { Stack, Text, Button } from '@pyreon/primitives'  // multiplatform UI
+import { Stack, Text } from '@pyreon/primitives'  // multiplatform UI
 import { signal } from '@pyreon/reactivity'
 type Todo = { id: number }                                // object-shape type → struct on native
 function Dashboard(props: { title: string }) {            // props.x stays reactive

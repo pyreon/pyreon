@@ -251,16 +251,10 @@ describe('transparent / permissions providers — the children-count arms', () =
   })
 })
 
-describe('<Link> / <RouterLink> — the children-count arm', () => {
+describe('<Link> — the children-count arm', () => {
   it('children render inside the trailing closure; NO children → an empty one', () => {
     expect(tx(`<Link to="/a"><Text>go</Text></Link>`).code).toContain('PyreonLink("/a") {')
     expect(tx(`<Link to="/a"></Link>`).code).toContain('PyreonLink("/a") { }')
-  })
-
-  it('<RouterLink> routes to the SAME emitter as <Link>', () => {
-    expect(tx(`<RouterLink to="/a"><Text>go</Text></RouterLink>`).code).toContain(
-      'PyreonLink("/a") {',
-    )
   })
 
   it('a data-testid adds the contain+identifier tail', () => {

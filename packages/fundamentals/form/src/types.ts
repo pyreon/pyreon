@@ -1,28 +1,41 @@
-import type { Computed, Signal } from '@pyreon/reactivity'
+import type { ReadonlySignal, Signal } from '@pyreon/reactivity'
 import type {
+  FieldError,
+  FieldIssue,
   SchemaValidateFn,
   StandardSchemaV1,
   ValidateFn,
-  ValidationError,
 } from '@pyreon/validation'
 
-// The validation contract (ValidationError / ValidateFn / SchemaValidateFn) and
+// The validation contract (FieldError / ValidateFn / SchemaValidateFn) and
 // the Standard Schema type live in @pyreon/validation — the universal,
 // stack-wide validation gate. @pyreon/form CONSUMES them. Re-exported here so
-// `import { ValidationError } from '@pyreon/form'` works.
-export type { SchemaValidateFn, ValidateFn, ValidationError }
+// `import { FieldError } from '@pyreon/form'` works.
+export type { FieldError, FieldIssue, SchemaValidateFn, ValidateFn }
 
 /**
- * A reactive value that can be read by calling it.
- * Both `Signal<T>` and `Computed<T>` satisfy this interface.
+ * Decides whether an `onSubmit` outcome (`thrown` or returned) carries field
+ * issues and, when it does, puts them on `form` and answers `true` (the submit
+ * failed). `form` is `undefined` when a reset overtook the submit: nothing may be
+ * shown. It may throw a returned failure, which then counts as thrown.
+ * `fieldIssues()` from `@pyreon/form/issues` builds one.
  */
-export type Accessor<T> = Signal<T> | Computed<T>
+export type SubmitIssueHandler<TValues extends Record<string, unknown>> = (
+  outcome: unknown,
+  thrown: boolean,
+  form: FormState<TValues> | undefined,
+) => boolean
 
 export interface FieldState<T = unknown> {
   /** Current field value. */
   value: Signal<T>
-  /** Field error message (undefined if no error). */
-  error: Signal<ValidationError>
+  /**
+   * Field error message (undefined if no error). READ-ONLY: the form owns a
+   * field's error — write it with `form.setFieldError(name, message)`,
+   * `form.setErrors(…)` or `setIssues(form, issues)` from `@pyreon/form/issues`;
+   * validation writes it too.
+   */
+  error: ReadonlySignal<FieldError>
   /** Whether the field has been blurred at least once. */
   touched: Signal<boolean>
   /** Whether the field value differs from its initial value. */
@@ -43,8 +56,8 @@ export interface FieldState<T = unknown> {
 export interface SubmitOptions {
   /**
    * Re-throw an error thrown by `onSubmit` (after recording it in
-   * `submitError`). Default `false` — the promise resolves and the error is
-   * read from `form.submitError()`.
+   * `error`). Default `false` — the promise resolves and the error is
+   * read from `form.error()`.
    */
   rethrow?: boolean
 }
@@ -54,19 +67,32 @@ export interface FieldRegisterProps<T> {
   /** Stable input id (auto-generated). Pairs with `labelProps().for` and the
    * error element's id (`errorProps().id`) for automatic ARIA association. */
   id: string
-  value: Signal<T>
+  /**
+   * The field name, for a native (no-JavaScript) post: set on an element below
+   * `<Form of={form}>`, whose form is `method="post"`, and `undefined` anywhere
+   * else. There write `name` yourself, AFTER the spread, in a form that has
+   * `method="post"`: a `<form>` without it puts named fields in the address.
+   */
+  name: () => string | undefined
+  /**
+   * The field's value signal. A field of unknown type (`useField('email')`
+   * without a type argument) is ALSO typed as what a text-like element takes,
+   * so the props spread onto `<input>` / `<textarea>` / `<select>`; reading it
+   * stays `unknown`.
+   */
+  value: Signal<T> & (unknown extends T ? ReadonlySignal<string> : unknown)
   onInput: (e: Event) => void
   onBlur: () => void
   /** Reactive disabled state — true when form OR field is disabled. */
-  disabled?: Accessor<boolean>
+  disabled?: ReadonlySignal<boolean>
   /** Reactive readOnly state — true when form OR field is read-only. */
-  readOnly?: Accessor<boolean>
+  readOnly?: ReadonlySignal<boolean>
   /** Reactive `aria-invalid` — `'true'` while the field has an error, else the
    * attribute is removed (a valid field carries no `aria-invalid`). */
-  'aria-invalid'?: Accessor<'true' | undefined>
+  'aria-invalid'?: ReadonlySignal<'true' | undefined>
   /** Reactive `aria-describedby` — points at the error element (`errorProps`)
    * while errored, removed when valid, so nothing dangles. */
-  'aria-describedby'?: Accessor<string | undefined>
+  'aria-describedby'?: ReadonlySignal<string | undefined>
 }
 
 /**
@@ -79,15 +105,17 @@ export interface FieldRegisterProps<T> {
 export interface FieldRegisterCheckboxProps {
   /** Stable input id (auto-generated). See `FieldRegisterProps.id`. */
   id: string
-  checked: Accessor<boolean>
+  /** The field name. See `FieldRegisterProps.name`. */
+  name: () => string | undefined
+  checked: ReadonlySignal<boolean>
   onInput: (e: Event) => void
   onBlur: () => void
-  disabled?: Accessor<boolean>
-  readOnly?: Accessor<boolean>
+  disabled?: ReadonlySignal<boolean>
+  readOnly?: ReadonlySignal<boolean>
   /** Reactive `aria-invalid` — see `FieldRegisterProps`. */
-  'aria-invalid'?: Accessor<'true' | undefined>
+  'aria-invalid'?: ReadonlySignal<'true' | undefined>
   /** Reactive `aria-describedby` — see `FieldRegisterProps`. */
-  'aria-describedby'?: Accessor<string | undefined>
+  'aria-describedby'?: ReadonlySignal<string | undefined>
 }
 
 /**
@@ -101,14 +129,22 @@ export interface FieldRegisterCheckboxProps {
 export interface FieldRegisterFileProps {
   /** Stable input id (auto-generated). See `FieldRegisterProps.id`. */
   id: string
+  /** The field name. See `FieldRegisterProps.name`. */
+  name: () => string | undefined
   onInput: (e: Event) => void
   onBlur: () => void
-  disabled?: Accessor<boolean>
-  readOnly?: Accessor<boolean>
+  disabled?: ReadonlySignal<boolean>
+  readOnly?: ReadonlySignal<boolean>
   /** Reactive `aria-invalid` — see `FieldRegisterProps`. */
-  'aria-invalid'?: Accessor<'true' | undefined>
+  'aria-invalid'?: ReadonlySignal<'true' | undefined>
   /** Reactive `aria-describedby` — see `FieldRegisterProps`. */
-  'aria-describedby'?: Accessor<string | undefined>
+  'aria-describedby'?: ReadonlySignal<string | undefined>
+}
+
+/** Options of `register(field, options)` for a text-like field. */
+export interface RegisterOptions {
+  /** `'number'` writes `valueAsNumber` (an empty / unparsable input stores `undefined`). */
+  type?: 'number' | undefined
 }
 
 /** Props for a field's ERROR element (`errorProps(field)`) — spread onto the
@@ -129,17 +165,17 @@ export interface FormState<TValues extends Record<string, unknown>> {
   /** Individual field states keyed by field name. */
   fields: { [K in keyof TValues]: FieldState<TValues[K]> }
   /** Whether the form is currently being submitted. */
-  isSubmitting: Signal<boolean>
+  pending: Signal<boolean>
   /** Whether async validation is currently running. */
   isValidating: Signal<boolean>
   /** Whether any field has an error (computed — read-only). */
-  isValid: Accessor<boolean>
+  isValid: ReadonlySignal<boolean>
   /** Whether any field value differs from its initial value (computed — read-only). */
-  isDirty: Accessor<boolean>
+  isDirty: ReadonlySignal<boolean>
   /** Number of times the form has been submitted. */
   submitCount: Signal<number>
   /** Whether the form has been submitted at least once (computed: `submitCount > 0`). */
-  isSubmitted: Accessor<boolean>
+  isSubmitted: ReadonlySignal<boolean>
   /**
    * Whether the MOST RECENT submit completed successfully — `onSubmit` ran
    * without a validation failure and without throwing. Reset to `false` at
@@ -147,8 +183,8 @@ export interface FormState<TValues extends Record<string, unknown>> {
    * parity: `formState.isSubmitSuccessful`.)
    */
   isSubmitSuccessful: Signal<boolean>
-  /** Error thrown by onSubmit (undefined if no error). */
-  submitError: Signal<unknown>
+  /** What the SUBMIT failed with: what `onSubmit` threw, or `undefined`. What is wrong with the fields is `errors()`. */
+  error: Signal<unknown>
   /**
    * All current form values as a plain object. Reactive: reads every field's
    * value signal (and the registered field set), so a computed/effect/JSX
@@ -165,8 +201,11 @@ export interface FormState<TValues extends Record<string, unknown>> {
     (): TValues
     <K extends keyof TValues>(field: K): TValues[K]
   }
-  /** All current errors as a record. Reactive: reads every field's error signal. */
-  errors: () => Partial<Record<keyof TValues, ValidationError>>
+  /**
+   * What is wrong with the FIELDS, by name: always an object, empty when all are fine, so ask `isValid()`, not
+   * `if (errors())`. What the submit failed with is `error()`. Reactive: reads every field's error signal.
+   */
+  errors: () => Partial<Record<keyof TValues, FieldError>>
   /**
    * The dirty fields as a record — only fields whose value differs from
    * their initial value are present, each mapped to `true`. Reactive: reads
@@ -183,9 +222,9 @@ export interface FormState<TValues extends Record<string, unknown>> {
   /** Set a single field's value. */
   setFieldValue: <K extends keyof TValues>(field: K, value: TValues[K]) => void
   /** Set a single field's error (e.g. from server-side validation). */
-  setFieldError: (field: keyof TValues, error: ValidationError) => void
+  setFieldError: (field: keyof TValues, error: FieldError) => void
   /** Set multiple field errors at once (e.g. from server-side validation). */
-  setErrors: (errors: Partial<Record<keyof TValues, ValidationError>>) => void
+  setErrors: (errors: Partial<Record<keyof TValues, FieldError>>) => void
   /** Clear all field errors. */
   clearErrors: () => void
   /**
@@ -215,7 +254,7 @@ export interface FormState<TValues extends Record<string, unknown>> {
     ): FieldRegisterFileProps
     <K extends keyof TValues & string>(
       field: K,
-      options?: { type?: 'number' },
+      options?: RegisterOptions,
     ): FieldRegisterProps<TValues[K]>
   }
   /**
@@ -238,7 +277,7 @@ export interface FormState<TValues extends Record<string, unknown>> {
    * Concurrent calls (a double Enter / double click) share ONE in-flight
    * submit, so `onSubmit` runs at most once per submit.
    *
-   * An error thrown by `onSubmit` is captured in `submitError` and the
+   * An error thrown by `onSubmit` is captured in `error` and the
    * returned promise RESOLVES (so `<form onSubmit>` never produces an
    * unhandled rejection). Pass `{ rethrow: true }` for a programmatic submit
    * that should reject instead: `await form.handleSubmit({ rethrow: true })`.
@@ -342,8 +381,12 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
    * routing.
    */
   initialValues: TValues | (() => TValues)
-  /** Called with validated values on successful submit. */
-  onSubmit: (values: TValues) => void | Promise<void>
+  /**
+   * Called with validated values on successful submit. A throw lands in
+   * `error`. With `issues` (below), a thrown or returned value that
+   * carries field issues goes to the fields instead.
+   */
+  onSubmit: (values: TValues) => unknown
   /** Per-field validators. Receives field value and all form values. */
   validators?: Partial<{
     [K in keyof TValues]: ValidateFn<TValues[K], TValues>
@@ -362,6 +405,13 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
   validateOn?: 'blur' | 'change' | 'submit'
   /** Debounce delay in ms for validators (useful for async validators). */
   debounceMs?: number
+  /**
+   * Routes what `onSubmit` returned or threw onto the fields when it carries
+   * field issues (a failed answer: an http 400 / 422, a zero `fail(422)`): the submit then
+   * fails without an `error`. Build it with `fieldIssues()` from
+   * `@pyreon/form/issues`; the core carries no code for it.
+   */
+  issues?: SubmitIssueHandler<TValues> | undefined
   /**
    * On a failed `handleSubmit`, move focus to the first errored+registered
    * field (accessible error recovery — react-hook-form's `shouldFocusError`,

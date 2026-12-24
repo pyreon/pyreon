@@ -1,4 +1,4 @@
-import type { VNodeChild, VNodeChildAtom } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
 import { For, nativeCompat, onUnmount, Portal, Show } from '@pyreon/core'
 import { computed, effect, onCleanup } from '@pyreon/reactivity'
 import { setupDelegation } from '@pyreon/runtime-dom'
@@ -94,22 +94,24 @@ let _mountedToasters = 0
 function Toaster(props?: ToasterProps): VNodeChild {
   if (typeof document === 'undefined') return null
 
-  const position = props?.position ?? 'top-right'
-  const max = props?.max ?? 5
-  const gap = props?.gap ?? 8
-  const offset = props?.offset ?? 16
-
   // App-wide default auto-dismiss duration. The store is module-level (toasts
   // can be created before the Toaster mounts), so the Toaster writes the
   // default that `addToast` reads for toasts without their own `duration`.
   //
   // Restored on unmount, so a Toaster that goes away (a route's layout, a
   // test) does not leave its default applied to every later toast.
-  if (props?.duration !== undefined) {
-    const previous = _getDefaultDuration()
-    _setDefaultDuration(props.duration)
-    onUnmount(() => _setDefaultDuration(previous))
+  let previous: number | undefined
+  const restore = (): void => {
+    if (previous !== undefined) _setDefaultDuration(previous)
+    previous = undefined
   }
+  effect(() => {
+    const duration = props?.duration
+    if (duration === undefined) return restore()
+    previous ??= _getDefaultDuration()
+    _setDefaultDuration(duration)
+  })
+  onUnmount(restore)
 
   _mountedToasters++
   onUnmount(() => {
@@ -122,7 +124,10 @@ function Toaster(props?: ToasterProps): VNodeChild {
     )
   }
 
-  if (props?.injectStyles !== false) injectStyles(props?.nonce)
+  // The styles stay once they are there: other pages of the app may show toasts.
+  effect(() => {
+    if (props?.injectStyles !== false) injectStyles(props?.nonce)
+  })
 
   // Teardown goes through `onUnmount`, NOT `@pyreon/reactivity`'s
   // `onCleanup`: the latter only registers inside an effect run, so at a root
@@ -146,7 +151,12 @@ function Toaster(props?: ToasterProps): VNodeChild {
   const host = document.createElement('div')
   document.body.appendChild(host)
   setupDelegation(host)
-  onUnmount(() => host.remove())
+  onUnmount(() => {
+    host.remove()
+    // A pointer or a focus that was in it never leaves it: without this the clock stands still for every later toast.
+    _resumeAll('hover')
+    _resumeAll('focus')
+  })
 
   // A backgrounded tab must not burn the auto-dismiss budget.
   //
@@ -217,9 +227,11 @@ function Toaster(props?: ToasterProps): VNodeChild {
   // live fields (message/type/state) via `_toastMap().get(id)`; see ToastItem
   // and the `_toastMap` docstring for why the row can't read the snapshot the
   // For callback receives.
-  const visibleIds = computed(() => _toasts().slice(-max).map((t) => t.id))
+  const visibleIds = computed(() => {
+    const toasts = _toasts()
 
-  const containerStyle = getContainerStyle(position, gap, offset)
+    return toasts.slice(Math.max(0, toasts.length - (props?.max ?? 5))).map((t) => t.id)
+  })
 
   return (
     <Portal target={host}>
@@ -235,7 +247,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <section
         class="pyreon-toast-container"
-        style={containerStyle}
+        style={() => getContainerStyle(props?.position ?? 'top-right', props?.gap ?? 8, props?.offset ?? 16)}
         aria-label={() => readLabel(props?.label, 'Notifications')}
         onMouseEnter={() => _pauseAll('hover')}
         onMouseLeave={() => _resumeAll('hover')}
@@ -277,16 +289,9 @@ function ToastItem(props: { id: string; dismissLabel: () => string }): VNodeChil
   // place — no component re-render, no row remount. See the `_toastMap` docstring.
   const live = (): Toast | undefined => _toastMap().get(id)
 
-  // `message`/`description` are `string | VNodeChild`, whose accessor arm a
-  // reactive child callback may not RETURN as-is — so resolve a function value
-  // here and a `() => …` message still renders.
-  //
-  // The return is `VNodeChildAtom | VNodeChild[]`, matching what an accessor
-  // now yields: an atom, or an ARRAY that may itself contain accessors.
-  // `mountChild` has always mounted accessors anywhere in a children array; the
-  // previous atoms-only return was narrower than both the runtime and the
-  // accessor it resolves.
-  const resolve = (v: string | VNodeChild | undefined): VNodeChildAtom | VNodeChild[] =>
+  // `message`/`description` are `string | VNodeChild`: a function is read here, in
+  // the callback that shows it, so a `() => …` message updates in place.
+  const resolve = (v: string | VNodeChild | undefined): VNodeChild =>
     typeof v === 'function' ? v() : (v ?? '')
 
   return (

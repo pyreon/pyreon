@@ -444,7 +444,7 @@ export function createRoot<T>(fn: (dispose: () => void) => T): T {
   const scope = effectScope()
   const prev = getCurrentScope()
   const ctx = getCurrentCtx()
-  const make = () => fn(() => scope.stop())
+  const make = () => fn(() => scope.dispose())
   setCurrentScope(scope)
   try {
     // In a browser the body of a component runs again and makes its roots again,
@@ -1014,7 +1014,9 @@ interface MadeResource<T, R = unknown> {
  * read. A server sends the content with its data, so the component that made or
  * read the resource waits. It also waits while that content is hydrated: the
  * server's nodes stand until then. The boundary is above the component, or the
- * component makes it itself. Without one nobody waits, as in Solid.
+ * component makes it itself. Without one nobody waits, as in Solid. And as
+ * there, it waits until the resource is answered or removed, also when who read
+ * it is gone (`register(…, null)`).
  *
  * Where a component could wait it is held in any case, with nothing `pending`
  * too: the browser may have the data already (a warm cache), and it has to find
@@ -1027,7 +1029,7 @@ function suspend(pending: Promise<unknown> | undefined, read: boolean): void {
   const above = pyreonUseContext(SuspenseBoundaryContext)
   if (ctx === null) {
     // Read by an accessor. Where the page waits, the maker of the resource does.
-    if (pending && read && !waits) above?.register(pending)
+    if (pending && read && !waits) above?.register(pending, null)
   } else if (read || waits) {
     const before = ctx.boundary
     ctx.boundary = (own, content) => {
@@ -1035,7 +1037,7 @@ function suspend(pending: Promise<unknown> | undefined, read: boolean): void {
       if (waits) {
         if (own || above) holdFor(ctx, pending)
       } else if (own) return pyreonH(Reading, { pending }, inside)
-      else if (pending) above?.register(pending)
+      else if (pending) above?.register(pending, null)
 
       return inside
     }
@@ -1045,7 +1047,7 @@ function suspend(pending: Promise<unknown> | undefined, read: boolean): void {
 /** Content of a `<Suspense>` that was read before the boundary was made. */
 const Reading = /* @__PURE__ */ nativeCompat(
   (props: { pending: Promise<unknown>; children?: VNodeChild }): VNodeChild => {
-    pyreonUseContext(SuspenseBoundaryContext)?.register(props.pending)
+    pyreonUseContext(SuspenseBoundaryContext)?.register(props.pending, null)
 
     return props.children
   },

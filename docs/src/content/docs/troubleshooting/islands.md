@@ -15,7 +15,7 @@ Markup that reaches a page (anything a sanitizer lets through with custom elemen
 
 Import from `@pyreon/server/client` in any file that ships to the client (every `@pyreon/zero` route does).
   - The main barrel also exports `createHandler`/`prerender`, which pull `node:*` modules and a second `registerSingleton`. The SSG build then throws `[Pyreon] Duplicate @pyreon/server detected`, and a dual `@pyreon/core` crashes hydrated islands with `Cannot read properties of undefined (reading 'ref')`.
-  - `packages/core/server/src/client.ts` re-exports `island`, `IslandOptions`, `IslandMeta`; `scripts/check-client-bundle-node-imports.ts` gates `@pyreon/server/client`.
+  - `packages/core/server/src/client.ts` re-exports `island`, `IslandOptions`, `IslandMeta`; `scripts/check-client-bundle-node-imports.ts` gates it with every other published entry.
   - Any package with a server barrel should re-export its client-safe pieces from a client-safe subentry.
 
 ---
@@ -98,7 +98,7 @@ The `visible` trigger observed the island element, then (one fix later) its elem
 
 ### Interactive markup outside an island on an islands-only page (`export const hydrate = 'islands'`, #4371)
 
-The page never starts the app, so a handler, a signal or a `<RouterLink>`'s client navigation outside an `island()` silently does nothing (links are full page loads there, by design). Anything interactive on such a page is an island; an island that reads context gets its providers from `startClientLazy({ islandRoot })` / `hydrateIslandsAuto(registry, { root })`, which must render ONLY its children (an element around them breaks adoption). `useLoaderData()` inside an island there has nothing to read (no loader-data blob, no router): pass what it needs as props. Locks: `e2e/zero-islands-only.spec.ts`, `zero/src/tests/client-islands-only.browser.test.ts`.
+The page never starts the app, so a handler, a signal or a `<Link>`'s client navigation outside an `island()` silently does nothing (links are full page loads there, by design). Anything interactive on such a page is an island; an island that reads context gets its providers from `startClientLazy({ islandRoot })` / `hydrateIslandsAuto(registry, { root })`, which must render ONLY its children (an element around them breaks adoption). `useLoaderData()` inside an island there has nothing to read (no loader-data blob, no router): pass what it needs as props. Locks: `e2e/zero-islands-only.spec.ts`, `zero/src/tests/client-islands-only.browser.test.ts`.
 
 ---
 
@@ -128,7 +128,7 @@ Prefetch is a no-op there and `data-prefetch` is silently dropped. Drop the fiel
 
 ### Passing children to an island that hydrates
 
-Its props are JSON-serialized into `data-props`; children, functions, symbols and `undefined` are stripped. A `hydrate: 'never'` island, and an island inside one, writes no props and keeps them all. Render content from serializable props (for example an id the island fetches with), or move the island wrapper inside the component.
+Its props are JSON-serialized into `data-props`; children, functions, symbols and `undefined` are stripped, and the server renders a hydrating island from the same decoded props (`island.ts`; test `server/src/tests/island-server-props.test.ts`). A `hydrate: 'never'` island, and an island inside one, writes no props and keeps them all. JSX in another prop (`icon={<b>!</b>}`) arrives without its functions, and a component in it becomes `null` with an error. In development `warnLostProps` names every function that does not arrive. Render content from serializable props (for example an id the island fetches with), or move the island wrapper inside the component.
 
 ---
 

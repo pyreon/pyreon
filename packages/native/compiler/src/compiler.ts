@@ -11,6 +11,7 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { parsePyreon, prepareForInlining } from './parse'
+import { importPassedOnNamesDirectly } from './passed-on-imports'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
 import type { GuardImport, GuardRead, GuardReads } from './guard-reach'
@@ -124,7 +125,8 @@ interface SwiftNames {
 /**
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
  * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
- * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves.
+ * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves. A name that an
+ * app module only passes on from a package is imported from that package first, on every target.
  */
 function swiftNames(
   source: string,
@@ -135,9 +137,10 @@ function swiftNames(
 ): SwiftNames {
   const enabled = target === 'swift' && runtimeSource !== true
   const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
-  const reserved = enabled ? renameSwiftReservedNames(source, filename, isAppImport) : undefined
+  const direct = importPassedOnNamesDirectly(source, filename, index)
+  const reserved = enabled ? renameSwiftReservedNames(direct, filename, isAppImport) : undefined
 
-  return { enabled, source: reserved?.code ?? source, reserved }
+  return { enabled, source: reserved?.code ?? direct, reserved }
 }
 
 /**

@@ -11,16 +11,24 @@
 // code imports.
 //
 // What lives here:
-//   - plugin-generated-code helpers: `renderOgSvgFromLoaded` (the SSG entry
-//     `ssg-plugin.ts` generates renders route OG images through it)
-//   - cross-module internals: `ROUTE_MIDDLEWARE_RAN` (request-locals flag)
-//   - test-reset helpers: `_resetVercelRevalidateHandlerCache` — drop the
-//     Vercel revalidate handler's cached prerender manifest
+//   - plugin-generated-code helpers, for the SSG entry `ssg-plugin.ts`
+//     generates: `renderOgSvgFromLoaded` (route OG images),
+//     `timedRevalidateRoute` (files that export a `revalidate` time), and what
+//     the entry needs of the packages behind zero, which an app need not list
+//   - cross-module internals: `ROUTE_MIDDLEWARE_RAN` (request-locals flag),
+//     `pageAddress` (the stored page of an address: its key and its query)
 //   - build/middleware helpers exported for their unit tests: AI manifests,
 //     API-route ordering, cache globs, compression filter, favicon ICO
 //     packing, font and image processing, OG image rendering, sitemap
 //     internals
 
+export { h } from '@pyreon/core'
+export { _appComponent } from '@pyreon/core/internal'
+export { renderWithHead } from '@pyreon/head/ssr'
+export { _searchProblem } from '@pyreon/router/internal'
+export { runWithRequestContext } from '@pyreon/runtime-server'
+export { renderPage } from '@pyreon/server'
+export { _guardedInBuild } from '@pyreon/server/internal'
 export { generateAiPluginManifest, generateOpenApiSpec } from './ai-manifests'
 export { compareApiRoutePatterns } from './api-route-order'
 export { matchGlob } from './wildcards'
@@ -48,6 +56,9 @@ export {
 } from './image-processing'
 export { buildTextOverlaySvg, renderOgImage } from './og-image-render'
 export { renderOgSvgFromLoaded, ROUTE_MIDDLEWARE_RAN } from './og-route'
+export type { PageAddress } from './page-address'
+export { pageAddress } from './page-address'
+export { timedRevalidateRoute } from './route-revalidate'
 export type { Cluster } from './seo-internals'
 export {
   clusterPathsByLocale,
@@ -56,4 +67,3 @@ export {
   resolveHreflangI18n,
   stripLocalePrefix,
 } from './seo-internals'
-export { _resetVercelRevalidateHandlerCache } from './vercel-revalidate-handler'

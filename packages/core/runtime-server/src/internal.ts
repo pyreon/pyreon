@@ -9,11 +9,15 @@
  */
 export { _renderToTextStream } from './stream-chunk'
 export { _setStreamFlushBytes } from './stream-flush'
+export { _canCopyResponse, _copyResponse } from './copy-response'
+export { _sessionAnswer } from './session-answer'
 export { _streamHeadStyles } from './stream-styles'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
+  _awaitedRequest,
   _awaitRender,
   _carryHeldBody,
+  _contextOfRequest,
   _currentRequest,
   _detachedRunner,
   _holdEventStream,
@@ -21,6 +25,7 @@ export {
   _isSharedCacheHeader,
   _loadOutsideRequest,
   _markPerVisitor,
+  _noteAppMiddleware,
   _openHandlerScope,
   _privateCacheControl,
   _privateHeaders,
@@ -28,9 +33,11 @@ export {
   _releaseResponseBody,
   _renderSignal,
   _requestPerVisitor,
+  _requestCaughtError,
   _requestFallbackStatus,
   _requestReportedError,
   _requestShowedFallback,
+  _requestUsedSession,
   _onRequestCaughtError,
   type AwaitedRender,
   type HandlerScope,

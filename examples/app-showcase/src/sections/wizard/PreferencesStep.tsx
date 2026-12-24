@@ -50,7 +50,7 @@ export function PreferencesStep() {
       <StepHeading>Pick your preferences</StepHeading>
       <StepHint>You can change these later from the dashboard settings page.</StepHint>
 
-      <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+      <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)}>
         <FieldGroup>
           <FieldLabel for="theme">Theme</FieldLabel>
           <SelectInput
@@ -117,7 +117,7 @@ export function PreferencesStep() {
           <NavBack type="button" onClick={() => wizardMachine.send('PREV')}>
             ← Back
           </NavBack>
-          <NavNext type="submit" disabled={form.isSubmitting()}>
+          <NavNext type="submit" disabled={form.pending()}>
             Review →
           </NavNext>
         </NavBar>

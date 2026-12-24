@@ -17,14 +17,18 @@
  * fixture-tested; `upgrade()` handles flags + rendering + the file write.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { nameSkipped, term } from '@pyreon/ansi'
+import { join } from 'node:path'
+import { createTerm, finding, nameSkipped, term } from '@pyreon/ansi'
 import cliPkg from '../package.json' with { type: 'json' }
-import { type CodemodResult, runCodemods, selectCodemods, unreadCode } from './codemods'
+import { type AnyCodemod, type CodemodResult, newestChange, runCodemods, selectCodemods, unreadCode } from './codemods'
+import { UpgradeStopped } from './codemods/stop'
 import { detectSkew, scanInstalledPyreon } from './info'
 import { type NestedPackage, readWorkspace, usesPyreon, type Workspace } from './nested-packages'
-import { rangeStart } from './range-start'
-import { upgradeCommand } from './upgrade-command'
+import { detectPackageManager } from './package-manager'
+import { installedVersion } from './project-version'
+import { followsInstall, rangeStart } from './range-start'
+import { RAISED_ALREADY, upgradeCommand } from './upgrade-command'
+import { compareReleases, compareVersions } from './version-order'
 
 const { bold, gray, info: cyan, ok: green } = term
 const colorEnabled = term.color
@@ -47,6 +51,8 @@ export function cleanVersion(range: string): string | null {
   const isDigit = (c: number) => c >= 48 && c <= 57
   const isWord = (c: number) =>
     isDigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 46
+  // `0.61.0-next-20261124` is one version: a prerelease can have a dash of its own.
+  const isInSuffix = (c: number) => isWord(c) || c === 45
   const digitsEnd = (i: number) => {
     while (i < range.length && isDigit(range.charCodeAt(i))) i++
     return i
@@ -63,33 +69,13 @@ export function cleanVersion(range: string): string | null {
     const sep = range.charCodeAt(i)
     if ((sep === 45 || sep === 43) && i + 1 < range.length && isWord(range.charCodeAt(i + 1))) {
       i++
-      while (i < range.length && isWord(range.charCodeAt(i))) i++
+      while (i < range.length && isInSuffix(range.charCodeAt(i))) i++
     }
 
     return range.slice(start, i)
   }
 
   return null
-}
-
-/** Compare two `x.y.z[-pre]` versions. -1 / 0 / 1 (a vs b). Prereleases sort below release. */
-export function compareVersions(a: string, b: string): number {
-  const parse = (v: string) => {
-    const [core, pre] = v.split('-', 2)
-    const nums = (core ?? '0').split('.').map((n) => Number.parseInt(n, 10) || 0)
-    return { nums, pre: pre ?? null }
-  }
-  const pa = parse(a)
-  const pb = parse(b)
-  for (let i = 0; i < 3; i++) {
-    const d = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0)
-    if (d !== 0) return d < 0 ? -1 : 1
-  }
-  if (pa.pre === pb.pre) return 0
-  if (pa.pre === null) return 1 // release > prerelease
-  if (pb.pre === null) return -1
-
-  return pa.pre < pb.pre ? -1 : 1
 }
 
 /**
@@ -107,9 +93,6 @@ export function resolveTarget(versions: string[], explicit?: string): string | n
 
   return cleaned.reduce((max, v) => (compareVersions(v, max) > 0 ? v : max))
 }
-
-/** `latest`, `*`: the install decides on the version, and there is nothing to rewrite. */
-const followsInstall = (range: string): boolean => rangeStart(range) === 'installed' && !range.trim().startsWith('<')
 
 /**
  * Compute which declared `@pyreon/*` deps need rewriting to reach `target`.
@@ -188,15 +171,6 @@ export interface UpgradeOptions {
   json?: boolean
 }
 
-/** The version of `name` in the `node_modules` of `folder` or of a folder above it. */
-function installedVersion(folder: string, name: string): string | null {
-  for (let at = folder; ; at = dirname(at)) {
-    const version = readJson(join(at, 'node_modules', name, 'package.json'))?.version
-    if (typeof version === 'string') return version
-    if (dirname(at) === at) return null
-  }
-}
-
 /** The version each `@pyreon/*` dependency of the package in `folder` is on at least; without those that name none. */
 function startsOf(declared: Record<string, string>, folder?: string): string[] {
   return Object.entries(declared).flatMap(([name, range]) => {
@@ -247,7 +221,7 @@ function printByHand(results: readonly CodemodResult[], state: 'dry run' | 'writ
   for (const p of places) console.log(`    ${p.path}:${p.line}: ${p.message} ${muted(`(${p.id})`)}`)
   const why = {
     'dry run': 'once --write has raised the versions, `pyreon upgrade` does not print it again',
-    written: 'the versions are raised now, so the next `pyreon upgrade` does not print it again',
+    written: 'from the new versions on, `pyreon upgrade` does not print it again',
     'not written': 'some files are changed already, so the next `pyreon upgrade` does not find all of these places again',
   }
   console.log(muted(`    Keep this list: ${why[state]}.`))
@@ -283,6 +257,84 @@ function printCodemods(results: readonly CodemodResult[], unread: readonly strin
   if (results.length === 0) return
   console.log(muted('\n  This covers what a codemod can see in one file, not every use of a changed name. After the install, run your type'))
   console.log(muted('  checker, and read the upgrade guide for the rest: https://pyreon.dev/docs/upgrading-to-v1'))
+}
+
+/**
+ * The newest version there is to go to from `target`, as far as this CLI knows. The CLI has the version of the packages, so
+ * that is its own: a release candidate has the codemods of a release that is not published yet, and must not name it. Only in
+ * this repository a codemod is ahead of the CLI, before the release that has both.
+ */
+export function newestKnown(target: string, cli: string = cliPkg.version, lastChange: string = newestChange()): string {
+  const own = compareReleases(lastChange, cli) > 0 ? lastChange : cli
+
+  return compareVersions(own, target) > 0 ? own : target
+}
+
+interface Why {
+  note: string
+  command: string
+}
+
+/**
+ * Why no codemod ran when the declared versions are at the target already, and the one command that helps. Without `--to`
+ * the target is the highest version in the project: the old one, for somebody who has just put the old versions back. So the
+ * command goes to the newest version then.
+ */
+function whyNoCodemod(target: string, options: UpgradeOptions): Why {
+  const to = options.to === undefined ? newestKnown(target) : target
+  const goOn = to === target ? '' : ` To go on to ${to}, run the command below.`
+
+  return {
+    note: `No codemod ran: they run when this command raises the versions, and yours are at ${target}.${goOn} If you raised them by hand and the code is still the old one, put the old versions back first (${RAISED_ALREADY}) and install, then run the command below.`,
+    command: upgradeCommand({ target: to, exact: options.exact }),
+  }
+}
+
+function printWhy(why: Why | undefined): void {
+  if (why === undefined) return
+  console.log(muted(`    ${why.note}`))
+  console.log(muted(`    ${why.command}`))
+}
+
+/** What the codemods found, or `undefined` when one of them cannot do its work in this project: that is printed, and nothing is written. */
+function runOrStop(cwd: string, workspace: Workspace, selected: readonly AnyCodemod[], options: UpgradeOptions, command: string): CodemodResult[] | undefined {
+  try {
+    return runCodemods(cwd, selected, options.write, workspace, command)
+  } catch (err) {
+    if (!(err instanceof UpgradeStopped)) throw err
+    const message = err.message.replace(/^\[Pyreon\] /, '')
+    if (options.json) console.log(JSON.stringify({ ok: false, reason: 'stopped', message, ...(err.command !== undefined && { command: err.command }), changes: [] }, null, 2))
+    else {
+      const t = createTerm({ isTTY: Boolean(process.stderr.isTTY) })
+      console.error(finding(t, { severity: 'error', source: 'pyreon upgrade', message }, { indent: 0, width: t.width }).join('\n'))
+      if (err.command !== undefined) console.error(`\n    ${err.command}`)
+    }
+
+    return undefined
+  }
+}
+
+function printNoTarget(options: UpgradeOptions): void {
+  if (options.json) {
+    console.log(JSON.stringify({ ok: false, reason: 'no-target', changes: [] }, null, 2))
+  } else {
+    console.error(
+      options.to
+        ? `  ! --to "${options.to}" is not a valid version (expected x.y.z)`
+        : '  ! No @pyreon/* dependencies found to align — nothing to upgrade.',
+    )
+  }
+}
+
+function printPlan(changes: readonly UpgradeChange[], target: string): void {
+  console.log(`\n  ${heading('pyreon upgrade')} → align ${changes.length} package(s) to ${colorEnabled ? cyan(target) : target}`)
+  console.log('')
+  const widest = Math.max(...changes.map((ch) => ch.name.length))
+  for (const ch of changes) {
+    const arrow = colorEnabled ? gray('→') : '→'
+    console.log(`    ${ch.name.padEnd(widest)}  ${muted(ch.from)} ${arrow} ${colorEnabled ? green(ch.to) : ch.to}`)
+  }
+  console.log('')
 }
 
 /** A file could not be written. The files before it are changed, so this is the only run that finds all places left to the author. */
@@ -387,6 +439,12 @@ function printBehind(names: readonly string[], declared: Record<string, string>,
   console.log(`\n  ${heading('update these')}: ${list}. The range stays in package.json, so your package manager has to raise the version to ${target}, for example with \`bun update\`.`)
 }
 
+function printInstall(cwd: string): void {
+  const { afterUpgrade, note } = detectPackageManager(cwd)
+  console.log(muted(`    ${afterUpgrade}`))
+  if (note !== undefined) console.log(muted(`    ${note}`))
+}
+
 /**
  * `pyreon upgrade` entry. Returns an exit code:
  * 0 done; 1 not finished: nothing could be done here, a file could not be written, or packages below this folder still need a
@@ -407,21 +465,13 @@ export function upgrade(options: UpgradeOptions = {}): number {
 
   const from = lowestDeclared(declared, cwd)
   // Without a version here and without `--to`, what is installed may be the old version of the packages below.
-  const goal = options.to === undefined && from === null ? (resolveTarget([target ?? cliPkg.version, cliPkg.version]) ?? cliPkg.version) : (target ?? cliPkg.version)
+  const goal = options.to === undefined && from === null ? newestKnown(target ?? cliPkg.version) : (target ?? cliPkg.version)
   const command = upgradeCommand({ target: goal, exact: options.exact })
   const workspace = readWorkspace(cwd)
   const others = otherPackages(cwd, workspace, goal)
   const hasSome = others.notRaised.length + others.noVersion.length + Object.keys(rangesIn(pkg, ['dependencies', 'devDependencies', ...OTHER_FIELDS])).length > 0
   if (!target && (options.to !== undefined || !hasSome)) {
-    if (options.json) {
-      console.log(JSON.stringify({ ok: false, reason: 'no-target', changes: [] }, null, 2))
-    } else {
-      console.error(
-        options.to
-          ? `  ! --to "${options.to}" is not a valid version (expected x.y.z)`
-          : '  ! No @pyreon/* dependencies found to align — nothing to upgrade.',
-      )
-    }
+    printNoTarget(options)
 
     return 1
   }
@@ -429,11 +479,16 @@ export function upgrade(options: UpgradeOptions = {}): number {
 
   const changes = computeUpgradePlan(declared, target, options.exact ?? false)
   const selected = selectCodemods(from, target)
-  const codemods = runCodemods(cwd, selected, options.write, workspace)
+  const codemods = runOrStop(cwd, workspace, selected, options, command)
+  if (codemods === undefined) return 1
   const unread = selected.length > 0 ? unreadCode(workspace, selected) : []
+  // A caret that goes or comes is a change too, so the versions count and not `changes`.
+  const why = selected.length === 0 && compareReleases(from, target) >= 0 ? whyNoCodemod(target, options) : undefined
   // 1 says that the command has to run again, here or in another folder; that comes before what is left to the author.
   const exitCode = others.notRaised.length > 0 ? 1 : codemods.some((r) => r.byHand.length > 0) ? 2 : 0
   const behind = behindInstall(declared, cwd, target)
+  // `workspace:` is a package of this repository.
+  const notCompared = Object.keys(declared).filter((name) => !declared[name]!.startsWith('workspace:') && startsOf({ [name]: declared[name]! }, cwd).length === 0)
   const notWritten = options.write ? writeAll(cwd, codemods, pkg, changes) : undefined
   if (notWritten !== undefined) return reportNotWritten(notWritten, codemods, options.json === true)
 
@@ -449,6 +504,8 @@ export function upgrade(options: UpgradeOptions = {}): number {
           skipped: unread,
           ...others,
           toUpdate: behind,
+          notCompared,
+          ...why,
         },
         null,
         2,
@@ -463,16 +520,16 @@ export function upgrade(options: UpgradeOptions = {}): number {
   printCodemods(codemods, unread, `${from} and ${target}`, options.write === true)
   printOthers(others, target, command)
   printBehind(behind, declared, target)
+  if (notCompared.length > 0) console.log(`\n  ${heading('not compared')}, because the range names no version: ${notCompared.map((name) => `${name} (\`${declared[name]}\`)`).join(', ')}`)
 
   if (changes.length === 0) {
     const ok = c ? green('✓') : '✓'
-    const catalog = Object.keys(declared).filter((name) => isCatalog(declared[name]!))
     if (behind.length === 0) console.log(`\n  ${ok} Every @pyreon/* version in this package.json is already on ${target}.`)
-    if (catalog.length > 0) console.log(muted(`    Not compared, because the version is in a \`catalog:\`: ${catalog.join(', ')}`))
+    printWhy(why)
     if (skew.hasSkew) {
       console.log(
         muted(
-          `    (node_modules still shows ${skew.versions.length} installed versions — run your package manager's install to apply.)`,
+          `    (node_modules still shows ${skew.versions.length} installed versions — run \`${detectPackageManager(cwd).afterUpgrade}\` to apply.)`,
         ),
       )
     }
@@ -481,20 +538,14 @@ export function upgrade(options: UpgradeOptions = {}): number {
     return exitCode
   }
 
-  console.log(`\n  ${heading('pyreon upgrade')} → align ${changes.length} package(s) to ${c ? cyan(target) : target}`)
-  console.log('')
-  const widest = Math.max(...changes.map((ch) => ch.name.length))
-  for (const ch of changes) {
-    const arrow = c ? gray('→') : '→'
-    console.log(`    ${ch.name.padEnd(widest)}  ${muted(ch.from)} ${arrow} ${c ? green(ch.to) : ch.to}`)
-  }
-  console.log('')
+  printPlan(changes, target)
 
   if (!options.write) {
     console.log(muted('  Dry run. Re-run with --write to apply, then install:'))
     // Not `&&`: files left to migrate by hand make the first command exit with 2, and the install is still due.
     console.log(muted(`    ${command}`))
-    console.log(muted('    bun install   # or npm/pnpm/yarn install'))
+    printInstall(cwd)
+    printWhy(why)
     console.log('')
 
     return exitCode
@@ -505,7 +556,8 @@ export function upgrade(options: UpgradeOptions = {}): number {
     // An install in between would take away the old types that the codemods for the other packages read.
     const first = others.notRaised.length > 0 ? 'Run the command above in the other packages first, then your install:' : 'Now run your install to apply:'
     console.log(`  ${ok} Wrote package.json. ${first}`)
-    console.log(muted('    bun install   # or npm/pnpm/yarn install'))
+    printInstall(cwd)
+    printWhy(why)
     console.log('')
   }
 

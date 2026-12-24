@@ -99,37 +99,6 @@ export function doesNotProtect(mw: Middleware): boolean {
   return (mw as { [DOES_NOT_PROTECT]?: true })[DOES_NOT_PROTECT] === true
 }
 
-const APP_MIDDLEWARE: unique symbol = Symbol.for('pyreon.zero.appMiddleware') as never
-
-/** @internal Record on a cache front the app-wide middleware its entry runs (read by an outer `createISRHandler`). */
-export function _tagAppMiddleware<F extends object>(front: F, middleware: readonly Middleware[]): F {
-  return Object.assign(front, { [APP_MIDDLEWARE]: middleware })
-}
-
-/** @internal The app-wide middleware a cache front's entry runs, when the entry recorded it. */
-export function _appMiddlewareOf(front: object | undefined): readonly Middleware[] {
-  return (front as { [APP_MIDDLEWARE]?: readonly Middleware[] } | undefined)?.[APP_MIDDLEWARE] ?? []
-}
-
-const ROUTE_REVALIDATE: unique symbol = Symbol.for('pyreon.zero.routeRevalidate') as never
-
-/** A route's own revalidation window for a URL (`undefined`: the cache's own `revalidate` applies). */
-export type RouteRevalidateResolver = (url: URL) => number | false | undefined
-
-/**
- * @internal Record on a cache front how its entry resolves a route's own
- * `export const revalidate`, so an outer `createISRHandler(createServer(...))`
- * honours it exactly as `mode: 'isr'` does.
- */
-export function _tagRouteRevalidate<F extends object>(front: F, resolve: RouteRevalidateResolver | undefined): F {
-  return resolve === undefined ? front : Object.assign(front, { [ROUTE_REVALIDATE]: resolve })
-}
-
-/** @internal The route-revalidate resolver a cache front's entry recorded, if any. */
-export function _routeRevalidateOf(front: object | undefined): RouteRevalidateResolver | undefined {
-  return (front as { [ROUTE_REVALIDATE]?: RouteRevalidateResolver } | undefined)?.[ROUTE_REVALIDATE]
-}
-
 let warnedSharedCacheMiddleware = false
 
 /**
@@ -137,9 +106,7 @@ let warnedSharedCacheMiddleware = false
  * middleware and credentials are seen per request; app-wide middleware that
  * gates by anything else is not. Warn (once per process, in production too:
  * a live configuration risk) when sharing is on and app-wide middleware other
- * than zero's header-only ones runs. Called by `createServer` (its own
- * `isr.sharedCache`) and by `createISRHandler` (its `sharedCache`, with the
- * wrapped entry's middleware).
+ * than zero's header-only ones runs.
  */
 export function warnSharedCacheWithAppMiddleware(sharedCache: boolean, middleware: readonly Middleware[]): void {
   if (warnedSharedCacheMiddleware || !sharedCache) return

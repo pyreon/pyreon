@@ -196,7 +196,7 @@ const spacing = useSpacing()
 cssVariablesPrePaintScript(options?: { attribute?: string; storageKey?: string; fallback?: "light" | "dark" }): string
 ```
 
-Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else (only in a browser without `matchMedia`) `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `themeScript` export, which writes the same attribute.)
+Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else (only in a browser without `matchMedia`) `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `colorModeScript` export, which writes the same attribute.)
 
 **Example**
 
@@ -417,7 +417,7 @@ The two tag allowlists `@pyreon/elements`' Element/Text bases dispatch on: `HTML
 import { HTML_TAGS, HTML_TEXT_TAGS } from '@pyreon/ui-core'
 
 HTML_TAGS.includes('button')      // true
-HTML_TEXT_TAGS.includes('div')    // false — div is structural, not text
+HTML_TEXT_TAGS.includes('p')      // true: a tag that holds text
 ```
 
 ---

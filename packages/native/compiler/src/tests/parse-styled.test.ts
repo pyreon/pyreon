@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { emitKotlinStyleModifier, emitSwiftStyleModifier } from '../emit-style'
-import { parseStyled } from '../../../../ui-system/styler/src/native-plugin/parse-styled'
+import { parseStyled } from './parse-styled'
 
 describe('parse-styled — static CSS body', () => {
   it('parses a single styled() with all-static declarations', () => {

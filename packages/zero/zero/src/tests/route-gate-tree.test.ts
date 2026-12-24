@@ -171,7 +171,7 @@ async function guardsOf(i18n?: I18nRoutingConfig, runs = false) {
 
   return async (path: string, method = 'GET') => {
     ran.length = 0
-    const req = new Request(`http://localhost${path}`, { method })
+    const req = new Request(`http://localhost${path}`, { method, headers: { origin: 'http://localhost' } })
     const locals: Record<string, unknown> = {}
     const ctx = { req, url: new URL(req.url), path, locals, islandLocals: {}, headers: new Headers() }
     const answer = await runRequestPipeline(pipeline, ctx as MiddlewareContext)

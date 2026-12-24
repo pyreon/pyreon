@@ -2,7 +2,7 @@
  * Real-test branch coverage for @pyreon/elements to clear the 95 floor.
  *
  * Targets uncov arms in:
- *  - Iterator: empty simple array, empty complex array, itemKey-as-function for
+ *  - Iterator: empty simple array, empty complex array, by-as-function for
  *    SIMPLE-array path (existing tests use complex arrays)
  *  - Wrapper component: falsy webFix branch (line 15)
  *  - Element: prod-mode, isSimpleElement contentDirection-undefined arm
@@ -16,14 +16,14 @@ import Iterator from '../helpers/Iterator/component'
 // ─── Iterator simple-array path ──────────────────────────────────────────────
 
 describe('Iterator — simple-array path uncov arms', () => {
-  it('itemKey function with SIMPLE array hits getKey function-branch (line 111 arm 0)', () => {
+  it('by function with SIMPLE array hits getKey function-branch (line 111 arm 0)', () => {
     const keyFn = vi.fn((item: string | number, index: number) => `k-${index}-${item}`)
     const Item: ComponentFn<Record<string, unknown>> = (props) =>
       h('span', null, String((props as { children?: unknown }).children ?? ''))
     Iterator({
       component: Item,
       data: ['x', 'y', 'z'],
-      itemKey: keyFn,
+      by: keyFn,
     } as unknown as Parameters<typeof Iterator>[0])
     expect(keyFn).toHaveBeenCalledTimes(3)
   })

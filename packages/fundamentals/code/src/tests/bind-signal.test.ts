@@ -272,15 +272,11 @@ describe('bindEditorToSignal', () => {
     binding.dispose()
   })
 
-  it('accepts a SignalLike object (not just a Pyreon Signal)', () => {
-    // The SignalLike interface lets consumers pass any object with
-    // `()` and `set()` methods. This test verifies the structural
-    // typing works by passing a custom wrapper.
+  it('accepts an object with only `()` and `set`, not just a Signal', () => {
     const data = signal<Doc>({ name: 'Alice', count: 1 })
     const wrapped = Object.assign(() => data(), {
       set: (val: Doc) => data.set(val),
-      peek: () => data.peek(),
-    }) as { (): Doc; set: (val: Doc) => void; peek: () => Doc }
+    })
 
     const editor = createEditor({ value: SERIALIZE(data()) })
     const binding = bindEditorToSignal({

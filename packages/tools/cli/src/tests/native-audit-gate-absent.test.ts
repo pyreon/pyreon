@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   loadNativeAudit,
-  NATIVE_COMPILER_NOT_INSTALLED,
+  nativeCompilerNotInstalled,
   runNativeAuditGate,
 } from '../doctor/gates/native-audit'
 
@@ -29,7 +29,7 @@ describe('native-audit gate — the real loader with the peer absent', () => {
       writeFileSync(join(dir, 'package.json'), '{"name":"app"}')
       const r = await runNativeAuditGate({ cwd: dir, loadAudit: () => loadNativeAudit(ABSENT) })
       expect(r.meta.skipped).toBe(true)
-      expect(r.meta.skipReason).toBe(NATIVE_COMPILER_NOT_INSTALLED)
+      expect(r.meta.skipReason).toBe(await nativeCompilerNotInstalled(dir))
       expect(r.findings).toEqual([])
     } finally {
       rmSync(dir, { recursive: true, force: true })

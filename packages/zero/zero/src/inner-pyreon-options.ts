@@ -97,6 +97,8 @@ export const INNER_PYREON_OPTION_DISPOSITION: Record<
    *  nested Vite SSR build to resolve wrappers, which is not something to start
    *  from inside a nested build for zero gain. */
   collapse: 'drop',
+  /** DROP — the inner build gets the ANSWER of the outer one (`outerTold`), which the option is only a part of. */
+  users: 'drop',
   /** DROP — dev-server-only injection. A build never injects the LPIH bridge. */
   lpih: 'drop',
   /** DROP — dev-only throw-time script injection. */
@@ -122,14 +124,27 @@ const FORWARDED = Object.freeze(
 export function readOuterPyreonOptions(
   plugins: readonly Plugin[] | undefined,
 ): PyreonPluginOptions {
+  const opts = outerPyreonApi(plugins)?.pyreonOptions
+
+  return typeof opts === 'object' && opts !== null ? opts : {}
+}
+
+function outerPyreonApi(plugins: readonly Plugin[] | undefined): Partial<PyreonPluginApi> | undefined {
   for (const p of plugins ?? []) {
     if (typeof p !== 'object' || p === null || p.name !== 'pyreon') continue
-    const api = (p as { api?: unknown }).api
-    if (typeof api !== 'object' || api === null) continue
-    const opts = (api as Partial<PyreonPluginApi>).pyreonOptions
-    if (typeof opts === 'object' && opts !== null) return opts
+    const api: unknown = p.api
+    if (typeof api === 'object' && api !== null) return api
   }
-  return {}
+
+  return undefined
+}
+
+/**
+ * What the browser build before it was told about the app (`users`): the inner
+ * build is told the same, so a layout is rendered alike on both sides.
+ */
+export function outerTold(plugins: readonly Plugin[] | undefined): Record<string, string> {
+  return outerPyreonApi(plugins)?.told ?? {}
 }
 
 /**

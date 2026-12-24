@@ -1,4 +1,4 @@
-import { batchUrlUpdates, useUrlState } from '@pyreon/url-state'
+import { useUrlState } from '@pyreon/url-state'
 
 /**
  * Change the page or the order and look at the address bar: `?page=2&sort=date`.
@@ -8,11 +8,10 @@ export default function URLSyncedState() {
   const page = useUrlState('page', 1)
   const sort = useUrlState('sort', 'name')
 
-  const reset = () =>
-    batchUrlUpdates(() => {
-      page.reset()
-      sort.reset()
-    })
+  const reset = () => {
+    page.reset()
+    sort.reset()
+  }
 
   return (
     <div class="col">

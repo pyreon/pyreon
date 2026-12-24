@@ -1,4 +1,4 @@
-import type { Props, VNode, VNodeChild } from '@pyreon/core'
+import type { Props, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
 import { _useHookClient } from './query-client'
@@ -33,7 +33,7 @@ export interface QueryErrorResetBoundaryProps extends Props {
  *   <RetryAll />
  * </QueryErrorResetBoundary>
  */
-function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNode {
+function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNodeChild {
   const client = _useHookClient()
 
   const value: ErrorResetBoundaryValue = {
@@ -47,8 +47,7 @@ function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNode {
 
   provide(QueryErrorResetBoundaryContext, value)
 
-  const ch = props.children
-  return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode
+  return props.children
 }
 
 // Mark as native — compat-mode jsx() runtimes skip wrapCompatComponent so

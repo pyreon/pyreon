@@ -505,6 +505,7 @@ jobs:
           scripts/scaffold-smoke.ts
           scripts/scaffold-smoke-dashboard.ts
           scripts/emulate-published-install.ts
+          scripts/publish-ranges.ts
           scripts/strip-bun-condition.ts
           scripts/affected.ts
           .github/workflows/ci.yml

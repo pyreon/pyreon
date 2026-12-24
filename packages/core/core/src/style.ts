@@ -100,7 +100,7 @@ export function toKebabCase(str: string): string {
 
 /**
  * Normalize a style value — appends "px" to numbers for non-unitless
- * properties. Never for a custom property (`--stagger-index: 2`): its value is
+ * properties. Never for a custom property (`--pyreon-kinetic-index: 2`): its value is
  * an arbitrary token stream read through `var()`, so `2px` would break
  * `calc(var(--i) * 50ms)`, and code that sets it with `setProperty(name,
  * String(v))` wrote `2` where the server rendered `2px`.

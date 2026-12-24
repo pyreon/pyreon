@@ -21,7 +21,7 @@ Five backends share one API shape, so you can swap persistence strategy by chang
 | `useIndexedDB`      | IndexedDB        | reloads + tabs (large data) | ❌ no | no (default) |
 | `useMemoryStorage`  | in-memory `Map`  | nothing (ephemeral) | ❌ no      | ✅ safe fallback |
 
-Plus `createStorage(backend)` for custom backends (encrypted, remote, etc.) — it produces a hook with the identical signature.
+Plus `createStorage(backend)` for custom backends (a key prefix, compression, the storage of a host app) — it produces a hook with the identical signature.
 
 ## Installation
 
@@ -201,7 +201,7 @@ locale.remove() // deletes the cookie, resets to 'en'
 
 #### Cookie options
 
-`CookieOptions<T>` extends `StorageOptions<T>`, so it also accepts `serializer` / `deserializer` / `onError` (see [Serialization](#serialization)). Cookie-specific options:
+`CookieOptions<T>` extends `StorageOptions<T>`, so it also accepts `serialize` / `deserialize` / `onError` (see [Serialization](#serialization)). Cookie-specific options:
 
 | Option     | Type                          | Default | Description                                                  |
 | ---------- | ----------------------------- | ------- | ------------------------------------------------------------ |
@@ -209,7 +209,7 @@ locale.remove() // deletes the cookie, resets to 'en'
 | `expires`  | `Date`                        | —       | Absolute expiry date (alternative to `maxAge`).              |
 | `path`     | `string`                      | `'/'`   | Cookie path scope.                                           |
 | `domain`   | `string`                      | —       | Cookie domain scope.                                         |
-| `secure`   | `boolean`                     | `false` | Send only over HTTPS.                                        |
+| `secure`   | `boolean`                     | `true` on an `https` page and with `sameSite: 'none'`, else `false` | Send only over HTTPS. |
 | `sameSite` | `'strict' \| 'lax' \| 'none'` | `'lax'` | SameSite policy (emitted lowercased).                        |
 
 #### Which cookie a key reads
@@ -230,8 +230,8 @@ document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
 This matches the HTTP cookie spec. `maxAge: 86400` is **one day**, not one minute. A common bug is passing `Date.now()`-style millisecond values, which yield absurd expiry far in the future.
 :::
 
-:::warning[Be explicit about `sameSite` for auth-style cookies]
-The browser default for `sameSite` has tightened across vendors. Choose deliberately: `'lax'` (the package default — good for navigation/preference cookies), `'strict'` (login/session cookies), or `'none'` for cross-origin embeds — and `'none'` **requires** `secure: true`.
+:::tip[Which `sameSite`]
+Keep `'lax'`, the default, for preferences. Use `'strict'` when a visit that starts on another site should not send the cookie. Use `'none'` when your page runs inside a page of another site; `secure` is then set for you. For sign-in, let the server set the cookie: see [Secrets and sign-in tokens](#secrets-and-sign-in-tokens).
 :::
 
 :::warning[Cookies have a ~4KB per-cookie limit]
@@ -278,7 +278,7 @@ setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
 ```
 
 :::danger[`setCookieSource(string)` is refused]
-Before 0.57 this page told you to call `setCookieSource(request.headers.get('cookie') ?? '')` at the top of each request. That wrote ONE module-wide slot: with concurrent requests, a render that resumed after an await (a loader, an async component) read whichever visitor's header was written last, so one visitor's page could render another visitor's cookie values (session ids, preferences). Passing a string now throws. Delete the call under `createHandler` / zero; on a custom server use `runWithRequestContext(fn, { request })` or an accessor.
+A server answers many requests at once, so pass a function that returns the cookies of the current request. A string throws. With `createHandler` and zero you need no call at all. On a custom server use `runWithRequestContext(fn, { request })`, or an accessor as above.
 :::
 
 `HttpOnly` cookies are readable on the server but not in the browser, so reading one in a component makes the server HTML and the hydrating client disagree. Read them in a loader or middleware instead.
@@ -298,7 +298,7 @@ draft.set({ title: 'My Post', body: '...10KB of content...' })
 
 #### IndexedDB options
 
-`IndexedDBOptions<T>` extends `StorageOptions<T>` (so `serializer` / `deserializer` / `onError` apply) plus:
+`IndexedDBOptions<T>` extends `StorageOptions<T>` (so `serialize` / `deserialize` / `onError` apply) plus:
 
 | Option       | Type     | Default            | Description                          |
 | ------------ | -------- | ------------------ | ------------------------------------ |
@@ -317,12 +317,12 @@ IDB fires no `storage` event. Two tabs writing the same key will silently overwr
 :::
 
 :::warning[Per-origin quotas + rapid writes]
-IDB has per-origin quotas (browser-dependent, often ~50% of free disk). Hitting the quota rejects the async write — the in-memory signal still holds the value, but the persist failed silently. Writes are debounced, but an unbounded loop of `.set()` calls still queues every value; throttle at the caller for very high-frequency mutations.
+IDB has per-origin quotas (browser-dependent, often ~50% of free disk). When the quota is reached, the write fails: the signal keeps the value, the stored value stays as it was, and `onError` gets the error. Pass `onError` when the app has to know. Writes are debounced, so many `.set()` calls in a row make one write, with the last value.
 :::
 
 ### `useMemoryStorage()` — ephemeral / SSR-safe
 
-An in-memory signal that mimics the storage-hook shape (`.remove()` and all). It is backed by a module-level `Map`, so values are lost on reload — there is no persistence. Use it as an SSR-safe fallback or in environments without `localStorage`/`sessionStorage` (sandboxed iframes, web workers without DOM, some embedded WebViews).
+An in-memory signal that mimics the storage-hook shape (`.remove()` and all). It is backed by a `Map`, so values are lost on reload — there is no persistence. On the server every request has its own. Use it as an SSR-safe fallback or in environments without `localStorage`/`sessionStorage` (sandboxed iframes, web workers without DOM, some embedded WebViews).
 
 ```tsx
 import { useMemoryStorage } from '@pyreon/storage'
@@ -331,7 +331,7 @@ const temp = useMemoryStorage('draft-id-42', '')
 temp.set('typing...') // reactive, but gone on reload
 ```
 
-It accepts the same `(key, defaultValue, options?)` signature as the other hooks (it is literally `createStorage(memoryBackend)`), so `serializer` / `deserializer` / `onError` work — though for an in-memory store you rarely need them.
+It accepts the same `(key, defaultValue, options?)` signature as the other hooks (it is literally `createStorage(memoryBackend)`), so `serialize` / `deserialize` / `onError` work — though for an in-memory store you rarely need them.
 
 :::tip[A plain `signal()` is often simpler]
 If you do not need the `StorageSignal` `.remove()` shape or interchangeability with the persistent backends, a plain `signal(defaultValue)` from `@pyreon/reactivity` is lighter. Reach for `useMemoryStorage` specifically when you want the storage-hook shape as an SSR-safe stand-in for a real backend.
@@ -339,7 +339,7 @@ If you do not need the `StorageSignal` `.remove()` shape or interchangeability w
 
 ### `createStorage()` — custom backends
 
-`createStorage(backend)` returns a hook with the same signature as `useStorage`, backed by any persistence layer you supply. Use it for encrypted storage, a remote API, or any custom adapter.
+`createStorage(backend)` returns a hook with the same signature as `useStorage`, backed by any storage you can read synchronously. Use it to add a prefix to every key, to compress large values, or to store through the bridge of a host app.
 
 The backend object implements three methods — **`get` / `set` / `remove`** (not `getItem`/`setItem`/`removeItem`):
 
@@ -354,22 +354,27 @@ interface StorageBackend {
 }
 ```
 
-```tsx
+For example, two apps on the same origin (`example.com/shop` and `example.com/admin`) share one `localStorage`. A prefix keeps their keys apart:
+
+```ts
 import { createStorage } from '@pyreon/storage'
 
-const useEncryptedStorage = createStorage({
-  get: (key) => decrypt(localStorage.getItem(key)),
-  set: (key, value) => localStorage.setItem(key, encrypt(value)),
-  remove: (key) => localStorage.removeItem(key),
-})
+const useAdminStorage = createStorage(
+  {
+    get: (key) => localStorage.getItem(`admin:${key}`),
+    set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+    remove: (key) => localStorage.removeItem(`admin:${key}`),
+  },
+  'admin',
+)
 
-const secret = useEncryptedStorage('api-key', '')
-secret.set('sk-…') // encrypted before it touches localStorage
+const theme = useAdminStorage('theme', 'light')
+theme.set('dark') // stored under "admin:theme"
 ```
 
-The backend receives the **already-serialized string** (`set` is called with `serialize(value)`), and its `get` return is passed to `deserialize`. So your backend deals only in strings — serialization/deserialization stays the hook's job (override it via `serializer`/`deserializer` if needed).
+The backend receives the **already-serialized string** (`set` is called with `serialize(value)`), and its `get` return is passed to `deserialize`. So your backend deals only in strings — serialization/deserialization stays the hook's job (override it via `serialize`/`deserialize` if needed).
 
-An optional second argument names the backend for registry isolation (`createStorage(backend, 'my-backend')`); it defaults to `'custom'`.
+The second argument is a name for the backend. Hooks with the same name share one signal per key, so give every backend its own name. It defaults to `'custom'`.
 
 :::warning[Return `null` from `get`, never `undefined`]
 The contract matches `localStorage` / `sessionStorage`: return `null` when a key is absent. `undefined` can be JSON-serialized as the literal string `"undefined"` by some pipelines, corrupting the round-trip.
@@ -385,30 +390,30 @@ The `StorageBackend` interface is synchronous (`get` returns `string | null`, no
 
 ## Serialization
 
-By default values are serialized with `JSON.stringify` and read back with `JSON.parse`. Anything JSON-representable (primitives, plain objects, arrays) round-trips automatically. For non-JSON types, supply `serializer` / `deserializer` (note: **`serializer`/`deserializer`**, not `serialize`/`deserialize`):
+By default values are serialized with `JSON.stringify` and read back with `JSON.parse`. Anything JSON-representable (primitives, plain objects, arrays) round-trips automatically. For non-JSON types, supply `serialize` / `deserialize` (note: **`serialize`/`deserialize`**, not `serialize`/`deserialize`):
 
 ```tsx
 // Store a Date
 const lastVisit = useStorage('last-visit', new Date(), {
-  serializer: (d) => d.toISOString(),
-  deserializer: (s) => new Date(s),
+  serialize: (d) => d.toISOString(),
+  deserialize: (s) => new Date(s),
 })
 
 // Store a Set
 const favorites = useStorage('favorites', new Set<string>(), {
-  serializer: (s) => JSON.stringify([...s]),
-  deserializer: (s) => new Set(JSON.parse(s)),
+  serialize: (s) => JSON.stringify([...s]),
+  deserialize: (s) => new Set(JSON.parse(s)),
 })
 
 // Store a Map
 const cache = useStorage('cache', new Map<string, number>(), {
-  serializer: (m) => JSON.stringify([...m]),
-  deserializer: (s) => new Map(JSON.parse(s)),
+  serialize: (m) => JSON.stringify([...m]),
+  deserialize: (s) => new Map(JSON.parse(s)),
 })
 ```
 
 :::warning[Functions and class instances drop silently under JSON]
-The default `JSON.stringify` discards functions, `undefined` properties, and the prototype of class instances. If you store a value with non-serializable parts and read it back, those parts are gone — with no error. Provide custom `serializer`/`deserializer` for anything beyond plain JSON data.
+The default `JSON.stringify` discards functions, `undefined` properties, and the prototype of class instances. If you store a value with non-serializable parts and read it back, those parts are gone — with no error. Provide custom `serialize`/`deserialize` for anything beyond plain JSON data.
 :::
 
 ### `StorageOptions<T>`
@@ -417,8 +422,8 @@ Shared by every hook (and extended by `CookieOptions` / `IndexedDBOptions`):
 
 | Option            | Type                                      | Default          | Description                                                                 |
 | ----------------- | ----------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
-| `serializer`      | `(value: T) => string`                    | `JSON.stringify` | Serialize a value to a string before persisting.                            |
-| `deserializer`    | `(raw: string) => T`                      | `JSON.parse`     | Parse a stored string back to a value.                                      |
+| `serialize`      | `(value: T) => string`                    | `JSON.stringify` | Serialize a value to a string before persisting.                            |
+| `deserialize`    | `(raw: string) => T`                      | `JSON.parse`     | Parse a stored string back to a value.                                      |
 | `onError`         | `(error: Error) => T \| undefined`        | —                | Called on a deserialize failure (return a fallback / void) OR a WRITE failure (quota / blocked — return ignored, notification). |
 | `version`         | `number`                                  | —                | Persisted-schema version — wraps the value so a later load can `migrate` it. |
 | `migrate`         | `(persisted: unknown, fromVersion: number) => T` | —         | Transform a value stored under an older `version` (pre-versioning value is `fromVersion = 0`). |
@@ -448,7 +453,7 @@ const profile = useStorage(
 )
 ```
 
-`version` stores the value inside a small JSON envelope carrying the version. On read, a version mismatch runs `migrate` (its result is used as-is — NOT re-run through `deserializer`). Works on every backend, and the migration is applied on **cross-tab sync** too: a tab holding the old shape upgrades when a newer tab writes.
+`version` stores the value inside a small JSON envelope carrying the version. On read, a version mismatch runs `migrate` (its result is used as-is — NOT re-run through `deserialize`). Works on every backend, and the migration is applied on **cross-tab sync** too: a tab holding the old shape upgrades when a newer tab writes.
 
 ## Error handling
 
@@ -463,7 +468,7 @@ const value = useStorage('key', 'fallback', {
 })
 ```
 
-Write failures (quota exceeded, private-browsing restrictions, a throwing custom backend) are also swallowed for the synchronous backends — the in-memory signal still updates, so the UI stays consistent even though the persist failed. `getWebStorage` additionally probes `localStorage`/`sessionStorage` for write access on first use and degrades to a no-op if it is blocked (private mode), so `useStorage` never throws on construction.
+A failed write does not throw, for example when the storage is full or a custom backend throws: the signal keeps the new value, the stored value stays as it was, and `onError` gets the error. A full storage can still be read. When the browser blocks `localStorage` or `sessionStorage`, the hooks work in memory only.
 
 ## Cleanup utilities
 
@@ -484,18 +489,18 @@ removeStorage('locale', { type: 'cookie' }) //       cookie
 removeStorage('draft', { type: 'indexeddb' }) //     IndexedDB
 ```
 
-If a key was never registered through a hook, `removeStorage` still attempts to clear the raw underlying storage (localStorage / sessionStorage `removeItem`, or a cookie-delete write) as a best effort.
+If no hook uses the key, `removeStorage` still deletes the stored value. That works for all four types. For IndexedDB pass `dbName` and `storeName` if you changed them. Both helpers return a promise: `await` it for IndexedDB, the others are done when the call returns.
 
 ### `clearStorage(type?)`
 
-Removes **all** keys managed by `@pyreon/storage` for a backend. `type` is positional (default `'local'`), with `'all'` covering every backend:
+Removes **all** keys managed by `@pyreon/storage` for a backend. `type` is positional (default `'local'`). `'all'` means the four below; values of `useMemoryStorage` and `createStorage` stay, use `.remove()` for them:
 
 ```tsx
 clearStorage() //          all managed localStorage entries
 clearStorage('session') // all managed sessionStorage entries
 clearStorage('cookie') //  all managed cookies
 clearStorage('indexeddb') // all managed IndexedDB entries
-clearStorage('all') //     everything
+clearStorage('all') //     all four
 ```
 
 :::note["Managed" means registered through a hook]
@@ -506,7 +511,7 @@ clearStorage('all') //     everything
 
 `@pyreon/storage` is SSR-safe in both string-rendered (`renderToString`) and hydrated apps.
 
-**On the server**, the browser-only backends — `useStorage`, `useSessionStorage`, `useIndexedDB`, `useMemoryStorage` — have no server equivalent, so `isBrowser()` returns false, the read path bails, and the signal initializes to the `defaultValue` you passed. The rendered HTML reflects the default:
+**On the server**, `useStorage`, `useSessionStorage` and `useIndexedDB` have nothing to read, so the signal starts with the `defaultValue` you passed. (`useMemoryStorage` works on the server too, with values of its own for every request.) The rendered HTML shows the default:
 
 ```tsx
 const theme = useStorage('theme', 'light')
@@ -540,6 +545,23 @@ const cart = useStorage('cart', [] as Item[])
 
 The other backends do **not** notify across tabs: `sessionStorage` is per-tab by spec, and cookies / IndexedDB fire no cross-tab event. If you need multi-tab consistency on those, coordinate with a `BroadcastChannel` yourself.
 
+## Sign-out
+
+A stored value belongs to the signed-in user. `resetScope('user')` (from `@pyreon/reactivity`) deletes it from its backend and sets the signal back to its default. That includes a key an earlier page wrote and nothing on the page of the sign-out uses: the package keeps a note per key in web storage, `pyreon:user-data:…`, and the reset goes by those.
+
+What every user of the browser shares, you mark:
+
+```ts
+// @check
+import { useStorage } from '@pyreon/storage'
+
+const theme = useStorage('theme', 'light', { perUser: false })
+```
+
+The option works for every backend. A signal made in a component or in a store ends with its user: the next call of the hook makes a new one, and a late write to the old one is dropped. One you keep at module level (`export const cart = useStorage('cart', [])`) goes on for the next user, back at its default. A write to it after an `await` can then be the last user's answer, so give that request `resetSignal()`.
+
+When web storage has no room for the note, the value is not stored either, and `onError` gets the error. A cookie the server sets as `HttpOnly` is the server's to delete. See [Signing out](/docs/guides/signing-out).
+
 ## Real-world patterns
 
 ### Persisted theme with no SSR flash
@@ -565,21 +587,15 @@ function PostEditor() {
 }
 ```
 
-### Encrypted secret via a custom backend
+## Secrets and sign-in tokens
 
-```tsx
-const useSecure = createStorage({
-  get: (key) => {
-    const raw = localStorage.getItem(key)
-    return raw === null ? null : decrypt(raw)
-  },
-  set: (key, value) => localStorage.setItem(key, encrypt(value)),
-  remove: (key) => localStorage.removeItem(key),
-})
+Do not keep an API key, a password or a sign-in token in browser storage. Every script on the page can read it, including one that comes with a dependency. Encrypting the value first does not help, because the page then holds the key as well.
 
-const apiKey = useSecure('api-key', '')
-apiKey.set('sk-live-…') // encrypted at rest
-```
+Use these instead:
+
+- **Sign-in on the web:** let your server set an `HttpOnly` cookie. The browser sends it with every request to your server, and no script can read it. The [authentication store](/docs/store#authentication-store) shows the client side.
+- **API keys:** keep them on your server and call the other service from there.
+- **iOS and Android:** [`useSecureStorage`](/docs/hooks#usesecurestorage) keeps a secret in the Keychain on iOS, and in encrypted storage with a key from the Keystore on Android. In a browser it keeps the value in memory until the page is reloaded.
 
 ## Multiplatform
 
@@ -608,8 +624,8 @@ On iOS and Android (PMTC), the `useStorage` family lowers to the native storage 
 
 | Export                         | Signature                                                                          | Description                                                       |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `removeStorage(key, options?)` | `(key: string, options?: { type?: 'local' \| 'session' \| 'cookie' \| 'indexeddb' }) => void` | Remove one key (default backend `'local'`) + reset its signal.    |
-| `clearStorage(type?)`          | `(type?: 'local' \| 'session' \| 'cookie' \| 'indexeddb' \| 'all') => void`        | Remove all managed keys for a backend (default `'local'`).        |
+| `removeStorage(key, options?)` | `(key: string, options?: { type?: 'local' \| 'session' \| 'cookie' \| 'indexeddb'; dbName?: string; storeName?: string }) => Promise<void>` | Remove one key (default backend `'local'`) + reset its signal.    |
+| `clearStorage(type?)`          | `(type?: 'local' \| 'session' \| 'cookie' \| 'indexeddb' \| 'all') => Promise<void>`        | Remove all managed keys for a backend (default `'local'`).        |
 
 ### `StorageSignal<T>` instance
 
@@ -628,7 +644,7 @@ On iOS and Android (PMTC), the `useStorage` family lowers to the native storage 
 | Type                  | Shape                                                                                      |
 | --------------------- | ------------------------------------------------------------------------------------------ |
 | `StorageSignal<T>`    | `Signal<T>` extended with `remove(): void`.                                                 |
-| `StorageOptions<T>`   | `{ serializer?, deserializer?, onError?, version?, migrate?, writeDebounceMs? }`.            |
+| `StorageOptions<T>`   | `{ serialize?, deserialize?, onError?, version?, migrate?, writeDebounceMs? }`.            |
 | `IndexedDBSignal<T>`  | `StorageSignal<T>` + `{ ready(): boolean; whenReady(): Promise<void>; flush(): Promise<void> }`. |
 | `CookieOptions<T>`    | `StorageOptions<T>` + `{ maxAge?, expires?, path?, domain?, secure?, sameSite? }`.          |
 | `IndexedDBOptions<T>` | `StorageOptions<T>` + `{ dbName?, storeName?, debounceMs? }`.                                |

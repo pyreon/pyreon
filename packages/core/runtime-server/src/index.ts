@@ -15,12 +15,17 @@
  */
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
-import { EffectScope, getContextOwner, registerSingleton, runWithContextOwner, setSnapshotCapture } from '@pyreon/reactivity'
+import { EffectScope, getContextOwner, isClient, runWithContextOwner, setSnapshotCapture } from '@pyreon/reactivity'
 import {
   _computedsPerRequest,
+  _keepServerGlobal,
   _ownRequestSource,
+  _registerServerCopy,
+  _resetState,
   _setRequestOwnerReader,
+  _setServerGlobal,
   _setStoppedScopeAddHook,
+  type OwnHolder,
 } from '@pyreon/reactivity/internal'
 import {
   _childText,
@@ -28,6 +33,7 @@ import {
   _hostVNode,
   _isVNode,
   _isVNodeLike,
+  _renderFrame,
   _requestIdFrame,
   _isFlowControl,
   booleanAttr,
@@ -59,9 +65,10 @@ import {
 import { serverFallback } from './server-fallback'
 import { asyncStart, behind, entersComponents, isBlank, isThenable, LOST, type Place, placeIn } from './place'
 import { _setRenderPositionReader } from './render-position'
-import { callbackBinder, type CallbackHome, endCallbackHome } from './request-callbacks'
+import { callbackBinder, type CallbackHome, type CallbackPlace, endCallbackHome } from './request-callbacks'
 import { RequestStore } from './request-store'
 import { type AwaitedRender, type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
+import { _sessionAnswer } from './session-answer'
 import { type ChunkWriter, chunkWriter } from './stream-chunk'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 import { templateContent } from './late-content'
@@ -73,8 +80,20 @@ import { styleText } from './style-text'
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
 // full rationale. Hardcoded version is acceptable here — it's a diagnostic
-// aid, not a load-bearing identity check.
-registerSingleton(__pkgName, __pkgVersion, import.meta.url)
+// aid, not a load-bearing identity check. A server refuses a second copy
+// whatever `PYREON_SINGLE_INSTANCE` says (see `_registerServerCopy`).
+_registerServerCopy(__pkgName, __pkgVersion, import.meta.url)
+// What other packages set for the renderer stays with the server that runs.
+for (const name of [
+  '__PYREON_HTTP_REQUESTS__',
+  '__PYREON_STYLER_COLLECT__',
+  '__PYREON_STYLER_FLUSH__',
+  '__PYREON_STORE_DISPOSE_REGISTRY__',
+  '__PYREON_STORE_REGISTRY__',
+  '__PYREON_DEHYDRATE_STORES__',
+]) {
+  _keepServerGlobal(name)
+}
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
@@ -394,7 +413,7 @@ interface StreamCtx {
   /** The trees the stream is in, of the shell and of every boundary that it waits for. */
   trees: OpenTree[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
-  interleave: () => void
+  interleave: (last?: boolean) => void
   /** `RenderToStreamOptions.onFlowControl`. */
   onFlowControl: ((thrown: unknown) => void) | undefined
   /** Whether the swap helper (`__NS`) was written: once, ahead of the first script that calls it. */
@@ -530,6 +549,8 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
+  /** See `_requestUsedSession`. */
+  usedSession: boolean
   /**
    * The page is not the page (see `_requestShowedFallback`): in a render of this
    * request an `<ErrorBoundary>` rendered its fallback, the stream left a failing
@@ -565,6 +586,7 @@ interface VisitorMark {
 function newMark(): VisitorMark {
   return {
     perVisitor: false,
+    usedSession: false,
     showedFallback: false,
     statuses: undefined,
     reported: undefined,
@@ -587,6 +609,9 @@ interface RequestGroup {
   onEnd(fn: () => void): void
 }
 
+/** See `_contextOfRequest`. Ends with the context. */
+const _markOfContext = new WeakMap<object, VisitorMark>()
+
 const _groups = new WeakMap<VisitorMark, RequestGroup>()
 
 function groupOf(mark: VisitorMark): RequestGroup {
@@ -604,11 +629,13 @@ function groupOf(mark: VisitorMark): RequestGroup {
   return g
 }
 
-;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
+// This one, the registry and the styler state are each the first name that some
+// older version sets, so it stops there (`_setServerGlobal`).
+_setServerGlobal(__pkgName, '__PYREON_REQUEST_GROUP__', (): RequestGroup | undefined => {
   const active = _requests.read()
 
   return active === undefined ? undefined : groupOf(active.mark)
-}
+})
 
 /** One frame of `mark`'s request ended: the last one runs its end callbacks. */
 function frameEnded(mark: VisitorMark): void {
@@ -667,11 +694,12 @@ interface RequestCtx {
   /** Per-request registries opened with it; disposed with it (`releaseRequest`). */
   readonly registries: Map<string, Map<string, unknown>>
   /**
-   * Set on a late Suspense boundary's fork (`forkRequestCtx`): a wait inside
+   * Set on a late Suspense boundary's fork (`forkRequestCtx`), and on the fork
+   * of a render started inside one: a wait inside
    * the boundary is not a wait of the stream's shell, so it does not release
    * a held shell (`RenderToStreamOptions.shellPrefix`).
    */
-  readonly inBoundary?: true
+  readonly inBoundary?: true | undefined
   /**
    * Render position in TREE order (`_renderPosition`): the path of the
    * enclosing late Suspense boundaries' slots, the next slot under it, and the
@@ -681,6 +709,17 @@ interface RequestCtx {
   position: RenderPosition
   /** What the effects and listeners created in it hold of it (see `./request-callbacks`). */
   readonly callbacks: CallbackHome<RequestCtx>
+  /** The same for this frame, or this render that joined it (`joinRequest`). */
+  readonly place: CallbackPlace<RequestCtx>
+  /**
+   * Owns the values its computeds have. The request's own `scope`, so there is
+   * one value per request, except in a render that started while another one
+   * of the request was open (an e-mail in a page): its components provide
+   * something else, so it has values of its own.
+   */
+  readonly values: EffectScope
+  /** The open render that shares the values of the request, whose context they are evaluated in. */
+  readonly page: { render: RequestCtx | undefined }
 }
 
 interface RenderPosition {
@@ -711,8 +750,8 @@ function scopeInFallback(scope: PositionScope | undefined): boolean {
 const _requests = new RequestStore<RequestCtx | undefined>()
 /** See "Per-request styler SSR scope". */
 const _stylerBags = new RequestStore<Record<string, unknown> | undefined>()
-/** The request each owner scope belongs to (`_computedsPerRequest` runs a request's node inside it). */
-const _requestOfScope = new WeakMap<EffectScope, RequestCtx>()
+/** The request, or the render of one, that each {@link RequestCtx.values} belongs to (`_computedsPerRequest` evaluates a node inside it). */
+const _requestOfValues = new WeakMap<EffectScope, RequestCtx>()
 const _fallbackStack: Map<symbol, unknown>[] = []
 
 /** The `provide()` frames of the request that runs now. Never keep it over a wait. */
@@ -745,16 +784,21 @@ setContextStackProvider(() => (insideFrameOwner() ? [] : contextStack()))
 _setRequestOwnerReader(
   () => _requests.read()?.scope,
   _computedsPerRequest({
-    current: () => _requests.renderer()?.scope ?? null,
-    runIn(scope, fn) {
-      const req = scope === null ? undefined : _requestOfScope.get(scope)
+    current: () => _requests.renderer()?.values ?? null,
+    runIn(values, fn) {
+      const active = _requests.renderer()
+      const req = values === null ? undefined : _requestOfValues.get(values)
+      const home = req?.values === req?.scope ? (req?.page.render ?? req) : req
+      // Where the reader is: as deep in the tree, with the same providers.
+      if (active?.place === home?.place) return fn()
 
-      return req === undefined ? _requests.exit(fn) : inRequest(req, fn)
+      return home === undefined ? _requests.exit(fn) : inRequest(home, fn)
     },
   }),
   callbackBinder({
     current() {
-      const home = _requests.renderer()?.callbacks
+      const active = _requests.renderer()
+      const home = active?.callbacks
       // Both may open after the request: the bag of a render inside
       // `runWithRequestContext`, and a `runWithRequest` in its handler.
       if (home?.req !== undefined) {
@@ -762,9 +806,9 @@ _setRequestOwnerReader(
         home.http ??= _httpRequests()?.getStore()
       }
 
-      return home
+      return active?.place
     },
-    enter: (home, fn) => inRequest(home?.req, fn),
+    enter: (place, fn) => inRequest(place && (place.home.views?.get(place) ?? place.home.req), fn),
   }),
 )
 setActiveScopeReader(() => _requests.renderer()?.scope)
@@ -779,6 +823,13 @@ setSnapshotCapture({
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
   mark.live++
   const scope = new EffectScope()
+  const callbacks: CallbackHome<RequestCtx> = {
+    req: undefined,
+    bag: undefined,
+    http: undefined,
+    visitor: mark,
+    views: undefined,
+  }
   const req: RequestCtx = {
     kind,
     request,
@@ -791,10 +842,13 @@ function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined,
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
-    callbacks: { req: undefined, bag: undefined, http: undefined, visitor: mark },
+    callbacks,
+    place: { home: callbacks },
+    values: scope,
+    page: { render: undefined },
   }
-  req.callbacks.req = req
-  _requestOfScope.set(scope, req)
+  callbacks.req = req
+  _requestOfValues.set(scope, req)
 
   return req
 }
@@ -822,12 +876,19 @@ _setRenderPositionReader(() => {
 })
 
 /**
- * The same request with its own copy of the context stack (a late Suspense
- * boundary's view of it). `holds` reads and writes through to `req`, so a
+ * The same request with its own copy of the context stack: a late Suspense
+ * boundary's view of it, or that of a render that joins it (`place` and
+ * `values`, see `joinRequest`). `holds` reads and writes through to `req`, so a
  * render held inside the fork holds the request itself, and the owner scope
  * and registries are shared: releasing through the fork is releasing `req`.
  */
-function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
+function forkRequestCtx(
+  req: RequestCtx,
+  position: RenderPosition,
+  ofBoundary: true | undefined,
+  place = req.place,
+  values = req.values,
+): RequestCtx {
   return {
     kind: req.kind,
     request: req.request,
@@ -838,9 +899,12 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     owners: req.owners,
     ...frameHostFields(),
     registries: req.registries,
-    inBoundary: true,
+    inBoundary: ofBoundary,
     position,
     callbacks: req.callbacks,
+    place,
+    values,
+    page: req.page,
     get holds() {
       return req.holds
     },
@@ -848,6 +912,35 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
       req.holds = n
     },
   }
+}
+
+/**
+ * The view a render started inside `req` has of it. Everything is `req`'s (its
+ * `Request`, stores, query cache, mark, holds), and so is the context provided
+ * up to now, in a copy of its own: two renders at once keep their providers,
+ * and none of them is the page a handler renders until `_Page` says so. Its
+ * callbacks run in this view, and see what its components provide.
+ */
+function joinRequest(req: RequestCtx): RequestCtx {
+  const { callbacks, page, scope } = req
+  const place = { home: callbacks }
+  const values = page.render === undefined ? scope : new EffectScope()
+  const own = forkRequestCtx(req, req.position, req.inBoundary, place, values)
+  own.stack.push(_renderFrame())
+  ;(callbacks.views ??= new WeakMap()).set(place, own)
+  if (values !== scope) {
+    _requestOfValues.set(values, own)
+    scope.add(() => values.dispose())
+  }
+
+  return holdRequest(startRender(own))
+}
+
+/** `req` is what a render starts in: of those open in one request, the first shares its values. */
+function startRender(req: RequestCtx): RequestCtx {
+  req.page.render ??= req
+
+  return req
 }
 
 /** Take one more hold on `req` (a render starting inside it). */
@@ -864,6 +957,8 @@ function holdRequest(req: RequestCtx): RequestCtx {
  * Its callbacks lose the request last: the clean-ups still run in it.
  */
 function releaseRequest(req: RequestCtx): void {
+  // Only a render releases the view it started in.
+  if (req.page.render === req) req.page.render = undefined
   if (--req.holds > 0) return
   try {
     endRequest(req)
@@ -874,13 +969,14 @@ function releaseRequest(req: RequestCtx): void {
 
 function endRequest(req: RequestCtx): void {
   try {
-    req.scope.stop()
+    req.scope.dispose()
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
-  // Nothing runs in it again. The application may still hold the scope, and that
-  // must not keep the request.
-  _requestOfScope.delete(req.scope)
+  // Nothing runs in it again. The application may still hold the scope, also
+  // through a computed it keeps (see `FrameOwner`), and that must not keep the
+  // request.
+  _requestOfValues.delete(req.scope)
   for (const [name, map] of req.registries) {
     const key = REGISTRY_DISPOSERS[name]
     const dispose =
@@ -943,9 +1039,28 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
   return map
 }
 
-;(
-  globalThis as { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
-).__PYREON_REQUEST_REGISTRY__ = requestRegistry
+_setServerGlobal(__pkgName, '__PYREON_REQUEST_REGISTRY__', requestRegistry, true)
+
+// `resetScope()` on a server clears what the running request made, never what
+// another made: each request has a list of its own. What is made outside one
+// belongs to no visitor, so it is on no list (unless the process mounts a DOM
+// tree, a test: then it is a page).
+{
+  let page: readonly OwnHolder[] | undefined
+  Object.defineProperty(_resetState(), 'own', {
+    configurable: true,
+    get(): readonly OwnHolder[] | undefined {
+      const request = requestRegistry('reset')
+
+      return request === undefined ? page : (request.get('own') as readonly OwnHolder[] | undefined)
+    },
+    set(own: readonly OwnHolder[] | undefined) {
+      const request = requestRegistry('reset')
+      if (request !== undefined) request.set('own', own)
+      else if (isClient) page = own
+    },
+  })
+}
 
 /**
  * The active request's `Request` (`currentRequest()` in `@pyreon/server`).
@@ -1012,9 +1127,8 @@ function currentRequestOfFrame(): Request | undefined {
 // data request's page request answers as the visitor's own, #5173). For any
 // other set, or after an assignment, it marks first, like a read.
 //
-// One renderer copy per process: with two copies of this module loaded
-// (`PYREON_SINGLE_INSTANCE=warn`), the last one owns these globals while
-// renders may run in the other's frames, and a read can then mark nothing.
+// One renderer copy per process (`_registerServerCopy`): the last one owns
+// these globals, and a read marks nothing in the frames of another.
 
 const _weakSetHas = WeakSet.prototype.has
 const _weakMapGet = WeakMap.prototype.get
@@ -1145,8 +1259,9 @@ function handlerScope(req: RequestCtx): HandlerScope {
       // cache keeps it (#5185). Known here for a string render, and for a
       // stream whose boundary failed before its headers (the shell).
       const { perVisitor, showedFallback } = req.mark
-      const out =
-        perVisitor || showedFallback ? _privateResponse(response, perVisitor ? 'locals' : null, showedFallback) : response
+      // First: what `_privateResponse` sets is no decision of the app.
+      const own = _requests.run(req, () => _sessionAnswer(response))
+      const out = perVisitor || showedFallback ? _privateResponse(own, perVisitor ? 'locals' : null, showedFallback) : own
       release()
 
       return out
@@ -1157,8 +1272,11 @@ function handlerScope(req: RequestCtx): HandlerScope {
 
 /** A render that a cache waits for (`_awaitRender`), inside the one an outer cache waits for. */
 interface RenderWait {
+  /** The request the cache gave to `_awaitRender`. */
+  readonly asked: Request
   readonly marks: Set<VisitorMark>
   calledOther: boolean
+  ranMiddleware: boolean
   readonly onHandler: () => void
   /** Ends the render, in place of the request's own signal. */
   readonly signal: AbortSignal | undefined
@@ -1211,8 +1329,10 @@ _setRequestScopeImpl({
     const before = request.headers.get(RENDER_HEADER)
     let sent = request
     const awaited: RenderWait & AwaitedRender = {
+      asked: request,
       marks: new Set<VisitorMark>(),
       calledOther: false,
+      ranMiddleware: false,
       onHandler,
       signal,
       outer,
@@ -1246,11 +1366,17 @@ _setRequestScopeImpl({
 
     return awaited
   },
+  awaitedRequest: (request) => awaitedRender(request)?.asked,
   renderSignal(request) {
     let awaited = awaitedRender(request)
     while (awaited !== undefined && awaited.signal === undefined) awaited = awaited.outer
 
     return awaited?.signal
+  },
+  noteAppMiddleware() {
+    const request = _requests.read()?.request
+    let awaited = request === undefined ? undefined : awaitedRender(request)
+    for (; awaited !== undefined; awaited = awaited.outer) awaited.ranMiddleware = true
   },
   holdActive() {
     const active = _requests.renderer()
@@ -1264,6 +1390,20 @@ _setRequestScopeImpl({
   },
   perVisitor() {
     return _requests.read()?.mark.perVisitor === true
+  },
+  contextOfRequest(ctx) {
+    const mark = _requests.read()?.mark
+    if (mark !== undefined) _markOfContext.set(ctx, mark)
+  },
+  sessionMarker(ctx) {
+    const mark = (ctx === undefined ? undefined : _markOfContext.get(ctx)) ?? _requests.read()?.mark
+
+    return () => {
+      if (mark !== undefined) mark.usedSession = true
+    }
+  },
+  usedSession() {
+    return _requests.read()?.mark.usedSession === true
   },
   showedFallback() {
     return _requests.read()?.mark.showedFallback === true
@@ -1284,6 +1424,11 @@ _setRequestScopeImpl({
   },
   reportedError(err) {
     return _requests.read()?.mark.reported?.has(err) === true
+  },
+  caughtError() {
+    for (const error of _requests.read()?.mark.reported ?? []) return { error }
+
+    return undefined
   },
   currentRequest: currentRequestOfFrame,
   outside: (fn) => _requests.exit(() => _stylerBags.exit(fn)),
@@ -1491,9 +1636,7 @@ function logPartError(err: unknown): void {
 // stashes its own state inside it and falls back to its instance state when no
 // scope is active (unchanged behaviour for direct callers). Additive: existing
 // paths keep working; concurrent streams now get isolated buffers.
-;(
-  globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }
-).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerBags.read()
+_setServerGlobal(__pkgName, '__PYREON_STYLER_REQUEST_STATE__', () => _stylerBags.read(), true)
 
 /**
  * Establish a fresh styler SSR scope, inheriting an active one (nested renders).
@@ -1634,11 +1777,15 @@ export async function renderToString(root: VNode | null): Promise<string> {
   // rendered by an API route) this opens a fresh request, as on a server with
   // no handler frame, so the render never sees the handler's state (#5012).
   const active = activeRender()
-  if (active !== undefined) return renderHeld(holdRequest(active), root)
+  if (active !== undefined) {
+    const own = joinRequest(active)
+
+    return _requests.run(own, renderHeld, own, root)
+  }
   // NOT `withStylerSSRScope` — see its doc comment. String-mode SSR reads the
   // buffer AFTER this returns, which is the documented pattern; scoping here
   // hides every rule from that read.
-  return openRequest((req) => renderHeld(req, root))
+  return openRequest((req) => renderHeld(startRender(req), root))
 }
 
 /** Options of {@link runWithRequestContext}. */
@@ -1765,9 +1912,12 @@ export interface RenderToStreamOptions {
    * registered after the first chunk. A throwing `interleave` is logged and
    * skipped.
    *
+   * `last` (since 0.60) is `true` for the one call before the stream ends,
+   * when everything has rendered.
+   *
    * Added in 0.56.
    */
-  interleave?: () => string
+  interleave?: (last: boolean) => string
   /**
    * Called with each `redirect()` or `notFound()` a component threw that the
    * stream contained: the component was left out in place, or a late Suspense
@@ -1847,7 +1997,7 @@ interface StreamOutput {
   hasOutput: () => boolean
   /** `end`: nothing comes behind it, so the first half of a character goes out too. */
   flush: (end?: boolean) => void
-  interleave: () => void
+  interleave: (last?: boolean) => void
   enqueue: (chunk: string) => void
 }
 
@@ -1884,9 +2034,9 @@ function createStreamOutput(
     if (!signal.aborted) pendingOut = write(out, end)
   }
   const interleaveHook = options.interleave
-  const interleave = (): void => {
+  const interleave = (last = false): void => {
     if (shellHeld || interleaveHook === undefined || signal.aborted) return
-    const out = callStreamHook(interleaveHook, 'interleave')
+    const out = callStreamHook(() => interleaveHook(last), 'interleave')
     if (out !== '') pendingOut += out
   }
   const enqueue = (chunk: string): void => {
@@ -1991,7 +2141,7 @@ export function renderToStream(
             // (`if (!aborted) close()` left the stream open forever on cancel,
             // hanging the reader.) Wrapped because `cancel()` may have closed it.
             // The request ends BEFORE the reader can observe the end.
-            interleave()
+            interleave(true)
             flush(true)
             if (signal.aborted) markIncomplete()
             detachCaller()
@@ -2050,14 +2200,16 @@ class StreamRequestHold {
     // Inherits a RENDER frame only (see `renderToString`).
     const active = activeRender()
     if (active !== undefined) {
-      this.req = holdRequest(active)
+      const own = joinRequest(active)
+      this.req = own
+      const run = (): Promise<void> => _requests.run(own, body)
 
-      return insideFrameOwner() ? atReader(body) : body()
+      return insideFrameOwner() ? atReader(run) : run()
     }
 
     return withStylerSSRScope(() =>
       openRequest((r) => {
-        this.req = r
+        this.req = startRender(r)
 
         return body()
       }),
@@ -3204,7 +3356,7 @@ async function suspenseContent(children: VNodeChild, ctx: StreamCtx): Promise<st
  * mode and on the client. Holds, owner scope and registries stay the request's own.
  */
 function inBoundary<T>(req: RequestCtx, position: RenderPosition, fn: () => T): T {
-  const own = forkRequestCtx(req, position)
+  const own = forkRequestCtx(req, position, true)
 
   return _catchAls.run(CATCHING, () => _requests.run(own, fn))
 }

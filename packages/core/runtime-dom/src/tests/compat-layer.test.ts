@@ -4,13 +4,17 @@
  */
 import { ErrorBoundary, Fragment, Portal, Suspense, type VNodeChild } from '@pyreon/core'
 import {
+  apiCases,
   classCases,
   compatAct,
   type CompatLayer,
   elementCases,
+  failedRunCases,
+  type FailingLayer,
   hookCases,
   instanceCases,
   nativeCases,
+  useCases,
 } from '@pyreon/test-utils/compat'
 import { describe, expect, it } from 'vitest'
 import * as compat from '../compat'
@@ -44,6 +48,9 @@ describe('@pyreon/runtime-dom/compat', () => {
   classCases(layer)
   elementCases(layer)
   nativeCases(layer)
+  apiCases(layer)
+  useCases(layer)
+  failedRunCases({ jsx: h as unknown as FailingLayer['jsx'], useNumber: () => compat.useState(0) })
 
   it('effects follow their render without a timer, however many there were before', async () => {
     const el = document.createElement('div')

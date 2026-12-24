@@ -59,7 +59,7 @@ const RESERVED_PROPS = [
   'component',
   'wrapComponent',
   'data',
-  'itemKey',
+  'by',
   'valueName',
   'itemProps',
   'wrapProps',
@@ -103,7 +103,7 @@ const Component = (props: LooseProps) => {
 
   const renderBody = (): VNodeChild => {
     const {
-      itemKey,
+      by: itemKey,
       valueName,
       children: rawChildren,
       component,

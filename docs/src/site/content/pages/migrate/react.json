@@ -19,6 +19,7 @@
   "doesNotCover": [
     "Concurrent rendering: nothing is deferred. `startTransition` runs its function at once, `useDeferredValue` returns the value, and `useTransition` is pending while an async function runs.",
     "`react-dom/server` is not provided. `findDOMNode`, `useFormStatus` and `requestFormReset` throw an error that names the replacement.",
+    "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
     "Libraries with a renderer of their own, or that read React's internal fields. Select and other lists of `react-aria` open empty.",
     "`version` reports `19.0.0-pyreon`, so code that checks for an exact React version will not match.",
     "`<ViewTransition>` renders its children without an animation, and effects keep running in a hidden `<Activity>`."

@@ -5,41 +5,38 @@
  *
  * - A `Response` answers the request; nothing (`undefined`, or `null` as in
  *   `isAdminPath(ctx) ? new Response(…) : null`) continues.
- * - A `Response` of another class (undici's, node-fetch's) can only be meant as
- *   an answer, and serving the page would be the opposite of what it says. The
- *   request is refused: the reader throws, and whoever runs the middleware
- *   answers 500, as for any that throws.
- * - `false`, a string and an object with its own `redirect` continue, although
- *   they may be meant as an answer too. They are just as often the value of an
- *   expression: `(ctx) => isAdminPath(ctx) && new Response(…)` is `false` for
- *   every other path, `(ctx) => (ctx.locals.login = { user, redirect })` an
- *   object. Logged in production as well, because from 0.60 on they refuse.
- * - Any other value (`(ctx) => (ctx.locals.user = await load())`) continues,
- *   with a development warning.
+ * - Any other value refuses the request: the reader throws, and whoever runs
+ *   the middleware answers 500, as for any that throws. `false`, `'/login'`,
+ *   `{ status: 403 }` or a `Response` of undici's class can be meant as an
+ *   answer, and serving the page would be the opposite of what it says. The
+ *   value of an expression, as in `(ctx) => (ctx.locals.user = await load())`,
+ *   looks the same, so it refuses too.
  *
- * A value is logged once per middleware and type. Messages name the middleware
- * and the TYPE of the value, never its content (it can be a session or a token)
- * and never the request's path.
+ * A message is logged once for each middleware the app registered. It names the
+ * function that returned the value and the TYPE of the value, never its content
+ * (it can be a session or a token) and never the request's path.
  */
 
 const REFUSED = Symbol.for('pyreon.server.refusedAnswer')
 const REFUSALS = Symbol.for('pyreon.server.refusedAnswers')
 
-const TO_REDIRECT = "To redirect, return Response.redirect(new URL('/login', ctx.url), 302). "
-const TO_REFUSE = "To refuse the request, return new Response('Forbidden', { status: 403 }). "
+/** What {@link _readMiddlewareAnswer} throws, with the middleware the log counts it for. */
+type RefusedAnswer = Error & { [REFUSED]: object }
 
-const TO_CONTINUE =
-  'Return a Response to answer the request, and nothing to continue: ' +
+const NOT_GLOBAL = 'a Response that is not the global one'
+
+const ANSWERS =
+  'Return a Response to answer the request (Response.json(data) for data), and nothing to continue: ' +
   'write `(ctx) => { if (isAdminPath(ctx)) return new Response(…) }` for `(ctx) => isAdminPath(ctx) && new Response(…)`, ' +
-  'and `(ctx) => { ctx.locals.lang = … }` for `(ctx) => (ctx.locals.lang = …)`. '
+  'and `(ctx) => { ctx.locals.lang = … }` for `(ctx) => (ctx.locals.lang = …)`. ' +
+  "To redirect, return new Response(null, { status: 302, headers: { Location: '/login' } }) (with your `base` in front, if you set one). " +
+  "To refuse the request, return new Response('Forbidden', { status: 403 }). "
 
 const SEE = 'See https://pyreon.dev/docs/server#what-a-middleware-returns'
 
 /**
- * The types already logged for a middleware, by IDENTITY: two functions with one
- * name are two middleware. Weak: gone with the function. A function built anew
- * for every request (`(ctx) => compose((c) => …)(ctx)`) is a new one each time,
- * so {@link MAX_LINES} ends that.
+ * The messages already logged for a middleware, by IDENTITY: two functions with
+ * one name are two middleware. Weak: gone with the function.
  */
 const logged = new WeakMap<object, Set<string>>()
 
@@ -50,18 +47,11 @@ let lines = 0
 /** Whether `value` is of a class called `name`, also another package's: `instanceof` knows only the global one. */
 const isA = (name: string, value: unknown): boolean => Object.prototype.toString.call(value) === `[object ${name}]`
 
-/** Whether `value` says where to redirect. Own: every `Request` inherits a `redirect`. */
-function hasRedirect(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, 'redirect')) return false
-  const { redirect } = value as { redirect: unknown }
-
-  return typeof redirect === 'string' || isA('URL', redirect)
-}
-
 function typeOf(value: unknown): string {
-  if (value === false) return 'false'
+  if (isA('Response', value)) return NOT_GLOBAL
+  if (value instanceof Error) return 'an Error'
   if (Array.isArray(value)) return 'an array'
-  if (hasRedirect(value)) return 'an object with a `redirect`'
+  if (typeof value === 'boolean') return String(value)
 
   return typeof value === 'object' ? 'an object' : `a ${typeof value}`
 }
@@ -69,18 +59,21 @@ function typeOf(value: unknown): string {
 /**
  * How a message names a middleware: by its function name, plus where it is
  * registered when the caller knows (`of "/admin"`: a pattern, not a request).
+ * Without the `$1` a bundler puts behind a name that two files declare, as
+ * every route file does with `middleware`.
  *
  * @internal
  */
 export function _middlewareName(middleware: { name: string }, where = ''): string {
-  return (middleware.name ? `Middleware "${middleware.name}"` : 'An anonymous middleware') + (where && ` ${where}`)
+  const name = middleware.name.replace(/(?<=.)\$\d+$/, '')
+
+  return (name ? `Middleware "${name}"` : 'An anonymous middleware') + (where && ` ${where}`)
 }
 
 /**
  * The answer in `value`, what a middleware returned: its `Response`, or
- * `undefined` to continue. Throws for a `Response` of another class. `name`
- * gives what messages call the function (default: its own name); called only for
- * a message.
+ * `undefined` to continue. Throws for any other value. `name` gives what the
+ * message calls the function (default: its own name).
  *
  * @internal
  */
@@ -91,39 +84,52 @@ export function _readMiddlewareAnswer(
 ): Response | undefined {
   if (value === undefined || value === null) return undefined
   if (value instanceof Response) return value
-  if (isA('Response', value)) {
-    throw Object.assign(
-      new Error(
-        `[Pyreon] ${name()} returned a Response that is not the global one, so the request was refused with a 500. ` +
-          `Return the global Response, not the class a package such as undici or node-fetch exports. ${SEE}`,
-      ),
-      { [REFUSED]: true },
-    )
-  }
-  const where = typeof value === 'string' || hasRedirect(value)
-  const refusedSoon = where || value === false
-  if (refusedSoon || process.env.NODE_ENV !== 'production') {
-    logOnce(middleware, typeOf(value), (type) =>
-      `[Pyreon] ${name()} returned ${type}, which is not an answer, so the request continued. ` +
-      (refusedSoon ? 'From 0.60 on, this refuses the request. ' : '') +
-      TO_CONTINUE +
-      (where ? TO_REDIRECT : '') +
-      TO_REFUSE +
-      SEE,
-    )
-  }
-
-  return undefined
+  const type = typeOf(value)
+  const problem =
+    type === NOT_GLOBAL
+      ? `${type}, so the request was refused with a 500. Return the global Response, not the class a package such as undici or node-fetch exports. `
+      : `${type}, which is not an answer, so the request was refused with a 500. ${ANSWERS}`
+  throw Object.assign(new Error(`[Pyreon] ${name()} returned ${problem}${SEE}`), { [REFUSED]: middleware })
 }
 
-function logOnce(middleware: object, type: string, message: (type: string) => string): void {
+/**
+ * `err` came out of `middleware`, which the app registered: a function inside
+ * it (`compose(…)`) returned the value. The log counts it for `middleware`,
+ * because the one inside can be new for every request, and the message says
+ * `where` that is registered.
+ *
+ * @internal
+ */
+export function _refusedInside(err: RefusedAnswer, middleware: object, where?: string): RefusedAnswer {
+  err[REFUSED] = middleware
+  if (where && !err.message.includes(where)) err.message = err.message.replace(' returned ', () => ` ${where} returned `)
+
+  return err
+}
+
+/** Log the message of what {@link _readMiddlewareAnswer} threw, unless the log has it. @internal */
+export function _logRefusedAnswer(err: RefusedAnswer): void {
+  logOnce(err[REFUSED], err.message)
+}
+
+/**
+ * For an option that answers in the place of a default (`onLimit`): log that it
+ * returned `value`, no `Response`, so `instead` happened.
+ *
+ * @internal
+ */
+export function _logNoResponse(value: unknown, option: object, name: string, instead: string): void {
+  logOnce(option, `[Pyreon] ${name} returned ${typeOf(value)}, so ${instead}. Return the global Response. ${SEE}`)
+}
+
+function logOnce(middleware: object, message: string): void {
   if (lines >= MAX_LINES) return
-  const types = logged.get(middleware) ?? new Set()
-  if (types.has(type)) return
-  logged.set(middleware, types.add(type))
+  const messages = logged.get(middleware) ?? new Set()
+  if (messages.has(message)) return
+  logged.set(middleware, messages.add(message))
   lines++
   // oxlint-disable-next-line no-console
-  console.warn(message(type) + (lines === MAX_LINES ? ' This process logs no further lines about what a middleware returned.' : ''))
+  console.error(message + (lines === MAX_LINES ? ' This process logs no further lines about what a middleware returned.' : ''))
 }
 
 /** Start counting the logged lines again. For tests. @internal */
@@ -132,7 +138,7 @@ export function _resetMiddlewareAnswerLog(): void {
 }
 
 /** Whether `err` is what {@link _readMiddlewareAnswer} throws (also from a bundled copy). @internal */
-export function _isRefusedAnswer(err: unknown): err is Error {
+export function _isRefusedAnswer(err: unknown): err is RefusedAnswer {
   return err instanceof Error && REFUSED in err
 }
 

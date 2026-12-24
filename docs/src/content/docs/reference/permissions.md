@@ -24,6 +24,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - can.assert(key, context?) — throw-on-deny for loaders / guards / server actions
 - can.set / can.patch / can.clear — replace, merge, or wipe permissions reactively
 - PermissionsProvider / usePermissions — context pattern for SSR and testing
+- resetScope('user') takes every grant away at sign-out; `{ perUser: false }` keeps a set every user shares
 
 ## Complete example
 
@@ -93,6 +94,7 @@ const AdminPanel = () => {
 | [`createPermissions`](#createpermissions-function) | function | Create a reactive permissions instance. |
 | [`can.assert`](#canassert-function) | function | Throw if a permission is NOT granted — the imperative companion to the reactive `can()` check, for route loaders,… |
 | [`PermissionsProvider`](#permissionsprovider-component) | component | Context provider that makes a permissions instance available to descendant components via `usePermissions()`. |
+| [`providePermissions`](#providepermissions-function) | function | The function form of `<PermissionsProvider>`: called in the body of a component, it makes `can` the instance… |
 | [`usePermissions`](#usepermissions-hook) | hook | Consume the nearest `PermissionsProvider` value. |
 
 ## API
@@ -100,7 +102,7 @@ const AdminPanel = () => {
 ### `createPermissions` `function`
 
 ```ts
-<T extends PermissionMap>(initial?: T) => Permissions
+<T extends PermissionMap>(initial?: T, options?: { perUser?: boolean }) => Permissions
 ```
 
 Create a reactive permissions instance. Returns a callable object — `can(key, context?)` checks a permission reactively (reads as a signal in effects and JSX). Permissions can be booleans or predicate functions `(context?) => boolean`. Supports wildcard keys: `admin.*` (exactly one segment), `admin.**` (any depth below `admin`), `*` (everything); resolution is most-specific-first, so an exact or `**` deny overrides a broader subtree grant. The instance exposes `.not()`, `.all()`, `.any()` for multi-checks, `.assert()` to throw-on-deny, and `.set()` / `.patch()` / `.clear()` for runtime updates.
@@ -175,7 +177,29 @@ Context provider that makes a permissions instance available to descendant compo
 </PermissionsProvider>
 ```
 
-**See also:** `usePermissions` · `createPermissions`
+**See also:** `providePermissions` · `usePermissions` · `createPermissions`
+
+---
+
+### `providePermissions` `function`
+
+```ts
+(can: Permissions) => void
+```
+
+The function form of `<PermissionsProvider>`: called in the body of a component, it makes `can` the instance `usePermissions()` returns below. In source that is also compiled for iOS and Android use the component.
+
+**Example**
+
+```tsx
+function Layout(props: { children?: VNodeChild }) {
+  providePermissions(can)
+
+  return <main>{props.children}</main>
+}
+```
+
+**See also:** `PermissionsProvider` · `usePermissions` · `createPermissions`
 
 ---
 
@@ -205,3 +229,5 @@ return (() => can('admin.dashboard') ? <Dashboard /> : <AccessDenied />)
 > **Predicate reactivity:** If a predicate reads signals (e.g. `userId()`), the permission check re-evaluates when those signals change — but only when checked inside a reactive scope.
 
 > **set vs patch:** `can.set(map)` replaces ALL permissions. `can.patch(map)` merges — existing keys not in the map are preserved.
+
+> **Sign-out:** Grants belong to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) takes them ALL away, the initial ones too, so nothing is granted until you `set()` the next user's. Pass `createPermissions(flags, { perUser: false })` for a set every user of the browser shares, such as feature flags.

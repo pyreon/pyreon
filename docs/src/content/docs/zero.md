@@ -41,6 +41,8 @@ yarn add -D vite
 
 :::
 
+Raise `@pyreon/zero` and your other `@pyreon/*` packages together, to [one version](/docs/upgrading-to-v1#one-version-for-every-package).
+
 `vite` is a peer dependency, and your app's `devDependencies` is the place for it. Zero builds with your app's Vite, so there is exactly one copy (a second copy under `node_modules/@pyreon/zero/node_modules/vite` is what made older versions fail with `Cannot redefine property: filter`). Nothing Zero loads at runtime imports Vite, so a deployed server installed with `--production` (as the scaffolded Dockerfiles do) runs without it.
 
 ## Quick Start
@@ -63,13 +65,13 @@ This gives you a working application with file-system routing, SSR, and hot modu
 | Entry                  | Contains                                                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@pyreon/zero`         | Browser-safe only: `Image`, `Link`, `Script`, `Icon`, `Meta`, theme system, i18n hooks, plus types                                                          |
-| `@pyreon/zero/server`  | Everything that touches `node:fs`/`node:path`: `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `i18nRouting`, fs-router helpers, `vercelRevalidateHandler` |
+| `@pyreon/zero/server`  | Everything that touches `node:fs`/`node:path`: `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, fs-router helpers, `revalidateHandler` |
 
 The server APIs (`createServer`, `defineConfig`, `seoPlugin`, `faviconPlugin`, `validateEnv`, `ogImagePlugin`, `aiPlugin`) are **not exported from `@pyreon/zero` at all** — import each from its subpath (`@pyreon/zero/server`, `/config`, `/seo`, `/favicon`, `/env`, `/og-image`, `/ai`). Importing one from the main entry is a **structural compile error** (`TS2305: '@pyreon/zero' has no exported member 'createServer'`), and no server-only code reaches the client bundle:
 
 ```ts
 // ✅ client-safe
-import { Image, Link, Icon, theme } from '@pyreon/zero'
+import { Image, Link, Icon, colorMode } from '@pyreon/zero'
 
 // ✅ server-only — from the subpath
 import { createServer, defineConfig } from '@pyreon/zero/server'
@@ -86,6 +88,8 @@ Pyreon's `@pyreon/*` packages MUST resolve to exactly one copy per heap. Multipl
 
 1. **Bundler prevention (default-on).** `@pyreon/vite-plugin` injects `resolve.dedupe: <all @pyreon/* + transitive>` automatically — walks `node_modules/@pyreon` for the full set (direct AND transitive deps a direct dep pulled in). Zero config; works for every Vite-driven app. Override with `PYREON_DISABLE_DEDUPE=1` only if you have a specific need to allow duplicate resolution (rare).
 2. **Runtime detection (default-on).** Every `@pyreon/*` package with module-level state calls `registerSingleton(...)` at module load. If two distinct module instances of the same package register, the second registration throws an actionable `Error` naming both file paths + three concrete fixes. Demote to a warning with `PYREON_SINGLE_INSTANCE=warn`; disable entirely with `PYREON_SINGLE_INSTANCE=silent` (browser extensions, micro-frontends, nested SSR test harnesses).
+
+One process runs one Pyreon server. A second copy of `@pyreon/runtime-server` does not load on a server, whatever `PYREON_SINGLE_INSTANCE` says, and in production also when both servers are in one file. Start each server in a process of its own, or give them one copy of the package, in the bundle or in `node_modules`. `NODE_ENV=development` and `NODE_ENV=test` allow the module to load again.
 
 For non-Vite bundlers, you need the equivalent configuration manually:
 
@@ -136,21 +140,24 @@ export default {
 | `mode`       | `"ssr" \| "ssg" \| "spa" \| "isr"`                                            | `"ssr"` | Global rendering mode. `zero()`'s own parameter also widens this to accept `"auto"` (EXPERIMENTAL — per-route inference, see [Per-route render modes](#per-route-render-modes-hybrid-rendering)); `ZeroConfig.mode` itself never carries `"auto"` |
 | `ssr.mode`   | `"stream" \| "string"`                                                        | `"string"` | SSR output mode. `"stream"` flushes the shell first and streams Suspense boundaries — opt in with `ssr: { mode: 'stream' }`. ISR routes always render buffered (the cache stores complete responses) regardless of this setting |
 | `ssg`        | `{ paths?, format?, modulePreload?, speculationRules?, viewTransitions?, cssMode?, earlyHints?, emit404?, emitRedirects?, redirectsAsHtml?, onPathError?, errorArtifact?, concurrency?, workers?, onProgress?, splitChunks? }` | `{}` | SSG options — see **[SSG](/docs/ssg)** |
-| `isr`        | `ISRConfig` (`{ revalidate, maxEntries?, revalidateTimeoutMs?, cacheKey?, expireOnTimeout?, store?, revalidateRequest?, tagsForRequest? }`) | —       | Runtime ISR config (only used when `mode: "isr"`)            |
-| `routeRules` | `Record<string, { renderMode?: RenderMode; hydrate?: 'islands' \| 'app' }>`  | —       | Central glob-keyed per-path overrides (`'*'` = one segment, `'**'` = any depth) of the render mode and of [islands-only hydration](#islands-only-pages-export-const-hydrate-islands). Each applies only to routes without their own export (a `_layout` export counts) — precedence is route-file export > `routeRules` > app `mode`. See [Per-route render modes](#per-route-render-modes-hybrid-rendering) |
+| `isr`        | `ISRConfig` (`{ revalidate?, maxEntries?, revalidateTimeoutMs?, cacheKey?, expireOnTimeout?, store?, revalidateRequest?, tagsForRequest? }`) | —       | The page cache of `mode: "isr"` and of single routes with `renderMode = 'isr'`            |
+| `routeRules` | `Record<string, { renderMode?: RenderMode; hydrate?: 'islands' \| 'app'; frame?: FramePolicy }>`  | —       | Central glob-keyed per-path overrides (`'*'` = one segment, `'**'` = any depth) of the render mode and of [islands-only hydration](#islands-only-pages-export-const-hydrate-islands). Each applies only to routes without their own export (a `_layout` export counts) — precedence is route-file export > `routeRules` > app `mode`. See [Per-route render modes](#per-route-render-modes-hybrid-rendering) |
+| `security`   | `false \| { frame?, csp?, hsts?, headers? }`                                  | on      | Security headers of every answer and static file — see **[Security Headers](#security-headers)** |
+| `compression`| `false \| { threshold?, encodings? }`                                         | on      | Compression of the server's answers and, on node and bun, of static files — see **[Compression](#compression)** |
 | `serverIslands` | `boolean` | auto | Whether the [islands-only](#islands-only-pages-export-const-hydrate-islands) client ships server-island support. Unset, zero keeps it when the app's source or a dependency that depends on `@pyreon/server`/`@pyreon/zero` imports `serverIsland`, and compiles it out otherwise; a server island the scan cannot see (reached through a dynamic import) fails its page's render with a `[Pyreon]` error naming this option. `true` always keeps it |
+| `users` | `true` | auto | Whether the build carries what [signing a user out](/docs/guides/signing-out) needs. Unset, the build keeps it when the app's source or a package it depends on uses `resetScope`, `<UserScope>` or `perUser`, zero's sessions or `@pyreon/auth`, when a module federation shares a `@pyreon/*` package, and whenever it cannot tell; otherwise it compiles it out. If `resetScope` or `<UserScope>` ends up in the finished files all the same (from generated code, a file outside the project, or a dependency that does not list the `@pyreon/*` package it uses), or a file loads a `@pyreon/*` package from outside the build, the build fails with a `[Pyreon]` error naming this option. `true` always keeps it |
 | `adapter`    | `"node" \| "bun" \| "deno" \| "static" \| "vercel" \| "cloudflare" \| "netlify" \| Adapter` | auto     | Deployment adapter (name or constructed instance, e.g. `adapter: vercelAdapter()`). When unset, the build platform is auto-detected from its env (`VERCEL` / `NETLIFY` / `CF_PAGES`) and that adapter is used — local/self-hosted builds default to `"node"` |
 | `base`       | `string`                                                                      | `"/"`   | Base URL path — single source of truth (see [Base Path](#base-path)) |
 | `i18n`       | `I18nRoutingConfig`                                                           | —       | Locale-prefixed route duplication at build (see **[SSG → i18n](/docs/ssg#i18n-localized-routes)**) AND request-time locale negotiation at the site root, in dev and production alike (`detectLocale`, `cookieName`) — see **[i18n](#i18n)** |
 | `middleware` | `Middleware[]`                                                                | `[]`    | For `createServer({ config })`. In `zero({ ... })` it does not run: put it in `config.middleware` of `src/entry-server.ts`. The build stops when the entry does not have it (see [SSR → where configuration lives](/docs/ssr#where-configuration-lives)) |
 | `port`       | `number`                                                                      | `3000`  | Dev/preview server port                                     |
-| `typedRoutes`| `boolean`                                                                     | `false` | Generate `src/pyreon-routes.d.ts` so `<Link href>` autocompletes your routes — see **[Typed routes](#typed-routes)** |
+| `typedRoutes`| `boolean`                                                                     | `false` | Generate `src/pyreon-routes.d.ts` so `<Link to>` autocompletes your routes — see **[Typed routes](#typed-routes)** |
 | `entryClient`| `string \| false`                                                             | `'/src/entry-client.ts'` | Client entry module, auto-injected as a `<script type="module">` before `<!--pyreon-scripts-->` in `index.html`. `false` disables auto-injection (you add the `<script>` tag yourself) |
 | `image`      | `ImagePluginConfig \| false`                                                  | `{}`    | Auto-wires `imagePlugin` (build-time WebP, plus AVIF when `formats` lists it, with blur/color placeholder generation for `?optimize` imports). Default `{}` means `formats: ['webp']` (no AVIF), blur placeholder, quality 80 (`imagePlugin`'s own defaults) — see **[Image Processing](#image-processing)**. `false` skips the auto-wire entirely |
 | `font`       | `FontConfig \| false`                                                        | `{}`    | Auto-wires `fontPlugin` (self-hosts Google/local fonts at build time, injects preload + `font-display: swap`). Default `{}` is harmless (no fonts declared) until you pass `google`/`local` — see **[Font Optimization](#font-optimization)** |
 | `seo`        | `SeoPluginConfig`                                                             | —       | Auto-wires `seoPlugin` (sitemap.xml, robots.txt, RSS) — same shape as the plugin config, no manual import. See **[SEO](#seo)** |
 | `favicon`    | `FaviconPluginConfig \| false`                                                | auto    | Explicit config wires `faviconPlugin`; **omitted → file-convention auto-detect** (`src/favicon.svg` → full set, zero config); `false` disables — see **[Favicons](#favicons)** |
-| `theme`      | `boolean`                                                                     | `false` | `true` auto-injects the pre-paint `themeScript` into every page `<head>` (no manual script tag) — see **[Theme System](#theme-system)** |
+| `colorMode`      | `boolean`                                                                     | `false` | `true` auto-injects the pre-paint `colorModeScript` into every page `<head>` (no manual script tag) — see **[Theme System](#theme-system)** |
 | `og`         | `OgImagePluginConfig`                                                         | —       | Auto-wires `ogImagePlugin` (templates + text layers → per-locale social-share images) |
 | `pwa`        | `PwaConfig`                                                                   | —       | Web app manifest + generated precaching service worker (network-first HTML, cache-first hashed assets) |
 | `routeOg`    | `RouteOgConfig`                                                               | —       | Per-route `export const og` images: size (default 1200×630) + `siteUrl` for absolute build-time `og:image` |
@@ -220,6 +227,8 @@ zero({ buildSummary: false })
 
 When every page is client-rendered (`mode: 'spa'`, no `routeRules` or route file declaring another `renderMode`), a production build compiles hydration out of the client bundle: no page ever arrives with server HTML to adopt. On `examples/kanban` that is 6.6 KB gzipped (10.6%) of the initial JavaScript. Any route that can be server-rendered keeps hydration, and dev is unchanged.
 
+The same goes for stored pages. A page that `isr` or `ssg` keeps is sent for more addresses than the one it was rendered for, and the browser hydrates it as it was rendered before it goes to its own address. An app without such a page (by `mode`, `renderMode`, `routeRules` or `createISRHandler` in `src/`) does not ship that code. If you put a page cache around the built server later, its pages stay right: one of another query is rendered again in the browser.
+
 ### Router loaders are compiled out when unused
 
 A production build scans `src/routes`. When no route exports a `loader` and there is no `.server.ts` sibling, zero defines `globalThis.__PYREON_ROUTER_LOADERS__` as `false`, which removes the router's loader engine and loader rendering from the client bundle (0.9–1 KB gz off the initial load, measured on two example apps). Apps with loaders get `true`, which costs nothing. `zero dev` never sets it, so adding a loader never needs a restart.
@@ -258,6 +267,8 @@ Parameter names may contain letters, digits, `_` and `-`: `[post-id].tsx` reads 
 | `_error.tsx`   | Error boundary for the route segment                                   |
 | `_loading.tsx` | Shown while the code of a page of the segment loads. While a `loader` runs, [the page before stays](/docs/router#pending-components) |
 | `_404.tsx`     | Not-found page (also `_not-found.tsx`) — drives runtime + SSG 404s      |
+
+A directory has each of them once, whatever the extension. `_layout.ts` beside `_layout.tsx`, or `_404.tsx` beside `_not-found.tsx`, stops the build and shows as an error in `zero dev`; the message names both files. Keep one of them.
 
 :::warning{title="Don't double-mount the layout"}
 fs-router emits `_layout.tsx` as a **parent route**. Do **not** also pass it via `createApp({ layout })` / `startClient({ layout })` — that mounts the layout twice. `createApp` detects this collision and ignores the explicit `layout` with a dev warning, but the correct shape is to never pass it.
@@ -321,7 +332,7 @@ declare module 'virtual:zero/route-middleware' {
 
 ### Typed routes
 
-Turn `typedRoutes` on and `<Link href>` (and any `RouteHref`-typed API) autocompletes
+Turn `typedRoutes` on and `<Link to>` (and any `RouteHref`-typed API) autocompletes
 your real route paths and rejects typos at compile time — the TanStack-Router / SvelteKit
 / Next-typed-routes bar, built on the standard module-augmentation pattern.
 
@@ -351,10 +362,10 @@ export {}
 ```
 
 ```tsx
-<Link href="/posts/42" />           // ✓ concrete path matches the `/posts/:id` pattern
-<Link href="/postz/42" />           // ✗ type error — unknown route (did you mean /posts/:id?)
-<Link href={dynamicPath} />         // ✓ dynamic string, no cast
-<Link href="https://elsewhere.com" />{/* ✓ external URL — auto target="_blank" rel="noopener noreferrer" */}
+<Link to="/posts/42" />           // ✓ concrete path matches the `/posts/:id` pattern
+<Link to="/postz/42" />           // ✗ type error — unknown route (did you mean /posts/:id?)
+<Link to={dynamicPath} />         // ✓ dynamic string, no cast
+<Link to="https://elsewhere.com" />{/* ✓ external URL — auto target="_blank" rel="noopener noreferrer" */}
 ```
 
 `href` is validated by `CheckHref` (a strict superset of `string`): registered routes
@@ -399,14 +410,16 @@ export async function loader({ params, query, request, signal }) {
   return { name: user.name }
 }
 
-// Optional: per-route middleware (@pyreon/server signature)
+// Optional: per-route middleware (@pyreon/server signature). Server only: the
+// browser's copy of this file does not have it (see below).
 export const middleware = (ctx) => {
   if (!ctx.req.headers.get('authorization')) return new Response('Unauthorized', { status: 401 })
 }
 
 // Optional: navigation guard. It runs on the server too, for the page render
 // AND for every client navigation's /_pyreon/data request: `false` there
-// answers 403 (the server loader is unreachable), a throw answers 500. A guard
+// answers 403 (the server loader is unreachable), a thrown `notFound()` 404,
+// any other throw 500. A guard
 // that reads browser-only state must PASS on the server (`isServer || …`);
 // protect the data in the server loader or `middleware`. It does NOT run for
 // actions, API routes or server-island fragments: only `middleware` gates those.
@@ -440,24 +453,48 @@ export const revalidate = 60
 export const loaderKey = ({ params }) => `user-${params.id}`
 export const gcTime = 0 // disable loader caching for auth-gated routes
 
-// Let a `<RouterLink>` prefetch run this route's `loader` (default: a prefetch
-// loads code only, and `<Link>` always does). Must be the literal
-// `true`/`false`. Set it only when the loader
+// Let the prefetch of a `<Link>` run this route's `loader` (default: it loads
+// code only). Must be the literal `true`/`false`. Set it only when the loader
 // is safe for a visitor who may never open the page or whom its guard
 // refuses: idempotent, no side effects, access checked at the data source.
 // A `.server.ts` loader is never prefetched.
 export const prefetchLoader = true
 
-// Typed search params: what `useValidatedSearch()` returns (a `_layout`'s
-// applies to every page under it; a lazy page's loads with the page).
-export const validateSearch = (raw) => ({ tab: raw.tab === 'posts' ? 'posts' : 'about' })
+// What the query may hold: any synchronous Standard Schema, or a function, in
+// `defineSearch` of @pyreon/router. The loader gets it as `ctx.search`, the
+// component from `useSearch()` or, to write it, from `useUrlState(search)`.
+// A `_layout`'s holds for its pages.
+export const search = defineSearch(s.object({ tab: s.enum(['posts', 'about']).default('about') }))
 ```
+
+### What the browser gets of a route file
+
+A route file runs on both sides: the server renders it, the browser hydrates it. Three exports are for the server alone, `middleware`, `getStaticPaths` and `og`, and the browser's copy of the file does not have them. Zero takes them out together with the imports and declarations of the file that only they used, in `zero dev` and in a build alike. So a gate may import server code:
+
+```tsx title="src/routes/members/_layout.tsx"
+import { RouterView } from '@pyreon/router'
+import { requireUser } from '@pyreon/zero/session'
+
+export const middleware = requireUser({ redirectTo: '/login' })
+
+export function layout() {
+  return <RouterView />
+}
+```
+
+- Every other export runs or is read in the browser too, `loader` and `guard` included. Put a loader that needs a database or a secret into the page's `.server.ts` file ([Server Loaders](#server-loaders)). An `action` keeps its reference for `<Form>`; its handler is taken out.
+- What the component or the loader uses as well stays, and so does an import without names (`import './members.css'`). A top-level declaration that nothing refers to stays too, with what it uses, because it runs: `const stats = init(env.KEY)`. A `const` or a helper that an action's handler uses stays as well: put it into a server-only file.
+- Give the gate's imports names of their own. Zero compares names, not scopes: when the gate imports `db` and the component has a prop or a variable called `db`, the import stays in the browser's copy.
+- Keep the gate in a file of its own, and name what you re-export: `export { middleware } from './gate'` is taken out. `export * from './gate'` is loaded as it is, and `export { layout, middleware } from './shared'` still loads all of `./shared` for the `layout`, with the imports of the gate.
+- A file without a page component (a default export, or `layout`) is a helper and stays whole.
 
 `getStaticPaths`, `revalidate`, `loaderKey`, `gcTime` and `prefetchLoader` are documented in depth in the **[SSG reference](/docs/ssg)** (the first two) and **[router docs](/docs/router)** (the last three; `prefetchLoader` under [Prefetch Strategies](/docs/router#prefetch-strategies)).
 
-**`validateSearch` and code splitting.** A lazy page's `validateSearch` stays in the page's own chunk: the generated route record carries `lazyValidateSearch(() => import('<page>').then((m) => m.validateSearch))`, and the router loads it in one preparation step every pipeline runs before route middleware, guards and loaders (a click, and a deep link on the server and the hydrating client), and before the page renders. A chunk that fails to load fails the navigation and commits nothing of the route (a stale chunk after a deploy loads the page as a document instead). The app entry gains only that resolver, and the page module runs once, as written, so a validator that depends on its module's top-level code computes the same everywhere. Until a route's module has loaded, matching it yields the RAW query as `search` (`useValidatedSearch()` in that route's own components never sees it). `validateSearch` must be a named export: inside the default export (`definePage({ validateSearch })`) it is a build error that tells you what to write.
+**`search`: one rule for the loader, the page and the address bar.** The router reads the address with it before middleware, guards, the loader and the component ([how it works](/docs/router#search)). The loader is cached under what it gives, a page of [ISR](#isr-incremental-static-regeneration-runtime) is stored under it, and a prerendered page is the one of the empty query. An address without a required key is answered like a path without a page: by the nearest `[...slug].tsx`, else by your 404 page. In development the console and the 404 page name the key. The name `search` is common, so only what `defineSearch` made counts. A plain function fails the route scan, a plain schema makes its page not found at every address, and both texts name `defineSearch`; any other export of that name, a signal for example, is ignored, with a warning in development. When `search` refuses the empty query, an `ssg` route has no page: the build reports the same text and writes no file.
 
-**Route files are checked when the routes module loads.** A `_layout` that exports only `default` (layouts are read from the named `layout` export) or a `loader` whose value is not a function fails with a `[Pyreon] Invalid route file(s)` error naming the file; a route file with no default export (often a colocated helper) logs a warning naming it. A page's own `export function error()` is its error component with or without a `_error.tsx` in the directory (the directory file is the fallback).
+A lazy page's `search` stays in the page's own chunk: the generated route record carries a function that imports it, and the router loads it in one preparation step every pipeline runs before route middleware, guards and loaders (a click, and a deep link on the server and the hydrating client), and before the page renders. A chunk that fails to load fails the navigation and commits nothing of the route (a stale chunk after a deploy loads the page as a document instead). The app entry gains only that resolver, and the page module runs once, as written. `search` must be a named export: inside the default export (`definePage({ search })`) it is a build error that tells you what to write.
+
+**Route files are checked when the routes module loads.** A `_layout` that exports only `default` (layouts are read from the named `layout` export), a `loader` whose value is not a function, or a second [special file](#special-files) of the same kind in one directory fails with a `[Pyreon] Invalid route file(s)` error naming the file; a route file with no default export (often a colocated helper) logs a warning naming it. A page's own `export function error()` is its error component with or without a `_error.tsx` in the directory (the directory file is the fallback).
 
 ### Loader Context
 
@@ -465,14 +502,15 @@ The `loader` receives a `LoaderContext` (re-exported from `@pyreon/router`):
 
 | Property  | Type                     | Description                                                       |
 | --------- | ------------------------ | ----------------------------------------------------------------- |
+| `path`    | `string`                 | The routed path of the page the loader runs for, without the base and the query (the path guards see). Take the page's locale from it: see [The routed locale](#the-routed-locale-is-the-apps-locale) |
 | `params`  | `Record<string, string>` | Dynamic route parameters                                          |
-| `query`   | `Record<string, string>` | URL search parameters                                             |
+| `query`   | `Record<string, string>` | URL search parameters. A route with a [`search`](/docs/router#search) gets `search`, the checked values, instead                                             |
 | `request` | `Request \| undefined`   | The incoming HTTP request — populated only on the server with a request (SSR, ISR, the data endpoint); `undefined` in the browser and in an SSG build. Reading it makes the page per-visitor (see below) |
 | `signal`  | `AbortSignal`            | Abort signal for cancellation                                     |
 
 Throw `redirect(url, status?)` from `@pyreon/router` inside a loader to redirect before the layout renders — handled at SSR, CSR, **and SSG** (see [SSG → Loader redirects](/docs/ssg#loader-redirects)).
 
-**A loader that reads `request` makes its page per-visitor.** Reading `ctx.request` (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()`: the loader's data can depend on what this visitor sent, so the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores the page nor serves it from the cache, whatever the `cacheKey`. Even a read of `request.url` counts; read `params` and `query` instead. A loader that never reads `request` leaves the page cacheable. To keep an ISR page cached while gating it on the visitor, decide in route middleware (`requireUser`, a redirect): it runs in front of the cache for every request, HITs included, and makes the page per-visitor only when it puts visitor data in `ctx.locals`.
+**A loader that reads `request` makes its page per-visitor.** Reading `ctx.request` (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()`: the loader's data can depend on what this visitor sent, so the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores the page nor serves it from the cache, whatever the `cacheKey`. Even a read of `request.url` counts; read `path`, `params` and `query` instead. A loader that never reads `request` leaves the page cacheable. To keep an ISR page cached while gating it on the visitor, decide in route middleware (`requireUser`, a redirect): it runs in front of the cache for every request, HITs included, and makes the page per-visitor only when it puts visitor data in `ctx.locals`. A signed session (`sessionMiddleware`) with data in it is such visitor data, so that visitor gets a fresh page.
 
 ## Rendering Modes
 
@@ -517,7 +555,8 @@ defineConfig({
     revalidate: 60, // seconds before a cached entry is considered stale
     // sharedCache: { staleWhileRevalidate: 0 }, // OPT-IN: let a CDN keep pages (read "CDN caching" below first)
     maxEntries: 1000, // LRU cap on the in-memory cache (default 1000)
-    // cacheKey defaults to `url.pathname + url.search` — query strings vary the cache.
+    // A route with a `search` is stored per path and what the `search` reads.
+    // Any other route: `url.pathname + url.search`, query strings vary the cache.
     // Cookies are NOT included by default; a credentialed request is fail-safe
     // (not cached). A page that reads the visitor is never cached, under any key.
   },
@@ -525,11 +564,11 @@ defineConfig({
 ```
 
 :::warning{title="ISR cache key — the fail-safe default"}
-The default cache key is `url.pathname + url.search` — query strings affect the key, cookies and Authorization headers do NOT.
+A route that declares a `search` is stored under its path and what that `search` reads of the query. Any other route is stored under `url.pathname + url.search`. Cookies and Authorization headers are NOT in the key.
 
 **Auth-gated content is fail-safe by default.** When no `cacheKey` is configured, a request that arrives with a `Cookie` or `Authorization` header is **not cached** (a `Cache-Control: public` from middleware does not change that). So a page rendered for a signed-in visitor is never stored under the URL alone, even if nothing marked it per-visitor. This closes the case where a plain `200 text/html` personalized render (no `Set-Cookie`, no `Vary`) was previously stored under the URL alone. The build additionally warns at compile time for an ISR-mode route whose loader/middleware/guard source reads those headers without a custom `cacheKey` **function**, and the runtime fires a one-per-handler warning — in dev **and production** — the first time it refuses a credentialed request, so the misconfiguration is visible where a CMS/webhook runs.
 
-**A page that reads the visitor is never cached, under any key.** A render that read the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or received visitor data through `ctx.locals` is per-visitor: ISR never stores it, so it is never served from the cache. A `cacheKey` function does not change that: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (the way to strip analytics parameters) would otherwise store one visitor's page for everyone. Per-user ISR entries are not supported. A personalised page is rendered for each request: serve it with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, which runs in front of the cache) and personalise a [server island](#server-islands).
+**A page that reads the visitor is never cached, under any key.** A render that read the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or received visitor data through `ctx.locals` is per-visitor: ISR never stores it, so it is never served from the cache. A `cacheKey` function does not change that: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (a key for an app that ignores queries) would otherwise store one visitor's page for everyone. Per-user ISR entries are not supported. A personalised page is rendered for each request: serve it with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, which runs in front of the cache) and personalise a [server island](#server-islands).
 
 **A page behind a route guard is rendered for every request.** That holds for a `guard` export on the page or on a layout above it, and for `beforeEnter` or `middleware` on a route record, under any `cacheKey` and whatever `revalidate` says. No shared cache stores the page: a `public`, `s-maxage` or CDN cache header your middleware sets on it is replaced with `private`, and the response carries `x-pyreon-per-visitor: locals`, like a page that read the visitor. To keep it cached, check access in the `middleware` export of the page or layout, which runs in front of the cache. A prerendered page (`ssg`) is a file: its guard runs at build time and in the browser.
 
@@ -537,23 +576,23 @@ A `cacheKey` function takes ownership of keying, and the request-credential refu
 
 Credentialed visitors of a page that is the same for everyone still get the cached copy on a HIT; only their own renders are not stored. A `public` header lifts the refusal only for a handler you wrap yourself with no cache front (its headers are the page's): under `createServer` the page has no header API of its own, and a header from middleware never counts.
 
-**High-cardinality query params** (analytics tokens like `utm_*`, `fbclid`, `gclid`): the default causes cache explosion (one entry per click variant). For routes that ignore query strings entirely, strip them (this shorthand is `cacheKey: 'path-only'`, or spell it out):
+**Queries and the number of pages.** On a route with a `search`, parameters it does not read (`utm_*`, `fbclid`), defaults written out and other spellings of a value make no page of their own, and an address it refuses is not stored. On any other route every distinct query is one entry, so give a page that reads its query a `search`; for an app that ignores queries altogether there is `cacheKey: 'path-only'`. Pages of addresses with a query take at most a fifth of `maxEntries` (200 by default; the least used goes first), so made-up queries never push out the pages of your paths. Each process counts the pages it stores and serves: in a `store` that several servers share, or that outlives a deployment, give the entries a lifetime (`EX` in Redis). A query over 512 characters or with more than 32 parameters is rendered and not stored.
 
-```ts
-cacheKey: (req) => new URL(req.url).pathname
-```
+**A page is rendered from exactly what its key says.** Parameters that the key does not tell apart, under a `cacheKey` of your own as well, are not in the address while the page renders. (A visitor with credentials, whose page is not stored, gets the page of the address they opened.) In the browser the page hydrates as it was rendered and then goes to the visitor's own address: what the page shows of `?utm_source=…` is in place at once, and a prerendered list opened at `?page=3` loads page 3.
+
+**A function in front of the handler that writes a value of the visitor into the URL** (a language, a tenant, the value of a header): return that value as part of the `cacheKey`, so every value has pages of its own. [How to write such a key](/docs/ssr#cache-key-two-trade-offs).
 
 A one-time dev-mode warning also fires at handler init when no `cacheKey` is configured — it names the fixes inline. Both dev-only warnings tree-shake to zero bytes in production via the standard `process.env.NODE_ENV !== 'production'` gate; the credential-refusal warning above is deliberately **not** gated (it reports a live misconfiguration).
 :::
 
-**Every page leaves the server as `private, no-cache` by default**, an ISR page included: the in-process cache stores and serves it (MISS, HIT, STALE), and no shared cache (a CDN, a reverse proxy) is given permission to keep it. The label is applied on the way out, after the cache decided to store, so it never turns the in-process cache off. A `Cache-Control` the page or your middleware sets wins.
+**Every page leaves the server as `private, no-cache` by default**, an ISR page included: the in-process cache stores and serves it (MISS, HIT, STALE), and no shared cache (a CDN, a reverse proxy) is given permission to keep it. The label is applied on the way out, after the cache decided to store, so it never turns the in-process cache off. When the request had a cookie, the page also says `Vary: Cookie`, added to a `Vary` it already has: a browser going back then asks the server again if the cookies have changed. A `Cache-Control` the page or your middleware sets wins, and nothing is added to its `Vary`.
 
-**CDN caching is opt-in: `isr: { sharedCache: { staleWhileRevalidate?: number } }`.** A CDN copy is served WITHOUT running app or route middleware. Zero refuses the permission whenever it can see a gate decided the response: route middleware ran for the request, the request carried `Cookie` / `Authorization`, it is per-visitor, the response sets a cookie or varies on `Cookie` / `Authorization` / `*`, the app set its own `Cache-Control` / `CDN-Cache-Control` / `Surrogate-Control`, or a `cacheKey` function keys the page (a CDN keys by URL and cannot keep apart what your function keeps apart). It CANNOT see app-wide middleware that gates or personalises by anything else: an IP allow-list, an API-key header, a geo or proxy header, an A/B or geo redirect. **Never turn `sharedCache` on for such an app** unless those paths set their own `Cache-Control`; zero warns at build and at server start (on `createServer` and on a `createISRHandler` around it) when `sharedCache` is on and app-wide middleware other than its own header-only `securityHeaders()` / `varyEncoding()` is configured. When granted, a page is `public, max-age=0, s-maxage=<time left of its window>` (+ `stale-while-revalidate`): the window is the route's own `export const revalidate` or `isr.revalidate`, a STALE answer gets none, and a page that signs server islands stops before half their lifetime. So a CDN copy is at most `revalidate + staleWhileRevalidate` seconds old. **On-demand invalidation does not reach a CDN**: `revalidateTag` / `revalidateNow` / `revalidateAll` purge the in-process cache only; purge your CDN too.
+**CDN caching is opt-in: `isr: { sharedCache: { staleWhileRevalidate?: number } }`.** A CDN copy is served WITHOUT running app or route middleware. Zero refuses the permission whenever it can see a gate decided the response: route middleware ran for the request, the request carried `Cookie` / `Authorization`, it is per-visitor, the response sets a cookie or varies on `Cookie` / `Authorization` / `*`, the app set its own `Cache-Control` / `CDN-Cache-Control` / `Surrogate-Control`, or a `cacheKey` function keys the page (a CDN keys by URL and cannot keep apart what your function keeps apart). It CANNOT see app-wide middleware that gates or personalises by anything else: an IP allow-list, an API-key header, a geo or proxy header, an A/B or geo redirect. **Never turn `sharedCache` on for such an app** unless those paths set their own `Cache-Control`; zero warns at build and at server start when `sharedCache` is on and app-wide middleware other than its own header-only `securityHeaders()` / `varyEncoding()` is configured. When granted, a page is `public, max-age=0, s-maxage=<time left of its window>` (+ `stale-while-revalidate`): the window is the route's own `export const revalidate` or `isr.revalidate`, a STALE answer gets none, and a page that signs server islands stops before half their lifetime. So a CDN copy is at most `revalidate + staleWhileRevalidate` seconds old. **On-demand invalidation does not reach a CDN**: `revalidateTag` / `revalidateNow` / `revalidateAll` purge the in-process cache only; purge your CDN too.
 
-**`revalidate` has one meaning at both levels, in every topology** (`isr.revalidate` for the app, `export const revalidate` for a route, which wins, also when `createISRHandler` wraps `createServer`; an `isr` block without `revalidate` gets 60 s): `N` seconds (older pages are served STALE while they re-render), `0` = never cached (rendered every request, `x-isr-cache: BYPASS`), `false` = cached until explicitly revalidated (`revalidateNow` / `revalidateTag`), never stale. For "always serve stale, regenerate in the background" use a small positive value. A route's value must be a number literal (`60`, `86_400`, `3_600 as const`) or `false`, declared `const` in the route file (anything else is a build error naming the route and saying what to write); it also feeds the build-time manifest (`dist/_pyreon-revalidate.json`, see [SSG](/docs/ssg#build-time-isr-per-route-revalidate)). With `sharedCache`, a `false` page is shared for a fixed window from each answer (the app's positive `revalidate`, else 60 s). Invalid ISR config (`sharedCache: null`, a negative, NaN or infinite window) is a `[Pyreon]` error at startup.
-**A credentialed request is never cached under the default key.** A `Cache-Control: public` set by middleware does not change that (a generic middleware cannot know what the page rendered from the visitor's cookie), and under `createServer` a page has no header API of its own. A `cacheKey` function lifts this refusal for pages that read nothing of the visitor; a page that read the visitor is never stored under any key (see above). A `responseFilter` decides which renders to store, and still cannot store a credentialed render under the default key. Behind a wrapper of your own, forward the entry's cache front with `keepCacheFront`, or ISR cannot tell middleware headers from the page's.
+**`revalidate` has one meaning at both levels, in every topology** (`isr.revalidate` for the app, `export const revalidate` for a route, which wins; without either it is 60 s): `N` seconds (older pages are served STALE while they re-render), `0` = never cached (rendered every request, `x-isr-cache: BYPASS`), `false` = cached until explicitly revalidated (`revalidateNow` / `revalidateTag`), never stale. For "always serve stale, regenerate in the background" use a small positive value. A route's value must be a number literal (`60`, `86_400`, `3_600 as const`) or `false`, declared `const` in the route file (anything else is a build error naming the route and saying what to write). It has no effect on a prerendered page, which is a file: see [SSG → Keeping prerendered pages fresh](/docs/ssg#keeping-prerendered-pages-fresh). With `sharedCache`, a `false` page is shared for a fixed window from each answer (the app's positive `revalidate`, else 60 s). Invalid ISR config (`sharedCache: null`, a negative, NaN or infinite window) is a `[Pyreon]` error at startup.
+**A credentialed request is never cached under the default key.** A `Cache-Control: public` set by middleware does not change that (a generic middleware cannot know what the page rendered from the visitor's cookie), and under `createServer` a page has no header API of its own. A `cacheKey` function lifts this refusal for pages that read nothing of the visitor; a page that read the visitor is never stored under any key (see above). A `responseFilter` decides which renders to store, and still cannot store a credentialed render under the default key.
 
-Build-time ISR (per-route `export const revalidate` + adapter-driven rebuild-on-stale) is a **separate** mechanism documented in [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate).
+To revalidate a page from a webhook, see [SSG → `revalidateHandler`](/docs/ssg#revalidatehandler).
 
 ### Per-route render modes (hybrid rendering)
 
@@ -581,7 +620,7 @@ Resolution is leaf-first along the matched chain: a page's own declaration beats
 
 | renderMode | Build | Runtime |
 | --- | --- | --- |
-| `'ssg'` | Prerendered to `dist/<path>/index.html` (loaders run at build; `getStaticPaths` expands dynamic routes) + listed in `_pyreon-ssg-paths.json` | Served **static-first** by the emitted node/bun servers and excluded from the Cloudflare worker via `_routes.json`; a missing file falls back to SSR — never a 404 |
+| `'ssg'` | Prerendered to `dist/<path>/index.html` (loaders run at build; `getStaticPaths` expands dynamic routes) + listed in `_pyreon-ssg-paths.json` beside the server | Served **static-first** by the emitted node/bun servers and excluded from the Cloudflare worker via `_routes.json`; a missing file falls back to SSR — never a 404 |
 | `'spa'` | Nothing emitted | The server responds with the CSR shell (built template, placeholders blanked, GET-only); the client mounts + runs loaders |
 | `'isr'` | — | Routed through the shared SWR cache handler (`config.isr`, default `revalidate: 60`) |
 | `'ssr'` | — | Under an `'isr'` app mode this is the per-route **cache bypass** |
@@ -602,7 +641,7 @@ When no route declares a divergent mode, the pipeline is byte-identical to the a
 
 **`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result (any server-needing route → server build; else pure static), announced at startup, and the build mode table shows every inferred decision — inference is never invisible. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
 
-**Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`. Such a page gets its headers from the host too: set those of `securityHeaders()` and `cspMiddleware()` there. With the Node and Bun adapters the host is the server that zero generates, which has no option for headers on prerendered pages, so set them in a proxy in front of it. A `guard` runs once, during the build: `false` writes an empty page, a path writes a redirect, and `true` writes the page with its loader data. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the files whose code does not decide about them. App-wide middleware is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs that code, declare `'ssr'`, or `'isr'` for middleware (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there the fix is `mode: 'ssr'` for the app.
+**Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`. Such a page gets its headers from the host too: the build gives it the [security headers](#security-headers), with every adapter. The policy of `cspMiddleware()` is not on it, so write the policy of prerendered pages in `security.csp`. A `guard` runs during the build too, without a visitor. When it lets the page through, the page is written with its loader data, for everybody. When it returns `false` or a path, that answer is written for nobody. With a server there is no file, and the server asks the guard for each request. In a static app the file holds the app without the page: the guard runs in the browser, which then shows the page or goes where the guard sends it. Such a file is marked `noindex` and is not in the sitemap, and the build output names it. An islands-only page starts no app that could ask its guard, so it gets no file. For a redirect that is the same for everybody, throw `redirect()` in the loader. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the files whose code does not decide about them. App-wide middleware is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs that code, declare `'ssr'`, or `'isr'` for middleware (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there the fix is `mode: 'ssr'` for the app.
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
@@ -637,7 +676,7 @@ The page is then static HTML plus its islands:
 
 - **Server (SSG, SSR string and streaming, ISR, dev).** The loader runs as usual and its output is rendered into the HTML, but the page carries no `window.__PYREON_LOADER_DATA__` blob and no `<link rel="modulepreload">` for the route's code. It is marked with `<meta name="pyreon-hydrate" content="islands">`. Shared `@pyreon/store` state is still shipped, for islands that share a store.
 - **Browser.** The client hydrates the page's `<pyreon-island>` elements and starts nothing else: no router, no page tree, no route code. A page with no islands loads nothing beyond the entry. Anything interactive must be an island; a handler outside one never runs.
-- **Links.** An islands-only page has no router, so every link on it, `<RouterLink>` included, is a full page load. A client-side navigation from an app page to an islands-only route is a full page load too, so the page always arrives as its server HTML.
+- **Links.** An islands-only page has no router, so every link on it, `<Link>` included, is a full page load. A client-side navigation from an app page to an islands-only route is a full page load too, so the page always arrives as its server HTML.
 - **Head.** Head tags are rendered on the server. `@pyreon/head` does not run in the browser on these pages.
 
 The client entry passes the islands registry and, to keep the app off these pages entirely, loads the routes lazily with `startClientLazy`:
@@ -685,7 +724,7 @@ zero({
 zero({ mode: 'ssr', ssr: { mode: 'stream' } })
 ```
 
-With `mode: 'stream'`, the first chunk goes out at the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) with the page's `useHead()` title and meta registered by then in `<head>`, and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). A `useHead()` registered later is applied on the client by an inline script carrying only what changed, so register a page's title and SEO meta before its first await and outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes. An ISR page is stored only when it was rendered to its end: not when a boundary showed its fallback, or a `<Suspense>` part was not ready within its timeout. The render is for everyone who asks for the page, so it goes on when the visitor who asked first leaves.
+With `mode: 'stream'`, the first chunk goes out at the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) with the page's `useHead()` title and meta registered by then in `<head>`, and Suspense boundaries resolve out-of-order (the styles of each one go into the `<head>` before its content shows, so streamed content arrives styled). A `useHead()` registered later is applied on the client by an inline script carrying only what changed, so register a page's title and SEO meta before its first await and outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes. An ISR page is stored only when it was rendered to its end: not when a boundary showed its fallback, or a `<Suspense>` part was not ready within its timeout. The render is for everyone who asks for the page, so it goes on when the visitor who asked first leaves.
 
 With streaming and a `public` `Cache-Control`, a CDN has the headers before the last part is ready, so it can keep a page whose part timed out.
 
@@ -763,21 +802,27 @@ zero({
 ### ISR: tag-based invalidation + filesystem store
 
 ```ts
-// src/entry-server.ts, with `mode: 'ssr'` in vite.config.ts so that this is the only cache
-import { createFsStore, createISRHandler, createServer } from '@pyreon/zero/server'
+// src/entry-server.ts, with `mode: 'isr'` in vite.config.ts or `renderMode = 'isr'` in a page
+import { createFsStore, createServer } from '@pyreon/zero/server'
 
-export const isrHandler = createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), {
-  revalidate: 60,
-  store: createFsStore('./.isr-cache'),       // survives restarts (single-box node/bun)
-  tagsForRequest: (req) => {
-    const p = new URL(req.url).pathname
-    return p.startsWith('/posts/') ? ['posts', `post:${p.split('/')[2]}`] : []
+export const server = createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: {
+    isr: {
+      store: createFsStore('./.isr-cache'), // survives restarts (single-box node/bun)
+      tagsForRequest: (req) => {
+        const p = new URL(req.url).pathname
+        return p.startsWith('/posts/') ? ['posts', `post:${p.split('/')[2]}`] : []
+      },
+    },
   },
 })
-export default isrHandler
+export default server
 
-// webhook handler:
-await isrHandler.revalidateTag('posts') // drops every page that rendered posts
+// in a webhook, for example src/routes/api/posts-changed.ts, which imports `server`:
+await server.revalidateTag('posts') // drops every page that rendered posts
 ```
 
 `tagsForRequest` records tags at cache-set time; `revalidateTag(tag)` drops every entry carrying the tag — the webhook-ergonomic unit (no path enumeration). Both shipped stores (`createMemoryStore`, `createFsStore`) implement the tag index; custom stores add `setTags`/`keysByTag`. `createFsStore(dir, { maxEntries })` persists entries (and their tags) as JSON files so a restart doesn't cold-start the cache, and keeps at most `maxEntries` of them on disk (default `1000`, least recently used evicted first, also across restarts) — multi-instance deploys still want a shared external store (Redis/KV).
@@ -803,98 +848,67 @@ const data = useLoaderData<Dashboard>() // read data() in JSX / effects
 
 How it works:
 
-- **SSR / SSG / fragments**: the serverLoader runs in-process, exactly like a `loader` (full `LoaderContext`, including `request`).
-- **Client navigations**: the router fetches `GET /_pyreon/data?path=<to>` — ONE request for the whole matched chain (single-fetch), auto-mounted by `createServer`. Cookies flow (same-origin). A `redirect()` thrown in a serverLoader comes back as a JSON envelope and becomes a client-side navigation. The endpoint runs the target page's `guard` (and router route middleware) before any serverLoader, as the page render does: a guard that returns `false` answers 403, one that returns a path answers the redirect envelope, a guard that throws `notFound()` answers 404 `{ "error": "not found" }`, and a guard that throws anything else answers a JSON 500 `{ "error": "guard or middleware failed", "failed": "guard" }` (reported to `onError`). The page's lazy `validateSearch` loads before any guard runs (so the guards see the validated search; a `serverLoader` reads the raw query, as `LoaderContext` has no `search`); if its chunk fails, the endpoint answers a JSON 500 `{ "error": "route preparation failed", "failed": "preparation" }` and the page answers 500, with no guard and no serverLoader run. A serverLoader that throws answers `{ "error": "loader failed", "failed": "loader" }`: the `failed` field is how a client `revalidate()` tells a loader failure (it keeps the data on screen) from a refusal (it drops it). On a 403 or 404 the client router cancels the navigation, as when a client guard returns `false`. A guard or route middleware that throws `notFound()` on the server answers a bare 404 (nothing of the app renders); to show a not-found PAGE, throw `notFound()` from the route's loader. None of them runs the serverLoader. So a `guard` that denies on the server (`!isServer && …`) makes the page's server data unreachable by client navigation; a guard that can only decide in the browser must pass on the server, and the serverLoader (which receives the request) or `middleware` protects the data. The client sends the route it navigates from as `from`, which the guards receive as `from`. It is client-supplied, so it is for navigation UX only, never an access decision. A page's `guard` does not run for server actions, API routes or server-island fragments; `middleware` gates those. A signed server-island marker can be replayed until it expires (`maxAge`), for the page it was signed for.
-- **Every server-module extension is recognized**: `.server.ts`, `.server.tsx`, `.server.js`, and `.server.jsx` siblings are all picked up as server-loader modules AND all excluded from the client bundle.
-- **Bundle exclusion is structural**: the client routes module never imports `.server.*` files — the server code can't leak into the client bundle by construction (gated in CI by an artifact-level sentinel scan).
-- A route may have `loader` OR a `.server.ts` sibling, **not both** — the build fails with the fix spelled out (move the public fetching into the serverLoader).
-- **Layouts can't have server loaders** — `_layout.server.ts` siblings are deliberately not picked up. Put per-request layout data in a page's serverLoader or in middleware locals (`useRequestLocals()`).
-- `staleWhileRevalidate` does not apply to server-loader records.
+- **On the first page load** the server loader runs before the server renders the page. It gets the same context as a `loader`, with the visitor's `request`. For a prerendered page it runs during the build, and `request` is `undefined`. A [server island](#server-islands) does not run it: load the data in the island's own component.
+- **On a client navigation** the router asks the server for the data of the new page, in one request to `/_pyreon/data`. `createServer` answers it, and the visitor's cookies are sent along.
+- **The code never reaches the browser.** The client build does not import `.server.ts`, `.server.tsx`, `.server.js` or `.server.jsx` files.
 
-Isomorphic `loader` stays the right tool for public-API fetching that benefits from running client-side.
+What to know:
+
+- A route has a `loader` or a `.server.ts` file, not both. With both, the build stops and says how to fix it.
+- A layout has no server loader: `_layout.server.ts` is not read. Load the data in the server loader of the page. Or set it in middleware as `ctx.locals`, and read it with `useRequestLocals()` while the server renders. In the browser `useRequestLocals()` is empty: [how to keep the value for the browser](/docs/server#middleware-scope-vs-page-scope).
+- `staleWhileRevalidate` has no effect on a server loader.
+
+A plain `loader` is still the right choice for a public API that the browser can call itself.
+
+### Who may read the data
+
+The data request runs the same checks as the page: `middleware` first, then the `guard`, then the server loader. When one of them says no, no data is sent:
+
+| On the server | What the visitor sees on a client navigation |
+| --- | --- |
+| A guard returns a path, or a guard or the server loader calls `redirect()` | The page at that path |
+| A guard returns `false` | The page they were on: the navigation is cancelled |
+| A middleware answers, for example with a `401` | That answer: the browser loads the page anew |
+| A guard or the server loader calls `notFound()` | The not-found page |
+| A guard or the server loader throws an error | The page they were on. On the server the error goes to `onError` of `createServer`. In the browser a clicked link reports to `onError` of the router, and `router.push()` rejects |
+| A middleware throws an error | The error page of the server (`500`): the browser loads the page anew. The error goes to `onError` of `createServer` |
+
+- **Check access on the server,** in `middleware` or in the server loader. A guard that can decide only in the browser has to return `true` on the server, so it does not protect the data.
+- **`from` in a guard** is the page the visitor comes from. The browser sends it, so use it for navigation, never to decide who may see something.
+- **A `guard` does not run** for server actions, API routes and server islands. `middleware` does.
+- **`notFound()` in a guard** shows the `_404` page of a layout above the one with the guard, with the status `404`. When there is none, a page load answers `404` without a page, and a client navigation is cancelled.
+- Guards and server loaders see what the [`search`](/docs/router#search) of the page reads.
+
+After `router.revalidate()`, data that the visitor may no longer see leaves the screen. When the server loader or a middleware throws an error, the old data stays. The exact answers of the data endpoint are listed under [createServer](#createserver).
 
 ## Components
 
-All four components are client-safe and follow the same three-layer extensibility pattern: a **`useX` composable** (full control), a **`createX` HOC** (wrap any component with the behavior), and a **default component**.
+All four components are client-safe. `Image`, `Script` and `Icon` follow the same three-layer extensibility pattern: a **`useX` composable** (full control), a **`createX` HOC** (wrap any component with the behavior), and a **default component**.
 
 ### Link
 
-Client-side navigation with prefetching and active state tracking.
+`Link` and `useLink` are the router's, re-exported: there is one navigation link. The full reference is **[Link](/docs/router#link)** in the router docs.
 
 ```tsx
-import { Link, useLink, createLink, prefetchRoute } from '@pyreon/zero'
+import { Link } from '@pyreon/zero'
 
-;<Link href="/about">About</Link>
-<Link href="/dashboard" prefetch="hover">Dashboard</Link>
-<Link href="/settings" prefetch="viewport">Settings</Link>
-<Link href="/admin" prefetch="none">Admin</Link>
+;<Link to="/about">About</Link>
+<Link to="/feed" prefetch="viewport">Feed</Link>
+<Link to="/report.pdf" external>PDF</Link>
 ```
 
-| Prop               | Type                              | Default          | Description                                  |
-| ------------------ | --------------------------------- | ---------------- | -------------------------------------------- |
-| `href`             | `CheckHref<T>`                    | required         | Navigation target — a route, dynamic string, or external URL (typo-rejects a mistyped route once `typedRoutes` is on) |
-| `prefetch`         | `"hover" \| "viewport" \| "none"` | `"hover"`        | When to load the route's code ahead of time  |
-| `activeClass`      | `string`                          | `"active"`       | Class when the link matches the current route |
-| `exactActiveClass` | `string`                          | `"exact-active"` | Class for exact route match                  |
-| `external`         | `boolean`                         | auto             | Force external (`true`) / internal (`false`), overriding auto-detection |
-| `target`           | `string`                          | auto             | Override `<a target>` (auto `"_blank"` for external) |
-| `rel`              | `string`                          | auto             | Override `<a rel>` (auto `"noopener noreferrer"` on new-tab links) |
-
-An internal root-relative `href` renders with the router base (`<Link href="/about">` → `<a href="/blog/about">` under `base: '/blog/'`), exactly like `<RouterLink>`; `useLink(props).href()` returns the same value for a custom element, and `createLink` passes it as `href`. External, protocol-relative and `external`-forced hrefs are written as given.
+`to` renders with the router base (`<Link to="/about">` → `<a href="/blog/about">` under `base: '/blog/'`) and rejects a mistyped route once `typedRoutes` is on. A prefetch loads the route's code; it runs a route's loader only when the route file says `export const prefetchLoader = true`, and it never requests the page.
 
 #### `<Link>` external links
 
-`<Link>` classifies `href` at runtime and only intercepts INTERNAL navigations. External URLs, `mailto:`/`tel:`, and `#hash` are left to the browser — and external links auto-get `target="_blank" rel="noopener noreferrer"`. No manual `external` prop needed:
-
-```tsx
-<Link href="/docs">Docs</Link>                     {/* client nav + prefetch */}
-<Link href="https://github.com/pyreon">GitHub</Link> {/* new tab, secure rel */}
-<Link href="mailto:hi@pyreon.dev">Email</Link>      {/* browser mailto */}
-<Link href="/report.pdf" external>PDF</Link>        {/* force external for a same-origin asset */}
-<Link href="https://x.com" target="_self">stay</Link> {/* override the auto target */}
-```
-
-Same-origin absolute URLs are treated as internal by default (stripped to their path and client-navigated). Configure globally with `createApp({ links: { sameOriginAbsolute, externalNewTab, externalRel } })`; overrides win over config, config wins over auto-detection. Modifier / middle-clicks always fall through to the browser.
-
-**Three layers:**
-
-```tsx
-// 1. useLink — composable, full control
-function CustomNav(props: { href: string; children?: VNodeChild }) {
-  const link = useLink(props)
-
-  return (
-    <a
-      ref={link.ref}
-      href={link.href()}
-      class={link.isActive() ? 'active' : ''}
-      onClick={link.handleClick}
-      onMouseEnter={link.handleMouseEnter}
-      onTouchStart={link.handleTouchStart}
-    >
-      {props.children}
-    </a>
-  )
-}
-
-// 2. createLink — wrap any component with link behavior
-const FancyLink = createLink((props) => (
-  <button class={props.isActive() ? 'fancy-active' : 'fancy'} onClick={props.onClick}>
-    {props.children}
-  </button>
-))
-
-// 3. Link — the default <a>-based link (itself built via createLink)
-```
-
-`prefetchRoute('/about')` loads a route's code ahead of time, as `<Link>` does. Neither runs a loader or a guard. To load the data ahead too, export `prefetchLoader = true` from the route file and link to it with [`<RouterLink>`](/docs/router#prefetch-strategies).
+External URLs, `mailto:`/`tel:` and `#hash` are left to the browser, and external links get `target="_blank" rel="noopener noreferrer"`. Configure it for the app with `createApp({ links: { sameOriginAbsolute, externalNewTab, externalRel } })`, or per link with `external`, `target` and `rel`. See **[External links](/docs/router#external-links)**.
 
 ### Image
 
 Optimized image with lazy loading, responsive `srcset`, multi-format `<picture>`, and blur-up placeholders.
 
 ```tsx
-import { Image, useImage, createImage } from '@pyreon/zero'
+import { Image } from '@pyreon/zero'
 
 ;<Image
   src="/photos/hero.jpg"
@@ -946,7 +960,7 @@ Same three-layer shape: `useScript(props)` / `createScript(Component)` / `Script
 A minimal inline-SVG leaf — renders an SVG you loaded, container-sizable and theme-aware (`fill="currentColor"` by default, so CSS `color` themes it). Two ways to supply the SVG:
 
 ```tsx
-import { Icon, createIcon, createNamedIcon } from '@pyreon/zero'
+import { Icon, createIcon } from '@pyreon/zero'
 
 // Component form (recommended) — import the SVG as a component
 import Check from './check.svg?component'
@@ -967,7 +981,7 @@ There is intentionally **no `useIcon`** — an icon has no composable behavior. 
 // PREFERRED — per-icon components. Tree-shakeable: import only what you use
 // and every unused icon (plus the runtime registry) is dropped from the
 // bundle by standard ESM dead-code elimination.
-import { CheckCircle, ArrowLeft } from './icons.gen'
+import { CheckCircle } from './icons.gen'
 ;<span style="width:2rem"><CheckCircle /></span>
 
 // Escape hatch — <Icon name="..."> for DYNAMIC / data-driven names. A runtime
@@ -1010,7 +1024,9 @@ import { Meta } from '@pyreon/zero'
 //                  + <meta property="og:url" content="https://example.com/blog/my-post">
 ```
 
-An explicit `canonical` prop always wins; pass `autoCanonical={false}` to suppress derivation.
+An explicit `canonical` prop always wins; pass `autoCanonical={false}` to suppress derivation. A trailing slash on `origin` is ignored. With a [`base`](#base-path), the canonical URL and the `hreflang` links have it too: `https://example.com/app/blog/my-post`. An `origin` that ends with the base already (`https://example.com/app`) gives the same URLs.
+
+**Hreflang.** With `zero({ i18n })`, `<Meta origin>` also writes the hreflang alternates of the page in every configured locale, without an `i18n` prop. It writes none when the canonical is on another site, such as the blog that published a post first, when `autoCanonical={false}` leaves the page's URL unknown, or when you pass your own `alternateLocales`. `hreflang` is written as the locale is spelled in `locales`, so use `pt-BR` there, not `pt_BR`.
 
 ## Theme System
 
@@ -1018,24 +1034,24 @@ Built-in dark/light theme with FOUC prevention. All theme APIs are client-safe.
 
 ```tsx
 import {
-  theme,
-  resolvedTheme,
-  toggleTheme,
-  setTheme,
-  initTheme,
-  ThemeToggle,
-  themeScript,
-  setSSRThemeDefault,
+  colorMode,
+  resolvedColorMode,
+  toggleColorMode,
+  setColorMode,
+  initColorMode,
+  ColorModeToggle,
+  colorModeScript,
+  setSSRColorModeDefault,
 } from '@pyreon/zero'
 
 function Header() {
   return (
     <header>
-      <p>Theme: {theme()}</p>
-      <p>Resolved (system-aware): {resolvedTheme()}</p>
-      <button onClick={toggleTheme}>Toggle</button>
-      <button onClick={() => setTheme('system')}>System</button>
-      <ThemeToggle />
+      <p>Theme: {colorMode()}</p>
+      <p>Resolved (system-aware): {resolvedColorMode()}</p>
+      <button onClick={toggleColorMode}>Toggle</button>
+      <button onClick={() => setColorMode('system')}>System</button>
+      <ColorModeToggle />
     </header>
   )
 }
@@ -1043,100 +1059,189 @@ function Header() {
 
 | Export               | Type                                         | Description                                              |
 | -------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| `theme`              | `() => "light" \| "dark" \| "system"`        | Current theme preference (reactive)                      |
-| `resolvedTheme`      | `() => "light" \| "dark"`                    | Resolved theme — reactive to OS color-scheme changes     |
-| `toggleTheme`        | `() => void`                                 | Toggle between light and dark                            |
-| `setTheme`           | `(t) => void`                                | Set theme explicitly                                     |
-| `initTheme`          | `() => void`                                 | Initialize from storage/system on startup                |
-| `ThemeToggle`        | Component                                    | Pre-built toggle button                                  |
-| `themeScript`        | `string`                                     | Inline `<script>` to apply theme before first paint      |
-| `setSSRThemeDefault` | `(t) => void`                                | Set the theme used during SSR render                     |
+| `colorMode`              | `() => "light" \| "dark" \| "system"`        | Current theme preference (reactive)                      |
+| `resolvedColorMode`      | `() => "light" \| "dark"`                    | Resolved theme — reactive to OS color-scheme changes     |
+| `toggleColorMode`        | `() => void`                                 | Toggle between light and dark                            |
+| `setColorMode`           | `(t) => void`                                | Set theme explicitly                                     |
+| `initColorMode`          | `() => void`                                 | Initialize from storage/system on startup                |
+| `ColorModeToggle`        | Component                                    | Pre-built toggle button                                  |
+| `colorModeScript`        | `string`                                     | Inline `<script>` to apply theme before first paint      |
+| `setSSRColorModeDefault` | `(t) => void`                                | Set the theme used during SSR render                     |
 
-**Per request on the server.** `theme`, `setTheme` and `setSSRThemeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders through `theme()`, `resolvedTheme()` or `useLocale()`. A value you derive at MODULE level (`const isDark = computed(() => resolvedTheme() === 'dark')` at the top of a file) is one value for the process: on the server it keeps the first value it computed, whichever request that was. Derive per-request values inside components, or read `resolvedTheme()` directly. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
+**Per request on the server.** `colorMode`, `setColorMode` and `setSSRColorModeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders through `colorMode()`, `resolvedColorMode()` or `useLocale()`. A value you derive at MODULE level (`const isDark = computed(() => resolvedColorMode() === 'dark')` at the top of a file) is one value for the process: on the server it keeps the first value it computed, whichever request that was. Derive per-request values inside components, or read `resolvedColorMode()` directly. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
 
-The same holds for the i18n fallback locale: a server-side `setLocale()` or `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
+The same holds for the i18n fallback locale: a server-side `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
 
-**Auto-injection.** Set `zero({ theme: true })` and the pre-paint script is injected into every page's `<head>` (prepended, so it runs before stylesheets paint) — no manual `<script>{themeScript}</script>` step. Just call `initTheme()` on startup (or render a `<ThemeToggle>`, which does it for you). The injected content is byte-identical to `themeScript`, so `themeScriptCspHash` covers it under a strict CSP unchanged.
+**Auto-injection.** Set `zero({ colorMode: true })` and the pre-paint script is injected into every page's `<head>` (prepended, so it runs before stylesheets paint) — no manual `<script>{colorModeScript}</script>` step. Just call `initColorMode()` on startup (or render a `<ColorModeToggle>`, which does it for you). The injected content is byte-identical to `colorModeScript`, so `colorModeScriptCspHash` covers it under a strict CSP unchanged.
 
-Manual alternative: add `themeScript` to your HTML `<head>` yourself and call `initTheme()` on startup.
+Manual alternative: add `colorModeScript` to your HTML `<head>` yourself and call `initColorMode()` on startup.
 
 **Strict CSP.** The pre-paint script is inline, which a strict `script-src` (no `'unsafe-inline'`) would block — silently reintroducing FOUC. Allow it by **hash**, which works for SSR *and* static SSG HTML (where per-request nonces are impossible):
 
 ```ts
-import { themeScriptCspHash } from '@pyreon/zero'
+import { colorModeScriptCspHash } from '@pyreon/zero'
 import { cspMiddleware } from '@pyreon/zero/csp'
 
-cspMiddleware({ directives: { scriptSrc: ["'self'", themeScriptCspHash] } })
+cspMiddleware({ directives: { scriptSrc: ["'self'", colorModeScriptCspHash] } })
 ```
 
-The constant is drift-locked by a test (any edit to `themeScript` fails CI until the hash is regenerated). For **parametrized** inline scripts — e.g. `@pyreon/ui-core`'s `cssVariablesPrePaintScript(opts)`, whose content varies with options — compute the hash with `cspHashForInlineScript(script)` from `@pyreon/zero/csp` (Web Crypto, works in Node/Bun/edge).
+The constant is drift-locked by a test (any edit to `colorModeScript` fails CI until the hash is regenerated). For **parametrized** inline scripts — e.g. `@pyreon/ui-core`'s `cssVariablesPrePaintScript(opts)`, whose content varies with options — compute the hash with `cspHashForInlineScript(script)` from `@pyreon/zero/csp` (Web Crypto, works in Node/Bun/edge).
 
-## Middleware
+## Security Headers
 
-Built-in server middleware. Wire them into `createServer({ middleware: [...] })`.
+Every answer of a Zero app carries security headers, without configuration: pages, streamed pages, API routes, redirects, error pages, `/_pyreon/data`, static files, and the same in `zero dev` and `vite preview`.
 
-Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. To redirect, return `new Response(null, { status: 302, headers: { Location: '/login' } })`, with your `base` in the path if you set one. Other values are no answer: `false`, a string or an object with a `redirect` continues with a line in the server log (from 0.60 on they refuse the request). The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler and `onLimit` of `rateLimitMiddleware` follow it too.
+| Header | Default |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `Permissions-Policy` | `camera=(self), microphone=(self), geolocation=(self)` |
+| `X-Frame-Options` | `DENY` |
+| `Content-Security-Policy` | `object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'` |
+| `Strict-Transport-Security` | `max-age=31536000`, on production answers to https requests only |
 
-| Middleware                | Import path                  | Purpose                                            |
-| ------------------------- | ---------------------------- | -------------------------------------------------- |
-| `cacheMiddleware`         | `@pyreon/zero/cache`         | Per-path `Cache-Control` overrides (`rules`)       |
-| `securityHeaders`         | `@pyreon/zero/cache`         | X-Frame-Options, nosniff, etc. on every answer     |
-| `varyEncoding`            | `@pyreon/zero/cache`         | `Vary: Accept-Encoding` for CDN correctness        |
-| `corsMiddleware`          | `@pyreon/zero/cors`          | CORS on every answer, API routes included          |
-| `rateLimitMiddleware`     | `@pyreon/zero/rate-limit`    | Token-bucket rate limiting                         |
-| `compressionMiddleware`   | `@pyreon/zero/compression`   | br / zstd / gzip response compression              |
-| `cspMiddleware`           | `@pyreon/zero/csp`           | Content-Security-Policy with per-request nonce     |
-| `loggerMiddleware`        | `@pyreon/zero/logger`        | Structured request logging                         |
+The default policy restricts no script and no style, so it needs no nonce. A header your app sets itself, on the answer or through `ctx.headers`, always wins. `X-XSS-Protection` is not sent: browsers removed the filter it controlled.
 
-```ts
-import { cacheMiddleware, securityHeaders } from '@pyreon/zero/cache'
-import { corsMiddleware } from '@pyreon/zero/cors'
-import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
+Change it in one place:
 
-cacheMiddleware({ rules: [{ match: '/docs/*', control: 'public, max-age=0, s-maxage=300' }] })
-corsMiddleware({ origin: ['https://app.com'], credentials: true, maxAge: 86400 })
-rateLimitMiddleware({ max: 20, window: 60, include: ['/api/*'] })
+```ts title="vite.config.ts"
+zero({
+  security: {
+    frame: 'same-origin',
+    csp: { directives: { formAction: ["'self'", 'https://checkout.example'] } },
+    hsts: { maxAge: 63072000, includeSubDomains: true },
+    headers: { 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Referrer-Policy': 'no-referrer' },
+  },
+  routeRules: {
+    // These pages may be framed by a partner; every other page stays denied.
+    '/embed/**': { frame: ["'self'", 'https://partner.example'] },
+  },
+})
 ```
 
-**A page's `Cache-Control` is decided by zero, once, on the final HTML response; not by middleware.** By default every page is `private, no-cache` (the in-process ISR cache still stores and serves ISR pages); shared caches get a page only with the opt-in `isr.sharedCache`, under the conditions listed under **CDN caching** in the ISR section above. Non-HTML answers (a feed, an event stream, JSON, a redirect) keep what they had. A `Cache-Control` your middleware or loader sets wins. Static assets never reach the server: the adapters serve `<base><assetsDir>/` immutable. `cacheMiddleware` therefore only sets the explicit per-path overrides you list in `rules`; a rule that sends `private`, `no-store` or `no-cache` to an ISR page also stops the ISR cache from storing it, and a `public` rule does not let it store a credentialed visitor's page. Its former `pages`, `immutable`, `static` and `staleWhileRevalidate` options are gone (passing one warns): their page default was `no-cache`, which the ISR cache refuses, so an app scaffolded with `--mode isr` never served a page from its cache.
+- **`frame`** decides who may show a page in a frame: `'deny'`, `'same-origin'`, a list of origins, or `false` for everybody. It writes `X-Frame-Options` and CSP `frame-ancestors` together, so the two never disagree. `X-Frame-Options` cannot name an origin, so a list sends `frame-ancestors` only. `routeRules[glob].frame` overrides it for matching paths, the most specific glob first. An answer that sets its own `X-Frame-Options` or `frame-ancestors` decides framing alone. So does one that gets it from `server.headers` or `preview.headers` of your Vite config, in dev and preview.
+- **`csp`** is `'baseline'` (the default), `false`, or `{ directives, reportOnly? }`. Directives merge over the baseline one by one; `false` removes one. A nonce is refused here, because this policy also goes on prerendered files, where a nonce would be the same for every visitor: use [`cspMiddleware`](#csp-nonce) on server-rendered pages. Its policy then replaces this one on those pages, and `frame` still applies.
+- **`hsts`** pins the host to https for a year. It is sent only by a production server, only for an https request, and never for `localhost`, an IP address, `*.local` or `*.test`. Behind a proxy that ends TLS the server sees http: set `ORIGIN=https://example.com` (or `TRUST_PROXY=1` behind a proxy that sets `X-Forwarded-Proto`). Static files served by a host without the server do not get it.
+- **`headers`** overrides (a string, the whole value) or removes (`false`) one of the other headers. `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` and `Cross-Origin-Resource-Policy` are not sent by default; set them here.
+- **`security: false`** turns everything off.
 
-**Header middleware reaches every answer, not only pages.** `corsMiddleware`, `securityHeaders`, `varyEncoding` and `rateLimitMiddleware` put their headers on the final response of the request, whoever built it: a rendered page, zero's own endpoints, and an API route's own `Response` (its 2xx, 4xx, redirects, a proxied `fetch()` answer, a stream, and the 500 of a throwing handler), in `zero dev` as in production and on every adapter. A header the answer sets itself wins, and an answer that sets its own `Access-Control-Allow-Origin` gets none of `corsMiddleware`'s headers. `Vary` is merged. Before 0.59 an API route's answer got none of them, so a cross-origin caller was blocked. `cacheMiddleware` rules and `cspMiddleware` still apply to pages only: an API route sets its own `Cache-Control`, and a CSP governs documents. The headers go on a copy of the answer, never on the `Response` object the route returned, so a module-level `Response` shared by every visitor stays clean; a protocol switch (`101`, a WebSocket answer) and `Response.error()` pass through untouched. An answer that grants shared caching itself (`public`, `s-maxage`, a CDN header) gets no rate-limit headers. `securityHeaders` puts `X-Frame-Options: DENY` on API answers too: a route that must be framed sets its own `X-Frame-Options` (or `Content-Security-Policy: frame-ancestors`) on its `Response`. `corsMiddleware({ credentials: true })` needs `origin` as a list or a predicate: with `'*'` (the default) it throws when created, because any site could then make requests with the visitor's cookies (and browsers refuse `*` with credentials). Every answer whose CORS headers depend on the caller's `Origin` carries `Vary: Origin`, allowed origin or not. Some CDNs ignore `Vary: Origin` and would hand one origin's answer to another: do not let a CDN store such an answer (keep it `private`), or make the origin part of the CDN's cache key.
+**`Cross-Origin-Opener-Policy` is yours to switch on.** Set it when no page of another origin has to reach your app through `window.opener`:
 
-**`loggerMiddleware` logs each request once its final response exists**, in production (`createServer`, every adapter), in `zero dev` and under a plain `@pyreon/server` `createHandler`: method, path, status and duration, as `  GET     /about 200 12ms` (`format` receives the same `LogEntry`, with `status`, `ip`, `error` and `reportedError`). Put it first in `middleware` so the duration covers the rest of the chain. The duration ends when the response is produced, which is time to the response headers: a streamed page's body may still be sending, and the logger never holds or reads it. A request that failed (a throwing middleware, API route or render, answered with an error status) is logged with the error through `console.error`. An error reported through `ctx.reportError` on a request that was still answered (a failed server action) is logged with the status sent, marked `(error reported)`, through `console.warn`. An error raised while a streamed body is already sending is not on the line (it was written when the response started): `onError` receives it with phase `'stream'`. Requests the server builds for itself (ISR background revalidations) are not logged, and a middleware called by hand outside these entries logs nothing.
+- `'same-origin-allow-popups'` cuts the link between your page and a page of another origin that opened it. Popups that your page opens keep their link to it while they show pages that do not send the header.
+- `'same-origin'`, together with `Cross-Origin-Embedder-Policy: require-corp`, isolates the page, which `SharedArrayBuffer` needs. It cuts the link to every popup of another origin as well.
 
-`ip` is the client's SOCKET address, supplied by the node and bun adapters. Behind a reverse proxy or load balancer that is the proxy's address, and on the Vercel, Netlify, Cloudflare and Deno adapters it is `undefined`. `X-Forwarded-For` is not read by default, because the client can write it; pass `trustProxy` (the number of proxies in front of the server, as for `rateLimitMiddleware`) to log the address your proxy recorded.
+With either value on every page, a sign-in or payment popup breaks without an error: it leaves for the provider, returns to a page of yours such as `/callback`, and that page sends the header too, so `window.opener` is `null` there and the page that opened the popup never hears from it. With `'same-origin-allow-popups'`, let that one page answer with `Cross-Origin-Opener-Policy: unsafe-none`: a header an answer sets itself wins. With `'same-origin'`, sign in with a redirect, not a popup.
 
-**`compressionMiddleware` compresses the final response of every request** `createServer` answers: string and streamed SSR (the compressor flushes whenever the render pauses, so a streamed shell still arrives before its Suspense boundaries), server-sent events (flushed per event), API routes, ISR hits and misses (the cache stores the identity body; each requester gets its own coding), error pages. It picks the coding by the client's `Accept-Encoding` q-values (ties go to your `encodings` order, default `['br', 'zstd', 'gzip']`; `br` and `zstd` need `node:zlib`, which Node 22+ and Bun 1.3+ have), merges `Vary: Accept-Encoding`, drops `Content-Length` and weakens a strong `ETag`. It leaves alone `HEAD` (which only gets the `Vary`), 204/304/redirects, responses that already have a `Content-Encoding`, `Cache-Control: no-transform`, 206 partial content, non-text types (images, fonts, archives) and bodies under `threshold` (default 1024 bytes, ignored when the client sends `identity;q=0`). Output is pull-based: a slow client slows the render instead of buffering it, and a disconnect cancels the render. On a runtime without a working `node:zlib` (an edge bundle) it falls back to `CompressionStream` for gzip only and compresses only bodies whose length is known, since that API cannot flush a stream.
+`createServer({ config: { security } })` in `src/entry-server.ts` changes the server's own answers, key by key over `zero({ security })`. The files a host serves without the server follow `zero({ security })` only, so set it there unless the app has no static host.
 
-`filter: (request, response) => boolean` skips responses. Use it for:
+**Static files get the headers from your host.** The build writes them into the host's own configuration:
 
-- **BREACH.** A compressed response that reflects a secret (a CSRF token, a session-bound value) next to attacker-controlled input (a query parameter echoed into the page) lets an attacker who can observe response sizes recover the secret byte by byte. Skip those routes: `filter: (req) => !new URL(req.url).pathname.startsWith('/account')`, or mask the secret per response.
+| Host | Where |
+| --- | --- |
+| `node`, `bun`, `deno` | the generated server sends them |
+| `cloudflare`, `netlify`, `static` | a marked section at the top of `_headers` |
+| `vercel` | `routes` in `.vercel/output/config.json`; a `mode: 'spa'` build prints the `vercel.json` block to add |
+| nginx, Caddy, S3 and other hosts that read no `_headers` | not automatic: the `static` build prints the nginx and Caddy lines |
+
+Your own file wins, path by path: where your `_headers`, `netlify.toml` or `vercel.json` sets a header, that value is sent, and your other paths get the one from `security`. A policy of yours without `frame-ancestors` leaves framing to `frame`. One case is different: a `mode: 'spa'` build is one page for every path, so on a host other than Cloudflare Pages and Vercel zero cannot fill in a header your file sets for some paths only, and the build warns.
+
+A list of origins in `frame` can only be sent as `frame-ancestors`. If your file sets its own `Content-Security-Policy`, the list has to stand in that policy, so the build stops and prints the lines to add. It passes only when the list is on every page. For a policy with a condition (`has`, `missing`, a host name) or an expression in its path, zero cannot see which pages it is for: write `frame-ancestors` in that policy yourself, as the message says. If your file sets `X-Frame-Options`, the build stops as well: remove it there and use `frame`.
+
+Vercel applies `vercel.json` when it builds the app. Whether it applies that file's headers to an output you built yourself (`vercel deploy --prebuilt`) is not documented, so set them with `zero({ security })` there.
+
+What can break in an existing app, and the setting for it:
+
+- The app is shown in a frame, including the preview pane of a web IDE, or shows its own pages or files in one (a PDF in an `<iframe>`): `frame`.
+- A form posts to another origin, or posts to your server and is redirected to another origin (sign-in with an external provider without JavaScript; Chrome applies `form-action` to redirects): add the origin to `formAction`.
+- A page shows a PDF or plugin with `<object>` or `<embed>`: `csp: { directives: { objectSrc: ["'self'"] } }`.
+- A page embeds a page of another origin that uses the camera, the microphone or the location (a map, a video call): name that origin, beside the `allow` attribute of the `<iframe>`: `headers: { 'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(self "https://maps.example")' }`. Your own pages may use all three (`useGeolocation`, `useAudioRecorder`).
+- A page has a `<base href>` with another origin: `csp: { directives: { baseUri: ['https://cdn.example'] } }`.
+
+`securityHeaders(config?)` from `@pyreon/zero/cache` is the same set as a middleware, for a server that is not Zero's (a plain `createHandler`). In the `middleware` list of `createServer` it is an error in development, because the config already does it.
+
+## Compression
+
+A Zero server compresses its answers, without configuration: string and streamed SSR (the compressor flushes whenever the render pauses, so a streamed shell still arrives before its Suspense boundaries), server-sent events (flushed per event), API routes, ISR hits and misses (the cache stores the identity body; each requester gets its own coding), error pages. It picks the coding by the client's `Accept-Encoding` q-values (ties go to your `encodings` order, default `['br', 'zstd', 'gzip']`; `br` and `zstd` need `node:zlib`, which Node 22+ and Bun 1.3+ have), merges `Vary: Accept-Encoding`, drops `Content-Length` and weakens a strong `ETag`. It leaves alone `HEAD` (which only gets the `Vary`), 204/304/redirects, responses that already have a `Content-Encoding`, `Cache-Control: no-transform`, `Range` requests and 206 partial content, non-text types (images, fonts, archives) and bodies under `threshold` (default 1024 bytes, ignored when the client sends `identity;q=0`). Output is pull-based: a slow client slows the render instead of buffering it, and a disconnect cancels the render. On a runtime without a working `node:zlib` (an edge bundle) it falls back to `CompressionStream` for gzip only and compresses only bodies whose length is known, since that API cannot flush a stream.
+
+```ts title="vite.config.ts"
+zero({ compression: { threshold: 2048, encodings: ['br', 'gzip'] } }) // or `false`
+```
+
+`filter: (request, response) => boolean` skips responses. It is code, so it goes in the server entry:
+
+```ts title="src/entry-server.ts"
+createServer({
+  routes,
+  config: { compression: { filter: (req) => !new URL(req.url).pathname.startsWith('/account') } },
+})
+```
+
+Use it for:
+
+- **BREACH.** A compressed response that reflects a secret (a CSRF token, a session-bound value) next to attacker-controlled input (a query parameter echoed into the page) lets an attacker who can observe response sizes recover the secret byte by byte. Skip those routes, or mask the secret per response.
 - **Server-sent events behind a buffering proxy.** Events are flushed one by one here, but a proxy that buffers compressed bodies would hold them: `filter: (_req, res) => !res.headers.get('content-type')?.startsWith('text/event-stream')`.
 
 Where it runs depends on the adapter:
 
 | Adapter | Dynamic responses | Static files |
 | --- | --- | --- |
-| `node`, `bun` | compressed by the middleware | sent as they are, unless you opt in to `precompress: true`: the build writes `.br` / `.gz` siblings of text files (not source maps) and the runner serves the best one the client accepts. That adds `Content-Encoding` + `Vary: Accept-Encoding` to static responses, grows the client output on disk (about +50% to +100%) and lengthens the build (brotli at maximum quality) |
-| `vercel`, `netlify`, `cloudflare`, `deno` | the platform compresses; the middleware stands down (compressing twice would double-encode on Cloudflare) | the platform's CDN / `Deno.serve` |
-| your own host around `createServer` | compressed by the middleware | your static server's job |
+| `node`, `bun` | compressed by the server | the build writes `.br` / `.gz` siblings of text files (not source maps) and the server sends the best one the client accepts. The client output grows on disk (about +50% to +100%) and the build takes longer (brotli at maximum quality); `nodeAdapter({ precompress: false })` turns only this off |
+| `vercel`, `netlify`, `cloudflare`, `deno` | the platform compresses; Zero stands down (compressing twice would double-encode on Cloudflare) | the platform's CDN / `Deno.serve` |
+| your own host around `createServer` | compressed by the server | your static server's job |
 
-`zero dev` does not compress. Up to 0.55.0 the middleware only recorded a choice that nothing applied, so responses went out uncompressed.
+`compression: false` turns off both. Use it when a proxy in front of the server compresses. `compressionMiddleware(config?)` from `@pyreon/zero/compression` is the same as a middleware, for a server that is not Zero's; in the `middleware` list of `createServer` it is an error in development.
+
+## Middleware
+
+Built-in server middleware. Wire them into `createServer({ middleware: [...] })`. [Security headers](#security-headers) and [compression](#compression) are settings there, not middleware.
+
+Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. To redirect, return `new Response(null, { status: 302, headers: { Location: '/login' } })`, with your `base` in the path if you set one. Any other value, such as `false`, a path or the value of `(ctx) => (ctx.locals.lang = …)`, refuses the request with a 500 and a line in the server log. The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler follows it too. When `onLimit` of `rateLimitMiddleware` returns no `Response`, the request gets the default 429.
+
+| Middleware                | Import path                  | Purpose                                            |
+| ------------------------- | ---------------------------- | -------------------------------------------------- |
+| `cacheMiddleware`         | `@pyreon/zero/cache`         | Per-path `Cache-Control` overrides (`rules`)       |
+| `securityHeaders`         | `@pyreon/zero/cache`         | [Security headers](#security-headers) for a plain `createHandler` (on by default in `createServer`) |
+| `varyEncoding`            | `@pyreon/zero/cache`         | `Vary: Accept-Encoding` when a proxy compresses, with `compression: false` |
+| `corsMiddleware`          | `@pyreon/zero/cors`          | CORS on every answer, API routes included          |
+| `rateLimitMiddleware`     | `@pyreon/zero/rate-limit`    | A number of requests per client and time window    |
+| `compressionMiddleware`   | `@pyreon/zero/compression`   | [Compression](#compression) for a plain `createHandler` (on by default in `createServer`) |
+| `cspMiddleware`           | `@pyreon/zero/csp`           | Content-Security-Policy with per-request nonce     |
+| `loggerMiddleware`        | `@pyreon/zero/logger`        | Structured request logging                         |
+
+```ts
+import { cacheMiddleware } from '@pyreon/zero/cache'
+import { corsMiddleware } from '@pyreon/zero/cors'
+import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
+
+cacheMiddleware({ rules: [{ match: '/docs/*', control: 'public, max-age=0, s-maxage=300' }] })
+corsMiddleware({ origin: ['https://app.com'], credentials: true, maxAge: 86400 })
+rateLimitMiddleware({ max: 20, windowMs: 60_000, include: ['/api/*'] })
+```
+
+**A page's `Cache-Control` is decided by zero, once, on the final HTML response; not by middleware.** By default every page is `private, no-cache` (the in-process ISR cache still stores and serves ISR pages); shared caches get a page only with the opt-in `isr.sharedCache`, under the conditions listed under **CDN caching** in the ISR section above. Non-HTML answers (a feed, an event stream, JSON, a redirect) keep what they had. A `Cache-Control` your middleware or loader sets wins. Static assets never reach the server: the adapters serve `<base><assetsDir>/` immutable. `cacheMiddleware` therefore only sets the explicit per-path overrides you list in `rules`; a rule that sends `private`, `no-store` or `no-cache` to an ISR page also stops the ISR cache from storing it, and a `public` rule does not let it store a credentialed visitor's page. Its former `pages`, `immutable`, `static` and `staleWhileRevalidate` options are gone (passing one warns): their page default was `no-cache`, which the ISR cache refuses, so an app scaffolded with `--mode isr` never served a page from its cache.
+
+**Header middleware reaches every answer, not only pages.** `corsMiddleware`, `varyEncoding` and `rateLimitMiddleware` (and the default [security headers](#security-headers)) put their headers on the final response of the request, whoever built it: a rendered page, zero's own endpoints, and an API route's own `Response` (its 2xx, 4xx, redirects, a proxied `fetch()` answer, a stream, and the 500 of a throwing handler), in `zero dev` as in production and on every adapter. A header the answer sets itself wins, and an answer that sets its own `Access-Control-Allow-Origin` gets none of `corsMiddleware`'s headers. `Vary` is merged. `cacheMiddleware` rules and `cspMiddleware` still apply to pages only: an API route sets its own `Cache-Control` (without one it is private when the [session](#signed-cookie-sessions-pyreonzerosession) was read), and a CSP governs documents. The headers go on a copy of the answer, never on the `Response` object the route returned, so a module-level `Response` shared by every visitor stays clean; a protocol switch (`101`, a WebSocket answer) and `Response.error()` pass through untouched. An answer that grants shared caching itself (`public`, `s-maxage`, a CDN header) gets no rate-limit headers. API answers get the framing headers too: allow one with `routeRules[glob].frame`, or set `X-Frame-Options` (or `Content-Security-Policy: frame-ancestors`) on its `Response`. `corsMiddleware({ credentials: true })` needs `origin` as a list or a predicate: with `'*'` (the default) it throws when created, because any site could then make requests with the visitor's cookies (and browsers refuse `*` with credentials). Every answer whose CORS headers depend on the caller's `Origin` carries `Vary: Origin`, allowed origin or not. Some CDNs ignore `Vary: Origin` and would hand one origin's answer to another: do not let a CDN store such an answer (keep it `private`), or make the origin part of the CDN's cache key.
+
+**`loggerMiddleware` logs each request once its final response exists**, in production (`createServer`, every adapter), in `zero dev` and under a plain `@pyreon/server` `createHandler`: method, path, status and duration, as `  GET     /about 200 12ms` (`format` receives the same `LogEntry`, with `status`, `ip`, `error` and `reportedError`). Put it first in `middleware` so the duration covers the rest of the chain. The duration ends when the response is produced, which is time to the response headers: a streamed page's body may still be sending, and the logger never holds or reads it. A request that failed (a throwing middleware, API route or render, answered with an error status) is logged with the error through `console.error`. An error reported through `ctx.reportError` on a request that was still answered (a failed server action) is logged with the status sent, marked `(error reported)`, through `console.warn`. An error raised while a streamed body is already sending is not on the line (it was written when the response started): `onError` receives it with phase `'stream'`. Requests the server builds for itself (ISR background revalidations) are not logged, and a middleware called by hand outside these entries logs nothing.
+
+`ip` is the client's SOCKET address, supplied by the node and bun adapters. Behind a reverse proxy or load balancer that is the proxy's address, and on the Vercel, Netlify, Cloudflare and Deno adapters it is `undefined`. `X-Forwarded-For` is not read by default, because the client can write it; pass `trustProxy` (the number of proxies in front of the server, as for `rateLimitMiddleware`) to log the address your proxy recorded.
 
 **`rateLimitMiddleware` does not read `X-Forwarded-For` unless you tell it a proxy is there.** That header is part of the request, so its first entry is whatever the caller claimed — keying on it lets a rotating header bypass the limit entirely, and lets a prepended victim address spend the victim's bucket. Declare the chain with `trustProxy`, or key on something you control:
 
 ```ts
 // Exactly one reverse proxy in front (nginx, a cloud load balancer):
-rateLimitMiddleware({ max: 20, window: 60, trustProxy: true })
+rateLimitMiddleware({ max: 20, windowMs: 60_000, trustProxy: true })
 
 // Two trusted hops → the client is the 2nd entry from the right:
-rateLimitMiddleware({ max: 20, window: 60, trustProxy: 2 })
+rateLimitMiddleware({ max: 20, windowMs: 60_000, trustProxy: 2 })
 
 // Or ignore the network entirely and key on a session:
-rateLimitMiddleware({ max: 20, window: 60, keyFn: (ctx) => userIdFrom(ctx) ?? 'anon' })
+rateLimitMiddleware({ max: 20, windowMs: 60_000, key: (ctx) => userIdFrom(ctx) ?? 'anon' })
 ```
 
-With no `trustProxy` and no `keyFn`, the limiter uses the socket address a host adapter published on the request (`remoteAddress(ctx.req)` from `@pyreon/server`), and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent. `ctx.locals.remoteAddress` is no longer set (it would make every page per-visitor): a custom `keyFn` that still reads it gets `undefined`, so dev warns once with a `[Pyreon]` message.
+`windowMs` is in milliseconds. The middleware throws when it is created with a `max` or `windowMs` that is not a number in range, and with an option it no longer has: `window` (seconds) is `windowMs`, so multiply by 1000, and `keyFn` is `key`. A `windowMs` below 1000 warns in development.
+
+With no `trustProxy` and no `key`, the limiter uses the socket address a host adapter published on the request (`remoteAddress(ctx.req)` from `@pyreon/server`), and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent. `ctx.locals.remoteAddress` is no longer set (it would make every page per-visitor): a custom `key` that still reads it gets `undefined`, so dev warns once with a `[Pyreon]` message.
 
 ### Composing them — `@pyreon/zero/middleware`
 
@@ -1187,6 +1292,8 @@ function InlineScript() {
   return <script nonce={useNonce()}>console.log('safe')</script>
 }
 ```
+
+Directive names are camelCase. A name `cspMiddleware` does not know, such as `'script-src'`, throws when the middleware is created. On the pages it covers, this policy replaces the default one of [`security.csp`](#security-headers).
 
 ### Dev runs the production request pipeline
 
@@ -1248,6 +1355,8 @@ export default {
 When a proxy is configured, the dev server logs `[Pyreon] zero dev: honoring vite server.proxy for: <contexts>` on boot.
 
 **Dev request precedence**: fs API routes (`src/routes/api/*`) > `server.proxy` > SSR / 404 handling. A file-system API route always wins over a proxy context covering the same path — matching production, where `server.proxy` doesn't exist. Unmatched `/api/*` requests also fall through zero's SSR/404 handling entirely (proxy or not), so user-registered dev middleware is never shadowed.
+
+An answer that comes through a proxy keeps the headers of its server: zero adds no [security headers](#security-headers) to it, in dev and in `vite preview`.
 
 **Production note**: `server.proxy` is dev-only by Vite's design. In production, put a real reverse proxy (nginx, Caddy, your platform's rewrites) in front of the app, or expose the backend through [API routes](#api-routes).
 
@@ -1315,21 +1424,15 @@ export const action = defineAction(
 
 export default function NewPost() {
   const sub = useSubmission(action)
-  // result() is the handler's return value OR an ActionInputError; narrow on `fields`.
-  const titleErrors = () => {
+  // result() is the handler's return value OR an ActionInputError; narrow on `issues`.
+  const titleError = () => {
     const r = sub.result()
-    return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''
+    return r && 'issues' in r ? (r.issues.find((i) => i.path === 'title')?.message ?? '') : ''
   }
   return (
     <Form action={action}>
       <input name="title" />
-      <p>
-        {() => {
-          // result() is the validation error OR the handler's own result; narrow first.
-          const r = sub.result()
-          return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''
-        }}
-      </p>
+      <p>{titleError}</p>
       <input name="views" />
       <button>Create</button>
     </Form>
@@ -1337,7 +1440,105 @@ export default function NewPost() {
 }
 ```
 
-An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues, fields })`, where `fields` maps each dotted path (`title`, `items.0.qty`, `''` for the root) to its messages. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
+An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues })`, where `issues` are `@pyreon/validation` `FieldIssue`s: a dotted `path` (`title`, `items.0.qty`, `''` for the root), the schema's `message`, its `code` and i18n `key`, and only the `params` the schema declared itself (`min`, `max`, `length`, `expected`, …). Everything in an issue is visible to the client, so `actual`, `received` and anything else computed from the submitted value stay on the server; a custom `@pyreon/validate` check sends its params only when marked `publicParams: true`. With `@pyreon/form`, `setIssues(form, issues)` from `@pyreon/form/issues` puts them on the fields, and a form created with `issues: fieldIssues()` whose `onSubmit` returns the direct call (`onSubmit: (values) => createPost(values)`) does it for you. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
+
+### Keeping what was typed after a failed post
+
+Without JavaScript, a failed post re-renders the page, and a plain `<input name="title" />` comes back empty. Pass the submission to `formEcho` from `@pyreon/form/echo` and bind every field of the form through it:
+
+```tsx
+import { useForm } from '@pyreon/form'
+import { formEcho } from '@pyreon/form/echo'
+
+export const action = defineAction(signUp)
+
+// In the page:
+const sub = useSubmission(action)
+const form = useForm({ initialValues: { email: '', bio: '', password: '' }, onSubmit: () => {} })
+const echoed = formEcho(form, sub)
+
+<Form action={action}>
+  <input {...echoed('email')} />
+  <textarea {...echoed('bio')} />
+  <input type="password" {...echoed('password')} />
+</Form>
+```
+
+The binder writes each field's `name` and fills in its posted value. A password, a checkbox and a file get their name only, and come back as the form starts them. A field bound with `form.register` has no `name` here, so it is not posted. Always write `method="post"` (`<Form>` does it for you): in a `<form>` without it the browser puts every named field, the password too, into the address.
+
+Echo is safe by default:
+
+- Only a field bound through the `formEcho` binder takes its posted value back. Nothing is echoed without it.
+- A password never comes back, whatever the field is called. What was typed into an `<input type="password">`, or a web component with that type, is taken out of the finished page, and so is a field with `autocomplete="new-password"`, `current-password`, `one-time-code`, `cc-number` or `cc-csc`. The value of a field that reads like a secret, or is declared as one, is dropped before the page even renders (see below). A stored value your app itself shows in a password field stays.
+- Files are never echoed. The posted text fields kept for echo are capped at 64 KiB in total; a field past the cap is not kept.
+- The posted values stay on the server, in the state of that one request. Only the values an echo field read reach the page, escaped, in the field and in the hydration template at the end of the document, so the browser hydrates the same values. The template gets a value only when an input, textarea or select with that name is on the page: a value you read for anything else (a line of text) is missing in the browser, and the development server says so. It does not matter where the field is: after the form with a `form` attribute, in a second form on the same action, or in a plain `<form method="post">`.
+- The answer is `Cache-Control: private, no-store`, so it never lands in a shared cache.
+- Echo applies only to a failed answer (status 400 or above) of a post made without JavaScript. With JavaScript, the fields keep what was typed anyway.
+
+`useSubmission(action).echo(name)` reads one posted value directly, for a field you bind by hand. For a secret it is always `undefined`. Do not use an echoed value in a query key: the key travels with the data of the query.
+
+**The errors of a failed post.** Put the issues on the form in the component, once. It works without JavaScript, after hydration and with JavaScript:
+
+```tsx
+import { effect } from '@pyreon/reactivity'
+import { formMessage, setIssues } from '@pyreon/form/issues'
+
+effect(() => {
+  const result = sub.result()
+  if (result && 'issues' in result) return setIssues(form, result.issues)
+  // fail(409, { error: 'This name is taken' }), or a handler that threw
+  const message = result && 'error' in result ? result.error : sub.error() && 'Could not sign up. Please try again.'
+  setIssues(form, message ? [{ path: '', message }] : [])
+})
+
+<p {...form.errorProps('email')}>{() => form.fields.email.error()}</p>
+<p role="alert">{() => formMessage(form, 'Could not sign up. Please try again.')}</p>
+```
+
+**One action in several rows.** Every form that uses the action sees the same submission. Post the row's id, let the handler return it with the message (`fail(422, { id, error })`), and give the submission only to its row:
+
+```tsx
+function Row(props: { id: string; title: string }) {
+  const sub = useSubmission(rename)
+  const form = useForm({ initialValues: { title: props.title }, onSubmit: () => {} })
+  const echoed = formEcho(form, sub.echo('id') === props.id ? sub : undefined)
+  return (
+    <Form action={rename}>
+      <input type="hidden" name="id" value={props.id} />
+      <input {...echoed('title')} />
+      <p>{() => (sub.result()?.id === props.id ? sub.result()?.error : '')}</p>
+    </Form>
+  )
+}
+```
+
+#### Secrets
+
+A field is a secret, without you doing anything, when
+
+- the page writes it as an `<input type="password">`, or you bind it with `echoed(name, { type: 'password' })`, or
+- its name says so, in any case and with words around it: `password`, `newPassword`, `password_confirm`, `pass`, `pwd`, `passcode`, `secret`, `token`, `apiKey`, `otp`, `mfa`, `recoveryCode`, `pin`, `cvc`, `cardNumber`, and `passwort`, `kennwort`, `heslo`, `hasło`, `contraseña`, `senha`, `wachtwoord`, `mot_de_passe`.
+
+Name the ones nobody can guess on the action itself, with `secrets`. An IBAN or a social security number is one of them: it is kept by default, because visitors want to check what they typed.
+
+```ts
+export const signUp = defineAction(handler, { secrets: ['maiden_name'] })
+export const pay = defineAction(paymentSchema, handler, { secrets: ['iban', 'ssn'] })
+```
+
+A harmless field whose name reads like a secret comes back empty too. In development the server then says that the field isn't kept because of its name: rename it, or declare it if it is a secret.
+
+- The handler receives the values as usual. After a failed post without JavaScript, the server drops a secret by name before the page renders, so no form, component or render order can bring it back.
+- Write the name the field is posted under. It does not have to be in the schema: declare `confirmPassword` too when the form posts it.
+- A name covers everything nested under it, in both spellings: `card` covers `card.cvc` and `card[cvc]`. Positions in a list do not count: `members.password` covers `members[0][password]` and `members.1.password`. A text that cannot be a field name (`'account.'`, `' password'`, `'members.*.password'`) throws when the action is defined.
+- **A check must not put the typed value into its message.** Write a fixed sentence ("At least 12 characters"). As a safety net for library messages that do quote it, or a cut piece of it: in the `issues` of every `fail()`, from the action's schema or from your handler, an issue keeps its message ("At least 12 characters", "Passwords must match") unless the message contains a secret, declared or named like one, or four or more characters of it in a row (about a third of a secret of 18 characters or more); letter case and JSON or HTML escaping do not matter. A declared secret of up to three characters counts when the whole of it appears in an issue about its own field; one known only by its name is not compared then. So declare a card's CVC (`secrets: ['card.cvc']`), although its name is recognised: it has three digits. A second comparison looks at letters and digits only, so six of them in a row (more of a long secret) count even when they are grouped or accented differently (`123 456` typed, `123456` in the message). A declared file counts when its whole name appears. Such a message becomes `Invalid value`, with and without JavaScript, and the issue keeps its `code` and `key`. This can also happen by chance: a visitor who types `password1` gets `Invalid value` instead of "Password is too weak". It is a safety net, not a guarantee, so keep the typed value out of your messages. Secrets of more than 16,384 characters in total, more than 20 declared files, and messages of more than 4,096 characters are not compared: the message is replaced.
+- An issue is sent with its `path`, `message`, `code`, `key` and `params` only, also when your handler returns the issues of a schema library as they are. The `path` stays as you gave it, a text or a list (valibot's list keeps the `key` of each part). The safety net covers the message and the `params`. An issue's `path`, `code` and `key` are sent as the schema sets them and are not compared: never build them from input. In development, the message of an error **thrown** inside a schema or a handler also reaches the page; in production the page says `Internal server error` and only the server log has the message.
+- A field that is a secret only because it is an `<input type="password">` is not known when the messages are written. Declare it when a message could quote it.
+- Bind a secret through `formEcho` like the others: it gets its name and stays empty. `useSubmission(action).echo()` returns `undefined` for it, on the server and in the browser.
+- At most 1,000 issues are sent, and at most 2,000 characters of a message: the browser reads no more.
+- A secret, declared or named like one, is also left out of the data your handler returns with `fail()`, so `fail(422, { values })` with the whole post in it is safe. It is found by its value: under any key, at any depth, in lists and in class instances. A longer text that holds the whole value (`{ error: '"hunter2" is weak' }`) becomes `Invalid value`. Any posted text under a key that reads like a secret is left out too. The development server names the place. A message under the same key (`errors: { iban: 'Not valid' }`) stays, and so does a value you made from the secret, such as a hash. The rule goes by value, so a harmless field that happens to hold the same text as the secret is left out as well; a declared secret of up to three characters only counts under its own key. When something is left out, an object of a class in the data is copied with its public fields and methods, so a getter that reads a private `#field` throws on the copy: return plain data. The fields of a form and the top level of a JSON body are read before your handler runs, a nested value after it: when the handler writes over one (`ctx.json.user.password = hash`), the old value is no longer known as a secret, so do not return it. Not read: the contents of a `Map` or a `Set`, which JSON does not send either. A successful result is shown as is.
+- When a message quotes a field named like a secret, the development server logs a `[Pyreon]` warning. It is only a hint: it needs a value of at least four letters or digits with a digit among them, because a typed word can be part of a fixed sentence.
+- **Logs keep what you throw.** An error with the typed value in its text (``throw new Error(`cannot store ${password}`)``) is written to the server's log and passed to `onError` as it is.
 
 ### Calling an action directly
 
@@ -1349,7 +1550,7 @@ import { isActionFailure } from '@pyreon/zero/actions'
 const result = await createPost({ title })
 if (isActionFailure(result)) {
   // A fail(status, data) the action returned, its schema's 422 included:
-  // result.status === 422, result.data.fields.title
+  // result.status === 422, result.data.issues — [{ path: 'title', message: '…' }]
 } else {
   // the handler's return value
 }
@@ -1382,7 +1583,29 @@ During a rolling deploy, `<Form>` and `useSubmission` on a new page still read t
 
 `<Form>` and `useSubmission` read the answer and follow redirects the same way: `result()` and `status()` hold a `fail()`'s data and status, and `error()` and `status()` hold a refusal's message and status (`500` for a network failure). `onSuccess` and the form reset run only when that submission succeeded, never after a redirect. Two forms of one action (one per product) each get their own answer; the shared `useSubmission` state is the newest submission's.
 
-The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
+The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies), `headers` and [`invalidate`](#refreshing-queries-after-an-action).
+
+### Refreshing queries after an action
+
+An action knows what it changed, so it names the [queries](/docs/query) that are out of date now. The browser that called it fetches the ones on screen again and marks the others stale:
+
+```ts
+import { defineAction } from '@pyreon/zero/actions'
+
+export const createPost = defineAction(PostInput, async (input, ctx) => {
+  const post = await db.posts.insert(input)
+  ctx.invalidate(['posts'], ['stats', post.authorId])
+
+  return post
+})
+```
+
+- One array per key. A key matches every query that starts with it, as `invalidateQueries({ queryKey })` does; `[]` matches all of them. Share the key with the component (`postsQuery.queryKey`) so the two cannot drift.
+- It works for `<Form>`, `useSubmission` and a direct call alike, on every client under a mounted `<QueryClientProvider>`, with nothing to wire up. The queries are invalidated before a `redirect()` is followed or the route's loaders run again.
+- The browser is told however the action ends: with a value, a `fail()`, a `redirect()` or an error, because what was written before a failure is still written. Call it after the write.
+- **The keys travel to the browser**, so put nothing private in one: no session id, no address of another user.
+- JSON values only. A key with a `Date`, a `BigInt`, a class instance or an array item that is `undefined` would reach the browser as another key, so it is skipped and logged on the server; the action and its other keys go on. An object field that is `undefined` counts as absent, as it does in the query's own key.
+- Without JavaScript a form post loads a new page, which fetches its own data. A direct call on the server, an API client that calls the endpoint itself, and an app without `@pyreon/query` have no query client to tell: it does nothing there. Other visitors and other tabs are not told either.
 
 ### Security
 
@@ -1390,7 +1613,8 @@ The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for
 
 **The action checks what it acts on.** The middleware of the page `/teams/[id]` decides who may use that page; the team an action changes is in the action's input, which the caller writes. Check in the action that this visitor may change that team.
 
-- **Origin check.** A cross-origin POST is rejected with `403` on both `/_zero/actions/*` and page form posts. Allow specific origins with `createServer({ actions: { corsOrigins: ['https://admin.example.com'] } })`. Still set `SameSite=Lax` (or `Strict`) on auth cookies.
+- **Origin check.** A cross-origin POST is rejected with `403` on both `/_zero/actions/*` and page form posts. The browser's `Sec-Fetch-Site` decides; without it, `Origin` (else `Referer`) must be the app's own. Allow specific origins with `createServer({ actions: { corsOrigins: ['https://admin.example.com'] } })`. Still set `SameSite=Lax` (or `Strict`) on auth cookies.
+- **A form post that names no origin** (none of those three headers) is rejected with `403` too. Current browsers always send one, so this concerns other clients: a script or a webhook that posts a form. Let it send `Origin` with the app's own origin, or JSON, which is accepted without. `actions: { allowMissingOrigin: true }` accepts such form posts from anyone, for every action.
 - **Calling actions from another origin** (`useSubmission(action).submit(data, { url })` or a direct call from a page on another origin) also needs the browser's CORS: the request sends `X-Zero-Action`, and the caller reads the answer only under `X-Zero-Action-Answer`. With `corsMiddleware`, allow the one and expose the other: `corsMiddleware({ origin: ['https://admin.example.com'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Zero-Action'], exposedHeaders: ['X-Zero-Action-Answer'] })`. Without the exposed header every answer reads as `Action failed: HTTP <status>` (it did not come from the action endpoint). Middleware sees such a call as one for the route pattern of the page that declares the action (`/teams/:id`).
 - **Body limit.** Action requests over 1 MiB are rejected with `413` before the handler runs, checked on `Content-Length` and again while reading, so a missing header does not bypass it. Raise it for uploads with `actions: { bodyLimit: 10 * 1024 * 1024 }`.
 - **Every action is reachable from a fresh server.** At build time zero scans `src/` for `defineAction` calls and gives the server a manifest of every action id and the module that defines it, so an action request loads that module on demand. Navigating client-side straight to a page and submitting its form works before any server render has loaded the page. Under `vite dev` the manifest updates when a file that defines actions is added, edited or removed.
@@ -1426,7 +1650,9 @@ The standalone form (`import { seoPlugin } from '@pyreon/zero/seo'` + a separate
 
 **`lastmod`.** Set `sitemap: { lastmod: 'build-time' }` to stamp every entry with the build date (`YYYY-MM-DD`), or pass an explicit ISO date. Per-entry `additionalPaths[].lastmod` always wins. `'build-time'` is the honest automated choice — file mtimes are unreliable in CI (a git checkout stamps checkout time on every file), so "when did this deploy happen" is the strongest truthful freshness signal.
 
-**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`.
+**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`. When the app has a base, name a page without it: `'/drafts'`, not `'/app/drafts'`. An `additionalPaths` entry that you write with the base is also found the way you wrote it.
+
+**`origin` and a base.** Keep `origin: 'https://example.com'` when the app has a [`base`](#base-path): `zero({ seo, ai })` adds it to the addresses in the sitemap, the feed and `llms.txt`, so they are the same as the canonical URLs of `<Meta>`. An `origin` that ends with the base already gives the same files. A full URL in `additionalPaths` or the feed stays exactly as you write it, also when it is on another site. When you call `generateSitemap` or `generateRssFeed` yourself, include the base in `origin`.
 
 `generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. `seoMiddleware(config)` serves sitemap/robots in development. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
 
@@ -1537,7 +1763,7 @@ This makes `import hero from './x.jpg?optimize'` resolve to `ProcessedImage` (an
 | `'color'`          | The image's dominant color as a ~200-byte flat SVG data URI                   |
 | `'none'`           | No placeholder (`placeholder: ''`) — skips all placeholder work               |
 
-`quality` accepts a single number applied to all lossy formats, or a per-format object (`{ avif, webp, jpeg }`) — AVIF achieves comparable perceived quality at a much lower number than WebP/JPEG. Optional CDN delivery providers (`cloudinary`, `imgix`, `vercel`, `bunny`) are also available.
+`quality` accepts a single number applied to all lossy formats, or a per-format object (`{ avif, webp, jpeg }`) — AVIF achieves comparable perceived quality at a much lower number than WebP/JPEG. Optional [CDN delivery](/docs/images-and-fonts#image) providers (`cloudinary`, `imgix`, `vercel`, `bunny`) are also available.
 
 ## Favicons
 
@@ -1610,7 +1836,7 @@ zero({
 
 Defaults: 1200×630 (the OG-standard size), `png` (set `format: 'jpeg'` + `quality` for photos). All template × locale variants render **in parallel** at build; in dev they're generated on demand at `/og/<template>[-<locale>].<ext>` and the cache invalidates when a background file changes.
 
-Wire the generated image into a page with `<Meta>`'s `ogTemplate` prop (resolves the locale-correct path for you) or the `ogImagePath()` helper:
+Wire the generated image into a page with `<Meta>`'s `ogTemplate` prop (resolves the locale-correct path for you) or the `ogImagePath()` helper (`ogImagePath('default', { locale: 'de' })` → `/og/default-de.png`). Call it in a component: it adds the `base` of the running app.
 
 ```tsx
 import { Meta } from '@pyreon/zero'
@@ -1646,7 +1872,7 @@ export const og: OgImage<{ title: string }, { slug: string }> = ({ data, params 
 
 Tune with `zero({ routeOg: { width, height, siteUrl } })` (defaults 1200×630). Set `siteUrl` (for SSG builds it is required for an absolute URL, and for SSR/ISR it pins the origin instead of trusting the request's `Host`): most crawlers (Facebook, LinkedIn, Slack) require an **absolute** `og:image` URL, and without it the build-time tag is root-relative.
 
-Constraints, stated plainly: the rasterizer is **sharp** (optional peer — a route with `og` fails the build with a `[Pyreon]` install hint when it is missing). sharp renders SVG through librsvg, so the card must have an `<svg>` root; HTML elements and `<foreignObject>` are not laid out, and text wrapping is manual (`<tspan>`). Fonts resolve on the build/server machine, as above. Not served by `vite dev` — preview it with a build.
+Constraints, stated plainly: the rasterizer is **sharp** (optional peer — a route with `og` fails the build with a `[Pyreon]` install hint when it is missing). Install it with `bun add sharp`, not as a dev dependency: the image of an SSR or ISR route is drawn on the running server, and an install for production leaves dev dependencies out. sharp renders SVG through librsvg, so the card must have an `<svg>` root; HTML elements and `<foreignObject>` are not laid out, and text wrapping is manual (`<tspan>`). Fonts resolve on the build/server machine, as above. Not served by `vite dev` — preview it with a build.
 
 ## Progressive Web App
 
@@ -1697,7 +1923,7 @@ registerServiceWorker({
 Server-only (reads live `process.env`). Types are inferred from defaults; explicit validators cover the rest.
 
 ```ts
-import { validateEnv, schema, publicEnv } from '@pyreon/zero/env'
+import { validateEnv, schema } from '@pyreon/zero/env'
 
 const env = validateEnv({
   PORT: 3000, // number with default
@@ -1803,7 +2029,7 @@ export default createServer({
   routes,
   apiRoutes, // optional — run before SSR
   routeMiddleware, // optional — per-route middleware from the virtual module
-  middleware: [securityHeaders(), varyEncoding()],
+  middleware: [loggerMiddleware()], // optional
   config: { mode: 'ssr' },
   template: indexHtml, // optional HTML template override
   clientEntry: '/src/main.tsx', // optional
@@ -1813,38 +2039,66 @@ export default createServer({
 
 **Error reporting.** `onError` receives every unexpected server error with its phase: a throwing middleware or API route (`'middleware'`), a failed render (`'render'` / `'stream'`), a server action handler that threw (`'action'`), and anything a middleware reports with `ctx.reportError`. It runs after the console line and never changes the response. It is a function, so it goes here, not in `zero({...})`. See [`@pyreon/server` error handling](/docs/server#reporting-errors-onerror).
 
-**Your `zero({...})` settings reach this server automatically.** A production build injects the data part of the config (`mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`), and a `config` you pass here wins key by key. Settings that are code, such as `middleware` or a custom ISR `store` / `cacheKey` function, belong here, because `vite.config.ts` is not part of the server. The build stops when `zero({...})` holds a `middleware`, `isr.cacheKey` or `isr.responseFilter` function that this call does not have, and shows the lines to add; when it cannot tell, the built server does not start without it. The other ISR functions, and middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`, …), give a warning (an error from 0.60).
+**Your `zero({...})` settings reach this server automatically.** A production build injects the data part of the config (`mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`, `security`, `compression`), and a `config` you pass here wins key by key. Settings that are code, such as `middleware` or a custom ISR `store` / `cacheKey` function, belong here, because `vite.config.ts` is not part of the server. The build stops when `zero({...})` holds a `middleware` or an ISR function that this call does not have, and shows the lines to add; when it cannot tell, the built server does not start without it. Middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`, …) gives a warning.
 
 **Request order.** Each request runs, in this order:
 
-1. `middleware` from `zero({...})` and from this call (app-wide: auth, rate limits, CORS, security headers);
+1. `middleware` from `zero({...})` and from this call (app-wide: auth, rate limits, CORS);
 2. the matched route's own `middleware` export and its layouts' (for a server action, those of the page that declares it);
 3. the framework endpoints: API routes, island fragments, the server-loader data endpoint (`/_pyreon/data`) and server actions (`/_zero/actions/*`);
 4. the page render.
 
-Because app-wide and route middleware run first, an auth check protects API routes, actions and loader data as well as pages, also when it decides by the page's path: for a request that acts for a page, middleware runs for that page too (see [the path middleware sees](#the-path-middleware-sees)). A route file's middleware runs when the router serves that file, so `it/admin.tsx` keeps its own when `it` is also a locale, and also when its URL pattern matches the path: `admin/[...rest].tsx` guards `admin/users.tsx` too. A route file's `action` runs only when the router serves that file. For the data endpoint that is the page the data belongs to, so `/_pyreon/data?path=/admin` runs `/admin`'s middleware (a server-island fragment likewise runs the middleware of the page that signed its marker); the target is normalised once (doubled slashes collapsed, encoded letters and digits decoded; `\` and `.`/`..` segments, also as `%2e`, refused with a 400; a control character or a trailing space anywhere in the target, query included, refused too, because URL parsing would drop it) and parsed once as the page URL: the gate, the router (guards, `useRoute`, the loader context) and the serverLoader's `request` all read that one URL, the one a full page load of it reads. The endpoint serves exactly the page that was gated. The OG image endpoint is gated the same way: `/_zero/og/admin.png` runs `/admin`'s middleware. A `_layout` middleware also runs for a URL under its folder that matches no page: that URL renders the folder's not-found page inside the layout (running the layout's loader), so `/admin/nope` and `/_pyreon/data?path=/admin/nope` run `admin/_layout`'s middleware first.
+So an auth check in middleware protects pages, API routes, actions and loader data alike, also when it decides by the path of the page. A request that acts for a page runs the middleware of that page:
+
+| Request | Whose route middleware runs |
+| --- | --- |
+| `/_pyreon/data?path=/admin`, the data of a client navigation | `/admin` |
+| `/_pyreon/fragment/<name>`, a server island | The page that contains the island |
+| A server action | The page that declares it |
+| `/_zero/og/admin.png`, a generated image | `/admin` |
+| `/admin/nope`, a path without a page | `admin/_layout`, because the not-found page is shown inside that layout |
+
+For a data request the path is read once, and middleware, guards and loaders all get that one URL. If it is not a plain path of your site, the answer is a `400`. What `ctx.path` holds: [the path middleware sees](#the-path-middleware-sees).
+
+The middleware of a route file runs when the router serves that file, and also when its pattern matches the path: `admin/[...rest].tsx` guards `admin/users.tsx` too. An `action` runs only when the router serves its file. A file in a folder that is also a locale, such as `it/admin.tsx`, keeps its own middleware.
 
 With `mode: 'isr'`, only HTML page renders are cached. API routes and the framework endpoints always run live, and responses keep their own content type. The cache sits **after** the middleware: app-wide and route middleware run for every request, including a cache HIT, so a page rendered for a request your middleware admitted is never served to one it would refuse. Middleware runs once per request (not again inside the render), and the headers it sets apply to cached responses too.
 
 **Server-island fragments are gated as their page.** `/_pyreon/fragment/<name>` carries the signed pathname of the page that rendered its marker, so that page's route middleware runs for it, and the endpoint refuses (`403`) any name, page or props the server did not sign. See [Server Islands](#server-islands).
 
-**A client navigation's data request is a request for its page.** A `serverLoader` receives a `request` for the page URL (the target parsed once, query as written) with the visitor's method, cookies and other headers, and `currentRequest()` (`@pyreon/server`) returns that same request inside the loader and anything it calls. It counts as the visitor's own request: `getSession({ request })` and `isPreview({ request })` (so `getCollection` drafts) find what the middleware set up for it, and a cookie the middleware or the loader sets (a session write) goes out with the data response, as it does with the page. It also carries what the runtime attached to the visitor's request: `remoteAddress(request)` and Cloudflare's `request.cf`. The data response is always `Cache-Control: private, no-store`, without the CDN headers (`CDN-Cache-Control`, `Surrogate-Control`, …) or validators (`ETag`, `Last-Modified`, `Expires`) a middleware set for pages. What still differs from a full page load is what the browser sets for a `fetch`: `Accept` (`application/json`, not `text/html`), `Sec-Fetch-Mode` / `Sec-Fetch-Dest` (`cors` / `empty`, not `navigate` / `document`) and `Referer` (the page on screen, not the page the visitor came from). On `GET`/`HEAD /_pyreon/data?path=<page>`, app-wide and route middleware see the PAGE's URL in `ctx.url` and `ctx.path` (`base` + the normalised target), exactly what a full page load of that page shows them, so `requireUser`'s `next=`, a locale or trailing-slash redirect, and a rule like `if (ctx.url.pathname.startsWith('/admin'))` all work on client navigations too. To tell the two apart, `dataRequestOf(ctx)` from `@pyreon/zero/server` returns `{ endpointUrl, page }` for a data request and `null` otherwise, and `requestUrl(ctx)` is the URL the request was sent to; match endpoint paths against it. The built-in middleware does: `rateLimitMiddleware` applies an `include`/`exclude` rule that matches either the page or the endpoint path (so `include: ['/_pyreon/*']` still limits data requests), `loggerMiddleware` logs the endpoint URL, and the SEO, preview and web-vitals endpoints answer only their own URL. Whatever a middleware answers is turned into the JSON the client router reads, never sent raw (a `fetch` would follow a 302 to an HTML page):
+**A click runs route middleware too.** When a route file or a `_layout` above it has `middleware`, the router asks the server before it shows the page, as a page load does. That is one request to `/_pyreon/data` for each navigation, the same one that brings the data of a server loader. A `loader` of the browser runs after the answer.
 
-- a redirect (`301`/`302`/`303`/`307`/`308`) → `{ redirect: { to, status } }`, HTTP 200. A target on this origin under `base` becomes a client navigation; any other target (another origin, a path outside `base`) loads as a document. A target that names the data endpoint itself, or a query parameter holding one, is rewritten to the page; a non-`http(s)` target is not followed.
-- anything else (`401`, `403`, `429`, a maintenance page) → `{ document: true }` with the middleware's error status kept: the client loads the page as a document, so the visitor sees the same answer a full page load gets, not the route error boundary. It never loads the page already on screen, compared in one canonical form (a cold start of the current page shows the reason in the route error boundary instead; a `revalidate()` of it counts as refused and reloads the page once, so the old data is never kept, see the router's `revalidate()`), and, on a freshly loaded document's cold-start chain only, never loads a URL this tab loaded that way in the last 30 seconds (a visitor's own repeat click is never refused).
+- **Filters in the address cost no request.** The page on screen does not ask again when only the query or the fragment changes; `revalidate()` asks. So middleware that decides by the query runs on a page load and for every data request, but not when only the query changes on a page without a server loader.
+- **App-wide middleware** sees these requests, but does not cause them. Put a rule that must hold for a click on a page without a server loader into the `middleware` of its route file or layout.
+- **It can run twice for the first page,** once for the document and once for this check, when the page arrives without server markup. Middleware that uses something up, such as a one-time link, belongs in an API route.
+- **An app without a server** (`ssg`, `spa`, a host that only serves files) asks nobody, because no middleware runs there.
 
-The envelope is `Cache-Control: private, no-store` and keeps the middleware's other headers, `Set-Cookie` included. A full page load (no JavaScript) still gets the middleware's own `302` or `401`.
+**A client navigation looks like a request for the page.** Middleware, guards and server loaders need no second version for it:
+
+- `ctx.url` and `ctx.path` are those of the page. A rule such as `ctx.url.pathname.startsWith('/admin')`, the `next=` of `requireUser` and a redirect to another locale work as on a full page load.
+- `request` in a server loader, and `currentRequest()`, carry the page's URL and the visitor's method, cookies and headers. `getSession({ request })`, `isPreview({ request })`, `remoteAddress(request)` and Cloudflare's `request.cf` work. A cookie that is set on the way goes out with the data.
+- Data is always sent with `Cache-Control: private, no-store`, without the CDN headers and the `ETag` that a middleware sets for pages.
+- A few headers come from the browser and differ: `Accept` is `application/json`, `Sec-Fetch-Mode` is `cors`, `Sec-Fetch-Dest` is `empty`, and `Referer` is the page on screen.
+
+To tell the two apart, use `dataRequestOf(ctx)` from `@pyreon/zero/server`: it returns `{ endpointUrl, page }` for a data request, else `null`. `requestUrl(ctx)` is the URL the request was sent to. The built-in middleware uses them: `rateLimitMiddleware` compares `include` and `exclude` with both addresses, so `include: ['/_pyreon/*']` limits data requests, and `loggerMiddleware` logs the address of the data request.
+
+**When middleware answers a data request,** the router in the browser acts on it:
+
+- **A redirect** inside your app becomes a client navigation. A target on another origin or outside `base` is loaded as a document, and only `http` and `https` are followed.
+- **Any other answer** (`401`, `403`, `429`, a maintenance page) keeps its status, and the browser loads the page as a document. The visitor sees the same answer as on a full page load. If that page is already on screen, it is not loaded in a loop: the route's error boundary shows the reason, and a `revalidate()` reloads the page once.
+
+Other headers of the middleware, `Set-Cookie` included, stay on the answer. A full page load gets the middleware's own `302` or `401`.
 
 So a client navigation's data request can be refused in these ways, and each has one meaning:
 
 | Who refuses | The data endpoint answers | The client router |
 | --- | --- | --- |
 | a page's `guard` (or router route middleware) returns `false` | `403 { "error": "navigation denied" }` | cancels the navigation (`push()` resolves `'cancelled'`), as a client guard returning `false` does |
-| a page's `guard` throws `notFound()` | `404 { "error": "not found" }` | cancels |
+| a page's `guard` throws `notFound()` | `404`, with the not-found page when a layout above the guard has one | shows that page in place, or cancels when there is none |
 | a page's `guard` returns or throws a redirect | `{ redirect }` (200) | a client redirect |
 | app-wide or `middleware` (a `_layout` gate) redirects | `{ redirect }` (200) | a client redirect (a target outside the app loads as a document) |
 | app-wide or `middleware` answers its own page (401, 403, 429…) | `{ document: true }`, its status kept | loads the page as a document |
-| a `guard`, router route middleware or the route's lazy `validateSearch` chunk fails | `500 { "error": "… failed" }` | the navigation rejects and the route never commits (with or without `onError`) |
+| a `guard`, router route middleware or the chunk of the route's lazy `search` fails | `500 { "error": "… failed" }` | the navigation rejects and the route never commits (with or without `onError`) |
 
 The client reads `document` before the status, so a middleware's 403 page is never mistaken for a guard's cancel. There are no `unauthorized()` / `forbidden()` loader helpers yet: answer `401`/`403` from middleware, and a server loader that must refuse can throw `redirect()` or `notFound()`.
 
@@ -1887,7 +2141,7 @@ An action always runs the gates of the page that declares it, but which params t
 
 Middleware that answers a page's HTML itself (its own page cache) is also asked for that page's OG image and fragments. Let it answer only when `requestUrl(ctx).pathname === ctx.url.pathname`.
 
-The `308` to the canonical path is answered before any middleware, so a logger or a security-headers middleware does not see that one response. A proxy in front of the app must pass the path on as it came: one that rewrites the path of every request (adds a slash, encodes `~`) makes the browser redirect again and again.
+The `308` to the canonical path is answered before any middleware, so a logger or a rate limiter does not see that one response. It carries the [security headers](#security-headers). A proxy in front of the app must pass the path on as it came: one that rewrites the path of every request (adds a slash, encodes `~`) makes the browser redirect again and again.
 
 How each way to write a path is read:
 
@@ -1927,10 +2181,10 @@ For a static build (`mode: 'ssg'`) `zero preview` answers like the static host t
 
 Set the base once, either as `zero({ base: '/blog/' })` or the Vite way (`vite build --base /blog/`, `base` in `vite.config.ts`, or `build({ base })` from code). zero then works with two bases:
 
-- The **route base** is where pages live. It is always a root-relative path: `zero({ base })` when set, else Vite's base when that is a path, else `/`. It reaches `createRouter({ base })` (so `<RouterLink>` and zero's `<Link>` render `<a href="/blog/about">` and incoming URLs are `stripBase`d), `__ZERO_BASE__` (read by `startClient` and the SSG render, so hydration matches), the dev server, redirect canonicals, i18n prefixes, the PWA manifest scope and the production server's routing (`__ZERO_SERVER_CONFIG__`).
-- The **asset base** is Vite's resolved base: where built files live. It is usually the same path, but may be a full URL for assets on a CDN (`base: 'https://cdn.example.com/app/'`, with the pages still at `/`). Chunks, SSG route modulepreloads, `ssg.cssMode: 'asset'` stylesheets, per-route OG images and self-hosted fonts use it.
+- The **route base** is where pages live. It is always a root-relative path: `zero({ base })` when set, else Vite's base when that is a path, else `/`. It reaches `createRouter({ base })` (so `<Link>` renders `<a href="/blog/about">` and incoming URLs are `stripBase`d), `__ZERO_BASE__` (read by `startClient` and the SSG render, so hydration matches), the dev server, redirect canonicals, i18n prefixes, the PWA manifest scope and the production server's routing (`__ZERO_SERVER_CONFIG__`).
+- The **asset base** is Vite's resolved base: where built files live. It is usually the same path, but may be a full URL for assets on a CDN (`base: 'https://cdn.example.com/app/'`, with the pages still at `/`). Chunks, SSG route modulepreloads, `ssg.cssMode: 'asset'` stylesheets, per-route OG images, self-hosted and local fonts, `?optimize` images and the favicon links use it.
 
-An explicit `zero({ base })` is both bases (it wins over a Vite base), and must be a root-relative path (`/blog/`; a missing trailing slash is added; no `//host`, `/\`, query, fragment, whitespace or `..` segment; leave it `undefined` to unset it) — a CDN URL or `./` there stops the build and belongs in `vite.config.base`. With a CDN `vite.config.base`, `vite` (dev) serves under the URL's path (`/app/about` for `https://cdn.example.com/app/`), which is Vite's dev behaviour, while the build routes the pages at `/`. A **relative** Vite base (`./`) is only supported with `mode: 'spa'`: prerendered and server-rendered pages live at every depth (`about/index.html`), where `./assets/…` would resolve under the page, so other modes stop the build with an error that names the fix. `zero({ pwa })` needs a path base (a service worker cannot precache another origin's files).
+An explicit `zero({ base })` is both bases (it wins over a Vite base), and must be a root-relative path (`/blog/`; a missing trailing slash is added; no `//host`, `/`, query, fragment, whitespace or `..` segment; leave it `undefined` to unset it) — a CDN URL or `./` there stops the build and belongs in `vite.config.base`. With a CDN `vite.config.base`, `vite` (dev) serves under the URL's path (`/app/about` for `https://cdn.example.com/app/`), which is Vite's dev behaviour, while the build routes the pages at `/`. A **relative** Vite base (`./`) is only supported with `mode: 'spa'`: prerendered and server-rendered pages live at every depth (`about/index.html`), where `./assets/…` would resolve under the page, so other modes stop the build with an error that names the fix. `zero({ pwa })` needs a path base (a service worker cannot precache another origin's files).
 
 The on-disk `dist/` layout stays **unprefixed** (`dist/about/index.html`) — the host serves `dist/` mounted at `/blog/`.
 
@@ -1946,13 +2200,13 @@ defineConfig({ adapter: 'vercel' }) // or adapter: vercelAdapter()
 
 | Adapter      | SSR build                                  | SSG build                                              |
 | ------------ | ------------------------------------------ | ------------------------------------------------------ |
-| `node`       | Node HTTP server output                    | no-op                                                  |
-| `bun`        | Bun HTTP server output                     | no-op                                                  |
-| `static`     | Static HTML/CSS/JS                         | no-op (dist already final)                             |
+| `node`       | Node HTTP server output                    | `_headers`                                             |
+| `bun`        | Bun HTTP server output                     | `_headers`                                             |
+| `static`     | Fails when a page is not prerendered       | `_headers`; prints the nginx / Caddy lines             |
 | `vercel`     | `.vercel/output` (Build Output API v3)     | `.vercel/output/config.json` (static variant)          |
-| `cloudflare` | Cloudflare Pages + Workers                 | `_routes.json` static config                           |
-| `netlify`    | Netlify Functions (streaming)              | `netlify.toml` / static config                         |
-| `deno`       | `Deno.serve()` runner (`dist/main.js`) over the edge bundle | no-op                               |
+| `cloudflare` | Cloudflare Pages + Workers                 | `_routes.json` static config, `_headers`               |
+| `netlify`    | Netlify Functions (streaming)              | `netlify.toml` / static config, `_headers`             |
+| `deno`       | `Deno.serve()` runner (`dist/main.js`) over the edge bundle | `_headers`                          |
 
 #### Running the `node`, `bun` and `deno` builds
 
@@ -1975,7 +2229,7 @@ The three runners serve static files by the same rules:
 
 A `TRACE` request gets a `501`, because the web `Request` does not allow the method. `CONNECT` gets no page either: Node closes the connection, Bun and Deno answer with an error. A handler that fails gets a `500` for that request, and so does a response with a header value HTTP cannot carry on Node and Deno; Bun sends such a value as it is. The server keeps running in every case.
 
-`vercel`/`cloudflare`/`netlify` also implement `Adapter.revalidate(path)` for build-time ISR — see [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate). `static`/`node`/`bun` implement `revalidate` as a no-op.
+`vercel`/`cloudflare`/`netlify` also implement `Adapter.revalidate(path)`, which asks the host to serve a page fresh. See [SSG → Adapter `revalidate(path)`](/docs/ssg#adapter-revalidatepath). `static`/`node`/`bun`/`deno` have nothing to ask.
 
 The adapter's `build()` receives a discriminated `AdapterBuildOptions`: `{ kind: 'ssr', serverEntry, clientOutDir, outDir, config }` or `{ kind: 'ssg', outDir, config }`. **Auto-invoked by mode**: SSG mode (`ssgPlugin`) calls `adapter.build({ kind: 'ssg', … })` after every path renders; SSR/ISR modes (`ssrPlugin`) bundle the SSR handler to `dist/server/entry-server.js` and call `adapter.build({ kind: 'ssr', … })`. SPA mode ships only a client bundle (no adapter.build call).
 
@@ -1983,7 +2237,7 @@ The adapter's `build()` receives a discriminated `AdapterBuildOptions`: `{ kind:
 
 When `mode: 'ssr'` or `mode: 'isr'` is set, the build pipeline also produces a server bundle at `dist/server/entry-server.js`:
 
-- If you have a `src/entry-server.ts` (the standard hand-written entry — useful when you ship `securityHeaders()` / `varyEncoding()` / custom `ssr.mode` overrides / `actions: { corsOrigins }` config), the plugin uses **that file** as the bundle entry.
+- If you have a `src/entry-server.ts` (the standard hand-written entry — useful when you ship middleware, custom `ssr.mode` overrides or `actions: { corsOrigins }` config), the plugin uses **that file** as the bundle entry.
 - Otherwise the plugin synthesizes the canonical entry `import { routes } from "virtual:zero/routes"; … export default createServer({ routes, routeMiddleware, apiRoutes })` automatically — no setup required.
 
 After the bundle lands the configured adapter's `build({ kind: 'ssr', … })` is invoked so platform adapters (vercel/cloudflare/netlify) can wrap it into a deployable serverless function. The recursive SSR sub-build uses `PYREON_ZERO_SSR_INNER_BUILD` as its env-flag gate (distinct from SSG's `PYREON_ZERO_SSG_INNER_BUILD`) so the two modes can never collide.
@@ -2045,27 +2299,29 @@ The schedule is validated at build time against the grammar every platform accep
 
 ## ISR Handler (runtime)
 
-For custom runtime ISR outside `mode: 'isr'`, use `createISRHandler` (`@pyreon/zero/server`) directly:
+`createServer` has a page cache of its own, for `mode: 'isr'` and for every page with `renderMode = 'isr'`: set it with `config.isr` and purge it with the methods of the server (see [Imperative invalidation](/docs/ssr#imperative-invalidation)). For a handler that is not `createServer`'s, use `createISRHandler` (`@pyreon/zero/server`):
 
 ```ts
+import { createHandler } from '@pyreon/server'
 import { createISRHandler } from '@pyreon/zero/server'
 
-const handler = createISRHandler(
-  async (req) => new Response(await renderPage(req), { headers: { 'Content-Type': 'text/html' } }),
-  { revalidate: 60, maxEntries: 1000, cacheKey: (req) => new URL(req.url).pathname },
-)
+const handler = createISRHandler(createHandler({ App, routes, template }), {
+  revalidate: 60,
+  maxEntries: 1000,
+  cacheKey: (req) => new URL(req.url).pathname,
+})
 ```
 
-Wrapped around `createHandler` or `createServer`, it runs their middleware in front of the cache (see [Request Locals](#request-locals)); around any other function, the function's own logic decides what is cacheable. A function that calls such a handler may queue its requests; let it hand on the `Request` it gets, or a copy with all its headers. A page is stored only when the handler answered for that request, and a compressed page is handed on and not stored: compress in the handler's middleware or in front of the cache. In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
+Around a `createHandler` of `@pyreon/server`, it runs the handler's middleware in front of the cache (see [Request Locals](#request-locals)); around `createServer` it is an error, because a server has one page cache; around any other function, the function's own logic decides what is cacheable. When that function calls a handler with middleware, no page the middleware ran for is stored: give it to `wrapServer`, as [Request Locals](#request-locals) shows. Such a function gets a request whose URL has the query of the stored page and which asks for no compression (compress in front of the cache). It may queue its requests, and hand on the `Request` it gets or a copy with all its headers: a page is stored only when the handler answered for that request. When the function goes around a server that is already built, the client does not have the code that hydrates a stored page at another query, and renders that page again: write `createISRHandler` in `src/`, where the build sees it. In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
 
 **Fail-safe default (no `cacheKey`).** A request that arrives with a `Cookie` or `Authorization` header is not cached (a `public` set by middleware does not count; only a handler wrapped without a cache front can mark its own responses public) — so a loader that reads those headers and renders per-user HTML never has its output stored under the URL alone and replayed to another visitor. This also closes the background-revalidation amplifier: a stale public entry re-validated by a credentialed request is not overwritten with that user's personalized render. A `cacheKey` function skips the credential refusal (you take ownership of keying), so a credentialed request to a page that reads nothing of the visitor is cached; a page whose render read the visitor (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session, `ctx.locals`) is never stored under any key, so per-user ISR entries are not supported. Mark truly-shared pages `Cache-Control: public` behind a handler you wrap yourself. A public request (no credentials) caches normally. A one-per-handler warning fires — in dev **and production** — the first time a credentialed request is refused.
 
 Two more hardening knobs worth knowing:
 
-- **`cacheKey: 'path-only'`** — shorthand that keys by pathname alone, stripping every query param: the one-liner fix for analytics-param cache explosion (`utm_*`, `fbclid` would otherwise create one cache entry per click variant). It deliberately does **not** count as a custom key for the auth-safety checks — responses with `Vary: Cookie`/`Authorization`, and requests carrying credentials, are still refused (a cacheKey *function* skips those refusals, but never stores a render that read the visitor).
+- **`cacheKey: 'path-only'`** — shorthand that keys by pathname alone, stripping every query param: for an app that ignores queries altogether. (To ignore only `utm_*`, `fbclid` and the like, give the route a `search`.) It deliberately does **not** count as a custom key for the auth-safety checks — responses with `Vary: Cookie`/`Authorization`, and requests carrying credentials, are still refused (a cacheKey *function* skips those refusals, but never stores a render that read the visitor).
 - **`expireOnTimeout: true`** — when a background revalidation times out, drop the stale entry so the next request renders fresh (a cache miss) instead of serving the stale copy forever. Default `false` (keep serving stale) is safest under load; enable when eventual freshness beats guaranteed availability for hung renders.
 
-Note on the `revalidate` name: `isr.revalidate` is the app's RUNTIME stale-while-revalidate window; a route file's `export const revalidate` overrides it for that route at runtime with the same meaning (`0` = never cached, `false` = cached until explicitly revalidated) AND feeds the BUILD-TIME platform manifest (`_pyreon-revalidate.json`) consumed by `Adapter.revalidate()`. Different enforcement points, deliberately the same name — both mean "how stale may this page get".
+Note on the `revalidate` name: `isr.revalidate` is the app's RUNTIME stale-while-revalidate window; a route file's `export const revalidate` overrides it for that route at runtime with the same meaning (`0` = never cached, `false` = cached until explicitly revalidated). Both mean "how old may this page get". A page that exports it can also be revalidated on demand, see [SSG → `revalidateHandler`](/docs/ssg#revalidatehandler).
 
 ## Other Build-Time Plugins
 
@@ -2075,7 +2331,6 @@ Note on the `revalidate` name: `isr.revalidate` is the app's RUNTIME stale-while
 | `ogImagePlugin`  | `@pyreon/zero/og-image`    | Build-time Open Graph image generation                |
 | `aiPlugin`       | `@pyreon/zero/ai`          | Generates `llms.txt`, JSON-LD inference, AI manifest  |
 | `iconsPlugin`    | `@pyreon/zero/server`      | Scan an icon dir → typed `<Icon name>` set            |
-| `i18nRouting`    | `@pyreon/zero/server`      | Deprecated no-op: negotiation is `zero({ i18n })`     |
 | `https`          | `@pyreon/zero/server`      | TLS for the dev server; see below                     |
 
 ```ts
@@ -2234,26 +2489,98 @@ Positions come from Vite's source maps, which both compiler backends emit. Hydra
 One config, `zero({ i18n: { locales, defaultLocale, strategy, detectLocale, cookieName } })`, drives both layers:
 
 - **Build-time route duplication** fans every route into per-locale variants (`/about`, `/de/about`). Documented in **[SSG → i18n](/docs/ssg#i18n-localized-routes)**.
-- **Request-time locale negotiation** sends a visitor who lands on the site root (`/`, under `base` too) to the locale they asked for: the locale cookie (`cookieName`, default `locale`, which `setLocale` writes) wins over `Accept-Language`, and a cookie naming no configured locale is ignored. Under `prefix-except-default` the default locale is served at `/` itself, so a visitor who prefers it (or chose it in the switcher) is not redirected and nothing can loop; under `prefix` the root always redirects, to the default locale when nothing else matches. It is a step of the request pipeline that `createServer` and `zero dev` both run, so dev and production answer the same (up to 0.56 it was a dev-only middleware of `i18nRouting()`, and production served everyone the default page, #5086). `detectLocale: false` turns it off.
+- **Request-time locale negotiation** sends a visitor who lands on the site root (`/`, under `base` too) to the locale they asked for: the locale cookie (`cookieName`, default `locale`, which `switchLocale` writes) wins over `Accept-Language`, and a cookie naming no configured locale is ignored. Under `prefix-except-default` the default locale is served at `/` itself, so a visitor who prefers it (or chose it in the switcher) is not redirected and nothing can loop; under `prefix` the root always redirects, to the default locale when nothing else matches. It is a step of the request pipeline that `createServer` and `zero dev` both run, so dev and production answer the same (up to 0.56 it was a dev-only middleware of the since-removed `i18nRouting()` plugin, and production served everyone the default page, #5086). `detectLocale: false` turns it off.
 
 What it never does: redirect anything but a GET/HEAD document request for the root (deep links, assets, `/_pyreon/*` data requests, even one whose target page is `/`, API routes and form posts pass through), or treat crawlers specially. A prefetch of the root (zero's `<Link>` prefetches documents) IS redirected: the browser follows it with the same cookie and `Accept-Language`, and an un-redirected prefetch would be reused by the navigation. A crawler sends no cookie and usually no `Accept-Language`, so it gets the default locale (under `prefix-except-default`, the root page itself); every locale stays crawlable at its prefixed URL, which `seoPlugin`'s hreflang links point to.
 
 Caching: the answer for the root depends on the visitor, so no shared cache may store it under the URL alone. The redirect is a `302` with `Cache-Control: private, no-store` and `Vary: Accept-Language, Cookie`; the root page served without a redirect leaves the server with no shared-cache permission (`private`, `x-pyreon-per-visitor: locale`) and the same `Vary`. The in-process ISR cache sits after the negotiation, so it still keeps the root page for the visitors who stay there and never answers a visitor who must be redirected. Locale-prefixed pages are ordinary pages with the policy of their render mode.
 
-Static hosting (`mode: 'ssg'`, the `static` adapter, or a prerendered root) has no server to negotiate: `/` serves the default-locale page to everyone. No redirect rules are emitted for static hosts, because their rule languages cannot express "the cookie's value wins over `Accept-Language`" (Netlify's `Language` / `Cookie` conditions match a header's language or a cookie's presence, not its value), and a rule that ignored the cookie would send a visitor who chose the default locale back to their browser's language. Use a server mode if you need the redirect, or let visitors switch with `setLocale`.
+Static hosting (`mode: 'ssg'`, the `static` adapter, or a prerendered root) has no server to negotiate: `/` serves the default-locale page to everyone. No redirect rules are emitted for static hosts, because their rule languages cannot express "the cookie's value wins over `Accept-Language`" (Netlify's `Language` / `Cookie` conditions match a header's language or a cookie's presence, not its value), and a rule that ignored the cookie would send a visitor who chose the default locale back to their browser's language. Use a server mode if you need the redirect, or let visitors switch with `switchLocale`.
 
 A client-side navigation to `/` is never redirected (only a document request reaches the server), which is how a "switch to the default locale" link works.
 
-`i18nRouting()` is deprecated: it no longer installs anything and warns once. Remove it from `vite.config` and move its options into `zero({ i18n })`.
+### The routed locale is the app's locale
+
+With `zero({ i18n })`, zero wraps every page in a provider of the routed locale, `routeLocale`: the URL's locale prefix as the app's one locale source (`provideLocaleSource` from `@pyreon/core`). `routeLocale` is a `Signal<string>`: reading it is `useLocale()`, writing it is `switchLocale(tag)`. Every package that shows a locale follows it with no wiring:
+
+- `<html lang dir>` is written from it, on the server and on the client (`dir` is `rtl` for Arabic, Hebrew, Persian and the other right-to-left locales). Only a configured locale reaches it: a URL whose prefix is not one of `locales` is the default locale. A `useHead({ htmlAttrs: { lang } })` of your own still wins.
+- `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` format in it.
+- An i18n instance bound to it translates in it. Create it once, at module level; on the server every read while a page renders is that request's URL, so concurrent requests never share a locale:
+
+```ts
+// src/lib/i18n.ts
+import { createI18n } from '@pyreon/i18n'
+import { routeLocale } from '@pyreon/zero'
+
+export const i18n = createI18n({ locale: routeLocale, messages: { en, de }, fallbackLocale: 'en' })
+```
+
+`switchLocale(tag)` changes the locale: it navigates to the same page under the new locale, keeping the query and hash, and once that page is there it stores the choice in the locale cookie (which the root negotiation reads first). `i18n.locale.set(tag)` on a bound instance does the same (its `locale` IS `routeLocale`).
+
+zero provides the locale, not a time zone. Without a provided zone the server formats dates in its own zone and the browser in the visitor's, so a `<DateTime>` can differ between the two: provide one with `provideTimeZone` (`@pyreon/ambient`), or pass `timeZone`.
+
+**In a loader, take the locale from `ctx.path`.** A loader runs before its page is on screen and outside every component: `useLocale()`, `routeLocale`, a bound `t()` and `formatNumber()` are not the target page's locale there (in the browser they still answer for the page being left, on the server for the default locale). `extractLocaleFromPath(path)` turns the routed path into the configured locale:
+
+```ts
+import { extractLocaleFromPath, type LoaderContext } from '@pyreon/zero'
+import { i18n } from '../lib/i18n'
+
+export const loader = async ({ path }: LoaderContext) => {
+  const { locale } = extractLocaleFromPath(path)
+  await i18n.loadNamespace('shop', locale)
+
+  return null
+}
+```
+
+In development, a loader that reads the ambient locale (also through `formatNumber()` or `locale()`) warns with its place in the code: everywhere on a server, and up to its first `await` in a browser.
+
+The path is part of the ISR cache key, so reading it keeps the page cacheable. A page the server rendered hydrates from the loader's RETURN VALUE and does not run the loader again in the browser. When such a page translates from a namespace the browser has not loaded, return the messages and add them where they are used:
 
 ```tsx
-import { useLocale, setLocale } from '@pyreon/zero'
+export const loader = async ({ path }: LoaderContext) => {
+  const { locale } = extractLocaleFromPath(path)
+  return { locale, shop: await loadShopMessages(locale) }
+}
+
+export default function Shop() {
+  const data = useLoaderData<{ locale: string; shop: TranslationDictionary }>()
+  i18n.addMessages(data().locale, data().shop, 'shop')
+  return <h1>{i18n.t('shop:title')}</h1>
+}
+```
+
+**A server entry of your own.** The provider and `<html lang dir>` come from zero's `createApp`, which the generated entries (and the create-zero templates) use. A server entry that renders the app without `createApp` gets neither: render the app under a root component that provides the source and writes the attributes itself:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+import { provideLocaleSource } from '@pyreon/core'
+import { useHead } from '@pyreon/head'
+import { localeDirection } from '@pyreon/i18n'
+import { routeLocale } from '@pyreon/zero'
+
+export function LocaleRoot(props: { children?: VNodeChild }) {
+  // The accessor answers the canonical tag (`pt_BR` in `locales` is `pt-BR`), which `lang` needs.
+  const { locale } = provideLocaleSource({ locale: routeLocale })
+  useHead(() => ({ htmlAttrs: { lang: locale?.() ?? 'en', dir: localeDirection(locale?.() ?? 'en') } }))
+  return () => props.children
+}
+```
+
+An app without zero (`@pyreon/server` and `<I18nProvider>`) does the same with the i18n instance: `useHead(() => ({ htmlAttrs: { lang: i18n.locale(), dir: i18n.dir() } }))` in the root component.
+
+**Islands-only pages** ([`hydrate = 'islands'`](#islands-only-pages-export-const-hydrate-islands)) start no router, so zero wraps every island there in the same locale, read from the URL: an island formats and translates in the locale the server rendered it in. Your own `islandRoot` runs inside it. `switchLocale` on such a page loads the localized page as a document. A **server island** is the exception: it renders from its own request, whose URL has no locale prefix, so pass it the locale as a prop.
+
+```tsx
+import { switchLocale, useLocale } from '@pyreon/zero'
 
 function LocaleSwitcher() {
   const locale = useLocale()
-  return <button onClick={() => setLocale('de', i18nConfig)}>{locale} → Deutsch</button>
+  return <button onClick={() => switchLocale('de')}>{locale} → Deutsch</button>
 }
 ```
+
+`switchLocale` accepts only a configured locale (case-insensitive), so a value from a form field or a URL never reaches the cookie or the navigation. The promise it returns rejects with a `[Pyreon]` error for any other tag, and without `zero({ i18n })`; the call itself never throws. A navigation that a guard refuses, or that fails, resolves, and then nothing has changed: the page and the stored choice stay as they were. When a newer navigation replaces it, the page that arrives decides: one in the new locale stores the choice, any other does not. It keeps a trailing slash the current URL has, in every locale (`/de/about/` → `/cs/about/`). The cookie is `SameSite=Lax`, and `Secure` on https. On the server it does nothing: the URL decides a request's locale, so redirect to the localized path (`buildLocalePath`) instead.
 
 `I18nRoutingConfig`: `{ locales, defaultLocale, detectLocale?, cookieName?, strategy? }` (`detectLocale` defaults to `true`, `cookieName` to `locale`). `useLocale()` reads the locale from the URL's prefix, the same answer in dev, production SSR, SSG and the hydrating client. Strategy is `'prefix'` (every locale prefixed, including default) or `'prefix-except-default'` (default — default locale keeps clean URLs).
 
@@ -2264,7 +2591,7 @@ The locale detected from `Accept-Language` (`detectLocaleFromHeader`, used by th
 Bridge middleware locals into the component tree. It is the one channel from middleware to the page: middleware, API routes and server actions run in their own request scope, so a store or query client they fill never reaches the page (see [Middleware scope vs page scope](/docs/server#middleware-scope-vs-page-scope)).
 
 ```tsx
-import { useRequestLocals } from '@pyreon/server'
+import { useRequestLocals } from '@pyreon/server/client'
 
 // middleware: if (user) ctx.locals.user = user   (unset for anonymous visitors)
 function Dashboard() {
@@ -2275,28 +2602,26 @@ function Dashboard() {
 
 A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. In `mode: 'isr'` (and per-route ISR), zero's middleware runs IN FRONT of the cache, so ISR stores a page without the headers this request's middleware set and applies each request's own on top of a cached page, and a request whose locals carry visitor data is never served the shared entry. Background revalidation runs outside the triggering visitor's async context.
 
-**An outer `createISRHandler(createServer(...))` or `createISRHandler(createHandler(...))`** (the composition that gives you `revalidateTag`) gets the same guarantees: both entries expose their middleware phase, and `createISRHandler` runs it in front of its cache in the request's handler scope, exactly as `mode: 'isr'` does. Middleware runs once per request (a HIT too), a middleware answer is never cached, a request whose locals carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and the response hooks middleware registers run on every response. Nesting works too (`createISRHandler(createISRHandler(createHandler(...)))`): the result keeps the front, and the middleware still runs once per request. A function of yours that wraps the handler hides its front: ISR then looks up before any middleware ran, so a HIT skips middleware and a signed-in visitor can be served the shared page (dev warns once with a `[Pyreon]` message). Forward the front with `keepCacheFront` from `@pyreon/server`, and hand the handler the same `Request` you received:
+**`createISRHandler(createHandler(...))`**, a page cache around the handler of `@pyreon/server`, gives the same guarantees: the handler shows its middleware, and `createISRHandler` runs it in front of the cache in the request's handler scope, exactly as `mode: 'isr'` does. Middleware runs once per request (a HIT too), a middleware answer is never cached, a request whose locals carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and the response hooks middleware registers run on every response.
+
+A page is stored only when the cache can run the app's middleware again for the next visitor. A plain function of yours around a server hides that middleware: `createISRHandler` then stores none of the pages it ran for, and `zero dev` does not run it. Both print a `[Pyreon]` message, the cache in production too. Give the function to `wrapServer` from `@pyreon/server`, and call the server with the same `Request` you received:
 
 ```ts
-import { keepCacheFront } from '@pyreon/server'
+import { wrapServer } from '@pyreon/server'
 import { createISRHandler, createServer } from '@pyreon/zero/server'
 
-const server = createServer({ routes, apiRoutes })
-const logged = keepCacheFront((req: Request) => {
-  console.log(req.url)
-  return server(req)
-}, server)
-export default createISRHandler(logged, { revalidate: 60 })
+const server = createServer({ routes, routeMiddleware, apiRoutes })
+export default wrapServer(server, (req) => tracker.wrapRequest(req, () => server(req)))
 ```
 
-What such a function writes into the finished HTML itself is stored for everyone. An answer that comes from another process must carry its own `Cache-Control: private` when it is for one visitor.
+Inside `createISRHandler` your function runs when a page is rendered, not for a stored page. `zero({ compression })` leaves the pages of a server alone that such a function calls, because the cache stores them as they are. A check of your own, such as `(req) => isAllowed(req) ? handler(req) : refuse()`, belongs in middleware, which runs for every visitor. What the function writes into the finished HTML itself is stored for everyone. An answer that comes from another process must carry its own `Cache-Control: private` when it is for one visitor.
 
 ## Testing Utilities
 
 From `@pyreon/zero/testing`:
 
 ```ts
-import { testMiddleware, createTestApiServer, createMockHandler, createTestContext } from '@pyreon/zero/testing'
+import { testMiddleware, createTestApiServer } from '@pyreon/zero/testing'
 
 const { headers } = await testMiddleware(corsMiddleware({ origin: '*' }), '/api/posts')
 
@@ -2308,36 +2633,83 @@ const res = await server.request('/api/posts')
 
 ### Signed cookie sessions (`@pyreon/zero/session`)
 
-```ts
+```ts title="src/entry-server.ts"
 import { createServer } from '@pyreon/zero/server'
-import { getSession, requireUser, sessionMiddleware } from '@pyreon/zero/session'
+import { sessionMiddleware } from '@pyreon/zero/session'
 
 export default createServer({
   routes,
   middleware: [sessionMiddleware({ secret: [process.env.SESSION_SECRET!, process.env.OLD_SESSION_SECRET!] })],
 })
+```
 
-// A loader (gets only `request`):
-export const loader = async ({ request }) => {
-  const session = getSession<{ userId?: string }>({ request }) // reads the request: this page is per-visitor
-  return { userId: session.get('userId') ?? null }
-}
+```tsx title="src/routes/members/_layout.tsx"
+import { RouterView } from '@pyreon/router'
+import { requireUser } from '@pyreon/zero/session'
 
-// A login API route:
-await getSession(ctx).set('userId', user.id)
-
-// A protected layout (route middleware):
-export const middleware = requireUser({ redirectTo: '/login' }) // 302 (303 after a form post) to /login?next=<page>; omit → 401
+// 302 (303 after a form post) to /login?next=<page>; without `redirectTo` → 401.
 // A client navigation into the layout gets the same: a client redirect to
 // /login?next=<page>, or (401) a document load of the page.
+export const middleware = requireUser({ redirectTo: '/login' })
+
+export function layout() {
+  return <RouterView />
+}
 ```
+
+```ts title="src/routes/members/index.server.ts"
+import { getSession } from '@pyreon/zero/session'
+
+// A server loader gets the request. Reading the session makes this page per-visitor.
+export const serverLoader = async ({ request }) => {
+  const session = getSession<{ userId?: string }>({ request })
+  return { userId: session.get('userId') ?? null }
+}
+```
+
+```ts title="src/routes/api/login.ts"
+import { getSession } from '@pyreon/zero/session'
+
+export async function POST(ctx) {
+  const user = await checkPassword(await ctx.request.json())
+  await getSession(ctx).set('userId', user.id)
+
+  return new Response(null, { status: 204 })
+}
+```
+
+```ts
+// The sign-in action goes back to `next`. Anybody can write that value, so take only a path of this site:
+export const signIn = defineAction(async ({ request, formData }) => {
+  // … check the password, then:
+  await getSession(request).set('userId', user.id)
+  const next = classifyRedirectTarget(String(formData?.get('next') ?? '/')) // from '@pyreon/router'
+  redirect(next.kind === 'internal' ? next.url : '/')
+})
+```
+
+- **Under a `base`** write `redirectTo` without it: `/login` leads to `/app/login`. `next` holds the whole path (`/app/dashboard`), and `redirect(next)` in an action or a server loader leads there. `createServer` tells `requireUser` the base; with a `createHandler` of your own, write it into `redirectTo`. It is found by the context, so a middleware that calls `requireUser` itself passes on the `ctx` it was given: a copy (`{ ...ctx }`) has no base.
+- **A sign-in page outside the app**, for example `/login` of the site around an app under `/admin`: write the middleware yourself. This form works on localhost, on staging and in production. (`redirectTo` takes a full address, `https://…`, as written, for a sign-in page on another host.)
+
+  ```ts
+  export const middleware: Middleware = (ctx) => {
+    if (getSession(ctx).has('userId')) return
+    const next = encodeURIComponent(ctx.url.pathname + ctx.url.search) // if the sign-in page reads it
+
+    // The whole path, on the host the visitor sees.
+    return new Response(null, { status: 302, headers: { Location: `/login?next=${next}` } })
+  }
+  ```
 
 - The whole session lives in one HMAC-SHA256-signed cookie (Web Crypto — Node, Bun, Deno and Cloudflare workerd). Each secret must be ≥ 32 characters; `secret[0]` signs and every entry verifies, so you rotate by prepending the new one.
 - Defaults: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` (dropped only for `http://localhost`), 7-day `maxAge` enforced both as `Max-Age` AND as a signed expiry. A tampered, expired or malformed cookie reads as an **empty** session. A write that would exceed 4096 bytes throws.
 - Reads are sync (`get`/`has`/`all`); writes are async (`set`/`update`/`unset`/`destroy`) because they re-sign.
-- **Privacy is automatic:** any response whose handling READ or WROTE the session gets `Cache-Control: private, no-store` + `Vary: Cookie`. `createISRHandler` refuses a `private` response unconditionally — even with a custom `cacheKey` — so a per-user page can never be cached or served to someone else. Requests that never touch the session stay cacheable.
-- `useSession()` works in components during SSR and returns `null` on the client (the cookie is `HttpOnly`); pass session-derived data through a loader.
-- In `mode: 'stream'` headers leave with the shell: touch the session in middleware or a loader, not inside a late Suspense boundary.
+- **Privacy is automatic:** every answer whose handling READ or WROTE the session gets `Cache-Control: private, no-store` and `Vary: Cookie`: a page, its data, an API route, a middleware that answers itself, a redirect, an error. `createISRHandler` never stores such an answer, whatever its `cacheKey`. Requests that never touch the session stay cacheable.
+- **The own `Cache-Control` of an API answer wins.** An answer that sets one, or a CDN header such as `CDN-Cache-Control`, goes out as you wrote it; so does one a middleware answers itself. So answer with `public`, `s-maxage` or a bare `max-age` only what is the same for everyone: a CDN may keep it and give it to the next visitor. A middleware that reads the session for every request makes every API answer without a `Cache-Control` private, so set one on those that a cache may keep.
+- **A public header that a middleware sets for pages** applies to a page only while the visitor's session is empty. Once the session holds data, the page is private and carries no CDN header, whatever the order of the middleware. If your gate decides by something other than the session, set public headers only on the open paths.
+- **Signing out clears the browser too.** After `await getSession(ctx).destroy()` the page runs `resetScope('user')` (from `@pyreon/reactivity`) before it follows the redirect or shows the answer: stores, queries, storage, requests in flight, in every open tab. It works from an action, a loader, middleware, an API route the app calls itself, and a form without JavaScript; a short-lived readable cookie, `pyreon_signed_out` (`__Host-pyreon_signed_out` where the session cookie is `Secure`), tells the page. A request that leaves another `userId` in the session than it came with does the same; name another key with `userKey`. When something could not be cleared, the page loads the next one as a document. See [Signing out](/docs/guides/signing-out).
+- `useSession()` works in components during SSR and returns `null` on the client (the cookie is `HttpOnly`); pass session-derived data through a server loader.
+- A session that is first touched when the headers have left comes too late, for the headers and for a cookie. With `mode: 'stream'` they leave with the shell, so touch it in middleware or a loader, not inside a late Suspense boundary. An API route that answers with a stream touches it before it returns the `Response`. A route that calls the server again with a `new Request` makes a request of its own: what that one reads marks its own answer, not yours.
 
 ### Preview / draft mode (`@pyreon/zero/preview`)
 
@@ -2359,7 +2731,8 @@ export const loader = (ctx) => getCollection('blog', ctx) // drafts included in 
 ```
 
 - The enable endpoint compares the token in constant time, sets a signed `HttpOnly` cookie (1 hour by default) and redirects to a same-origin path only.
-- `createISRHandler` skips its cache entirely for a request carrying the preview cookie — no HIT, and the draft render is never stored. `previewMiddleware` additionally marks verified preview responses `private`.
+- Under a `base` the `redirect` gets it in front (`/blog/draft` leads to `/app/blog/draft`). The endpoint itself is at its whole path: `path: '/app/api/preview'`.
+- `createISRHandler` skips its cache entirely for a request carrying the preview cookie — no HIT, and the draft render is never stored. `previewMiddleware` additionally marks verified preview responses `private, no-store`, with `Vary: Cookie`.
 - `isPreview(ctx)` (a loader context, a `Request`, a middleware context or `{ request }`) is true only for a verified cookie. `@pyreon/zero-content`'s `getCollection(name, ctx)` includes `draft: true` entries for such requests (an explicit `includeDrafts` still wins).
 - **Pass the loader's context itself**, as above. Preview is then checked without reading `ctx.request`, so the page stays ISR-cached for public visitors: a preview answer can never be stored, because ISR skips its cache for every request that carries the preview cookie (verified or not). The destructured form, `({ request }) => getCollection('blog', { request })`, gives the same answer but reads the request, which makes the page per-visitor (never cached); change it to `(ctx) => getCollection('blog', ctx)`.
 - Preview affects server-rendered responses only (SSR/ISR routes, and everything under `zero dev`). An SSG page is a static file — no server code runs for it.
@@ -2393,7 +2766,7 @@ Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activat
 | Import Path                | Exports                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
 | `@pyreon/zero`             | Client-safe: `Image`, `Link`, `Script`, `Icon`, `Meta`, `island`, `serverIsland`, `activateServerIslands`, theme, i18n hooks, types |
-| `@pyreon/zero/server`      | `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `ogImagePlugin`, `iconsPlugin`, `i18nRouting`, `vercelRevalidateHandler`, fs-router helpers, `createISRHandler`, `createFsStore`, `createMemoryStore`, default = `zeroPlugin` |
+| `@pyreon/zero/server`      | `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `ogImagePlugin`, `iconsPlugin`, `revalidateHandler`, fs-router helpers, `createISRHandler`, `createFsStore`, `createMemoryStore`, default = `zeroPlugin` |
 | `@pyreon/zero/client`      | `startClient`                                                                        |
 | `@pyreon/zero/config`      | `defineConfig`, `resolveConfig`                                                       |
 | `@pyreon/zero/edge`        | Request-time runtime without build tooling: `createServer`, `createApp`, `createISRHandler`, `createMemoryStore`, `compose`, `getContext`, `render404Page`. The edge sub-build resolves `@pyreon/zero/server` to this module |
@@ -2403,10 +2776,10 @@ Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activat
 | `@pyreon/zero/image`       | `Image`, `useImage`, `createImage`                                                   |
 | `@pyreon/zero/no-optimize` | `NoOptimize`, `useNoOptimize` — subtree opt-out of image optimization                 |
 | `@pyreon/zero/use-resource-hints` | `usePreconnect`, `useDnsPrefetch`, `usePreload`                              |
-| `@pyreon/zero/link`        | `Link`, `useLink`, `createLink`, `prefetchRoute`                                     |
+| `@pyreon/zero/link`        | `Link`, `useLink` (re-exported from `@pyreon/router`)                                |
 | `@pyreon/zero/script`      | `Script`, `useScript`, `createScript`                                                |
 | `@pyreon/zero/meta`        | `Meta`, `buildMetaTags`                                                              |
-| `@pyreon/zero/theme`       | Theme signals + `ThemeToggle`                                                         |
+| `@pyreon/zero/color-mode`       | Theme signals + `ColorModeToggle`                                                         |
 | `@pyreon/zero/font`        | `fontPlugin`, `fontVariables`                                                         |
 | `@pyreon/zero/image-plugin`| `imagePlugin`                                                                        |
 | `@pyreon/zero/image-types` | Ambient types for `?optimize` / `?component` / `?raw` image imports (`/// <reference types="@pyreon/zero/image-types" />`) |
@@ -2425,7 +2798,7 @@ Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activat
 | `@pyreon/zero/favicon`     | `faviconPlugin`, `faviconLinks`                                                       |
 | `@pyreon/zero/og-image`    | `ogImagePlugin`, `ogImagePath`                                                        |
 | `@pyreon/zero/ai`          | `aiPlugin`, `inferJsonLd`, `generateLlmsTxt`, `generateLlmsFullTxt`                   |
-| `@pyreon/zero/i18n-routing`| `useLocale`, `setLocale`, `buildLocalePath`, `extractLocaleFromPath`                  |
+| `@pyreon/zero/i18n-routing`| `useLocale`, `switchLocale`, `routeLocale`, `buildLocalePath`, `extractLocaleFromPath` |
 | `@pyreon/zero/session`    | `sessionMiddleware`, `getSession`, `useSession`, `requireUser`                        |
 | `@pyreon/zero/preview`    | `createPreviewHandler`, `previewMiddleware`, `isPreview`, `PREVIEW_COOKIE` (client-safe) |
 | `@pyreon/zero/web-vitals` | `reportWebVitals`, `sendToBeacon`, `webVitalsEndpoint`                                |
@@ -2437,7 +2810,7 @@ There are no `@pyreon/zero/adapter-*` or `@pyreon/zero/isr` subpaths. Adapters a
 
 ## Next Steps
 
-- **[SSG reference](/docs/ssg)** — static generation, dynamic routes, redirects, i18n, build-time ISR, adapters, error handling.
+- **[SSG reference](/docs/ssg)** — static generation, dynamic routes, redirects, i18n, keeping pages fresh, adapters, error handling.
 - **[Router](/docs/router)** — the routing primitives Zero is built on.
 - **[Create Zero](/docs/create-zero)** — project scaffolding.
 

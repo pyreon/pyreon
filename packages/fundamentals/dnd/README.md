@@ -33,7 +33,7 @@ function Card(props: { card: { id: string; title: string } }) {
 function DropZone() {
   const { ref, isOver } = useDroppable({
     canDrop: (data) => data.type === 'card',
-    onDrop: (data, { edge }) => acceptCard(data.id as string, edge),
+    onDrop: (data, { edge }) => console.log('dropped', data.id, edge),
   })
 
   return (

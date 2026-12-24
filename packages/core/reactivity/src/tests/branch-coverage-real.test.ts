@@ -295,7 +295,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(fired).toEqual(['a', 'b'])
-    scope.stop()
+    scope.dispose()
   })
 
   test('notifyEffectRan on stopped scope returns early', () => {
@@ -303,7 +303,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     scope.addUpdateHook(() => {
       throw new Error('should not fire')
     })
-    scope.stop()
+    scope.dispose()
     expect(() => scope.notifyEffectRan()).not.toThrow()
   })
 
@@ -317,7 +317,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(fired).toBe(1)
-    scope.stop()
+    scope.dispose()
   })
 
   test('notifyEffectRan with throwing hook routes error through console.error', async () => {
@@ -331,7 +331,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(errMock).toHaveBeenCalled()
-    scope.stop()
+    scope.dispose()
     errMock.mockRestore()
   })
 })
@@ -506,7 +506,7 @@ describe('reconcile — uncovered branches', () => {
 describe('scope — uncovered branches', () => {
   test('addUpdateHook on a stopped scope is a no-op (line 38)', () => {
     const scope = new EffectScope()
-    scope.stop()
+    scope.dispose()
 
     let fired = 0
     scope.addUpdateHook(() => fired++)
@@ -545,13 +545,13 @@ describe('scope — uncovered branches', () => {
       onScopeDispose(() => fired++)
     })
 
-    scope.stop()
+    scope.dispose()
     expect(fired).toBe(1)
   })
 
   test('scope add() on stopped scope is a no-op', () => {
     const scope = new EffectScope()
-    scope.stop()
+    scope.dispose()
     expect(() => scope.add({ dispose: () => {} })).not.toThrow()
   })
 })

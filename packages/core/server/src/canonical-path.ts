@@ -28,10 +28,11 @@
  */
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
+import { _noteAppMiddleware } from '@pyreon/runtime-server/internal'
 import { _canonicalPathname, decodeEscape, decodes, joinPath, segmentsOf } from './canonical-pathname'
 import { changeBetween, changeLocals } from './change-locals'
 import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
-import { _middlewareName, _readMiddlewareAnswer } from './middleware-answer'
+import { _isRefusedAnswer, _middlewareName, _readMiddlewareAnswer, _refusedInside } from './middleware-answer'
 import { ONCE_PER_REQUEST } from './once-per-request'
 
 export { _canonicalPathname }
@@ -354,7 +355,12 @@ export async function _runMiddleware(
   const pass = passes.get(ctx)
   if (pass?.again === true && pass.ran.get(middleware) === true) return undefined
   const wasRead = pass?.read === true
-  const result = await middleware(ctx)
+  let result: Response | void
+  try {
+    result = await middleware(ctx)
+  } catch (err) {
+    throw _isRefusedAnswer(err) ? _refusedInside(err, middleware, where) : err
+  }
   if (pass !== undefined) {
     // It does its work once, whatever it reads.
     if (ONCE_PER_REQUEST in middleware) pass.read = wasRead
@@ -402,7 +408,10 @@ export function _pageMiddleware(middleware: readonly Middleware[], routes: Route
 
   return [
     _canonicalRequest(),
-    (ctx) =>
-      _forEachUrl(ctx, [ctx.url, ..._otherSpellings(ctx.url, routes, base)], () => _runAllMiddleware(ctx, middleware)),
+    (ctx) => {
+      if (middleware.length > 0) _noteAppMiddleware()
+
+      return _forEachUrl(ctx, [ctx.url, ..._otherSpellings(ctx.url, routes, base)], () => _runAllMiddleware(ctx, middleware))
+    },
   ]
 }

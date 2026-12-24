@@ -125,23 +125,37 @@ export interface RequestOptions {
   timeoutMs?: number | undefined
   /** Abort the request early; combined with the deadline. An abort fails with `network_error`. */
   signal?: AbortSignal | undefined
+  /** Sends the request. Default: the global `fetch`. */
+  fetch?: FetchLike | undefined
+}
+
+/**
+ * The options of a call are ONE object. A function, a number or `null` in its place sets nothing (no
+ * `fetch`, no lifetime), so it throws `invalid_option` instead of running with the defaults.
+ */
+export function optionsObject<T extends object>(opts: T, shape: string): T {
+  if (typeof opts !== 'object' || opts === null) {
+    throw new AuthError('invalid_option', `the options must be an object: ${shape}, got ${opts === null ? 'null' : typeof opts}`)
+  }
+
+  return opts
 }
 
 /**
  * One request and the read of its response, under ONE deadline. A transport failure (no network,
  * DNS, TLS, a refused redirect, the caller's abort) becomes `network_error` — the same code the
  * native transports report — instead of escaping as a raw TypeError that the state machine could
- * only call `unknown`. Passing the deadline fails it with `timeout`, even when `fetchImpl` ignores
+ * only call `unknown`. Passing the deadline fails it with `timeout`, even when `opts.fetch` ignores
  * the abort signal or the body stalls after the headers. The timer is cleared on every outcome.
  */
 export async function request<T>(
-  fetchImpl: FetchLike,
   url: string,
   req: { init: RequestInit; read: (res: Response) => Promise<T> },
   opts: RequestOptions,
 ): Promise<T> {
   const endpoint = url.split('?')[0]
-  const timeoutMs = resolveTimeoutMs(opts.timeoutMs)
+  const timeoutMs = resolveTimeoutMs(optionsObject(opts, '{ fetch, timeoutMs, signal }').timeoutMs)
+  const send: FetchLike = opts.fetch ?? ((i, o) => fetch(i, o))
   const ctl = new AbortController()
   let failure: AuthError | undefined
   let rejectAborted: (e: AuthError) => void = () => {}
@@ -178,7 +192,7 @@ export async function request<T>(
   const work = (async () => {
     let res: Response
     try {
-      res = await fetchImpl(url, { ...req.init, signal: ctl.signal })
+      res = await send(url, { ...req.init, signal: ctl.signal })
     } catch {
       throw failure ?? new AuthError('network_error', `request to ${endpoint} failed`)
     }
@@ -220,11 +234,7 @@ export function assertHttps(url: string, what: string): URL {
  * `jwks_uri` (`AuthError` `no_jwks` otherwise): discovery is OpenID Connect, so its sign-ins end
  * with a verified ID token. Configure a plain OAuth 2.0 provider with explicit metadata instead.
  */
-export async function discover(
-  issuer: string,
-  fetchImpl: FetchLike = (i, o) => fetch(i, o),
-  opts: RequestOptions = {},
-): Promise<OidcMetadata> {
+export async function discover(issuer: string, opts: RequestOptions = {}): Promise<OidcMetadata> {
   const base = assertHttps(issuer, 'issuer')
   const url = `${base.origin}${base.pathname.replace(/\/$/, '')}/.well-known/openid-configuration`
   const init: RequestInit = { redirect: 'error', headers: { accept: 'application/json' } }
@@ -236,7 +246,7 @@ export async function discover(
       throw new AuthError('discovery_failed', 'discovery document is not JSON')
     }
   }
-  const meta = await request(fetchImpl, url, { init, read }, opts)
+  const meta = await request(url, { init, read }, opts)
   if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
     throw new AuthError('discovery_failed', 'discovery document is not a JSON object')
   }
@@ -273,8 +283,9 @@ export async function beginAuthorization(
   meta: OidcMetadata,
   client: ClientConfig,
   binding: string,
-  now: number = Date.now(),
+  opts: { now?: number | undefined } = {},
 ): Promise<{ url: string; flow: PendingFlow }> {
+  const { now = Date.now() } = optionsObject(opts, '{ now }')
   if (redirectTarget(client.redirectUri) === null) {
     throw new AuthError('invalid_redirect_uri', redirectUriProblem(client.redirectUri))
   }
@@ -366,8 +377,9 @@ export function parseCallback(
   flow: PendingFlow,
   meta: OidcMetadata,
   binding: string,
-  now: number = Date.now(),
+  opts: { now?: number | undefined } = {},
 ): { code: string } {
+  const { now = Date.now() } = optionsObject(opts, '{ now }')
   let p: URLSearchParams
   try {
     p = new URL(callback).searchParams
@@ -450,7 +462,6 @@ export interface TokenResponse {
 async function postToken(
   meta: OidcMetadata,
   body: Record<string, string>,
-  fetchImpl: FetchLike,
   opts: RequestOptions,
 ): Promise<TokenResponse> {
   // The POST carries the code + PKCE verifier (or a refresh token): never over
@@ -472,7 +483,7 @@ async function postToken(
       throw new AuthError('bad_token_response', 'token response is not JSON')
     }
   }
-  const tokens = await request(fetchImpl, meta.token_endpoint, { init, read }, opts)
+  const tokens = await request(meta.token_endpoint, { init, read }, opts)
   if (tokens === null || typeof tokens !== 'object') {
     throw new AuthError('bad_token_response', 'token response is not a JSON object')
   }
@@ -484,13 +495,11 @@ async function postToken(
 }
 
 /** Exchange the code (PKCE verifier, no client secret — public client). */
-// oxlint-disable-next-line max-params -- public signature: the positional fetchImpl predates RequestOptions and stays for compatibility
 export function exchangeCode(
   meta: OidcMetadata,
   client: ClientConfig,
   flow: PendingFlow,
   code: string,
-  fetchImpl: FetchLike = (i, o) => fetch(i, o),
   opts: RequestOptions = {},
 ): Promise<TokenResponse> {
   if (flow.clientId !== client.clientId || flow.issuer !== meta.issuer) {
@@ -506,7 +515,6 @@ export function exchangeCode(
       client_id: client.clientId,
       code_verifier: flow.codeVerifier,
     },
-    fetchImpl,
     opts,
   )
 }
@@ -519,10 +527,9 @@ export function refreshTokens(
   meta: OidcMetadata,
   client: ClientConfig,
   refreshToken: string,
-  fetchImpl: FetchLike = (i, o) => fetch(i, o),
   opts: RequestOptions = {},
 ): Promise<TokenResponse> {
-  return postToken(meta, { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: client.clientId }, fetchImpl, opts)
+  return postToken(meta, { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: client.clientId }, opts)
 }
 
 /**
@@ -538,10 +545,9 @@ export async function revokeToken(
   meta: OidcMetadata,
   client: Pick<ClientConfig, 'clientId'>,
   token: string,
-  opts: RequestOptions & { tokenTypeHint?: 'refresh_token' | 'access_token' | undefined; fetch?: FetchLike | undefined } = {},
+  opts: RequestOptions & { tokenTypeHint?: 'refresh_token' | 'access_token' | undefined } = {},
 ): Promise<void> {
   const { tokenTypeHint } = opts
-  const fetchImpl = opts.fetch ?? ((i, o) => fetch(i, o))
   if (!meta.revocation_endpoint) throw new AuthError('no_revocation_endpoint', 'the provider advertises no revocation_endpoint')
   // The POST carries a live token: never over cleartext.
   assertHttps(meta.revocation_endpoint, 'revocation_endpoint')
@@ -559,7 +565,7 @@ export async function revokeToken(
     if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `revocation endpoint returned ${res.status}`)
     if (!res.ok) throw new AuthError('revocation_failed', `revocation endpoint returned ${res.status}`)
   }
-  await request(fetchImpl, meta.revocation_endpoint, { init, read }, opts)
+  await request(meta.revocation_endpoint, { init, read }, opts)
 }
 
 /**

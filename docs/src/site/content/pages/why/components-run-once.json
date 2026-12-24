@@ -199,7 +199,7 @@
     },
     {
       "kind": "note",
-      "text": "We publish where we lose, so you can trust where we win: in the same record a mounted 2,047-component tree holds 1.72× the memory it takes in Solid 1.9, creating a signal is about 5× slower than in Preact Signals, and the same keyed-table app is 18.5 KB gzip against Solid's 7.7 KB.",
+      "text": "We publish where we lose, so you can trust where we win: in the same record a mounted 2,047-component tree holds 1.72× the memory it takes in Solid 1.9, creating a signal is about 5× slower than in Preact Signals, and the same keyed-table app is 21.7 KB gzip against Solid's 7.7 KB.",
       "href": "/benchmarks"
     },
     {
@@ -281,8 +281,8 @@
       "path": "BENCHMARKS.md §8"
     },
     {
-      "claim": "Deep-tree retained heap 355.7 vs Solid 1.9 207.2 / 206.8 KB (1.72×); bundle 18.5 vs Solid 7.7 KB",
-      "path": "BENCHMARKS.md §2b, §13 (re-measured 2026-11-26), §7 (2026-11-24)"
+      "claim": "Deep-tree retained heap 355.7 vs Solid 1.9 207.2 / 206.8 KB (1.72×); bundle 21.7 vs Solid 7.7 KB",
+      "path": "BENCHMARKS.md §2b, §13 (re-measured 2026-11-26), §7 (2026-12-24)"
     },
     {
       "claim": "Counter compiles to _tpl + _bindText(count, __t2)",

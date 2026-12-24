@@ -57,5 +57,7 @@ export interface ProjectCodemod extends Omit<Codemod, 'transform' | 'byHand'> {
   transformProject: (
     root: string,
     files: readonly ProjectFile[],
+    /** The upgrade that runs it, as a command to copy: a place that needs the old versions back names it. */
+    command: string,
   ) => { files: { path: string; next: string }[]; byHand: ({ path: string } & ByHand)[] }
 }

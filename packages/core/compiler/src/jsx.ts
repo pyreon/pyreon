@@ -47,6 +47,7 @@ import { parseSync } from 'oxc-parser'
 import { REACT_EVENT_REMAP } from './event-names'
 import { loadNativeBinding } from './load-native'
 import { findReadOnce, type ReadOnce, readOnceMessage } from './read-once'
+import { ShownInHtml } from './shown-in-html'
 import { parts, type TakeAs, TakenValues } from './taken-values'
 import { composeMappings } from './source-map-compose'
 
@@ -438,6 +439,9 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'implements',
   'predicate',
 ])
+
+/** Declarations that hold types only. */
+const TYPE_DECLARATIONS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 
 /**
  * The block-comment closes and line terminators of a source, found once (each
@@ -1722,6 +1726,13 @@ export function transformJSX_JS(
     return parentMap.get(node)
   }
 
+  /** A `var` belongs to the whole body of its function or static block. */
+  function collectBodyVars(node: N, out: string[]): void {
+    if (propDerivedVars.size > 0 && (node.type === 'StaticBlock' || FUNCTION_NODE_TYPES.has(findParent(node)?.type))) {
+      collectHoistedVarNames(node, out)
+    }
+  }
+
   /** Fast child iteration using pre-computed children array. */
   function forEachChildFast(node: N, cb: (child: N) => void): void {
     const kids = childrenMap.get(node)
@@ -2388,6 +2399,21 @@ export function transformJSX_JS(
   /** Is a template with this root built where the JSX stands, though it is a value? See `built-here.ts`. */
   function isBuiltHere(node: N): boolean {
     return !waitsForMount(node) && !fileDoings().isKnown(node)
+  }
+
+  let shownInHtml: ShownInHtml | null = null
+
+  /** Is it in a variable that is shown in HTML only, as in a `<foreignObject>`? See `shown-in-html.ts`. */
+  function isShownInHtml(node: N): boolean {
+    shownInHtml ??= new ShownInHtml(program, forEachChildFast, variables(), (el, isForeign) => {
+      const tag = jsxTagName(el)
+      // A `<div>` is HTML wherever it stands. A `<font>` goes with its place.
+      const isHtml = BREAKOUT_TAGS.has(tag) && !SHARED_TAGS.has(tag)
+
+      return childrenForeign(el, tag, isForeign && !isHtml)
+    })
+
+    return shownInHtml.has(node)
   }
 
   /** The same for the warning in `read-once.ts`, which asks about an element that reads a variable. */
@@ -5645,20 +5671,18 @@ export function transformJSX_JS(
           collectPatternNames(d.id, out)
         }
       }
-      if (
-        t === 'ArrowFunctionExpression' ||
-        t === 'FunctionExpression' ||
-        t === 'FunctionDeclaration'
-      ) {
-        for (const p of node.params ?? []) collectPatternNames(p, out)
+      if (FUNCTION_NODE_TYPES.has(t) || t === 'ClassExpression') {
+        collectOwnNames(node, out)
       } else if (t === 'CatchClause') {
         collectPatternNames(node.param, out)
       } else if (t === 'ForStatement') {
         if (node.init?.type === 'VariableDeclaration') declNames(node.init)
       } else if (t === 'ForInStatement' || t === 'ForOfStatement') {
         if (node.left?.type === 'VariableDeclaration') declNames(node.left)
-      } else if (t === 'BlockStatement' || t === 'Program' || t === 'StaticBlock') {
-        const stmts = node.body ?? node.statements
+      } else if (t === 'BlockStatement' || t === 'Program' || t === 'StaticBlock' || t === 'SwitchStatement') {
+        collectBodyVars(node, out)
+        // All cases of a `switch` are one scope.
+        const stmts = t === 'SwitchStatement' ? node.cases.flatMap((c: N) => c.consequent) : (node.body ?? node.statements)
         if (Array.isArray(stmts)) {
           for (const s of stmts) {
             if (s.type === 'VariableDeclaration') declNames(s)
@@ -5680,19 +5704,15 @@ export function transformJSX_JS(
     function findIdents(node: N, parent: N | null): void {
       const nodeStart = node.start as number
       const nodeEnd = node.end as number
-      if (nodeStart >= endOffset || nodeEnd <= baseOffset) return
+      if (nodeStart >= endOffset || nodeEnd <= baseOffset || TYPE_DECLARATIONS.has(node.type)) return
       if (
         node.type === 'Identifier' &&
         propDerivedVars.has(node.name) &&
         !shadowed.has(node.name)
       ) {
         if (parent) {
-          if (parent.type === 'MemberExpression' && parent.property === node && !parent.computed) {
-            /* skip */
-          } else if (parent.type === 'VariableDeclarator' && parent.id === node) {
-            /* skip */
-          } else if (parent.type === 'Property' && parent.key === node && !parent.computed) {
-            /* skip */
+          if (parent.id === node || parent.label === node || (!parent.computed && (parent.property === node || parent.key === node))) {
+            /* A name only: a declaration, a label, a property, a key. */
           } else if (parent.type === 'Property' && parent.shorthand) {
             // Shorthand object property `{ color }` whose value is a
             // prop-derived const. The identifier is BOTH key and value, so a
@@ -5726,9 +5746,14 @@ export function transformJSX_JS(
       // component's own alias (#3815).
       const inSpan = nodeStart >= baseOffset && nodeEnd <= endOffset
       if (inSpan) collectSpanBindings(node)
+      // The value a `switch` compares is read outside of the scope of its cases.
+      const outside = node.type === 'SwitchStatement' ? node.discriminant : null
+      if (outside) findIdents(outside, node)
       const introduced = inSpan ? scopeBoundPropDerived(node).filter((n) => !shadowed.has(n)) : []
       for (const n of introduced) shadowed.add(n)
-      forEachChildFast(node, (child) => findIdents(child, node))
+      forEachChildFast(node, (child) => {
+        if (child !== outside) findIdents(child, node)
+      })
       for (const n of introduced) shadowed.delete(n)
     }
     findIdents(program, null)
@@ -6156,13 +6181,17 @@ export function transformJSX_JS(
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
-        for (const p of node.params ?? []) collectPatternNames(p, names)
+      case 'ClassExpression':
+        collectOwnNames(node, names)
         break
       case 'CatchClause':
         collectPatternNames(node.param, names)
         break
       case 'BlockStatement':
       case 'StaticBlock':
+        collectBodyVars(node, names)
+        stmtNames(node.body)
+        break
       // A `namespace` / `module` body is a lexical scope: a `const s =
       // signal()` declared in it is not in scope after it (Rust: the
       // `visit_ts_module_block` override).
@@ -9011,7 +9040,8 @@ export function transformJSX_JS(
     // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`),
     // 8 = something stands in front of it in the fragment that is the root,
     // 64 = rooted at a tag HTML shares with SVG, whose namespace is that of the
-    // parent it goes into (`TPL_PLACED`, #5285).
+    // parent it goes into (`TPL_PLACED`, #5285), 128 = one of these that is built here
+    // for a place in HTML (`isShownInHtml`): it is HTML, and the bit is for the warning.
     //
     // A KEYED root passes its key as the fourth argument and is always late: a
     // reconciler (a keyed `.map()`) or a component reading child keys decides
@@ -9021,7 +9051,9 @@ export function transformJSX_JS(
     const isLate = keyArg !== '' || (late && !isBuiltHere(node))
     // The server's first node of the component or the row is not the one of this element then.
     const isBehind = !isLate && isRootPart(node) && partsInFront(node).some(showsSomething)
-    const tplFlags = (isLate ? 1 : isBehind ? 8 : 0) | rootFlag(node)
+    const nsFlag = rootFlag(node)
+    const isHtml = !isLate && nsFlag === TPL_PLACED && isShownInHtml(node)
+    const tplFlags = (isLate ? 1 : isBehind ? 8 : 0) | (isHtml ? TPL_SHOWN_IN_HTML : nsFlag)
     const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + lateKeyArg(node)
     if (refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0) {
       return `_tpl("${escaped}", () => null${remountArg})`
@@ -9745,6 +9777,9 @@ function foreignChildrenBreakOut(node: N, tag: string, foreign: boolean): boolea
 /** `_tpl` flag: a shared-tag root built in its parent's namespace (#5285). */
 const TPL_PLACED = 64
 
+/** `_tpl` flag: a shared-tag root that is HTML. Development builds warn when it goes into an `<svg>`. */
+const TPL_SHOWN_IN_HTML = 128
+
 /**
  * The last arguments of an `__rsCollapse*` call (no binder, then the flags) when
  * the root of the baked HTML is a shared tag, by the rule of `rootFlag`: content
@@ -9972,6 +10007,12 @@ function containsJSXInExpr(node: N): boolean {
   })
 
   return found
+}
+
+/** What a function or a class expression binds for itself: its own name and its parameters. */
+function collectOwnNames(node: N, out: string[]): void {
+  collectPatternNames(node.id, out)
+  for (const p of node.params ?? []) collectPatternNames(p, out)
 }
 
 /** `var` belongs to the enclosing function even when declared in a block. */

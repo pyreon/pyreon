@@ -131,7 +131,7 @@ Run without `--yes` (or with any prompt's flag omitted) and you get an ordered s
 8. **AI tooling** — multi-select of rule files (MCP, `CLAUDE.md`, Cursor, Copilot, `AGENTS.md`).
 9. **Compat mode** — native Pyreon, or a React / Vue / Solid / Preact migration shim.
 10. **Lint** — include `@pyreon/lint` (the prompt advertises "59 Pyreon-specific rules").
-11. **Typed routes** — `<Link href>` autocompletes real route paths and rejects typos at compile time (default on).
+11. **Typed routes** — `<Link to>` autocompletes real route paths and rejects typos at compile time (default on).
 
 Cancelling at any prompt (Ctrl-C) aborts cleanly.
 
@@ -441,7 +441,7 @@ Every prompt maps to a flag, so the entire flow is scriptable. Run `--help` (or 
 | `[name]` | Positional project name (required with `--yes`) |
 | `--template <id>` | `app` / `blog` / `dashboard` / `monorepo` |
 | `--mode <id>` | `ssr-stream` / `ssr-string` / `ssg` / `spa` / `isr` |
-| `--typed-routes` / `--no-typed-routes` | Typed routes (`<Link href>` autocomplete + typo rejection); default on |
+| `--typed-routes` / `--no-typed-routes` | Typed routes (`<Link to>` autocomplete + typo rejection); default on |
 | `--adapter <id>` | `vercel` / `cloudflare` / `netlify` / `node` / `bun` / `static` |
 | `--preset <id>` | `minimal` / `standard` / `dashboard` / `full` (composes with `--with-X` / `--no-X`) |
 | `--features <csv>` | e.g. `store,query,forms` — overrides `--preset` entirely |

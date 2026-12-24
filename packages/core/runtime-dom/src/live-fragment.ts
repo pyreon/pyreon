@@ -10,6 +10,16 @@ type HydrateChild = (
   anchor: Node | null,
 ) => [Cleanup, ChildNode | null]
 
+/** What a component needs to show its content later, on the nodes the server sent for it. */
+export type HydrateWalk = [
+  /** The end of the range that starts at this mark. */
+  close: (open: Comment) => Comment | null,
+  /** This node, or the first one after it that a walk stops at. */
+  next: (node: ChildNode | null) => ChildNode | null,
+  /** Says whether a walk goes on. Gives back what was said before. */
+  walking: (on: boolean) => boolean,
+]
+
 /** A Fragment that mounts itself and updates itself later: see `compat-instance.ts`. */
 export interface LiveFragment {
   _mount?: (parent: Node, anchor: Node | null) => Cleanup
@@ -19,6 +29,7 @@ export interface LiveFragment {
     parent: Node,
     anchor: Node | null,
     hydrate: HydrateChild,
+    ...walk: HydrateWalk
   ) => [Cleanup, ChildNode | null]
 }
 

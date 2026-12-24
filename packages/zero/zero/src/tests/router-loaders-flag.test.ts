@@ -52,6 +52,7 @@ function project(files: Record<string, string>): string {
 
 const PAGE = 'export default function P() { return null }\n'
 const WITH_LOADER = `export const loader = async () => 1\n${PAGE}`
+const WITH_MIDDLEWARE = `export const middleware = () => undefined\n${PAGE}`
 
 describe('routesDeclareLoadersSync', () => {
   it('is false when no route declares a loader', () => {
@@ -77,6 +78,12 @@ describe('routesDeclareLoadersSync', () => {
     expect(routesDeclareLoadersSync(join(root, 'src/routes'), fs)).toBe(true)
   })
 
+  it('is true for middleware when a server answers the app, and only then', () => {
+    const root = project({ 'index.tsx': PAGE, 'staff.tsx': WITH_MIDDLEWARE })
+    expect(routesDeclareLoadersSync(join(root, 'src/routes'), fs, true)).toBe(true)
+    expect(routesDeclareLoadersSync(join(root, 'src/routes'), fs)).toBe(false)
+  })
+
   it('is true when the routes directory is missing (routes defined elsewhere)', () => {
     const root = project({})
     expect(routesDeclareLoadersSync(join(root, 'src/routes'), fs)).toBe(true)
@@ -96,9 +103,9 @@ describe('routesDeclareLoadersSync', () => {
 
 describe('zero plugin — __PYREON_ROUTER_LOADERS__ define', () => {
   const KEY = 'globalThis.__PYREON_ROUTER_LOADERS__'
-  async function configFor(root: string, command: 'build' | 'serve', define?: object) {
+  async function configFor(root: string, command: 'build' | 'serve', define?: object, mode: 'ssr' | 'ssg' | 'spa' = 'ssr') {
     const { zeroPlugin } = await vitePluginModulePromise
-    const plugins = zeroPlugin()
+    const plugins = zeroPlugin({ mode })
     const plugin = (Array.isArray(plugins) ? plugins[0] : plugins) as {
       config: (c: object, e: object) => Promise<{ define: Record<string, string> }>
     }
@@ -115,6 +122,11 @@ describe('zero plugin — __PYREON_ROUTER_LOADERS__ define', () => {
   it('defines true in a build whose routes declare a loader', async () => {
     const d = await configFor(project({ 'index.tsx': WITH_LOADER }), 'build')
     expect(d[KEY]).toBe('true')
+  })
+
+  it.each([['ssr', 'true'], ['ssg', 'false'], ['spa', 'false']] as const)('middleware in mode %s: defines %s', async (mode, value) => {
+    const d = await configFor(project({ 'index.tsx': WITH_MIDDLEWARE }), 'build', undefined, mode)
+    expect(d[KEY]).toBe(value)
   })
 
   it('leaves dev alone, so adding a loader mid-session needs no restart', async () => {
@@ -141,7 +153,7 @@ describe('createApp — loaders compiled out but a route has one', () => {
     ).toThrow(/__PYREON_ROUTER_LOADERS__/)
   })
 
-  it('throws for a nested loader and for a server-loader marker', () => {
+  it('throws for a nested loader, for a server-loader marker and for a middleware marker', () => {
     set(false)
     expect(() =>
       createApp({
@@ -156,6 +168,9 @@ describe('createApp — loaders compiled out but a route has one', () => {
     ).toThrow()
     expect(() =>
       createApp({ routes: [{ path: '/', component: Page, hasServerLoader: true }] }),
+    ).toThrow()
+    expect(() =>
+      createApp({ routes: [{ path: '/', component: Page, hasServerMiddleware: true }] }),
     ).toThrow()
   })
 
@@ -173,16 +188,16 @@ describe('real Vite build — the engine leaves the bundle', () => {
   // Markers minification cannot rename: `?path=` is the single-fetch query,
   // which exists only in the router's loader engine; `pendingMinMs` is read
   // only by PendingLoader, on the component side's loader render path.
-  async function bundle(value: string | undefined, withServerData = false): Promise<string> {
+  async function bundle(value: string | undefined, also?: 'serverData' | 'defineSearch' | 'lazySearch'): Promise<string> {
     const { build } = await import('vite')
     const dir = mkdtempSync(join(PKG, '.loaders-flag-'))
     dirs.push(dir)
     const entry = join(dir, 'entry.ts')
     writeFileSync(
       entry,
-      withServerData
-        ? `import { createRouter, RouterLink, RouterView, serverData } from '@pyreon/router'\nexport const r = [createRouter, RouterLink, RouterView, serverData]\n`
-        : `import { createRouter, RouterLink, RouterView } from '@pyreon/router'\nexport const r = [createRouter, RouterLink, RouterView]\n`,
+      also
+        ? `import { createRouter, Link, RouterView, ${also} } from '@pyreon/router'\nexport const r = [createRouter, Link, RouterView, ${also}]\n`
+        : `import { createRouter, Link, RouterView } from '@pyreon/router'\nexport const r = [createRouter, Link, RouterView]\n`,
     )
     const out = (await build({
       configFile: false,
@@ -221,7 +236,7 @@ describe('real Vite build — the engine leaves the bundle', () => {
   // not import it — no server loaders — does not bundle it.
   it('the single-fetch client is bundled only with serverData()', async () => {
     expect(await bundle(undefined)).not.toContain('?path=')
-    expect(await bundle(undefined, true)).toContain('?path=')
+    expect(await bundle(undefined, 'serverData')).toContain('?path=')
   }, 60_000)
 
   it('drops the engine when the flag is false', async () => {
@@ -230,5 +245,14 @@ describe('real Vite build — the engine leaves the bundle', () => {
     expect(code).toContain('strip')
     expect(code).not.toContain('?path=')
     expect(code).not.toContain('pendingMinMs')
+  }, 60_000)
+
+  // The value of a route's `search` brings the code that reads an address.
+  // `_readSearch` of @pyreon/reactivity is an external import here, so its name
+  // stays in the output.
+  it('the reading of a `search` is bundled only with defineSearch() or lazySearch()', async () => {
+    expect(await bundle(undefined)).not.toContain('_readSearch')
+    expect(await bundle(undefined, 'defineSearch')).toContain('_readSearch')
+    expect(await bundle(undefined, 'lazySearch')).toContain('_readSearch')
   }, 60_000)
 })

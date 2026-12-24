@@ -114,8 +114,13 @@ Compose primitives the same way you'd write any JSX. The tree below renders to D
 
 ```tsx
 import {
-  DocDocument, DocPage, DocSection, DocHeading, DocText,
-  DocTable, DocDivider, DocList, DocListItem,
+  DocDocument,
+  DocPage,
+  DocSection,
+  DocHeading,
+  DocText,
+  DocTable,
+  DocDivider,
 } from '@pyreon/document-primitives'
 
 function Invoice(props: { id: string; date: string; items: Item[]; total: string }) {

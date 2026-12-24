@@ -1413,7 +1413,7 @@ describe('TransitionGroup', () => {
       tag: 'ul',
       name: 'list',
       items: () => items,
-      keyFn: (it: { id: number }) => it.id,
+      by: (it: { id: number }) => it.id,
       render: (it: { id: number }) => h('li', { class: 'item' }, String(it.id)),
     } as Record<string, unknown>)
     const unmount = mount(vnode, el)
@@ -1427,7 +1427,7 @@ describe('TransitionGroup', () => {
   it('maps Vue moveClass → Pyreon moveClass (returns a VNode)', () => {
     const result = TransitionGroup({
       items: () => [{ id: 1 }],
-      keyFn: (it: { id: number }) => it.id,
+      by: (it: { id: number }) => it.id,
       render: (it: { id: number }) => h('div', null, String(it.id)),
       moveClass: 'my-move',
       enterFromClass: 'ef',

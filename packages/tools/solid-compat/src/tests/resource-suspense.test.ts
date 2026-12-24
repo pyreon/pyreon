@@ -19,6 +19,7 @@ import {
   createSignal,
   ErrorBoundary,
   hydrate,
+  lazy,
   on,
   onMount,
   render,
@@ -401,6 +402,36 @@ describe('a resource below <Suspense>, in a browser', () => {
     setShown(false)
     await settle()
     expect(plain(page.innerHTML)).toBe('<b>here</b>')
+  })
+
+  /** The texts are those of `solid-js` 1.9.21. */
+  it.each<[string, (user: Resource<User>) => VNode, string[]]>([
+    ['a component that reads a resource from above it: the resource is still asked for', (user) => jsx(() => p(user()?.name), {}), ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
+    ['a function that reads it: the same', (user) => p(() => user()?.name), ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
+    ['a lazy() component: nobody asks any more', () => jsx(lazy(() => new Promise<never>(() => {})), {}), ['<i>wait</i>', '<main><b>next</b></main>', '<main><b>next</b></main>']],
+  ])('is waited for or not, once it leaves: %s', async (_name, reads, texts) => {
+    let leave!: () => void
+    const Inner = (props: { user: Resource<User> }) => {
+      const [on, set] = createSignal(true)
+      leave = () => set(false)
+
+      return jsx('main', { children: on() ? reads(props.user) : jsx('b', { children: 'next' }) })
+    }
+    const Above = () => {
+      const from = user(20)
+
+      return within(jsx(Inner, { user: from }))
+    }
+    const stop = render(() => jsx(Above, {}), page)
+    await Promise.resolve()
+    const seen = [plain(page.innerHTML)]
+    leave()
+    await later(5)
+    seen.push(plain(page.innerHTML))
+    await later(30)
+    seen.push(plain(page.innerHTML))
+    expect(seen).toEqual(texts)
+    stop()
   })
 
   it('leaves nothing when it is removed before the answer', async () => {

@@ -10,7 +10,7 @@
  * cleanup brittle.
  */
 
-import type { VNodeChild, VNodeChildAtom } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
 import { h, Portal as CorePortal } from '@pyreon/core'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
@@ -39,9 +39,7 @@ const Component: PyreonComponent<Props> = (props) => {
   // children double-wraps safely); static children keep today's zero-cost
   // path.
   const children: VNodeChild = hasGetterProps(props, ['children'])
-    ? // The runtime resolves nested accessors (mountChild's function branch),
-      // but the VNodeChildAccessor TYPE is single-level — narrow the return.
-      () => props.children as VNodeChildAtom | VNodeChildAtom[]
+    ? () => props.children
     : props.children
 
   // The wrapper is part of the Portal's content, so everything this component

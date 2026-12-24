@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { getAmbientRequest } from '@pyreon/http'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import v8 from 'node:v8'
 import vm from 'node:vm'
@@ -7,7 +8,7 @@ import { runWithRequestContext } from '@pyreon/runtime-server'
 import { describe, expect, it } from 'vitest'
 import { createHttp } from '../client'
 import { forwardHeaders } from '../middleware'
-import { getRequest, runWithRequest } from '../server'
+import { runWithRequest } from '../server'
 import { toHttpResponse } from '../transport'
 
 /** An effect or a listener runs with the request it was created in, for `@pyreon/http` too. */
@@ -31,7 +32,7 @@ const visit = async (user: string, wrap: Wrap) => {
   return { run, end: () => (end(), done) }
 }
 
-const who = (): string => getRequest()?.headers.get('cookie') ?? 'nobody'
+const who = (): string => getAmbientRequest()?.headers.get('cookie') ?? 'nobody'
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe.each(orders)('runWithRequest %s', (_name, wrap) => {
@@ -62,7 +63,7 @@ describe.each(orders)('runWithRequest %s', (_name, wrap) => {
     await tick()
     expect(sent).toEqual(['nobody', 'nobody'])
     startup.dispose()
-    longer.stop()
+    longer.dispose()
     await anna.end()
   })
 
@@ -97,7 +98,7 @@ describe.each(orders)('runWithRequest %s', (_name, wrap) => {
     for (let i = 0; i < 5; i++) {
       const ben = await visit('ben', wrap)
       ben.run(() => {
-        requests.push(new WeakRef(getRequest()!.headers))
+        requests.push(new WeakRef(getAmbientRequest()!.headers))
         version.subscribe(() => {})
       })
       await ben.end()

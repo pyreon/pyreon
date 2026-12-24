@@ -717,9 +717,9 @@ describe('adapter build with clientOutDir === outDir (Bug A regression)', () => 
 //
 // Build-time ISR — `Adapter.revalidate(path)` triggers platform-specific
 // rebuild-on-stale. Per-platform tests assert: (a) the no-op fallback
-// when env vars are missing returns `regenerated: false`, (b) the
+// when env vars are missing returns `accepted: false`, (b) the
 // happy-path issues the right HTTP request to the platform's
-// revalidation endpoint and surfaces `regenerated: res.ok`, (c) errors
+// revalidation endpoint and surfaces `accepted: res.ok`, (c) errors
 // don't propagate (the adapter promises a structural return type).
 //
 // Test fixture: stub `globalThis.fetch` so we can assert the request
@@ -751,65 +751,65 @@ function withStubFetch<T>(
 }
 
 describe('staticAdapter.revalidate', () => {
-  it('returns regenerated:false (no platform-driven ISR for static hosts)', async () => {
+  it('returns accepted:false (no platform-driven ISR for static hosts)', async () => {
     const adapter = staticAdapter()
     const result = await adapter.revalidate?.('/about')
-    expect(result).toEqual({ regenerated: false })
+    expect(result).toEqual({ accepted: false })
   })
 })
 
 describe('nodeAdapter.revalidate', () => {
-  it('returns regenerated:false (no platform-driven ISR for self-hosted Node)', async () => {
+  it('returns accepted:false (no platform-driven ISR for self-hosted Node)', async () => {
     const adapter = nodeAdapter()
     const result = await adapter.revalidate?.('/posts/1')
-    expect(result).toEqual({ regenerated: false })
+    expect(result).toEqual({ accepted: false })
   })
 })
 
 describe('bunAdapter.revalidate', () => {
-  it('returns regenerated:false (no platform-driven ISR for self-hosted Bun)', async () => {
+  it('returns accepted:false (no platform-driven ISR for self-hosted Bun)', async () => {
     const adapter = bunAdapter()
     const result = await adapter.revalidate?.('/api/health')
-    expect(result).toEqual({ regenerated: false })
+    expect(result).toEqual({ accepted: false })
   })
 })
 
 describe('vercelAdapter.revalidate', () => {
-  it('returns regenerated:false when VERCEL_DEPLOYMENT_URL/VERCEL_REVALIDATE_TOKEN are missing', async () => {
+  it('returns accepted:false when VERCEL_DEPLOYMENT_URL/PYREON_REVALIDATE_SECRET are missing', async () => {
     // Wipe env vars to simulate no-credential setup.
     const before = {
       url: process.env.VERCEL_DEPLOYMENT_URL,
       vurl: process.env.VERCEL_URL,
-      token: process.env.VERCEL_REVALIDATE_TOKEN,
+      token: process.env.PYREON_REVALIDATE_SECRET,
     }
     delete process.env.VERCEL_DEPLOYMENT_URL
     delete process.env.VERCEL_URL
-    delete process.env.VERCEL_REVALIDATE_TOKEN
+    delete process.env.PYREON_REVALIDATE_SECRET
     try {
       const adapter = vercelAdapter()
       const result = await adapter.revalidate?.('/posts/1')
-      expect(result).toEqual({ regenerated: false })
+      expect(result).toEqual({ accepted: false })
     } finally {
       if (before.url) process.env.VERCEL_DEPLOYMENT_URL = before.url
       if (before.vurl) process.env.VERCEL_URL = before.vurl
-      if (before.token) process.env.VERCEL_REVALIDATE_TOKEN = before.token
+      if (before.token) process.env.PYREON_REVALIDATE_SECRET = before.token
     }
   })
 
-  it('issues POST to /api/_pyreon-revalidate when env vars are set, returns regenerated:true on 200', async () => {
+  it('issues POST to /api/_pyreon-revalidate when env vars are set, returns accepted:true on 200', async () => {
     const before = {
       url: process.env.VERCEL_DEPLOYMENT_URL,
-      token: process.env.VERCEL_REVALIDATE_TOKEN,
+      token: process.env.PYREON_REVALIDATE_SECRET,
     }
     process.env.VERCEL_DEPLOYMENT_URL = 'my-app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 'secret-token-123'
+    process.env.PYREON_REVALIDATE_SECRET = 'secret-token-123'
     try {
       const adapter = vercelAdapter()
       const { result, calls } = await withStubFetch(
         () => adapter.revalidate!('/posts/42'),
         () => new Response('OK', { status: 200 }),
       )
-      expect(result).toEqual({ regenerated: true })
+      expect(result).toEqual({ accepted: true })
       expect(calls).toHaveLength(1)
       // URL must (a) include https:// auto-prefix, (b) URL-encode the
       // path arg, (c) include the secret token. Asserting all three in
@@ -828,36 +828,36 @@ describe('vercelAdapter.revalidate', () => {
     } finally {
       if (before.url !== undefined) process.env.VERCEL_DEPLOYMENT_URL = before.url
       else delete process.env.VERCEL_DEPLOYMENT_URL
-      if (before.token !== undefined) process.env.VERCEL_REVALIDATE_TOKEN = before.token
-      else delete process.env.VERCEL_REVALIDATE_TOKEN
+      if (before.token !== undefined) process.env.PYREON_REVALIDATE_SECRET = before.token
+      else delete process.env.PYREON_REVALIDATE_SECRET
     }
   })
 
-  it('returns regenerated:false on platform 4xx/5xx (Vercel rejected)', async () => {
+  it('returns accepted:false on platform 4xx/5xx (Vercel rejected)', async () => {
     const before = {
       url: process.env.VERCEL_DEPLOYMENT_URL,
-      token: process.env.VERCEL_REVALIDATE_TOKEN,
+      token: process.env.PYREON_REVALIDATE_SECRET,
     }
     process.env.VERCEL_DEPLOYMENT_URL = 'my-app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 'wrong-token'
+    process.env.PYREON_REVALIDATE_SECRET = 'wrong-token'
     try {
       const adapter = vercelAdapter()
       const { result } = await withStubFetch(
         () => adapter.revalidate!('/posts/42'),
         () => new Response('Forbidden', { status: 403 }),
       )
-      expect(result).toEqual({ regenerated: false })
+      expect(result).toEqual({ accepted: false })
     } finally {
       if (before.url !== undefined) process.env.VERCEL_DEPLOYMENT_URL = before.url
       else delete process.env.VERCEL_DEPLOYMENT_URL
-      if (before.token !== undefined) process.env.VERCEL_REVALIDATE_TOKEN = before.token
-      else delete process.env.VERCEL_REVALIDATE_TOKEN
+      if (before.token !== undefined) process.env.PYREON_REVALIDATE_SECRET = before.token
+      else delete process.env.PYREON_REVALIDATE_SECRET
     }
   })
 })
 
 describe('cloudflareAdapter.revalidate', () => {
-  it('returns regenerated:false when env vars are missing', async () => {
+  it('returns accepted:false when env vars are missing', async () => {
     const before = {
       zone: process.env.CLOUDFLARE_ZONE_ID,
       token: process.env.CLOUDFLARE_API_TOKEN,
@@ -869,7 +869,7 @@ describe('cloudflareAdapter.revalidate', () => {
     try {
       const adapter = cloudflareAdapter()
       const result = await adapter.revalidate?.('/about')
-      expect(result).toEqual({ regenerated: false })
+      expect(result).toEqual({ accepted: false })
     } finally {
       if (before.zone) process.env.CLOUDFLARE_ZONE_ID = before.zone
       if (before.token) process.env.CLOUDFLARE_API_TOKEN = before.token
@@ -892,7 +892,7 @@ describe('cloudflareAdapter.revalidate', () => {
         () => adapter.revalidate!('/blog/welcome'),
         () => new Response('{"success":true}', { status: 200 }),
       )
-      expect(result).toEqual({ regenerated: true })
+      expect(result).toEqual({ accepted: true })
       expect(calls).toHaveLength(1)
       // URL must hit the zone-specific purge_cache endpoint.
       expect(calls[0]?.url).toBe(
@@ -918,13 +918,13 @@ describe('cloudflareAdapter.revalidate', () => {
 })
 
 describe('netlifyAdapter.revalidate', () => {
-  it('returns regenerated:false when NETLIFY_BUILD_HOOK_URL is missing', async () => {
+  it('returns accepted:false when NETLIFY_BUILD_HOOK_URL is missing', async () => {
     const before = process.env.NETLIFY_BUILD_HOOK_URL
     delete process.env.NETLIFY_BUILD_HOOK_URL
     try {
       const adapter = netlifyAdapter()
       const result = await adapter.revalidate?.('/posts/42')
-      expect(result).toEqual({ regenerated: false })
+      expect(result).toEqual({ accepted: false })
     } finally {
       if (before) process.env.NETLIFY_BUILD_HOOK_URL = before
     }
@@ -939,7 +939,7 @@ describe('netlifyAdapter.revalidate', () => {
         () => adapter.revalidate!('/posts/42'),
         () => new Response(null, { status: 200 }),
       )
-      expect(result).toEqual({ regenerated: true })
+      expect(result).toEqual({ accepted: true })
       expect(calls).toHaveLength(1)
       // Must (a) hit the configured hook URL, (b) URL-encode the path
       // inside the trigger_title query param so deploy-log entries
@@ -1170,7 +1170,7 @@ describe('static / node / bun adapters — SSG mode no-op (PR J)', () => {
 // ─── M2.4 — adapter env-var warnings in production ──────────────────────────
 //
 // Pre-M2.4 the env-var-missing warn was DEV-gated, so production silently
-// returned `{ regenerated: false }` when a CMS triggered `revalidate(path)`.
+// returned `{ accepted: false }` when a CMS triggered `revalidate(path)`.
 // M2.4 makes the warning fire regardless of NODE_ENV, deduped per process
 // per `(adapterName + missingVarSet)` combination.
 //
@@ -1206,20 +1206,20 @@ describe('warnMissingEnv (M2.4)', () => {
     const before = {
       url: process.env.VERCEL_DEPLOYMENT_URL,
       vurl: process.env.VERCEL_URL,
-      token: process.env.VERCEL_REVALIDATE_TOKEN,
+      token: process.env.PYREON_REVALIDATE_SECRET,
     }
     delete process.env.VERCEL_DEPLOYMENT_URL
     delete process.env.VERCEL_URL
-    delete process.env.VERCEL_REVALIDATE_TOKEN
+    delete process.env.PYREON_REVALIDATE_SECRET
     try {
       const adapter = vercelAdapter()
       await adapter.revalidate?.('/posts/1')
       expect(warnCalls.some((c) => c.includes('[Pyreon] vercelAdapter.revalidate()'))).toBe(true)
-      expect(warnCalls.some((c) => c.includes('VERCEL_REVALIDATE_TOKEN'))).toBe(true)
+      expect(warnCalls.some((c) => c.includes('PYREON_REVALIDATE_SECRET'))).toBe(true)
     } finally {
       if (before.url) process.env.VERCEL_DEPLOYMENT_URL = before.url
       if (before.vurl) process.env.VERCEL_URL = before.vurl
-      if (before.token) process.env.VERCEL_REVALIDATE_TOKEN = before.token
+      if (before.token) process.env.PYREON_REVALIDATE_SECRET = before.token
     }
   })
 
@@ -1264,13 +1264,13 @@ describe('warnMissingEnv (M2.4)', () => {
     }
   })
 
-  it('returns regenerated:false (revalidation cannot succeed without env)', async () => {
+  it('returns accepted:false (revalidation cannot succeed without env)', async () => {
     const before = process.env.NETLIFY_BUILD_HOOK_URL
     delete process.env.NETLIFY_BUILD_HOOK_URL
     try {
       const adapter = netlifyAdapter()
       const result = await adapter.revalidate?.('/anything')
-      expect(result).toEqual({ regenerated: false })
+      expect(result).toEqual({ accepted: false })
     } finally {
       if (before) process.env.NETLIFY_BUILD_HOOK_URL = before
     }

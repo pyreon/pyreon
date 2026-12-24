@@ -9,8 +9,8 @@ import type { RouteRecord } from '@pyreon/router'
 import { RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { createHandler, currentRequest, keepCacheFront } from '@pyreon/server'
-import { compressionMiddleware } from '../compression'
+import { _withHandlerScope } from '@pyreon/runtime-server/internal'
+import { createHandler, currentRequest, wrapServer } from '@pyreon/server'
 import { createServer } from '../entry-server'
 import { createISRHandler, type ISRCacheEntry, type ISRStore } from '../isr'
 
@@ -42,12 +42,14 @@ const routes = (): RouteRecord[] => [
 const App = () => h('main', null, h(RouterView, null))
 /** What the app says about its pages: nothing here keeps a page out of a cache but the page itself. */
 const shared: Middleware = (ctx) => ctx.headers.set('Cache-Control', 'public, max-age=60')
+/** The same from the cache, for a function that hides the middleware: a page behind that is not stored at all. */
+const asShared = (res: Response) => new Response(res.body, { status: res.status, headers: { ...Object.fromEntries(res.headers), 'cache-control': 'public, max-age=60' } })
 
 const ENTRIES: Array<[string, (middleware?: Middleware[]) => Handler]> = [
-  ['createHandler, string', (middleware = [shared]) => createHandler({ App, routes: routes(), mode: 'string', middleware })],
-  ['createHandler, stream', (middleware = [shared]) => createHandler({ App, routes: routes(), mode: 'stream', middleware })],
-  ['createServer, string', (middleware = [shared]) => createServer({ routes: routes(), middleware, config: { mode: 'ssr', ssr: { mode: 'string' } } })],
-  ['createServer, stream', (middleware = [shared]) => createServer({ routes: routes(), middleware, config: { mode: 'ssr', ssr: { mode: 'stream' } } })],
+  ['createHandler, string', (middleware = []) => createHandler({ App, routes: routes(), mode: 'string', middleware })],
+  ['createHandler, stream', (middleware = []) => createHandler({ App, routes: routes(), mode: 'stream', middleware })],
+  ['createServer, string', (middleware = []) => createServer({ routes: routes(), middleware, config: { mode: 'ssr', ssr: { mode: 'string' } } })],
+  ['createServer, stream', (middleware = []) => createServer({ routes: routes(), middleware, config: { mode: 'ssr', ssr: { mode: 'stream' } } })],
 ]
 
 /** At most `max` at once; the one that ends starts the next, in its own async context. */
@@ -108,10 +110,10 @@ const FUNCTIONS: Array<[string, (handler: Handler) => Handler, boolean]> = [
   ['a limiter, copies', (handler) => limited(handler, copy), true],
   ['a loop, copies', elsewhere, true],
   ['a request of its own', (handler) => (req) => handler(new Request(req.url, { headers: { 'x-visitor': req.headers.get('x-visitor') ?? '' } })), false],
-  ['keepCacheFront, the same request', (handler) => keepCacheFront((req) => handler(req), handler), true],
-  ['keepCacheFront, a limiter', (handler) => keepCacheFront(limited(handler), handler), true],
-  ['keepCacheFront, copies', (handler) => keepCacheFront((req) => handler(copy(req)), handler), false],
-  ['keepCacheFront, a limiter, copies', (handler) => keepCacheFront(limited(handler, copy), handler), false],
+  ['wrapServer, the same request', (handler) => wrapServer(handler, (req) => handler(req)), true],
+  ['wrapServer, a limiter', (handler) => wrapServer(handler, limited(handler)), true],
+  ['wrapServer, copies', (handler) => wrapServer(handler, (req) => handler(copy(req))), false],
+  ['wrapServer, a limiter, copies', (handler) => wrapServer(handler, limited(handler, copy)), false],
 ]
 
 function memory() {
@@ -136,11 +138,16 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
-describe.each(ENTRIES)('a cache around %s', (_entry, make) => {
-  describe.each(FUNCTIONS)('through a function that hands on: %s', (_function, wrap, stores) => {
+/** A server has one page cache, so `createISRHandler` takes no server itself, only a function that calls one. */
+const functionsFor = (entry: string) => FUNCTIONS.filter(([name]) => entry.startsWith('createHandler') || !(name === 'none' || name.startsWith('wrapServer')))
+
+describe.each(ENTRIES)('a cache around %s', (entry, make) => {
+  describe.each(functionsFor(entry))('through a function that hands on: %s', (name, wrap, stores) => {
+    const middleware = name === 'none' || name.startsWith('wrapServer') ? [shared] : []
+
     it.each(['early', 'late'])('every visitor gets their own page, one after the other (read %s)', async (when) => {
       const { held, store } = memory()
-      const server = createISRHandler(wrap(make()), { revalidate: 60, store })
+      const server = createISRHandler(wrap(make(middleware)), { revalidate: 60, store, responseFilter: asShared })
 
       for (const name of ['ann', 'ben', 'ann']) {
         const page = await visit(server, `/mine/${when}/1`, name)
@@ -156,7 +163,7 @@ describe.each(ENTRIES)('a cache around %s', (_entry, make) => {
 
     it('200 visitors at once', async () => {
       const { held, store } = memory()
-      const server = createISRHandler(wrap(make()), { revalidate: 60, store })
+      const server = createISRHandler(wrap(make(middleware)), { revalidate: 60, store, responseFilter: asShared })
       const when = (i: number) => (i % 4 < 2 ? 'early' : 'late')
       const visits = Array.from({ length: 200 }, (_, i) =>
         i % 2 === 0 ? { path: `/mine/${when(i)}/${i % 20}`, shown: `v${i}` } : { path: `/all/${when(i)}/${i % 20}`, shown: 'same' },
@@ -207,7 +214,7 @@ describe('what a cache makes of an answer it cannot place', () => {
 
   it('says once, in development, that the pages are not stored', async () => {
     const handler = make()
-    const server = createISRHandler(keepCacheFront((req) => handler(copy(req)), handler), { revalidate: 60 })
+    const server = createISRHandler(wrapServer(handler, (req) => handler(copy(req))), { revalidate: 60 })
     for (let i = 0; i < 3; i++) await visit(server, '/all/early/1', 'ann')
 
     expect(warn.mock.calls.filter(([text]) => String(text).includes('without giving its Request to the handler'))).toHaveLength(1)
@@ -263,9 +270,11 @@ describe('what a cache makes of an answer it cannot place', () => {
   })
 
   it('two caches around one handler both keep out what one visitor got', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const [outer, inner] = [memory(), memory()]
     const handler = make()
-    const server = createISRHandler(createISRHandler(limited(handler, copy), { revalidate: 60, store: inner.store }), { revalidate: 60, store: outer.store })
+    const cached = createISRHandler(limited(handler, copy), { revalidate: 60, store: inner.store })
+    const server = createISRHandler((req) => cached(req), { revalidate: 60, store: outer.store })
     const names = Array.from({ length: 20 }, (_, i) => `v${i}`)
     const pages = await Promise.all(names.map((name) => visit(server, '/mine/late/1', name)))
     expect(pages.map(({ shown }) => shown)).toEqual(names)
@@ -273,27 +282,28 @@ describe('what a cache makes of an answer it cannot place', () => {
 
     await visit(server, '/all/late/1', 'ann')
     expect([outer.held.size, inner.held.size]).toEqual([1, 1])
+    // One of the two is too much, and the outer one says so.
+    expect(said).toHaveBeenCalledTimes(1)
 
     // What the inner one cannot place, the outer one cannot either.
     const own: Handler = (req) => handler(new Request(req.url, { headers: { 'x-visitor': req.headers.get('x-visitor')! } }))
-    const unplaced = createISRHandler(createISRHandler(own, { revalidate: 60, store: inner.store }), { revalidate: 60, store: outer.store })
+    const cachedOwn = createISRHandler(own, { revalidate: 60, store: inner.store })
+    const unplaced = createISRHandler((req) => cachedOwn(req), { revalidate: 60, store: outer.store })
     for (const name of ['ann', 'ben']) expect((await visit(unplaced, '/mine/late/2', name)).shown).toBe(name)
     expect([outer.held.size, inner.held.size]).toEqual([1, 1])
   })
 
   it('hears every handler that a function asks for one page, also with a copy it makes later', async () => {
     let busy = false
-    // Answers before anything renders, so it says nothing of the visitor.
-    const handler = make([
-      shared,
-      async () => {
-        if (!busy) return undefined
-        busy = false
-        await sleep(10)
+    const page = make()
+    // Opens the request as every handler does, and answers before anything renders: it says nothing of the visitor.
+    const handler = _withHandlerScope(async (req) => {
+      if (!busy) return page(req)
+      busy = false
+      await sleep(10)
 
-        return new Response('busy', { status: 503 })
-      },
-    ])
+      return new Response('busy', { status: 503 })
+    })
     const queue = elsewhere(handler)
     const again: Handler = async (req) => {
       const res = await handler(req)
@@ -369,29 +379,48 @@ describe('what a cache makes of an answer it cannot place', () => {
   })
 })
 
-describe('a compressed page', () => {
-  const gunzip = (bytes: ArrayBuffer) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+const gunzip = (bytes: ArrayBuffer) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
 
-  it.each(
-    ENTRIES.flatMap(([entry, make]) =>
-      [
-        ['the same request', (handler: Handler): Handler => (req) => handler(req)] as const,
-        ['a copy', (handler: Handler): Handler => (req) => handler(copy(req))] as const,
-      ].map(([name, wrap]) => [`${entry}, ${name}`, make, wrap] as const),
-    ),
-  )('is handed on as it is, and not stored: %s', async (_name, make, wrap) => {
-    const { held, store } = memory()
-    const server = createISRHandler(wrap(make([shared, compressionMiddleware({ threshold: 0 })])), { revalidate: 60, store })
+describe('the default compression, with a cache around a function that calls the server', () => {
+  const browser = { 'accept-encoding': 'gzip' }
+  const page = (renders: () => string, mode: 'string' | 'stream'): Handler =>
+    createServer({
+      // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the address it asks for has a route
+      routes: [{ path: '/page', component: show(renders) }],
+      config: { mode: 'ssr', ssr: { mode }, compression: { threshold: 0 } },
+    })
+  const ask = async (server: Handler, headers: Record<string, string> = browser) => {
+    const res = await server(new Request('http://x/page', { headers }))
+    const encoding = res.headers.get('content-encoding')
+    const bytes = await res.arrayBuffer()
+    const text = encoding === 'gzip' ? await gunzip(bytes) : new TextDecoder().decode(bytes)
+    expect(text.replace(/<!--.*?-->/g, '')).toContain('«same»')
 
-    for (let i = 0; i < 2; i++) {
-      const res = await server(new Request('http://x/all/early/1', { headers: { 'accept-encoding': 'gzip' } }))
-      expect([res.headers.get('x-isr-cache'), res.headers.get('content-encoding')]).toEqual(['BYPASS', 'gzip'])
-      expect((await gunzip(await res.arrayBuffer())).replace(/<!--.*?-->/g, '')).toContain('«same»')
-    }
-    expect(held.size).toBe(0)
-    expect(warn.mock.calls.filter(([text]) => String(text).includes('returns compressed pages'))).toHaveLength(1)
+    return [res.headers.get('x-isr-cache'), encoding]
+  }
 
-    // One that is not compressed is a page like any other.
-    expect(await visit(server, '/all/early/1', 'ann')).toMatchObject({ shown: 'same', cache: 'MISS' })
+  describe.each(['string', 'stream'] as const)('mode %s', (mode) => {
+    it.each(functionsFor('createServer'))('a page is rendered once and stored as it is, through: %s', async (_name, wrap, stores) => {
+      const renders = vi.fn(() => 'same')
+      const server = createISRHandler(wrap(page(renders, mode)), { revalidate: 60, store: memory().store, responseFilter: asShared })
+
+      expect([await ask(server), await ask(server)]).toEqual((stores ? ['MISS', 'HIT'] : ['BYPASS', 'BYPASS']).map((cache) => [cache, null]))
+      expect(renders).toHaveBeenCalledTimes(stores ? 1 : 2)
+      expect(warn.mock.calls.flat().join()).not.toContain('returns compressed pages')
+    })
+  })
+
+  it('a function that makes a request of its own: not stored, and the message says what to do', async () => {
+    const handler = page(() => 'same', 'string')
+    const server = createISRHandler((req) => handler(new Request(req.url, { headers: browser })), { revalidate: 60, store: memory().store })
+
+    expect([await ask(server), await ask(server)]).toEqual([['BYPASS', 'gzip'], ['BYPASS', 'gzip']])
+    const said = warn.mock.calls.flat().filter((text) => String(text).includes('not stored'))
+    expect(said).toEqual([expect.stringMatching(/without giving its Request to the handler.*Pass on the Request the function gets/)])
+  })
+
+  it('only the cache itself says that it waits: a header of the visitor changes nothing', async () => {
+    const headers = { ...browser, 'x-pyreon-render': crypto.randomUUID() }
+    expect(await ask(page(() => 'same', 'string'), headers)).toEqual([null, 'gzip'])
   })
 })

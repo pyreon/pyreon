@@ -839,16 +839,16 @@ const REACT_SPECIFIERS: Record<string, SpecifierPlan> = {
   hydrateRoot: { kind: 'same', from: '@pyreon/runtime-dom' },
   useNavigate: { kind: 'same', from: '@pyreon/router' },
   useParams: { kind: 'same', from: '@pyreon/router' },
+  Link: { kind: 'same', from: '@pyreon/router' },
   // Renamed.
-  Link: { kind: 'rename', name: 'RouterLink', from: '@pyreon/router' },
-  NavLink: { kind: 'rename', name: 'RouterLink', from: '@pyreon/router' },
+  NavLink: { kind: 'rename', name: 'Link', from: '@pyreon/router' },
   Outlet: { kind: 'rename', name: 'RouterView', from: '@pyreon/router' },
 }
 
 /** Why a React export without a plan is left alone. */
 const UNSUPPORTED_REASONS: Record<string, string> = {
   useSearchParams:
-    "Pyreon's useSearchParams() returns [get accessor, set(updates)] rather than React Router's [URLSearchParams, setter]",
+    'Pyreon has no useSearchParams(); declare the `search` of the route, read it with useSearch() from @pyreon/router and write a key with useUrlState(search) from @pyreon/url-state',
   useLocation: 'Pyreon has no useLocation(); read the current route from useRoute()()',
 }
 
@@ -1835,8 +1835,8 @@ class ReactMigrator {
         if (name === 'NavLink' && ts.isJsxOpeningLikeElement(id.parent)) {
           this.note(
             id.parent,
-            'NavLink → RouterLink: RouterLink sets an active class itself; a className/style FUNCTION prop is not supported.',
-            '<RouterLink to="…" activeClass="active">',
+            'NavLink → Link: Link sets an active class itself; a className/style FUNCTION prop is not supported.',
+            '<Link to="…" activeClass="active">',
           )
         }
       }

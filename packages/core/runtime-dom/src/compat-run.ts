@@ -16,7 +16,7 @@ import {
   _requestOwner,
   type RunCapture,
 } from '@pyreon/reactivity/internal'
-import type { CompatInstance } from './compat-instance'
+import { ANSWER, type CompatInstance } from './compat-instance'
 import { runMountHooks, runUnmountHooks } from './mount'
 
 /** One run of a component the framework mounted: what its body made, and the props it read. */
@@ -80,7 +80,10 @@ function follow(x: CompatInstance, own: OwnRun): { dispose(): void } {
   return runUntracked(() =>
     _effectOwned(() => {
       const now = new Map([...seen.keys()].map((key) => [key, Reflect.get(x.props, key) as unknown]))
-      const changed = [...now].filter(([key, value]) => !Object.is(seen.get(key), value) && !makesNew(key, value))
+      // Children that the body took apart are the same position with other children.
+      const changed = [...now].filter(
+        ([key, value]) => (value as { taken?: boolean } | null)?.taken || (!Object.is(seen.get(key), value) && !makesNew(key, value)),
+      )
       seen = now
       if (!changed.length) return
       if (process.env.NODE_ENV !== 'production' && own.signals) {
@@ -155,8 +158,10 @@ function runGiven(x: CompatInstance): { err: unknown } | undefined {
 
 /** Run the body: `x.out` is what it gave. Gives back what it threw. */
 export function run(x: CompatInstance): { err: unknown } | undefined {
-  const { track } = x
+  const { track, wait } = x
+  x.wait = undefined
   x.effects = []
+  if (x.asked.some((state) => state !== ANSWER)) x.asks &&= []
   x.asked = []
   x.kept = x.waits = false
   // A copy per render, as the original has: closures keep the props they saw.
@@ -164,6 +169,8 @@ export function run(x: CompatInstance): { err: unknown } | undefined {
   const error = x.given
     ? runGiven(x)
     : tracked(x, () => x.render(x, { ...x.props }), { inner: null, cleanups: null })
+  // After the body: when that one waits as well, the fallback stays.
+  wait?.()
   if (x.kept && track) {
     x.track?.dispose()
     x.track = track
@@ -213,7 +220,7 @@ export function startHooks(x: CompatInstance): void {
   if (process.env.NODE_ENV !== 'production' && starts.mount && x.type) _devCountStart(x, x.type)
   const ends = starts.mount && runMountHooks(starts.mount, scope, name)
   const stop = (): void => {
-    scope.stop()
+    scope.dispose()
     runUnmountHooks(starts.unmount, name)
     runUnmountHooks(ends, name)
   }

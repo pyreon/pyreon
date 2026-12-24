@@ -74,7 +74,17 @@
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^",
     "@pyreon/zero": "workspace:^",
+    "katex": ">=0.15.0",
+    "mermaid": ">=10.0.0",
     "vite": "^8.3.8"
+  },
+  "peerDependenciesMeta": {
+    "katex": {
+      "optional": true
+    },
+    "mermaid": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@pyreon/head": "workspace:^",

@@ -12,6 +12,8 @@ const DEFAULT_EVENTS: readonly string[] = [
 ]
 
 export interface UseIdleOptions {
+  /** Milliseconds without activity before going idle (default `60_000`). */
+  timeoutMs?: number
   /** DOM events (on `document`) that count as activity. Defaults to pointer / key / scroll. */
   events?: readonly string[]
   /** Start in the idle state before any timer elapses (default `false`). */
@@ -29,19 +31,16 @@ export interface UseIdleOptions {
  * SSR-safe (the listeners register in `onMount`, so the server just holds the
  * initial state).
  *
- * @param timeoutMs - inactivity window before going idle (default 60000)
- *
  * @example
  * ```tsx
- * const idle = useIdle(30_000)
+ * const idle = useIdle({ timeoutMs: 30_000 })
  * effect(() => { if (idle()) showAwayBanner() })
  * ```
  */
-export function useIdle(timeoutMs = 60_000, options?: UseIdleOptions): () => boolean {
-  const idle = signal(options?.initialState ?? false)
+export function useIdle({ timeoutMs = 60_000, events = DEFAULT_EVENTS, initialState = false }: UseIdleOptions = {}): () => boolean {
+  const idle = signal(initialState)
 
   onMount(() => {
-    const events = options?.events ?? DEFAULT_EVENTS
     // Initialized straight away, so `clearTimeout(timer)` is always valid (no
     // `| undefined` guard needed) and the idle countdown starts on mount.
     let timer = setTimeout(() => idle.set(true), timeoutMs)

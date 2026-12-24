@@ -171,8 +171,7 @@ import type {
   CoreContextValue,
   HTMLElementAttrs, HTMLTagAttrsByTag, HTMLTags, HTMLTextTags,
   IsEmpty,
-  PyreonUIProps, ThemeMode, ThemeModeInput,
-  Render,
+  PyreonUIProps, Render,
 } from '@pyreon/ui-core'
 ```
 

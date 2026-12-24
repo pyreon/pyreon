@@ -58,9 +58,9 @@ import {
 |---|---|
 | `@pyreon/store` | `defineStore`, `signal`, `computed`, `effect`, `batch`, `addStorePlugin`, `resetStore`, `resetAllStores` |
 | `@pyreon/form` | `useForm`, `useField`, `useFieldArray`, `useFormContext`, `useFormState`, `useWatch`, `FormProvider` |
-| `@pyreon/validation` | `zodSchema`, `zodField`, `SchemaAdapter`, `ValidationIssue` |
+| `@pyreon/validation` | `zodSchema`, `zodField`, `SchemaAdapter`, `FieldIssue` |
 | `@pyreon/query` | `QueryClient`, `QueryClientProvider`, `useQuery`, `useMutation`, `useInfiniteQuery`, `useIsFetching`, `useIsMutating`, `useQueryClient` |
-| `@pyreon/table` | `useTable`, `flexRender` |
+| `@pyreon/table` | `useTable`, `controlled`, `flexRender` |
 | `@pyreon/virtual` | `useVirtualizer`, `useWindowVirtualizer` |
 | `@pyreon/i18n` | `createI18n`, `I18nProvider`, `useI18n`, `Trans` |
 | `@pyreon/feature` | `defineFeature`, `reference` |
@@ -74,7 +74,7 @@ import {
 | `@pyreon/code` | `createEditor`, `CodeEditor`, `DiffEditor`, `TabbedEditor` |
 | `@pyreon/rx` | `rx` (namespace — filter/map/pipe/debounce/throttle/… 37 fns) |
 | `@pyreon/toast` | `toast`, `Toaster` |
-| `@pyreon/url-state` | `useUrlState`, `setUrlRouter` |
+| `@pyreon/url-state` | `useUrlState` |
 | `@pyreon/dnd` | `useDraggable`, `useDroppable`, `useSortable`, `useFileDrop`, `useDragMonitor` |
 | `@pyreon/document` | `createDocument`, `render`, `download`, `isDocNode`, `registerRenderer`, `unregisterRenderer` (builder + render API; format chunks stay lazy) |
 

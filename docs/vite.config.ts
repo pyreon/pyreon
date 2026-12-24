@@ -106,6 +106,8 @@ export default defineConfig({
     // short-cached CSS from the critical path.
     zero({
       mode: 'ssg',
+      // /products/atlas shows this page in an iframe (src/site/demos/DemoAtlas.tsx).
+      routeRules: { '/demos/atlas/**': { frame: 'same-origin' } },
       font: {
         google: [
           'Space Grotesk:wght@400;500;600;700',

@@ -7,30 +7,9 @@
  */
 import { provide } from '@pyreon/core'
 import { _markPerVisitor } from '@pyreon/runtime-server/internal'
+import { _registerFrameworkLocal, carriesVisitorData } from './framework-locals'
 import { type IslandLocals, IslandLocalsCtx, type RequestLocals, RequestLocalsCtx } from './middleware'
 import { SERVER_ISLAND_MINT } from './server-island'
-
-/**
- * Keys the framework itself writes into `ctx.locals` with no visitor data in
- * them (a CSP nonce, an island signing helper, a routing flag), with an
- * optional predicate saying when the value DOES carry visitor data. Every
- * other key counts. Registry-keyed on `globalThis`: two copies of this module
- * (see `RequestLocalsCtx`) must agree. Its size is the fixed set of framework
- * keys; an unregistered key can only over-mark, never leak.
- */
-const _frameworkLocals: Map<PropertyKey, ((value: unknown) => boolean) | null> = ((
-  globalThis as unknown as Record<symbol, Map<PropertyKey, ((value: unknown) => boolean) | null> | undefined>
-)[Symbol.for('pyreon.server.frameworkLocals')] ??= new Map())
-
-/**
- * @internal Register a key the framework writes into `ctx.locals`. Without
- * `carriesVisitorData`, its value never makes a request per-visitor; with it,
- * the value does exactly when `valueCarriesVisitorData` says so (zero's session: when its
- * verified data is not empty).
- */
-export function _registerFrameworkLocal(key: PropertyKey, valueCarriesVisitorData?: (value: unknown) => boolean): void {
-  _frameworkLocals.set(key, valueCarriesVisitorData ?? null)
-}
 
 // A CSP nonce and the island signing helper carry no visitor data.
 _registerFrameworkLocal('cspNonce')
@@ -40,7 +19,7 @@ _registerFrameworkLocal(SERVER_ISLAND_MINT)
  * @internal A fresh `ctx.locals`: a plain object. In dev it also carries a
  * non-enumerable `remoteAddress` accessor, because zero set the socket address
  * there before 0.56 (it is `remoteAddress(req)` now): a custom rate-limit
- * `keyFn` still reading it would silently put every caller in one bucket.
+ * `key` still reading it would silently put every caller in one bucket.
  * Reading it warns once and returns `undefined`; assigning it defines an
  * ordinary key. Non-enumerable, so it is never in the page's snapshot and
  * never counts as visitor data. Production has no such property.
@@ -63,7 +42,7 @@ function defineRemovedRemoteAddress(locals: RequestLocals): void {
         _warnedRemoteAddress = true
         console.warn(
           '[Pyreon] ctx.locals.remoteAddress is no longer set: read the socket address with remoteAddress(ctx.req) ' +
-            'from @pyreon/server. It reads undefined here, so a rate-limit keyFn built on it puts every caller in one bucket.',
+            'from @pyreon/server. It reads undefined here, so a rate-limit `key` built on it puts every caller in one bucket.',
         )
       }
 
@@ -73,15 +52,6 @@ function defineRemovedRemoteAddress(locals: RequestLocals): void {
       Object.defineProperty(locals, 'remoteAddress', { value, writable: true, enumerable: true, configurable: true })
     },
   })
-}
-
-/** Does `value` under `key` carry visitor data (see `provideRequestLocals`)? */
-function carriesVisitorData(key: PropertyKey, value: unknown): boolean {
-  if (value === undefined || value === null) return false
-  if (!_frameworkLocals.has(key)) return true
-  const predicate = _frameworkLocals.get(key)
-
-  return predicate !== null && predicate !== undefined && predicate(value)
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { VNode } from '@pyreon/core'
-import { splitProps } from '@pyreon/core'
+import { nativeCompat, splitProps } from '@pyreon/core'
 import type { CSSProperties, TransitionCallbacks } from '../types'
 import CollapseRenderer from './CollapseRenderer'
 import GroupRenderer from './GroupRenderer'
@@ -14,9 +14,9 @@ const KINETIC_KEYS = new Set([
   'show',
   'appear',
   'unmount',
-  'timeout',
+  'timeoutMs',
   'transition',
-  'interval',
+  'intervalMs',
   'reverseLeave',
   'onEnter',
   'onAfterEnter',
@@ -32,6 +32,9 @@ const KINETIC_KEYS = new Set([
 const createKineticComponent = <Tag extends string, Mode extends KineticMode = 'transition'>(
   config: KineticConfig,
 ): KineticComponent<Tag, Mode> => {
+  // The runs of the body: one, but for rows in a React or Preact app (see below).
+  let runs = 0
+
   const Component = (props: Record<string, unknown>): VNode | null => {
     // Separate kinetic-specific props from HTML pass-through props.
     // MUST use splitProps (descriptor-preserving) — a plain
@@ -72,23 +75,23 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
     // wires up. There is no later use for a newer value, so a live read would
     // be misleading rather than useful.
     //
-    // `interval` / `reverseLeave` are consumed by StaggerRenderer's `.map()`
-    // over an ALREADY-RESOLVED child array, baking `--kinetic-delay` into each
+    // `intervalMs` / `reverseLeave` are consumed by StaggerRenderer's `.map()`
+    // over an ALREADY-RESOLVED child array, baking `--pyreon-kinetic-delay` into each
     // child's static style object. Making them live would require a
     // function-valued `style` on children that may be COMPONENTS — changing
     // what `props.style` is for the child, to track a value nobody drives from
     // a signal over a static child list.
     const appearAtMount = readLive<boolean>(kineticProps, 'appear')
-    const intervalAtMount = readLive<number>(kineticProps, 'interval')
+    const intervalAtMount = readLive<number>(kineticProps, 'intervalMs')
     const reverseLeaveAtMount = readLive<boolean>(kineticProps, 'reverseLeave')
 
     // LIVE. Each is consumed once per animation CYCLE, long after setup:
-    // `timeout` arms the animation-end deadline, `transition` is written to
+    // `timeoutMs` arms the animation-end deadline, `transition` is written to
     // `style.transition` on every stage change, `unmount` is consulted by
     // `<Show>`'s fallback on every hide. The renderers resolve them at their
     // own point of use (`resolveLive`), so a plain value from the chain config
     // still works unchanged.
-    const timeoutLive = () => readLiveValue<number>(kineticProps, 'timeout')
+    const timeoutLive = () => readLiveValue<number>(kineticProps, 'timeoutMs')
     const transitionLive = () => readLiveValue<string>(kineticProps, 'transition')
     const unmountLive = () => readLiveValue<boolean>(kineticProps, 'unmount')
 
@@ -132,7 +135,7 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
           htmlProps={restHtml}
           show={showAccessor}
           appear={appearAtMount}
-          timeout={timeoutLive}
+          timeoutMs={timeoutLive}
           transition={transitionLive}
           callbacks={callbacks}
         >
@@ -144,12 +147,13 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
     if (config.mode === 'stagger') {
       return (
         <StaggerRenderer
+          key={runs++}
           config={config}
           htmlProps={restHtml}
           show={showAccessor}
           appear={appearAtMount}
-          timeout={timeoutLive}
-          interval={intervalAtMount}
+          timeoutMs={timeoutLive}
+          intervalMs={intervalAtMount}
           reverseLeave={reverseLeaveAtMount}
           callbacks={callbacks}
         >
@@ -161,10 +165,11 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
     if (config.mode === 'group') {
       return (
         <GroupRenderer
+          key={runs++}
           config={config}
           htmlProps={restHtml}
           appear={appearAtMount}
-          timeout={timeoutLive}
+          timeoutMs={timeoutLive}
           callbacks={callbacks}
         >
           {children as VNode[]}
@@ -180,7 +185,7 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
         show={showAccessor}
         appear={appearAtMount}
         unmount={unmountLive}
-        timeout={timeoutLive}
+        timeoutMs={timeoutLive}
         callbacks={callbacks}
       >
         {children as VNode | VNode[]}
@@ -190,8 +195,15 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
 
   Component.displayName = `kinetic(${config.tag})`
 
+  // A React or Preact app runs the body of an unmarked component again with each
+  // render. A marked one is set up once and its props change, so it can animate:
+  // that is right for a single element, whose content stays a live position. The
+  // rows of a stagger and of a group are taken apart, and only another run of the
+  // body gives them the children of now: they are built again there (`key`).
+  const takesRowsApart = config.mode === 'stagger' || config.mode === 'group'
+
   // Immutable chain methods — each returns a new component with merged config.
-  return Object.assign(Component, {
+  return Object.assign(takesRowsApart ? Component : nativeCompat(Component), {
     preset: (preset: Record<string, unknown>) =>
       createKineticComponent<Tag, Mode>({
         ...config,
@@ -248,7 +260,7 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
         ...opts,
       }),
 
-    stagger: (opts?: { interval?: number; reverseLeave?: boolean }) =>
+    stagger: (opts?: { intervalMs?: number; reverseLeave?: boolean }) =>
       createKineticComponent<Tag, 'stagger'>({
         ...config,
         mode: 'stagger',

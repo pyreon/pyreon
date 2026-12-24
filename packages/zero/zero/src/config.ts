@@ -1,4 +1,5 @@
 import { _canonicalBase } from '@pyreon/server/internal'
+import type { ResolvedConfig } from 'vite'
 import type { ZeroConfig } from './types'
 import { isRoutePath } from './route-path'
 
@@ -83,6 +84,13 @@ function defaultAdapter(): NonNullable<ZeroConfig['adapter']> {
 export function routeBaseOf(zeroBase: string | undefined, assetBase: string | undefined): string {
   if (zeroBase !== undefined) return _canonicalBase(withTrailingSlash(zeroBase))
   return assetBase !== undefined && isRoutePath(assetBase) ? _canonicalBase(withTrailingSlash(assetBase)) : '/'
+}
+
+/** The route base of a running build or dev server: the one zero compiled in, or without zero the one of Vite's base. */
+export function viteRouteBase(resolved: Pick<ResolvedConfig, 'base' | 'define'>): string {
+  const compiled: unknown = resolved.define?.__ZERO_BASE__
+
+  return typeof compiled === 'string' ? JSON.parse(compiled) : routeBaseOf(undefined, resolved.base)
 }
 
 /**

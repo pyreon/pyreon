@@ -1,6 +1,7 @@
 import { invalidRevalidateError } from './revalidate-literal'
 import {
   filePathToUrlPath,
+  isApiRoute,
   readRevalidateExport,
   type RevalidateExport,
   ROUTE_EXTENSIONS,
@@ -11,6 +12,8 @@ import { parseSync } from 'oxc-parser'
 import { dirname, join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
+import type { AstNode } from './module-ast'
+import { ROUTE_EXPORT_NAMES, type RouteExportName } from './route-exports'
 import { ROUTE_GATE_TAG, routeGateId } from './route-gate'
 import { matchRouteRule, matchRouteRules } from './route-modes'
 
@@ -117,27 +120,6 @@ function prefetchLoaderExport(
   return { prefetchLoader: 'invalid' }
 }
 
-/** Names whose top-level export presence we care about. */
-const ROUTE_EXPORT_NAMES = [
-  'loader',
-  'guard',
-  'meta',
-  'renderMode',
-  'hydrate',
-  'error',
-  'middleware',
-  'action',
-  'loaderKey',
-  'gcTime',
-  'prefetchLoader',
-  'getStaticPaths',
-  'revalidate',
-  'og',
-  'validateSearch',
-] as const
-
-type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
-
 type StaticExports = ReturnType<typeof parseSync>['module']['staticExports']
 
 /** The specifiers of `export * from '…'` (not of `export type *` and `export * as name`). */
@@ -148,6 +130,31 @@ function starExportFields(staticExports: StaticExports): Pick<RouteFileExports, 
     .flatMap((entry) => entry.moduleRequest?.value ?? [])
 
   return starExports.length > 0 ? { starExports } : {}
+}
+
+/** `{ uncheckedSearch }` for a route file whose check of the address does not run: the scan refuses it. */
+function uncheckedSearchField(staticExports: StaticExports, source: string, filename: string, lang: ReturnType<typeof routeLang>): Pick<RouteFileExports, 'uncheckedSearch'> {
+  const entries = staticExports.flatMap((stmt) => stmt.entries).filter((entry) => !entry.isType)
+  if (entries.some((entry) => entry.exportName.name === 'validateSearch')) return { uncheckedSearch: 'validateSearch' }
+  const local = entries.find((entry) => entry.exportName.name === 'search')?.localName.name
+
+  return local && isFunctionOf(source, filename, lang, local) ? { uncheckedSearch: 'search' } : {}
+}
+
+/** Is `name` a function at the top level of the file: declared, or a constant with one as its value? */
+function isFunctionOf(source: string, filename: string, lang: ReturnType<typeof routeLang>, name: string): boolean {
+  const body = parseSync(filename, source, { sourceType: 'module', lang }).program.body as unknown as AstNode[]
+  const isFunction = (node: AstNode | null | undefined): boolean =>
+    node != null && (TS_WRAPPERS.has(node.type) ? isFunction(node.expression as AstNode) : /^(Arrow)?Function(Expression|Declaration)$/.test(node.type))
+  const isNamed = (node: AstNode): boolean => (node.id as AstNode | null)?.name === name
+
+  return body
+    .map((stmt) => (stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? (stmt.declaration as AstNode) : stmt))
+    .some((node) =>
+      node.type === 'VariableDeclaration'
+        ? (node.declarations as AstNode[]).some((d) => isNamed(d) && isFunction(d.init as AstNode | null))
+        : isFunction(node) && isNamed(node),
+    )
 }
 
 /**
@@ -220,8 +227,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   }
 
   // Capture literal `meta`, `renderMode` and `revalidate` initializers so
-  // the route generator can inline them (and the SSG plugin can build the
-  // ISR manifest) without importing the route module. Only a PURE literal
+  // the route generator can inline them without importing the route module. Only a PURE literal
   // qualifies — anything referencing a free identifier would be a
   // ReferenceError once inlined into the generated routes module, so the
   // generator falls back to a static import instead. TypeScript-only
@@ -238,9 +244,8 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   // `revalidate`: read by the ONE reader shared with the lint rule
   // (`readRevalidateExport`, `@pyreon/compiler`), on the full program so the
   // export-list form (`const revalidate = 60; export { revalidate }`) is
-  // known too. The literal is recorded NORMALISED (`86_400` → `86400`): the
-  // build manifest and the inliner read that.
-  const revalidateFields = found.has('revalidate') ? routeRevalidateFields(readRouteRevalidate(source, filename, lang)) : {}
+  // known too.
+  const revalidateField = found.has('revalidate') ? { revalidate: readRouteRevalidate(source, filename, lang) } : {}
   // A `loader` whose initializer is a pure literal (object / string / number
   // / array) is not callable — the router would throw `loader is not a
   // function` per request. Recorded so the scan can fail naming the file.
@@ -251,6 +256,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     hasDefault,
     hasLayoutExport,
     ...starExportFields(staticExports),
+    ...uncheckedSearchField(staticExports, source, filename, lang),
     ...(loaderIsLiteral ? { loaderIsLiteral: true } : {}),
     ...(gcTimeLiteral !== undefined ? { gcTimeLiteral } : {}),
     ...prefetchLoaderExport(found.has('prefetchLoader'), () => literalOf('prefetchLoader')),
@@ -267,19 +273,13 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     hasGetStaticPaths: found.has('getStaticPaths'),
     hasRevalidate: found.has('revalidate'),
     hasOg: found.has('og'),
-    hasValidateSearch: found.has('validateSearch'),
-    ...defaultOnlyValidateSearch(found.has('validateSearch'), hasDefault, source, filename, lang),
+    hasSearch: found.has('search'),
     readsRequestAuth: READS_REQUEST_AUTH_RE.test(source),
     ...(metaLiteral !== undefined ? { metaLiteral } : {}),
     ...(renderModeLiteral !== undefined ? { renderModeLiteral } : {}),
     hydrateLiteral,
-    ...revalidateFields,
+    ...revalidateField,
   }
-}
-
-/** The `revalidate` fields of `RouteFileExports`: the reader's result, and the normalised literal when valid. */
-function routeRevalidateFields(revalidate: RevalidateExport): Pick<RouteFileExports, 'revalidate' | 'revalidateLiteral'> {
-  return revalidate.status === 'value' ? { revalidate, revalidateLiteral: String(revalidate.value) } : { revalidate }
 }
 
 /** The route module's `revalidate` export, read from its full program (see `readRevalidateExport`). */
@@ -293,51 +293,6 @@ function readRouteRevalidate(source: string, filename: string, lang: 'ts' | 'tsx
   }
 }
 
-/** `{ validateSearchInDefault: true }` when `validateSearch` is given only inside the default export. */
-function defaultOnlyValidateSearch(
-  named: boolean,
-  hasDefault: boolean,
-  source: string,
-  filename: string,
-  lang: 'ts' | 'tsx' | 'jsx',
-): { validateSearchInDefault?: true } {
-  return !named && hasDefault && validateSearchInDefault(source, filename, lang) ? { validateSearchInDefault: true } : {}
-}
-
-/**
- * `validateSearch` as a property of the default export (`export default
- * definePage({ validateSearch })`) — a shape the router never reads, and the
- * split cannot take out of the page expression. Only parsed when the word
- * appears and no named export was found.
- */
-function validateSearchInDefault(source: string, filename: string, lang: 'ts' | 'tsx' | 'jsx'): boolean {
-  if (!source.includes('validateSearch')) return false
-  let body: AstNode[]
-  try {
-    body = parseSync(filename, source, { sourceType: 'module', lang }).program.body as unknown as AstNode[]
-  } catch {
-    return false
-  }
-  const def = body.find((s) => s.type === 'ExportDefaultDeclaration')
-  if (!def) return false
-  const stack: unknown[] = [def.declaration]
-  while (stack.length > 0) {
-    const n = stack.pop()
-    if (n === null || typeof n !== 'object') continue
-    if (Array.isArray(n)) {
-      for (const x of n) stack.push(x)
-      continue
-    }
-    const o = n as AstNode
-    if (o.type === 'Property' && !o.computed && (o.key as AstNode).type === 'Identifier' && (o.key as AstNode).name === 'validateSearch') {
-      return true
-    }
-    for (const k in o) if (k !== 'type' && k !== 'start' && k !== 'end') stack.push(o[k])
-  }
-
-  return false
-}
-
 /**
  * Auth-state reads that make ISR caching per-user-unsafe. Matches the two
  * auth-bearing header reads (`headers.get('cookie')` / `('authorization')`,
@@ -348,15 +303,8 @@ function validateSearchInDefault(source: string, filename: string, lang: 'ts' | 
  */
 const READS_REQUEST_AUTH_RE = /headers\s*\.\s*get\s*\(\s*['"`](?:cookie|authorization)['"`]\s*\)/i
 
-/** Loose ESTree node shape — only the fields read here are relied on. */
-interface AstNode {
-  type: string
-  start: number
-  end: number
-  [key: string]: unknown
-}
-
-function routeLang(filename: string): 'ts' | 'tsx' | 'jsx' {
+/** The parser's dialect for a route file: JSX is fine in a `.js` one. */
+export function routeLang(filename: string): 'ts' | 'tsx' | 'jsx' {
   if (/\.[mc]?ts$/.test(filename)) return 'ts'
   if (/\.[mc]?jsx?$/.test(filename)) return 'jsx'
   return 'tsx'
@@ -555,6 +503,15 @@ export function parseFileRoutes(
     .sort(sortRoutes)
 }
 
+/**
+ * Is this route file a page? Special files (`_layout`, `_error`, …) and API
+ * routes are not. Use it for every list of pages (prerendering, sitemap,
+ * llms.txt). Not for middleware: a layout's guards the API routes below it too.
+ */
+export function isPageRoute(route: FileRoute): boolean {
+  return !route.isLayout && !route.isError && !route.isLoading && !route.isNotFound && !isApiRoute(route.filePath)
+}
+
 function parseFilePath(filePath: string, defaultMode: RenderMode): FileRoute {
   // Remove extension (shared convention helper — `.tsx` > `.jsx` > `.ts` > `.js`)
   const route = stripRouteExtension(filePath)
@@ -664,37 +621,17 @@ function resolveNode(root: RouteNode, dirPath: string): RouteNode {
 /** The directory of a route's file. (`dirPath` also has the locale an expanded route is for.) */
 const directoryOf = ({ filePath }: FileRoute): string => filePath.slice(0, filePath.lastIndexOf('/') + 1)
 
-/** The lines {@link warnSecondFile} printed for the current scan. */
-const _secondFiles = new Set<string>()
-
-/**
- * Two special files of one kind in one directory (`_layout.ts` and
- * `_layout.tsx`). Printed in production too, where a build runs, and once: a
- * build generates the routes module for the client and for the server.
- */
-function warnSecondFile(kind: string, used: FileRoute, other: FileRoute): void {
-  // The server runs the middleware of every layout file (`generateMiddlewareModule`).
-  const runs = other.isLayout && other.exports?.hasMiddleware
-  const line =
-    `[Pyreon] Two ${kind} files in one directory: "${used.filePath}" is used instead of "${other.filePath}". `
-    + (runs ? `Of "${other.filePath}" only its \`middleware\` runs.` : `Nothing in "${other.filePath}" runs.`)
-  if (_secondFiles.has(line)) return
-  _secondFiles.add(line)
-  // oxlint-disable-next-line no-console
-  console.warn(line)
-}
-
 function placeRoute(node: RouteNode, route: FileRoute) {
   // Loud-clobber guard: each special slot is single-occupancy per tree node.
   // A second file landing in the SAME slot means two files are competing for
   // one position (the historical group-layout bug was exactly this — group
   // stripping in dirPath sent `(app)/_layout` onto the root node, silently
-  // replacing the root `_layout`). Two files of ONE directory differ in their
-  // extension only; any other overwrite here is a route-expansion bug —
-  // surface it instead of letting one layout vanish without a trace.
+  // replacing the root `_layout`). Two such files in one directory stop the
+  // build before this (`repeatedSpecialFiles`), so any overwrite here is a
+  // route-expansion bug — surface it instead of letting one layout vanish
+  // without a trace.
   const warnClobber = (slot: string, prev: FileRoute) => {
-    if (directoryOf(route) === directoryOf(prev)) warnSecondFile(slot, route, prev)
-    else if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon] fs-router: two ${slot} files resolved to the same route-tree node — ` +
@@ -740,12 +677,19 @@ export interface GenerateRouteModuleOptions {
    */
   staticImports?: boolean
   /**
-   * Phase 5 — emit `serverLoader: mod.serverLoader` (a real function import
-   * of the `.server.ts` sibling) on records that have one. TRUE for SSR
-   * builds only; client builds get the serializable `hasServerLoader: true`
-   * marker and never import the sibling module.
+   * The records of the server: with `serverLoader: mod.serverLoader` (a real
+   * function import of the `.server.ts` sibling), `getStaticPaths`, `og` and
+   * the ids of the route gates. TRUE for the server's module graph only; the
+   * browser's records get the serializable `hasServerLoader: true` marker and
+   * never import the sibling module.
    */
   serverLoaders?: boolean
+  /**
+   * A server answers this app (`hasServer`): the browser's records say which
+   * route files have `middleware` (`hasServerMiddleware`), so a click asks it.
+   * Default false: without a server nobody would answer.
+   */
+  asksServer?: boolean
   /**
    * Tag each lazy route with `hmrId: "<absolute path of the route file>"`.
    * Default true. The id has two readers: the dev HMR coordinator in the
@@ -808,6 +752,7 @@ export function generateRouteModuleFromRoutes(
       ? { ...r, filePath: toPosixPath(r.filePath), dirPath: toPosixPath(r.dirPath) }
       : r,
   )
+  refuseRouteFiles(repeatedSpecialFiles(routes))
   const tree = buildRouteTree(routes)
   const imports: string[] = []
   let importCounter = 0
@@ -818,6 +763,13 @@ export function generateRouteModuleFromRoutes(
     gateTagged = true
 
     return `[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(filePath))}`
+  }
+  /** The browser's record of a route file with `middleware`. `client`: also the client that asks. */
+  const markMiddleware = (props: string[], indent: string, client: boolean): void => {
+    if (emitServerLoaders || options?.asksServer !== true) return
+    needsServerData = true
+    props.push(`${indent}hasServerMiddleware: true`)
+    if (client) props.push(`${indent}serverData: __serverData`)
   }
   const useStaticOnly = options?.staticImports ?? false
   // Phase 5 — server loaders. SSR builds import the `.server.ts` sibling
@@ -848,8 +800,17 @@ export function generateRouteModuleFromRoutes(
   // Track whether we need lazy() at all (omitted in static-only mode and
   // when there are no routes that use it).
   let needsLazyImport = false
-  // Set when a lazy page exports `validateSearch` (`lazyValidateSearch`).
-  let needsLazyValidateSearch = false
+  // Set when a lazy page, or a module imported statically, exports `search`.
+  let needsLazySearch = false
+  let needsSearch = false
+  /** The file for the texts of development; a production build folds it away. */
+  const inText = (file: string): string => `process.env.NODE_ENV !== "production" && ${jsStringLiteral(file)}`
+  /** Many things are called `search`: the router takes only what `defineSearch` made. */
+  const exportedSearch = (ref: string, file: string): string => {
+    needsSearch = true
+
+    return `__exportedSearch(${ref}, ${inText(file)})`
+  }
   // Set when a client record fetches server-loader data (`serverData()`).
   let needsServerData = false
   // Set when a lazy page exports its own `error` page (`_errorPage`).
@@ -964,8 +925,7 @@ export function generateRouteModuleFromRoutes(
    * `isr.revalidate`: `N` seconds (`0` = never cached), `false` = cached
    * until explicitly revalidated. Same merge as `addHydrateMeta`. Anything
    * else (a computed value, a string, a negative number) is a `[Pyreon]`
-   * build error naming the route (`parseRevalidateLiteral`, shared with the
-   * build manifest).
+   * build error naming the route.
    */
   function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string, filePath: string): void {
     if (!exp.hasRevalidate) return
@@ -987,6 +947,9 @@ export function generateRouteModuleFromRoutes(
     const exp = page.exports ?? EMPTY_EXPORTS
     const props: string[] = [`${indent}  path: ${JSON.stringify(page.urlPath)}`]
     const hasMeta = hasAnyMetaExport(exp)
+    // The build enumerates the paths from the server's records; the browser's
+    // copy of the file has no such export.
+    const hasStaticPaths = exp.hasGetStaticPaths && emitServerLoaders
     warnNonLiteralRenderMode(page.filePath, exp)
     // The route module's namespace when this record imports it STATICALLY
     // anyway (static mode, or the non-literal-meta fallback).
@@ -1004,8 +967,7 @@ export function generateRouteModuleFromRoutes(
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
         if (exp.hasLoaderKey) props.push(`${indent}  loaderKey: ${mod}.loaderKey`)
         if (exp.hasGcTime) props.push(`${indent}  gcTime: ${mod}.gcTime`)
-        if (exp.hasGetStaticPaths)
-          props.push(`${indent}  getStaticPaths: ${mod}.getStaticPaths`)
+        if (hasStaticPaths) props.push(`${indent}  getStaticPaths: ${mod}.getStaticPaths`)
         if (exp.hasMeta || exp.hasRenderMode) {
           const metaParts: string[] = []
           if (exp.hasMeta) metaParts.push(`...${mod}.meta`)
@@ -1053,7 +1015,7 @@ export function generateRouteModuleFromRoutes(
       // generator into the mixed branch (case 2) when present so a namespace
       // import is emitted and `mod.getStaticPaths` lands on the route record.
       const needsFunctionExports =
-        exp.hasLoader || exp.hasGuard || exp.hasError || exp.hasGetStaticPaths
+        exp.hasLoader || exp.hasGuard || exp.hasError || hasStaticPaths
 
       if (hasMeta && inlineableMeta && !needsFunctionExports) {
         // Optimal path — component lazy, metadata inlined.
@@ -1119,7 +1081,7 @@ export function generateRouteModuleFromRoutes(
             props.push(`${indent}  gcTime: ${mod}.gcTime`)
           }
         }
-        if (exp.hasGetStaticPaths) {
+        if (hasStaticPaths) {
           // getStaticPaths runs at SSG build time and is AWAITED there, so a
           // thunk over the same dynamic import as the lazy component works.
           // A static namespace import here (the previous shape) pulled the
@@ -1152,8 +1114,7 @@ export function generateRouteModuleFromRoutes(
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
         if (exp.hasLoaderKey) props.push(`${indent}  loaderKey: ${mod}.loaderKey`)
         if (exp.hasGcTime) props.push(`${indent}  gcTime: ${mod}.gcTime`)
-        if (exp.hasGetStaticPaths)
-          props.push(`${indent}  getStaticPaths: ${mod}.getStaticPaths`)
+        if (hasStaticPaths) props.push(`${indent}  getStaticPaths: ${mod}.getStaticPaths`)
         if (exp.hasMeta || exp.hasRenderMode) {
           const metaParts: string[] = []
           if (exp.hasMeta) metaParts.push(`...${mod}.meta`)
@@ -1179,21 +1140,19 @@ export function generateRouteModuleFromRoutes(
     addHydrateMeta(exp, props, `${indent}  `)
     addRevalidateMeta(exp, props, `${indent}  `, page.filePath)
 
-    // `validateSearch` (#5085): from the namespace this record already imports
+    // `search` (#5085): from the namespace this record already imports
     // eagerly; else a LAZY resolver over the page's own dynamic import, which
     // the router loads in the async part of a navigation (and in
     // `preloadComponents` / `RouterView` / prefetch) before anything reads the
     // validated search. The page keeps its own chunk and the entry gains only
     // the resolver.
-    if (exp.hasValidateSearch) {
-      let ref: string
-      if (eagerMod) ref = `${eagerMod}.validateSearch`
-      else if (useStaticOnly) ref = nextImport(page.filePath, 'validateSearch')
+    if (exp.hasSearch) {
+      if (eagerMod) props.push(`${indent}  search: ${exportedSearch(`${eagerMod}.search`, page.filePath)}`)
+      else if (useStaticOnly) props.push(`${indent}  search: ${exportedSearch(nextImport(page.filePath, 'search'), page.filePath)}`)
       else {
-        needsLazyValidateSearch = true
-        ref = `lazyValidateSearch(() => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.validateSearch))`
+        needsLazySearch = true
+        props.push(`${indent}  search: __lazySearch(() => ${dynImport(`${routesDir}/${page.filePath}`)}, ${inText(page.filePath)})`)
       }
-      props.push(`${indent}  validateSearch: ${ref}`)
     }
 
     if (notFoundName) {
@@ -1221,6 +1180,7 @@ export function generateRouteModuleFromRoutes(
         props.push(`${indent}  serverData: __serverData`)
       }
     }
+    if (exp.hasMiddleware) markMiddleware(props, `${indent}  `, !exp.serverLoaderFile)
 
     // The page's route-middleware entries (`generateMiddlewareModule`) are
     // decided by the record the router resolves, as a layout's are. Read only
@@ -1261,7 +1221,10 @@ export function generateRouteModuleFromRoutes(
       `${indent}path: ${JSON.stringify(layout.urlPath)}`,
       `${indent}component: ${layoutComp}`,
     ]
-    if (exp.hasMiddleware) props.push(`${indent}${gateTag(layout.filePath)}`)
+    if (exp.hasMiddleware) {
+      props.push(`${indent}${gateTag(layout.filePath)}`)
+      markMiddleware(props, indent, true)
+    }
 
     emitPrefetchLoader(exp, layout.filePath, props, indent)
     if (layoutMod !== undefined) {
@@ -1280,11 +1243,9 @@ export function generateRouteModuleFromRoutes(
     addHydrateMeta(exp, props, indent)
     addRevalidateMeta(exp, props, indent, layout.filePath)
 
-    // A layout module is imported statically, so its `validateSearch` (which
-    // the router applies to every child, leaf-to-root) is a plain reference.
-    if (exp.hasValidateSearch) {
-      const ref = layoutMod ? `${layoutMod}.validateSearch` : nextImport(layout.filePath, 'validateSearch')
-      props.push(`${indent}validateSearch: ${ref}`)
+    // A layout module is imported statically, so its `search` is not a lazy one.
+    if (exp.hasSearch) {
+      props.push(`${indent}search: ${exportedSearch(layoutMod ? `${layoutMod}.search` : nextImport(layout.filePath, 'search'), layout.filePath)}`)
     }
 
     if (errorName) {
@@ -1333,10 +1294,14 @@ export function generateRouteModuleFromRoutes(
   const lines: string[] = []
   const routerImports = [
     ...(needsLazyImport ? ['lazy'] : []),
-    ...(needsLazyValidateSearch ? ['lazyValidateSearch'] : []),
     ...(needsServerData ? ['serverData'] : []),
   ]
   if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
+  const searchImports = [
+    ...(needsSearch ? ['_exportedSearch as __exportedSearch'] : []),
+    ...(needsLazySearch ? ['_lazyExportedSearch as __lazySearch'] : []),
+  ]
+  if (searchImports.length > 0) lines.push(`import { ${searchImports.join(', ')} } from "@pyreon/router/internal"`, '')
   if (needsErrorPage) lines.push('import { _errorPage as __errorPage } from "@pyreon/zero/internal"', '')
   if (needsServerData) lines.push('const __serverData = serverData()', '')
   lines.push(...imports, '')
@@ -1524,7 +1489,6 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, make: () => Pr
  * @internal
  */
 export function invalidateRouteScanCache(routesDir?: string): void {
-  _secondFiles.clear()
   if (routesDir === undefined) {
     _walkCache.clear()
     _exportsCache.clear()
@@ -1550,6 +1514,15 @@ export async function scanRouteFiles(routesDir: string): Promise<string[]> {
   return [...(await scanRoutesDirCached(routesDir)).files]
 }
 
+/**
+ * Is a file in the routes folder a route? A `.server.{ts,tsx,js,jsx}` sibling
+ * is not: it is a server-only data module (`serverLoader`), and the browser's
+ * routes module never imports it.
+ */
+export function isRouteFile(file: string): boolean {
+  return ROUTE_EXTENSIONS.some((ext) => file.endsWith(ext)) && !/\.server\.[jt]sx?$/.test(file)
+}
+
 async function walkRoutesDir(routesDir: string): Promise<RouteScan> {
   const { readdir } = await import('node:fs/promises')
   const { relative } = await import('node:path')
@@ -1563,19 +1536,7 @@ async function walkRoutesDir(routesDir: string): Promise<RouteScan> {
       const fullPath = join(dir, entry.name)
       if (entry.isDirectory()) {
         await walk(fullPath)
-      } else if (
-        ROUTE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))
-        // Phase 5 — `.server.{ts,js}` siblings are SERVER-ONLY data modules
-        // (`export async function serverLoader`), never routes. Excluding
-        // them here is what guarantees they can't leak into the client
-        // bundle: the client routes module simply never imports them.
-        // Phase 5 — exclude `.server.{ts,js,tsx,jsx}` siblings (server-loader
-        // data modules) from route scanning. Pre-fix this matched only
-        // `.server.[jt]s$`, so a `.server.tsx`/`.jsx` sibling SHIPPED AS A
-        // CLIENT ROUTE — silently violating the "never reaches the client
-        // bundle" guarantee. All four extensions are now excluded.
-        && !/\.server\.[jt]sx?$/.test(entry.name)
-      ) {
+      } else if (isRouteFile(entry.name)) {
         files.push(toPosixPath(relative(routesDir, fullPath)))
       } else if (/\.server\.[jt]sx?$/.test(entry.name)) {
         // Collected by the SAME walk so the server-loader sibling probe needs
@@ -1646,8 +1607,8 @@ export function inferRouteMode(
  * The `_layout` routes above a route, nearest first. Scope is the DIRECTORY,
  * as in the route tree and `generateMiddlewareModule`: a route group's layout
  * (`(app)/_layout.tsx`) covers its own directory only. Two layout files in one
- * directory (`_layout.ts` and `_layout.tsx`) both count, because the server
- * runs the middleware of both; the one the route tree renders comes first.
+ * directory (`_layout.ts` and `_layout.tsx`) both count: they stop the build,
+ * but `mode: 'auto'` and the dev banner ask before that.
  */
 export function createLayoutChain(routes: readonly FileRoute[]): (route: FileRoute) => FileRoute[] {
   const layouts = new Map<string, FileRoute[]>()
@@ -1844,8 +1805,8 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
 
 /**
  * The URL patterns of `'isr'` pages with a `guard`, in the page's own file or
- * in a layout above it: each is rendered for every request (`routeRevalidate`
- * in `entry-server.ts`). A page whose `revalidate` is 0, its own or the app's
+ * in a layout above it: each is rendered for every request (`pageWindow` in
+ * `route-revalidate.ts`). A page whose `revalidate` is 0, its own or the app's
  * (`appRevalidate`), asks for just that and is not listed. The locale variants
  * of a page are one page, named by the shortest pattern.
  */
@@ -1866,8 +1827,9 @@ export function detectGuardedIsr(
       if (dir === '') break
     }
     // The deepest declaration is the one that applies, as at runtime.
-    const declared = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
-    if ((declared ?? String(appRevalidate)) === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    const declared = chain.find((exp) => exp?.revalidate !== undefined)?.revalidate
+    const seconds = declared?.status === 'value' ? declared.value : appRevalidate
+    if (seconds === 0 || !chain.some((exp) => exp?.hasGuard)) continue
     if (resolve(r).mode !== 'isr') continue
     const named = guarded.get(r.filePath)
     if (named === undefined || r.urlPath.length < named.length) guarded.set(r.filePath, r.urlPath)
@@ -1963,20 +1925,22 @@ function walkRouteFilesSync(routesDir: string, fs: SyncRouteFs): string[] | null
 
 /**
  * Does any file route declare loader data — a `loader` export or a
- * `.server.ts` server-loader sibling? Drives the production build's
- * `globalThis.__PYREON_ROUTER_LOADERS__` define, where `false` compiles the
+ * `.server.ts` server-loader sibling — or, with a server (`asksServer`),
+ * `middleware`, which a click asks for through the same engine? Drives the
+ * production build's `globalThis.__PYREON_ROUTER_LOADERS__` define, where `false` compiles the
  * router's loader engine out, so every doubt answers `true`: a missing or
  * unreadable routes directory, and any file that cannot be read. A wrong
  * `true` costs bytes; a wrong `false` would break a page. Synchronous for the
  * same reason as `resolveAutoModeSync` — the plugin's `config()` hook is.
  */
-export function routesDeclareLoadersSync(routesDir: string, fs: SyncRouteFs): boolean {
+export function routesDeclareLoadersSync(routesDir: string, fs: SyncRouteFs, asksServer = false): boolean {
   const files = walkRouteFilesSync(routesDir, fs)
   if (!files) return true
   for (const f of files) {
     if (SERVER_LOADER_FILE.test(f)) return true
     try {
-      if (detectRouteExports(fs.readFileSync(`${routesDir}/${f}`, 'utf-8')).hasLoader) return true
+      const found = detectRouteExports(fs.readFileSync(`${routesDir}/${f}`, 'utf-8'))
+      if (found.hasLoader || (asksServer && found.hasMiddleware)) return true
     } catch {
       return true
     }
@@ -2013,9 +1977,7 @@ export function resolveAutoModeSync(
       return r
     }
   })
-  const pages = withExports.filter(
-    (r) => !r.isLayout && !r.isError && !r.isLoading && !r.isNotFound,
-  ).length
+  const pages = withExports.filter(isPageRoute).length
 
   return { mode: resolveAutoAppMode(withExports, rules), pages }
 }
@@ -2049,15 +2011,13 @@ export async function collectFileRouteModes(
 ): Promise<FileRouteModeEntry[]> {
   // matchRouteRules comes from the module-level static import — route-modes
   // is a value dep of this module now (detectIsrAuthRisk uses it too).
-  const { isApiRoute } = await import('./api-routes')
   const scanMode: RenderMode = appMode === 'auto' ? 'ssg' : appMode
   const routes = await scanRouteFilesWithExports(routesDir, scanMode)
   const resolve = createFileRouteModeResolver(routes, appMode, rules)
 
   const out: FileRouteModeEntry[] = []
   for (const r of routes) {
-    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
-    if (isApiRoute(r.filePath)) continue
+    if (!isPageRoute(r)) continue
     if (!r.urlPath) continue
     const { mode, source, undeclared } = resolve(r)
     out.push({
@@ -2090,7 +2050,6 @@ async function scanRouteFilesWithExportsUncached(
   defaultMode: RenderMode,
 ): Promise<FileRoute[]> {
   const { readFile } = await import('node:fs/promises')
-  const { isApiRoute } = await import('./api-routes')
 
   // Api routes (`api/**/*.ts`) live in the same routes tree but are served by
   // a separate virtual module (`virtual:zero/api-routes`). Page-route
@@ -2227,18 +2186,62 @@ async function warnStarExports(routesDir: string, filePath: string, own: RouteFi
   console.warn(text)
 }
 
+const _warnedNoDefault = new Set<string>()
+
+/** The special file a route file is, by the name of what a directory has once (`_not-found` is another name of `_404`). */
+function specialFileOf(r: FileRoute): string | undefined {
+  if (r.isLayout) return '_layout'
+  if (r.isError) return '_error'
+  if (r.isLoading) return '_loading'
+
+  return r.isNotFound ? '_404' : undefined
+}
+
+/**
+ * A second `_layout` (or `_error`, `_loading`, `_404`) of a directory, whatever
+ * its extension: only one could be used. The route tree of 0.59.1 used the last
+ * one listed, and ran the `middleware` of every layout file.
+ */
+function repeatedSpecialFiles(routes: readonly FileRoute[]): string[] {
+  const slots = new Map<string, { name: string; files: Map<string, FileRoute> }>()
+  for (const r of routes) {
+    const name = specialFileOf(r)
+    if (!name) continue
+    const key = directoryOf(r) + name
+    const slot = slots.get(key) ?? { name, files: new Map<string, FileRoute>() }
+    slots.set(key, slot)
+    // The copies of a route for each locale are one file.
+    slot.files.set(r.filePath, r)
+  }
+
+  return [...slots.values()].filter(({ files }) => files.size > 1).map(({ name, files }) => {
+    const list = (some: FileRoute[]) => some.map(({ filePath }) => `"${filePath}"`).join(' and ')
+    const all = [...files.values()]
+    const others = all.slice(0, -1)
+    const gates = others.filter((r) => r.isLayout && r.exports?.hasMiddleware)
+    const alias = name === '_404' ? ' (`_not-found` is another name for it)' : ''
+    const move = gates.length > 0 ? `, move the \`middleware\` of ${list(gates)} into it,` : ''
+
+    return `${list(all)}: a directory has one ${name} file${alias}, whatever the extension. `
+      + `0.59.1 used ${list(all.slice(-1))} on this machine. Keep it${move} and delete ${list(others)}.`
+  })
+}
+
+function refuseRouteFiles(problems: readonly string[]): void {
+  if (problems.length === 0) return
+  throw new Error(`[Pyreon] Invalid route file(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`)
+}
+
 /**
  * Fail the build (or dev module load) naming the FILE when a route cannot
  * work at runtime. Without this a page with no default export lazy-loads
  * `undefined` and the app sits on its loading state forever with a 200, and
  * a literal `loader` throws `loader is not a function` on every request.
- * Only checked when the source was actually parsed (`hasDefault` defined).
+ * Its exports are only checked when the source was parsed (`hasDefault` defined).
  * @internal
  */
-const _warnedNoDefault = new Set<string>()
-
 export function assertRouteFileShapes(routes: readonly FileRoute[]): void {
-  const problems: string[] = []
+  const problems = repeatedSpecialFiles(routes)
   for (const r of routes) {
     const exp = r.exports
     if (!exp || exp.hasDefault === undefined) continue
@@ -2261,11 +2264,13 @@ export function assertRouteFileShapes(routes: readonly FileRoute[]): void {
         )
       }
     }
-    if (exp.validateSearchInDefault) {
+    if (exp.uncheckedSearch) {
+      // The page would run on an unchecked address.
       problems.push(
-        `"${r.filePath}": \`validateSearch\` inside the default export is never read — the router needs it before ` +
-          'the page loads. Export it by name: `export const validateSearch = (raw) => …` (or ' +
-          "`export { validateSearch } from './search-params'`).",
+        `"${r.filePath}": ` +
+          (exp.uncheckedSearch === 'search'
+            ? 'the export `search` is a function, and only `defineSearch` of @pyreon/router makes a check of it. Write `export const search = defineSearch(…)`, or give it another name.'
+            : 'the export `validateSearch` is `export const search = defineSearch(…)` now. Write it, or run `pyreon upgrade`.'),
       )
     }
     if (exp.loaderIsLiteral) {
@@ -2274,9 +2279,7 @@ export function assertRouteFileShapes(routes: readonly FileRoute[]): void {
       )
     }
   }
-  if (problems.length > 0) {
-    throw new Error(`[Pyreon] Invalid route file(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`)
-  }
+  refuseRouteFiles(problems)
 }
 
 type HydrateValue = 'islands' | 'app'

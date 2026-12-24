@@ -192,7 +192,7 @@ describe('attributes and variants', () => {
     const { root } = render(
       <div>
         <FilePicker disabled>Off</FilePicker>
-        <FilePicker busy label="Busy one">On</FilePicker>
+        <FilePicker pending label="Busy one">On</FilePicker>
       </div>,
     )
     const [off, on] = [...root.querySelectorAll('button')]

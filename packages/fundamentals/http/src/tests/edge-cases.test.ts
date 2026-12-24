@@ -25,6 +25,7 @@ import { forwardHeaders } from '../middleware'
 import { createMock, mock } from '../mock'
 import { _setRequestSource } from '../request-context'
 import { standardSchema } from '../schema'
+import { inFlight } from '../in-flight'
 import { linkSignals } from '../signal'
 import { toHttpResponse } from '../transport'
 import type { HttpRequest } from '../types'
@@ -45,7 +46,7 @@ describe('errors constructed WITHOUT a request', () => {
   // must still read cleanly rather than saying "undefined undefined".
   it('formats a message with no method/url prefix', () => {
     expect(new TimeoutError(500).message).toBe(
-      '[Pyreon] timed out after 500ms. Pass `timeout` to raise it, or `timeout: false` to disable.',
+      '[Pyreon] timed out after 500ms. Pass `timeoutMs` to raise it, or `timeoutMs: false` to disable.',
     )
     expect(new AbortError().message).toBe('[Pyreon] was aborted.')
     expect(new NetworkError(new Error('boom')).message).toBe(
@@ -104,16 +105,20 @@ describe('isAbortError', () => {
 })
 
 describe('linkSignals', () => {
-  it('returns a no-op link when there is nothing to cancel on', () => {
+  it('has a signal without a caller signal and a timeout: a reset can still end it', () => {
     const link = linkSignals(undefined, false)
-    expect(link.signal).toBeUndefined()
+    expect(link.signal.aborted).toBe(false)
     expect(link.timedOut()).toBe(false)
-    expect(() => link.cleanup()).not.toThrow()
+    expect(inFlight().size).toBe(1)
+    link.cleanup()
+    expect(inFlight().size).toBe(0)
   })
 
-  it('treats a zero or negative timeout as no timeout', () => {
-    expect(linkSignals(undefined, 0).signal).toBeUndefined()
-    expect(linkSignals(undefined, -1).signal).toBeUndefined()
+  it('treats a zero or negative timeout as no timeout', async () => {
+    const links = [linkSignals(undefined, 0), linkSignals(undefined, -1)]
+    await new Promise((r) => setTimeout(r, 5))
+    expect(links.map((link) => link.signal.aborted)).toEqual([false, false])
+    links.forEach((link) => link.cleanup())
   })
 
   it('propagates an ALREADY-aborted caller signal and skips the timer', () => {
@@ -172,10 +177,10 @@ describe('body decoders', () => {
 
 describe('mock internals', () => {
   it('rejects a delayed route when the signal is ALREADY aborted', async () => {
-    const api = createHttp({ use: [mock([{ path: '/slow', delay: 50, json: {} }])] })
+    const api = createHttp({ use: [mock([{ path: '/slow', delayMs: 50, json: {} }])] })
     // The client short-circuits a pre-aborted signal, so drive the
     // middleware directly to reach the mock's own guard.
-    const handle = createMock([{ path: '/slow', delay: 50, json: {} }])
+    const handle = createMock([{ path: '/slow', delayMs: 50, json: {} }])
     const request = { ...bareRequest(), url: '/slow', signal: AbortSignal.abort() }
     await expect(
       handle.middleware(request, () => Promise.reject(new Error('unreached'))),
@@ -186,9 +191,9 @@ describe('mock internals', () => {
   it('a delayed route resolves normally with a signal present that never aborts', async () => {
     // The sibling above covers abort BEFORE the delay; this covers the
     // timer firing normally while a (never-aborted) signal is attached —
-    // `timeout` gives every request a real composed signal even with no
+    // `timeoutMs` gives every request a real composed signal even with no
     // explicit `signal` option.
-    const api = createHttp({ use: [mock([{ path: '/slow', delay: 5, json: { ok: true } }])], timeout: 5000 })
+    const api = createHttp({ use: [mock([{ path: '/slow', delayMs: 5, json: { ok: true } }])], timeoutMs: 5000 })
     expect(await api.get('/slow').json()).toEqual({ ok: true })
   })
 

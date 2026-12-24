@@ -84,7 +84,7 @@ export default function Login() {
         </button>
 
         <p style="margin-top: 1rem; font-size: 0.875rem; color: var(--c-text-muted); text-align: center;">
-          No account? <Link href="/signup">Create one</Link>
+          No account? <Link to="/signup">Create one</Link>
         </p>
       </form>
     </div>

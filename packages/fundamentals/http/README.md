@@ -231,7 +231,7 @@ RequestError                  base — catch this to cover everything
 ├── HttpError                 non-2xx (carries .status, .response, the decoded .body, .matched)
 │   ├── ClientError           4xx
 │   └── ServerError           5xx
-├── TimeoutError              exceeded `timeout`
+├── TimeoutError              exceeded `timeoutMs`
 ├── AbortError                cancelled — never retry, never report
 ├── NetworkError              failed before a response
 ├── ParseError                body did not decode
@@ -247,12 +247,12 @@ RequestError                  base — catch this to cover everything
 
 The request's signal says which one happened, the way `AbortSignal.timeout()` does.
 
-- **Timeout.** The client's `timeout` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeout` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
+- **Timeout.** The client's `timeoutMs` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeoutMs` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
 - **Cancellation.** Any other `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`.
 - **Which errors are re-labelled.** The default transport (`createFetchTransport`) never reports an abort as a `NetworkError`. The client re-labels only the failure the abort itself produced: the signal's reason, or an abort-shaped rejection. A custom transport that rejects with its own error while the signal is aborted (its own `NetworkError`, say) is passed through unchanged, and so is an error a middleware mapped the abort to.
 - **`retry()`** replays neither, because the timeout covers the whole call, backoff included. A mapper below `retry()` works too: retry rethrows the mapped error without a replay.
 - **`dedupe()`** settles each caller itself, on that caller's own signal, and aborts the shared request with an `AbortError` once every caller has left. A mapper **below** `dedupe()` never sees a caller's timeout or cancellation, so put error mappers first in `use`, above `dedupe()`.
-- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeout`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeout` (`timeout: 300_000`), or `timeout: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
+- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeoutMs`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeoutMs` (`timeoutMs: 300_000`), or `timeoutMs: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
 
 ```ts
 const appErrors: HttpMiddleware = async (req, next) => {
@@ -289,10 +289,29 @@ client's `validate` mode. A body that fails its schema is still the same
 what the caller needs to see. Network failures and timeouts have no `matched`,
 so the union narrows cleanly.
 
+### Field issues (opt-in)
+
+A server that answers a 400 or 422 with `{ issues: [...] }` (zero's actions do)
+can have those issues land on a form's fields. Call `carryFieldIssues()` once at
+startup: from then on such a `ClientError` is a carrier, and
+`fieldIssuesOf(err)` from `@pyreon/validation/issues` returns the issues checked
+and bounded. A 401 / 403 / 404 / 409, a 5xx or any other body carries none.
+Without the call the protocol is not in your bundle.
+
+```ts
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+```
+
 Error **messages** carry the URL without its query string, fragment or
 userinfo — they end up in reporters and logs, and a query string is where
 signed-URL signatures and tokens live. The full URL is still on
 `error.request.url`.
+
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) aborts every request in flight, on every client: the promise rejects with an `AbortError`, and nothing is retried. That includes writes, so send the sign-out request first and await it. The body of a `raw` response you read yourself is not covered; pass `resetSignal()`. `refresh({ refresh: async (signal) => … })` hands your token request a signal of its own that ends with the others.
 
 ## SSR
 
@@ -314,7 +333,7 @@ renders each see only their own request. (The naive shared slot forwards
 one user's session cookie into another user's render; there is a bisect-
 verified test for exactly that.)
 
-A relative URL resolves against the **inbound request's origin**. On a self-hosted server that origin comes from the client's `Host` header unless you pin it: set `ORIGIN=https://example.com` for zero's node, bun and deno runners (or pass `runWithRequest` a request whose URL you built from your own configured origin). Otherwise a request with `Host: 127.0.0.1:6379` turns `api.get('/users')` into a request to that internal address, rendered back to the caller.
+A relative URL resolves against the **inbound request's origin**. Set `ORIGIN` to your app's own address (`ORIGIN=https://example.com`). Relative URLs on the server go to that host. Zero's node, bun and deno runners read it. With a server of your own, pass `runWithRequest` a request whose URL you built from your configured address.
 
 `forwardHeaders` requires an explicit allowlist and **stops at the origin
 boundary by default**, so pointing `baseUrl` at a third party cannot leak

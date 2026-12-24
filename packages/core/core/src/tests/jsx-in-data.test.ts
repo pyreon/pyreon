@@ -61,6 +61,7 @@ describe('_jsxPath', () => {
     ['a field', { a: 1, icon: h('b', null) }, 'icon'],
     ['a field of a row', { rows: [{ icon: null }, { icon: h('b', null) }] }, 'rows[1].icon'],
     ['a row of a list', [parsed, serverHtml], '[1]'],
+    ['what a `toJSON` is', { rows: [{ toJSON: () => h('b', null) }] }, 'rows[0]'],
     ['what a `toJSON` returns', { rows: [{ toJSON: () => ({ name: 'a', icon: h('b', null) }) }] }, 'rows[0].icon'],
     ['what a `toJSON` leaves out', { model: { hidden: h('b', null), toJSON: () => ({}) }, at: new Date(0) }, undefined],
     ['nowhere', { parsed, n: null, s: 'x' }, undefined],

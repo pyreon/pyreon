@@ -9,7 +9,7 @@
  * (`build.outDir`, `environments.*.build.outDir`, `cacheDir`) and the
  * `writeBundle` output options are Vite's own, not a hand-built stand-in.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, type EnvironmentOptions } from 'vite'
@@ -65,7 +65,8 @@ async function runBuild(
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'pyreon-prescan-output-'))
+  // Files are recorded under their real path, and the temporary folder may be a link.
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-prescan-output-')))
   // A real project root: Vite puts `cacheDir` at `node_modules/.vite` beside it.
   write('package.json', '{ "name": "prescan-fixture", "private": true, "type": "module" }\n')
   write('src/island-shim.ts', `export const island = (load, opts) => ({ load, opts })\n`)
@@ -138,6 +139,17 @@ describe('island prescan — build output is not source', () => {
     } finally {
       root = join(root, '..')
     }
+  })
+
+  it('skips a lib/ beside src/, and scans one inside src/, also when src/package.json only says how modules load', async () => {
+    // The rule is `isBuildOutput`, which every tool shares.
+    write('tools/src/index.ts', `export const tools = 1\n`)
+    write('tools/lib/widgets.ts', bundledIsland('BesideSrc'))
+    write('src/package.json', '{ "type": "module" }\n')
+    write('src/lib/widgets.ts', bundledIsland('InSrc'))
+    const plugin = pyreon()
+    await runBuild(plugin, { build: { outDir: 'out' } })
+    expect(islandNames(plugin)).toEqual(['InSrc', 'Source'])
   })
 
   it('still scans a source folder that merely shares a name with nothing configured', async () => {

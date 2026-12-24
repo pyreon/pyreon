@@ -107,7 +107,7 @@ The types follow React's. What they refuse, and what to write instead: [TypeScri
 
 | Behavior                                              | React                                      | `@pyreon/react-compat`                                                                                                                                                                                                              |
 | ----------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place. State, focus and DOM nodes are kept as in React |
+| Rendering | Compares a virtual tree, then changes the DOM | A component runs again and its elements are changed in place. State, focus and DOM nodes are kept as in React, but not inside `Element` and `Text` of `@pyreon/elements`, see [What a re-render keeps](https://pyreon.dev/docs/react-compat#what-a-re-render-keeps) |
 | `getSnapshotBeforeUpdate` | When every component of the update has rendered | Right after the `render` of its own component |
 | Concurrent mode                                       | `useTransition` / `useDeferredValue` defer updates | No priorities: `startTransition` runs its function at once, and `useDeferredValue` returns the value. `useTransition` is pending while an async function runs. `flushSync` works: the change is on the page when it returns |
 | Effect timing | `useInsertionEffect` before the DOM changes, `useEffect` after the browser painted | `useInsertionEffect` right before the layout effects, `useEffect` in a microtask, before the browser paints |
@@ -149,7 +149,7 @@ root.unmount()
 - **Class components work**, with their whole lifecycle; an app without them does not carry the code. The old context (`getChildContext`) and string refs are not there, as in React 19.
 - **Concurrent-mode APIs defer nothing.** `startTransition` runs its function at once and `useDeferredValue` returns the value as-is. `useTransition` is pending while an async function runs. Pyreon has no concurrent mode.
 - **`Children` API is supported** (`map`, `forEach`, `count`, `toArray`, `only`) but works on Pyreon `VNodeChild` shapes.
-- **A Pyreon component starts again when React would keep it in two cases:** when it gets a prop it did not have before, and when `<For>` gets another row function. Its other props update in place.
+- **A Pyreon component starts again when React would keep it in three cases:** when a prop that it read only once, while it was set up, has another value, when it gets a prop it did not have before, and when `<For>` gets another `each`, `by` or row function. Its other props update in place. For a list in component state, use `.map()` with keys.
 - **`version`** reports `19.0.0-pyreon` — code that gates on React 19 keeps working; code that asserts equality won't match.
 
 ## React libraries

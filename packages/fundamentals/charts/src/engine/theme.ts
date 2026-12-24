@@ -15,15 +15,12 @@ import { defaultTheme } from './render'
 import type { ChartTheme } from './render'
 
 
-/** The framework-wide colour mode (`ColorMode` from @pyreon/core). */
-export type ChartThemeMode = ColorMode
-
 /**
  * The two built-in themes. `light` IS `defaultTheme`; `dark` lifts the palette,
  * drops text to a soft white, and raises the grid to ~16% alpha so it reads
  * on a dark ground without competing with the series.
  */
-export const chartThemes: Readonly<Record<ChartThemeMode, ChartTheme>> = {
+export const chartThemes: Readonly<Record<ColorMode, ChartTheme>> = {
   light: defaultTheme,
   dark: {
     palette: DARK_PALETTE,
@@ -106,14 +103,41 @@ export function useChartTheme(): () => ChartTheme {
 
 const builtIn: ChartThemeLayer = (mode) => chartThemes[mode]
 
-export interface ChartThemeProviderProps {
+export interface ChartThemeOptions {
   /** Overrides merged over the mode's theme in BOTH modes — a palette, a font, a radius. A value or an accessor. */
   theme?: Partial<ChartTheme> | (() => Partial<ChartTheme> | undefined) | undefined
   /** Overrides for light mode only, applied over `theme` — a brand's ground or palette that differs by mode. */
   light?: Partial<ChartTheme> | undefined
   /** Overrides for dark mode only, applied over `theme`. */
   dark?: Partial<ChartTheme> | undefined
+}
+
+export interface ChartThemeProviderProps extends ChartThemeOptions {
   children?: VNodeChild
+}
+
+/**
+ * Layer `options` over the chart theme of every chart below the calling component: the function form of
+ * `<ChartThemeProvider>`.
+ *
+ * ```ts
+ * provideChartTheme({ theme: () => ({ palette: brand() }), dark: { background: '#0b1020' } })
+ * ```
+ */
+export function provideChartTheme(options: ChartThemeOptions): void {
+  const parent = useContext(ChartThemeContext) ?? builtIn
+  // One cached theme per mode: a chart reads its layer on every paint, and
+  // rebuilding the merged token map each time would allocate per frame.
+  const forMode = (m: ColorMode) =>
+    computed<ChartTheme>(() => {
+      const t = options.theme
+      const shared = resolveChartTheme(parent(m), typeof t === 'function' ? t() : t)
+
+      return resolveChartTheme(shared, m === 'dark' ? options.dark : options.light)
+    })
+  const light = forMode('light')
+  const dark = forMode('dark')
+  provide(ChartThemeContext, (m: ColorMode) => (m === 'dark' ? dark() : light()))
 }
 
 /**
@@ -134,18 +158,8 @@ export interface ChartThemeProviderProps {
  * Android.
  */
 function ChartThemeProviderImpl(props: ChartThemeProviderProps): VNodeChild {
-  const parent = useContext(ChartThemeContext) ?? builtIn
-  // One cached theme per mode: a chart reads its layer on every paint, and
-  // rebuilding the merged token map each time would allocate per frame.
-  const forMode = (m: ColorMode) =>
-    computed<ChartTheme>(() => {
-      const t = props.theme
-      const shared = resolveChartTheme(parent(m), typeof t === 'function' ? t() : t)
-      return resolveChartTheme(shared, m === 'dark' ? props.dark : props.light)
-    })
-  const light = forMode('light')
-  const dark = forMode('dark')
-  provide(ChartThemeContext, (m: ColorMode) => (m === 'dark' ? dark() : light()))
+  provideChartTheme(props)
+
   return props.children
 }
 

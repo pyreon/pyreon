@@ -127,9 +127,9 @@ When the theme changes while the app runs, pass a signal: `theme={currentTheme()
 `'light'`, `'dark'` or `'system'`. It can come from a signal:
 
 ```tsx
-import type { ThemeModeInput } from '@pyreon/ui-core'
+import type { ColorModeInput } from '@pyreon/core'
 
-const mode = signal<ThemeModeInput>('system')
+const mode = signal<ColorModeInput>('system')
 
 const fixed = <PyreonUI theme={theme} mode="dark">…</PyreonUI>
 const live = <PyreonUI theme={theme} mode={mode()}>…</PyreonUI>
@@ -327,7 +327,7 @@ export const page = (body: string, styles: string) => `<!doctype html>
 ```
 
 :::tip
-In a [zero](/docs/zero) app, set `theme: true` in the `zero()` options instead. Zero then adds its own script, which sets the same `data-theme` attribute.
+In a [zero](/docs/zero) app, set `colorMode: true` in the `zero()` options instead. Zero then adds its own script, which sets the same `data-theme` attribute.
 :::
 
 The script looks for the mode in this order:
@@ -345,12 +345,12 @@ The script looks for the mode in this order:
 `PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and start your `mode` from it. Otherwise `PyreonUI` replaces the attribute when the app starts:
 
 ```ts title="src/mode.ts"
+import type { ColorModeInput } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
-import type { ThemeModeInput } from '@pyreon/ui-core'
 
 const saved = isClient ? localStorage.getItem('zero-theme') : null
 
-export const mode = signal<ThemeModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
+export const mode = signal<ColorModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
 
 export function chooseMode(next: 'light' | 'dark') {
   mode.set(next)
@@ -521,7 +521,7 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | Prop | Type | Description |
 | --- | --- | --- |
 | `theme` | `PyreonTheme \| (() => PyreonTheme)` | The theme. Without it, the one of the nearest `PyreonUI` around. |
-| `mode` | `ThemeModeInput \| (() => ThemeModeInput)` | `'light'`, `'dark'` or `'system'`. Without it, the mode of the nearest `PyreonUI` or `ColorModeProvider` around, or `'light'`. |
+| `mode` | `ColorModeInput \| (() => ColorModeInput)` | `'light'`, `'dark'` or `'system'`. Without it, the mode of the nearest `PyreonUI` or `ColorModeProvider` around, or `'light'`. |
 | `inversed` | `boolean` | Swap light and dark for this section. |
 | `children` | `VNodeChild` | The content. |
 
@@ -560,8 +560,8 @@ The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` g
 | --- | --- |
 | `PyreonUIProps` | Props of `PyreonUI` |
 | `PyreonTheme` | A theme: `rootSize?`, `breakpoints?` and your own keys |
-| `ThemeMode` | `'light' \| 'dark'` |
-| `ThemeModeInput` | `'light' \| 'dark' \| 'system'` |
+| `ColorMode` | `'light' \| 'dark'` |
+| `ColorModeInput` | `'light' \| 'dark' \| 'system'` |
 | `CoreContextValue` | `{ theme, mode, isDark, isLight }` |
 | `CSSEngineConnector` | The CSS engine: `css`, `styled`, `keyframes` |
 | `CssVariablesConfig` | `{ prefix?, attribute? }` |

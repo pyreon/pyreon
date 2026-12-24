@@ -1,4 +1,6 @@
-import { computed, signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
+import { batch, computed, signal } from '@pyreon/reactivity'
+import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
 import { localeDirection } from './direction'
 import { createFormatters, type ParsedSpec, parseSpec } from './formatters'
 import {
@@ -10,7 +12,12 @@ import {
 } from './interpolation'
 import { PLURAL_CATEGORIES, resolvePluralCategory } from './pluralization'
 import type { TypedTranslationKey } from './type-helpers'
-import type { I18nInstance, I18nOptions, InterpolationValues, TranslationDictionary } from './types'
+import type {
+  I18nInstance,
+  I18nOptions,
+  InterpolationValues,
+  TranslationDictionary,
+} from './types'
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
@@ -139,6 +146,7 @@ const COMPILED_VARIANT_CAP = 32
 const STATIC = 0
 const PARTS = 1
 const NESTED = 2
+
 interface Compiled {
   kind: typeof STATIC | typeof PARTS | typeof NESTED
   template: string
@@ -159,6 +167,7 @@ function compileMessage(template: string): Compiled {
       ;(p as CompiledPlaceholder).fmt = parseSpec(p.spec)
     }
   }
+
   return { kind: PARTS, template, parts }
 }
 
@@ -191,17 +200,21 @@ interface KeyEntry {
  * can hit an inherited member, so a read is an own-entry read.
  */
 type Generation = Record<string, KeyEntry | undefined>
+
 class GenerationCache {
   young: Generation = Object.create(null) as Generation
   old: Generation = Object.create(null) as Generation
   youngSize = 0
+
   get(key: string): KeyEntry | undefined {
     const hit = this.young[key]
     if (hit !== undefined) return hit
     const aged = this.old[key]
     if (aged !== undefined) this.set(key, aged)
+
     return aged
   }
+
   set(key: string, entry: KeyEntry): void {
     if (this.youngSize >= COMPILED_GENERATION_CAP) {
       this.old = this.young
@@ -305,8 +318,16 @@ function stepDown(tag: string): string[] {
     cur = cur.slice(0, i)
     out.push(cur)
   }
+
   return out
 }
+
+/**
+ * A locale tag a `loader` gets (it usually becomes part of a module path or a
+ * URL): letters, digits, `-` and `_` only. A BCP 47 tag (`en`, `zh-Hant-TW`)
+ * and a message-file style name (`en_US`) pass.
+ */
+const LOADER_SAFE_LOCALE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
 /**
  * Create a reactive i18n instance.
@@ -381,7 +402,12 @@ export function createI18n(options: I18nOptions): I18nInstance {
 
   // ── Reactive state ──────────────────────────────────────────────────
 
-  const locale = signal(options.locale)
+  // A tag: the instance's own signal, per request on a server (a module-level
+  // instance switching locale in one request never changes another's; a
+  // browser build gets the plain signal). A signal: the instance follows it
+  // (zero's `routeLocale`, an app's own), reading and writing it directly.
+  const initial = options.locale
+  const locale: Signal<string> = typeof initial === 'string' ? requestScopedSignal(signal(initial)) : initial
 
   // Hoisted once, not rebuilt per `t()`. `interpolate`'s `format` callback is
   // invoked ONLY synchronously inside a `t()` resolution, where the active
@@ -431,6 +457,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
     }
     lastLocale = loc
     lastCompiled = c
+
     return c
   }
   /** Messages changed → every resolution may differ. */
@@ -448,13 +475,26 @@ export function createI18n(options: I18nOptions): I18nInstance {
   // In-flight load promises — deduplicates concurrent loads for the same locale:namespace
   const pendingPromises = new Map<string, Promise<void>>()
 
-  const isLoading = computed(() => pendingLoads() > 0)
-  const loadedNamespaces = computed(() => {
+  const pending = computed(() => pendingLoads() > 0)
+  // The loads that failed, newest first. An entry goes when that namespace is loaded again or its messages are added.
+  const failed = signal<readonly { load: string; loc: string; reason: unknown }[]>([])
+  const forgetFailure = (load: string): void => {
+    if (failed.peek().some((f) => f.load === load)) failed.update((all) => all.filter((f) => f.load !== load))
+  }
+  // Only what the active locale shows: its own messages and those it falls back to. An accessor for the reason below.
+  const error = (): unknown => {
+    const shown = localeChain(locale())
+
+    return failed().find((f) => shown.includes(f.loc))?.reason
+  }
+  // A plain accessor, not a computed: a computed caches the value of the
+  // locale it last read, and on a server one shared instance serves requests
+  // in different locales.
+  const loadedNamespaces = (): Set<string> => {
     loadedNsVersion()
-    const currentLocale = locale()
-    const nsMap = store.get(currentLocale)
+    const nsMap = store.get(locale())
     return new Set(nsMap ? nsMap.keys() : [])
-  })
+  }
   const availableLocales = computed(() => {
     storeVersion() // subscribe to store changes
     return [...store.keys()]
@@ -472,6 +512,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       if (chainCache.size >= 64) chainCache.clear()
       chainCache.set(loc, chain)
     }
+
     return chain
   }
 
@@ -504,6 +545,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       nsMap = new Map()
       store.set(loc, nsMap)
     }
+
     return nsMap
   }
 
@@ -536,6 +578,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       resolutionCache.delete(resolutionCache.keys().next().value as string)
     }
     resolutionCache.set(cacheKey, result ?? null)
+
     return result
   }
 
@@ -560,8 +603,10 @@ export function createI18n(options: I18nOptions): I18nInstance {
         out += resolveNested(m[1] as string, values, depth)
         last = (m.index as number) + m[0].length
       }
+
       return out + interpolate(template.slice(last), values, interpolateOptions)
     }
+
     return interpolate(template, values, interpolateOptions)
   }
 
@@ -582,6 +627,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
         // Malformed inline options — fall back to the parent's values.
       }
     }
+
     return resolveTranslation(innerKey, innerValues, depth + 1)
   }
 
@@ -619,6 +665,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
         if (result !== undefined) return compileMessage(result)
       }
     }
+
     return null
   }
 
@@ -628,6 +675,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
     // PARTS — same contract as `interpolate`: no values → the raw template.
     if (!values) return compiled.template
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
+
     return renderTemplate(compiled.parts as CompiledTemplate, values, formatCompiled)
   }
 
@@ -808,43 +856,69 @@ export function createI18n(options: I18nOptions): I18nInstance {
     if (!loader) return
 
     const targetLocale = loc ?? locale.peek()
+    if (!LOADER_SAFE_LOCALE.test(targetLocale)) {
+      throw new Error(
+        `[Pyreon] i18n: refusing to load namespace "${namespace}" for locale ${JSON.stringify(targetLocale)}: use letters, digits, - and _ (see matchLocale()).`,
+      )
+    }
     const cacheKey = `${targetLocale}:${namespace}`
-    const nsMap = getNamespaceMap(targetLocale)
 
     // Skip if already loaded
-    if (nsMap.has(namespace)) return
+    if (store.get(targetLocale)?.has(namespace)) return
 
     // Deduplicate concurrent loads for the same locale:namespace
     const existing = pendingPromises.get(cacheKey)
     if (existing) return existing
 
     // Post-dedup: this counts ACTUAL fetches triggered. Re-loading an already
-    // -loaded namespace short-circuits at `nsMap.has(namespace)` above, and
+    // -loaded namespace short-circuits above, and
     // a concurrent load short-circuits via `pendingPromises`. Growing across
     // route navigations to the SAME namespace = leak (something is clearing
     // the loaded set between navigations).
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.namespaceLoad')
 
-    pendingLoads.update((c) => c + 1)
+    batch(() => {
+      pendingLoads.update((c) => c + 1)
+      forgetFailure(cacheKey)
+    })
+    /** The end of a load and what came of it are one change for a reader. */
+    const settle = (outcome: () => void): void =>
+      batch(() => {
+        pendingPromises.delete(cacheKey)
+        pendingLoads.update((c) => c - 1)
+        outcome()
+      })
 
-    const promise = loader(targetLocale, namespace)
-      .then((dict) => {
-        if (dict) {
-          // Same normalization as `messages` / `addMessages`: flat dotted keys
-          // expanded, unsafe keys dropped, a store-owned copy. Loader output
-          // (often fetched from a CDN) skipped all three.
-          nsMap.set(namespace, normalizeDict(dict))
+    // An async function, so a loader that throws before it returns a promise is a failed load too.
+    const messages = async (): Promise<TranslationDictionary | undefined> => {
+      const dict = await loader(targetLocale, namespace)
+
+      // Same normalization as `messages` / `addMessages`: flat dotted keys expanded, unsafe keys dropped, a store-owned copy.
+      return dict && normalizeDict(dict)
+    }
+    const promise = messages().then(
+      (dict) =>
+        settle(() => {
+          if (!dict) return
+          // The locale gets its map only now: a tag no file exists for (the
+          // loader rejects) must not grow the store or `availableLocales`.
+          getNamespaceMap(targetLocale).set(namespace, dict)
           invalidateResolutions()
           storeVersion.update((c) => c + 1)
           loadedNsVersion.update((c) => c + 1)
-        }
-      })
-      .finally(() => {
-        pendingPromises.delete(cacheKey)
-        pendingLoads.update((c) => c - 1)
-      })
+        }),
+      (cause: unknown) => {
+        const reason = cause ?? new Error(`[Pyreon] i18n: the loader rejected "${namespace}" for "${targetLocale}" without a reason.`)
+        settle(() => {
+          // Messages that were added meanwhile are there: nothing is missing.
+          if (!store.get(targetLocale)?.has(namespace)) failed.update((all) => [{ load: cacheKey, loc: targetLocale, reason }, ...all])
+        })
+        throw reason
+      },
+    )
 
     pendingPromises.set(cacheKey, promise)
+
     return promise
   }
 
@@ -880,8 +954,11 @@ export function createI18n(options: I18nOptions): I18nInstance {
     }
 
     invalidateResolutions()
-    storeVersion.update((c) => c + 1)
-    loadedNsVersion.update((c) => c + 1)
+    batch(() => {
+      storeVersion.update((c) => c + 1)
+      loadedNsVersion.update((c) => c + 1)
+      forgetFailure(`${loc}:${ns}`)
+    })
   }
 
   return {
@@ -893,7 +970,8 @@ export function createI18n(options: I18nOptions): I18nInstance {
     dir,
     locale,
     loadNamespace,
-    isLoading,
+    pending,
+    error,
     loadedNamespaces,
     exists,
     addMessages,

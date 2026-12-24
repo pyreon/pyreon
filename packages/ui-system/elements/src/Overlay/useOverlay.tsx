@@ -10,10 +10,10 @@
  */
 
 import { lockScroll, onMount } from '@pyreon/core'
-import { batch, isServer, signal } from '@pyreon/reactivity'
+import { batch, isServer, signal, watch } from '@pyreon/reactivity'
 import { throttle } from '@pyreon/ui-core'
 import { value } from '@pyreon/unistyle'
-import { IS_DEVELOPMENT } from '../utils'
+import { hasGetterProps, IS_DEVELOPMENT } from '../utils'
 import Provider, { useOverlayContext } from './context'
 import {
   adjustForAncestor,
@@ -37,10 +37,10 @@ export type UseOverlayProps = Partial<{
   alignY: AlignY
   offsetX: number
   offsetY: number
-  throttleDelay: number
+  throttleMs: number
   parentContainer: HTMLElement | null
   closeOnEsc: boolean
-  hoverDelay: number
+  hoverDelayMs: number
   disabled: boolean
   onOpen: () => void
   onClose: () => void
@@ -75,6 +75,11 @@ const devWarn = (msg: string) => {
 }
 
 
+/** The props that decide which listeners and locks are needed. */
+const LISTENER_KEYS = ['openOn', 'closeOn', 'type', 'closeOnEsc', 'parentContainer'] as const
+/** The props that decide where the content stands. */
+const PLACE_KEYS = ['type', 'position', 'align', 'alignX', 'alignY', 'offsetX', 'offsetY'] as const
+
 type ComputeResult = {
   pos: OverlayPosition
   resolvedAlignX?: AlignX
@@ -108,6 +113,7 @@ const computePosition = (
         `${missingRef} is not attached. ` +
         'Position cannot be calculated without both refs.',
     )
+
     return { pos: {} }
   }
 
@@ -137,6 +143,7 @@ const computePosition = (
         '[@pyreon/elements] Overlay (modal): contentRef is not attached. ' +
           'Modal position cannot be calculated without a content element.',
       )
+
       return { pos: {} }
     }
     /* v8 ignore stop */
@@ -194,19 +201,17 @@ const processVisibilityEvent = (
  *
  * - **Live (per event / per reposition)**: `disabled`, `openOn`, `closeOn`,
  *   `type`, `align`, `alignX`, `alignY`, `offsetX`, `offsetY`, `position`,
- *   `hoverDelay`, `onOpen`, `onClose`.
+ *   `hoverDelayMs`, `onOpen`, `onClose`.
  * - **Initial-only by design**: `isOpen` (seeds the `active` signal — use
  *   `showContent`/`hideContent` for programmatic control after mount);
  *   `alignX`/`alignY` additionally seed the resolved-align signals' INITIAL
  *   value (later repositions resolve from the live prop reads).
- * - **Mount-time (listener-ATTACHMENT decisions in `setupListeners`)**:
- *   which listener kinds attach — the window click listener (click-driven
- *   `openOn`/`closeOn`), the ESC listener (`closeOnEsc`), the modal focus
- *   trap + page scroll lock (`type === 'modal'`; the lock itself is held
- *   only while open), the hover listeners
- *   (`openOn`/`closeOn === 'hover'`), `parentContainer` scroll, and
- *   `throttleDelay` (baked into the throttle wrappers at hook init). The
- *   DISPATCH logic inside attached handlers still reads live.
+ * - **Attached again when they change** (`LISTENER_KEYS`): which listeners
+ *   and locks `setupListeners` needs — the window click listener, the ESC
+ *   listener, the modal focus trap + page scroll lock, the hover listeners
+ *   and the scroll of `parentContainer`. Only a prop that CAN change is
+ *   watched, and only for a hook that is used in the setup of a component.
+ * - **Mount-time**: `throttleMs` (baked into the throttle wrappers).
  */
 const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
   const ctx = useOverlayContext()
@@ -222,14 +227,12 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
   const readAlignY = () => props.alignY ?? 'bottom'
   const readOffsetX = () => props.offsetX ?? 0
   const readOffsetY = () => props.offsetY ?? 0
-  const readHoverDelay = () => props.hoverDelay ?? 100
+  const readHoverDelay = () => props.hoverDelayMs ?? 100
   const readDisabled = () => props.disabled
 
   // Init-time reads (initial-only / mount-time per the JSDoc contract).
   const isOpen = props.isOpen ?? false
-  const throttleDelay = props.throttleDelay ?? 200
-  const closeOnEsc = props.closeOnEsc ?? true
-  const parentContainer = props.parentContainer
+  const throttleDelay = props.throttleMs ?? 200
 
   // Signal-based state
   const active = signal(isOpen)
@@ -372,6 +375,7 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     }
 
     const rect = offsetParent.getBoundingClientRect()
+
     return { top: rect.top, left: rect.left }
   }
 
@@ -434,6 +438,7 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     if (e?.target && ref) {
       return ref.contains(e.target as Element) || e.target === ref
     }
+
     return false
   }
 
@@ -461,6 +466,26 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
 
   const handleVisibility = throttle((e: Event) => handleVisibilityByEventType(e), throttleDelay)
 
+  const clearHoverTimeout = () => {
+    if (hoverTimeout != null) clearTimeout(hoverTimeout)
+    hoverTimeout = null
+  }
+
+  const scheduleHide = () => {
+    clearHoverTimeout()
+    hoverTimeout = setTimeout(() => {
+      hoverTimeout = null
+      hideContent()
+    }, readHoverDelay())
+  }
+
+  const repositionOnOpen = () => {
+    if (!active() || !isContentLoaded()) return
+    requestAnimationFrame(() => {
+      if (active() && isContentLoaded()) setContentPosition()
+    })
+  }
+
   // --------------------------------------------------------------------------
   // Set up all event listeners on mount, clean up on unmount.
   //
@@ -477,6 +502,8 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     if (isServer) return () => {}
     if (_listenersAttached && _listenersCleanup) return _listenersCleanup
     _listenersAttached = true
+    const closeOnEsc = props.closeOnEsc ?? true
+    const { parentContainer } = props
     const cleanups: (() => void)[] = []
 
     // Position-on-open: reposition when the overlay opens AND when the
@@ -490,12 +517,6 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     // cleanup path as the listeners. The rAF defers measurement one frame so
     // layout settles after the Portal mount; the inner re-check guards
     // against a close (or unmount) racing the frame.
-    const repositionOnOpen = () => {
-      if (!active() || !isContentLoaded()) return
-      requestAnimationFrame(() => {
-        if (active() && isContentLoaded()) setContentPosition()
-      })
-    }
     cleanups.push(active.subscribe(repositionOnOpen))
     cleanups.push(isContentLoaded.subscribe(repositionOnOpen))
     // Content may already be open+mounted when listeners attach late
@@ -565,18 +586,6 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     // Hover-based open/close
     const enabledHover = readOpenOn() === 'hover' || readCloseOn() === 'hover'
     if (enabledHover) {
-      const clearHoverTimeout = () => {
-        if (hoverTimeout != null) {
-          clearTimeout(hoverTimeout)
-          hoverTimeout = null
-        }
-      }
-
-      const scheduleHide = () => {
-        clearHoverTimeout()
-        hoverTimeout = setTimeout(hideContent, readHoverDelay())
-      }
-
       const onTriggerEnter = () => {
         clearHoverTimeout()
         if (readOpenOn() === 'hover' && !active()) showContent()
@@ -737,12 +746,15 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     // hook's auto-attach onMount, once via a component's own onMount that
     // received the cached reference) and resets the attach flag so a
     // re-mount re-attaches.
+    let attached = true
     _listenersCleanup = () => {
-      if (!_listenersAttached) return
+      if (!attached) return
+      attached = false
       _listenersAttached = false
       _listenersCleanup = null
       for (const cleanup of cleanups) cleanup()
     }
+
     return _listenersCleanup
   }
 
@@ -753,7 +765,40 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
   // built-in Overlay component's explicit call is a no-op after this) and for
   // outside-setup usage, where `onMount` is a no-op and manual wiring remains
   // required.
-  onMount(() => setupListeners())
+  onMount(() => {
+    let detach = setupListeners()
+    const stops: (() => void)[] = []
+    const onChange = (keys: readonly (keyof UseOverlayProps)[], act: () => void) => {
+      if (!hasGetterProps(props, keys)) return
+      const read = () => keys.map((key) => props[key])
+      const compare = (now: unknown[], before: unknown[] = []) => {
+        if (now.some((option, i) => option !== before[i])) act()
+      }
+      stops.push(watch(read, compare))
+    }
+
+    onChange(LISTENER_KEYS, () => {
+      // The pointer has left, and `detach` ends the wait for it to come back.
+      const hides = hoverTimeout != null
+      detach()
+      detach = setupListeners()
+      if (hides && active() && readCloseOn() === 'hover') scheduleHide()
+      // `detach` gave the block of the parent overlay back.
+      if (active()) blockParent()
+    })
+    onChange(PLACE_KEYS, () => {
+      batch(() => {
+        innerAlignX.set(readAlignX())
+        innerAlignY.set(readAlignY())
+      })
+      repositionOnOpen()
+    })
+
+    return () => {
+      for (const stop of stops) stop()
+      detach()
+    }
+  })
 
   // Handle disabled state — INITIAL-only: a disabled overlay never starts
   // open. Later `disabled` changes gate event dispatch live (see

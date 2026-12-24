@@ -28,8 +28,22 @@ export interface HeadTag {
 
 // ─── Strict tag types ────────────────────────────────────────────────────────
 
+/** What every tag in the head takes next to its own attributes. */
+interface HeadTagAttributes {
+  /** Element id, for a script or a test that looks the tag up */
+  id?: string | undefined
+}
+
+/**
+ * A tag as `useHead()` takes it: with or without `data-*` attributes next to its own (e.g. the
+ * `data-domain` of an analytics script). A union, because a value typed by an interface of the app
+ * never fits an index signature, not even one it has no attribute for.
+ * @example const analytics: WithDataAttributes<ScriptTag> = { src: '/a.js', 'data-domain': 'example.com' }
+ */
+export type WithDataAttributes<Tag> = Tag | (Tag & { [attribute: `data-${string}`]: string })
+
 /** Standard `<meta>` tag attributes. Catches typos like `{ naem: "description" }`. */
-export interface MetaTag {
+export interface MetaTag extends HeadTagAttributes {
   /** Standard meta name (e.g. "description", "viewport", "robots") */
   name?: string
   /** Open Graph / social property (e.g. "og:title", "twitter:card") */
@@ -54,7 +68,7 @@ export interface MetaTag {
 }
 
 /** Standard `<link>` tag attributes. */
-export interface LinkTag {
+export interface LinkTag extends HeadTagAttributes {
   /** Relationship to the current document (e.g. "stylesheet", "icon", "canonical") */
   rel?: string
   /** URL of the linked resource */
@@ -87,6 +101,10 @@ export interface LinkTag {
   disabled?: string
   /** Color for mask-icon */
   color?: string
+  /** Nonce for CSP. The link's own value: only scripts and styles get the request's nonce by themselves */
+  nonce?: string | undefined
+  /** Render-blocking behavior */
+  blocking?: string | undefined
   /**
    * Deduplication key. Two entries of `link` with the same `key`
    * replace each other (the later one in the tree wins); entries with
@@ -97,7 +115,7 @@ export interface LinkTag {
 }
 
 /** Standard `<script>` tag attributes. */
-export interface ScriptTag {
+export interface ScriptTag extends HeadTagAttributes {
   /** External script URL */
   src?: string
   /** Script MIME type or module type (e.g. "module", "importmap") */
@@ -116,6 +134,10 @@ export interface ScriptTag {
   referrerpolicy?: string
   /** Fetch priority hint */
   fetchpriority?: string
+  /** Nonce for CSP. Wins over the request's nonce */
+  nonce?: string | undefined
+  /** Render-blocking behavior */
+  blocking?: string | undefined
   /** Inline script content */
   children?: string
   /**
@@ -128,7 +150,7 @@ export interface ScriptTag {
 }
 
 /** Standard `<style>` tag attributes. */
-export interface StyleTag {
+export interface StyleTag extends HeadTagAttributes {
   /** Inline CSS content (required) */
   children: string
   /** Media query for conditional styles */
@@ -222,10 +244,10 @@ export interface UseHeadInput {
    * @example useHead({ titleTemplate: "%s | My App" })
    */
   titleTemplate?: string | ((title: string) => string)
-  meta?: MetaTag[]
-  link?: LinkTag[]
-  script?: ScriptTag[]
-  style?: StyleTag[]
+  meta?: WithDataAttributes<MetaTag>[]
+  link?: WithDataAttributes<LinkTag>[]
+  script?: WithDataAttributes<ScriptTag>[]
+  style?: WithDataAttributes<StyleTag>[]
   noscript?: NoscriptTag[]
   /** Convenience: emits a <script type="application/ld+json"> tag with JSON.stringify'd content */
   jsonLd?: Record<string, unknown> | Record<string, unknown>[]
@@ -253,6 +275,8 @@ export interface HeadEntry {
 }
 
 export interface HeadContextValue {
+  /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
+  waits?: true | (() => void) | undefined
   add(id: symbol, entry: HeadEntry): void
   remove(id: symbol): void
   /** Returns deduplicated tags — last-added entry wins per key */

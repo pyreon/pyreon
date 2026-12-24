@@ -16,11 +16,15 @@ import {
   ambientProblems,
   declarationImports,
   entriesWithoutModules,
+  exampleProblems,
+  firstExample,
   jsxConsumer,
   jsxProblems,
   jsxRuntimes,
   missingEntries,
   packageOf,
+  repeatedClasses,
+  strayEntries,
   strictCompile,
   strictFix,
   typesEntries,
@@ -132,6 +136,32 @@ describe('unpublishedEntries', () => {
   ])('reads %j the way npm does', (files, left) => {
     const entries = { '.': { types: './lib/types/a.d.ts' }, './b': './types/b.d.ts' }
     expect(unpublishedEntries({ name: 'x', exports: entries, files })).toEqual(left)
+  })
+})
+
+describe('one declaration for a class', () => {
+  const types = (...files: string[]) => ({ name: 'x', exports: Object.fromEntries(files.map((file, i) => [`./${i}`, { import: './lib/a.js', types: file }])) })
+
+  it('names an entry whose types are not in the folder of the others', () => {
+    expect(strayEntries(types('./lib/types/index.d.ts', './lib/json-schema.d.ts'))).toEqual(['./lib/json-schema.d.ts'])
+  })
+
+  it('accepts a folder below, a file written by hand, and a package with all types in lib', () => {
+    expect(strayEntries(types('./lib/types/index.d.ts', './lib/types/units/core.d.ts', './types/image-types.d.ts'))).toEqual([])
+    expect(strayEntries(types('./lib/index.d.ts', './lib/form.d.ts'))).toEqual([])
+  })
+
+  const schema = (member: string) => `export declare abstract class Schema<T> implements Base<T> {\n  /** } */\n  ${member}\n}\n`
+  const inBoth = (member: string) => repeatedClasses(['a.d.ts', 'b.d.ts'].map((file) => ({ file, source: schema(member) })))
+
+  it('names a class with private members in two files', () => {
+    for (const member of ['private _compiled?;', 'protected parse(): T;', '#private;']) expect(inBoth(member), member).toEqual([{ name: 'Schema', files: ['a.d.ts', 'b.d.ts'] }])
+  })
+
+  it('accepts one without them, whose copies are the same type, and one that is only imported', () => {
+    expect(inBoth('parse(): T;')).toEqual([])
+    const importing = { file: 'b.d.ts', source: 'import { Schema } from "./a";\nexport { Schema };\n' }
+    expect(repeatedClasses([{ file: 'a.d.ts', source: schema('private _compiled?;') }, importing])).toEqual([])
   })
 })
 
@@ -362,5 +392,50 @@ describe('jsxProblems', () => {
     expect(jsxConsumer('@pyreon/react-compat')).toContain('static defaultProps')
     expect(jsxConsumer('@pyreon/preact-compat')).toContain('static defaultProps')
     expect(jsxConsumer('@pyreon/solid-compat')).not.toContain('defaultProps')
+  })
+})
+
+describe('exampleProblems', () => {
+  const root = resolve(import.meta.dirname, '../../../../..')
+
+  /** The package `ours` around `editor`. The package `starter` adds `toggleBold` to the editor for those who import it. */
+  function check(declaration: string, readme: string): string[] {
+    const dir = mkdtempSync(join(tmpdir(), 'example-fixture-'))
+    const add = (at: string, name: string, content: string): void => {
+      mkdirSync(join(dir, at), { recursive: true })
+      writeFileSync(join(dir, at, 'package.json'), JSON.stringify({ name, types: './index.d.ts' }))
+      writeFileSync(join(dir, at, 'index.d.ts'), content)
+    }
+    try {
+      add('.', 'ours', declaration)
+      add('node_modules/editor', 'editor', 'export interface Editor { undo(): void }\n')
+      add('node_modules/starter', 'starter', "import type {} from 'editor'\ndeclare module 'editor' { interface Editor { toggleBold(): void } }\nexport interface Options { bold: boolean }\n")
+      writeFileSync(join(dir, 'README.md'), readme)
+
+      return exampleProblems(root, [{ dir, pkg: { name: 'ours' } }], ['ours'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const editor = "import type { Editor } from 'editor'\nexport declare const editor: Editor\n"
+  const readme = "# ours\n\n```sh\nbun add ours\n```\n\n```tsx\nimport { editor } from 'ours'\n\neditor.toggleBold()\n```\n"
+
+  it('reports a name of the library that an app does not get', () => {
+    const [problem] = check(editor, readme)
+    expect(problem).toContain('ours')
+    expect(problem).toContain("Property 'toggleBold' does not exist on type 'Editor'")
+  }, 60_000)
+
+  it('accepts it when a declaration exports a type of the package that adds the name', () => {
+    expect(check(`${editor}export type { Options } from 'starter'\n`, readme)).toEqual([])
+  }, 60_000)
+
+  it('reports a README without an example', () => {
+    expect(firstExample('```sh\nbun add ours\n```\n')).toBeUndefined()
+    expect(check(editor, '# ours\n')).toEqual(['  ours\n    has no example in its README.\n'])
+  }, 60_000)
+
+  it('reports a package of the list that is not there', () => {
+    expect(exampleProblems(root, [], ['renamed'])).toEqual(['  renamed\n    was not checked: it has no built lib/, or no package has this name (see WITH_LIBRARY).\n'])
   })
 })

@@ -172,6 +172,8 @@ export function zeroOptions(options: {
 }): Record<string, unknown> {
   return {
     mode: 'ssg',
+    // `?embed` is made for an iframe on another site (a product page, a team's docs).
+    security: { frame: false },
     ...(options.base !== undefined ? { base: options.base } : {}),
     ...(options.port !== undefined ? { port: options.port } : {}),
     ...(options.paths !== undefined ? { ssg: { paths: [...options.paths] } } : {}),

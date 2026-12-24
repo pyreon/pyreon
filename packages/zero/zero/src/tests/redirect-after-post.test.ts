@@ -169,7 +169,7 @@ function submission(source: Source, headers: Record<string, string> = {}): Reque
   return new Request(`http://localhost${path}`, {
     method: 'POST',
     body: new URLSearchParams({ title: '', password: 'typed by the visitor' }),
-    headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost', ...headers },
   })
 }
 

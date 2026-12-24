@@ -227,8 +227,13 @@ As in React, a component keeps its state, its effects and its DOM nodes as long 
 - `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
 - In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
 - State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
+- **`Element` and `Text`** of `@pyreon/elements` are the exception: what stands inside them starts new when the component that shows them renders again. The same goes for a component that you built on one of the two with `styled()`, `attrs()` or `rocketstyle()`. A text field in there loses the focus with every key when that component keeps the text in its state. Put content with state or text fields into a plain element or a `styled('div')` instead.
 
-A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in two cases: when it gets a prop it did not have before, and when `<For>` gets another row function. Create that function once, outside the component or with `useCallback`.
+A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets new props in place. It starts again in three cases:
+
+- A prop that it read only once, while it was set up, has another value. A new inline handler and an object with equal content are no other value; [`nativeCompat`](/docs/native-compat) has the details.
+- It gets a prop it did not have before.
+- `<For>` gets another `each`, `by` or row function. It then builds all its rows again. Give it a signal (`each={todos}`) and create both functions once, outside the component or with `useCallback`. For a list in the state of React, use `.map()` with keys: the rows keep their elements and their state.
 
 ## Pyreon's own hooks in a component
 
@@ -625,7 +630,7 @@ function useImperativeHandle<T>(
 ): void
 ```
 
-Puts the value returned by `init` into the ref on mount, and `null` on unmount. The ref can be an object or a function. Safe to pass `null` or `undefined` as the ref.
+Puts the value returned by `init` into the ref on mount, and `null` on unmount. The ref can be an object or a function. A function ref gets the value, and a function that it returns runs as its cleanup. Safe to pass `null` or `undefined` as the ref.
 
 ```tsx
 interface FancyInputAPI {
@@ -1015,7 +1020,11 @@ function Name() {
 </Suspense>
 ```
 
-A server render waits for the promise. The browser asks again, and until it has its own answer the place of the component is empty. React keeps the text from the server there.
+Make the promise outside the component, or hand it in as a prop. One that the body makes itself works too: while the component waits, it runs again after each answer, takes the promises it had asked first and ignores the new ones. But each of those is one more request, and so is every later render. A state that the body sets asks anew. In one server render it can do that 50 times, then the render fails with an error.
+
+A server render waits for the promise. The browser asks again, and until it has its own answer the content from the server stays on the page, as in React. Its buttons and fields work from the answer on. For that the server puts two comments around the content of a component that got a promise.
+
+Let the component ask on both sides. When only the browser asks, because the server had the value from somewhere else, nothing marks its content: the place is empty until the answer is there. When only the server asks, and the component shows another one that asks, what follows that one is on the page twice until its answer is there.
 
 #### `Suspense` / `ErrorBoundary`
 

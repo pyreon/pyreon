@@ -18,7 +18,7 @@ import { expect, test, type Page } from '@playwright/test'
  *
  *   - **OXC importSource fix** (`@pyreon/vite-plugin`) takes effect
  *     end-to-end. Pre-fix, `vite build` crashed resolving
- *     `@pyreon/<x>-compat/jsx-runtime` from `@pyreon/zero/src/link.tsx`.
+ *     `@pyreon/<x>-compat/jsx-runtime` from `@pyreon/zero/src/image.tsx`.
  *     Post-fix, framework files keep `@pyreon/core/jsx-runtime` and
  *     the SSR landing renders.
  *

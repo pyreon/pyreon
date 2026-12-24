@@ -1,5 +1,5 @@
 import { breakCodeFences, sanitizeHref } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -7,7 +7,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUn
  * WhatsApp supports: *bold*, _italic_, ~strikethrough~, ```code```, > quote
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -61,7 +61,7 @@ function renderNode(node: DocNode): string {
       return `_${imagePlaceholderText(p)}_\n\n`
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       const header = columns.map((c) => `*${c.header}*`).join(' | ')

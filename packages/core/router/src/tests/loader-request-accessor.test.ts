@@ -121,7 +121,7 @@ describe('every path that hands a loader the request marks on a read, and only t
         expect(data).toContain('Bearer alice')
         expect(marks).toBeGreaterThan(0)
         const leaf = seen.find((s) => s.same !== null)
-        expect(leaf).toEqual({ keys: ['params', 'query', 'signal', 'request'], has: true, same: true })
+        expect(leaf).toEqual({ keys: ['path', 'params', 'query', 'signal', 'request'], has: true, same: true })
         // Through the renderer's hand-off, once per loader context it runs.
         expect(attached).toBe(p === 'runServerLoaders' ? 1 : 2)
       })
@@ -148,7 +148,7 @@ describe('without a request', () => {
     const r = at(routesWith(reads), '/layout/7')
     await preloadRoute(r, '/layout/7')
     expect(seen.map((s) => s.has)).toEqual([false, false])
-    expect(seen[0]?.keys).toEqual(['params', 'query', 'signal'])
+    expect(seen[0]?.keys).toEqual(['path', 'params', 'query', 'signal'])
     expect(marks).toBe(0)
   })
 

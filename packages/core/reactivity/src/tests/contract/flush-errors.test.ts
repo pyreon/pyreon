@@ -365,6 +365,20 @@ describe('C10 — an error of content that the same flush removes', () => {
   })
 })
 
+test('a value after none is not compared with it', () => {
+  type Row = { id: number }
+  const s = signal<Row | null>(null)
+  const row = computed(() => s() ?? fail('none'), { equals: (a: Row, b: Row) => a.id === b.id })
+  const seen: unknown[] = []
+  const off = renderEffect(() => void seen.push(row()))
+  expect(reported).toEqual(['none'])
+  s.set({ id: 1 })
+  s.set({ id: 1 })
+  s.set({ id: 2 })
+  expect([seen, reported]).toEqual([[undefined, { id: 1 }, { id: 2 }], ['none']])
+  off()
+})
+
 test('C10: outside a flush an error is reported at once', () => {
   const s = signal(1)
   const c = computed(() => (s() > 0 ? fail('now') : 0))

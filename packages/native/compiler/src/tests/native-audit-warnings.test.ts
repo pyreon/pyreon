@@ -435,8 +435,8 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
       const result = transform(
         `
         export function App() {
-          const { data, isPending } = useFetch('https://x/q')
-          return <Text>{isPending}</Text>
+          const { data, pending } = useFetch('https://x/q')
+          return <Text>{pending}</Text>
         }
         `,
         { target: 'kotlin' },
@@ -455,7 +455,7 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
         `
         export function App() {
           const q = useFetch('https://x/q')
-          return <Text>{q.isPending}</Text>
+          return <Text>{q.pending}</Text>
         }
         `,
         { target: 'kotlin' },
@@ -550,7 +550,7 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
 
     it('non-store local-bound call (`const q = useFetch()`) is NOT treated as a store alias', () => {
       const out = transform(
-        `export function App() { const q = useFetch('https://x/q'); return <Text>{q.isPending}</Text> }`,
+        `export function App() { const q = useFetch('https://x/q'); return <Text>{q.pending}</Text> }`,
         { target: 'kotlin' },
       )
       // useFetch single-binding has its own (supported) lowering; it isn't

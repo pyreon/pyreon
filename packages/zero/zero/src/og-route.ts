@@ -42,8 +42,10 @@ import { h } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
+import { _searchProblem } from '@pyreon/router/internal'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { _registerFrameworkLocal, hasRouteGate } from '@pyreon/server/internal'
+import { hasRouteGate } from '@pyreon/server/internal'
+import { _registerFrameworkLocal } from '@pyreon/server/internal-shared'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -138,9 +140,10 @@ export async function renderRouteOgSvg(
       throw err
     }
     // No card (the endpoint answers 404 `no-store`) when the route's guards
-    // did not approve it (the page renders nothing) or the path is in the
-    // not-found state (a guard's or a loader's `notFound()`).
-    if (router._initialGate() || router.currentRoute().isNotFound === true) return null
+    // did not approve it (the page renders nothing), the path is in the
+    // not-found state (a guard's or a loader's `notFound()`), or the route's
+    // `search` refuses to be without a parameter.
+    if (router._initialGate() || router.currentRoute().isNotFound === true || _searchProblem(path, routes) !== undefined) return null
 
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   })

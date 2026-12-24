@@ -159,7 +159,7 @@ import { TransitionGroup } from '@pyreon/runtime-dom'
   name="list"
   tag="ul"
   items={items}
-  keyFn={(item) => item.id}
+  by={(item) => item.id}
   render={(item) => <li>{item.name}</li>}
 />
 ```

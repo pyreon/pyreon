@@ -206,7 +206,7 @@ describe.each(['compiled', 'h()'] as const)('a page unmounted by the content tha
     'an accessor that was an element': `<main>{() => on() ? ${QUITS} : <b>off</b>}</main>`,
     'a Transition': '<main><Transition show={() => on()}><div><Good /><Quit /></div></Transition></main>',
     'a Transition around a fragment': `<main><Transition show={() => on()}>${QUITS}</Transition></main>`,
-    'a TransitionGroup': '<main><TransitionGroup items={() => on() ? [1, 2] : []} keyFn={(n) => n} render={() => <div><Good /><Quit /></div>} /></main>',
+    'a TransitionGroup': '<main><TransitionGroup items={() => on() ? [1, 2] : []} by={(n) => n} render={() => <div><Good /><Quit /></div>} /></main>',
   }))('%s: content whose last part unmounts the page ends too', (_, page) => {
     expectEnded(run(page))
   })
@@ -223,7 +223,7 @@ describe.each(['compiled', 'h()'] as const)('a page unmounted by the content tha
   })
 
   it('an onBeforeLeave of a TransitionGroup that unmounts the page: each row ends once, no new one is built', async () => {
-    const w = run(`<main><TransitionGroup items={() => on() ? [2, 3] : [1, 2]} keyFn={(n) => n} render={() => ${ROW}} onBeforeLeave={() => page.stop()} onAfterLeave={() => { log.push('afterLeave') }} /></main>`)
+    const w = run(`<main><TransitionGroup items={() => on() ? [2, 3] : [1, 2]} by={(n) => n} render={() => ${ROW}} onBeforeLeave={() => page.stop()} onAfterLeave={() => { log.push('afterLeave') }} /></main>`)
     await later()
     expect(w.log).toEqual(['setup', 'setup', 'unmount', 'unmount'])
     expectEnded(w)
@@ -231,7 +231,7 @@ describe.each(['compiled', 'h()'] as const)('a page unmounted by the content tha
 
   // Compiled, `plainRow` is a template: the group keeps its element after the row has ended.
   it.each([`() => ${ROW}`, 'plainRow'])('an onBeforeEnter of a TransitionGroup that unmounts the page: no other row is told (%s)', async (render) => {
-    const w = run(`<main><TransitionGroup items={() => on() ? [1, 2] : []} keyFn={(n) => n} render={${render}} onBeforeEnter={() => { log.push('beforeEnter'); page.stop() }} /></main>`)
+    const w = run(`<main><TransitionGroup items={() => on() ? [1, 2] : []} by={(n) => n} render={${render}} onBeforeEnter={() => { log.push('beforeEnter'); page.stop() }} /></main>`)
     await later()
     expect(w.log.filter((l) => l === 'beforeEnter')).toEqual(['beforeEnter'])
     if (render !== 'plainRow') expectEnded(w)

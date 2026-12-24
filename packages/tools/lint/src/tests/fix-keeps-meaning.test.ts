@@ -398,6 +398,16 @@ describe('the other fixes', () => {
     ['no-autofocus', '<Dialog autoFocus />'],
     ['no-positive-tabindex', '<p tabIndex={3} tabindex="2" />', '<p tabIndex={0} tabindex="0" />'],
     ['no-positive-tabindex', '<Tabs tabIndex={3} />'],
+    [
+      'no-uncalled-hook-accessor',
+      "import { useAuth } from '@pyreon/hooks'\nconst { user: person } = useAuth()\nconst a = [!person, person?.name, person() ?? 1, person]",
+      "import { useAuth } from '@pyreon/hooks'\nconst { user: person } = useAuth()\nconst a = [!person(), person()?.name, person() ?? 1, person]",
+    ],
+    [
+      'no-uncalled-hook-accessor',
+      "import { useMap as useChart } from '@pyreon/hooks'\nconst map = useChart()\nconst a = `${map.camera}` + map.markers.length",
+      "import { useMap as useChart } from '@pyreon/hooks'\nconst map = useChart()\nconst a = `${map.camera()}` + map.markers().length",
+    ],
   ]
 
   it.each(CASES)('%s: %j', (rule, before, after = before) => {

@@ -5,9 +5,9 @@ import type { UseQueryOptions } from './use-query'
 
 /**
  * Declare a query's options once, typed, and reuse them everywhere: in
- * `useQuery`, `useSuspenseQuery`, `usePrefetchQuery`, and the imperative
- * `QueryClient` API (`fetchQuery`, `prefetchQuery`, `getQueryData`,
- * `setQueryData`, `ensureQueryData`).
+ * `useQuery`, `usePrefetchQuery`, and the imperative
+ * `QueryClient` API (`query`, `prefetchQuery`, `getQueryData`,
+ * `setQueryData`).
  *
  * At runtime this returns `options` unchanged. Its value is the TYPE: the
  * returned `queryKey` carries the `queryFn` result and error types (TanStack's
@@ -43,7 +43,7 @@ export function queryOptions<
 
 /**
  * The infinite-query counterpart of {@link queryOptions}: reuse one typed
- * declaration in `useInfiniteQuery`, `useSuspenseInfiniteQuery`,
+ * declaration in `useInfiniteQuery`,
  * `usePrefetchInfiniteQuery` and `client.fetchInfiniteQuery`. The returned
  * `queryKey` is tagged with `InfiniteData<TQueryFnData, TPageParam>`, so
  * `client.getQueryData(opts.queryKey)` returns the paged shape.

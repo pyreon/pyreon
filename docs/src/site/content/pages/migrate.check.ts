@@ -154,6 +154,7 @@ export const checked = {
       "doesNotCover": [
         "Concurrent rendering: nothing is deferred. `startTransition` runs its function at once, `useDeferredValue` returns the value, and `useTransition` is pending while an async function runs.",
         "`react-dom/server` is not provided. `findDOMNode`, `useFormStatus` and `requestFormReset` throw an error that names the replacement.",
+        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries with a renderer of their own, or that read React's internal fields. Select and other lists of `react-aria` open empty.",
         "`version` reports `19.0.0-pyreon`, so code that checks for an exact React version will not match.",
         "`<ViewTransition>` renders its children without an animation, and effects keep running in a hidden `<Activity>`."
@@ -247,13 +248,13 @@ export const checked = {
         "lede": "`@pyreon/vue-compat` runs the Composition API on Pyreon's engine: `ref`, `reactive`, `computed`, `watch`, the lifecycle hooks, `provide`/`inject`, `createApp`. It is a runtime layer, so components are TSX functions: `.vue` files are ported to TSX, and the composables they import keep running unchanged."
       },
       "covers": [
-        "Refs: `ref`, `shallowRef`, `triggerRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
+        "Refs: `ref`, `shallowRef`, `triggerRef`, `customRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`.",
         "`computed` (getter and writable `{ get, set }` forms); `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRaw`, `markRaw`, `isReactive`, `isReadonly`, `isShallow`, `isProxy`.",
-        "`watch` (single source, getter or array) and `watchEffect`.",
+        "`watch` (single source, getter or array), `watchEffect`, `watchPostEffect` and `watchSyncEffect`.",
         "Lifecycle: `onMounted`, `onUnmounted`, `onBeforeUpdate`, `onUpdated`, `onBeforeMount`, `onBeforeUnmount`, `onErrorCaptured`, `onServerPrefetch`; `nextTick`.",
         "`provide` / `inject`, `hasInjectionContext`, `effectScope`, `getCurrentScope`, `onScopeDispose`.",
-        "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `createApp(component, props)`.",
-        "Built-ins: `Teleport`, `KeepAlive`, `Transition`."
+        "`defineComponent`, `defineAsyncComponent` (loading and error components, delay, timeout), `getCurrentInstance`, `useAttrs`, `useSlots`, `createApp(component, props)`.",
+        "Built-ins: `Teleport`, `KeepAlive`, `Transition`, `TransitionGroup`, `Suspense`."
       ],
       "doesNotCover": [
         "The `.vue` single-file component compiler, and with it `<script setup>`.",
@@ -452,6 +453,7 @@ export const checked = {
       ],
       "doesNotCover": [
         "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
+        "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
         "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
         "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
         "`version` reports `10.0.0-pyreon`."
@@ -506,8 +508,8 @@ export const checked = {
           "path": "packages/tools/preact-compat/src/{index,hooks,signals}.ts"
         },
         {
-          "claim": "Aliases preact, preact/hooks, preact/jsx-runtime, @preact/signals only",
-          "path": "packages/tools/vite-plugin/src/index.ts lines 128–142 (compat option) and 430–462 (alias map)"
+          "claim": "Aliases preact, preact/hooks, preact/compat, preact/jsx-runtime, @preact/signals, @preact/signals-core",
+          "path": "packages/tools/vite-plugin/src/compat-aliases.ts"
         },
         {
           "claim": "Preact before-sample typechecks against preact 11.0.2",

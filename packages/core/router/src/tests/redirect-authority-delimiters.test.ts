@@ -239,7 +239,7 @@ describe('sanitizePath (router.push / router.replace) — backslash authority de
  * `classifyHref` is the LINK-rendering sibling of `classifyRedirectTarget`, and
  * it carried the same `startsWith('//')` shape. The consequence is subtler than
  * the redirect one and strictly harder to notice: an `internal` verdict renders
- * a real `href` and leans on `<RouterLink>`'s click handler to route the value
+ * a real `href` and leans on `<Link>`'s click handler to route the value
  * through `sanitizePath` — but a ctrl-click, a middle-click or "open in new
  * tab" NEVER runs that handler. The browser resolves the raw href itself, so a
  * `to="/\evil.com"` that the redirect boundary now blocks would still have

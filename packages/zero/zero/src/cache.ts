@@ -5,6 +5,7 @@ import { _doesNotProtect, _headerOnly } from './shared-cache-gate'
 import { matchGlob } from './wildcards'
 
 export type { HeaderOnlyMiddleware } from './shared-cache-gate'
+export { securityHeaders } from './security-headers'
 
 // ─── Cache control middleware ───────────────────────────────────────────────
 //
@@ -82,36 +83,11 @@ export function cacheMiddleware(config: CacheConfig = {}): Middleware {
   }
 }
 
-const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
-  ['X-Content-Type-Options', 'nosniff'],
-  ['X-Frame-Options', 'DENY'],
-  ['X-XSS-Protection', '1; mode=block'],
-  ['Referrer-Policy', 'strict-origin-when-cross-origin'],
-  ['Permissions-Policy', 'camera=(), microphone=(), geolocation=()'],
-]
-
 /**
- * Security headers middleware.
- * Adds common security headers to every answer: a rendered page, zero's own
- * endpoints and an API route's own Response (a header the answer sets itself
- * wins).
- */
-export function securityHeaders(): HeaderOnlyMiddleware {
-  return _headerOnly((ctx: MiddlewareContext) => {
-    const add = new Headers()
-    for (const [name, value] of SECURITY_HEADERS) {
-      ctx.headers.set(name, value)
-      add.set(name, value)
-    }
-    _onEveryAnswer(ctx, add)
-  })
-}
-
-/**
- * Compression detection middleware.
- * Sets `Vary: Accept-Encoding` on every answer (a page, an API route's own
- * Response) so caches can serve compressed variants.
- * Actual compression is handled by the runtime (Bun/Node) or reverse proxy.
+ * Set `Vary: Accept-Encoding` on every answer (a page, an API route's own
+ * Response), for a proxy that compresses in front of the server and keeps the
+ * variants under one key. zero's own compression (`zero({ compression })`)
+ * already sets it on every answer it could compress.
  */
 export function varyEncoding(): HeaderOnlyMiddleware {
   const mw = _headerOnly((ctx: MiddlewareContext) => {

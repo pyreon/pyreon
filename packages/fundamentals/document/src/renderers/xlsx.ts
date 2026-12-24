@@ -1,4 +1,4 @@
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent } from '../nodes'
 
 /**
@@ -7,7 +7,7 @@ import { getTextContent } from '../nodes'
  * Non-table content (headings, text) becomes header rows.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -183,7 +183,7 @@ function styleHeaderCell(
     border: unknown
     value: unknown
   },
-  col: TableColumn,
+  col: DocTableColumn,
   hs: { background?: string; color?: string } | undefined,
   bordered: boolean,
 ): void {
@@ -220,7 +220,7 @@ function styleDataCell(
     border: unknown
   },
   rawValue: string | number | undefined,
-  col: TableColumn,
+  col: DocTableColumn,
   striped: boolean,
   isOddRow: boolean,
   bordered: boolean,
@@ -256,7 +256,7 @@ function renderTable(
   startRow: number,
 ): number {
   let rowNum = startRow
-  const columns = ((tableNode.props.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+  const columns = ((tableNode.props.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
   const rows = (tableNode.props.rows ?? []) as (string | number)[][]
   const hs = tableNode.props.headerStyle as { background?: string; color?: string } | undefined
   const bordered = (tableNode.props.bordered as boolean) ?? false

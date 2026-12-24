@@ -323,7 +323,9 @@ function findExport(
     }
   }
 
-  return { reason: `exports nothing named \`${exportName}\``, ...(packages.length > 0 ? { standsFor: packages } : {}) }
+  if (packages.length === 0) return { reason: `exports nothing named \`${exportName}\`` }
+
+  return { reason: `passes it on from the package '${packages[0]!.module}' (\`export *\`)`, standsFor: packages }
 }
 
 function defaultExport(d: Node, scope: ExportScope): Found {

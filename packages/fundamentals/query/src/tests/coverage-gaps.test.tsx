@@ -10,7 +10,6 @@ import { QueryClient } from '@tanstack/query-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   QueryClientProvider,
-  QuerySuspense,
   useQuery,
   useQueryErrorResetBoundary,
   useSubscription,
@@ -28,10 +27,10 @@ function withProvider(client: QueryClient, component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -100,46 +99,6 @@ describe('QueryErrorResetBoundary — children + fallback reset', () => {
     // The predicate matched the errored query and refetched it.
     expect(callCount).toBeGreaterThan(afterFirst)
     unmount()
-  })
-})
-
-// ─── QuerySuspense — non-function children branch ────────────────────────────
-
-describe('QuerySuspense — non-function children', () => {
-  it('renders a plain VNode child when all queries succeed (ch ?? null else branch)', async () => {
-    const client = makeClient()
-    // Pre-populate the cache so the query is immediately successful.
-    await client.fetchQuery({ queryKey: ['susp-direct'], queryFn: async () => 'v' })
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    const unmount = mount(
-      h(
-        QueryClientProvider,
-        { client },
-        (() => {
-          // A succeeded query-like with non-function children passed via h().
-          const q = useQuery(() => ({
-            queryKey: ['susp-direct'],
-            queryFn: async () => 'v',
-          }))
-          // children is a plain VNode (not a function), so the
-          // `typeof ch === 'function' ? ... : ch` else-branch runs.
-          return h(
-            QuerySuspense,
-            { query: q as never },
-            h('span', { id: 'susp-child' }, 'shown') as never,
-          ) as never
-        }) as never,
-      ) as never,
-      el,
-    )
-
-    await tick()
-    expect(el.querySelector('#susp-child')?.textContent).toBe('shown')
-    unmount()
-    el.remove()
   })
 })
 
@@ -292,7 +251,7 @@ describe('useSubscription — reconnect timer false-side', () => {
           url: 'wss://example.com/ws',
           onMessage: () => {},
           reconnect: true,
-          reconnectDelay: 50,
+          reconnectDelayMs: 50,
           enabled: () => enabledFlag,
         })
       })

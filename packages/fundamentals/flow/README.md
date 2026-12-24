@@ -186,7 +186,7 @@ Nodes need no explicit `width`/`height` — the renderer measures the real rende
 
 ## Theming
 
-Every renderer color goes through a `--pyreon-flow-*` CSS custom property (25 variables — nodes, edges, handles, controls, minimap, toolbar, resizer) with the light-mode value as fallback. Set them on the flow container to re-skin everything; see the [Theming docs](https://pyreon.dev/docs/flow#theming) for the full table.
+Every renderer color goes through a `--pyreon-flow-*` CSS custom property (25 variables — nodes, edges, handles, controls, minimap, toolbar, resizer) with the light-mode value as fallback. The accent, background, text and border variables fall back to the shared `--pyreon-accent`, `--pyreon-bg`, `--pyreon-fg` and `--pyreon-border` first. Set them on the flow container to re-skin everything; see the [Theming docs](https://pyreon.dev/docs/flow#theming) for the full table.
 
 ## Position enum
 

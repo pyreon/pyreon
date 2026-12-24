@@ -119,7 +119,7 @@ describe('production mode — malformed-frame drops are silent (dev-gate false s
     } finally {
       la.disconnect()
       rogue.close()
-      a.destroy()
+      a.dispose()
     }
   })
 
@@ -152,7 +152,7 @@ describe('production mode — malformed-frame drops are silent (dev-gate false s
       t.disconnect()
       for (const c of wss.clients) c.terminate()
       await new Promise<void>((res) => wss.close(() => res()))
-      a.destroy()
+      a.dispose()
     }
   })
 

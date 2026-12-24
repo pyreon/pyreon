@@ -62,6 +62,7 @@ import {
   _ownEnd,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
+import { heldBy } from './held'
 import { suspenseAttachOf } from './suspense-boundary'
 import { clearContent, contentEnd, isPortalStart } from './portal-targets'
 import { installDevTools } from './devtools'
@@ -1159,7 +1160,7 @@ function hydrateVNode(
 ): [Cleanup, ChildNode | null] {
   if (vnode.type === Fragment) {
     const live = vnode as VNode & LiveFragment
-    if (live._mount) return live._hydrate(domNode, parent, anchor, hydrateChild)
+    if (live._mount) return live._hydrate(domNode, parent, anchor, hydrateChild, findRangeClose, firstReal, setHydrating)
 
     return hydrateChildren(vnode.children ?? [], domNode, parent, anchor, path)
   }
@@ -2450,7 +2451,7 @@ function hydrateComponent(
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
 
     console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
     reportError({
@@ -2663,14 +2664,12 @@ function hydrateComponent(
         const detach =
           boundary !== null
             ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild)
-            : () => {
+            : (endContent: Cleanup) => {
+                endContent()
                 boundaryStart.remove()
                 boundaryEnd.remove()
               }
-        subtreeCleanup = () => {
-          childCleanup()
-          detach()
-        }
+        subtreeCleanup = () => detach(childCleanup)
       }
     }
   } catch (err) {
@@ -2678,7 +2677,7 @@ function hydrateComponent(
     // (and close it — left open, every later owned binding was recorded in it
     // forever), exactly as `mountComponent`'s render catch does.
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
@@ -2700,7 +2699,7 @@ function hydrateComponent(
     // cleanup, so release what it built and restore the parent owner before
     // the error continues up the walk (it propagates, as before).
     _abandon(parent, ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     throw err
@@ -2746,7 +2745,7 @@ function hydrateComponent(
 
   const cleanup: Cleanup = () => {
     if (process.env.NODE_ENV !== 'production') _devUnregisterScope(scope)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
     runUnmountHooks(hooks.unmount, componentName)
     runUnmountHooks(mountCleanups, componentName)
@@ -2827,12 +2826,11 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
     // claims nothing and says nothing about the container, so it declines
     // rather than emptying it.
     if (vnode != null && vnode !== false) sweepUnclaimed(container, residual)
-    if (rootOwner === null) return cleanup
 
-    return () => {
+    return heldBy(container, () => {
       cleanup()
-      rootOwner.stop()
-    }
+      rootOwner?.dispose()
+    })
   } finally {
     _enter(prevInto)
     setHydrating(prevHydrationActive)

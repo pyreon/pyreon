@@ -77,7 +77,7 @@ Important caveats, stated as the project's record:
 - It is **not** "fastest on all benchmarks." A mounted 2,047-component tree
   retains 1.72× Solid 1.9's heap (below Solid 2.0's; mounting it ties Solid
   1.9); Preact Signals creates signals about 5× faster and leads deep
-  unobserved computed chains; and the same app ships 18.5KB gzipped against
+  unobserved computed chains; and the same app ships 21.7KB gzipped against
   Solid's 7.7KB.
 - The row-board margins are small. Every interval resamples whole page loads,
   because samples from one page load are not independent.

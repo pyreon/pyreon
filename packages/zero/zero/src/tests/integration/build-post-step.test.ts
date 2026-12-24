@@ -112,7 +112,7 @@ describe('SSR post-step — plugin as the single owner', () => {
           throw new Error('explicit adapter boom')
         },
         async revalidate() {
-          return { regenerated: false }
+          return { accepted: false }
         },
       }
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -139,7 +139,7 @@ describe('SSR post-step — plugin as the single owner', () => {
           throw new Error('auto adapter boom')
         },
         async revalidate() {
-          return { regenerated: false }
+          return { accepted: false }
         },
       }
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -167,7 +167,7 @@ describe('SSG post-step — explicit-adapter failure semantics', () => {
           throw new Error('ssg adapter boom')
         },
         async revalidate() {
-          return { regenerated: false }
+          return { accepted: false }
         },
       }
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})

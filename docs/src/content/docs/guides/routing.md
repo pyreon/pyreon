@@ -97,7 +97,7 @@ mount(<App />, document.getElementById('app')!)
 ## The frame around every page
 
 ```tsx title="src/Layout.tsx"
-import { RouterLink, RouterView, useTransition } from '@pyreon/router'
+import { Link, RouterView, useTransition } from '@pyreon/router'
 
 export function Layout() {
   const loading = useTransition()
@@ -105,8 +105,8 @@ export function Layout() {
   return (
     <>
       <nav>
-        <RouterLink to="/">Books</RouterLink>
-        <RouterLink to="/account">Account</RouterLink>
+        <Link to="/">Books</Link>
+        <Link to="/account">Account</Link>
       </nav>
       <progress hidden={!loading()} aria-label="Loading the page" />
       <main>
@@ -120,7 +120,7 @@ export function NotFound() {
   return (
     <>
       <h1>Page not found</h1>
-      <RouterLink to="/">Back to all books</RouterLink>
+      <Link to="/">Back to all books</Link>
     </>
   )
 }
@@ -128,7 +128,7 @@ export function NotFound() {
 
 The second `RouterView` is the place where the child pages appear.
 
-`RouterLink` is a normal link that changes the page without reloading the app. It marks the current page with `aria-current="page"`, so you can style it: `nav a[aria-current='page'] { font-weight: bold }`.
+`Link` is a normal link that changes the page without reloading the app. It marks the current page with `aria-current="page"`, so you can style it: `nav a[aria-current='page'] { font-weight: bold }`.
 
 While the next page loads its data, the current page stays where it is. `useTransition()` tells you that something is on its way, and here it shows the progress bar. The code of a `lazy` page loads after the data, on the first visit only. A `loading` component can [fill its place](#navigate-from-your-code) for that time.
 
@@ -195,19 +195,24 @@ loader: async ({ params, signal }) => {
 
 ## A search in the address
 
-Keep a search or a filter in the address, and people can bookmark it, share it and reload it:
+Keep a search or a filter in the address, and people can bookmark it, share it and reload it. `useUrlState` from [`@pyreon/url-state`](/docs/url-state) is a signal that lives there:
+
+```bash
+npm install @pyreon/url-state
+```
 
 ```tsx title="src/pages/BookList.tsx"
 import { For } from '@pyreon/core'
-import { RouterLink, useLoaderData, useSearchParams } from '@pyreon/router'
+import { Link, useLoaderData } from '@pyreon/router'
+import { useUrlState } from '@pyreon/url-state'
 import type { Book } from '../books'
 
 export function BookList() {
   const books = useLoaderData<Book[]>()
-  const [search, setSearch] = useSearchParams({ q: '' })
+  const search = useUrlState('q', '')
 
   const found = () => {
-    const q = search().q.toLowerCase()
+    const q = search().toLowerCase()
 
     return books().filter((book) => book.title.toLowerCase().includes(q))
   }
@@ -218,14 +223,14 @@ export function BookList() {
       <input
         type="search"
         aria-label="Search books"
-        value={search().q}
-        onInput={(event) => setSearch({ q: event.currentTarget.value })}
+        value={search()}
+        onInput={(event) => search.set(event.currentTarget.value)}
       />
       <ul>
         <For each={found} by={(book) => book.id}>
           {(book) => (
             <li>
-              <RouterLink to={`/books/${book.id}`}>{book.title}</RouterLink>
+              <Link to={`/books/${book.id}`}>{book.title}</Link>
             </li>
           )}
         </For>
@@ -237,7 +242,7 @@ export function BookList() {
 
 Type "em" and the address becomes `/?q=em`. The input keeps its focus, the list is not loaded again, and the Back button does not step through every letter.
 
-For numbers and booleans, use [`useTypedSearchParams`](/docs/router#typed-search-params): with `{ page: 'number' }`, `page` is a number.
+When the loader or the server reads the address too, give the route a [`search`](/docs/router#search). It checks the address once, and `page` is a number everywhere: in the loader, in the page and in `useUrlState(search)`.
 
 ## A page behind a login
 
@@ -288,6 +293,8 @@ beforeEnter: () => user() !== null || '/login'
 
 To protect several pages, put them into the `children` of one route and give that route the guard.
 
+A sign-out button clears the user's data before it navigates: see [Signing out](/docs/guides/signing-out).
+
 :::warning[Check the user on the server too]
 A guard decides what the browser shows. Your app's files are public, so every API that returns private data has to check the user itself.
 :::
@@ -329,5 +336,5 @@ The login needs a different place there. A server works for many visitors at onc
 ## Related
 
 - [The router page](/docs/router) covers everything else: aliases, scroll position, blocking a navigation, view transitions, tabs.
-- [Data fetching and caching](/docs/guides/data-fetching) helps you choose between a loader and `useQuery`.
+- [Load and change data](/docs/guides/data-fetching) helps you choose between a loader and `useQuery`.
 - [Router reference](/docs/reference/router) lists every export.

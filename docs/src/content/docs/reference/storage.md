@@ -5,7 +5,7 @@ description: "Reactive client-side storage — localStorage, sessionStorage, coo
 
 > **Generated** from `storage`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [storage](/docs/storage).
 
-Signal-backed persistence for Pyreon. Every stored value is a reactive signal that persists writes automatically to the underlying storage backend. `useStorage` (localStorage, cross-tab synced), `useSessionStorage`, `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (ephemeral, SSR-safe). All hooks return `StorageSignal<T>` which extends `Signal<T>` with `.remove()`. Calling the same hook with the same key ANYWHERE returns the SAME signal, refcounted across every backend — so one consumer calling `.remove()` clears the stored value without orphaning the siblings still holding it; the entry is destroyed on the last release. `createStorage(backend)` enables custom backends (encrypted, remote, etc.). SSR-safe — browser-API hooks return the default value on the server, and the signal registry is isolated PER REQUEST under `@pyreon/runtime-server`, so a cached `useCookie` / `useMemoryStorage` signal is never handed to the next visitor.
+Signal-backed persistence for Pyreon. Every stored value is a reactive signal that persists writes automatically to the underlying storage backend. `useStorage` (localStorage, cross-tab synced), `useSessionStorage`, `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (ephemeral, SSR-safe). All hooks return `StorageSignal<T>` which extends `Signal<T>` with `.remove()`. Calling the same hook with the same key ANYWHERE returns the SAME signal, refcounted across every backend — so one consumer calling `.remove()` clears the stored value without orphaning the siblings still holding it; the entry is destroyed on the last release. `createStorage(backend)` enables custom synchronous backends (a key prefix, compression, the storage of a host app). SSR-safe — browser-API hooks return the default value on the server, and the signal registry is isolated PER REQUEST under `@pyreon/runtime-server`, so a cached `useCookie` / `useMemoryStorage` signal is never handed to the next visitor.
 
 ## Multiplatform
 
@@ -26,6 +26,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - StorageSignal&lt;T&gt; extends Signal&lt;T&gt; with .remove()
 - version + migrate — persisted-schema migration for evolving stored shapes (all backends, cross-tab-aware)
 - onError fires on WRITE failures too (quota-exceeded / blocked storage), not just deserialize — no more silent swallow
+- resetScope('user') deletes every stored value at sign-out, also those an earlier page wrote; `{ perUser: false }` keeps a theme or a language
 
 ## Complete example
 
@@ -61,14 +62,13 @@ const draft = useIndexedDB('article-draft', {
 // Memory storage — ephemeral, SSR-safe fallback:
 const temp = useMemoryStorage('temp-data', { count: 0 })
 
-// Custom backend — encrypted, remote, etc.:
-const encryptedBackend = {
-  get: (key: string) => decrypt(localStorage.getItem(key)),
-  set: (key: string, value: string) => localStorage.setItem(key, encrypt(value)),
-  remove: (key: string) => localStorage.removeItem(key),
-}
-const useEncrypted = createStorage(encryptedBackend)
-const secret = useEncrypted('api-key', '')
+// Custom backend — here a prefix for every key:
+const useAdminStorage = createStorage({
+  get: (key) => localStorage.getItem(`admin:${key}`),
+  set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+  remove: (key) => localStorage.removeItem(`admin:${key}`),
+}, 'admin')
+const adminTheme = useAdminStorage('theme', 'light')
 ```
 
 ## Exports
@@ -93,7 +93,7 @@ const secret = useEncrypted('api-key', '')
 <T>(key: string, defaultValue: T, options?: StorageOptions<T>) => StorageSignal<T>
 ```
 
-Create a reactive signal backed by localStorage. Reads the stored value on creation (falling back to `defaultValue` if absent or on SSR), writes on every `.set()`, and syncs across browser tabs via `storage` events. Returns `StorageSignal<T>` which extends `Signal<T>` with `.remove()` to delete the key and reset to default; the binding stays live after `.remove()` (later writes persist, other tabs still update it) and is released when the calling component (owner scope) is disposed and no other consumer holds the key. Serialization defaults to JSON; provide custom `serializer`/`deserializer` in options for non-JSON types.
+Create a reactive signal backed by localStorage. Reads the stored value on creation (falling back to `defaultValue` if absent or on SSR), writes on every `.set()`, and syncs across browser tabs via `storage` events. Returns `StorageSignal<T>` which extends `Signal<T>` with `.remove()` to delete the key and reset to default; the binding stays live after `.remove()` (later writes persist, other tabs still update it) and is released when the calling component (owner scope) is disposed and no other consumer holds the key. Serialization defaults to JSON; provide custom `serialize`/`deserialize` in options for non-JSON types.
 
 **Example**
 
@@ -108,7 +108,7 @@ theme.set('dark') // persists again
 **Common mistakes**
 
 - Expecting cross-tab sync with `useSessionStorage` — only `useStorage` (localStorage) fires storage events across tabs
-- Storing non-serializable values (functions, class instances) without custom `serializer`/`deserializer` — JSON.stringify drops them silently
+- Storing non-serializable values (functions, class instances) without custom `serialize`/`deserialize` — JSON.stringify drops them silently
 - Reading `.remove()` return value — it returns void, not the removed value
 - Treating `.remove()` as a teardown — it deletes the STORED VALUE and resets the shared signal, and the binding stays alive: a later `.set()` persists again and cross-tab updates keep arriving. There is no need to call `useStorage` again after `.remove()`. The binding is released by its lifecycle: each call holds a refcount that the calling component's (owner scope's) disposal releases, and the entry plus the cross-tab listener go away with the last holder. A call made outside any component holds the key for the page.
 - Evolving the stored shape without `version` + `migrate` — a user with the OLD shape on disk loads it as-is (or `onError`/default if it no longer parses). Bump `version` and provide `migrate` to transform the old shape; a pre-versioning value is migrated as version `0`.
@@ -202,7 +202,7 @@ draft.set('typing...')
 setCookieSource(source: (() => string | null | undefined) | null) => void
 ```
 
-For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at each cookie read), or `null` to clear. Call it once at startup. Under `createHandler`, `@pyreon/zero` or `runWithRequestContext(fn, { request })` no setup is needed: `useCookie` reads the request being rendered, and an accessor set here takes precedence. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over it is evaluated on every read; inside one it has one value per request. A string throws: one module-wide string is shared by every request in flight, so a server handling concurrent requests rendered one visitor's cookies for another (the recipe documented before 0.57 did exactly that).
+For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at each cookie read), or `null` to clear. Call it once at startup. Under `createHandler`, `@pyreon/zero` or `runWithRequestContext(fn, { request })` no setup is needed: `useCookie` reads the request being rendered, and an accessor set here takes precedence. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over it is evaluated on every read; inside one it has one value per request. A string throws: a server works on several requests at once, so pass a function that gives the header of the current one.
 
 **Example**
 
@@ -251,27 +251,29 @@ draft.set({ title: 'New Article', body: 'Content...' })
 ### `createStorage` `function`
 
 ```ts
-(backend: StorageBackend | AsyncStorageBackend) => <T>(key: string, defaultValue: T, options?: StorageOptions<T>) => StorageSignal<T>
+(backend: StorageBackend, backendName?: string) => <T>(key: string, defaultValue: T, options?: StorageOptions<T>) => StorageSignal<T>
 ```
 
-Factory for custom storage backends. Pass an object with `get`, `set`, `remove` methods (sync or async) and receive a hook function with the same signature as `useStorage`. Use for encrypted storage, remote backends, or any custom persistence layer.
+Factory for custom storage backends. Pass an object with `get`, `set`, `remove` methods and receive a hook function with the same signature as `useStorage`. The methods are synchronous: `get` returns `string | null`, not a Promise. Use it for a key prefix, compression, or the storage of a host app. `backendName` (default `custom`) keeps the signals of two backends apart. Not a place for secrets, encrypted or not: the page would hold the key too.
 
 **Example**
 
 ```tsx
-const useEncrypted = createStorage({
-  get: (key) => decrypt(localStorage.getItem(key)),
-  set: (key, value) => localStorage.setItem(key, encrypt(value)),
-  remove: (key) => localStorage.removeItem(key),
-})
-const secret = useEncrypted('api-key', '')
+const useAdminStorage = createStorage({
+  get: (key) => localStorage.getItem(`admin:${key}`),
+  set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+  remove: (key) => localStorage.removeItem(`admin:${key}`),
+}, 'admin')
+const theme = useAdminStorage('theme', 'light') // stored under "admin:theme"
 ```
 
 **Common mistakes**
 
 - Returning `undefined` from the backend `get` when the key is absent — return `null` (matches the localStorage / sessionStorage contract). `undefined` may be JSON-serialized as the literal string `"undefined"` by some serialize-deserialize pipelines.
-- Throwing synchronously from setItem — backend errors should be either logged + swallowed (graceful degradation, the signal still updates) OR propagated via a rejected Promise for async backends. A thrown error breaks the calling `.set()` and leaves the in-memory signal in a state inconsistent with the backend.
-- Forgetting that the backend must implement ALL three (`get`, `set`, `remove`) — `.remove()` calls the backend `remove`, and omitting it makes the hook crash on cleanup paths.
+- Passing async methods — `createStorage` reads synchronously, so a Promise from `get` is not a value it can use. For large or async data use `useIndexedDB`.
+- Expecting a failed write to throw — the signal keeps the new value and the error goes to `onError`. Pass `onError` when the app has to know.
+- Leaving out `remove` — `.remove()` still resets the signal, but the stored value stays and comes back on the next load.
+- Using one `backendName` (or none) for two backends — hooks with the same name share one signal per key, whichever backend created it.
 
 **See also:** `useStorage`
 
@@ -344,3 +346,5 @@ clearStorage('all')     // every backend
 > **IndexedDB async init:** The IndexedDB hook initializes synchronously with the default value, then hydrates asynchronously. Components reading the value in their first render see the default — the value updates reactively once the IDB read completes. Init/read/write failures are routed to `onError`.
 
 > **Versioned migration:** Set `version` to store values inside a small JSON envelope carrying the schema version; a later load with a HIGHER `version` runs `migrate(oldValue, fromVersion)` to transform the old shape. A legacy value written before versioning (no envelope) is treated as version `0`. Migration is applied on read AND on cross-tab sync (the entry's options travel with it), so a tab holding the old shape upgrades when a newer tab writes.
+
+> **Sign-out:** A stored value belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) deletes it from its backend and sets the signal back to the default, also when no component on the page uses the key. To find such keys the package keeps a note per key (`pyreon:user-data:…`) in web storage. Pass `{ perUser: false }` for what every user of the browser shares: `useStorage('theme', 'light', { perUser: false })`. A signal made in a component or a store ends with its user, and a late write to it is dropped; one kept at module level goes on for the next user, back at its default (give a request whose answer you write to it `resetSignal()`). When web storage has no room for the note, the value is not stored and `onError` gets the error. A cookie the server sets as HttpOnly is the server's to delete.

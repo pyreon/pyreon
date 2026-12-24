@@ -74,7 +74,7 @@
       "types": "./lib/types/use-resource-hints.d.ts"
     },
     "./link": {
-      "bun": "./src/link.tsx",
+      "bun": "./src/link.ts",
       "import": "./lib/link.js",
       "types": "./lib/types/link.d.ts"
     },
@@ -98,10 +98,10 @@
       "import": "./lib/seo.js",
       "types": "./lib/types/seo.d.ts"
     },
-    "./theme": {
-      "bun": "./src/theme.tsx",
-      "import": "./lib/theme.js",
-      "types": "./lib/types/theme.d.ts"
+    "./color-mode": {
+      "bun": "./src/color-mode.tsx",
+      "import": "./lib/color-mode.js",
+      "types": "./lib/types/color-mode.d.ts"
     },
     "./image-plugin": {
       "bun": "./src/image-plugin.ts",
@@ -241,7 +241,7 @@
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",
     "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",
     "vite": "^8.3.8"
@@ -257,17 +257,19 @@
     "@pyreon/compiler": "workspace:^",
     "@pyreon/head": "workspace:^",
     "@pyreon/i18n": "workspace:^",
-    "@pyreon/router": "workspace:^",
+    "@pyreon/router": "workspace:*",
     "@pyreon/runtime-server": "workspace:*",
     "@pyreon/server": "workspace:*",
     "@pyreon/sized-map": "workspace:*",
     "@pyreon/validation": "workspace:^",
-    "@pyreon/vite-plugin": "workspace:^",
+    "@pyreon/vite-plugin": "workspace:*",
     "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
     "@capsizecss/core": "^4.1.3",
     "@pyreon/ansi": "workspace:*",
+    "@pyreon/form": "workspace:*",
+    "@pyreon/format": "workspace:^",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",

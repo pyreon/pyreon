@@ -31,7 +31,7 @@ yarn add -D @pyreon/zero-cli vite
 
 Most apps never install this directly — `bun create @pyreon/zero my-app` (see [`@pyreon/create-zero`](/docs/create-zero)) adds it as a dev dependency and wires the `package.json` scripts for you.
 
-The package installs a single binary, **`zero`**. Its dependencies (`@pyreon/zero`, `@pyreon/server`, `@pyreon/cli`, `@pyreon/create-zero`, plus `vite`) are pulled in transitively — you don't list them yourself.
+The package installs a single binary, **`zero`**. `@pyreon/zero`, `@pyreon/cli` and `@pyreon/create-zero` come with it. `vite` (`^8.3.8`) is a peer dependency, because `zero` runs the Vite of your app.
 
 ## Why a dedicated CLI?
 

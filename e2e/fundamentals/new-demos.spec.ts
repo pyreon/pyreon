@@ -91,6 +91,12 @@ test.describe('URL-State demo — params round-trip', () => {
     await expect(page).toHaveURL(/q=hello/, { timeout: 2000 })
   })
 
+  test('the server renders the parameters of the address', async ({ request }) => {
+    const html = await (await request.get('/url-state?page=5&q=foo')).text()
+    expect(html).toContain('"page": 5')
+    expect(html).toContain('"q": "foo"')
+  })
+
   test('reset clears all params', async ({ page }) => {
     await page.goto('/url-state?page=5&q=foo')
     await waitForHydration(page)

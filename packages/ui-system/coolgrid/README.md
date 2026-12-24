@@ -46,14 +46,15 @@ Sets max-width and seeds the configuration context for descendants.
 |---|---|---|
 | `columns` | `ValueType` | Number of grid columns (default 12) |
 | `gap` | `ValueType` | Space between columns |
-| `gutter` | `ValueType` | Outer gutter (negative-margin offset on Row) |
+| `gutter` | `ValueType` | Vertical space between the rows; needs a `gap` (`gap={0}` works) |
 | `padding` | `ValueType` | Column inner padding |
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | Horizontal alignment |
 | `width` | `ContainerWidth \| (widths) => ContainerWidth` | Container max-width override |
-| `component` | `ComponentFn` | Custom root element |
+| `as` | tag string | The tag of the container, `'div'` by default |
+| `component` | `ComponentFn` | A component of your own as the container |
 | `css` | `ExtraStyles` | Extend container styling |
 
-Container-level configuration props cascade to every nested Row and Col through context (built on Pyreon's `pushContext` / `popContext`).
+Container-level configuration props cascade to every nested Row and Col through context.
 
 ### `<Row>` — flex wrapper
 
@@ -89,7 +90,8 @@ Width is calculated as `(size / columns)` of the parent Row.
 |---|---|---|
 | `size` | `ValueType` | Column span (of `columns`) |
 | `padding` | `ValueType` | Override inner padding |
-| `component` | `ComponentFn` | Custom column element |
+| `as` | tag string | The tag of the column, `'div'` by default |
+| `component` | `ComponentFn` | A component of your own as the column |
 | `css` | `ExtraStyles` | Extend column styling |
 
 ## Responsive values
@@ -162,12 +164,12 @@ Each level pushes its overrides into the context; children read the merged stack
 
 ## Custom underlying elements
 
-Swap any layer's root element via `component`:
+`as` sets the tag of any layer, `component` puts a component of your own in its place:
 
 ```tsx
 <Container component={MyContainerWrapper}>
-  <Row component="section">
-    <Col component="article">…</Col>
+  <Row as="section">
+    <Col as="article">…</Col>
   </Row>
 </Container>
 ```
@@ -176,8 +178,9 @@ Swap any layer's root element via `component`:
 
 - **coolgrid has no provider of its own** — it reads the theme `<PyreonUI>` (from `@pyreon/ui-core`) provides. When the theme has no grid keys, coolgrid falls back to its defaults (12 columns, xs–xl breakpoints, and the default container widths when the theme has no breakpoints of its own).
 - **`size: 0` is meaningful** — it hides the column at that breakpoint by moving it off-screen (`position: fixed; left: -9999px` — not `display: none`), not "zero-width but still in flow".
-- **`gutter` is negative-margin on the Row** + matching padding on each Col. Setting `gutter` and `padding` independently is fine but be aware of the visual offset.
-- **`columns` MUST be set on a Container** if you want a non-default count. Setting it on a Row works for that Row only, but the visual cascade is harder to reason about — keep it at Container level.
+- **`gutter` is the vertical space between rows**, not a padding of the container. Without a numeric `gap` it does nothing; `gap={0}` is enough.
+- **The layout props are read once**, when the component is created: `size`, `gap`, `padding`, `columns`, `gutter`, `contentAlignX`, `width` and `css`. `class`, `title`, `id` and `aria-*` follow a signal. To change a layout with state, build the `Col` in an accessor: `<Row>{() => <Col size={wide() ? 12 : 6}>…</Col>}</Row>`.
+- **Set `columns` on the Container.** A Row can have its own count, for that Row only, but the cascade is easier to follow with one count for the whole grid.
 - **A nested `<PyreonUI theme={…}>` starts fresh.** The inner one uses its own theme — it does not merge the outer theme's overrides.
 
 ## Documentation

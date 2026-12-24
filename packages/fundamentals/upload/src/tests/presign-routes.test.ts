@@ -79,7 +79,7 @@ describe('the docs S3 client and routes together', () => {
     const file = await run(new File([bytes], 'big.mp4', { type: 'video/mp4' }))
     const [[key, stored]] = [...bucket.objects] as [[string, { type: string; bytes: Uint8Array }]]
 
-    expect(file.error()).toBeNull()
+    expect(file.error()).toBeUndefined()
     expect(file.result()).toEqual({ key, size: bytes.length })
     expect(stored.type).toBe('video/mp4')
     expect(Buffer.compare(stored.bytes, bytes)).toBe(0)
@@ -102,7 +102,7 @@ describe('the docs S3 client and routes together', () => {
     const [file] = uploader.add([new File([new Uint8Array(PART + 1)], 'big.mp4', { type: 'video/mp4' })])
 
     await vi.waitFor(() => expect(['done', 'failed']).toContain(file!.status()))
-    expect(file!.error()).toBeNull()
+    expect(file!.error()).toBeUndefined()
     expect(file!.result()).toEqual({ key: [...bucket.objects.keys()][0], size: PART + 1 })
     expect(lost).toBe(2)
     expect(bucket.objects.size).toBe(1)

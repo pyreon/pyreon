@@ -694,7 +694,7 @@ function mountComponent(
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     _abortOwnerFrame(ownerFrame)
-    scope.stop()
+    scope.dispose()
     reportError({
       component: componentName,
       phase: 'setup',
@@ -760,7 +760,7 @@ function mountComponent(
     // Below a `<Suspense>` (at any depth), an async component suspends the
     // boundary until it settles — the same contract `lazy()` follows. Resolved
     // with the component's own scope as owner, so the NEAREST boundary answers.
-    useContext(SuspenseBoundaryContext)?.register(output)
+    useContext(SuspenseBoundaryContext)?.register(output, scope)
     // The owner the resolved subtree mounts under: this scope if the setup
     // provided before its first await, the parent's otherwise. `null` once
     // unmounted: a promise that never settles must not keep the page it was on.
@@ -844,7 +844,7 @@ function mountComponent(
       underOwners = null
       resolvedCleanup()
       if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder)
-      scope.stop()
+      scope.dispose()
     }
   }
 
@@ -870,16 +870,13 @@ function mountComponent(
       if (boundary !== null) {
         const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild)
         const inner = subtreeCleanup
-        subtreeCleanup = () => {
-          inner()
-          detach()
-        }
+        subtreeCleanup = () => detach(inner)
       }
     }
   } catch (err) {
     if (process.env.NODE_ENV !== 'production') _mountingStack!.pop()
     _abortOwnerFrame(ownerFrame)
-    scope.stop()
+    scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
@@ -952,7 +949,7 @@ function mountComponent(
 
   return () => {
     if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
     runUnmountHooks(hooks.unmount, componentName)
     runUnmountHooks(mountCleanups, componentName)
@@ -1046,7 +1043,7 @@ export function devSetupOwner(parentOwner: EffectScope | null, compId: string): 
 function leanUnmount(scope: EffectScope, subtreeCleanup: Cleanup, compId: string | undefined): Cleanup {
   return () => {
     if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
-    scope.stop()
+    scope.dispose()
     subtreeCleanup()
   }
 }

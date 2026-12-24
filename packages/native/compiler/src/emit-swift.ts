@@ -104,6 +104,7 @@ import {
 import {
   ICON_MAP,
   isCanonicalPrimitive,
+  refuseOwnComponentTag,
   FIELD_KEYBOARD_SWIFT,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_SWIFT,
@@ -3407,6 +3408,54 @@ function swiftArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep = 
   if (el.kind === 'string' && absentSpelling(t.element) === null) return `${v}.joined(separator: ${sep})`
 
   return `${v}.map { ${swiftElementText(t.element, '$0')} }.joined(separator: ${sep})`
+}
+
+type BinaryIR = Extract<ExprIR, { kind: 'binary' }>
+
+/** Whether it is a `+` that joins text: one side is a string, or an enum (a string on the web). */
+function isTextPlus(e: BinaryIR): boolean {
+  return e.op === '+' && [e.left, e.right].some((side) => inferType(side, _activeInferCtx).kind === 'string' || enumTypeOfExpr(side) !== undefined)
+}
+
+/** An operand of a text `+` as Swift text. */
+function swiftTextPart(sub: ExprIR, emitted: string): string {
+  // An OPTIONAL operand: `"n=" + u.nick` did not compile on Swift, and prints `n=null` on Kotlin.
+  const spelling = interpolandAbsentSpelling(sub, (x) => inferType(x, _activeInferCtx))
+  // An enum operand is its raw value (enum-string.ts).
+  const raw = swiftEnumRaw(sub, emitted)
+  if (raw !== undefined) return spelling !== null ? optionalTextCall(raw, spelling) : raw
+  if (spelling !== null) return optionalTextCall(emitted, spelling)
+  const t = normalizeNumericAlias(inferType(sub, _activeInferCtx))
+  // A DOUBLE operand takes the JS-faithful formatter: `String(250.0)`
+  // is `"250.0"` in Swift but `"250"` in JS, and the int-division →
+  // Double coercion makes almost every computed number a Double — so
+  // `'pct=' + a / b * 100` rendered `pct=250.0`, on both targets.
+  if (t.kind === 'number' && t.float === true) {
+    return `pyreonNumberString(${emitted})`
+  }
+  if (t.kind === 'array') return swiftArrayText(t, emitted)
+
+  return t.kind === 'number' || t.kind === 'boolean' ? `String(${emitted})` : emitted
+}
+
+/**
+ * The parts of a text `+`, left to right. Swift solves a chain of `+` as one expression, and with a closure or a `??` in
+ * one part (or many calls) its type checker gives up: "unable to type-check this expression in reasonable time" (Swift 6.1).
+ * Such a chain is one call, whose arguments are solved one by one.
+ */
+function swiftTextChain(e: BinaryIR, indent: number): string {
+  const parts: ExprIR[] = [e.right]
+  let first = e.left
+  while (first.kind === 'binary' && isTextPlus(first)) {
+    parts.unshift(first.right)
+    first = first.left
+  }
+  parts.unshift(first)
+  const texts = parts.map((part) => swiftTextPart(part, emitSwiftExpr(part, indent)))
+  const computed = texts.filter((text, i) => parts[i]!.kind !== 'literal' && text.includes('('))
+  const heavy = computed.some((text) => text.includes('{') || text.includes('.joined(') || text.includes(' ?? '))
+
+  return computed.length > (heavy ? 1 : 6) ? `pyreonText(${texts.join(', ')})` : texts.join(' + ')
 }
 
 /**
@@ -7478,6 +7527,18 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `${emitSwiftExpr(e.object, indent)}${dot}${swiftIdent(e.property)}`
     }
     case 'binary': {
+      // JS `+` where EITHER operand is a string is string CONCATENATION —
+      // the non-string operand is coerced to text (`"n=" + 5 === "n=5"`).
+      // Swift has NO implicit String↔Int/Double/Bool conversion, so
+      // `"n=" + count` (String + Int) is a hard type error. When the `+` is
+      // genuinely a concat (one side infers `string`), coerce each CONCRETE
+      // non-string operand via `String(...)` — Int/Double/Bool all conform to
+      // LosslessStringConvertible, so `String(5)` / `String(true)` are sound.
+      // A purely numeric `+` (neither side a string) never enters here and
+      // falls through to the Int×Double arithmetic handling below unchanged;
+      // a `string + unknown` leaves the unknown operand alone (best-effort).
+      // An ENUM operand is a string too (a string-literal union): `m + '!'`, `'mode: ' + m`, `a + b` all concatenate.
+      if (isTextPlus(e)) return swiftTextChain(e, indent)
       const bl = emitSwiftExpr(e.left, indent)
       const br = emitSwiftExpr(e.right, indent)
       // JS `/` is ALWAYS float division (`7 / 2 === 3.5`). Swift integer
@@ -7502,46 +7563,6 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // matches JS, where `**` yields a Number).
       if (e.op === '**') {
         return `pow(Double(${bl}), Double(${br}))`
-      }
-      // JS `+` where EITHER operand is a string is string CONCATENATION —
-      // the non-string operand is coerced to text (`"n=" + 5 === "n=5"`).
-      // Swift has NO implicit String↔Int/Double/Bool conversion, so
-      // `"n=" + count` (String + Int) is a hard type error. When the `+` is
-      // genuinely a concat (one side infers `string`), coerce each CONCRETE
-      // non-string operand via `String(...)` — Int/Double/Bool all conform to
-      // LosslessStringConvertible, so `String(5)` / `String(true)` are sound.
-      // A purely numeric `+` (neither side a string) never enters here and
-      // falls through to the Int×Double arithmetic handling below unchanged;
-      // a `string + unknown` leaves the unknown operand alone (best-effort).
-      // An ENUM operand is a string too (a string-literal union): `m + '!'`, `'mode: ' + m`, `a + b` all concatenate.
-      if (
-        e.op === '+' &&
-        (inferType(e.left, _activeInferCtx).kind === 'string' ||
-          inferType(e.right, _activeInferCtx).kind === 'string' ||
-          enumTypeOfExpr(e.left) !== undefined ||
-          enumTypeOfExpr(e.right) !== undefined)
-      ) {
-        const coerce = (sub: ExprIR, emitted: string): string => {
-          // An OPTIONAL operand: `"n=" + u.nick` did not compile on Swift, and prints `n=null` on Kotlin.
-          const spelling = interpolandAbsentSpelling(sub, (x) => inferType(x, _activeInferCtx))
-          // An enum operand is its raw value (enum-string.ts).
-          const raw = swiftEnumRaw(sub, emitted)
-          if (raw !== undefined) return spelling !== null ? optionalTextCall(raw, spelling) : raw
-          if (spelling !== null) return optionalTextCall(emitted, spelling)
-          const t = normalizeNumericAlias(inferType(sub, _activeInferCtx))
-          // A DOUBLE operand takes the JS-faithful formatter: `String(250.0)`
-          // is `"250.0"` in Swift but `"250"` in JS, and the int-division →
-          // Double coercion makes almost every computed number a Double — so
-          // `'pct=' + a / b * 100` rendered `pct=250.0`, on both targets.
-          if (t.kind === 'number' && t.float === true) {
-            return `pyreonNumberString(${emitted})`
-          }
-          if (t.kind === 'array') return swiftArrayText(t, emitted)
-
-          return t.kind === 'number' || t.kind === 'boolean' ? `String(${emitted})` : emitted
-        }
-
-        return `${coerce(e.left, bl)} + ${coerce(e.right, br)}`
       }
       // Mixed Int×Double — Swift has no implicit Int→Double conversion, so
       // `count() * 0.5` (Int signal × fractional literal) is a type error.
@@ -8493,6 +8514,8 @@ const swiftHostState: HostStateSlot = {
 const _swiftLayout = new LayoutScopeTracker()
 
 function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  refuseOwnComponentTag(e.tag, isAppComponentSwift, 'swift')
+
   return _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent))
 }
 
@@ -8632,14 +8655,8 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // Lowercase DOM tags a plugin gives meaning inside its own renderers (a flow's `<path>` / `<svg>`).
   const intrinsic = lowerPluginIntrinsic(e, 'swift', () => swiftEmitContext(indent))
   if (intrinsic !== undefined) return intrinsic
-  // `<RouterLink>` from @pyreon/router is the SAME concept as `<Link>` and
-  // carries the same `to` prop, but it had no dispatch entry — so it fell
-  // through to the unknown-tag path and emitted `RouterLink(to:)` verbatim, a
-  // type that exists on neither target. Zero warnings, and the coverage gate
-  // called the package crossing because the gate only counts warnings; it
-  // never compiled the emit. Same class as the kinetic factory, reached by a
-  // different route (a missing mapping rather than a missing decline).
-  if (tag === 'Link' || tag === 'RouterLink') return emitSwiftLink(e, indent)
+  // One lowering for both web links: `Link` of @pyreon/primitives and of @pyreon/router.
+  if (tag === 'Link') return emitSwiftLink(e, indent)
   if (tag === 'RouterProvider') return emitSwiftRouterProvider(e, indent)
   if (tag === 'RouterView') return emitSwiftRouterView(e, indent)
   // 9 other canonical primitives (Layer, Scroll, Spacer, Heading,

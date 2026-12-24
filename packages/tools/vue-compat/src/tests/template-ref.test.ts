@@ -478,7 +478,7 @@ describe('a write to a ref', () => {
         return () =>
           jsx(TransitionGroup, {
             items: () => rows.value,
-            keyFn: (row: string) => row,
+            by: (row: string) => row,
             render: () => jsx('i', { children: String(n.value) }),
           })
       }),
