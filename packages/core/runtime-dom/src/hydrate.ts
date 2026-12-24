@@ -463,59 +463,59 @@ function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T,
  * and drops the SSR content.
  */
 function hydrateSoleAccessorChild(
-  child: () => VNodeChild,
+  source: () => VNodeChild,
   el: Element,
   path: string,
 ): Cleanup {
-  return primeAccessor(child, el, (child, initial) => {
-  const stop = contentEnd(el)
-  const first = el.firstChild === stop ? null : el.firstChild
+  return primeAccessor(source, el, (child, initial) => {
+    const stop = contentEnd(el)
+    const first = el.firstChild === stop ? null : el.firstChild
 
-  // Adopt: exactly one text child, text-ish initial. Deliberately NOT gated on
-  // a value match — a genuine server/client divergence still adopts the SAME
-  // node and the binding writes the client value on its first run, so recovery
-  // is in place rather than a double mount (mirrors the marker path).
-  if (
-    (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-    first !== null &&
-    first.nodeType === Node.TEXT_NODE &&
-    first.nextSibling === stop
-  ) {
-    const bound = first as Text
-    const expected = textValue(initial)
-    if (textChanged(expected, bound.data)) {
-      warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
+    // Adopt: exactly one text child, text-ish initial. Deliberately NOT gated on
+    // a value match — a genuine server/client divergence still adopts the SAME
+    // node and the binding writes the client value on its first run, so recovery
+    // is in place rather than a double mount (mirrors the marker path).
+    if (
+      (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
+      first !== null &&
+      first.nodeType === Node.TEXT_NODE &&
+      first.nextSibling === stop
+    ) {
+      const bound = first as Text
+      const expected = textValue(initial)
+      if (textChanged(expected, bound.data)) {
+        warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
+      }
+      // The BARE binder is correct here, and this is the one hydrate site where
+      // it is. `bindOwnedText` exists because a node adopted into a live parent
+      // must be removed by its own cleanup — but that is only true when nothing
+      // ELSE removes it. This node is `el`'s SOLE child, and this cleanup is
+      // reachable only as `hydrateElement`'s `childCleanup`, whose composed
+      // disposer ends in `el.remove()`. The parent goes as a unit, exactly the
+      // `_elementDepth > 0` case in `mountChild`'s dispatcher and the same call
+      // `hydration-plan.ts` makes for a row descendant.
+      //
+      // TRIPWIRE: that invariant is `hydrateElement`'s `el.remove()`. If element
+      // teardown ever stops removing its own node (a detach-and-reuse cache, say),
+      // this must become `bindOwnedText` — and the general case below already is.
+      return bindPolymorphicText(child, bound, el)
     }
-    // The BARE binder is correct here, and this is the one hydrate site where
-    // it is. `bindOwnedText` exists because a node adopted into a live parent
-    // must be removed by its own cleanup — but that is only true when nothing
-    // ELSE removes it. This node is `el`'s SOLE child, and this cleanup is
-    // reachable only as `hydrateElement`'s `childCleanup`, whose composed
-    // disposer ends in `el.remove()`. The parent goes as a unit, exactly the
-    // `_elementDepth > 0` case in `mountChild`'s dispatcher and the same call
-    // `hydration-plan.ts` makes for a row descendant.
+
+    // General case — multi-node, or a VNode subtree. The element's own tag
+    // boundary is the region, so ADOPT it exactly as the marked path adopts a
+    // `<!--$-->` range: same core, same removal contract, with a synthesized close
+    // standing in for the marker SSR elided. (This path used to mount fresh and
+    // delete the server nodes, retaining 1/N — the container only. That is the
+    // same discard `_tpl` adoption exists to stop, and it reached here because the
+    // elision has TWO consumers and only the marked one had learned to adopt.)
     //
-    // TRIPWIRE: that invariant is `hydrateElement`'s `el.remove()`. If element
-    // teardown ever stops removing its own node (a detach-and-reuse cache, say),
-    // this must become `bindOwnedText` — and the general case below already is.
-    return bindPolymorphicText(child, bound, el)
-  }
+    // An empty/null initial does NOT imply a text binding — the accessor can yield
+    // a VNode on a later flip — so `mountReactive` remains the only correct
+    // boundary either way.
+    if (first !== null) return adoptWholeList(child, initial, el, first, path)
 
-  // General case — multi-node, or a VNode subtree. The element's own tag
-  // boundary is the region, so ADOPT it exactly as the marked path adopts a
-  // `<!--$-->` range: same core, same removal contract, with a synthesized close
-  // standing in for the marker SSR elided. (This path used to mount fresh and
-  // delete the server nodes, retaining 1/N — the container only. That is the
-  // same discard `_tpl` adoption exists to stop, and it reached here because the
-  // elision has TWO consumers and only the marked one had learned to adopt.)
-  //
-  // An empty/null initial does NOT imply a text binding — the accessor can yield
-  // a VNode on a later flip — so `mountReactive` remains the only correct
-  // boundary either way.
-  if (first !== null) return adoptWholeList(child, initial, el, first, path)
-
-  // SSR rendered nothing into the element — no region to adopt.
-  return mountOverEmpty(child, el, stop, path)
+    // SSR rendered nothing into the element — no region to adopt.
+    return mountOverEmpty(child, el, stop, path)
   })
 }
 
@@ -857,7 +857,7 @@ const isUnsent = (first: ChildNode | null | undefined): first is Element =>
 
 /** Hydrate a reactive accessor (function child) over the range the server wrote for it. */
 function hydrateReactiveChild(
-  child: () => VNodeChild,
+  source: () => VNodeChild,
   domNode: ChildNode | null,
   parent: Node,
   anchor: Node | null,
@@ -883,81 +883,80 @@ function hydrateReactiveChild(
     const hydrating = setHydrating(false)
     try {
       while (end && open.nextSibling !== end) open.nextSibling!.remove()
-      if (end) return leaveRange(open, end, mountOwned(child, parent, open))
+      if (end) return leaveRange(open, end, mountOwned(source, parent, open))
     } finally {
       setHydrating(hydrating)
     }
   }
-  const boundary = (child as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
+  const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary !== undefined) adoptServerFallback(boundary, open)
-  if (!open || !end) return hydrateUnmarked(child, domNode, parent, anchor, path)
+  if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
 
-  return primeAccessor(child, parent, (child, initial) => {
+  return primeAccessor(source, parent, (child, initial) => {
+    // Range-marked accessor output: the SSR renderer wraps every function child's
+    // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —
+    // zero nodes (empty/null initial), one, or many (fragment / <For> / component
+    // subtree). Pre-markers this path removed exactly ONE node before re-mounting,
+    // so a multi-root initial left the rest of its SSR output DUPLICATED and an
+    // empty initial mis-anchored the binding, corrupting sibling order.
 
-  // Range-marked accessor output: the SSR renderer wraps every function child's
-  // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —
-  // zero nodes (empty/null initial), one, or many (fragment / <For> / component
-  // subtree). Pre-markers this path removed exactly ONE node before re-mounting,
-  // so a multi-root initial left the rest of its SSR output DUPLICATED and an
-  // empty initial mis-anchored the binding, corrupting sibling order.
-
-  // Single-text-node range + text-ish initial → ADOPT the node and bind
-  // directly (the dominant reactive-text case, no remount). Deliberately NOT
-  // gated on `data === domText(textValue(initial))`: a genuine server/client divergence
-  // still adopts the SAME text node and the renderEffect writes the client
-  // value on its first run, so recovery is in-place rather than a
-  // double-mount. Only the value is corrected; the mismatch is reported.
-  const only = open.nextSibling
-  if (
-    (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-    only &&
-    only.nodeType === Node.TEXT_NODE &&
-    only.nextSibling === end
-  ) {
-    const bound = only as Text
-    const expected = textValue(initial)
-    if (textChanged(expected, bound.data)) {
-      warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
+    // Single-text-node range + text-ish initial → ADOPT the node and bind
+    // directly (the dominant reactive-text case, no remount). Deliberately NOT
+    // gated on `data === domText(textValue(initial))`: a genuine server/client divergence
+    // still adopts the SAME text node and the renderEffect writes the client
+    // value on its first run, so recovery is in-place rather than a
+    // double-mount. Only the value is corrected; the mismatch is reported.
+    const only = open.nextSibling
+    if (
+      (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
+      only &&
+      only.nodeType === Node.TEXT_NODE &&
+      only.nextSibling === end
+    ) {
+      const bound = only as Text
+      const expected = textValue(initial)
+      if (textChanged(expected, bound.data)) {
+        warnHydrationMismatch('text', expected, bound.data, `${path} > reactive`)
+      }
+      // Polymorphic binding: the accessor may later yield a VNode
+      // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
+      // upgrades the adopted text node to a subtree mount when it does.
+      return leaveRange(open, end, bindOwnedText(child, bound, parent))
     }
-    // Polymorphic binding: the accessor may later yield a VNode
-    // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
-    // upgrades the adopted text node to a subtree mount when it does.
-    return leaveRange(open, end, bindOwnedText(child, bound, parent))
-  }
-  // An EMPTY range (initial rendered nothing) or a multi-node range falls
-  // through to the general case below. An empty/null initial does NOT imply a
-  // text binding — the accessor can produce a VNode subtree on a later flip —
-  // so only `mountReactive` handles the general case correctly. (A first cut
-  // bound a text node here; the parity fuzzer's post-flip oracle caught
-  // 217/3000 divergences, VNodes stringified into the text node.)
+    // An EMPTY range (initial rendered nothing) or a multi-node range falls
+    // through to the general case below. An empty/null initial does NOT imply a
+    // text binding — the accessor can produce a VNode subtree on a later flip —
+    // so only `mountReactive` handles the general case correctly. (A first cut
+    // bound a text node here; the parity fuzzer's post-flip oracle caught
+    // 217/3000 divergences, VNodes stringified into the text node.)
 
-  // MULTI-ROOT ADOPTION. A non-empty range holds real server nodes, and
-  // mounting fresh + deleting them is the same discard `_tpl` adoption
-  // exists to stop: it destroys node identity, and with it typed input,
-  // focus, scroll and any listener non-Pyreon code attached. The binding
-  // must still be LIVE (a later flip re-renders), so the adoption goes
-  // through `mountReactive` exactly as before — only its FIRST mount is
-  // swapped for a hydrating one, which walks the accessor's initial value
-  // against the nodes already in the range.
-  //
-  // The marker anchors AFTER the range (before `/$`), so re-renders insert
-  // at the right position and the first hydration walk has a terminator.
-  // Only the two markers are removed; the content stays put.
-  //
-  // Any structural divergence inside the walk is handled by the same
-  // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
-  // mismatch degrades to the pre-existing correctness, never past it.
-  const rangeFirst = open.nextSibling
-  if (rangeFirst !== null && rangeFirst !== end) {
-    return leaveRange(open, end, adoptReactiveRange(child, initial, parent, rangeFirst, end, path))
-  }
+    // MULTI-ROOT ADOPTION. A non-empty range holds real server nodes, and
+    // mounting fresh + deleting them is the same discard `_tpl` adoption
+    // exists to stop: it destroys node identity, and with it typed input,
+    // focus, scroll and any listener non-Pyreon code attached. The binding
+    // must still be LIVE (a later flip re-renders), so the adoption goes
+    // through `mountReactive` exactly as before — only its FIRST mount is
+    // swapped for a hydrating one, which walks the accessor's initial value
+    // against the nodes already in the range.
+    //
+    // The marker anchors AFTER the range (before `/$`), so re-renders insert
+    // at the right position and the first hydration walk has a terminator.
+    // Only the two markers are removed; the content stays put.
+    //
+    // Any structural divergence inside the walk is handled by the same
+    // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
+    // mismatch degrades to the pre-existing correctness, never past it.
+    const rangeFirst = open.nextSibling
+    if (rangeFirst !== null && rangeFirst !== end) {
+      return leaveRange(open, end, adoptReactiveRange(child, initial, parent, rangeFirst, end, path))
+    }
 
-  // General case — mount the live binding at the range position, then remove
-  // the two markers. Reached with an EMPTY range, so any content the client
-  // renders is a divergence (`mountOverEmpty`).
-  const marker = insertMarker(parent, open, 'pyreon')
+    // General case — mount the live binding at the range position, then remove
+    // the two markers. Reached with an EMPTY range, so any content the client
+    // renders is a divergence (`mountOverEmpty`).
+    const marker = insertMarker(parent, open, 'pyreon')
 
-  return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
+    return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
   })
 }
 
@@ -967,36 +966,36 @@ function hydrateReactiveChild(
  * is its range then, and the first range in there belongs to something inside.
  */
 function hydrateUnmarked(
-  child: () => VNodeChild,
+  source: () => VNodeChild,
   domNode: ChildNode | null,
   parent: Node,
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
-  return primeAccessor(child, parent, (child, initial) => {
-  if (initial == null || typeof initial === 'boolean') {
-    const marker = insertMarker(parent, domNode ?? anchor, 'pyreon')
-    const cleanup = mountReactive(child, parent, marker, mountOwned)
-    return [cleanup, domNode]
-  }
+  return primeAccessor(source, parent, (child, initial) => {
+    if (initial == null || typeof initial === 'boolean') {
+      const marker = insertMarker(parent, domNode ?? anchor, 'pyreon')
+      const cleanup = mountReactive(child, parent, marker, mountOwned)
+      return [cleanup, domNode]
+    }
 
-  if (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') {
-    return hydrateReactiveText(
-      child as () => string | number | boolean | null | undefined,
-      domNode,
-      parent,
-      anchor,
-      path,
-      initial,
-    )
-  }
+    if (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') {
+      return hydrateReactiveText(
+        child as () => string | number | boolean | null | undefined,
+        domNode,
+        parent,
+        anchor,
+        path,
+        initial,
+      )
+    }
 
-  // Reactive accessor that produces a VNode/NativeItem subtree over server
-  // content that carries NO range markers: the server rendered the same
-  // content without an accessor here (#4448 — `props.children` on one side,
-  // `<Provider>{props.children}</Provider>` on the other). See
-  // `adoptUnmarkedRange`.
-  return adoptUnmarkedRange(child, domNode, parent, anchor, path)
+    // Reactive accessor that produces a VNode/NativeItem subtree over server
+    // content that carries NO range markers: the server rendered the same
+    // content without an accessor here (#4448 — `props.children` on one side,
+    // `<Provider>{props.children}</Provider>` on the other). See
+    // `adoptUnmarkedRange`.
+    return adoptUnmarkedRange(child, domNode, parent, anchor, path)
   })
 }
 

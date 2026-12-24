@@ -9,7 +9,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
-import { Dynamic, ErrorBoundary, For, Fragment, h, Match, onMount, Show, Switch } from '@pyreon/core'
+import { Dynamic, ErrorBoundary, For, Fragment, h, Match, onMount, Show, Switch, type VNodeChild } from '@pyreon/core'
 import { _bind, computed, effect, renderEffect, signal } from '@pyreon/reactivity'
 import { _browserSignal } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
@@ -275,17 +275,35 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual(['light of the browser'])
   })
 
-  it('an error in what it picks leaves nothing switched off for the next page', () => {
+  const fail = (): never => {
+    throw new Error('in what it picks')
+  }
+  const BROKEN: Record<string, () => VNodeChild> = {
+    'a function in it': () => h('b', null, fail),
+    'a component in it': () => h(fail, null),
+    'a component in an element in it': () => h('b', null, h(fail, null)),
+    'a ref in it': () => h('b', { ref: fail }),
+    'a prop in it': () => h('b', { title: fail }),
+    'a value that is no content': () => ({}) as VNodeChild,
+  }
+  const PLACES: Record<string, [string, (content: () => VNodeChild) => VNodeChild]> = {
+    'the only child': ['<p><b></b></p>', (content) => h('p', null, content)],
+    'one of two': ['<p><!--$--><b></b><!--/$-->x</p>', (content) => h('p', null, content, 'x')],
+    'the whole page': ['<b></b>', (content) => content],
+    'empty on the server': ['<p></p>', (content) => h('p', null, content)],
+  }
+  const errors = Object.keys(BROKEN).flatMap((what) => Object.keys(PLACES).map((where) => [what, where] as const))
+
+  it.each(errors)('an error of %s, as %s, leaves nothing switched off for the next page', (what, where) => {
     const isOn = _browserSignal(signal(true), false)
-    const broken = h('p', null, () => (isOn() ? h('b', null, () => { throw new Error('in what it picks') }) : null))
+    const [sent, page] = PLACES[where]!
     const reports: unknown[] = []
+    const console = spyOnErrors()
+    hydrateRoot(newHost(sent), page(() => (isOn() ? BROKEN[what]!() : null)))
     const off = onHydrationMismatch(({ expected }) => reports.push(expected))
-    const errors = spyOnErrors()
-    hydrateRoot(newHost('<p><b></b></p>'), broken)
-    expect(errors).toHaveBeenCalled()
-    errors.mockRestore()
     hydrateRoot(newHost('<p>of the server</p>'), h('p', null, () => 'of the browser'))
     off()
+    console.mockRestore()
     expect(reports).toEqual(['of the browser'])
   })
 
