@@ -386,6 +386,34 @@ describe('of the exports of @pyreon/auth', () => {
     expect(await app({ files: using([name]) })).toContain(REGISTRY)
     await expect(app({ files: using([name]), vite: { define: { [NAME]: 'false' } } })).rejects.toThrow(/uses resetScope\(\).*a sign-in of `@pyreon\/auth`/s)
   }, 60_000)
+
+  /** Where the import stands, when no source of the app names the package. */
+  const HIDDEN: Record<string, App> = {
+    'in a file outside the project, under an alias': {
+      files: { 'src/main.tsx': `import '~session'\n${FILES['src/main.tsx']}` },
+      vite: { resolve: { alias: { '~session': '\0session' } } },
+    },
+    'in the "imports" of its package.json': {
+      files: {
+        'package.json': '{ "dependencies": { "@pyreon/runtime-dom": "*", "@pyreon/auth": "*" }, "imports": { "#auth": "@pyreon/auth" } }',
+        'src/main.tsx': `import { useOidc } from '#auth'\nonclick = () => console.log(useOidc)\n${FILES['src/main.tsx']}`,
+      },
+    },
+    'in a script of the HTML': {
+      files: { 'index.html': '<div id="app"></div><script type="module">import { useOidc } from "@pyreon/auth"; onclick = () => console.log(useOidc)</script>' },
+    },
+    'in a virtual module': { files: { 'src/main.tsx': `import 'virtual:session'\n${FILES['src/main.tsx']}` } },
+  }
+  const session: Plugin = {
+    name: 'session',
+    resolveId: (id) => (id === 'virtual:session' || id === '\0session' ? '\0session.js' : undefined),
+    load: (id) => (id === '\0session.js' ? 'import { useOidc } from "@pyreon/auth"\nonclick = () => console.log(useOidc)' : undefined),
+  }
+
+  it.each(Object.keys(HIDDEN))('a sign-in that stands %s counts too', async (where) => {
+    const { files, vite } = HIDDEN[where]!
+    expect(await app({ files: { 'package.json': using([])['package.json']!, ...files }, ...(vite && { vite }), before: [session] })).toContain(REGISTRY)
+  }, 60_000)
 })
 
 describe('an app written for React', () => {

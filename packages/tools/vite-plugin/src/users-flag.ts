@@ -269,7 +269,8 @@ const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
  * Whether the app has users, or may have: a source of the project says so
  * (`saysUsers`), or one of any package it uses, at any depth, that itself uses
  * Pyreon. A package that is not installed where it should be, and one that
- * cannot be read, count as a yes. Pyreon's own packages are not looked at
+ * cannot be read, count as a yes. So does `@pyreon/auth` in a package.json
+ * when no source of that package names it. Pyreon's own packages are not looked at
  * (`createAuth` and `useOidc` of `@pyreon/auth` and `@pyreon/zero/session` are
  * what signs out, and zero says it itself when an app has the last one), nor
  * are `outputs`, the folders that builds write to.
@@ -282,6 +283,8 @@ export function mayHaveUsers(root: string, outputs: readonly string[] = [join(ro
     const { dir, pkg } = found
     // The sources of a workspace package may use its devDependencies, as those of the app may.
     const names = dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })
+    // Listed, but no source names it: an alias or a plugin brings it, or a script in the HTML. Nobody sees here what of it.
+    if (names.includes('@pyreon/auth') && !treeMatches(dir, /['"`]@pyreon\/auth\b/, outputs)) return true
 
     return dir !== root && names.some(isPyreon) && treeMatches(dir, saysUsers)
   })

@@ -135,9 +135,48 @@ describe('mayHaveUsers', () => {
     expect(mayHaveUsers(root)).toBe(true)
   })
 
-  it('@pyreon/auth in a package.json: only a sign-in that is imported counts, in the app and in a dependency', () => {
+  /** An app that lists `@pyreon/auth` and has these files. */
+  const listsAuth = (files: Record<string, string>): string => {
+    const root = withDeps({ '@pyreon/auth': uses() })
+    for (const [file, source] of Object.entries(files)) writeFileSync(join(root, file), source)
+
+    return root
+  }
+
+  it.each([
+    ['nothing uses it', {}],
+    ['an alias of the config leads to a file outside the project', { 'src/app.ts': "import { auth } from '~session'\n" }],
+    [
+      'an alias of the package.json names it',
+      { 'package.json': '{ "dependencies": { "@pyreon/auth": "*" }, "imports": { "#auth": "@pyreon/auth" } }', 'src/app.ts': "import { useOidc } from '#auth'\n" },
+    ],
+    ['a script in the HTML imports it', { 'index.html': '<script type="module">import { useOidc } from "@pyreon/auth"</script>' }],
+    ['a virtual module brings it', { 'src/app.ts': "import { auth } from 'virtual:session'\n" }],
+    ['a plugin writes the import', { 'src/app.ts': "export const auth = useOidc({ issuer: 'https://idp.example' })\n" }],
+  ])('yes: @pyreon/auth in the package.json when no source names it (%s)', (_name, files) => {
+    expect(mayHaveUsers(listsAuth(files))).toBe(true)
+  })
+
+  it('no: when a source names it and takes nothing that signs anybody in', () => {
+    const root = listsAuth({ 'src/app.ts': "import { createGuard } from '@pyreon/auth'\n" })
+    expect(mayHaveUsers(root)).toBe(false)
+    // What a build wrote is no source.
+    writeFileSync(join(root, 'src/app.ts'), PAGE)
+    mkdirSync(join(root, 'out'))
+    writeFileSync(join(root, 'out/app.js'), "import{createGuard as g}from'@pyreon/auth';export{g}\n")
+    expect(mayHaveUsers(root, [join(root, 'out')])).toBe(true)
+  })
+
+  it('yes: also for an app that is itself in a node_modules folder and lists it in its devDependencies', () => {
+    const app = join(project(), 'node_modules/app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/auth': '*' } }))
+    expect(mayHaveUsers(app)).toBe(true)
+  })
+
+  it('@pyreon/auth in the package.json of a dependency: what its files import counts, and that they do not name it', () => {
     const kit = (source: string) => ({ kit: { ...uses('@pyreon/auth'), files: { 'lib/index.js': source } } })
-    expect(mayHaveUsers(withDeps({ '@pyreon/auth': uses() }))).toBe(false)
+    expect(mayHaveUsers(withDeps(kit('export {}\n')))).toBe(true)
     expect(mayHaveUsers(withDeps(kit('import{verifySession as v}from"@pyreon/auth";export{v}\n')))).toBe(false)
     expect(mayHaveUsers(withDeps(kit('import{createAuth as c}from"@pyreon/auth";export{c}\n')))).toBe(true)
   })
