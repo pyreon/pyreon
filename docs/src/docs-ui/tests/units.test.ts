@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Benchmarks } from '../../site/content/model'
-import { aiPrompt, assistantLinks, editUrlOf, rawUrlOf } from '../actions'
+import { aiPrompt, assistantLinks, editUrlOf, markdownPathOf, SITE_ORIGIN } from '../actions'
 import { docsHead, shareCardOf, type DocsShareCards } from '../head'
 import { benchHeadline } from '../sell/headline'
 import { tocEntries } from '../toc'
@@ -25,10 +25,10 @@ describe('benchHeadline', () => {
 
 describe('reader tools', () => {
   it('points the AI prompt at llms.txt and this page, and sends nothing itself', () => {
-    const p = aiPrompt({ title: 'Form', url: 'https://pyreon.dev/docs/form', raw: rawUrlOf('form') })
+    const p = aiPrompt({ title: 'Form', url: 'https://pyreon.dev/docs/form', markdown: `${SITE_ORIGIN}${markdownPathOf('form')}` })
     expect(p).toContain('https://pyreon.dev/llms.txt')
     expect(p).toContain('https://pyreon.dev/docs/form')
-    expect(p).toContain('raw.githubusercontent.com/pyreon/pyreon/main/docs/src/content/docs/form.md')
+    expect(p).toContain('https://pyreon.dev/docs/form.md')
     for (const l of assistantLinks(p)) expect(decodeURIComponent(l.href)).toContain('llms.txt')
   })
   it('edits the page’s own source on GitHub', () => {

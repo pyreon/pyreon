@@ -295,6 +295,36 @@ test.describe('docs rendering', () => {
     expect(errors).toEqual([])
   })
 
+  // A page writes `{{@version}}` for the released version (docs/vite-plugins/released-version.ts). Every place that shows
+  // the text of the upgrade chapter to a reader has to show the version.
+  test('the upgrade commands name a released version: the page, its Markdown, the search index', async ({ page, context }) => {
+    const command = /upgrade --to \d+\.\d+\.\d+ --exact/
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/docs/upgrading-to-v1')
+    await waitForDocs(page)
+    const commands = page.locator('main pre', { hasText: 'npx @pyreon/cli@latest upgrade' })
+    expect(await commands.count()).toBeGreaterThan(2)
+    for (const text of await commands.allTextContents()) expect(text).toMatch(command)
+
+    await page.locator('.dx-actions button', { hasText: 'Copy as Markdown' }).click()
+    await expect(page.locator('.dx-actions__status')).toHaveText('Markdown copied')
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toMatch(command)
+    expect(copied).not.toContain('{{@')
+
+    await page.locator('.dx-ask .dx-action').click()
+    const prompt = decodeURIComponent((await page.locator('.dx-ask__item', { hasText: 'Open in Claude' }).getAttribute('href'))!)
+    const named = new URL(/as Markdown: ([^)]+)\)/.exec(prompt)![1]!).pathname
+    expect(await (await page.request.get(named)).text()).toBe(copied)
+  })
+
+  test('no file of the built site has a marker instead of a value', () => {
+    const dist = resolve(__dirname, '../docs/dist')
+    const files = readdirSync(dist, { recursive: true, encoding: 'utf8' }).filter((file) => /\.(html|js|json|md|txt|xml)$/.test(file))
+    for (const file of ['llms.txt', 'llms-full.txt', 'search-index-docs.json', 'docs/upgrading-to-v1.md', 'docs/upgrading-to-v1/index.html', 'blog/rss.xml']) expect(files).toContain(file)
+    expect(files.filter((file) => readFileSync(resolve(dist, file), 'utf8').includes('{{@'))).toEqual([])
+  })
+
   test('the TOC scroll-spy marks the section in view', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/docs/reactivity-rules')
