@@ -238,6 +238,30 @@ describe('a call that should write', () => {
       'const set = (next = (n) => n) => { count(next) }',
       'const set = ({ next = (n) => n }) => { count(next) }',
       'const set = () => { const [next = (n) => n] = given; count(next) }',
+      'const set: Dispatch<SetStateAction<number>> = (next) => { count(next) }',
+      'const set: (next: number) => void = (next) => { count(next) }',
+      'const set = ((next) => { count(next) }) as Update',
+      'const set = ((next) => { count(next) }) satisfies Update',
+      'const api: Api = { set(next) { count(next) } }',
+      'const api: Api = { on: [(next) => { count(next) }] }',
+      'const set: Update = useCallback((next) => { count(next) }, [])',
+      'const make = (): Update => (next) => { count(next) }',
+      'function make(): Update { if (up) return function (next) { count(next) } }',
+      'const run = (set: Update = (next) => { count(next) }) => set',
+      'class Store { set: Update = (next) => { count(next) } }',
+      'const set: Update = ({ next }) => { count(next) }',
+      'const set = ({ next }: Props) => { count(next) }',
+      'const set = ({ next = 5 }: Props) => { count(next) }',
+      'const set = ({ next }: Props = {}) => { count(next) }',
+      'const set = ({ next }: { next: () => void }) => { count(next) }',
+      'const set = ({ next }: { next(): void }) => { count(next) }',
+      'const set = (next: { (): void }) => { count(next) }',
+      'const set = (next: { new (): object }) => { count(next) }',
+      'const set = (next: new () => object) => { count(next) }',
+      'const set = (next: { [name: string]: number }) => { count(next) }',
+      'const set = ({ next = (n) => n }: { next: number }) => { count(next) }',
+      "const set = ({ next }: import('./props').Props) => { count(next) }",
+      'const set = () => { const { next }: Props = given; count(next) }',
       'const set = () => { let next = 5; next = given; count(next) }',
       'const set = () => { var next; count(next) }',
       'const set = () => { let { next } = given; count(next) }',
@@ -254,7 +278,16 @@ describe('a call that should write', () => {
       'const set = (next: number) => { count(next) }',
       'const set = (next = 5) => { count(next) }',
       'const set = ({ next }) => { count(next) }',
-      'const set = ({ next = 5 }: Props) => { count(next) }',
+      'const set = ({ next }: { next: number }) => { count(next) }',
+      'const set: Update = ({ next }: { next: number }) => { count(next) }',
+      'const set = ({ next = 5 }: { next?: number | undefined }) => { count(next) }',
+      'const all: number[] = list.map((next) => { count(next); return next })',
+      'const Page: Page = () => { const set = (next) => { count(next) }; return set }',
+      'const Page: Page = () => { function set(next) { count(next) } return set }',
+      'const Page: Page = () => { list.forEach((next) => { count(next) }) }',
+      'const Page: Page = () => <Field onPick={(next) => { count(next) }} />',
+      'const Page: Page = () => class { set(next) { count(next) } }',
+      'const run: Run = () => { try { given() } catch (error) { count(error) } }',
       'const set = ({ next, by = (n) => n }) => { count(next) }',
       'const set = () => { const next = 5; count(next) }',
       "const set = () => { let next: number | string = 5; next = '6'; count(next) }",
@@ -267,6 +300,16 @@ describe('a call that should write', () => {
     ]) {
       const source = `${head}const count = ${init}\n${use}\n`
       expect(fix(rule, source), use).toBe(`${head}const count = ${init}\n${use.replace('count(', 'count.set(')}\n`)
+    }
+  })
+
+  it.each(RULES)('%s: looks at each value once, also in a chain', (rule, init, head) => {
+    for (const length of [14, 16, 18, 200]) {
+      const chain = Array.from({ length }, (_, i) => `const a${i + 1} = a${i} ?? a${i}`).join('\n')
+      const start = performance.now()
+      const fixed = fix(rule, `${head}const count = ${init}\nconst a0 = 1\n${chain}\ncount(a${length})\n`)
+      expect(fixed).toContain(`count.set(a${length})`)
+      expect(performance.now() - start, `${length} constants`).toBeLessThan(1500)
     }
   })
 

@@ -104,33 +104,60 @@ export function canBeKeyFunction(value: ts.Expression, names: PyreonNames): bool
 
 /** Does the type have a function in it, or a name? What has a name can be a function as well. */
 const canTypeFunction = (node: ts.Node): boolean =>
-  ts.isFunctionTypeNode(node) ||
+  ts.isFunctionLike(node) ||
   ts.isTypeReferenceNode(node) ||
   ts.isTypeQueryNode(node) ||
+  ts.isImportTypeNode(node) ||
   ts.forEachChild(node, (child) => canTypeFunction(child) || undefined) === true
+
+/**
+ * Does the place of a function give its parameters such a type: the variable of `const set: Setter = (next) => …`, the
+ * object that it is in, an `as Setter`, or what the function around it returns?
+ */
+function isTypedFromOutside(fn: ts.Node): boolean {
+  if (ts.isFunctionDeclaration(fn)) return false
+  for (let node = fn.parent; !ts.isSourceFile(node); node = node.parent) {
+    const { type } = node as ts.Node & { type?: ts.TypeNode }
+    if (type) return canTypeFunction(type)
+    if (ts.isVariableDeclaration(node) || ts.isClassLike(node) || ts.isJsxExpression(node) || ts.isExpressionStatement(node)) return false
+  }
+
+  return false
+}
 
 /** Global names of a value that is no function. */
 const VALUES = new Set(['undefined', 'NaN', 'Infinity'])
+
+/** Can what `declared` declares be a function? `known` has the answers so far, also of the ones that ask in a circle. */
+function canDeclareFunction(declared: ts.Node, names: PyreonNames, known: Map<ts.Node, boolean>): boolean {
+  if (!(ts.isVariableDeclaration(declared) || ts.isParameter(declared) || ts.isBindingElement(declared))) return true
+  const whole = ts.isBindingElement(declared) ? ts.walkUpBindingElementsAndPatterns(declared) : declared
+  if (whole.type && canTypeFunction(whole.type)) return true
+  if (whole.type && whole === declared) return false
+  if (ts.isParameter(whole) && !whole.type && isTypedFromOutside(whole.parent)) return true
+  if (ts.isVariableDeclarationList(whole.parent) && (whole.parent.flags & ts.NodeFlags.Const) === 0) return true
+
+  return declared.initializer !== undefined && canBeFunction(declared.initializer, names, known)
+}
 
 /**
  * Can the value of `expression` be a function, as far as the file tells? One that is written in it, like
  * `((n) => n + 1) as Update`, or that a name in it stands for. Yes for a name of another file and for a variable that can
  * get another value. No for a parameter whose type and default say nothing of a function.
  */
-function canBeFunction(expression: ts.Expression, names: PyreonNames, seen: ReadonlySet<ts.Node> = new Set()): boolean {
+function canBeFunction(expression: ts.Expression, names: PyreonNames, known: Map<ts.Node, boolean> = new Map()): boolean {
   const node = unwrap(expression)
-  const can = (part: ts.Expression): boolean => canBeFunction(part, names, seen)
+  const can = (part: ts.Expression): boolean => canBeFunction(part, names, known)
   if (isFunction(node)) return true
   if (ts.isIdentifier(node)) {
     const declared = names.declarationOf(node)?.parent
     if (!declared) return !names.isLeftOut(node) && !VALUES.has(node.text)
-    if (!(ts.isVariableDeclaration(declared) || ts.isParameter(declared) || ts.isBindingElement(declared))) return true
-    if (seen.has(declared)) return false
-    if (!ts.isBindingElement(declared) && declared.type) return canTypeFunction(declared.type)
-    const list = (ts.isBindingElement(declared) ? ts.walkUpBindingElementsAndPatterns(declared) : declared).parent
-    if (ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) === 0) return true
+    if (!known.has(declared)) {
+      known.set(declared, false)
+      known.set(declared, canDeclareFunction(declared, names, known))
+    }
 
-    return declared.initializer !== undefined && canBeFunction(declared.initializer, names, new Set([...seen, declared]))
+    return known.get(declared) === true
   }
   if (ts.isConditionalExpression(node)) return can(node.whenTrue) || can(node.whenFalse)
   if (!ts.isBinaryExpression(node)) return false

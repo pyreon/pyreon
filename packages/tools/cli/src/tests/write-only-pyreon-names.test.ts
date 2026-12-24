@@ -181,6 +181,9 @@ describe('a file with names of Pyreon stays as it is', () => {
     ['where another file has the value', "import { next } from './next'\nexport const add = () => { count(next) }\n"],
     ['where the type of the value has a function', 'export const set = (next: number | ((n: number) => number)) => { count(next) }\n'],
     ['where the type of the value has a name', 'export const set = (next: Update) => { count(next) }\n'],
+    ['where the variable of the function has a type', 'export const set: Dispatch<SetStateAction<number>> = (next) => { count(next) }\n'],
+    ['where the type of the properties has a name', 'export const set = ({ next }: Props) => { count(next) }\n'],
+    ['where a property is a function by its type', 'export const set = ({ next }: { next: () => void }) => { count(next) }\n'],
     ['where the default of the value is a function', 'export const set = ({ next = (n) => n }) => { count(next) }\n'],
     ['where the value is a variable that can change', 'export const set = () => { let next = 5; next = given; count(next) }\n'],
     ['where the call has two values', 'export const run = () => { count(1, 2) }\n'],
@@ -194,6 +197,7 @@ describe('a file with names of Pyreon stays as it is', () => {
   it.each([
     ['a parameter', 'export const set = (next) => { count(next) }\n'],
     ['a parameter with a type of no name', 'export const set = (next: number) => { count(next) }\n'],
+    ['a property with a type of no name', 'export const set = ({ next }: { next: number }) => { count(next) }\n'],
     ['a constant', 'export const set = () => { const next = 5; count(next) }\n'],
     ['what is caught', 'export const set = () => { try { count() } catch (error) { count(error) } }\n'],
   ])('but not where the value is %s', async (_what, body) => {

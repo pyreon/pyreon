@@ -89,7 +89,7 @@ export function collectSignalBindings(program: any): SignalBindings {
 }
 
 /** A place that binds a name: a variable (its declarator), a parameter of `node`, or what else `node` declares. */
-interface Binding {
+export interface Binding {
   node: any
   pattern: any
   /** A `let` or a `var`, which another value can go into. */

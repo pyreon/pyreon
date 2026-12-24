@@ -316,7 +316,16 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
     'const change = () => { const next = 5; count(next) }',
     "const change = () => { let next: number | string = 5; next = '6'; count(next) }",
     'const change = (next = 5) => { count(next) }',
-    'const change = ({ next = 5 }: Props) => { count(next) }',
+    'const set = ({ next }: { next: number }) => { count(next) }',
+    'const set: Update = ({ next }: { next: number }) => { count(next) }',
+    'const set = ({ next = 5 }: { next?: number | undefined }) => { count(next) }',
+    'const all: number[] = list.map((next) => { count(next); return next })',
+    'const Page: Page = () => { const set = (next) => { count(next) }; return set }',
+    'const Page: Page = () => { function set(next) { count(next) } return set }',
+    'const Page: Page = () => { list.forEach((next) => { count(next) }) }',
+    'const Page: Page = () => <Field onPick={(next) => { count(next) }} />',
+    'const Page: Page = () => class { set(next) { count(next) } }',
+    'const run: Run = () => { try { given() } catch (error) { count(error) } }',
     'const change = ({ next, by = (n) => n }) => { count(next) }',
     'const change = () => { const { next } = given; count(next) }',
     'const change = () => { try { log() } catch (error) { count(error) } }',
@@ -327,7 +336,46 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
     'const change = (e) => { count(e.target.value) }',
     'effect(() => void count(1))',
   ])('repairs `%s`, where nothing says that the value is a function', (use) => {
-    expect(migratePyreonCode(signals(use), 'src/count.ts').code).toBe(signals(use.replace('count(', 'count.set(')))
+    expect(migratePyreonCode(signals(use), 'src/count.tsx').code).toBe(signals(use.replace('count(', 'count.set(')))
+  })
+
+  it.each([
+    'const set: Dispatch<SetStateAction<number>> = (next) => { count(next) }',
+    'const set: (next: number) => void = (next) => { count(next) }',
+    'const set = ((next) => { count(next) }) as Update',
+    'const set = ((next) => { count(next) }) satisfies Update',
+    'const api: Api = { set(next) { count(next) } }',
+    'const api: Api = { on: [(next) => { count(next) }] }',
+    'const set: Update = useCallback((next) => { count(next) }, [])',
+    'const make = (): Update => (next) => { count(next) }',
+    'function make(): Update { if (up) return function (next) { count(next) } }',
+    'const run = (set: Update = (next) => { count(next) }) => set',
+    'class Store { set: Update = (next) => { count(next) } }',
+    'const set: Update = ({ next }) => { count(next) }',
+    'const set = ({ next }: Props) => { count(next) }',
+    'const set = ({ next = 5 }: Props) => { count(next) }',
+    'const set = ({ next }: Props = {}) => { count(next) }',
+    'const set = ({ next }: { next: () => void }) => { count(next) }',
+    'const set = ({ next }: { next(): void }) => { count(next) }',
+    'const set = (next: { (): void }) => { count(next) }',
+    'const set = (next: { new (): object }) => { count(next) }',
+    'const set = (next: new () => object) => { count(next) }',
+    'const set = (next: { [name: string]: number }) => { count(next) }',
+    'const set = ({ next = (n) => n }: { next: number }) => { count(next) }',
+    "const set = ({ next }: import('./props').Props) => { count(next) }",
+    'const set = () => { const { next }: Props = given; count(next) }',
+  ])('leaves `%s`, where the type of the value has a name or a function', (use) => {
+    expect(migratePyreonCode(signals(use), 'src/count.tsx').code).toBe(signals(use))
+  })
+
+  it('looks at each value once, also in a chain', () => {
+    for (const length of [14, 18, 20, 200]) {
+      const chain = Array.from({ length }, (_, i) => `const a${i + 1} = a${i} ?? a${i}`).join('\n')
+      const start = performance.now()
+      const { code } = migratePyreonCode(signals(`const a0 = 1\n${chain}\ncount(a${length})`), 'src/count.ts')
+      expect(code).toContain(`count.set(a${length})`)
+      expect(performance.now() - start, `${length} constants`).toBeLessThan(1500)
+    }
   })
 
   it('takes a name that an excerpt leaves out for a value', () => {

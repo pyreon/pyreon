@@ -1,7 +1,7 @@
 import { visitorKeys } from 'oxc-parser'
 import type { Fix } from '../types'
 import { getSpan, hasJSXAttribute, isFunction, walkSubtree } from './ast'
-import { bindingsOf, countBindings } from './signal-bindings'
+import { type Binding, bindingsOf, countBindings } from './signal-bindings'
 
 /**
  * Helpers for autofixes. A fix keeps what the code does, apart from the one
@@ -106,44 +106,85 @@ export function isWriteTarget(root: any, node: any): boolean {
 const VALUES = new Set(['undefined', 'NaN', 'Infinity'])
 
 /** A type that is a function, or that has a name: that one can be a function as well. */
-const canTypeFunction = new Set(['TSFunctionType', 'TSTypeQuery', 'TSTypeReference'])
+const FUNCTION_OR_NAME = new Set([
+  'TSCallSignatureDeclaration',
+  'TSConstructSignatureDeclaration',
+  'TSConstructorType',
+  'TSFunctionType',
+  'TSImportType',
+  'TSIndexSignature',
+  'TSMethodSignature',
+  'TSTypeQuery',
+  'TSTypeReference',
+])
+
+function canTypeFunction(type: any): boolean {
+  let can = false
+  walkSubtree(type, (part) => {
+    if (FUNCTION_OR_NAME.has(part.type)) can = true
+  })
+
+  return can
+}
+
+/** Where a function ends to be a part of something with a type. */
+const NO_TYPE_AROUND = new Set(['VariableDeclarator', 'ClassBody', 'JSXExpressionContainer', 'ExpressionStatement'])
 
 /**
- * Can what `name` stands for be a function, by any of its bindings in the file? Yes for a name of another file and for a
- * variable that can get another value. No for a parameter whose type and default say nothing of a function.
+ * Does the place of a function give its parameters such a type: the variable of `const set: Setter = (next) => …`, the
+ * object that it is in, an `as Setter`, or what the function around it returns?
  */
-function canStandForFunction(root: any, name: string, seen: ReadonlySet<any>): boolean {
-  const bindings = bindingsOf(root, name)
-  if (bindings.length === 0) return !VALUES.has(name)
+function isTypedFromOutside(root: any, fn: any): boolean {
+  if (fn.type === 'FunctionDeclaration') return false
+  for (const node of ancestorsOf(root, fn)) {
+    const type = node.returnType ?? node.typeAnnotation ?? (node.id ?? node.left)?.typeAnnotation
+    if (type) return canTypeFunction(type)
+    if (NO_TYPE_AROUND.has(node.type)) return false
+  }
 
-  return bindings.some(({ node, pattern, canChange }) => {
-    if (seen.has(node)) return false
-    const isVariable = node.type === 'VariableDeclarator'
-    if (node.type.startsWith('Import') || (!isVariable && node.id === pattern)) return true
-    const target = pattern.left ?? pattern
-    const values = isVariable && target.type === 'Identifier' && node.init ? [node.init] : []
-    let isFunctionByType = false
-    walkSubtree(pattern, (part) => {
-      if (part.type === 'AssignmentPattern' && part.left.name === name) values.push(part.right)
-      if (canTypeFunction.has(part.type)) isFunctionByType = true
-    })
-    if (target.type === 'Identifier' && target.typeAnnotation) return isFunctionByType
+  return false
+}
 
-    return canChange || values.some((value) => canBeFunction(root, value, new Set([...seen, node])))
+/** Can a binding of `name` be a function? */
+function canBindFunction(root: any, name: string, { node, pattern, canChange }: Binding, known: Map<string, boolean>): boolean {
+  const isVariable = node.type === 'VariableDeclarator'
+  if (node.type.startsWith('Import') || (!isVariable && node.id === pattern)) return true
+  const target = pattern.left ?? pattern
+  const isName = target.type === 'Identifier'
+  const type = target.typeAnnotation
+  if (type && canTypeFunction(type)) return true
+  if (type && isName) return false
+  if (!type && isFunction(node) && isTypedFromOutside(root, node)) return true
+  if (canChange) return true
+  const values = isVariable && isName && node.init ? [node.init] : []
+  walkSubtree(pattern, (part) => {
+    if (part.type === 'AssignmentPattern' && part.left.name === name) values.push(part.right)
   })
+
+  return values.some((value) => canBeFunction(root, value, known))
 }
 
 /**
  * Can the value of `expression` be a function, as far as the file tells? One that is written in it, like
- * `((n) => n + 1) as Update`, or that a name in it stands for.
+ * `((n) => n + 1) as Update`, or that a name in it stands for, by any of its bindings. Yes for a name of another file and
+ * for a variable that can get another value. No for a parameter whose type and default say nothing of a function.
+ * `known` has the answers for the names so far, also of the ones that ask in a circle.
  */
-function canBeFunction(root: any, expression: any, seen: ReadonlySet<any> = new Set()): boolean {
-  const can = (part: any): boolean => canBeFunction(root, part, seen)
+function canBeFunction(root: any, expression: any, known: Map<string, boolean> = new Map()): boolean {
+  const can = (part: any): boolean => canBeFunction(root, part, known)
   if (isFunction(expression)) return true
   if (WRAPPERS.has(expression.type)) return can(expression.expression)
   switch (expression.type) {
-    case 'Identifier':
-      return canStandForFunction(root, expression.name, seen)
+    case 'Identifier': {
+      const { name } = expression
+      if (!known.has(name)) {
+        known.set(name, false)
+        const bindings = bindingsOf(root, name)
+        known.set(name, bindings.length === 0 ? !VALUES.has(name) : bindings.some((binding) => canBindFunction(root, name, binding, known)))
+      }
+
+      return known.get(name) === true
+    }
     case 'ConditionalExpression':
       return can(expression.consequent) || can(expression.alternate)
     case 'LogicalExpression':
