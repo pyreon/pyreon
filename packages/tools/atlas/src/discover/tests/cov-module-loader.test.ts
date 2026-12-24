@@ -202,6 +202,44 @@ describe('a component that imports a built package of its monorepo', () => {
     expect(await importedFrom(manifest, { ...BUILT, ...SOURCE })).toEqual(['source', 'source'])
   })
 
+  it.each<[string, object]>([
+    ['`types` names the source', both((name) => ({ types: `./src/${name}.ts`, default: js(name) }))],
+    ['the same inside `import`', both((name) => ({ import: { types: `./src/${name}.ts`, default: js(name) } }))],
+    ['the same as a pattern', { exports: { '.': { types: './src/index.ts', default: './lib/index.js' }, './*': { types: './src/*.ts', default: './lib/*.js' } } }],
+  ])('%s: both imports run the source, and the build when it is not there', async (_, manifest) => {
+    expect(await importedFrom(manifest, { ...BUILT, ...SOURCE })).toEqual(['source', 'source'])
+    expect(await importedFrom(manifest, BUILT)).toEqual(['built', 'built'])
+  })
+
+  it('`types` names the source: it is the same module as the one the package loads itself', async () => {
+    const root = tempDir()
+    write(root, 'packages/ui/package.json', JSON.stringify({ name: '@acme/ui', ...both((name) => ({ types: `./src/${name}.ts`, default: js(name) })) }))
+    const own = ['index', 'token'].map((name) => {
+      write(root, `packages/ui/lib/${name}.js`, `export const theme = { from: 'old build' }\n`)
+
+      return write(root, `packages/ui/src/${name}.ts`, `export const theme: object = { from: '${name}' }\n`)
+    })
+    const file = write(root, 'packages/app/src/Button.ts', "export { theme } from '@acme/ui'\nexport { theme as sub } from '@acme/ui/token'\n")
+    const loader = await loaderFor(root, buildPackageMap([join(root, 'packages/ui')]))
+    const { theme, sub } = await loader.load(file)
+    expect([theme, sub]).toEqual([{ from: 'index' }, { from: 'token' }])
+    expect(theme).toBe((await loader.load(own[0]!)).theme)
+    expect(sub).toBe((await loader.load(own[1]!)).theme)
+  })
+
+  // Node: the longer part before the star first, then the longer pattern.
+  it.each([[['./*', './*.css']], [['./*.css', './*']]])('two patterns that fit, %j: the longer one', async ([first, second]) => {
+    const targets: Record<string, string> = { './*': './wrong/*.js', './*.css': './right/*.js' }
+    const root = tempDir()
+    const exports = { [first!]: targets[first!], [second!]: targets[second!] }
+    write(root, 'packages/ui/package.json', JSON.stringify({ name: '@acme/ui', type: 'module', exports }))
+    write(root, 'packages/ui/wrong/theme.css.js', "export const token = 'wrong'\n")
+    write(root, 'packages/ui/right/theme.js', "export const token = 'right'\n")
+    const file = write(root, 'packages/app/src/Button.ts', "export { token } from '@acme/ui/theme.css'\n")
+    const loader = await loaderFor(root, buildPackageMap([join(root, 'packages/ui')]))
+    expect((await loader.load(file)).token).toBe('right')
+  })
+
   it('not built yet: both imports run the source', async () => {
     expect(await importedFrom(both((name) => ({ types: types(name), import: js(name) })), SOURCE)).toEqual(['source', 'source'])
   })

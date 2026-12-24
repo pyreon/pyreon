@@ -71,14 +71,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  * right for prop-type resolution (it is the condition guaranteed to carry the
  * contract) and wrong for loading, where it lands on `index.d.ts` — a
  * declaration file whose relative imports point at chunks that do not exist.
+ *
+ * `'source'` loads a package of the workspace itself. Its `types` may name the
+ * source (`{ types: './src/index.ts', default: './dist/index.js' }`): that is
+ * the code after an edit, and the copy its own components are loaded from. For
+ * an installed package (`'runtime'`) `types` never says what to run.
  */
-export type EntryKind = 'types' | 'runtime'
+export type EntryKind = 'types' | 'runtime' | 'source'
 
 const CONDITION_ORDER: Record<EntryKind, readonly string[]> = {
   types: ['types', 'bun', 'import', 'default'],
   // `bun` first for the same reason the loader prepends it: it points at
   // source, which is the copy the host runtime already holds.
   runtime: ['bun', 'import', 'module', 'default', 'require'],
+  source: ['bun', 'types', 'import', 'module', 'default', 'require'],
 }
 
 /** A file that can be used for `want`: a declaration has nothing to load. */
@@ -91,12 +97,14 @@ export function packageEntry(dir: string, want: EntryKind = 'types'): string | u
 
   const candidates = [
     entryFromExports(pkg.exports, want),
+    // `types` names a declaration here, or a source that is not there.
+    want === 'source' ? entryFromExports(pkg.exports, 'runtime') : undefined,
     typeof pkg.module === 'string' ? pkg.module : undefined,
     typeof pkg.main === 'string' ? pkg.main : undefined,
     'src/index.ts',
     'src/index.tsx',
     'index.ts',
-    want === 'runtime' ? 'index.js' : undefined,
+    want === 'types' ? undefined : 'index.js',
   ].filter((c): c is string => typeof c === 'string')
 
   for (const candidate of candidates) {
@@ -138,7 +146,7 @@ export function buildPackageMap(dirs: readonly string[]): PackageMap {
  * source-linked workspace. Anything not in the map returns undefined: a real
  * third-party dependency stays unresolved, on purpose.
  *
- * To load (`'runtime'`), a subpath comes from `exports` first, like the root:
+ * To load (`'source'`), a subpath comes from `exports` first, like the root:
  * one from `lib/` and the other from `src/` are two copies of the package.
  */
 export function resolveWorkspaceSpecifier(
@@ -161,7 +169,7 @@ export function resolveWorkspaceSpecifier(
   if (!best) return undefined
 
   const subpath = specifier.slice(best.name.length + 1)
-  const toLoad = want === 'runtime' ? subpathEntry(best.dir, subpath, want) : undefined
+  const toLoad = want === 'types' ? undefined : subpathEntry(best.dir, subpath, want)
   if (toLoad) return toLoad
   for (const extension of ['', '.ts', '.tsx', '.d.ts', '/index.ts', '/index.tsx']) {
     const candidate = join(best.dir, `${subpath}${extension}`)
@@ -350,7 +358,7 @@ export function workspaceResolvePlugin(root: string, extraBases: readonly string
       // `node_modules` is the same lookup-not-a-guess argument this file is
       // built on: the workspace declares where its packages live, and Atlas's
       // own directory is known from this module's location.
-      return resolveWorkspaceSpecifier(id, buildPackageMap(dirs), 'runtime')
+      return resolveWorkspaceSpecifier(id, buildPackageMap(dirs), 'source')
     },
   }
 }
@@ -418,8 +426,10 @@ function atlasOwnDir(): string | undefined {
 
 /** A package subpath (`@scope/pkg/sub`), via its exports map or on disk. */
 function subpathEntry(dir: string, subpath: string, want: EntryKind): string | undefined {
-  const target = declaredSubpath(readJson(join(dir, 'package.json'))?.exports, subpath, want)
-  if (target) {
+  const exports = readJson(join(dir, 'package.json'))?.exports
+  for (const kind of [want, 'runtime'] as const) {
+    const target = declaredSubpath(exports, subpath, kind)
+    if (!target) continue
     const path = join(dir, target.replace(/^\.\//, ''))
     if (isEntry(path, want)) return path
   }
@@ -430,7 +440,7 @@ function subpathEntry(dir: string, subpath: string, want: EntryKind): string | u
   return undefined
 }
 
-/** What `exports` has for a subpath: by its name, or by the longest pattern (`"./*"`) that fits, as Node does it. */
+/** What `exports` has for a subpath: by its name, or by the pattern (`"./*"`) that fits best: the longest before the star, then the longest. Node does the same. */
 function declaredSubpath(exports: unknown, subpath: string, want: EntryKind): string | undefined {
   if (!isRecord(exports)) return undefined
   const key = `./${subpath}`
@@ -443,7 +453,7 @@ function declaredSubpath(exports: unknown, subpath: string, want: EntryKind): st
 
       return fits ? [{ pattern, before, part: key.slice(before.length, key.length - after.length) }] : []
     })
-    .sort((a, b) => b.before.length - a.before.length)
+    .sort((a, b) => b.before.length - a.before.length || b.pattern.length - a.pattern.length)
 
   return longest && entryFromExports(exports[longest.pattern], want)?.replaceAll('*', () => longest.part)
 }
