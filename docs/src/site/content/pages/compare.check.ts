@@ -85,6 +85,7 @@ export const checked = {
           },
           {
             "topic": "TodoMVC shape: toggle 1,000 / clear 1,000",
+            "chartTitle": "TodoMVC shape: toggle 1,000",
             "pyreon": "4.60 ms / 320 µs",
             "rival": "11.41 ms / 1.00 ms (2.48× / 3.14×; add-100 varies 1.14–1.99× day to day; one run)",
             "verdict": "pyreon",
@@ -92,6 +93,7 @@ export const checked = {
           },
           {
             "topic": "Server rendering, 10 / 100 / 1,000 rows",
+            "chartTitle": "Server rendering, 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
             "rival": "10.30 / 76.52 / 714.4 µs (5.7–6.6× slower, one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
@@ -99,6 +101,7 @@ export const checked = {
           },
           {
             "topic": "Hydration: 1,000-row table / 320-component page",
+            "chartTitle": "Hydration: 1,000-row table",
             "pyreon": "6.07 ms / 4.02 ms",
             "rival": "6.52 ms / 4.15 ms; both adopt every server node (page: one run)",
             "verdict": "pyreon",
@@ -508,6 +511,7 @@ export const checked = {
           },
           {
             "topic": "12-field form, four timed operations",
+            "chartTitle": "12-field form, keystroke (blur mode)",
             "pyreon": "Fastest on all four (keystroke 60 µs)",
             "rival": "Solid modular-forms: keystroke 100 µs (one run)",
             "verdict": "pyreon",
@@ -697,6 +701,7 @@ export const checked = {
           },
           {
             "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
+            "chartTitle": "Compiled SSR, 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
             "rival": "3.03 / 15.66 / 124.9 µs (one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
@@ -718,6 +723,7 @@ export const checked = {
           },
           {
             "topic": "Row board vs Vue 3: partial update / clear rows",
+            "chartTitle": "Row board vs Vue 3: partial update",
             "pyreon": "505 µs / 95 µs",
             "rival": "840 µs / 190 µs",
             "verdict": "pyreon",
@@ -900,6 +906,7 @@ export const checked = {
           },
           {
             "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
+            "chartTitle": "Compiled SSR, 1,000 rows",
             "pyreon": "1.80 / 11.64 / 109.9 µs",
             "rival": "2.18 / 18.08 / 160.5 µs (one run under Bun, 2026-11-05)",
             "verdict": "pyreon",
