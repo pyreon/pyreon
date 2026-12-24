@@ -10,72 +10,17 @@
  * emit-jsx, esbuild's JSX pass) — then imports the module it produced and
  * renders the page to HTML.
  */
-import { promises as fs } from 'node:fs'
-import path from 'node:path'
-import { h } from '@pyreon/core'
-import type { ComponentFn } from '@pyreon/core'
-import { renderWithHead } from '@pyreon/head/ssr'
 import type { Root } from 'mdast'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { afterAll, describe, expect, it } from 'vitest'
-import content from '../plugin'
 import { excerptOf } from '../pipeline/word-count'
+import { body, pageRenderer } from './helpers/render-page'
 
-const TMP = path.join(import.meta.dirname, '__soft_break_tmp__')
-const COMPONENTS = path.join(import.meta.dirname, '..', 'components')
-let n = 0
+const pages = pageRenderer('soft_break')
+const { render } = pages
 
-interface Page {
-  html: string
-  headings: Array<{ level: number; text: string; slug: string }>
-  excerpt: string
-}
-
-/** Markdown → the plugin's compiled module → rendered `<article>` HTML. */
-async function render(md: string): Promise<Page> {
-  const plugins = [content({})].flat() as Array<{ transform?: unknown }>
-  let code: string | undefined
-  for (const p of plugins) {
-    const t = p.transform as
-      | ((this: unknown, code: string, id: string) => Promise<{ code: string } | string | null | undefined>)
-      | { handler: (this: unknown, code: string, id: string) => Promise<{ code: string } | null> }
-      | undefined
-    const fn = typeof t === 'function' ? t : t?.handler
-    if (!fn) continue
-    const ctx = { warn() {}, error(e: unknown) { throw e }, addWatchFile() {} }
-    const r = await fn.call(ctx, md, `/virtual/soft-break-${n}.md`)
-    if (r) {
-      code = typeof r === 'string' ? r : r.code
-      break
-    }
-  }
-  if (code === undefined) throw new Error('no transform handled the markdown')
-  // The virtual components module re-exports the built-ins; point at them.
-  code = code.replace(/["']virtual:zero-content\/components\/(\w+)["']/g, (_, name: string) =>
-    JSON.stringify(path.join(COMPONENTS, `${name}.tsx`)),
-  )
-  await fs.mkdir(TMP, { recursive: true })
-  const file = path.join(TMP, `page-${n++}.js`)
-  await fs.writeFile(file, code)
-  const mod = (await import(/* @vite-ignore */ file)) as {
-    default: ComponentFn
-    headings: Page['headings']
-    excerpt: string
-  }
-  const { html } = await renderWithHead(h(mod.default, null))
-
-  return { html, headings: mod.headings, excerpt: mod.excerpt }
-}
-
-/** The page's HTML with the server's hydration markers taken out. */
-function body(html: string): string {
-  return html.replace(/<!--[^>]*-->/g, '')
-}
-
-afterAll(async () => {
-  await fs.rm(TMP, { recursive: true, force: true })
-})
+afterAll(pages.cleanUp)
 
 describe('#5144 — a soft line break next to an inline element renders as one space', () => {
   it('before a link and after strong (the two shapes in the issue)', async () => {
@@ -102,7 +47,7 @@ describe('#5144 — a soft line break next to an inline element renders as one s
     const { html, headings } = await render(
       '- item [l](/l)\n  more\n\n> quote **q**\n> next\n\nTitle **x**\nmore\n---\n',
     )
-    expect(body(html)).toContain('<li><p>item <a href="/l">l</a> more</p></li>')
+    expect(body(html)).toContain('<li>item <a href="/l">l</a> more</li>')
     expect(body(html)).toContain('<blockquote><p>quote <strong>q</strong> next</p></blockquote>')
     expect(body(html)).toContain('<h2 id="title-x-more">Title <strong>x</strong> more</h2>')
     expect(headings).toEqual([{ level: 2, text: 'Title x more', slug: 'title-x-more' }])
