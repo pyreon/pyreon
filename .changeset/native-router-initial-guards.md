@@ -6,7 +6,7 @@
 
 The global guards of `createRouter({ beforeEach })` cover the page an app opens on, on iOS and Android: the link that launches it and its start page (`/`, or a tab's first page).
 
-**What to check in your app:** if a global guard refuses `/`, the app now opens on the refused view (your `*` page, or an "access denied" text) until it navigates. Send a signed-out user to the login page when the app mounts: `onMount(() => { if (!signedIn()) router.replace('/login') })`. The guide has the whole pattern: https://pyreon.dev/docs/multiplatform. Rebuild your native apps to get this.
+**What to check in your app:** if a global guard refuses `/`, the app opens on the refused view (your `*` page, or an "access denied" text) until it navigates. Send a signed-out user to the login page when the app mounts: `onMount(() => { if (!signedIn()) router.replace('/login') })`. The guide has the whole pattern: https://pyreon.dev/docs/multiplatform.
 
 - Guards, `beforeEnter` and `afterEach` receive the path the page is chosen by, without the query, the fragment and empty segments: `/admin` for `/admin?x=1` and `/admin/`.
 - A guard that throws refuses the navigation.
