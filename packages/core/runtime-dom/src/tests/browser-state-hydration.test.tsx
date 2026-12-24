@@ -43,6 +43,8 @@ const SCOPE: Record<string, unknown> = {
   Show,
   Switch,
   Match,
+  Transition: dom.Transition,
+  TransitionGroup: dom.TransitionGroup,
 }
 
 function compile(source: string, scope: Record<string, unknown>, ssr: boolean): () => unknown {
@@ -176,9 +178,10 @@ const CONTENT: Record<string, string> = {
   'the length of a list': 'const App = () => <p>{list().length} left</p>',
   'the value of a field': 'const App = () => <input value={theme()} />',
   'a checked box': 'const App = () => <input type="checkbox" checked={isOn()} />',
+  'a text field': 'const App = () => <textarea value={theme()} />',
+  'a style': "const App = () => <p style={{ color: isOn() ? 'red' : 'blue' }}>x</p>",
   'a function in what it picks': "const App = () => <div>{() => (isOn() ? h('p', null, () => 'on') : h('p', null, () => 'off'))}</div>",
 }
-
 
 const IN = '<Part n="in" />'
 const OUT = '<Part n="out" />'
@@ -200,6 +203,11 @@ const BRANCHES: Record<string, string> = {
   'a component that is a function': `const App = () => () => (isOn() ? ${IN} : ${OUT})`,
   'a fragment': `const App = () => <><i>x</i>{isOn() ? ${IN} : ${OUT}}</>`,
   Dynamic: `const In = () => ${IN}\nconst Out = () => ${OUT}\nconst App = () => <div><Dynamic component={isOn() ? In : Out} /></div>`,
+  'a Transition that it opens': `const App = () => <div><Transition show={() => isOn()}><section>${IN}</section></Transition><u>y</u></div>`,
+  'a Transition with a value that it opens': `const App = () => <div><Transition show={isOn()}><section>${IN}</section></Transition></div>`,
+  'a Transition that it closes': `const App = () => <div><Transition show={() => !isOn()}><section>${OUT}</section></Transition></div>`,
+  TransitionGroup:
+    'const App = () => <TransitionGroup tag="ul" items={() => list()} keyFn={(x) => x} render={(x) => <li><Part n={x} /></li>} />',
   'rows with keys': 'const App = () => <ul>{list().map((row) => <Part key={row} n={row} />)}</ul>',
   'rows without keys': 'const App = () => <ul>{list().map((row) => <Part n={row} />)}</ul>',
   For: 'const App = () => <ul><For each={() => list()} by={(x) => x}>{(x) => <Part n={x} />}</For></ul>',
@@ -219,6 +227,7 @@ const MISTAKES: Record<string, string> = {
   'before it': 'const App = () => <div><p>{other()}</p><p>{theme()}</p></div>',
   'after it': 'const App = () => <div><p>{theme()}</p><p>{other()}</p></div>',
   'after a function': 'const App = () => <div>{() => theme()}<p>{other()}</p></div>',
+  'after a Transition': 'const App = () => <div><Transition show={() => isOn()}><b>1</b></Transition><p>{other()}</p></div>',
   'after a condition': 'const App = () => <div>{isOn() ? <b>1</b> : <i>2</i>}<p>{other()}</p></div>',
   'without the compiler': "const App = () => h('div', null, h('p', null, () => theme()), h('p', null, () => other()))",
   'in an element that shows it elsewhere': 'const App = () => <p class={theme()} title={theme()}>{other()}</p>',
@@ -260,9 +269,11 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual([])
   })
 
-  it('a mistake in a condition on something else is reported', async () => {
-    const source = "const App = () => <div>{other() === 'of the browser' ? <b>new</b> : <i>old</i>}</div>"
-    expect((await hydrate(source)).reports).toEqual(['i -> b'])
+  it.each([
+    ['a condition', "{other() === 'of the browser' ? <b>new</b> : <i>old</i>}", 'i -> b'],
+    ['a Transition', "<Transition show={() => other() === 'of the browser'}><b>new</b></Transition>", ' -> b'],
+  ])('a mistake in %s on something else is reported', async (_name, content, report) => {
+    expect((await hydrate(`const App = () => <div>${content}</div>`)).reports).toEqual([report])
   })
 
   it('a mistake in content whose stored value is the default is reported', async () => {
