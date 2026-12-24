@@ -32,10 +32,8 @@ describe('the released version', () => {
     expect(() => fillVersions('{{@versoin}}', releasesIn(CHANGELOG), 'a.md')).toThrow(/malformed/)
   })
 
-  it('is the version of the packages in this repository, outside a release candidate', () => {
-    const { version } = JSON.parse(readFileSync(join(REPO, 'packages/tools/cli/package.json'), 'utf8')) as { version: string }
-    if (version.includes('-')) expect(RELEASES).not.toContain(version)
-    else expect(RELEASES[0]).toBe(version)
+  it('is the same in the changelogs of the CLI and of the packages it raises', () => {
+    expect(RELEASES[0]).toBe(releasesIn(readFileSync(join(REPO, 'packages/core/core/CHANGELOG.md'), 'utf8'))[0])
   })
 
   it('is filled into the pages of the docs, and nothing else is touched', () => {
