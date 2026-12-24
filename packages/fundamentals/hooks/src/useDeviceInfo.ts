@@ -1,4 +1,5 @@
-import { isClient } from '@pyreon/reactivity'
+import { isClient, signal } from '@pyreon/reactivity'
+import { _browserSignal } from '@pyreon/reactivity/internal'
 
 /** Which platform the code is running on. */
 export type DevicePlatform = 'web' | 'ios' | 'android'
@@ -23,6 +24,9 @@ export type DeviceInfo = {
   /** Screen geometry. */
   screen: () => DeviceScreen
 }
+
+/** What the server says. */
+const NO_SCREEN: DeviceScreen = { width: 0, height: 0, scale: 1 }
 
 /**
  * Describe the device the app is running on — for branching behaviour by
@@ -68,14 +72,14 @@ export function useDeviceInfo(): DeviceInfo {
           height: screen.height,
           scale: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
         }
-      : { width: 0, height: 0, scale: 1 }
+      : NO_SCREEN
 
   return {
     platform: () => 'web',
     // Not knowable on the web — see the hook docs for why this is not a guess.
     model: () => '',
     osVersion: () => '',
-    isTouch: () => touch,
-    screen: () => geometry,
+    isTouch: _browserSignal(signal(touch), false),
+    screen: _browserSignal(signal(geometry), NO_SCREEN),
   }
 }

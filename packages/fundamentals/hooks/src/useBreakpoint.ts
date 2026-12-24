@@ -1,6 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isServer, signal } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 
 export type BreakpointMap = Record<string, number>
 
@@ -45,7 +45,7 @@ function makeBreakpoint(breakpoints: BreakpointMap): () => string {
     if (typeof value === 'number') sorted.push([name, value])
   }
   sorted.sort(([, a], [, b]) => a - b)
-  const active = signal(getActive(sorted))
+  const active = _browserSignal(signal(getActive(sorted)), sorted[0]?.[0] ?? '')
 
   // Listener defined inside onMount so its `requestAnimationFrame` /
   // `cancelAnimationFrame` references are co-located with their

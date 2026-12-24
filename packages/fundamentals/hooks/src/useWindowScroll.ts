@@ -1,6 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 
 export interface ScrollPosition {
   x: number
@@ -35,10 +35,8 @@ export function useWindowScroll(): UseWindowScrollResult {
 }
 
 function makeWindowScroll(): UseWindowScrollResult {
-  const position = signal<ScrollPosition>({
-    x: isClient ? window.scrollX : 0,
-    y: isClient ? window.scrollY : 0,
-  })
+  const onServer: ScrollPosition = { x: 0, y: 0 }
+  const position = _browserSignal(signal(isClient ? { x: window.scrollX, y: window.scrollY } : onServer), onServer)
 
   // Listener defined inside `onMount` so the `window` reference is co-located
   // with its browser-only registration; cleanup returns from `onMount`.
