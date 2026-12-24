@@ -136,7 +136,7 @@ beforeAll(() => {
   makeApp(EDGE)
   for (const name of BY_ZERO) {
     makeApp(own(name))
-    for (const part of ['package.json', 'src', 'lib']) cpSync(join(ZERO, 'node_modules/@pyreon', name, part), join(ownCopy(name), part), { recursive: true, dereference: true })
+    for (const part of ['package.json', 'lib']) cpSync(join(ZERO, 'node_modules/@pyreon', name, part), join(ownCopy(name), part), { recursive: true, dereference: true })
   }
   writeFileSync(join(EDGE, 'src/routes/edge.tsx'), "export const runtime = 'edge'\nexport default () => <h1>Edge</h1>\n")
   installWithoutServer(join(PROJECT, 'node_modules/@pyreon'))
@@ -216,7 +216,7 @@ describe.each([
 it.each(BY_ZERO)('an app with a copy of its own of %s: the framework uses that one too', async (name) => {
   const files = await buildApp(own(name))
   expect(twice(files)).toEqual([])
-  expect([...placesIn(files).get(`@pyreon/${name}`)!]).toEqual([join(ownCopy(name), 'src')])
+  expect([...placesIn(files).get(`@pyreon/${name}`)!]).toEqual([join(ownCopy(name), 'lib')])
 }, 180_000)
 
 describe('for the edge, where an adapter bundles the server on its own or a second time', () => {
