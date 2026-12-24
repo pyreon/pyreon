@@ -36,12 +36,15 @@ export function useWindowScroll(): UseWindowScrollResult {
 
 function makeWindowScroll(): UseWindowScrollResult {
   const onServer: ScrollPosition = { x: 0, y: 0 }
-  const position = _browserSignal(signal(isClient ? { x: window.scrollX, y: window.scrollY } : onServer), onServer)
+  // At the top of the page the answer is the server's own, and nothing differs.
+  const current = (): ScrollPosition =>
+    isClient && (window.scrollX || window.scrollY) ? { x: window.scrollX, y: window.scrollY } : onServer
+  const position = _browserSignal(signal(current()), onServer)
 
   // Listener defined inside `onMount` so the `window` reference is co-located
   // with its browser-only registration; cleanup returns from `onMount`.
   onMount(() => {
-    const onScroll = () => position.set({ x: window.scrollX, y: window.scrollY })
+    const onScroll = () => position.set(current())
     // Sync once in case the page scrolled between setup and mount.
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })

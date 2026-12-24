@@ -7,10 +7,11 @@
  *
  * Real Chromium: happy-dom has no layout, no scrolling and no safe area.
  */
-import { h } from '@pyreon/core'
+import { h, type VNodeChild } from '@pyreon/core'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cdp } from 'vitest/browser'
+import { useWindowScroll } from '../useWindowScroll'
 import { htmlOf, PAGES, pageOf } from './window-hooks-hydration.cases'
 
 interface DevTools {
@@ -100,4 +101,20 @@ describe.each(Object.entries(PAGES))('%s', (name, page) => {
     expect(shown()).toBe(first)
     dispose()
   })
+})
+
+it('a page at the top differs in nothing, so a mistake in the same text is reported', () => {
+  window.scrollTo(0, 0)
+  host.innerHTML = '<p>of the server 0</p>'
+  const mismatches: unknown[] = []
+  const off = onHydrationMismatch(({ expected }) => mismatches.push(expected))
+  const Page = (): VNodeChild => {
+    const { position } = useWindowScroll()
+
+    return h('p', null, () => `of the browser ${position().y}`)
+  }
+  const dispose = hydrateRoot(host, h(Page, null))
+  off()
+  dispose()
+  expect(mismatches).toEqual(['of the browser 0'])
 })

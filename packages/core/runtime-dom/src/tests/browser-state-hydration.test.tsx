@@ -9,15 +9,16 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
-import { Dynamic, ErrorBoundary, For, Fragment, h, Match, onMount, Show, Switch, type VNodeChild } from '@pyreon/core'
+import { Dynamic, ErrorBoundary, For, Fragment, h, lazy, Match, onMount, Show, Suspense, Switch, type VNodeChild } from '@pyreon/core'
 import { _bind, computed, effect, renderEffect, signal } from '@pyreon/reactivity'
 import { _browserSignal } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { transformSync } from 'esbuild'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
+import { _expected } from '../hydration-debug'
 import { hydrateRoot, mount, onHydrationMismatch } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -50,7 +51,7 @@ const SCOPE: Record<string, unknown> = {
 function compile(source: string, scope: Record<string, unknown>, ssr: boolean): () => unknown {
   const { code } = transformJSX(source, 'case.tsx', {
     ...(ssr ? { ssr: true } : {}),
-    knownSignals: ['theme', 'list', 'isOn', 'count', 'other'],
+    knownSignals: ['theme', 'list', 'rows', 'isOn', 'count', 'other'],
   })
   const plain = transformSync(code.replace(/^import[^\n]*\n/gm, ''), {
     loader: 'jsx',
@@ -89,6 +90,10 @@ const PART = `const Part = (props) => {
 }
 `
 
+/** The same rows with other content: a task that was ticked, a column that was made wider. */
+const DEFAULTS = [{ id: 1, n: 'one', done: false }, { id: 2, n: 'two', done: false }]
+const STORED = [{ id: 1, n: 'uno', done: true }, { id: 2, n: 'two', done: false }]
+
 interface Outcome {
   /** The page when `hydrateRoot` returned, and the same page mounted in this browser. */
   page: string
@@ -111,6 +116,7 @@ async function hydrate(source: string, before?: (host: HTMLElement) => void): Pr
       theme: signal('light'),
       isOn: signal(false),
       list: signal(['b', 'c']),
+      rows: signal(DEFAULTS),
       count: signal(0),
       other: signal('of the server'),
     },
@@ -125,6 +131,7 @@ async function hydrate(source: string, before?: (host: HTMLElement) => void): Pr
       theme: _browserSignal(signal('dark'), 'light'),
       isOn: _browserSignal(signal(true), false),
       list: _browserSignal(signal(['a', 'b']), ['b', 'c']),
+      rows: _browserSignal(signal(STORED), DEFAULTS),
       count: _browserSignal(signal(5), 0),
       other: signal('of the browser'),
     },
@@ -147,6 +154,7 @@ async function hydrate(source: string, before?: (host: HTMLElement) => void): Pr
   return { page, fresh: shown(fresh), did, doneFresh: log.splice(0), reports, host }
 }
 
+const ROW = "<li>{r.n}{r.done ? <b>done</b> : <i>open</i>}</li>"
 const KID = 'const Kid = (props) => <em>{props.v}{props.children}</em>\n'
 
 /** Everything a page can do with such a value. */
@@ -180,6 +188,12 @@ const CONTENT: Record<string, string> = {
   'a checked box': 'const App = () => <input type="checkbox" checked={isOn()} />',
   'a text field': 'const App = () => <textarea value={theme()} />',
   'a style': "const App = () => <p style={{ color: isOn() ? 'red' : 'blue' }}>x</p>",
+  'rows with the same keys': `const App = () => <ul><For each={() => rows()} by={(r) => r.id}>{(r) => ${ROW}}</For></ul>`,
+  'rows with the same keys, of the signal itself': `const App = () => <ul><For each={rows} by={(r) => r.id}>{(r) => ${ROW}}</For></ul>`,
+  'rows with the same keys, of its value': `const App = () => <ul><For each={rows()} by={(r) => r.id}>{(r) => ${ROW}}</For></ul>`,
+  'rows of components': `${KID}const App = () => <ul><For each={rows} by={(r) => r.id}>{(r) => <Kid v={r.n} />}</For></ul>`,
+  'what stands behind a value in what it picks':
+    "const App = () => <div>{() => h('section', null, isOn() ? null : null, h('p', null, () => theme()), h('p', null, () => (isClient ? 'on' : 'off')))}</div>",
   'a function in what it picks': "const App = () => <div>{() => (isOn() ? h('p', null, () => 'on') : h('p', null, () => 'off'))}</div>",
 }
 
@@ -237,6 +251,8 @@ const MISTAKES: Record<string, string> = {
   'in a prop of such an element': "const Kid = (props) => <p class={theme()}>{props.v}</p>\nconst App = () => <Kid v={'' + other()} />",
   'in a fixed prop of such an element':
     "const Kid = (props) => <p class={theme()}>{props.v}</p>\nconst App = () => <Kid v={isClient ? 'of the browser' : 'of the server'} />",
+  'after a list': `const App = () => <div><For each={rows} by={(r) => r.id}>{(r) => ${ROW}}</For><p>{other()}</p></div>`,
+  'in a list of its own': 'const App = () => <ul class={theme()}><For each={() => [other()]} by={() => 1}>{(text) => <li>{text}</li>}</For></ul>',
   'after a part that throws':
     "const Bad = () => { if (isClient) throw new Error('x'); return <i>2</i> }\nconst App = () => <div><ErrorBoundary fallback={() => <i>2</i>}>{() => (isOn() ? <Bad /> : <i>2</i>)}</ErrorBoundary>{() => h('p', null, () => other())}</div>",
   'when an effect or a setup reads it':
@@ -315,6 +331,43 @@ describe('browser state on a page of the server', () => {
     hydrateRoot(newHost('<p>of the server</p>'), h('p', null, () => 'of the browser'))
     off()
     console.mockRestore()
+    expect(reports).toEqual(['of the browser'])
+  })
+
+  const LATE: Record<string, (tag: 'b' | 'i') => VNodeChild> = {
+    'a lazy component': (tag) => h(Suspense, { fallback: null }, h(tag === 'b' ? LazyB : LazyI, null)),
+    'an async component': (tag) => h(Async as never, { tag }),
+  }
+  const LazyB = lazy(async () => ({ default: () => h('b', null, 'b') }))
+  const LazyI = lazy(async () => ({ default: () => h('i', null, 'i') }))
+  const Async = async (props: { tag: 'b' | 'i' }): Promise<VNodeChild> => h(props.tag, null, props.tag)
+
+  it.each(Object.entries(LATE))('%s that it picks is nobody\'s mistake, also when it comes later', async (_name, part) => {
+    const page = (isOn: () => boolean): VNodeChild => h('p', null, () => part(isOn() ? 'b' : 'i'))
+    const reports = async (isOn: () => boolean): Promise<unknown[]> => {
+      const host = newHost(await renderToString(page(() => false) as never))
+      const found: unknown[] = []
+      const off = onHydrationMismatch(({ expected }) => found.push(expected))
+      hydrateRoot(host, page(isOn))
+      await vi.waitFor(() => expect(host.querySelector('b')).not.toBeNull())
+      off()
+      expect(_expected.on).toBe(false)
+
+      return found
+    }
+    expect(await reports(_browserSignal(signal(true), false))).toEqual([])
+    expect(await reports(signal(true))).toEqual(['b'])
+  })
+
+  it('a page that opens inside of what it picks reports its own mistakes', () => {
+    const reports: unknown[] = []
+    const open = (el: Element | null): void => {
+      if (el) hydrateRoot(el, h('u', null, () => 'of the browser'))
+    }
+    const isOn = _browserSignal(signal(true), false)
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    hydrateRoot(newHost('<p><i><u>of the server</u></i></p>'), h('p', null, () => (isOn() ? h('i', { ref: open }) : null)))
+    off()
     expect(reports).toEqual(['of the browser'])
   })
 

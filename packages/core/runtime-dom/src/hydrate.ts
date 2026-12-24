@@ -443,9 +443,14 @@ function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T,
     return child()
   }
 
+  return expecting(before, () => adopt(acc, initial))
+}
+
+/** What differs in `adopt` is nobody's mistake when something only the browser knows was read since `before`. */
+function expecting<R>(before: number, adopt: () => R): R {
   const outside = _expected.on
   if (_b.u !== before) _expected.on = true
-  const adopted = adopt(acc, initial)
+  const adopted = adopt()
   _expected.on = outside
 
   return adopted
@@ -1329,10 +1334,11 @@ function hydrateVNode(
         let rowPlan: RowPlan | null = null
         let planTried = false
         const rowsAdoptable = parseOk
+        const before = _b.u
         _setPendingForAdoption({
           startMarker: domNode as Comment,
           tailMarker: end as Comment,
-          adoptRows: (ops) => {
+          adoptRows: (ops) => expecting(before, () => {
             if (!rowsAdoptable || ops.n !== rowKeysRaw.length) return null
             // Hoist the ops fields — the per-row loop below runs 1000+ times.
             const { items, n: rowCount, getKey, adoptRow, tailMarker: opsTail, setEntry } = ops
@@ -1429,7 +1435,7 @@ function hydrateVNode(
             }
 
             return keys
-          },
+          }),
         })
         const cleanup = mountChild(vnode, parent, end)
 
@@ -2155,9 +2161,14 @@ function hydrateChildren(
  * component's continuation) also empties `refused`: a refusal is consumed by
  * the very next sibling, never across a walk boundary, so no walk can leave a
  * detached server node pinned in it (#4764).
+ *
+ * `expected`: whether this walk is in content that browser state picked (see
+ * `expecting`). A page of its own starts without, a part that hydrates later
+ * goes on with what the walk that left it had.
  */
-function setHydrating(v: boolean): boolean {
+function setHydrating(v: boolean, expected = _expected.on): boolean {
   refused = null
+  _expected.on = expected
   _setSuspenseHydrating(v)
   return _setHydrationActive(v)
 }
@@ -2256,10 +2267,12 @@ function hydrateDeferredLazy(
   let inner: Cleanup | null = null
   // The walk needs the range: unmounted by what it builds, the end waits for it.
   let walking = false
+  const expected = _expected.on
   settled.then(() => {
     const parent = open.parentNode
     if (underOwners === null || parent === null) return
-    const prev = setHydrating(true)
+    const outside = _expected.on
+    const prev = setHydrating(true, expected)
     walking = true
     try {
       underOwners(() => {
@@ -2273,7 +2286,7 @@ function hydrateDeferredLazy(
         )
       })
     } finally {
-      setHydrating(prev)
+      setHydrating(prev, outside)
       walking = false
       // Unmounted while it was built: nobody else will end it.
       if (underOwners === null) inner?.()
@@ -2512,6 +2525,7 @@ function hydrateComponent(
       let resolvedCleanup: Cleanup = noop
       // The walk needs the range: unmounted by what it builds, the end waits for it.
       let walking = false
+      const expected = _expected.on
 
       const startMarker = start
       const endMarker = startMarker && findMatchingAsyncEnd(startMarker)
@@ -2568,7 +2582,8 @@ function hydrateComponent(
             //    renders its fallback over the server content of a still-loading
             //    lazy child (and later remounts it), and a compiled `_tpl` builds
             //    eagerly instead of adopting at its cursor.
-            const prev = setHydrating(true)
+            const outside = _expected.on
+            const prev = setHydrating(true, expected)
             walking = true
             try {
               const [childCleanup] = owners(() =>
@@ -2578,7 +2593,7 @@ function hydrateComponent(
               )
               resolvedCleanup = childCleanup
             } finally {
-              setHydrating(prev)
+              setHydrating(prev, outside)
               releaseDeferral()
               walking = false
               // Unmounted while it was built: nobody else will end it.
@@ -2810,7 +2825,8 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   // walk, a test hydrating from a mount effect). Scoped to the SYNCHRONOUS
   // walk only: async-component continuations run after this frame and keep
   // the eager (armed-or-clone) behavior.
-  const prevHydrationActive = setHydrating(true)
+  const outside = _expected.on
+  const prevHydrationActive = setHydrating(true, false)
   // The context owner is ambient walk state too: restored with the flags, so
   // a throw that escapes the walk never leaves it pointing into the tree.
   const prevOwner = getContextOwner()
@@ -2842,7 +2858,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
     })
   } finally {
     _enter(prevInto)
-    setHydrating(prevHydrationActive)
+    setHydrating(prevHydrationActive, outside)
     setContextOwner(prevOwner)
     if (process.env.NODE_ENV !== 'production') _popPathRoot(container)
   }
