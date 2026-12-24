@@ -1213,6 +1213,17 @@ fun testSignOutBeforeTheProviderIsAsked() {
     queued.signIn()
     work()
     check(queued.status.value == PyreonOidcStatus.SIGNED_IN) { "signOut(), signIn(): ${queued.status.value}" }
+    // The same for an answer and a sign-out.
+    val hp = FakeProvider()
+    val hs = MemStore()
+    val answer = hp.authorize(PyreonAuthCore(hs).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
+    val handled = PyreonOidcAuth(issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", store = hs, browser = FakeBrowser(hp), transport = hp, executor = Executor { waiting.add(it) })
+    handled.handleCallback(answer)
+    handled.signOut()
+    work()
+    check(handled.status.value == PyreonOidcStatus.SIGNED_OUT && handled.error.value == null && hp.requests.none { it.endsWith("/token") }) {
+        "handleCallback(), signOut(): ${handled.status.value} ${handled.error.value}"
+    }
 }
 
 /** A sign-out reaches the sign-ins under way in every instance over the store, also in one that is not signed in. */

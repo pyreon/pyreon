@@ -222,24 +222,33 @@ public final class PyreonOidcAuth {
     /// or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
     /// instance reports the reason in `error`.
     public func handleCallback(_ url: String) {
-        guard let u = URL(string: url) else { return }
-        _Concurrency.Task { await handleCallbackNow(u) }
+        // The attempt starts with this call, not with the task: a sign-out right after it ends it.
+        guard let u = URL(string: url), let (flow, my) = startAttempt(from: u) else { return }
+        _Concurrency.Task { await finish(u, flow, my) }
     }
 
     public func handleCallbackNow(_ url: URL) async {
-        // The flow is taken before the first `await`, on the main actor: of two deliveries of the same URL the
-        // first completes the sign-in, and the second finds no flow.
+        guard let (flow, my) = startAttempt(from: url) else { return }
+        await finish(url, flow, my)
+    }
+
+    /// Taking the flow and starting the attempt are one step: of two deliveries of the same URL the first
+    /// completes the sign-in, and the second finds no flow.
+    private func startAttempt(from url: URL) -> (PyreonAuthFlow, Int)? {
         let flow: PyreonAuthFlow
         do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer) } catch {
             if currentAccessToken == nil && refreshToken == nil && status != PyreonOidcStatus.signingIn {
                 self.error = (error as? PyreonAuthError)?.code ?? "unknown"
                 status = PyreonOidcStatus.error
             }
-            return
+            return nil
         }
         epoch += 1
-        let my = epoch
         status = PyreonOidcStatus.signingIn
+        return (flow, epoch)
+    }
+
+    private func finish(_ url: URL, _ flow: PyreonAuthFlow, _ my: Int) async {
         do { try await complete(url, flow: flow, my: my) } catch { if my == epoch { fail(error) } }
     }
 

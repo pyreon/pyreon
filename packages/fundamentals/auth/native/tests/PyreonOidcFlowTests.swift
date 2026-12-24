@@ -873,6 +873,15 @@ enum PyreonOidcFlowTests {
         for _ in 0..<500 where iqAuth.status != PyreonOidcStatus.signedIn { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
         expect(iqAuth.status == PyreonOidcStatus.signedIn, "signOut(), signIn() (\(iqAuth.status))")
 
+        // The same for an answer and a sign-out.
+        let haP = FakeProvider(), haS = CountingStore(), haBack = try pending(haP, haS)
+        let haAuth = make(haP, haS, FakeBrowser(haP))
+        haAuth.handleCallback(haBack.absoluteString)
+        haAuth.signOut()
+        try await _Concurrency.Task.sleep(nanoseconds: 50_000_000)
+        expect(haAuth.status == PyreonOidcStatus.signedOut && haAuth.error == nil && !haP.requests.contains { $0.hasSuffix("/token") },
+               "handleCallback(), signOut() (\(haAuth.status) \(haAuth.error ?? "nil"))")
+
         // A sign-out reaches the sign-ins under way in every instance over the store, also in one that is not signed in.
         let otP = FakeProvider(), otS = CountingStore(), otB = FakeBrowser(otP)
         otP.revocationStatus = 200
