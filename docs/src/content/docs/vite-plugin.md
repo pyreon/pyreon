@@ -370,7 +370,7 @@ A package of your own monorepo can export its source under `bun`, beside the bui
 }
 ```
 
-The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. The `url()` and `@import` of a stylesheet take the built file. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
+The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. The `url()` and `@import` of a stylesheet take the built file, so build a package that gives a stylesheet something: without that file, a picture or a font is missing. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
 
 If a package of yours keeps a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example, a server that runs in Node gets that file too. Name the file that you want in an alias:
 

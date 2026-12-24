@@ -963,6 +963,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
     // ── Pre-scan all source files for signal exports ──────────────────────
     async buildStart() {
+      // Vite looks for a kept pre-bundle after this hook.
+      if (_devServer) await Promise.all(Object.values(_devServer.environments).map(linked.checkPrebundle))
       // Pre-scan all source files for signal exports so the registry
       // is complete before any transforms run. This solves the build
       // ordering problem where component.tsx is transformed before

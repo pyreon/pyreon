@@ -1,3 +1,5 @@
+import type { Rollup } from 'vite'
+
 type Awaitable<T> = T | Promise<T>
 
 /** A plugin for `optimizeDeps.rolldownOptions`, where a hook gets less than in the app's own bundle. */
@@ -9,6 +11,7 @@ export interface PrebundlePlugin {
     options: { kind?: string },
   ): Promise<{ id: string; external?: 'absolute' } | undefined>
   load(id: string): string | undefined
+  generateBundle?(this: Pick<Rollup.PluginContext, 'emitFile'>): void
 }
 
 /**

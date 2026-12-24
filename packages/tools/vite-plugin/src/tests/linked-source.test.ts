@@ -1,7 +1,7 @@
 // Which file of a package an app reads. One that is linked from a workspace gives its source (its `bun` export), to the
 // browser and to the server alike, built or not. An installed one gives the file for the place the code runs in, and never
 // the one for the Bun runtime.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { build, createServer, type InlineConfig, type Plugin, type Rollup, type ViteDevServer } from 'vite'
@@ -74,6 +74,9 @@ beforeAll(() => {
     'node_modules/uses-linked/index.js': `import { one } from '@acme/built'\n${says('uses-linked: import')}export const used = one\n`,
     'node_modules/requires-linked/package.json': JSON.stringify({ name: 'requires-linked', version: '1.0.0', main: 'index.js' }),
     'node_modules/requires-linked/index.js': `exports.text = 'FILE requires-linked: require'\nconst built = require('@acme/built')\nexports.required = built.one\nexports.usual = (built.__esModule ? built : { default: built }).default\n`,
+    'node_modules/uses-moved/package.json': manifest('uses-moved', { exports: './index.js' }),
+    'node_modules/uses-moved/index.js': `export { text } from '@acme/moved'\n`,
+    'moved.js': `export { text } from 'uses-moved'\n`,
     'one.js': `export { one } from '@acme/built'\nexport { used } from 'uses-linked'\nexport { required, usual } from 'requires-linked'\n`,
     'required.js': `import { text } from '@acme/two'\nconsole.log(text, require('@acme/two').text)\n`,
     'own/own.txt': 'FILE own: text',
@@ -93,7 +96,7 @@ beforeAll(() => {
     'page.js': `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })\n`,
   })
   mkdirSync(join(app, 'node_modules/@acme'))
-  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep', 'moved']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
   symlinkSync(join(linked, 'own'), join(app, 'node_modules/own'), 'dir')
 })
 
@@ -266,6 +269,40 @@ describe('a linked package', () => {
         expect(required).toBe(one)
         expect(usual).toBe('the default')
       })
+    })
+
+    it.each(['client', 'ssr'] as const)('is bundled ahead anew when that import leads to another file at the next start: %s', async (name) => {
+      const pkg = (file: string) => manifest('@acme/moved', { exports: { bun: `./src/${file}.ts`, import: './dist/index.js' } })
+      const cacheDir = join(work, `.vite-moved-${name}`)
+      const kept = join(cacheDir, name === 'client' ? 'deps' : 'deps_ssr', 'uses-moved.js')
+      const include = { [name]: ['uses-moved'] }
+      const optimizeDeps = { noDiscovery: true, include: include.client ?? [] }
+      const ssr = { noExternal: true, optimizeDeps: { include: include.ssr ?? [] } } as const
+      // The browser keeps the module under its URL, which ends in Vite's hash.
+      const start = async () => {
+        let answer = { url: '', code: '' }
+        await dev(app, { cacheDir, optimizeDeps, ssr }, async ({ environments: { [name]: side } }) => {
+          const url = (await side.transformRequest('/moved.js'))?.code.match(/"(\/[^"]+uses-moved\.js[^"]*)"/)?.[1] ?? ''
+          answer = { url, code: (await side.transformRequest(url))?.code ?? '' }
+        })
+
+        return answer
+      }
+      write(linked, { 'moved/package.json': pkg('old'), 'moved/src/old.ts': says('moved: old') })
+      const first = await start()
+      expect(first.code).toContain('/moved/src/old.ts"')
+
+      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\n// kept`)
+      expect(await start()).toEqual({ url: first.url, code: expect.stringContaining('// kept') })
+
+      write(linked, { 'moved/package.json': pkg('new') })
+      renameSync(join(linked, 'moved/src/old.ts'), join(linked, 'moved/src/new.ts'))
+      const renamed = await start()
+      expect(renamed.code).toContain('/moved/src/new.ts"')
+      expect(renamed.url).not.toBe(first.url)
+
+      writeFileSync(kept, `${readFileSync(kept, 'utf8')}\n// kept`)
+      expect(await start()).toEqual({ url: renamed.url, code: expect.stringContaining('// kept') })
     })
   })
 

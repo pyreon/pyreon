@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs'
-import { dirname, relative } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { type Argument, Visitor } from 'oxc-parser'
 import { createIdResolver, type Environment, normalizePath, type Plugin, type Rollup } from 'vite'
 import { isInstalled } from './installed-packages'
@@ -21,6 +21,16 @@ const RULES = {
 
 type Kind = keyof typeof RULES
 
+/** The answers that a pre-bundle of the dev server holds: a file next to it. */
+interface Answers {
+  key: string | undefined
+  answers: { id: string; importer: string; kind: Kind; file: string }[]
+}
+
+const ANSWERS = 'pyreon-linked-source.json'
+/** A `define` that no code has. It carries `Answers.key` into what Vite hashes for the pre-bundle. */
+const KEY = '__PYREON_LINKED_SOURCE__'
+
 export interface LinkedSource {
   /** The answer to an import. None means that Vite resolves it as ever. */
   resolve(context: Context, id: string, importer: string | undefined, options?: Options): Promise<Rollup.ResolvedId | null | undefined>
@@ -28,6 +38,8 @@ export interface LinkedSource {
   urls(environment: Environment | undefined, syntax: ModuleSyntax): Promise<TextEdit[]>
   /** An installed package that imports a linked one reads the file that the app reads: the dev server does not bundle it ahead. */
   prebundle(environment: () => Environment | undefined): PrebundlePlugin
+  /** Before the dev server takes the pre-bundle of its last start: one that holds an outdated answer is not taken. */
+  checkPrebundle(environment: Environment): Promise<void>
   /** For each file that comes, changes or goes. */
   forget(): void
 }
@@ -105,13 +117,41 @@ export function linkedSource(): LinkedSource {
       return edits
     },
 
-    prebundle: (environment) =>
-      keepOutside('pyreon-linked-source', `Object.defineProperty({ ...all }, '__esModule', { value: true })`, async (id, importer, kind) => {
-        const own = environment()
-        if (!own || !importer || !isInstalled(importer)) return undefined
+    prebundle(environment) {
+      const answers = new Map<string, Answers['answers'][number]>()
+      const exported = `Object.defineProperty({ ...all }, '__esModule', { value: true })`
 
-        return (await sourceOf(own, id, importer, kindOf(kind)))?.file
-      }),
+      return {
+        ...keepOutside('pyreon-linked-source', exported, async (id, importer, importKind) => {
+          const own = environment()
+          if (!own || !importer || !isInstalled(importer)) return undefined
+          const kind = kindOf(importKind)
+          const file = (await sourceOf(own, id, importer, kind))?.file
+          if (file) answers.set(`${kind} ${id} ${importer}`, { id, importer, kind, file })
+
+          return file
+        }),
+        generateBundle() {
+          const key = environment()?.config.optimizeDeps.rolldownOptions?.transform?.define?.[KEY]
+          const source = JSON.stringify({ key, answers: [...answers.values()] })
+          if (answers.size > 0) this.emitFile({ type: 'asset', fileName: ANSWERS, source })
+        },
+      }
+    },
+
+    // Vite keeps the pre-bundle, by the lockfile and the config, and the browser keeps its files by the same hash. The name
+    // of a source file is in neither of the two, so a new answer gets a new key, and the key is part of the config.
+    async checkPrebundle(environment) {
+      const { cacheDir, optimizeDeps } = environment.config
+      const kept = join(cacheDir, environment.name === 'client' ? 'deps' : `deps_${environment.name}`, ANSWERS)
+      if (!existsSync(kept)) return
+      const { key, answers } = JSON.parse(readFileSync(kept, 'utf8')) as Answers
+      const files = await Promise.all(answers.map(({ id, importer, kind }) => sourceOf(environment, id, importer, kind)))
+      const current = files.every((source, i) => source?.file === answers[i]!.file) ? key : JSON.stringify(Date.now())
+      if (!current) return
+      const options = (optimizeDeps.rolldownOptions ??= {})
+      options.transform = { ...options.transform, define: { ...options.transform?.define, [KEY]: current } }
+    },
 
     forget,
   }

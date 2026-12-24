@@ -11,7 +11,7 @@ interface Exports {
 }
 
 /** Each source file that a `@pyreon/*` package of this repository exports, with the built files next to it. */
-function exportedFiles(): Map<string, Exports> {
+export function exportedFiles(): Map<string, Exports> {
   const files = new Map<string, Exports>()
   for (const category of readdirSync(PACKAGES, { withFileTypes: true })) {
     if (!category.isDirectory()) continue

@@ -4,7 +4,7 @@
 '@pyreon/atlas': patch
 ---
 
-A package that is linked from your workspace and exports its source under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`) is read from that source by each import and `require()`: in the browser, on the dev server, in a web worker and in every server bundle, on each host. In browser code, `new URL('@acme/ui/work', import.meta.url)` leads to it too. The package need not be built. On the dev server, an installed package that imports a linked one shares the copy of the app. The `url()` and `@import` of a stylesheet take the built file.
+A package that is linked from your workspace and exports its source under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`) is read from that source by each import and `require()`: in the browser, on the dev server, in a web worker and in every server bundle, on each host. In browser code, `new URL('@acme/ui/work', import.meta.url)` leads to it too. The package need not be built, except for what a stylesheet takes from it: `url()` and `@import` lead to the built file, and without one a picture or a font is missing. On the dev server, an installed package that imports a linked one shares the copy of the app.
 
 Does a package of yours keep a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example? A Node server gets that file too, and an entry in `resolve.alias` is the way to another one. A package counts as linked when its real path is outside `node_modules`, so in a workspace that lies below a folder of that name none does.
 
