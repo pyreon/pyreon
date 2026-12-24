@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { newestChange } from '../codemods'
 import { runPyreonCli } from '../index'
 import { newestKnown, type UpgradeOptions, upgrade } from '../upgrade'
 import { upgradeCommand } from '../upgrade-command'
@@ -170,6 +171,11 @@ describe('a printed upgrade command does what it says', () => {
     expect(newestKnown('0.59.0', cli, change)).toBe(to)
     // What the project has already is there, whatever the CLI is.
     expect(newestKnown('1.2.0', cli, change)).toBe('1.2.0')
+  })
+
+  it('the CLI that decides is the one that runs', () => {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as { version: string }
+    expect(NEWEST).toBe(newestKnown('0.59.0', version, newestChange()))
   })
 
   it('--json has the command in a field of its own', () => {

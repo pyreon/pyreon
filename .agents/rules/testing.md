@@ -73,7 +73,7 @@ An error in a binding, a listener or an effect goes to the error handler, never 
 
 ## A test never names the current version
 
-An expected text such as `'^0.60.0'` for something that follows the package's own version is right on every PR and wrong on the Version PR, the one that raises it. Take the value from the function or the `package.json` that decides it, and give a version as fixed text only where the test passes that version in itself. To check a suite, raise `version` in its `package.json` for one run.
+An expected text such as `'^0.60.0'` for something that follows the package's own version is right on every PR and wrong on the Version PR, the one that raises it. Take the value from the function or the `package.json` that decides it, and give a version as fixed text only where the test passes that version in itself. To check a suite, raise `version` in its `package.json` for one run and put it back.
 
 ## Timeouts and CI-only failures
 
