@@ -12,6 +12,9 @@ export default createServer({
       rss: { title: 'Feed', origin, items: [{ title: 'About', link: '/about' }] },
     }),
     // The app's own answer for a path with an extension. `own.txt` is a file of the app.
-    ({ url }) => (/\/(feed\.json|own\.txt)$/.test(url.pathname) ? Response.json('from middleware') : undefined),
+    ({ url }) =>
+      /\/(feed\.json|own\.txt)$/.test(url.pathname)
+        ? new Response('"from middleware"', { headers: { 'Content-Type': 'application/json' } })
+        : undefined,
   ],
 })

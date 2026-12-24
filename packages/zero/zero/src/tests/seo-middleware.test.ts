@@ -124,6 +124,20 @@ describe('the sitemap of seoMiddleware', () => {
     expect(all(sitemap, /hreflang="([^"]*)"/g)).toEqual(['en', 'de', 'x-default'])
   })
 
+  it('has the base of the app in every address, also when a proxy has removed it from the request', async () => {
+    const rss = { title: 'News', origin, items: [{ title: 'one', link: '/posts/1' }] }
+    const handler = createServer({
+      routes: [page('/'), page('/about')],
+      config: { mode: 'ssr', base: '/app/' },
+      middleware: [seoMiddleware({ sitemap: { origin, additionalPaths: [{ path: '/posts/1' }] }, rss })],
+    })
+    const ask = async (path: string) => (await handler(new Request(`http://localhost${path}`))).text()
+    for (const prefix of ['/app', '']) {
+      expect(locations(await ask(`${prefix}/sitemap.xml`)), prefix).toEqual(['/app/', '/app/about', '/app/posts/1'])
+      expect(all(await ask(`${prefix}/rss.xml`), /<link>https:\/\/site\.example([^<]*)/g), prefix).toEqual(['/app', '/app/posts/1'])
+    }
+  })
+
   it('reads the files of the working directory outside of a zero server', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zero-seo-middleware-'))
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir)

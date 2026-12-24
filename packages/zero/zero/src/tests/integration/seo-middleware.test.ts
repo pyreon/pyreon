@@ -36,7 +36,6 @@ interface Answer {
 type Ask = (paths: string[], headers?: Record<string, string>) => Promise<Answer[]>
 
 const config = (base: string, options: ZeroConfig = {}, ...plugins: Plugin[]) => ({
-  cacheDir: testCacheDir(),
   root: FIXTURE,
   configFile: false as const,
   logLevel: 'error' as const,
@@ -46,7 +45,7 @@ const config = (base: string, options: ZeroConfig = {}, ...plugins: Plugin[]) =>
 })
 
 async function onDevServer(base: string, use: (ask: Ask, origin: string) => Promise<void>, ...plugins: Plugin[]): Promise<void> {
-  const server = await createServer({ ...config(base, {}, ...plugins), server: { port: 0, host: '127.0.0.1' } })
+  const server = await createServer({ cacheDir: testCacheDir(), ...config(base, {}, ...plugins), server: { port: 0, host: '127.0.0.1' } })
   try {
     await server.listen()
     const origin = `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`
@@ -67,7 +66,7 @@ async function onDevServer(base: string, use: (ask: Ask, origin: string) => Prom
 /** Runs the built server as a host does: in a folder without the sources and `node_modules`. */
 async function onBuiltServer(base: string, use: (ask: Ask, dist: string) => Promise<void>, options?: ZeroConfig): Promise<void> {
   const dist = mkdtempSync(join(scratch, 'dist-'))
-  await build({ ...config(base, options), build: { outDir: dist, emptyOutDir: true } })
+  await build({ cacheDir: testCacheDir(), ...config(base, options), build: { outDir: dist, emptyOutDir: true } })
   const entry = pathToFileURL(join(dist, 'server', 'entry-server.js')).href
   await use(async (paths, headers = {}) => {
     const script = `const handler = (await import(${JSON.stringify(entry)})).default

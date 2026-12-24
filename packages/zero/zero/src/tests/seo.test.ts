@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ResolvedConfig } from 'vite'
@@ -731,6 +731,8 @@ describe('seoPlugin in an app with languages', () => {
     expect(await without('/about')).toEqual(['', '/admin', '/admin/users', '/de', '/de/about', '/de/admin', '/de/admin/users'])
     expect(await without('/de/about/')).toEqual(['', '/about', '/admin', '/admin/users', '/de', '/de/admin', '/de/admin/users'])
     expect(await without('/admin')).toContain('/admin/users')
+    const more = { useSsgPaths: true, additionalPaths: [{ path: '/about/' }, { path: '/more/' }] }
+    expect((await pagesOf(languages, more, [], ['/about'])).filter((path) => /^\/(about|more)/.test(path))).toEqual(['/more/'])
   })
 
   it('reads the routes below the root of Vite, and says when there are none', async () => {
@@ -747,6 +749,15 @@ describe('seoPlugin in an app with languages', () => {
     expect(warnings[0]).toContain(join(root, 'src/src/routes'))
   })
 
+  it('says so too when the sitemap waits for the prerendered pages', async () => {
+    const plugin = seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }) as any
+    const warnings: string[] = []
+    plugin.configResolved({ root: join(root, 'src'), build: { outDir: 'dist' } })
+    plugin.warn = (text: string) => warnings.push(text)
+    await endBuild(plugin)
+    expect(warnings).toEqual([expect.stringMatching(/^\[Pyreon\] seoPlugin wrote no sitemap\.xml: ENOENT/)])
+  })
+
   it('an app with an empty list of languages keeps its pages', async () => {
     expect(await pagesOf({ locales: [], defaultLocale: 'en' }, {})).toEqual(['', '/about', '/admin', '/admin/users'])
   })
@@ -760,6 +771,15 @@ describe('seoPlugin in an app with languages', () => {
     expect((await pages('/admin', false)).filter((path) => path.includes('about'))).toEqual(expect.arrayContaining([`${en}/about`, '/de/about']))
     expect((await pages('/de/admin', false)).filter((path) => path.includes('admin'))).toEqual(expect.arrayContaining([`${en}/admin`, `${en}/admin/users`]))
     expect((await pages('/de/admin', false)).filter((path) => path.startsWith('/de/admin'))).toEqual([])
+  })
+
+  it('`exclude` finds a page with and without a slash at its end, each time it is asked', async () => {
+    const additionalPaths = ['/drafts/', '/drafts/1/', '/drafts/2', '/news/'].map((path) => ({ path }))
+    const pages = async (exclude: string | RegExp) => (await pagesOf(languages, { exclude: [exclude], additionalPaths })).filter((path) => /drafts|news/.test(path))
+    expect(await pages('/drafts')).toEqual(['/news/'])
+    expect(await pages(/^\/drafts/g)).toEqual(['/news/'])
+    expect(await pages(/^\/drafts$/)).toEqual(['/drafts/1/', '/drafts/2', '/news/'])
+    expect(await pagesOf(languages, { exclude: ['/'], additionalPaths })).toEqual([])
   })
 
   it('`exclude` finds the pages of every language in `additionalPaths`', async () => {

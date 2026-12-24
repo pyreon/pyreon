@@ -55,7 +55,8 @@ export function formatLoc(origin: string, path: string, mode: TrailingSlash): st
  */
 export function isExcluded(path: string, exclude: readonly (string | RegExp)[], i18n?: I18nRoutingConfig): boolean {
   const names = [path]
-  if (i18n) names.push(stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, i18n.strategy ?? 'prefix-except-default').unPrefixed)
+  // The strategy decides on the language of a path without a prefix, not on its name.
+  if (i18n) names.push(stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, 'prefix').unPrefixed)
 
   return names.map(stripTrailingSlash).some((name) => exclude.some((entry) => isNamedBy(name, entry)))
 }
@@ -175,20 +176,18 @@ export function stripLocalePrefix(
 }
 
 /**
- * Resolve the i18n config to feed `generateSitemap` for hreflang
- * emission. Priority order:
- *   1. Explicit user config — `hreflang: I18nRoutingConfig` (object)
- *   2. Auto-detect from the SSG plugin — `hreflang: true` + `prerenderedI18n`
- *      present (only when the build prerendered pages)
- *   3. Nothing — emit plain sitemap without xhtml:link siblings
+ * The languages that the sitemap links to each other (hreflang):
+ *   1. `hreflang: I18nRoutingConfig` names them
+ *   2. `hreflang: true` takes those of the app, `zero({ i18n })`
+ *   3. otherwise none — a plain sitemap without xhtml:link siblings
  *
  * @internal — exported for unit testing.
  */
 export function resolveHreflangI18n(
   hreflang: boolean | I18nRoutingConfig | undefined,
-  prerenderedI18n: I18nRoutingConfig | undefined,
+  appI18n: I18nRoutingConfig | undefined,
 ): I18nRoutingConfig | undefined {
   if (hreflang == null || hreflang === false) return undefined
-  if (hreflang === true) return prerenderedI18n
+  if (hreflang === true) return appI18n
   return hreflang
 }

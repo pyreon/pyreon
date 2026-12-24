@@ -640,8 +640,7 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
           ...config.sitemap,
           additionalPaths: [...prerendered.paths.map((path) => ({ path })), ...(config.sitemap.additionalPaths ?? [])],
         }
-        const appI18n = i18n() ?? prerendered.i18n
-        const sitemap = renderSitemap(inLanguages(pagesIn(files), appI18n), merged, appI18n, prerendered.unlisted)
+        const sitemap = renderSitemap(inLanguages(pagesIn(files), i18n()), merged, i18n(), prerendered.unlisted)
         await writeFile(join(distDir, 'sitemap.xml'), sitemap, 'utf-8')
       } catch (error) {
         this.warn(noSitemap(error, routesDir))
@@ -674,7 +673,7 @@ export function seoMiddleware(userConfig: SeoPluginConfig = {}): Middleware {
       })
     }
 
-    const base = _baseOf(ctx) || '/'
+    const base = _baseOf(ctx)
     const path = withoutBase(base, pathname)
     if (path === '/rss.xml' && userConfig.rss) {
       const { rss } = underBase({ rss: userConfig.rss }, base)
