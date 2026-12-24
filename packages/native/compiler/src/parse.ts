@@ -442,7 +442,7 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
 
 /** The Plain Mode pass over a source that is written in it. It leaves every line in its place. */
 function plainStage(source: string, filename: string): ReturnType<typeof transformPlain> {
-  const plained = detectPlain(source) ? transformPlain(source, filename) : null
+  const plained = detectPlain(source) ? transformPlain(source, filename, { native: true }) : null
   if (plained) noteSameLines(source, plained.code)
 
   return plained

@@ -82,6 +82,12 @@ export interface PlainOptions {
    * carrying the `'use classic'` directive opts OUT and is left untouched.
    */
   force?: boolean | undefined
+  /**
+   * The target is Swift or Kotlin (PMTC), not JavaScript. Whatever the pass
+   * does differently there asks this one option: no tracking prologue, because
+   * SwiftUI and Compose are told what an effect depends on by the names in it.
+   */
+  native?: boolean | undefined
 }
 
 const PLAIN_SOURCE = '@pyreon/core/plain'
@@ -139,6 +145,8 @@ type BindingKind =
       propsVar: string
       key: string
       defaultText: string | null
+      /** What its default reads itself, as a tracking prologue writes it (`count()`, `props.label`). */
+      defaultTracks: Set<string>
       /** Start of the props pattern that declared it (its identity across passes). */
       owner: number
       /** Where \`propsVar\` resolved when the pattern was declared (-1: the pattern's own, synthetic parameter). */
@@ -152,17 +160,16 @@ type BindingKind =
     }
 
 interface TrackFrame {
-  /** Bindings read at least once unconditionally (sync, top level, pre-await). */
-  unconditional: Set<string>
-  /** Bindings read only under a condition / nested fn / after an await. */
-  conditional: Set<string>
-  /** Deep-state member paths (already rewritten: `user().name`) read
-   *  unconditionally / only conditionally — hoisted like binding reads so a
-   *  branch-gated key read can never silently lose its subscription. */
-  unconditionalPaths: Set<string>
-  conditionalPaths: Set<string>
+  /** What every run reads (sync, top level, before an `await`), as rewritten: `count()`, `props.label`, `user().name` with each step on the way to it. */
+  certain: Set<string>
+  /** What a run may not reach: under a condition, after an exit or an `await`. */
+  gated: Set<string>
+  /** The steps on the way to a gated path: `user()` for `user().name`. */
+  within: Set<string>
   /** Function nesting depth at which the frame was opened. */
   funcDepth: number
+  /** Open JSX expressions when the frame was opened. */
+  jsxDepth: number
   /** `scopes.length` when the frame opened — a binding resolved at an index
    *  ≥ this was declared INSIDE the frame's body and must not be hoisted
    *  above its own declaration (TDZ). */
@@ -330,6 +337,10 @@ function plainPass(
   const trackStack: TrackFrame[] = []
   let funcDepth = 0
   let condDepth = 0
+  /** Open JSX expressions: what is read in one is read by the element. */
+  let jsxDepth = 0
+  /** Inside a member path that is recorded as a whole. */
+  let inPath = false
   let awaitSeen = 0 // count of awaits crossed within the innermost frame
   // Conditional EXITS crossed at the frame's top level. After
   // `if (gate) return a`, a later top-level `return b` only runs on the
@@ -344,8 +355,8 @@ function plainPass(
   }
 
   /**
-   * Is a read of `name` one the prologue may hoist at all? Two shapes are
-   * NOT, and both used to be classified as merely "conditional":
+   * Is a read of `name` one the prologue may hoist at all? Three shapes are
+   * not, whatever condition they are under:
    *
    * - a read inside a NESTED function (`setTimeout(() => log(b))`, a
    *   listener, the effect's own cleanup) — classic Pyreon never subscribes
@@ -356,71 +367,56 @@ function plainPass(
    * - a binding DECLARED inside the frame (`let local = state(0)` in the
    *   body) — hoisting it above its own declaration is a TDZ
    *   ReferenceError on every run, from mount, so the effect never
-   *   subscribed to anything.
+   *   subscribed to anything;
+   * - a read inside JSX: the element follows it, not the effect that makes the
+   *   element.
    *
-   * Both leave the read where it is: classic semantics, no prologue entry.
+   * All leave the read where it is: classic semantics, no prologue entry.
    */
   const hoistable = (frame: TrackFrame, name: string): boolean =>
-    funcDepth === frame.funcDepth && scopeIndexOf(name) < frame.scopeDepth
+    funcDepth === frame.funcDepth && jsxDepth === frame.jsxDepth && scopeIndexOf(name) < frame.scopeDepth
 
-  const recordRead = (name: string): void => {
+  /** Record a read of `name`, or of the static member path that starts with it (`user.name`, `todos[0].done`). */
+  const recordRead = (name: string, path: string[] = []): void => {
     const frame = trackStack[trackStack.length - 1]
-    if (!frame || !hoistable(frame, name)) return
-    const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditional.add(name)
-    else frame.conditional.add(name)
-  }
-
-  /** Record a deep-state member path (rewritten text, e.g. `user()?.name`) rooted at `root`. */
-  const recordPath = (root: string, expr: string): void => {
-    const frame = trackStack[trackStack.length - 1]
-    if (!frame || !hoistable(frame, root)) return
-    const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditionalPaths.add(expr)
-    else frame.conditionalPaths.add(expr)
+    if (!frame || inPath || !hoistable(frame, name)) return
+    const b = lookup(name)
+    const certain = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
+    let read = b?.kind === 'prop' ? `${b.propsVar}.${b.key}` : `${name}()`
+    for (const step of path) {
+      const steps = certain ? frame.certain : frame.within
+      steps.add(read)
+      read += step
+    }
+    if (certain) frame.certain.add(read)
+    // The default of a prop goes in by what it reads itself, never as written:
+    // the prologue calls nothing. (Read for certain, it follows on its own.)
+    else for (const r of [read, ...(b?.kind === 'prop' ? b.defaultTracks : [])]) frame.gated.add(r)
   }
 
   /**
-   * Deep-state total tracking: a STATIC member path rooted at a store
-   * binding (`user.name`, `todos[0].done`) records the full path so a
-   * conditionally-reached read can be hoisted into the prologue as
-   * `void (user().name);` — subscribing the effect to the KEY, not just the
-   * root signal. Non-static paths (computed keys, optional chains, calls)
-   * are skipped: the root read's own hoist still covers reassignment, and a
-   * tracked branch condition re-collects per-key deps on flip.
+   * Record a static member path of a tracked binding (`user.name`,
+   * `props.user.name`), so that a store is followed by the key and not only as
+   * a whole. False when a step is not static (a computed key): what it starts
+   * with is recorded on its own then.
    */
-  function recordStorePathIfStatic(node: N): void {
-    if (trackStack.length === 0) return
-    // The hoisted text is OPTIONALLY chained at every step (`u()?.a?.b`):
-    // the prologue runs before the body, i.e. before whatever null-guard the
-    // body wraps the read in (`if (u.a) log(u.a.b)`, `u.a && …`, an early
-    // return, `items[0].id` on an empty list — the initial state of every
-    // list). A plain chain threw on the nullish case, before the guard's own
-    // signal was ever read, so the effect never subscribed and was dead. `?.`
-    // still fires each EXISTING level's store `get` trap, so the per-key
-    // subscription is identical; where a level is null there is no key to
-    // subscribe to. Both backends emit the identical text.
-    const segments: string[] = []
-    let cur: N = node
+  function recordPath(node: N): boolean {
+    if (trackStack.length === 0) return false
+    const path: string[] = []
+    let cur = node
     while (cur?.type === 'MemberExpression') {
-      if (cur.optional) return
-      if (cur.computed) {
-        const p = cur.property
-        const lit = p?.type === 'Literal' && (typeof p.value === 'number' || typeof p.value === 'string')
-        if (!lit) return
-        segments.push(`?.[${code.slice(p.start, p.end)}]`)
-      } else if (cur.property?.type === 'Identifier') {
-        segments.push(`?.${cur.property.name}`)
-      } else {
-        return
-      }
-      cur = cur.object
+      const key = cur.property
+      if (!cur.computed && key?.type === 'Identifier') path.unshift(`.${key.name}`)
+      else if (cur.computed && key?.type === 'Literal' && (typeof key.value === 'number' || typeof key.value === 'string')) {
+        path.unshift(`[${code.slice(key.start, key.end)}]`)
+      } else return false
+      cur = unwrapTypeLayers(cur.object)
     }
-    if (cur?.type !== 'Identifier') return
-    const b = lookup(cur.name)
-    if (!b || b.kind !== 'store') return
-    segments.reverse()
-    recordPath(cur.name, `${cur.name}()${segments.join('')}`)
+    const kind = cur?.type === 'Identifier' ? lookup(cur.name)?.kind : undefined
+    if (kind === undefined || kind === 'shadow') return false
+    recordRead(cur.name, path)
+
+    return true
   }
 
   /** Rewrite a READ of a tracked binding at an Identifier node. */
@@ -688,6 +684,7 @@ function plainPass(
         propsVar,
         key: entry.key,
         defaultText: entry.defaultText,
+        defaultTracks: new Set<string>(),
         owner,
         propsIndex: scopeIndexOf(propsVar),
         defaultReads: [] as DefaultRead[],
@@ -710,7 +707,11 @@ function plainPass(
       const reads: DefaultRead[] = []
       defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
       calls = 0
+      openFrame(funcDepth, null, null)
+      condDepth++
       binding.defaultText = `(${rewrittenText(node)})`
+      condDepth--
+      binding.defaultTracks = new Set(unreached(trackStack.pop()!))
       binding.defaultReads = reads
       defaultSink = saved
       calls = savedCalls
@@ -1275,11 +1276,11 @@ function plainPass(
             // Thunk form: walk as an effect-grade callback (total tracking).
             walkTrackedCallback(inner)
           } else {
-            ms.appendLeft(arg.start, '() => (')
-            openTrackedExprFrame(arg)
+            // Expression form: a frame without a callback body.
+            openFrame(funcDepth, null, { start: arg.start, end: arg.end })
             walkExpr(arg, true)
-            closeTrackedExprFrame(arg)
-            ms.appendLeft(arg.end, ')')
+            ms.appendLeft(arg.start, '() => ')
+            emitPrologue('(', ')')
           }
         }
         declareBinding(d.id.name, { kind: 'derived' })
@@ -1370,19 +1371,16 @@ function plainPass(
 
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
 
+  const openFrame = (depth: number, prologueAt: number | null, exprBody: TrackFrame['exprBody']): void => {
+    trackStack.push({ certain: new Set(), gated: new Set(), within: new Set(), funcDepth: depth, jsxDepth, scopeDepth: scopes.length, prologueAt, exprBody })
+  }
+  /** The reads a run may miss. */
+  const unreached = (frame: TrackFrame): string[] => [...frame.gated].filter((r) => !frame.certain.has(r) && !frame.within.has(r))
+
   function walkTrackedCallback(fn: N): void {
     const body = fn.body
-    const frame: TrackFrame = {
-      unconditional: new Set(),
-      conditional: new Set(),
-      unconditionalPaths: new Set(),
-      conditionalPaths: new Set(),
-      funcDepth: funcDepth + 1,
-      scopeDepth: scopes.length,
-      prologueAt: body?.type === 'BlockStatement' ? body.start + 1 : null,
-      exprBody: body && body.type !== 'BlockStatement' ? { start: body.start, end: body.end } : null,
-    }
-    trackStack.push(frame)
+    const block = body?.type === 'BlockStatement'
+    openFrame(funcDepth + 1, block ? body.start + 1 : null, body && !block ? { start: body.start, end: body.end } : null)
     const savedAwait = awaitSeen
     const savedExit = exitSeen
     awaitSeen = 0
@@ -1390,38 +1388,24 @@ function plainPass(
     walkFunction(fn, null)
     awaitSeen = savedAwait
     exitSeen = savedExit
-    trackStack.pop()
-    emitPrologue(frame)
+    emitPrologue('', '')
   }
 
-  /** Expression-position derived: `derived(a + b)` — frame without a callback body. */
-  function openTrackedExprFrame(arg: N): void {
-    trackStack.push({
-      unconditional: new Set(),
-      conditional: new Set(),
-      unconditionalPaths: new Set(),
-      conditionalPaths: new Set(),
-      funcDepth,
-      scopeDepth: scopes.length,
-      prologueAt: null,
-      exprBody: { start: arg.start, end: arg.end },
-    })
-  }
-  function closeTrackedExprFrame(_arg: N): void {
+  /**
+   * Close the frame and write its prologue: it reads what a run may miss, each
+   * read on its own. A read can fail where the body would not reach it (a prop
+   * whose expression in the parent needs what the condition checks); where the
+   * body does reach it, the body fails itself. `open` / `close` go around an
+   * expression body that needs no prologue.
+   */
+  function emitPrologue(open: string, close: string): void {
     const frame = trackStack.pop()!
-    emitPrologue(frame)
-  }
-
-  function emitPrologue(frame: TrackFrame): void {
-    const names = [...frame.conditional].filter((n) => !frame.unconditional.has(n))
-    const paths = [...frame.conditionalPaths].filter((p) => !frame.unconditionalPaths.has(p))
-    if (names.length === 0 && paths.length === 0) return
-    const reads = [...names.map((n) => `${n}()`), ...paths].join(', ')
+    const prologue = options.native ? '' : unreached(frame).map((read) => ` try { ${read} } catch {}`).join('')
     if (frame.prologueAt !== null) {
-      ms.appendRight(frame.prologueAt, ` void (${reads});`)
+      if (prologue !== '') ms.appendRight(frame.prologueAt, prologue)
     } else if (frame.exprBody) {
-      ms.appendRight(frame.exprBody.start, `(void (${reads}), `)
-      ms.appendLeft(frame.exprBody.end, ')')
+      ms.appendLeft(frame.exprBody.start, prologue === '' ? open : `{${prologue} return (`)
+      ms.appendLeft(frame.exprBody.end, prologue === '' ? close : ') }')
     }
   }
 
@@ -1433,6 +1417,14 @@ function plainPass(
     calls += call
     walkNode(node, valueUsed)
     calls -= call
+  }
+  /** `recorded`: the path as a whole is, so its steps are not recorded on their own. */
+  function walkMember(node: N, recorded: boolean): void {
+    const saved = inPath
+    inPath = recorded
+    walkExpr(node.object, true)
+    inPath = saved
+    if (node.computed && node.property) walkExpr(node.property, true)
   }
   function walkNode(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
@@ -1581,10 +1573,7 @@ function plainPass(
         for (const a of node.arguments ?? []) walkExpr(a, true)
         return
       case 'MemberExpression':
-        recordStorePathIfStatic(node)
-        walkExpr(node.object, true)
-        if (node.computed && node.property) walkExpr(node.property, true)
-
+        walkMember(node, inPath || recordPath(node))
         return
       case 'AssignmentExpression':
         rewriteAssignment(node, valueUsed)
@@ -1637,13 +1626,12 @@ function plainPass(
         if (node.options) walkExpr(node.options, true)
         return
       // ── JSX ──
-      case 'JSXElement': {
+      case 'JSXElement':
+      case 'JSXFragment':
+        jsxDepth++
         walkJsxOpening(node.openingElement)
         for (const c of node.children ?? []) walkJsxChild(c)
-        return
-      }
-      case 'JSXFragment':
-        for (const c of node.children ?? []) walkJsxChild(c)
+        jsxDepth--
         return
       case 'JSXExpressionContainer':
         walkExpr(node.expression, true)
@@ -1903,18 +1891,6 @@ function plainPass(
       while (root?.type === 'MemberExpression') root = root.object
       if (root?.type === 'Identifier') {
         const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Walk the CHILDREN (rewrites the root read → `user().name = v`)
-          // rather than the whole member expression, so the WRITE target's
-          // own path is not recorded as a read — a conditional writer would
-          // otherwise hoist its target into the prologue and re-trigger
-          // itself on every write.
-          walkExpr(left.object, true)
-          if (left.computed && left.property) walkExpr(left.property, true)
-          walkExpr(node.right, true)
-
-          return
-        }
         if (rb && (rb.kind === 'state' || rb.kind === 'derived')) {
           warn(
             left.start,
@@ -1931,7 +1907,10 @@ function plainPass(
           )
         }
       }
-      walkExpr(left, true) // rewrites the root read: `obj().k = v`
+      // Rewrites the root read (`user().name = v`). The path it writes is not
+      // recorded as a read: a conditional writer would hoist its own target
+      // into the prologue and run again on every write.
+      walkMember(left, false)
       walkExpr(node.right, true)
 
       return
@@ -1989,13 +1968,6 @@ function plainPass(
       while (root?.type === 'MemberExpression') root = root.object
       if (root?.type === 'Identifier') {
         const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Deep state: the proxy's set trap notifies — no warning; walk
-          // children so the WRITE target path is not recorded as a read.
-          walkExpr(arg.object, true)
-          if (arg.computed && arg.property) walkExpr(arg.property, true)
-          return
-        }
         if (rb?.kind === 'state') {
           warn(
             arg.start,
@@ -2008,7 +1980,7 @@ function plainPass(
           )
         }
       }
-      walkExpr(arg, true)
+      walkMember(arg, false)
 
       return
     }

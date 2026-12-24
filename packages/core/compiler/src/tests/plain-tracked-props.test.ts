@@ -1,0 +1,227 @@
+/**
+ * Total tracking over destructured props, checked by RUNNING the output of
+ * both backends with the real reactivity.
+ *
+ * `effect` and `derived` repeat the reads a run may not reach in a prologue
+ * (`try { … } catch {}`). What a read becomes depends on the binding
+ * (`count()`, `props.label`, `props.user.name`, nothing for a local), so the
+ * prologue takes the text of the binding. It only reads: it never throws and
+ * never calls. The list next to a component is what it logged; an error in an
+ * effect is logged too.
+ */
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { splitProps } from '@pyreon/core'
+import { computed, createStore, effect, setErrorHandler, signal } from '@pyreon/reactivity'
+import { transformPlain } from '../plain'
+
+type NativePlain = (code: string, filename: string, known: string[] | null) => { code: string } | null
+
+let nativePlain: NativePlain | null = null
+
+try {
+  nativePlain =
+    (createRequire(import.meta.url)(join(__dirname, '..', '..', 'native', 'pyreon-compiler.node')) as { transformPlain?: NativePlain })
+      .transformPlain ?? null
+} catch {
+  // JS-only run: the JS pre-pass is still executed.
+}
+
+const program = (component: string): string => `'use plain'
+import { state, effect, derived } from '@pyreon/core/plain'
+let count = state(0)
+const make = () => { log('made'); return 'm' }
+${component}
+C(props)
+inc.run = () => { count = count + 1 }
+`
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+interface World {
+  props: object
+  /** What happens after the component ran, one after another. */
+  steps: Array<(inc: () => void) => void>
+}
+
+/** `b` turns from 'one' to 'two', `count` from 0 to 1, then `a` from true to false and `user` from an object to null. */
+function shapeWorld(log: (v: unknown) => void): World {
+  const a = signal(true)
+  const b = signal('one')
+  const user = signal<{ name: string } | null>({ name: 'Ann' })
+
+  return {
+    props: {
+      get a() { return a() },
+      get b() { return b() },
+      get user() { return user() },
+      onPick: log,
+    },
+    steps: [
+      () => b.set('two'),
+      (inc) => inc(),
+      () => {
+        a.set(false)
+        user.set(null)
+      },
+    ],
+  }
+}
+
+/**
+ * `<C user={user} uname={user.name} b={b} st={st} />`: nobody is signed in at
+ * first, then Ann, nobody, Bob; `st.n` turns from 0 to 1 and `b` from 'one' to
+ * 'two' while nobody is.
+ */
+function guardWorld(): World {
+  const user = signal<{ name: string } | null>(null)
+  const b = signal('one')
+  const st = createStore({ n: 0 })
+
+  return {
+    props: {
+      get user() { return user() },
+      get uname() { return user()!.name },
+      get b() { return b() },
+      st,
+    },
+    steps: [
+      () => { st.n = 1 },
+      () => b.set('two'),
+      () => user.set({ name: 'Ann' }),
+      () => user.set(null),
+      () => user.set({ name: 'Bob' }),
+    ],
+  }
+}
+
+async function run(code: string, world: (log: (v: unknown) => void) => World): Promise<unknown[]> {
+  const logs: unknown[] = []
+  const log = (v: unknown): void => void logs.push(v)
+  setErrorHandler((error) => log(`threw: ${(error as Error).message}`))
+  const { props, steps } = world(log)
+  const inc: { run?: () => void } = {}
+  const names = { signal, computed, effect, __plainSplitProps: splitProps, log, props, inc }
+  // the JSX of an inner component only marks it as one; it is not rendered
+  const js = code.replace(/^import .*$/gm, '').replace(/return <i>.*?<\/i>/g, 'return null')
+  new Function(...Object.keys(names), `'use strict';\n${js}`)(...Object.values(names))
+  await settle()
+  for (const step of steps) {
+    step(inc.run!)
+    await settle()
+  }
+
+  return logs
+}
+
+const SHAPES: Array<[string, string, unknown[]]> = [
+  // where the read is
+  ['if', `function C({ a, b }) { effect(() => { if (a) log(b) }) }`, ['one', 'two']],
+  ['&&, expression body', `function C({ a, b }) { effect(() => a && log(b)) }`, ['one', 'two']],
+  ['a ternary', `function C({ a, b }) { effect(() => { log(a ? b : 'off') }) }`, ['one', 'two', 'off']],
+  ['??', `function C({ missing, b }) { effect(() => { log(missing ?? b) }) }`, ['one', 'two']],
+  ['?.', `function C({ b, onPick }) { effect(() => { onPick?.(b) }) }`, ['one', 'two']],
+  ['for', `function C({ a, b }) { effect(() => { for (const i of [1, 2]) if (a) log(b + i) }) }`, ['one1', 'one2', 'two1', 'two2']],
+  ['while', `function C({ a, b }) { effect(() => { let n = 0; while (a && n < 1) { log(b); n++ } }) }`, ['one', 'two']],
+  ['switch', `function C({ a, b }) { effect(() => { switch (a) { case true: log(b); break; default: log('off') } }) }`, ['one', 'two', 'off']],
+  ['after an early return', `function C({ a, b }) { effect(() => { if (!a) return; log(b) }) }`, ['one', 'two']],
+  ['after an await', `function C({ b }) { effect(async () => { await 0; log(b) }) }`, ['one', 'two']],
+  ['a shorthand property', `function C({ a, b }) { effect(() => { if (a) log({ b }.b) }) }`, ['one', 'two']],
+  ['a handler prop', `function C({ a, b, onPick }) { effect(() => { if (a) onPick(b) }) }`, ['one', 'two']],
+  ['derived', `function C({ a, b }) { const d = derived(a ? b : 'off'); effect(() => log(d)) }`, ['one', 'two', 'off']],
+  ['derived with a function', `function C({ a, b }) { const d = derived(() => { if (a) return b; return 'off' }); effect(() => log(d)) }`, ['one', 'two', 'off']],
+  ['beside state', `function C({ a, b }) { effect(() => { if (a) log(b + count) }) }`, ['one0', 'two0', 'two1']],
+  // what the name stands for
+  ['a renamed prop', `function C({ a, b: x }) { effect(() => { if (a) log(x) }) }`, ['one', 'two']],
+  ['a prop of the rest', `function C({ a, ...rest }) { effect(() => { if (a) log(rest.b) }) }`, ['one', 'two']],
+  ['a pattern in the body', `function C(props) { const { a, b } = props; effect(() => { if (a) log(b) }) }`, ['one', 'two']],
+  ['beside a local named props', `function C({ a, b }) { effect(() => { const props = '!'; if (a) log(b + props) }) }`, ['one!', 'two!']],
+  ['a component in a component', `function C({ a, b }) { const D = ({ c }) => { effect(() => { if (a) log(b + c) }); return <i>{c}</i> }; D({ c: 'c' }) }`, ['onec', 'twoc']],
+  ['the whole props, read after an await: not a binding, not followed', `function C(props) { effect(async () => { await 0; log(props.b) }) }`, ['one']],
+  ['the whole props, read before the await', `function C(props) { effect(async () => { const b = props.b; await 0; log(b) }) }`, ['one', 'two']],
+  ['a nested prop, missing while it is not read', `function C({ a, user: { name } }) { effect(() => { if (a) log(name) }) }`, ['Ann']],
+  ['a written prop: the pattern stays, read once', `function C({ a, b }) { b = 'w'; effect(() => { if (a) log(b) }) }`, ['w']],
+  // defaults
+  ['a literal default', `function C({ a, z = 'd' }) { effect(() => { if (a) log(z) }) }`, ['d']],
+  ['a default that reads state', `function C({ a, z = count }) { effect(() => { if (a) log(z) }) }`, [0, 1]],
+  ['a default that reads state, after an await', `function C({ z = count }) { effect(async () => { await 0; log(z) }) }`, [0, 1]],
+  ['a default that reads a prop', `function C({ a, b, z = b }) { effect(() => { if (a) log(z) }) }`, ['one', 'two']],
+  ['a default that is not reached is not evaluated', `function C({ b, z = make() }) { effect(() => { if (b === 'never') log(z) }) }`, []],
+  // not a read of the prop, or not one of this run
+  ['a local of the same name', `function C({ a, b }) { effect(() => { const b = 'local'; if (a) log(b) }) }`, ['local']],
+  ['a local in the branch, the prop after it', `function C({ a, b }) { effect(() => { if (a) { const b = 'local'; log(b) } if (a) log(b) }) }`, ['local', 'one', 'local', 'two']],
+  ['only in a function that is not called', `function C({ a, b }) { effect(() => { const f = () => b; log(a) }) }`, [true, false]],
+]
+
+const threw: unknown = expect.stringMatching(/^threw: /)
+
+/** Reads that fail while their condition does not hold. */
+const GUARDS: Array<[string, string, unknown[]]> = [
+  ['if / else', `function C({ user, uname }) { effect(() => { if (user) log(uname); else log('out') }) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['derived', `function C({ user, uname }) { const d = derived(user ? uname : 'out'); effect(() => log(d)) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['derived with a function', `function C({ user, uname }) { const d = derived(() => { if (!user) return 'out'; return uname }); effect(() => log(d)) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['a member of a prop', `function C({ user }) { effect(() => { if (user) log(user.name); else log('out') }) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['a nested prop', `function C({ user, user: { name } }) { effect(() => { if (user) log(name); else log('out') }) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['a default', `function C({ user, z = user.name }) { effect(() => { if (user) log(z); else log('out') }) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['a default, in derived', `function C({ user, z = user.name }) { const d = derived(user ? z : 'out'); effect(() => log(d)) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['after an await', `function C({ user, uname }) { effect(async () => { await 0; log(user ? uname : 'out') }) }`, ['out', 'Ann', 'out', 'Bob']],
+  ['the read after one that fails is followed', `function C({ uname, b }) { let on = false; effect(() => { log('run'); if (on) log([uname, b]) }) }`, ['run', 'run', 'run', 'run', 'run']],
+  ['no condition: the body fails, and only it', `function C({ uname }) { effect(() => { log(uname) }) }`, [threw, 'Ann', threw, 'Bob']],
+  ['a condition that holds too early: the body fails', `function C({ b, uname }) { effect(() => { if (b) log(uname) }) }`, [threw, threw, 'Ann', threw, 'Bob']],
+  ['a condition that holds too early, in derived (it keeps its last value)', `function C({ b, uname }) { const d = derived(b ? uname : ''); effect(() => log(d)) }`, [threw, undefined, threw, 'Ann', threw, 'Bob']],
+  ['a key of a store, after an await', `function C({ st }) { effect(async () => { await 0; log(st.n) }) }`, [0, 1]],
+  ['a key of a store with another name, after an await', `function C({ st: { n } }) { effect(async () => { await 0; log(n) }) }`, [0, 1]],
+]
+
+/** What a prologue takes from a default: the reads it does itself. Nothing below may log 'made'. */
+const DEFAULTS: Array<[string, string, string | undefined]> = [
+  ['a call', 'make()', 'props.z'],
+  ['a call beside a read', 'make() + count', 'props.z, count()'],
+  ['the argument of a call', 'make(count)', 'props.z, count()'],
+  ['new', 'new Array(count)', 'props.z, count()'],
+  ['a tagged template', 'make`${count}`', 'props.z, count()'],
+  ['a method of what it reads', 'b.at(0)', 'props.z, props.b.at'],
+  ['two branches', 'a ? count : b', 'props.z, props.a, count(), props.b'],
+  ['a function', '() => count', 'props.z'],
+  ['a getter', '({ get n() { return count } }).n', 'props.z'],
+  ['JSX', '<i>{count}</i>', 'props.z'],
+  ['another prop with a default', 'y', 'props.z, props.y, count()'],
+  ['another prop with an array as its default', 'w', 'props.z, props.w, count()'],
+]
+
+describe('Plain Mode — effect and derived follow a destructured prop', () => {
+  for (const [label, component, expected] of SHAPES) {
+    it(label, async () => {
+      const js = transformPlain(program(component), 'c.jsx')
+      if (!js) throw new Error('[test] not a Plain Mode module')
+      expect(await run(js.code, shapeWorld)).toEqual(expected)
+      if (nativePlain) expect(nativePlain(program(component), 'c.jsx', null)?.code).toBe(js.code)
+    })
+  }
+})
+
+describe('Plain Mode — the tracking prologue only reads', () => {
+  for (const [label, component, expected] of GUARDS) {
+    it(`never throws: ${label}`, async () => {
+      const js = transformPlain(program(component), 'c.jsx')!
+      expect(await run(js.code, guardWorld)).toEqual(expected)
+      if (nativePlain) expect(nativePlain(program(component), 'c.jsx', null)?.code).toBe(js.code)
+    })
+  }
+
+  for (const [label, text, expected] of DEFAULTS) {
+    it(`never calls: a default with ${label}`, async () => {
+      const component = `function C({ a, b, y = count, w = [count], z = ${text} }) { let on = false; effect(() => { if (on) log(z) }) }`
+      const js = transformPlain(program(component), 'c.jsx')!
+      const effectLine = /effect\(\(\) => \{(.*?) if \(on\)/.exec(js.code)?.[1] ?? ''
+      expect([...effectLine.matchAll(/try \{ (.*?) \} catch \{\}/g)].map((m) => m[1]).join(', ')).toBe(expected)
+      expect(await run(js.code.replace(/<i>.*?<\/i>/g, 'null'), shapeWorld)).toEqual([])
+      if (nativePlain) expect(nativePlain(program(component), 'c.jsx', null)?.code).toBe(js.code)
+    })
+  }
+
+  it('leaves out what JSX in the body reads: the element follows it', () => {
+    const js = transformPlain(program(`function C({ a, b }) { effect(() => { if (a) make(<i title={b}>{count}</i>) }) }`), 'c.jsx')!
+    expect(js.code).toContain('effect(() => { if (props.a) make(<i title={props.b}>{count()}</i>) })')
+  })
+})

@@ -99,7 +99,9 @@ Two escapes, both static and visible at the declaration:
 
 ## Total tracking
 
-Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch, an `await`, or a nested callback is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding the callback **statically mentions**: conditionally-read state is hoisted into a prologue read, so the subscription exists from the first run. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
+Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch or an `await` is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding and destructured prop the callback **statically mentions** in its own body: a conditional read is hoisted into a prologue read, so the subscription exists from the first run. A prop read behind a condition (`if (user) log(name)`) is followed from the start: the prologue reads it, never fails where your condition would have kept the read from running, and never calls a function, so a default like `size = measure()` runs only where you read it. A read in a nested function stays where it is; it belongs to whoever calls that function. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
+
+What you read through the whole props (`props.title`), or through a rest (`rest.title`), is not a binding of its own, so it follows the classic rule: read after an `await`, it is not subscribed. Read it before the `await`, or destructure it.
 
 The trade: an effect may re-run when a branch it will not take changes its dependency. That is deliberate — predictability over minimal re-runs.
 
@@ -191,11 +193,10 @@ against the direct classic compile) that gates both directions in CI.
 ## Native targets
 
 Plain Mode crosses to iOS/Android for free: the native compiler runs the same
-`transformPlain` pre-pass before its own parse. Total tracking's `void (…)`
-dependency hints have no native meaning (SwiftUI and Compose track reads
-themselves) and lower to the plain value, so a plain shared-source file emits
-the same Swift and Compose as its classic twin — checked against every
-migrated `native-*` example.
+`transformPlain` pre-pass before its own parse. It writes no prologue there: the
+native compiler tells SwiftUI and Compose every name an effect reads, behind a
+condition or not. So a plain shared-source file emits the same Swift and Compose
+as its classic twin — checked against every migrated `native-*` example.
 
 An object or an array in `state({ … })` is web only. For iOS and Android, write
 `let user = state.raw({ name: 'Ada', age: 3 })` and set a new object:
