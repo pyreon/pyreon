@@ -27,10 +27,11 @@ let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pyreon-site-version-'))
 })
+
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 /** Runs a step as GitHub does (`bash -e`), with the given commands first in PATH; returns its code, log and outputs. */
-function runStep(script: string, commands: Record<string, string> = {}) {
+function runStep(script: string, commands: Record<string, string> = {}, cwd = dir) {
   for (const [name, body] of Object.entries(commands)) {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
     chmodSync(join(dir, name), 0o755)
@@ -38,7 +39,7 @@ function runStep(script: string, commands: Record<string, string> = {}) {
   writeFileSync(join(dir, 'step.sh'), script)
   const output = join(dir, 'output.txt')
   writeFileSync(output, '')
-  const r = spawnSync('bash', ['-e', 'step.sh'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output } })
+  const r = spawnSync('bash', ['-e', join(dir, 'step.sh')], { cwd, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output } })
 
   return { code: r.status, log: r.stdout + r.stderr, output: readFileSync(output, 'utf8') }
 }
@@ -46,8 +47,9 @@ function runStep(script: string, commands: Record<string, string> = {}) {
 describe('docs.yml', () => {
   const steps = jobsOf('docs.yml').build!.steps
   const ask = steps.findIndex((s) => s.id === 'npm')
-  // `timeout` is a Linux command; here it only drops its first argument.
-  const askNpm = (npm: string) => runStep(steps[ask]!.run!, { npm, timeout: 'shift; exec "$@"' })
+  // `timeout` is a Linux command; here it names itself GNU and drops its first argument.
+  const timeout = 'if [ "$1" = --version ]; then echo "GNU coreutils"; exit; fi\nshift; exec "$@"'
+  const askNpm = (npm: string) => runStep(steps[ask]!.run!, { npm, timeout }, ROOT)
 
   it('hands npm’s versions to the build that follows', () => {
     const build = steps.findIndex((s) => s.name === 'Build docs')

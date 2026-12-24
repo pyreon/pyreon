@@ -176,7 +176,7 @@ jobs:
         # what `npm create @pyreon/zero` installs. Without an answer the page
         # shows every version; a deploy never fails for npm.
         run: |
-          versions=$(timeout 60 npm view @pyreon/create-zero versions --json | jq -er 'arrays | join(" ")') || versions=''
+          versions=$(bash scripts/gnu-timeout.sh 60 npm view @pyreon/create-zero versions --json | jq -er 'arrays | join(" ")') || versions=''
           if [ -z "$versions" ]; then
             echo "::warning title=npm did not answer::/releases shows every version in the changelogs, also one that npm does not have."
           fi
