@@ -5,7 +5,7 @@
  * http, called by the rule of Vercel's launcher, in a process of its own.
  */
 import { execFile } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -104,6 +104,11 @@ async function buildApp(
     if (!files[`packages/${pkg}/package.json`]) continue
     mkdirSync(join(root, 'node_modules/@acme'), { recursive: true })
     symlinkSync(join(root, 'packages', pkg), join(root, 'node_modules/@acme', pkg), 'dir')
+  }
+  // Without a `package.json` of its own, the app is a part of the package that this test lies in, and finds zero by its name.
+  if (files['package.json']) {
+    mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
+    symlinkSync(resolve(import.meta.dirname, '../../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
   }
   // Mode 'auto' reads the routes of the working directory when the plugin is made.
   const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
@@ -272,23 +277,26 @@ for (const runtime of ['bun', 'node', 'other']) {
 WORKSPACE['src/entry-client.ts'] = `import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n`
 
 it.each([
-  ['node', nodeAdapter(), 'node'],
-  ['bun', bunAdapter(), 'bun'],
-  ['netlify', netlifyAdapter(), 'node'],
-  ['cloudflare', cloudflareAdapter(), 'other'],
-  ['vercel', vercelAdapter(), 'node'],
-  ['vercel, at the edge', vercelAdapter({ runtime: 'edge' }), 'other'],
-])('%s: a package linked from a workspace gives its source to the browser and to the server', async (name, adapter, runtime) => {
+  ['node', nodeAdapter(), ['node']],
+  ['bun', bunAdapter(), ['bun']],
+  ['netlify', netlifyAdapter(), ['node']],
+  ['cloudflare', cloudflareAdapter(), ['other']],
+  ['vercel', vercelAdapter(), ['node']],
+  // Beside the function for the edge, `dist` has the server for Node.
+  ['vercel, at the edge', vercelAdapter({ runtime: 'edge' }), ['node', 'other']],
+])('%s: a package linked from a workspace gives its source to the browser and to the server', async (name, adapter, runtimes) => {
   const index = `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'
 import { text as c } from '@acme/runtimes'\nimport { text as d } from '#db'
 export default () => <h1>{[a, b, c, d].join(', ')}</h1>\n`
   const root = await buildApp(`workspace-${name.replaceAll(/\W+/g, '-')}`, adapter, 'ssr', { 'index.tsx': index }, WORKSPACE)
-  const scripts = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => /^(?:dist|\.vercel).*\.js$/.test(file))
+  // Not all of `root`: `readdirSync` follows the link to zero, and the app lies in there.
+  const output = ['dist', '.vercel'].filter((folder) => existsSync(join(root, folder)))
+  const scripts = output.flatMap((folder) => readdirSync(join(root, folder), { recursive: true, encoding: 'utf8' }).map((file) => join(folder, file))).filter((file) => file.endsWith('.js'))
   const textsIn = (files: string[]) => [...new Set(files.flatMap((file) => readFileSync(join(root, file), 'utf8').match(/acme \w+ (?:from|for) \w+/g) ?? []))].sort()
   const isServer = (file: string) => /server|functions/.test(file)
   const source = ['acme built from src', 'acme unbuilt from src']
   expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(expect.arrayContaining(source))
-  expect(textsIn(scripts.filter(isServer))).toEqual([source[0], `acme db for ${runtime}`, `acme runtimes for ${runtime}`, source[1]])
+  expect(textsIn(scripts.filter(isServer))).toEqual([source[0], ...runtimes.map((it) => `acme db for ${it}`), ...runtimes.map((it) => `acme runtimes for ${it}`), source[1]])
 }, 120_000)
 
 // pnpm keeps the packages that `@pyreon/part` uses beside it. The server cannot
