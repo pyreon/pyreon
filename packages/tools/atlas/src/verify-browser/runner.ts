@@ -410,7 +410,7 @@ export async function runBrowserVerify(
     chromium = pw.chromium
   } catch {
     throw new Error(
-      '[Pyreon] atlas verify-browser needs Playwright (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -d playwright-core && bunx playwright-core install chromium\n\n  (`playwright` works too.) `atlas scan` keeps working without it.',
+      '[Pyreon] atlas verify-browser needs Playwright (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -D playwright-core && bunx playwright-core install chromium\n\n  (`playwright` works too.) `atlas scan` keeps working without it.',
     )
   }
   const { startDevServer } = await import('../dev/server')

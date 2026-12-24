@@ -500,7 +500,8 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           '[Pyreon] faviconPlugin: a favicon `source` is configured but ' +
             '`sharp` is not installed — NO favicons would be generated and ' +
             'the production build would silently ship none.\n' +
-            '  Fix:    bun add -D sharp (or npm/pnpm/yarn)\n' +
+            '  Fix (with Bun here; npm, pnpm and yarn work too):\n' +
+            '    bun add -D sharp\n' +
             `  Source: ${config.source}\n` +
             'To intentionally build without favicons, remove faviconPlugin() ' +
             'from your Vite plugins.',

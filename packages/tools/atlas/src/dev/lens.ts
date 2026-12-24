@@ -165,8 +165,8 @@ export function lensMethod(ctx: LensContext): RpcMethod {
       // state rather than an empty verdict, which would read as "nothing is
       // static here" and be exactly backwards.
       throw new Error(
-        '[Pyreon] atlas dev: the Reactivity Lens needs @pyreon/compiler.\n' +
-          '  bun add -d @pyreon/compiler (or npm/pnpm/yarn)',
+        '[Pyreon] atlas dev: the Reactivity Lens needs @pyreon/compiler (with Bun here; npm, pnpm and yarn work too):\n' +
+          '  bun add -D @pyreon/compiler',
       )
     }
 

@@ -18,7 +18,7 @@ export interface NativeDetectorModule {
 
 export const NATIVE_CHECKS_SKIPPED_NOTE =
   'Native (multiplatform) checks were SKIPPED: this snippet imports `@pyreon/primitives`, but ' +
-  '`@pyreon/native-compiler` is not installed. Install it (`bun add -d @pyreon/native-compiler`, or npm/pnpm/yarn) ' +
+  '`@pyreon/native-compiler` is not installed. Install it (`bun add -D @pyreon/native-compiler`, or npm/pnpm/yarn) ' +
   'to also catch web-only imports and unsupported enum/class declarations that break the iOS/Android build.'
 
 // Only a miss of the PEER ITSELF is "not installed": the message names the

@@ -167,6 +167,6 @@ export async function bundleWebHostScript(options: BundleWebHostOptions): Promis
   if (rolldown) return withRolldown(rolldown, options)
   throw new Error(
     '[Pyreon] Building a native web-host page (the editor inside a <WebView>) needs a bundler, and neither `esbuild` nor ' +
-      '`rolldown` resolves from this app. A Vite app already has one; otherwise add it: `bun add -d esbuild` (or npm/pnpm/yarn).',
+      '`rolldown` resolves from this app. A Vite app already has one; otherwise add it: `bun add -D esbuild` (or npm/pnpm/yarn).',
   )
 }

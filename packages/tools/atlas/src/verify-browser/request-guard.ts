@@ -99,7 +99,7 @@ export async function guardRequests(
   let seen: SeenRequest[] = []
   if (!context.routeWebSocket) {
     throw new Error(
-      '[Pyreon] atlas verify-browser needs Playwright 1.48 or newer, which can keep a component from opening a WebSocket (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -d playwright-core@latest && bunx playwright-core install chromium',
+      '[Pyreon] atlas verify-browser needs Playwright 1.48 or newer, which can keep a component from opening a WebSocket (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -D playwright-core@latest && bunx playwright-core install chromium',
     )
   }
   await context.route('**/*', async (route) => {
