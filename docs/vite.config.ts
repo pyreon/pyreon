@@ -19,6 +19,7 @@ import publishLlmsTxt from './vite-plugins/publish-llms-txt'
 import { blogBench, blogPlanned } from './vite-plugins/blog'
 import channelGate from './vite-plugins/channel-gate'
 import derivedCounts from './vite-plugins/derived-counts'
+import pageMarkdown from './vite-plugins/page-markdown'
 import releasedVersion from './vite-plugins/released-version'
 
 // Pyreon-native docs site, powered by @pyreon/zero + @pyreon/zero-content.
@@ -137,6 +138,8 @@ export default defineConfig({
     // /llms.txt + /llms-full.txt — the repo-root files `bun run gen-docs`
     // generates from the package manifests (see the plugin).
     publishLlmsTxt(),
+    // /docs/<page>.md — the Markdown behind "Copy as Markdown" and "Ask your AI".
+    pageMarkdown(),
     // /demos/atlas/ — the Atlas workbench the /products/atlas demo embeds,
     // built from examples/atlas-workshop (about 2 s), never committed.
     atlasDemo(),
