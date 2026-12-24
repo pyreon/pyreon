@@ -186,7 +186,7 @@ import { breakpoints, enrichTheme } from '@pyreon/unistyle'
 breakpoints  // { rootSize: 16, breakpoints: { xs: 0, sm: 576, md: 768, lg: 992, xl: 1200, xxl: 1440 } }
 ```
 
-Values are converted to `em` units in media queries for correct cross-browser behaviour. `enrichTheme(userTheme)` merges your theme with the defaults — used by `<PyreonUI>` internally.
+Values are converted to `em` units in media queries for correct cross-browser behaviour. A theme without `breakpoints` uses this set: `{ xs: 8, md: 16 }` works without any setup, and a warning in development names the missing key. `enrichTheme(theme)` adds the media-query helpers to a theme, and `<PyreonUI>` calls it for you.
 
 ## Other exports
 
@@ -198,7 +198,7 @@ Values are converted to `em` units in media queries for correct cross-browser be
 | `sortBreakpoints` | Sorts breakpoint definitions by value (ascending) |
 | `extendCss` | Helper for processing `ExtendCss` props (string, fn, callback) |
 | `context` | Re-export of `@pyreon/ui-core`'s theme context |
-| `enrichTheme` | Merge user theme with default breakpoints/spacing |
+| `enrichTheme` | Adds the sorted breakpoints and the media-query helpers to a theme |
 
 ## Types
 

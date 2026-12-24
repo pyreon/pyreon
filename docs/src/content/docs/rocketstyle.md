@@ -667,7 +667,7 @@ const live = <Tiles columns={count()} tone="danger">…</Tiles>
 ```
 
 - **The function gives the prop its type.** `columns="3"` is a type error here.
-- **The function always sees one value**, plus the theme and `mode(light, dark)`. Rocketstyle calls it once per screen size. The theme needs `...breakpoints` for this.
+- **The function always sees one value**, plus the theme and `mode(light, dark)`. Rocketstyle calls it once per screen size.
 - **Order:** a param wins over `.theme()`, `state`, `size` and `variant`. `.multiple()` and `.modifiers()` win over a param. Between two params, the later one wins.
 - Params do not reach the element as attributes. Equal values share one class.
 - `.attrs({ columns: 2 })` after `.params()` sets a default. A later `.params()` with the same name replaces the earlier one.
@@ -732,7 +732,7 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 **`Property 'color' does not exist on type …` in a theme callback.** The factory does not know your theme. Use [`withTheme<Theme>()`](#type-the-theme).
 
-**`padding: NaNrem` in the CSS.** A value has screen sizes, and the theme has none. Add `...breakpoints` from `@pyreon/unistyle` to the theme, and pass it to `PyreonUI`.
+**A value for `tablet` has no effect.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
 
 **One property has no effect.** Check its name: `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
 

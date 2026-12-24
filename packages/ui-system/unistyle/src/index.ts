@@ -22,6 +22,7 @@ import { setThemeEngine } from '@pyreon/ui-core/internal'
 // Runs at unistyle module load; by the time any `<PyreonUI>` mounts, unistyle
 // is in the module graph and the engine is registered.
 setThemeEngine({
+  breakpoints: breakpoints.breakpoints,
   enrichTheme,
   themeToCssVars,
   cpseRewrite,

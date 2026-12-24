@@ -1,5 +1,6 @@
 import { type CSSResult, type Interpolation, sheet } from '@pyreon/styler'
 import { config, isEmpty, merge, resolveCssVariables } from '@pyreon/ui-core'
+import { breakpointsOf } from '@pyreon/ui-core/internal'
 import type { ThemeModeCallback } from '../types/theme'
 import { removeNullableValues } from './collection'
 import { isMultiKey } from './dimensions'
@@ -218,10 +219,13 @@ const overlayResponsive = (base: unknown, top: unknown, order: string[]): unknow
 }
 
 // `merge(target, source)` from ui-core (in place, plain objects deep-merged),
-// with the responsive rule above. Without breakpoints it is exactly `merge`.
+// with the responsive rule above. A theme without breakpoints is read with the
+// default ones, as unistyle renders it. Without unistyle there are none, and it
+// is exactly `merge`.
 const breakpointOrder = (theme: Record<string, any> | undefined): string[] => {
-  const bps = theme?.breakpoints
-  return isObj(bps) ? Object.keys(bps).sort((a, b) => bps[a] - bps[b]) : []
+  const bps = breakpointsOf(theme)
+
+  return Object.keys(bps).sort((a, b) => bps[a]! - bps[b]!)
 }
 
 export const mergeTheme = (
