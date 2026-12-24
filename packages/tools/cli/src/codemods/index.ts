@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readWorkspace, type Workspace } from '../nested-packages'
-import { compareReleases } from '../version-order'
+import { compareReleases } from '@pyreon/version-order'
 import { upgradeCommand } from '../upgrade-command'
 import { applyCodemod, failure, leaveBroken, sameLine } from './apply'
 import { asyncOneComponent } from './async-one-component'
