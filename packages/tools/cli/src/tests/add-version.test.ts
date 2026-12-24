@@ -284,6 +284,18 @@ describe('the lockfile has another version than the installed one', () => {
     expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
   })
 
+  it.each([
+    ['Yarn 1, link:', 'link:../core', '"@pyreon/core@link:../core":\n  version "0.0.0"\n  uid ""\n'],
+    ['Yarn 4, link:', 'link:../core', '"@pyreon/core@link:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n  resolution: "@pyreon/core@link:../core::locator=app%40workspace%3A."\n'],
+    ['Yarn 4, portal:', 'portal:../core', '"@pyreon/core@portal:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n'],
+    ['Yarn 4, workspace:', 'workspace:^', '"@pyreon/core@workspace:^, @pyreon/core@workspace:packages/core":\n  version: 0.0.0-use.local\n'],
+  ])('%s has no version in the lockfile: goes on', (_, range, content) => {
+    write('yarn.lock', content)
+    write('package.json', { dependencies: { '@pyreon/core': range } })
+    install('@pyreon/core', '0.60.1')
+    expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
+  })
+
   it('one with conflict marks says nothing', () => {
     write('package-lock.json', '{ <<<<<<< HEAD')
     write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' } })
