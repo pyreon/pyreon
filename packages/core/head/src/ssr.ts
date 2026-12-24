@@ -1,5 +1,6 @@
 import type { ComponentFn, VNode } from '@pyreon/core'
 import { h, pushContext } from '@pyreon/core'
+import { _notCounted, _placeCount } from '@pyreon/core/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import { _renderPosition } from '@pyreon/runtime-server/internal'
 import { HeadContext } from './context'
@@ -70,7 +71,8 @@ export async function renderWithHead(
     return app
   }
 
-  const html = await renderToString(h(HeadInjector as ComponentFn, null))
+  // The browser has no such component.
+  const html = await renderToString(h(_placeCount(HeadInjector as ComponentFn, _notCounted), null))
   const titleTemplate = ctx.resolveTitleTemplate()
   const head = serializeHead(ctx.resolve(), titleTemplate, options?.nonce)
   return {

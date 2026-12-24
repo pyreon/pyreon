@@ -97,8 +97,8 @@ describe('toAttrName memo + renderPropSkipped charCode probe', () => {
   it('camelCase fallback kebabs consistently across repeated renders (memo identity)', async () => {
     const a = await render(h('div', { dataTestId: 'x' } as never))
     const b = await render(h('div', { dataTestId: 'y' } as never))
-    expect(a).toBe('<div data-test-id="x"></div>')
-    expect(b).toBe('<div data-test-id="y"></div>')
+    expect(a).toBe('<div datatestid="x"></div>')
+    expect(b).toBe('<div datatestid="y"></div>')
   })
 
   it('boolean-true props emit the bare (pre-escaped) attr name', async () => {

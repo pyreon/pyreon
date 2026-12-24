@@ -194,7 +194,7 @@ describe('jsx.ts — template attribute emitter: reserved names and duplicates',
     // correct by construction, so the element is bailed to it.
     const out = bothAgree('<div id="a" {...p} id="b">x</div>')
     expect(out).not.toContain('_tpl(')
-    expect(out).toContain('<div id="a" {...p} id="b">x</div>')
+    expect(out).toContain('<div id="a" {..._wrapSpread(p, 1)} id="b">x</div>')
     expect(bothAgree('<a {...p} rel="noopener" href="/safe">x</a>')).not.toContain('_tpl(')
   })
 

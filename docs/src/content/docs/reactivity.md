@@ -355,7 +355,21 @@ Annotate the return type when the body reads `prev.value`: TypeScript cannot inf
 
 Rules:
 
-- The source is compared with `Object.is`. A recomputation that yields the same source value keeps a local override.
+- The source is compared with `Object.is`. A recomputation that yields the same source value keeps a local override. A source that builds a new array or object each time never yields the same one, so `.set()` has no effect. Put such a source in a `computed()`, which keeps its array until something it reads changes:
+
+  ```ts
+  import { computed, linked, signal } from '@pyreon/reactivity'
+
+  const items = signal([1, 2, 3, 4])
+
+  // Not linked(() => items().filter(…), …): the new array would drop every override.
+  const large = computed(() => items().filter((n) => n > 1))
+  const picked = linked(large, (list) => list[0])
+
+  picked.set(4)
+  picked() // 4
+  ```
+
 - A write made after a pending source change (in the same `batch`) wins: `set` settles the source first.
 - It is lazy like `computed`: nothing is computed until something reads it.
 - `options.equals` gates downstream notifications, as in `computed`.
@@ -523,7 +537,83 @@ setErrorHandler((err) => {
 })
 ```
 
-The default error handler logs to `console.error`. This ensures errors inside effects are never silently swallowed.
+Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
+
+One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
+
+- An error inside `effect()` goes to the error handler at once.
+- An error inside `computed()`, a DOM binding, a `renderEffect()` or a `subscribe()` listener goes to the error handler when the update is over. Code that reads the failed `computed()` gets its last value.
+- The code inside a `batch()` is not a reader. If it throws, the caller of `batch()` gets that error, after the readers have run.
+- An error in the first run of a binding is thrown where the binding is made, so a component that cannot render fails in its mount.
+
+To look at the errors in a test, collect them: `setErrorHandler((err) => errors.push(err))`.
+
+Only an error of something that the same update removed is dropped: of a DOM binding that is not on the page any more, or of a `computed()` that nothing but removed content was reading. An error of an `effect()` is always reported.
+
+### Order: a condition runs before its content
+
+**Nothing inside a `<Show>`, a `<Match>`, a `{a() ? … : …}`, a list row or an outer effect runs while that boundary still has to run.** The boundary goes first and either removes the content or keeps it. So content can rely on the condition around it:
+
+```tsx
+const signedIn = computed(() => user() !== null)
+
+// Signing out never reads `null.name`: the text does not run again.
+<Show when={() => signedIn()}>
+  <p>{user().name}</p>
+</Show>
+```
+
+This holds for content that is mounted later too: an async component, a `lazy()` one.
+
+JSX that is made elsewhere (a `const` above the `<Show>`, an element passed as a prop) waits too when it shows only signals that its file makes with `signal()` from `@pyreon/reactivity`, read by a plain call such as `{name()}`. An element that shows anything else, such as `{user().name}`, is built where its JSX stands. It belongs to the page around it: it runs once more before the `<Show>` removes it, and when it is shown again it still has its old text. Write it as a function, and it is content like any other:
+
+```tsx
+const view = () => <p>{user().name}</p>
+
+return <Show when={() => signedIn()}>{view}</Show>
+```
+
+It does not hold for a `subscribe()` listener, nor for an effect in an `effectScope()` of its own. Both belong to the code that made them, not to the page.
+
+Content waits once. If effects write what the condition reads again after that, the content can run one time before the condition does. Derive such data with `computed()` instead of writing it from an effect.
+
+The order of effects that do not contain one another is not something to rely on. Two consequences are worth knowing.
+
+**An effect inside content that is being removed does not run one last time.** Its cleanup does, so put work that belongs to the end there:
+
+```tsx
+effect(() => {
+  const id = user().id
+  onCleanup(() => stopTracking(id))
+})
+```
+
+**New content reads its data at the moment it is built.** If another effect prepares that data in the same update, a value captured once can be the one from before:
+
+```tsx
+const known = computed(() => id() in users)
+const message = signal('')
+
+const Missing = () => {
+  const text = message() // captured once: may still be ''
+  return <p>{text}</p> // write {message()} here instead, and it follows
+}
+
+const App = () => (
+  <div>
+    <Show when={() => known()} fallback={<Missing />}>
+      <p>{users[id()]}</p>
+    </Show>
+    <Prepare /> {/* effect(() => message.set(id() in users ? '' : `No user ${id()}`)) */}
+  </div>
+)
+```
+
+Data that follows from other data is best a `computed()`. It is right at every moment it is read:
+
+```tsx
+const message = computed(() => (id() in users ? '' : `No user ${id()}`))
+```
 
 ### renderEffect
 
@@ -844,7 +934,7 @@ The same holds for a nested read (`{state.user.name}`) and for a component prop:
 
 ### Store Features
 
-- **Fine-grained**: each property gets its own signal, so mutations only notify effects that read the specific changed property
+- **Fine-grained**: each property gets its own signal, so mutations only notify effects that read the specific changed property. A property that is added later reaches the effects that have read it while it was missing
 - **Deep reactivity**: nested objects and arrays are transparently wrapped in proxies on access
 - **Array support**: `push`, `pop`, `splice`, and direct index assignment all trigger reactive updates; array `length` changes are tracked via a dedicated signal
 - **Proxy-based**: mutate properties directly with standard JavaScript syntax

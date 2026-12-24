@@ -284,7 +284,7 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T`,
       kind: 'component',
       signature: '<Show when={condition} fallback={alternative}>{children}</Show>',
       summary:
-        'Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input\'s value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt, and `<Switch>` rebuilds its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler\'s signal auto-call rewrites it to `when={signal()}`.',
+        'Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input\'s value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt. `<Switch>` does the same with its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler\'s signal auto-call rewrites it to `when={signal()}`.',
       example: `<Show when={isLoggedIn()} fallback={<LoginForm />}>
   <Dashboard />
 </Show>`,
@@ -556,7 +556,6 @@ const Badge = () => {
   return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }`,
       mistakes: [
-        'Spreading `rest` on an HTML element in a form that reads it once: an attribute after the spread (`<button {...rest} class="btn">`), a component written inside (`<button {...rest}><Icon /></button>`) or a self-closing tag (`<input {...rest} />`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, `<input {...rest} value={props.value} />`',
         '`const { class: cls, ...rest } = props` — destructuring captures once, loses reactivity. Use `splitProps(props, ["class"])`',
         'Passing a non-props object — `splitProps` relies on reactive getter descriptors that the compiler creates on props objects',
         'Forgetting that symbol-keyed props are preserved — `splitProps` uses `Reflect.ownKeys` so symbols (like `REACTIVE_PROP`) survive',
@@ -601,7 +600,7 @@ const merged = mergeProps(defaults, filtered)`,
       kind: 'function',
       signature: 'createUniqueId(): string',
       summary:
-        'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Use for `id`/`for`/`aria-*` attribute pairing in components.',
+        'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser. Use for `id`/`for`/`aria-*` attribute pairing in components.',
       example: `const LabeledInput = (props: { label: string }) => {
   const id = createUniqueId()
   return (
@@ -618,7 +617,7 @@ const merged = mergeProps(defaults, filtered)`,
       kind: 'component',
       signature: '<Portal target={element}>{children}</Portal>',
       summary:
-        'Render children into a DOM element outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved.',
+        'Render children into a DOM element or shadow root outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved.',
       example: `<Portal target={document.body}>
   <div class="modal-overlay">
     <div class="modal">Content</div>

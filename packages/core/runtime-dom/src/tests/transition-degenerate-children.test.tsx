@@ -15,6 +15,7 @@
  */
 import { h } from '@pyreon/core'
 import { batch, signal } from '@pyreon/reactivity'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Transition, TransitionGroup, mount } from '../index'
 
@@ -227,7 +228,7 @@ describe('<TransitionGroup> when the element-per-item contract is broken', () =>
       container,
     )
     await drain()
-    expect(() => items.set(['c', 'a', 'b'])).not.toThrow()
+    expectCleanUpdate(() => items.set(['c', 'a', 'b']))
     await drain()
     expect(container.textContent?.split('').sort().join(''), 'all three survive').toBe('abc')
     dispose()
@@ -243,7 +244,7 @@ describe('<TransitionGroup> when the element-per-item contract is broken', () =>
       container,
     )
     await drain()
-    expect(() => items.set(['b', 'a'])).not.toThrow()
+    expectCleanUpdate(() => items.set(['b', 'a']))
     await drain()
     expect(container.textContent?.split('').sort().join('')).toBe('ab')
     dispose()

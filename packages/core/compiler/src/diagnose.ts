@@ -597,7 +597,7 @@ try { load() } catch (err) { return <p>{err.message}</p> }`,
       /(Show|Switch|Match|conditional|reactive (child|boundary|branch))[^\n]{0,80}(stale|stopped? updating|not (re-?)?updating|frozen|pinned)|(stale|stopped? updating|frozen)[^\n]{0,80}(inside|within|under) (a )?<?(Show|Switch|Match)/i,
     diagnose: () => ({
       cause:
-        "A reactive boundary (`<Show>` / `<Switch>` / any `{() => …}` that mounts a subtree) re-runs whenever ITS OWN accessor's dependencies change, even when the resulting value is unchanged — `when={() => selected() !== undefined}` re-runs on every `selected` change while staying `true`. Two things can make the child go stale there. (1) On @pyreon/runtime-dom BEFORE the identity-skip release, the boundary tore down and re-mounted on every such re-run; a component's sole child is `_lc`-memoized, so the accessor returned the SAME compiled `_tpl` item whose DOM and bindings were built once — the teardown disposed the bindings and the remount re-inserted the same element without rebuilding them, leaving one live node permanently stale with no warning. (2) On current versions the boundary SKIPS re-mounting when the accessor returns the value it already mounted, so an accessor that returns the same object after mutating it IN PLACE (`items.push(x); return items`) is correctly seen as unchanged and nothing re-renders.",
+        "A reactive boundary (`<Show>` / `<Switch>` / any `{() => …}` that mounts a subtree) re-runs whenever ITS OWN accessor's dependencies change, even when the resulting value is unchanged — `when={() => selected() !== undefined}` re-runs on every `selected` change while staying `true`. Two things can make the child go stale there. (1) On @pyreon/runtime-dom BEFORE the identity-skip release, the boundary tore down and re-mounted on every such re-run, and put the SAME compiled element back, whose bindings the teardown had ended: one node on the page, permanently stale, with no warning. (2) On current versions the boundary SKIPS re-mounting when the accessor returns the value it already mounted, so an accessor that returns the same object after mutating it IN PLACE (`items.push(x); return items`) is correctly seen as unchanged and nothing re-renders.",
       fix: 'For (1), upgrade @pyreon/runtime-dom. For (2), return a NEW value rather than mutating: `return [...items, x]`, or drive the list from a signal (`items.set([...items(), x])`) — mutation-in-place is invisible to every identity-based check in the framework, not just this one. If the child genuinely must rebuild on each re-run, give the accessor a value that differs per run rather than relying on the boundary to rebuild an unchanged one.',
       fixCode:
         '// mutating in place is invisible to the boundary\n// items.push(next); return items\n\n// return a new value instead\nreturn [...items, next]',
@@ -2075,13 +2075,13 @@ mount(() => <RouterProvider router={router}><App /></RouterProvider>, root)`,
     }),
   },
   {
-    // The batch flush drops queued effects after 32 passes. Emitted in BOTH dev
+    // The batch flush drops queued effects after 64 passes. Emitted in BOTH dev
     // and prod (a silently-inconsistent reactive graph is worse than a log), so
     // users hit this string in production builds too.
     pattern: /MAX_PASSES|batch effect flush exceeded/i,
     diagnose: () => ({
       cause:
-        'An effect re-enqueued itself for more than 32 batch passes, so the flush gave up and DROPPED the remaining queued effects — some ran, some did not, leaving the reactive graph inconsistent. The usual cause is an effect that WRITES a signal it also READS, with no guard: the write re-dirties the effect, which re-runs, which writes again. A computed whose body writes a signal, or two effects that write each other’s dependencies, produce the same cycle.',
+        'An effect re-enqueued itself for more than 64 batch passes, so the flush gave up and DROPPED the remaining queued effects — some ran, some did not, leaving the reactive graph inconsistent. The usual cause is an effect that WRITES a signal it also READS, with no guard: the write re-dirties the effect, which re-runs, which writes again. A computed whose body writes a signal, or two effects that write each other’s dependencies, produce the same cycle.',
       fix: 'Break the read-write cycle. If the effect only DERIVES a value, use `computed()` (pure, never re-enqueues) instead. If it must write, either read the dependency with `.peek()` (reads without subscribing) or guard the write so it cannot re-trigger. For two effects that feed each other, collapse them into one or make one direction `.peek()`.',
       fixCode: `// BAD — writes a signal it also reads, so it re-enqueues until MAX_PASSES:
 effect(() => { count.set(count() + 1) })
@@ -2813,6 +2813,17 @@ const geometry = () => props.shape
     }),
   },
   {
+    // The dev hint of `hintInputLimits` in @pyreon/runtime-dom's props.ts.
+    pattern: /An <input type="range"> shows .* because its limits changed after its value was written/,
+    diagnose: () => ({
+      cause:
+        "A range cuts its value to `min`, `max` and `step` at the moment it is written, and it ends at 100 until it has another `max`. This field got its value first and its limits later, so the browser cut the value and the wider limits do not bring it back. Pyreon writes the value again after each limit, but only in an app that has asked for it: the compiler does that when it sees `type=\"range\"` on the element. It cannot see a type that comes from a spread, from `h()` or from a compat package.",
+      fix: 'Write `type="range"` on the `<input>` itself, next to the spread. For a field that the compiler does not see, call `trackInputLimits()` once when the app starts.',
+      fixCode:
+        "<input type=\"range\" {...field} max={max()} />\n\n// with h() or a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
+    }),
+  },
+  {
     // zero's `<Script>`: the URL guard refused `src`, reported through `onError`.
     pattern: /<Script> did not load/,
     diagnose: () => ({
@@ -2839,7 +2850,7 @@ const geometry = () => props.shape
     pattern:
       /Can't find variable: (_(?:tpl|bind\w*|applyProps|set\w+|mount\w+|textSlot|fuse|lc|ssr\w*|esc\w*|rsCollapse\w*))/,
     diagnose: (m) => ({
-      cause: `Injected runtime helper \`${m[1]}\` is missing: runtime-dom/core is older than the compiler, a later transform removed its import, or an eval/new Function harness omitted it. Core owns \`_fuse\` and \`_lc\`. During hydration, surviving server markup can hide the failed client mount and its missing bindings.`,
+      cause: `Injected runtime helper \`${m[1]}\` is missing: runtime-dom/core is older than the compiler, a later transform removed its import, or an eval/new Function harness omitted it. Core owns \`_fuse\`. During hydration, surviving server markup can hide the failed client mount and its missing bindings.`,
       fix: "Use `pyreon info` to find version skew and `pyreon upgrade` to align packages. Preserve injected imports. In an eval harness, derive dependencies from emitted imports and assert that every name is provided, so a missing helper cannot leave tests checking only server DOM.",
       fixCode: `// harness: assert the deps cover the emit instead of discovering a gap
 const { code } = transformJSX(source, 'app.tsx')
@@ -3237,6 +3248,43 @@ export const collections = {
         "A route's `revalidate` export sets the route's runtime ISR window and the build-time revalidate manifest, and @pyreon/zero reads it from the route file's syntax tree at route scan, without running the module. Only a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c`) or `false` can be read that way, declared `const` in the route file itself (`export const revalidate = 60`, or `const revalidate = 60` exported through an export list). A reference to another constant, arithmetic, a call, a string, `true`, a negative number, `export let`/`var` or a re-export from another module is a build error naming the route.",
       fix: 'Inline the number in the route file: `export const revalidate = 3600` (`0` = never cached, `false` = cached until explicitly revalidated). To share one value across routes, put it in a routeRules glob or in `zero({ isr: { revalidate } })` instead of a constant.',
       fixCode: "// src/routes/blog/[slug].tsx\nexport const revalidate = 3600 // not TTL, not 60 * 60",
+    }),
+  },
+  {
+    // @pyreon/runtime-dom `warnPlaced` (dev only): a `TPL_PLACED` root inserted under a parent
+    // of another namespace than the one it was built in (#5285).
+    pattern: /A compiled <([a-z]+)>, a tag HTML shares with SVG, is inserted under a parent that takes (HTML|SVG|MathML) children, but it was already built as (HTML|SVG|MathML)/,
+    diagnose: (m) => ({
+      cause: `\`<${m[1]}>\` exists in HTML and in SVG, and an element cannot change its namespace. The component that returns this one was called as a function before the element had its place, so it was built as ${m[3]}, and its parent takes ${m[2]} children. The browser may not draw it or follow its link.`,
+      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable.',
+      fixCode: `// const label = Label({ to: '/docs' })   // built here, in no element
+<svg>
+  <Label to="/docs" />
+</svg>`,
+    }),
+  },
+  {
+    // Compiler warning `variable-read-once`: a component's `let`, or a property of
+    // an object or array it makes, is read as a plain value in its JSX and changes later.
+    pattern: /`([^`]+)` is read once here, so the (assignment|change) in line (\d+) does not reach the page/,
+    diagnose: (m) => ({
+      cause: `A component runs once, and a plain value in its JSX is taken in that run. \`${m[1]}\` is an ordinary variable, so nothing tells the page about the ${m[2]} in line ${m[3]}. Up to 0.59 the content of \`<Show>\` and other components read such a variable when it was mounted, so a value that was filled in before that did appear; from 0.60 it is the value of the line where the JSX stands, on every path (\`h()\` always worked this way).`,
+      fix: `Make \`${m[1]}\` a signal, or a store when it is an object or an array: then every later value reaches the page. If the content is mounted only after the ${m[2]}, a function in the JSX is enough, because it runs at the mount.`,
+      fixCode: `const ${m[1]} = signal('')\n${m[1]}.set('loaded') // where it was assigned\n\n<p>{${m[1]}()}</p>\n\n// or, for content that is mounted after the ${m[2]}\n<Show when={ready}><p>{() => ${m[1]}}</p></Show>`,
+      related: 'A property of an object that is not there yet (`{user.name}` with no `user`) is read when the content is mounted.',
+    }),
+  },
+  {
+    // Compiler warning `variable-read-late`: a component's variable is read by a live
+    // expression in its JSX, and has its last value by the time that is mounted.
+    pattern: /`([^`]+)` is read here when this content is mounted\. The (assignment|change) in line (\d+) has run by then/,
+    diagnose: (m) => ({
+      cause: `An expression with a call is a binding: it runs when its content is mounted, and again when a signal in it changes. \`${m[1]}\` is an ordinary variable, and the ${m[2]} in line ${m[3]} runs before that, so in a loop or a \`.map()\` every item shows the last value. An element without a key is built where its JSX stands in such a loop and is right. One with a key, the content of a component and the props of a component wait for their mount.`,
+      fix: 'Work the value out in a `const` above the JSX, one for each round, and show that.',
+      fixCode:
+        m[2] === 'change'
+          ? `const rows = items.map((item) => {\n  ${m[1]}.total += item.price\n  const total = format(${m[1]}.total)\n\n  return <li key={item.id}>{total}</li>\n})`
+          : `const rows = items.map((item) => {\n  ${m[1]}++\n  const number = ${m[1]}\n\n  return <li key={item.id}>{format(number)}</li>\n})`,
     }),
   },
   {

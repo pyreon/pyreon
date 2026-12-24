@@ -19,7 +19,10 @@
  * request via `@pyreon/runtime-server`'s AsyncLocalStorage provider) is the
  * correct, band-aid-free model there: `provide()` pushes a frame and the server
  * renderer pops it by length (`trimContextStack`) when the subtree finishes.
- * `useContext()` falls back to the stack whenever no owner is active.
+ * `useContext()` falls back to the stack whenever no owner is active. The one
+ * owner a server render has is a computed's: the renderer builds it from the
+ * frames at the computed's creation place (runtime-server's `frame-owner.ts`),
+ * so the computed resolves the same provider as in the browser.
  */
 
 import {

@@ -60,6 +60,10 @@ export function _runHooked<P extends object>(fn: ComponentFn<P>, props: P): VNod
   let hooks: LifecycleHooks = EMPTY_HOOKS
   try {
     vnode = fn(props)
+    // A compiled element that was a variable: built while the setup is open, so a hook
+    // in its JSX belongs to this component, as in the element it returns directly.
+    const late = vnode as { t?(): VNodeChild } | null
+    if (late?.t) vnode = late.t()
   } finally {
     const mine = _peekCurrentHooks()
     setCurrentHooks(prevHooks)

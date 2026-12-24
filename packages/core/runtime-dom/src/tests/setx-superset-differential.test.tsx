@@ -283,6 +283,19 @@ describe('_setStyle string → nullish flip clears — compiled ≡ h()', () => 
     cleanup()
   })
 
+  it('string style is replaced by an object style, both ways', () => {
+    const on = signal<string | Record<string, string>>('color: red; top: 0px')
+    const { container, cleanup } = hMount(h('div', { style: () => on() }))
+    const el = query(container, 'div')
+    on.set({ color: 'blue' })
+    expect(el.getAttribute('style')).toBe('color: blue;')
+    on.set('top: 1px')
+    expect(el.getAttribute('style')).toBe('top: 1px;')
+    on.set({ left: '2px' })
+    expect(el.getAttribute('style')).toBe('left: 2px;')
+    cleanup()
+  })
+
   it('string style is cleared on a nullish flip (compiled path)', () => {
     const on = signal<string | undefined>('color: red')
     const { code } = transformJSX(
@@ -489,11 +502,7 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
     }
   })
 
-  /**
-   * The name each path wrote for `name` on `<tag>`, or `null` for no attribute.
-   * The server writes a capital as a dash and the letter, so for a name with one
-   * only `null` or not is compared.
-   */
+  /** The name each path wrote for `name` on `<tag>`, or `null` for no attribute. */
   const written = async (tag: string, name: string): Promise<Record<string, string | null>> => {
     // The server's text is read as it is: happy-dom's parser drops names a browser keeps.
     const inMarkup = (html: string): string | null => /^<[\w-]+ ([^=>]+)="x"/.exec(html)?.[1] ?? null

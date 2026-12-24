@@ -643,15 +643,20 @@ test.describe('Reactive coverage → named bindings', () => {
   })
 
   test('the list follows interaction with the preview while recording', async ({ browser }) => {
-    // Toggle's render reads `on` itself, so a click re-mounts the preview —
-    // but its own `on` bindings are notified first, so they really fired.
+    // Toggle's render reads `on` itself, so a click re-mounts the preview: the
+    // switch is a new element, and its `on` bindings never update in place.
+    // (A click that does update one: binding-rows-live.test.ts.)
     const { page } = await open(browser, { path: '/?c=toggle&p=reactivity' })
     await page.getByTestId('coverage-toggle').click()
     const track = row(page, 'class ← on, mode, theme').first()
     await expect(track).toHaveAttribute('data-status', 'never')
-    await page.locator('[data-testid="canvas-preview"] label span').first().click()
-    await expect(track).toHaveAttribute('data-status', 'covered')
+    const before = await page.locator('[data-testid="canvas-preview"] label span').first().elementHandle()
+    await before!.click()
+    await expect(track).toHaveAttribute('data-status', 'rebuilt')
+    await expect(track.getByTestId('binding-fires')).toHaveText('0')
     await expect(track).toContainText('2 mounts')
+    await expect(track.getByTestId('binding-hint')).toContainText('Changing `on` re-mounts the preview')
+    expect(await before!.evaluate((el) => el.isConnected)).toBe(false)
   })
 
   test('keyboard: Record / Stop and the node disclosure are operable without a pointer', async ({ browser }) => {

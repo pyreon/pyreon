@@ -16,7 +16,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { query } from '@pyreon/test-utils'
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, renderEffect, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -25,7 +25,7 @@ import {
   _applyProps,
   _bindDirect,
   _bindProp,
-  _bindSpread,
+  _liveSpread,
   _bindText,
   _mountChild,
   _mountSlot,
@@ -64,7 +64,8 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _setClass,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _textSlot,
   _setChild,
@@ -75,7 +76,6 @@ const RUNTIME_DEPS = {
   _setProp,
   _setPropStatic,
   _fuse,
-  _lc,
   bindPolymorphicText,
   h,
   Fragment,

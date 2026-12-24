@@ -25,7 +25,7 @@
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { _fuse, _lc, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
+import { _fuse, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -36,7 +36,7 @@ import {
   _bindText,
   _bindProp,
   _mountChild,
-  _selectWait,
+  trackSelectOptions,
   _setValue,
   _mountSlot,
   _cond,
@@ -75,7 +75,7 @@ const RUNTIME_DEPS = {
   _setChild,
   _setChildAt,
   _mountChild,
-  _selectWait,
+  _$trackSelectOptions: trackSelectOptions,
   _setValue,
   _setHtml,
   bindPolymorphicText,
@@ -83,7 +83,6 @@ const RUNTIME_DEPS = {
   Fragment,
   For,
   Show,
-  _lc,
   _fuse,
   _rp,
   _rpd,

@@ -78,13 +78,13 @@ describe('analysis hardening — MAX_PASSES surfaces in production', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const s = signal(0)
     // An unguarded self-writing effect: reads `s`, writes `s+1` every run →
-    // re-enqueues itself forever → trips the MAX_PASSES(32) cap, which drops the
+    // re-enqueues itself forever → trips the MAX_PASSES(64) cap, which drops the
     // queue (terminating) and now ALSO errors in production.
     const e = effect(() => {
       const v = s()
       s.set(v + 1)
     })
-    // The cap dropped the queue, so this converges (no hang) after ~32 passes.
+    // The cap dropped the queue, so this converges (no hang) after ~64 passes.
     expect(spy).toHaveBeenCalled()
     expect(String(spy.mock.calls[0]?.[0])).toContain('MAX_PASSES')
     e.dispose()

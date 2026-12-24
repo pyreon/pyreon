@@ -51,6 +51,7 @@ test.describe('svelte-compat — real-app smoke', () => {
 
   test('multi-demo lifecycle smoke (no console errors)', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text()

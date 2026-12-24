@@ -362,7 +362,7 @@ const createStyledComponent = (
       // Fast `isDOM` when the user didn't pass `as` — reuses the closure-time
       // check. Only `typeof` is needed when `as` overrides the tag.
       const isDOM = finalTag === tag ? tagIsDOM : typeof finalTag === 'string'
-      const finalProps = buildProps(rawProps, staticClassName, isDOM, customFilter)
+      const finalProps = buildProps(rawProps, staticClassName, isDOM && finalTag, customFilter)
 
       return h(
         finalTag as string,
@@ -578,7 +578,7 @@ const createStyledComponent = (
       // `doResolve` may answer from `classCache` / `elClassCache` without
       // touching the sheet — mark the class used by THIS request either way.
       sheet.markUsed(className)
-      const finalProps = buildProps(rawProps, className, typeof finalTag === 'string', customFilter)
+      const finalProps = buildProps(rawProps, className, typeof finalTag === 'string' && finalTag, customFilter)
       // CPSE: surface the per-instance custom properties into the SSR style attr.
       if (pendingCpseVars) mergeCpseStyle(finalProps, pendingCpseVars)
 
@@ -622,7 +622,7 @@ const createStyledComponent = (
 
     // Initial class: computed (reactive) or direct resolve (static)
     const className = cssClass ? cssClass() : doResolve($rs, $rsState, theme)
-    const finalProps = buildProps(rawProps, className, isDOM, customFilter)
+    const finalProps = buildProps(rawProps, className, isDOM && finalTag, customFilter)
     // CPSE: surface the per-instance custom properties into the client style
     // attr (static / Element path only — `!cssClass` excludes the reactive
     // rocketstyle path, which stays classic).

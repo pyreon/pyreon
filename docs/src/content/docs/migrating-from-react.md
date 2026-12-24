@@ -67,6 +67,8 @@ There are no dependency arrays. `effect` and `computed` follow whatever they rea
 | `className="card"` | `class="card"`, or `class={{ card: true, open: open() }}` |
 | `htmlFor="email"` | `for="email"` |
 | `onChange` on a text field | `onInput`. `onChange` is the event of the browser: it comes when the field loses focus. |
+| `<select defaultValue="b">` | `<select value="b">`: a plain value is where it starts, and the user can change it |
+| `tabIndex`, `readOnly`, `autoComplete` | The same, or the HTML spelling: `tabindex`, `readonly`, `autocomplete` |
 | `{open && <Menu />}` | `{open() && <Menu />}` or `<Show when={open()}><Menu /></Show>` |
 | `{items.map((item) => <li key={item.id}>…</li>)}` | `<For each={items()} by={(item) => item.id}>{(item) => <li>…</li>}</For>` |
 | `style={{ color: 'red' }}` | The same, or text: `style="color: red"` |

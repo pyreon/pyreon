@@ -35,6 +35,7 @@
  */
 import MagicString from 'magic-string'
 import { parseSync } from 'oxc-parser'
+import { collectPatternNames, eachPatternIdentifier, unwrapTypeLayers } from './ast'
 import { detectPlain } from './plain'
 
 // oxc-parser's ESTree output is consumed untyped, matching plain.ts.
@@ -99,29 +100,7 @@ interface Candidate {
 /** Every name the file BINDS in any scope (declarations, params, imports, catch). */
 function collectAllBindingNames(program: N): Set<string> {
   const out = new Set<string>()
-  const pattern = (p: N): void => {
-    if (!p) return
-    switch (p.type) {
-      case 'Identifier':
-        out.add(p.name)
-        return
-      case 'ObjectPattern':
-        for (const prop of p.properties ?? []) pattern(prop.type === 'RestElement' ? prop.argument : prop.value)
-        return
-      case 'ArrayPattern':
-        for (const el of p.elements ?? []) pattern(el)
-        return
-      case 'RestElement':
-        pattern(p.argument)
-        return
-      case 'AssignmentPattern':
-        pattern(p.left)
-        return
-      case 'TSParameterProperty':
-        pattern(p.parameter)
-        return
-    }
-  }
+  const pattern = (p: N): void => collectPatternNames(p, out)
   const visit = (n: N): void => {
     if (!n || typeof n !== 'object') return
     if (Array.isArray(n)) {
@@ -278,29 +257,6 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
   /** The `export const …` declaration statement — ONLY its own declarators are exported. */
   let exportedDeclaration: N = null
 
-  function collectPatternNames(pat: N, into: Set<string>): void {
-    if (!pat) return
-    switch (pat.type) {
-      case 'Identifier':
-        into.add(pat.name)
-        break
-      case 'ObjectPattern':
-        for (const p of pat.properties ?? []) {
-          if (p.type === 'RestElement') collectPatternNames(p.argument, into)
-          else collectPatternNames(p.value ?? p.key, into)
-        }
-        break
-      case 'ArrayPattern':
-        for (const el of pat.elements ?? []) if (el) collectPatternNames(el, into)
-        break
-      case 'AssignmentPattern':
-        collectPatternNames(pat.left, into)
-        break
-      case 'RestElement':
-        collectPatternNames(pat.argument, into)
-        break
-    }
-  }
   const shadowPattern = (pat: N): void => {
     const names = new Set<string>()
     collectPatternNames(pat, names)
@@ -620,7 +576,7 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
         if (stmt.left?.type === 'VariableDeclaration') {
           for (const d of stmt.left.declarations ?? []) shadowPattern(d.id)
         } else if (stmt.left) {
-          walkExpr(stmt.left, false)
+          walkWriteTarget(stmt.left)
         }
         walkExpr(stmt.right, true)
         walkStmt(stmt.body)
@@ -741,6 +697,26 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
     }
   }
 
+  /**
+   * What an assignment, an update or a `for` head writes. A signal binding that is
+   * written stays as it is, in every form: `x = …`, `x! = …`, `[x] = …`, `{ x } = …`.
+   */
+  function walkWriteTarget(target: N): void {
+    eachPatternIdentifier(target, (id) => {
+      const c = lookup(id.name)
+      if (c) {
+        declineOf(
+          c,
+          'reassigned',
+          `\`${id.name}\` is reassigned — the binding does not hold the signal for its whole lifetime`,
+          id.start,
+        )
+      }
+    })
+    // A member target (`x().a = 1`) reads its object, a pattern its defaults.
+    if (unwrapTypeLayers(target)?.type !== 'Identifier') walkExpr(target, false)
+  }
+
   function walkExpr(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
     switch (node.type) {
@@ -814,24 +790,13 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
         handleMember(node)
         return
       case 'AssignmentExpression': {
-        const left = node.left
-        if (left?.type === 'Identifier') {
-          const c = lookup(left.name)
-          if (c) {
-            declineOf(
-              c,
-              'reassigned',
-              `\`${left.name}\` is reassigned — the binding does not hold the signal for its whole lifetime`,
-              left.start,
-            )
-          }
-        } else if (left) {
-          walkExpr(left, false)
-        }
+        walkWriteTarget(node.left)
         walkExpr(node.right, true)
         return
       }
       case 'UpdateExpression':
+        walkWriteTarget(node.argument)
+        return
       case 'UnaryExpression':
       case 'AwaitExpression':
       case 'YieldExpression':

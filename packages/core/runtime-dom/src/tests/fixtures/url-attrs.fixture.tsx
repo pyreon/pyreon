@@ -17,6 +17,16 @@ export const COMPILED_SITES = {
   'svg a href': (props) => <svg><a href={props.v()}>x</a></svg>,
 }
 
+/** The elements of `SPELLING_SITES`, in a template with every spelling that a template can hold. */
+export const COMPILED_SPELLINGS = {
+  'svg a': ({ v }) => <svg><a HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()}>x</a></svg>,
+  'svg image': ({ v }) => <svg><image HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()} /></svg>,
+  'svg use': ({ v }) => <svg><use HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()} /></svg>,
+  'svg animate': ({ v }) => <svg><animate HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()} /></svg>,
+  a: ({ v }) => <div><a HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()}>x</a></div>,
+  button: ({ v }) => <div><button HREF={v()} xlink:HREF={v()} formAction={v()} xlinkHref={v()} onLoad={() => v()}>x</button></div>,
+}
+
 /** Constants in the source, which the compiler may bake into the markup. One component each: a constant that keeps its element out of a template keeps the whole tree out. */
 export const LITERALS = {
   script: () => <div><a href="javascript:void 0">x</a></div>,

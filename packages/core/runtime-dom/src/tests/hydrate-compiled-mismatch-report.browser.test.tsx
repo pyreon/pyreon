@@ -23,7 +23,7 @@
  * h() walk already reported) reports its path as `slot > reactive > b` rather
  * than from the hydration root. The 13 agreement specs pass either way.
  */
-import { For, Fragment, _fuse, h } from '@pyreon/core'
+import { For, Fragment, _fuse, _wrapSpread, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import {
   _bindDirect,
@@ -61,6 +61,7 @@ const DEPS = {
   _setClass,
   _textSlot,
   _tpl,
+  _wrapSpread,
   bindPolymorphicText,
   For,
   Fragment,

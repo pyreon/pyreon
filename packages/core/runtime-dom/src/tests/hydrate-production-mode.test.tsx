@@ -11,7 +11,7 @@
  * gate was entered.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, _rp, For, Fragment, h } from '@pyreon/core'
+import { _fuse, _rp, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -21,7 +21,7 @@ import {
   _bindDirect,
   _bindProp,
   _bindText,
-  _bindSpread,
+  _liveSpread,
   _mountChild,
   _mountSlot,
   _cond,
@@ -52,7 +52,8 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _setClass,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _cond,
   _textSlot,
@@ -62,7 +63,6 @@ const RUNTIME_DEPS = {
   _setHtml,
   _setValue,
   _fuse,
-  _lc,
   _rp,
   bindPolymorphicText,
   h,

@@ -107,7 +107,7 @@ describe('a subscriber runs in its own request', () => {
     await Promise.all([anna.end(), ben.end()])
   })
 
-  it('its error reaches the request that writes only when it is its own', async () => {
+  it('its error reaches the patch of a request only when it is its own', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const cart = startupStore()
     const [anna, ben] = [await visit('anna'), await visit('ben')]
@@ -118,15 +118,15 @@ describe('a subscriber runs in its own request', () => {
     )
     const seen: string[] = []
     ben.run(() => cart.subscribe(() => seen.push(who())))
-    ben.run(() => cart.store.count.set(1))
+    ben.run(() => cart.patch({ count: 1 }))
     expect(seen).toEqual(['ben'])
     expect(error.mock.calls).toEqual([[expect.stringMatching(/^\[pyreon\]/i), new Error('the subscriber failed')]])
-    expect(() => anna.run(() => cart.store.count.set(2))).toThrow('the subscriber failed')
+    expect(() => anna.run(() => cart.patch({ count: 2 }))).toThrow('the subscriber failed')
     error.mockRestore()
     await Promise.all([anna.end(), ben.end()])
   })
 
-  it('a listener of startup runs in no request, and can refuse an action or a write', async () => {
+  it('a listener of startup runs in no request, and can refuse an action or a patch', async () => {
     const seen: string[] = []
     const refuse = (what: string) => () => {
       seen.push(`${what} in ${who()}`)
@@ -134,15 +134,15 @@ describe('a subscriber runs in its own request', () => {
     }
     const [actions, writes] = [startupStore(), startupStore()]
     actions.onAction(refuse('action'))
-    writes.subscribe(refuse('write'))
+    writes.subscribe(refuse('patch'))
     const anna = await visit('anna')
     anna.run(() => {
       expect(() => actions.store.add()).toThrow('action refused')
-      expect(() => writes.store.count.set(1)).toThrow('write refused')
+      expect(() => writes.patch({ count: 1 })).toThrow('patch refused')
       seen.push(`then ${who()}`)
     })
     expect(actions.store.count.peek()).toBe(0)
-    expect(seen).toEqual(['action in nobody', 'write in nobody', 'then anna'])
+    expect(seen).toEqual(['action in nobody', 'patch in nobody', 'then anna'])
     await anna.end()
   })
 

@@ -331,7 +331,27 @@ function NameField() {
 - A plain property of a store or of another object needs a function: `{() => state.count}`. Props are the exception.
 - `class` takes a string, an array or an object: `class={['field', tooLong() && 'invalid']}` or `class={{ field: true, invalid: tooLong() }}`.
 - `style` takes a string or an object. A number gets `px` where CSS needs a unit.
-- TypeScript knows the HTML and SVG elements, their attributes, the ARIA attributes and the type of `e.currentTarget`.
+- JSX knows every element and attribute of the HTML and SVG standards, in the spelling of the standard: `tabindex`, `readonly`, `colspan`, `viewBox`, `stroke-width`. Attributes copied from an HTML page or an SVG file need no renaming. TypeScript reports a misspelt name and a wrong value, such as `<div popover="hints">`.
+- Most HTML attributes also have a camelCase spelling, for example `tabIndex` and `readOnly`. Both mean the same, and so do `className` and `htmlFor`. A few have only the spelling of the standard: write `datetime` and `srcdoc`. SVG attributes have only the spelling of the standard.
+- An event handler gets the browser's own event, and `e.currentTarget` has the type of the element.
+- `data-*` and `aria-*` are accepted on every element.
+- A custom element (any tag with a dash) takes every attribute and property, because the element defines its own. Declare the element to have them checked:
+
+```tsx
+import type { PyreonHTMLAttributes } from '@pyreon/core'
+
+interface MyChartAttributes extends PyreonHTMLAttributes<HTMLElement> {
+  kind: 'bar' | 'line'
+}
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      'my-chart': MyChartAttributes
+    }
+  }
+}
+```
 
 ### Children in JSX
 
@@ -1300,7 +1320,7 @@ function Button(props: ButtonProps) {
 }
 ```
 
-On an HTML element, write the spread last and the children in braces, as here. Then a later change of a prop reaches the element. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
+The spread is last, so a prop of the caller wins over the same attribute here. A later change of a prop reaches the element wherever the spread stands. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
 
 ### mergeProps
 
@@ -1338,6 +1358,8 @@ function LabeledInput(props: { label: string }) {
   )
 }
 ```
+
+Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser.
 
 ### mapArray
 
@@ -1590,7 +1612,7 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="Switch/Match" type="component" signature={"Switch(props: { fallback?: VNodeChild; children?: VNodeChild }): VNode | null / Match(props: { when: unknown | (() => unknown); children?: VNodeChild }): VNode | null"} description="Renders the first Match whose `when` is truthy, or `fallback`." />
 
-<APICard name="Portal" type="component" signature="Portal(props: { target: Element; children: VNodeChild }): VNode" description="Renders its children into another element." />
+<APICard name="Portal" type="component" signature="Portal(props: { target: Element | ShadowRoot; children: VNodeChild }): VNode" description="Renders its children into another element." />
 
 <APICard name="Suspense" type="component" signature="Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode" description="Renders `fallback` while a lazy component below is loading." />
 

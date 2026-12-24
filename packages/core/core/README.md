@@ -208,7 +208,7 @@ function Button(props: ButtonProps) {
 
 `splitProps` and `mergeProps` copy property **descriptors** (not values), so getter-shaped reactive props survive. Plain `result[key] = source[key]` fires the getter at copy time and collapses reactivity — use these helpers instead.
 
-On an HTML element, put the spread last and the children in braces between the tags, as above. The attributes from a spread are read once when another attribute follows it, when a component is written inside the tag, and on a self-closing tag. Write the attributes that change by name there: `<input {...rest} value={props.value} />`.
+The attributes from a spread stay live wherever it stands. The last write of a name decides: with the spread last, as above, a prop of the caller wins.
 
 **`useControllableState`** is the controlled/uncontrolled pattern as one primitive — it lives here (not in `@pyreon/hooks`) because it's a props primitive with no lifecycle, used in the same breath as `splitProps`. `@pyreon/hooks` re-exports it for back-compat.
 

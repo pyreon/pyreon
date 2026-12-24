@@ -16,7 +16,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { query } from '@pyreon/test-utils'
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { NATIVE_MARK } from '@pyreon/core/internal'
 import { _bind, renderEffect, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
@@ -28,7 +28,7 @@ import {
   _bindDirect,
   _cond,
   _bindProp,
-  _bindSpread,
+  _liveSpread,
   _bindText,
   _mountChild,
   _mountSlot,
@@ -68,7 +68,8 @@ const RUNTIME_DEPS = {
   _setAttrStatic,
   _setClass,
   _setClassStatic,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _textSlot,
   _setChild,
@@ -80,7 +81,6 @@ const RUNTIME_DEPS = {
   _setProp,
   _setPropStatic,
   _fuse,
-  _lc,
   _dispose2,
   _dispose3,
   _dispose4,

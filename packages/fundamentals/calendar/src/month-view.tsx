@@ -63,15 +63,27 @@ export function usePointer<Meta>(root: () => HTMLElement | null, calendar: Calen
   })
 }
 
-/** Keep focus in a grid when the focused cell moves or the view changes: refocus the cell that is the cursor, if focus was inside. */
+/**
+ * Keep focus in a grid when the focused cell moves or the view changes: refocus the cell that is the cursor, if focus was inside.
+ *
+ * It must not matter whether the update that moves the cursor removes the focused cell before or after `follow` runs. Removing
+ * a focused cell sends `focusout` with no next target in some browsers, exactly like a click on empty space. So a `focusout`
+ * that names no target is judged when the update is over: `follow` still sees that the focus was inside, and a real leave
+ * counts right after its event.
+ */
 export function followCursor(root: () => HTMLElement | null, cellOf: () => string | null, track: () => unknown): void {
-  let inside = false
   onMount(() => {
     const el = root()
     if (el === null) return undefined
+    let mounted = true
+    let inside = false
+    // asked of the grid's own tree: in a shadow root `document.activeElement` is only the host
+    const hasFocus = (): boolean => el.contains((el.getRootNode() as Document | ShadowRoot).activeElement)
+    const focusIsElsewhere = (): boolean => document.activeElement !== null && document.activeElement !== document.body && !hasFocus()
     const enter = (): void => void (inside = true)
     const leave = (event: FocusEvent): void => {
-      if (!(event.relatedTarget instanceof Node) || !el.contains(event.relatedTarget)) inside = el.contains(document.activeElement) && document.hasFocus() ? true : false
+      if (event.relatedTarget instanceof Node) inside = el.contains(event.relatedTarget)
+      else queueMicrotask(() => void (inside = hasFocus() && document.hasFocus()))
     }
     // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- focus tracking on the grid element this component renders; removed in the cleanup
     el.addEventListener('focusin', enter)
@@ -83,12 +95,14 @@ export function followCursor(root: () => HTMLElement | null, cellOf: () => strin
       const selector = cellOf()
       if (!inside || selector === null) return
       queueMicrotask(() => {
+        if (!mounted || focusIsElsewhere()) return
         const cell = el.querySelector<HTMLElement>(selector)
         if (cell !== null && cell !== document.activeElement) cell.focus({ preventScroll: false })
       })
     })
 
     return () => {
+      mounted = false
       el.removeEventListener('focusin', enter)
       el.removeEventListener('focusout', leave)
       follow.dispose()

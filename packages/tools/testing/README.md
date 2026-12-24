@@ -44,6 +44,8 @@ await waitFor(() => expect(screen.getByText('Welcome')).toBeTruthy())
 export default { test: { setupFiles: ['@pyreon/testing/vitest'] } }
 ```
 
+With this file an error in a binding, a listener or an effect that nothing handles fails the test run, in happy-dom too. A test that expects one collects it with `setErrorHandler()` from `@pyreon/reactivity`.
+
 ```tsx
 import { renderHook } from '@pyreon/testing'
 

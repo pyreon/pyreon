@@ -12,6 +12,7 @@ import {
 } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import {
+  _ssrAttr,
   configureStoreIsolation,
   renderToStream,
   renderToString,
@@ -541,7 +542,7 @@ describe('concurrent SSR — context isolation', () => {
 
     results.forEach((html, i) => {
       // Async-component output is bracketed with async-hydrate sentinel markers.
-      expect(html).toBe(`<!--$pas--><span>id-${i}</span><!--$pae-->`)
+      expect(html).toBe(`<!--$pas1--><span>id-${i}</span><!--$pae-->`)
     })
   })
 })
@@ -720,15 +721,25 @@ describe('renderToString — class and style edge cases', () => {
     expect(html).toBe('<div></div>')
   })
 
+  test('className takes every value that class takes', async () => {
+    for (const value of [['a', { b: true, c: false }], { b: true }, 'a b', '', true, false, null]) {
+      const html = await renderToString(h('p', { class: value }))
+      expect(await renderToString(h('p', { className: value })), JSON.stringify(value)).toBe(html)
+      expect(_ssrAttr('p', 'className', value), JSON.stringify(value)).toBe(_ssrAttr('p', 'class', value))
+    }
+    expect(await renderToString(h('p', { className: ['a', { b: true, c: false }] }))).toBe('<p class="a b"></p>')
+  })
+
   test('renders className → class and htmlFor → for', async () => {
     const html = await renderToString(h('label', { className: 'lbl', htmlFor: 'inp' }))
     expect(html).toContain('class="lbl"')
     expect(html).toContain('for="inp"')
   })
 
-  test('renders camelCase props as kebab-case attributes', async () => {
-    const html = await renderToString(h('div', { dataTestId: 'val' }))
-    expect(html).toContain('data-test-id="val"')
+  test('lowercases a name that is in no standard, as setAttribute does', async () => {
+    for (const [prop, attr] of [['dataTestId', 'datatestid'], ['acceptTypes', 'accepttypes'], ['httpMethod', 'httpmethod'], ['TITLE', 'title']]) {
+      expect(await renderToString(h('my-upload', { [prop!]: 'val' }))).toBe(`<my-upload ${attr}="val"></my-upload>`)
+    }
   })
 
   // Standard HTML attrs that the spec defines as LOWERCASE-NO-DASH —

@@ -42,7 +42,9 @@ export function attachSuspenseBoundary(
       const parent = end.parentNode
       if (parent === null) return
       if (pending && offscreen === null) {
-        const frag = document.createDocumentFragment()
+        const frag: DocumentFragment & { _home?: Node } = document.createDocumentFragment()
+        // The renderer asks a parent for its children's namespace: this one's go back to `parent`.
+        frag._home = parent
         for (let n = start.nextSibling; n !== null && n !== end; ) {
           const next: ChildNode | null = n.nextSibling
           frag.appendChild(n)

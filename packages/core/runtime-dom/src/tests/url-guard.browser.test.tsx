@@ -9,10 +9,18 @@ import { h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
-import { HANDLER_NAME_CASES, IMAGE_VALUE_CASES, LINK_URL_PARTS, URL_SITES, URL_VALUE_CASES } from '@pyreon/test-utils/url-guard-cases'
+import {
+  HANDLER_NAME_CASES,
+  IMAGE_VALUE_CASES,
+  LINK_URL_PARTS,
+  NAME_SPELLINGS,
+  SPELLING_SITES,
+  URL_SITES,
+  URL_VALUE_CASES,
+} from '@pyreon/test-utils/url-guard-cases'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _applyProps, _setAttr, hydrateRoot, mount } from '../index'
-import { COMPILED_SITES, LITERALS, LITERALS_WRITTEN } from './fixtures/url-attrs.fixture'
+import { COMPILED_SITES, COMPILED_SPELLINGS, LITERALS, LITERALS_WRITTEN } from './fixtures/url-attrs.fixture'
 import { ELEMENT_REPLACING_PROPS, REPLACING_PROP_WRITES } from './replacing-prop-writes'
 
 beforeEach(() => {
@@ -204,6 +212,75 @@ describe('the handler-name guard in Chromium', () => {
       }
     })
   }
+})
+
+describe('a name in another case is judged like the attribute, in Chromium', () => {
+  for (const { tag, svg } of SPELLING_SITES) {
+    const site = `${svg ? 'svg ' : ''}${tag}`
+    const parse = (): HTMLElement => {
+      const container = document.createElement('div')
+      container.innerHTML = svg ? `<svg><${tag}></${tag}></svg>` : `<${tag}></${tag}>`
+
+      return container
+    }
+    const node = (name: string, value: unknown): VNodeChild => {
+      const el = h(tag, { [name]: value } as never)
+
+      return svg ? h('svg', null, el) : el
+    }
+    const writes: Record<string, (name: string, value: unknown) => Element> = {
+      'h()': (name, value) => mountDetached(node(name, value)),
+      'h(), a function': (name, value) => mountDetached(node(name, name === 'onLoad' ? value : () => value)),
+      _setAttr: (name, value) => {
+        const container = parse()
+        _setAttr(container.querySelector(tag) as Element, name, value)
+
+        return container
+      },
+      spread: (name, value) => {
+        const container = parse()
+        _applyProps(container.querySelector(tag) as Element, { [name]: value } as never)
+
+        return container
+      },
+      hydration: (name, value) => {
+        const container = parse()
+        hydrateRoot(container, node(name, value) as never)
+
+        return container
+      },
+    }
+
+    for (const [label, write] of Object.entries(writes)) {
+      it(`<${site}>, ${label}`, () => {
+        for (const { name, attr, url } of NAME_SPELLINGS) {
+          const names = (value: unknown): string[] => (write(name, value).querySelector(tag) as Element).getAttributeNames()
+          const written = attr === null ? [] : [attr]
+          expect(names('/ok'), name).toEqual(written)
+          expect(names('javascript:void 0'), name).toEqual(url ? [] : written)
+        }
+      })
+    }
+
+    it(`<${site}>, compiled, first value and update`, () => {
+      const v = signal('/ok')
+      const component = COMPILED_SPELLINGS[site as keyof typeof COMPILED_SPELLINGS]
+      const el = mountDetached(h(component as never, { v } as never)).querySelector(tag) as Element
+      const paths = NAME_SPELLINGS.flatMap(({ attr }) => attr ?? [])
+      const texts = NAME_SPELLINGS.flatMap(({ attr, url }) => (attr === null || url ? [] : attr))
+      expect(el.getAttributeNames().sort()).toEqual([...paths].sort())
+      v.set('javascript:void 0')
+      expect(el.getAttributeNames()).toEqual(texts)
+      const refused = mountDetached(h(component as never, { v } as never)).querySelector(tag) as Element
+      expect(refused.getAttributeNames()).toEqual(texts)
+    })
+  }
+
+  it('an address in capitals works on an SVG link like the lower-case one', () => {
+    const container = mountDetached(h('svg', null, h('a', { HREF: '/ok' } as never), h('a', { 'xlink:HREF': '/ok' } as never)))
+    const links = [...container.querySelectorAll('a')] as unknown as SVGAElement[]
+    expect(links.map((link) => link.href.baseVal)).toEqual(['/ok', '/ok'])
+  })
 })
 
 describe('a prop never replaces the element it is on, in Chromium', () => {

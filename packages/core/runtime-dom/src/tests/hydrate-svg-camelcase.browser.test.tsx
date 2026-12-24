@@ -20,8 +20,10 @@ import {
   CAMEL_SVG_TAGS,
   camelSvgRows,
   camelSvgTree,
+  SVG_ATTR_SSR,
   SVG_ROWS_DATA,
   SVG_ROWS_SSR,
+  svgAttrTree,
   type SvgRow,
 } from './_svg-camelcase-cases'
 
@@ -138,6 +140,27 @@ describe('hydrating camelCase SVG elements (real Chromium)', () => {
     expect([...host.querySelectorAll('clipPath')]).toEqual(clips)
     for (const g of grads) g.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(stops).toEqual([1, 2, 3])
+    dispose()
+  })
+
+  it.each(['real', 'unknown'] as const)('%s camelCase attributes: no mismatch, and one attribute for each that SVG reads', (kind) => {
+    const host = document.createElement('div')
+    host.innerHTML = SVG_ATTR_SSR[kind]
+    document.body.appendChild(host)
+    const before = [...host.querySelectorAll('*')]
+    const [svg, inner] = before as [SVGSVGElement, SVGElement]
+    const names = before.map((el) => el.getAttributeNames())
+    const mismatches = collectMismatches()
+    const live = signal('0 0 1 1')
+    const dispose = hydrateRoot(host, svgAttrTree(kind, live))
+    live.set('0 0 2 2')
+    expect(mismatches).toEqual([])
+    expect([...host.querySelectorAll('*')]).toEqual(before)
+    expect(svg.getAttributeNames()).toEqual(names[0])
+    expect(svg.viewBox.baseVal.width).toBe(2)
+    expect(inner.getAttributeNames().filter((name) => name.toLowerCase() === 'tabindex')).toEqual(['tabindex'])
+    // An HTML name keeps its case on an SVG element, where neither spelling means anything.
+    if (kind === 'real') expect(inner.getAttributeNames()).toEqual(names[1])
     dispose()
   })
 

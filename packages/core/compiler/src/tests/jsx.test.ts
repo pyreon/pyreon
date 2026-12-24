@@ -2,6 +2,8 @@ import { transformJSX, transformJSX_JS } from '../jsx'
 
 // Helper: transform and return the code string
 const t = (code: string) => transformJSX(code, 'input.tsx').code
+// A plain child of an element that is a value: read where the JSX stands, no binding. The element is built there too.
+const taken = (value: string) => `((__v0) => _tpl("<div></div>", (__root) => {\n  const __d0 = _setChild(__root, __v0);\n  return __d0\n}))(${value})`
 
 // ─── Children ────────────────────────────────────────────────────────────────
 
@@ -55,11 +57,11 @@ describe('JSX transform — children', () => {
   })
 
   test('does NOT wrap plain identifier (no call = not reactive)', () => {
-    expect(t('<div>{title}</div>')).not.toContain('() =>')
+    expect(t('<div>{title}</div>')).toContain(taken('title'))
   })
 
   test('does NOT wrap ternary without calls', () => {
-    expect(t('<div>{a ? b : c}</div>')).not.toContain('() =>')
+    expect(t('<div>{a ? b : c}</div>')).toContain(taken('a ? b : c'))
   })
 
   test('wraps ternary that contains a call', () => {
@@ -71,7 +73,7 @@ describe('JSX transform — children', () => {
   test('does NOT wrap logical expression without calls', () => {
     // Static element-conditional → routed through _mountSlot but mounted ONCE
     // (the slot arg is bare, NOT a reactive accessor).
-    const result = t('<div>{show && <span />}</div>')
+    const result = t('const App = () => <div>{show && <span />}</div>')
     expect(result).toContain('_mountSlot(show && <span />')
     expect(result).not.toContain('_mountSlot(() =>')
   })
@@ -140,7 +142,7 @@ describe('JSX transform — children', () => {
   })
 
   test('does NOT wrap member access without call', () => {
-    expect(t('<div>{obj.value}</div>')).not.toContain('() =>')
+    expect(t('<div>{obj.value}</div>')).toContain(taken('obj.value'))
   })
 
   test('wraps binary expression containing a call', () => {
@@ -150,7 +152,8 @@ describe('JSX transform — children', () => {
   })
 
   test('does NOT wrap binary expression without calls', () => {
-    expect(t('<div>{a + b}</div>')).not.toContain('() =>')
+    // A sum is text: nothing in it to clean up.
+    expect(t('<div>{a + b}</div>')).toContain('_setChild(__root, __v0);\n  return null\n}))(a + b)')
   })
 
   test('wraps tagged template expression', () => {
@@ -335,11 +338,10 @@ describe('JSX transform — component elements', () => {
     expect(result).not.toContain('_rp(() => "hi")')
   })
 
-  test('spread props on DOM elements are NOT wrapped (handled by template path)', () => {
+  test('spread props on a DOM element that keeps the h() path are wrapped too, as an element\'s', () => {
     const result = t('<div {...rest} class="x" />')
-    // DOM-element spreads go through the template path's _applyProps.
-    expect(result).toContain('{...rest}')
-    expect(result).not.toContain('_wrapSpread')
+    // `1`: an element takes plain accessors, not the branded ones of a component.
+    expect(result).toContain('{..._wrapSpread(rest, 1)}')
   })
 
   test('multiple spread sources on a component each get wrapped independently', () => {
@@ -358,16 +360,15 @@ describe('JSX transform — component elements', () => {
 // ─── Spread attributes ──────────────────────────────────────────────────────
 
 describe('JSX transform — spread attributes', () => {
-  test('spread props are left unchanged (not wrapped)', () => {
+  test('spread props are wrapped once, in place', () => {
     const result = t('<div {...props} />')
-    // Spread should remain as-is, no reactive wrapping
-    expect(result).toContain('{...props}')
+    expect(result).toContain('<div {..._wrapSpread(props, 1)} />')
     expect(result).not.toContain('() => ...props')
   })
 
-  test('spread with other props — only non-spread dynamic props get wrapped', () => {
+  test('spread with other props — each dynamic prop beside it becomes an accessor', () => {
     const result = t('<div {...props} class={cls()} />')
-    expect(result).toContain('{...props}')
+    expect(result).toContain('{..._wrapSpread(props, 1)}')
     expect(result).toContain('() => cls()')
   })
 })
@@ -700,7 +701,7 @@ describe('JSX transform — template emission', () => {
   })
 
   test('emits _tpl for root spread with _applyProps in bind', () => {
-    const result = t('<div {...props}><span /></div>')
+    const result = t('const App = () => <div {...props}><span /></div>')
     expect(result).toContain('_tpl(')
     expect(result).toContain('_applyProps(__root, props, 1)')
   })
@@ -740,13 +741,13 @@ describe('JSX transform — template emission', () => {
   })
 
   test('generates one-time set for static expression text', () => {
-    const result = t('<div><span>{label}</span></div>')
+    const result = t('const App = () => <div><span>{label}</span></div>')
     expect(result).toContain('_setChild(__e0, label)')
     expect(result).not.toContain('_bind(')
   })
 
   test('generates delegated event for common events', () => {
-    const result = t('<div><button onClick={handler}>click</button></div>')
+    const result = t('const App = () => <div><button onClick={handler}>click</button></div>')
     // click is delegated — uses expando property instead of addEventListener
     expect(result).toContain('__ev_click = handler')
   })
@@ -757,7 +758,7 @@ describe('JSX transform — template emission', () => {
   // never fired because `keyDown` is not a real DOM event name.
   // Same bug class affected `onMouseEnter`, `onMouseLeave`, etc.
   test('lowercases multi-word event names (onKeyDown → keydown — delegated)', () => {
-    const result = t('<div><input onKeyDown={handler} /></div>')
+    const result = t('const App = () => <div><input onKeyDown={handler} /></div>')
     // keydown IS in DELEGATED_EVENTS — must use the expando, not addEventListener.
     // Prior behavior: addEventListener("keyDown", ...) — wrong casing AND
     // wrong path (delegated check missed because case mismatched).
@@ -767,19 +768,19 @@ describe('JSX transform — template emission', () => {
   })
 
   test('lowercases multi-word event names (onMouseEnter → mouseenter — non-delegated)', () => {
-    const result = t('<div><span onMouseEnter={handler}>hi</span></div>')
+    const result = t('const App = () => <div><span onMouseEnter={handler}>hi</span></div>')
     // mouseenter is NOT delegated — must reach addEventListener with lowercase name
     expect(result).toContain('addEventListener("mouseenter", handler)')
     expect(result).not.toContain('"mouseEnter"')
   })
 
   test('lowercases multi-word event names for input change (onChange → change — delegated)', () => {
-    const result = t('<div><input onChange={handler} /></div>')
+    const result = t('const App = () => <div><input onChange={handler} /></div>')
     expect(result).toContain('__ev_change = handler')
   })
 
   test('lowercases multi-word event names with multiple capitals (onPointerLeave → pointerleave)', () => {
-    const result = t('<div><span onPointerLeave={handler}>hi</span></div>')
+    const result = t('const App = () => <div><span onPointerLeave={handler}>hi</span></div>')
     expect(result).toContain('addEventListener("pointerleave", handler)')
     expect(result).not.toContain('"pointerLeave"')
   })
@@ -817,39 +818,17 @@ describe('JSX transform — template emission', () => {
     // but <span><em> inside it has 2 elements
     const result = t('<Comp><span><em>text</em></span></Comp>')
     // The invariant this test protects: the templatized child is emitted as a
-    // JSX expression container, so it is a legal child position. As the SOLE
-    // child of a COMPONENT it is additionally made lazy (`_lc`) so the template
-    // is built when the component reads `props.children` rather than when the
-    // `jsx(Comp, …)` argument is evaluated — see `isSoleComponentChild`.
-    expect(result).toContain('{_lc(() => _tpl(')
-    expect(result).toContain('))}')
+    // JSX expression container, so it is a legal child position.
+    expect(result).toContain('{_tpl(')
+    expect(result).toContain(')}')
   })
 
-  test('a templatized child of a FRAGMENT parent stays eager (bare braces)', () => {
-    // Laziness is scoped to COMPONENT parents — nothing else has a body that
-    // runs after its children, so there is no ordering to fix and the emit must
-    // stay byte-identical to before.
-    const result = t('<><span><em>a</em></span></>')
-    expect(result).toContain('{_tpl(')
-    expect(result).not.toContain('_lc(')
-  })
-
-  test('a FRAGMENT between the component and the template stays eager', () => {
-    // A fragment breaks the "direct parent is a component" relationship — the
-    // same boundary both backends already apply to the expression-child wrap.
-    const result = t('<Comp><><span><em>a</em></span></></Comp>')
-    expect(result).toContain('{_tpl(')
-    expect(result).not.toContain('_lc(')
-  })
-
-  test('a component with MULTIPLE children stays eager', () => {
-    // Documented residual: with >1 child `props.children` is an ARRAY, and making
-    // it lazy would mean an array of thunks every structural consumer would have
-    // to unwrap. Left eager rather than half-done.
-    const result = t('<Comp><span><em>a</em></span><i><b>b</b></i></Comp>')
-    expect(result).toContain('{_tpl(')
-    expect(result).not.toContain('_lc(')
-  })
+  test.each(['<><span><em>a</em></span></>', '<Comp><><span><em>a</em></span></></Comp>', '<Comp><span><em>a</em></span><i><b>b</b></i></Comp>'])(
+    'a template needs no wrapper in any child position: %s',
+    (source) => {
+      expect(t(source)).toContain('{_tpl(')
+    },
+  )
 
   test('handles self-closing void elements in template', () => {
     const result = t('<div><br /><span>text</span></div>')
@@ -961,7 +940,7 @@ describe('JSX transform — template emission', () => {
 
   test('benchmark-like row structure', () => {
     const result = t(
-      '<tr class={cls()}><td class="id">{String(row.id)}</td><td>{row.label()}</td></tr>',
+      'const App = () => <tr class={cls()}><td class="id">{String(row.id)}</td><td>{row.label()}</td></tr>',
     )
     expect(result).toContain('_tpl(')
     // The second td carries the BAKED text placeholder (sole-dynamic-text
@@ -986,17 +965,17 @@ describe('JSX transform — template emission', () => {
     // Pure coercion globals (String/Number/Boolean) with non-signal args are
     // referentially transparent and route to emitStaticTextChild — saves the
     // _bind chain on every per-row template instantiation.
-    const result = t('const a = () => <td>{String(row.id)}</td>')
+    const result = t('const A = () => <td>{String(row.id)}</td>')
     expect(result).toContain('_setChild(__root, String(row.id))')
     expect(result).not.toContain('_bind')
   })
 
   test('PURE_COERCIONS: Number and Boolean route to static (parallel to String)', () => {
-    const num = t('const a = () => <td>{Number(row.value)}</td>')
+    const num = t('const A = () => <td>{Number(row.value)}</td>')
     expect(num).toContain('_setChild(__root, Number(row.value))')
     expect(num).not.toContain('_bind')
 
-    const bool = t('const a = () => <td>{Boolean(row.active)}</td>')
+    const bool = t('const A = () => <td>{Boolean(row.active)}</td>')
     expect(bool).toContain('_setChild(__root, Boolean(row.active))')
     expect(bool).not.toContain('_bind')
   })
@@ -1065,7 +1044,7 @@ describe('JSX transform — template emission', () => {
   })
 
   test('handles static expression in mixed children', () => {
-    const result = t('<div><span />{label}</div>')
+    const result = t('const App = () => <div><span />{label}</div>')
     expect(result).toContain('_tpl(')
     expect(result).toContain('firstChild')
     expect(result).toContain('_setChildAt(__root, __p0, label)')
@@ -1107,7 +1086,7 @@ describe('JSX transform — template emission', () => {
   })
 
   test('one-time set for non-class static expression attribute', () => {
-    const result = t('<div title={someVar}><span /></div>')
+    const result = t('const App = () => <div title={someVar}><span /></div>')
     // Generic attrs route through the runtime `_setAttr` normalizer (= applyAttrProp)
     // so a dynamic value gets null→removeAttribute / boolean-aria / boolean parity
     // with the h() path (was a raw setAttribute that ToString'd undefined → "undefined").
@@ -1124,7 +1103,7 @@ describe('JSX transform — template emission', () => {
   })
 
   test('ref attribute in template binds .current for object refs', () => {
-    const result = t('<div ref={myRef}><span /></div>')
+    const result = t('const App = () => <div ref={myRef}><span /></div>')
     // Object refs go through a runtime check (could also be a function)
     expect(result).toContain('myRef')
     // `_ref` applies it as the h() path does and returns its null-on-unmount disposer (#4390).
@@ -1142,7 +1121,7 @@ describe('JSX transform — template emission', () => {
     // (`mountElement`). Emitted first, a ref that cleared its element removed
     // the `<!>` placeholder `_setChildAt` then wrote against (a client mount
     // threw), and a static `_setChild` overwrote what the ref added.
-    const result = t('<p ref={a}><s ref={b} />{v}{() => vn}<i ref={c} /></p>')
+    const result = t('const App = () => <p ref={a}><s ref={b} />{v}{() => vn}<i ref={c} /></p>')
     const at = (s: string) => {
       const i = result.indexOf(s)
       expect(i, s).toBeGreaterThan(-1)
@@ -1162,7 +1141,7 @@ describe('JSX transform — template emission', () => {
 
   test('refs run after the template\'s attribute effects (#4764)', () => {
     // h() applies props before the ref, so a ref sees its computed class.
-    const result = t('<div ref={r} class={`a ${cls()}`} title={tip()}>{v}</div>')
+    const result = t('const App = () => <div ref={r} class={`a ${cls()}`} title={tip()}>{v}</div>')
     const ref = result.indexOf('_ref(__root, r)')
     expect(ref).toBeGreaterThan(-1)
     for (const s of ['_bind(', 'renderEffect(', '_bindDirect(']) {
@@ -1172,19 +1151,15 @@ describe('JSX transform — template emission', () => {
     expect(ref).toBeGreaterThan(result.indexOf('_setChild('))
   })
 
-  test('a spread\'s ref is deferred to the ref tail, static and dynamic (#4764)', () => {
-    const stat = t('<p {...p}><s />{v}</p>')
+  test('a spread\'s ref is deferred to the ref tail (#4764)', () => {
+    const stat = t('const App = () => <p {...p}><s />{v}</p>')
     expect(stat).toMatch(/const (__d\d+) = _applyProps\(__root, p, 1\)/)
     const sd = /const (__d\d+) = _applyProps/.exec(stat)![1]
     expect(stat.indexOf(`${sd}.r()`)).toBeGreaterThan(stat.indexOf('_setChildAt('))
-    const dyn = t('<p {...make()}><s />{v}</p>')
-    expect(dyn).toMatch(/const (__d\d+) = _bindSpread\(__root, \(\) => \(make\(\)\), 1\)/)
-    const dd = /const (__d\d+) = _bindSpread/.exec(dyn)![1]
-    expect(dyn.indexOf(`${dd}.r()`)).toBeGreaterThan(dyn.indexOf('_setChildAt('))
   })
 
   test('a ref runs after a deferred <select value> (#4764)', () => {
-    const result = t('<select ref={r} value={sel()}>{opts()}</select>')
+    const result = t('const App = () => <select ref={r} value={sel()}>{opts()}</select>')
     expect(result.indexOf('_ref(__root, r)')).toBeGreaterThan(result.indexOf('__root.value = v'))
   })
 
@@ -1270,7 +1245,7 @@ describe('JSX transform — template emission', () => {
   })
 
   test('adjacent static expressions fuse into one child set (no placeholders)', () => {
-    const result = t('<div><span>{label}{other}</span></div>')
+    const result = t('const App = () => <div><span>{label}{other}</span></div>')
     expect(result).toContain('_tpl("<div><span></span></div>"')
     expect(result).toContain('_fuse(label, other)')
     expect(result).not.toContain('__p0')
@@ -1412,7 +1387,7 @@ describe('JSX transform — one-time className set in template', () => {
     // old inline `.className = …` threw on real SVGElements.
     // `someVar` may hold an accessor, so it takes the static twin, which binds
     // a function live (#5182).
-    const result = t('<div class={someVar}><span /></div>')
+    const result = t('const App = () => <div class={someVar}><span /></div>')
     expect(result).toContain('_tpl(')
     expect(result).toContain('_setClassStatic(__root, someVar)')
     expect(result).toContain('import { _tpl, _setClassStatic } from "@pyreon/runtime-dom"')
@@ -1599,7 +1574,7 @@ describe('JSX transform — empty expression in DOM prop (non-template path)', (
     // class={/* comment */} has no expression → else branch at line 1799
     const result = t('<div {...props} class={/* comment */} />')
     expect(result).not.toContain('() =>')
-    expect(result).toContain('{...props}')
+    expect(result).toContain('{..._wrapSpread(props, 1)}')
   })
 })
 
@@ -1647,7 +1622,7 @@ describe('JSX transform — member expression tag names', () => {
 
 describe('JSX transform — template emission edge cases', () => {
   test('non-delegated event (onMouseEnter) uses addEventListener not delegation', () => {
-    const result = t('<div onMouseEnter={handler}><span /></div>')
+    const result = t('const App = () => <div onMouseEnter={handler}><span /></div>')
     expect(result).toContain('_tpl(')
     // mouseenter is NOT in DELEGATED_EVENTS → must use addEventListener.
     // The event name is the JSX attribute with the "on" prefix dropped
@@ -1665,7 +1640,7 @@ describe('JSX transform — template emission edge cases', () => {
   // attaching a listener the browser never fires. Proven broken in
   // real Chromium via `e2e/app.spec.ts:dbl-click button increments by 10`.
   test('onDoubleClick maps to dblclick (not doubleclick)', () => {
-    const result = t('<div onDoubleClick={handler}><span /></div>')
+    const result = t('const App = () => <div onDoubleClick={handler}><span /></div>')
     expect(result).toContain('_tpl(')
     expect(result).toContain('__ev_dblclick = handler')
     expect(result).not.toContain('doubleclick')
@@ -2834,7 +2809,7 @@ describe('JSX transform — DOM properties use property assignment', () => {
     // through `_setPropStatic`, which binds a function live and otherwise
     // delegates `value` on input/textarea to `_setValue`'s normalizer (the
     // property + one-time `defaultValue`). Still never an attribute.
-    const result = t('<div><input value={x.y} /></div>')
+    const result = t('const App = () => <div><input value={x.y} /></div>')
     expect(result).toContain('_setPropStatic(__e0, "value", x.y)')
     expect(result).not.toContain('setAttribute("value"')
   })
@@ -2850,12 +2825,12 @@ describe('JSX transform — DOM properties use property assignment', () => {
     expect(named).toContain('_setStyleOnce(__e0, f)')
     expect(named).toContain('_setHtmlStatic(__e0, f)')
     expect(named).not.toMatch(/import \{[^}]*\b_setClass\b/)
-    const never = t('<div><span title={`a${b}`} class={["a", b]} data-n={a + 1} data-c={c ? "x" : "y"} dangerouslySetInnerHTML={{ __html: h }} /></div>')
+    const never = t('const App = () => <div><span title={`a${b}`} class={["a", b]} data-n={a + 1} data-c={c ? "x" : "y"} dangerouslySetInnerHTML={{ __html: h }} /></div>')
     expect(never).not.toContain('Static(')
     expect(never).toContain('_setClass(__e0, ["a", b])')
     expect(never).toContain('_setAttr(__e0, "data-c", c ? "x" : "y")')
     // A conditional with a branch that may be a function takes the twin.
-    expect(t('<div><span title={c ? f : "x"} /></div>')).toContain('_setAttrStatic(__e0, "title", c ? f : "x")')
+    expect(t('const App = () => <div><span title={c ? f : "x"} /></div>')).toContain('_setAttrStatic(__e0, "title", c ? f : "x")')
   })
 
   test('value on a NON-input element writes the plain property (_setProp), not _setValue', () => {
@@ -2915,23 +2890,17 @@ describe('JSX transform — template combined _bind for complex expressions', ()
     expect(result).toContain('_setClass(')
   })
 
-  test('dynamic spread in template uses _bindSpread + captures its disposer', () => {
-    // A dynamic spread source can change shape, so it re-applies reactively —
-    // and its cleanup (reactive bindings + a spread `ref`) must be threaded
-    // into the mount lifecycle. `_bindSpread` encapsulates both; the compiler
-    // captures its disposer so the spread is torn down on unmount (was
-    // `_applyProps(...)` inside a `_bind` with the cleanup DISCARDED).
+  test('a live spread (a call) hands the whole element to _liveSpread', () => {
+    // The object can change its names, not only its values, so the runtime
+    // keeps the source as a thunk and reads it again when it changes.
     const result = t('<div {...getProps()}><span /></div>')
-    expect(result).toContain('_tpl(')
-    expect(result).toContain('_bindSpread(')
-    // Wrapped as a thunk so `_bindSpread` re-invokes it per reactive pass.
-    expect(result).toContain('() => (getProps())')
-    // Captured as a disposer + returned from the bind fn (not discarded).
-    expect(result).toMatch(/const __d\d = _bindSpread/)
+    expect(result).toContain('_liveSpread(<div _spread0={() => (getProps())}><span /></div>)')
+    expect(result).toContain('import { _liveSpread } from "@pyreon/runtime-dom"')
+    expect(result).not.toContain('_wrapSpread')
   })
 
   test('static (identifier) spread in template captures its _applyProps disposer', () => {
-    const result = t('<div {...props}><span /></div>')
+    const result = t('const App = () => <div {...props}><span /></div>')
     expect(result).toContain('_tpl(')
     // Applied ONCE at mount; disposer captured (was a bare `_applyProps(...)`
     // statement with `return null` — the cleanup discarded).
@@ -3156,7 +3125,7 @@ describe('JSX transform — template with key attribute on child element', () =>
   test('key attribute on child element is stripped in template', () => {
     // A nested key has no reader (its parent is a DOM element), so it is
     // dropped and the template stays.
-    const result = t('<div><span key="a">text</span></div>')
+    const result = t('const App = () => <div><span key="a">text</span></div>')
     expect(result).toContain('_tpl("<div><span>text</span></div>", () => null)')
   })
 })
@@ -3364,7 +3333,7 @@ describe('JSX transform — additional branch coverage paths', () => {
 
   test('template with event + ref + dynamic attr + text child', () => {
     const result = t(
-      '<div ref={myRef} onClick={handler} class={cls()} title="static">{text()}</div>',
+      'const App = () => <div ref={myRef} onClick={handler} class={cls()} title="static">{text()}</div>',
     )
     expect(result).toContain('_tpl(')
     expect(result).toContain('myRef')
@@ -3374,7 +3343,7 @@ describe('JSX transform — additional branch coverage paths', () => {
   })
 
   test('template with non-delegated event using addEventListener', () => {
-    const result = t('<div onScroll={handler}><span /></div>')
+    const result = t('const App = () => <div onScroll={handler}><span /></div>')
     expect(result).toContain('addEventListener("scroll", handler)')
     expect(result).not.toContain('__ev_')
   })
@@ -3430,7 +3399,7 @@ describe('JSX transform — additional branch coverage paths', () => {
   })
 
   test('template with static spread on root and dynamic inner attr', () => {
-    const result = t('<div {...staticProps}><span class={cls()}>text</span></div>')
+    const result = t('const App = () => <div {...staticProps}><span class={cls()}>text</span></div>')
     expect(result).toContain('_tpl(')
     expect(result).toContain('_applyProps')
     expect(result).toContain('_bindDirect(cls,')
@@ -3442,7 +3411,7 @@ describe('JSX transform — additional branch coverage paths', () => {
   })
 
   test('ternary in template attribute without signal', () => {
-    const result = t('<div class={x ? "a" : "b"}><span /></div>')
+    const result = t('const App = () => <div class={x ? "a" : "b"}><span /></div>')
     // No calls — not dynamic; still routed through the `_setClass` setter
     expect(result).toContain('_setClass(__root, x ? "a" : "b")')
   })

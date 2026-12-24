@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { _pp, _rp, Fragment } from '@pyreon/core'
+import { _pp, _rp, _wrapSpread, Fragment } from '@pyreon/core'
 import { jsx, jsxs } from '@pyreon/core/jsx-runtime'
 import { render } from '@pyreon/document'
 import { signal } from '@pyreon/reactivity'
+import { _lateNode, _liveSpread } from '@pyreon/runtime-dom'
 import { transformSync } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 import * as primitives from '../index'
@@ -93,9 +94,9 @@ export function Report(props) {
 }
 `
 
-/** Compile `SOURCE` exactly as a Vite app does and return the `Report` component. */
-function compileReport(): (props: Record<string, unknown>) => unknown {
-  const pyreon = transformJSX_JS(SOURCE, 'report.tsx', {}).code
+/** Compile `source` exactly as a Vite app does and return the `Report` component. */
+function compileReport(source = SOURCE): (props: Record<string, unknown>) => unknown {
+  const pyreon = transformJSX_JS(source, 'report.tsx', {}).code
   const lowered = transformSync(pyreon, {
     loader: 'jsx',
     jsx: 'automatic',
@@ -107,7 +108,7 @@ function compileReport(): (props: Record<string, unknown>) => unknown {
   const body = lowered
     .replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];?$/gm, '')
     .replace(/^export\s+/gm, '')
-  const scope: Record<string, unknown> = { ...primitives, _pp, _rp, jsx, jsxs, Fragment }
+  const scope: Record<string, unknown> = { ...primitives, _lateNode, _liveSpread, _pp, _rp, _wrapSpread, jsx, jsxs, Fragment }
   const names = Object.keys(scope)
   // oxlint-disable-next-line no-new-func
   return new Function(...names, `${body}\nreturn Report`)(...names.map((n) => scope[n]))
@@ -176,6 +177,28 @@ describe('extractDocNode — JSX templates through the real compiler + automatic
     expect(kids[5]!.children).toEqual(['first sibling'])
     expect(kids[6]!.children).toEqual(['second sibling'])
     expect(kids[7]).toMatchObject({ props: { href: props.href }, children: ['Read more'] })
+  })
+
+  it('extracts what is in an element, with a spread and without', () => {
+    const source = `export function Report(props) {
+      const rest = { class: 'a' }
+      return (
+        <DocDocument title="T">
+          <DocPage>
+            <DocText>First</DocText>
+            <div><DocText>In a div</DocText></div>
+            <div {...rest} id="b"><DocText>With a spread</DocText></div>
+            <div {...props.attrs()}>{props.rows.map((row) => <DocText>{row}</DocText>)}</div>
+          </DocPage>
+        </DocDocument>
+      )
+    }`
+    expect(transformJSX_JS(source, 'report.tsx', {}).code).toContain('_lateNode(')
+    const report = compileReport(source)
+    const page = extractDocNode(() => report({ attrs: () => ({ class: 'b' }), rows: ['a row'] })).children[0] as unknown as Node
+    expect(page.children).toMatchObject(
+      ['First', 'In a div', 'With a spread', 'a row'].map((text) => ({ type: 'text', children: [text] })),
+    )
   })
 
   it('signal-backed (getter) props reach the primitives as live VALUES, not thunks', () => {

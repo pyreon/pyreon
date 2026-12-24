@@ -43,6 +43,7 @@ import { waitForHydration } from './hydration-barrier'
 test.describe('ui-showcase — page renders', () => {
   test('home page renders without console errors', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(msg.text())
     })
@@ -230,6 +231,7 @@ test.describe('ui-showcase — SSR + hydration', () => {
 
   test('no console errors during hydration on Button page', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(msg.text())
     })

@@ -11,7 +11,15 @@ import { Fragment, h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import * as server from '@pyreon/runtime-server'
-import { HANDLER_NAME_CASES, IMAGE_VALUE_CASES, LINK_URL_PARTS, URL_SITES, URL_VALUE_CASES } from '@pyreon/test-utils/url-guard-cases'
+import {
+  HANDLER_NAME_CASES,
+  IMAGE_VALUE_CASES,
+  LINK_URL_PARTS,
+  NAME_SPELLINGS,
+  SPELLING_SITES,
+  URL_SITES,
+  URL_VALUE_CASES,
+} from '@pyreon/test-utils/url-guard-cases'
 import type { UrlSite, UrlValueCase } from '@pyreon/test-utils/url-guard-cases'
 import { transformSync } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -117,6 +125,41 @@ describe('one handler-name guard for the server and the client', () => {
   }
 })
 
+/** The names of the attributes on the first `<tag>` of `html`. */
+function namesIn(html: string, tag: string): string[] {
+  const attrs = new RegExp(`<${tag}((?:\\s+[^\\s=>]+(?:="[^"]*")?)*)`).exec(html)?.[1] ?? ''
+
+  return [...attrs.matchAll(/([^\s=]+)(?:="[^"]*")?/g)].map(([, name]) => name as string)
+}
+
+describe('a name in another case is judged like the attribute, by every sink', () => {
+  for (const { tag, svg } of SPELLING_SITES) {
+    it.each(NAME_SPELLINGS)(`${svg ? 'svg ' : ''}<${tag} $name>`, async ({ name, attr, url }) => {
+      const sinks: Record<string, (value: unknown) => string[] | Promise<string[]>> = {
+        'server h()': async (value) => namesIn(await server.renderToString(vnode({ tag, prop: name, attr: '', ...(svg && { svg }) }, value) as never), tag),
+        'server compiled': (value) => namesIn(`<${tag}${server._ssrAttr(tag, name, value)}>`, tag),
+        'client h()': (value) => {
+          const container = document.createElement('div')
+          mount(vnode({ tag, prop: name, attr: '', ...(svg && { svg }) }, value), container)
+
+          return (container.querySelector(tag) as Element).getAttributeNames()
+        },
+        'client compiled': (value) => {
+          const el = svg ? document.createElementNS(SVG_NS, tag) : document.createElement(tag)
+          _setAttr(el, name, value)
+
+          return el.getAttributeNames()
+        },
+      }
+      for (const [sink, write] of Object.entries(sinks)) {
+        const written = await write('/ok')
+        expect(written, sink).toEqual(attr === null ? [] : [attr])
+        expect(await write('javascript:void 0'), sink).toEqual(url ? [] : written)
+      }
+    })
+  }
+})
+
 describe('one state gives one result', () => {
   it('a URL that becomes a refused one is absent, like in the server markup for that state', async () => {
     const href = signal<unknown>('/before')
@@ -163,18 +206,21 @@ describe('one state gives one result', () => {
     expect(fn).not.toHaveBeenCalled()
   })
 
-  it('a handler behind a getter is attached, not read at every event', () => {
-    const clicked = vi.fn()
-    const read = vi.fn(() => clicked)
-    const props = Object.defineProperty({}, 'onClick', { get: read, enumerable: true, configurable: true })
+  it('a handler behind a getter is attached once and calls the current one', () => {
+    const [first, second] = [vi.fn(), vi.fn()]
+    let current: unknown = first
+    const props = Object.defineProperty({}, 'onClick', { get: () => current, enumerable: true, configurable: true })
     const container = document.createElement('div')
     document.body.append(container)
     mount(h('button', props as never), container)
-    const reads = read.mock.calls.length
-    container.querySelector('button')!.click()
+    const button = container.querySelector('button')!
+    button.click()
+    current = second
+    button.click()
+    current = undefined
+    button.click()
     container.remove()
-    expect(clicked).toHaveBeenCalledTimes(1)
-    expect(read).toHaveBeenCalledTimes(reads)
+    expect([first.mock.calls.length, second.mock.calls.length]).toEqual([1, 1])
   })
 })
 
@@ -249,9 +295,10 @@ describe('compiled server output, from the source the browser test mounts', () =
       'h',
       'Fragment',
       ...helpers.map(([name]) => name),
-      `${lowered}\nreturn { COMPILED_SITES, LITERALS, LITERALS_WRITTEN }`,
+      `${lowered}\nreturn { COMPILED_SITES, COMPILED_SPELLINGS, LITERALS, LITERALS_WRITTEN }`,
     )(h, Fragment, ...helpers.map(([, value]) => value)) as {
       COMPILED_SITES: Record<string, (props: { v: () => unknown }) => unknown>
+      COMPILED_SPELLINGS: Record<string, (props: { v: () => unknown }) => unknown>
       LITERALS: Record<string, () => unknown>
       LITERALS_WRITTEN: Record<string, string | null>
     }
@@ -265,6 +312,17 @@ describe('compiled server output, from the source the browser test mounts', () =
           expect(attrIn(html, attr), `${name} on ${site}`).toBe(written)
           if (conversions !== null) expect(conversions(), `${name} on ${site}, conversions`).toBe(1)
         }
+      }
+    })
+
+    it(`${backend}: every spelling`, async () => {
+      const attributes = NAME_SPELLINGS.flatMap(({ attr }) => attr ?? [])
+      for (const [site, component] of Object.entries(fixture.COMPILED_SPELLINGS)) {
+        const tag = site.split(' ').at(-1) as string
+        const names = async (value: string): Promise<string[]> =>
+          namesIn(await server.renderToString(h(component as never, { v: () => value } as never)), tag)
+        expect(await names('/ok'), site).toEqual(attributes)
+        expect(await names('javascript:void 0'), site).toEqual(['xlinkhref'])
       }
     })
 

@@ -3,8 +3,9 @@
 // the fix → the spec fails with the stated symptom).
 
 import { h } from '@pyreon/core'
+import { _bind, setErrorHandler } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FormState } from '../index'
 import { Form, Submit, useField, useForm, useWatch } from '../index'
 
@@ -392,6 +393,51 @@ describe('useWatch(form) sees fields registered after the watch', () => {
     expect(all()).toEqual({ a: 1, b: 3 })
     form.unregisterField('a')
     expect(all()).toEqual({ b: 3 })
+  })
+})
+
+describe('an error of the page is not an error of the form', () => {
+  const told: string[] = []
+  let ends: (() => void)[] = []
+
+  beforeEach(() => {
+    told.length = 0
+    setErrorHandler((err) => told.push((err as Error).message))
+  })
+
+  afterEach(() => {
+    for (const end of ends) end()
+    ends = []
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+  })
+
+  it('a submit that worked stays successful when a binding that shows it throws', async () => {
+    const onSubmit = vi.fn()
+    const form = useForm({ initialValues: { a: 1 }, onSubmit })
+    ends.push(
+      _bind(() => {
+        if (form.isSubmitSuccessful()) throw new Error('page')
+      }),
+    )
+    await form.handleSubmit({ rethrow: true })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(form.isSubmitSuccessful()).toBe(true)
+    expect(form.submitError()).toBeUndefined()
+    expect(told).toEqual(['page'])
+  })
+
+  it('a field keeps the message of its validator when a binding that shows it throws', async () => {
+    const form = useForm({ initialValues: { a: '' }, validators: { a: () => 'Required' }, onSubmit: () => {} })
+    ends.push(
+      _bind(() => {
+        if (form.fields.a.error()) throw new Error('page')
+      }),
+    )
+    form.fields.a.setTouched()
+    await form.handleSubmit()
+    expect(form.fields.a.error()).toBe('Required')
+    expect(form.submitError()).toBeUndefined()
+    expect(told).toEqual(['page'])
   })
 })
 

@@ -60,7 +60,7 @@ interface VNodeLike {
 
 /**
  * Resolve a component's props the way the mount pipeline does before calling
- * it: compiler-emitted `_rp`/`_lc` thunks (branded `REACTIVE_PROP`) become
+ * it: compiler-emitted `_rp` thunks (branded `REACTIVE_PROP`) become
  * their value — a document render is a one-shot snapshot — and h()-style rest
  * children are merged into `props.children` (one child → the child itself).
  */

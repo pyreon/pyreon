@@ -1070,7 +1070,7 @@ fn target_identifier<'b, 'a>(t: &'b AssignmentTarget<'a>) -> Option<&'b Identifi
     t.as_simple_assignment_target().and_then(simple_target_identifier)
 }
 
-fn simple_target_identifier<'b, 'a>(t: &'b SimpleAssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
+pub(crate) fn simple_target_identifier<'b, 'a>(t: &'b SimpleAssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
     let mut e = match t {
         SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => return Some(id),
         SimpleAssignmentTarget::TSAsExpression(x) => &x.expression,

@@ -7,11 +7,11 @@
  * `null.name`, and a binding reading the test never runs with the value that
  * removes it.
  *
- * Main's `_mountSlot` accessor built the branch INSIDE its own run, after its
- * read of the test, so a client mount there ran the inner binding first and
- * threw (pinned below against main's recorded emit). An earlier head of #5041
- * adopted the hydrated branch before the boundary subscribed and threw after
- * hydration.
+ * Since content waits for its owner (`owner-first.test.tsx`), a boundary that
+ * subscribed late would be safe too: `_mountSlot`, whose accessor builds the
+ * branch inside its own run, used to run the inner binding first and throw, and
+ * no longer does (pinned below). The order still saves the waiting on every
+ * flip, so `boundaryFirst` checks it directly.
  *
  * Real source through each compiler backend; SSR through the compiled SSR emit.
  */
@@ -59,6 +59,17 @@ function evalApp(out: string, S: Record<string, unknown>): () => unknown {
   const scope = { ...RUNTIME, S }
 
   return new Function(...Object.keys(scope), `${body}\nreturn App`)(...Object.values(scope)) as () => unknown
+}
+
+/**
+ * Is the first subscriber of `source` the boundary's effect? Only an `effect()`
+ * carries `_o`, its owner; a binding of the branch does not.
+ */
+function boundaryFirst(source: unknown): boolean {
+  const s = source as { _s1: object | null; _s: Set<object> | object | null }
+  const first = s._s1 ?? (s._s instanceof Set ? [...s._s][0] : s._s)
+
+  return first !== null && '_o' in (first as object)
 }
 
 const strip = (html: string) => html.replace(/<!--[^>]*-->/g, '')
@@ -120,11 +131,13 @@ for (const [name, compile] of backends) {
           const { host, out } = await mountOrHydrate(compile, shape('<b>{S.user().name}</b>'), { user }, mode)
           expect(out).toContain('_cond(')
           expect(strip(host.innerHTML)).toContain('<b>a</b>')
+          expect(boundaryFirst(user), 'the boundary subscribed first').toBe(true)
           expect(errorsOf(() => user.set(null))).toEqual([])
           expect(strip(host.innerHTML)).toBe(none)
           // flip back and again: the rebuilt branch follows the same order
           expect(errorsOf(() => user.set({ name: 'b' }))).toEqual([])
           expect(strip(host.innerHTML)).toContain('<b>b</b>')
+          expect(boundaryFirst(user), 'and again after a flip').toBe(true)
           expect(errorsOf(() => user.set(null))).toEqual([])
           expect(strip(host.innerHTML)).toBe(none)
         })
@@ -180,11 +193,11 @@ for (const [name, compile] of backends) {
   })
 }
 
-// Main's emit for the sole ternary shape (3576a949ab's compiler, recorded):
-// `_mountSlot`'s accessor builds the branch inside its own run, so the inner
-// binding subscribes to `user` too, runs first on the flip, and throws. This
-// pins what #5041 fixes on the CLIENT mount; `mountReactive` is unchanged.
-const MAIN_EMIT = `const App = () => _tpl("<div><!></div>", (__root) => {
+// The emit for the sole ternary shape before `_cond` (3576a949ab's compiler,
+// recorded), which every shape `_cond` refuses still gets: `_mountSlot`'s
+// accessor builds the branch inside its own run, so the inner binding subscribes
+// to `user` first and is queued first. It threw until content waited for its owner.
+const SLOT_EMIT = `const App = () => _tpl("<div><!></div>", (__root) => {
   const __p0 = __root.firstChild;
   const __d0 = _mountSlot(() => (S.user() ? _tpl("<b> </b>", (__root) => {
   const __t0 = __root.firstChild;
@@ -194,13 +207,14 @@ const MAIN_EMIT = `const App = () => _tpl("<div><!></div>", (__root) => {
   return __d0
 })`
 
-describe("main's _mountSlot emit of the same shape (the client-mount bug this fixes)", () => {
-  it('throws reading null.name on the flip', () => {
+describe('the _mountSlot emit of the same shape', () => {
+  it('queues the inner binding first, and still never reads null.name', () => {
     const user = signal<{ name: string } | null>({ name: 'a' })
     const host = document.createElement('div')
     document.body.appendChild(host)
-    disposers.push(dom.mount(core.h(evalApp(MAIN_EMIT, { user }) as never, null), host))
-    const errs = errorsOf(() => user.set(null))
-    expect(errs.map(String).join(' ')).toMatch(/name/)
+    disposers.push(dom.mount(core.h(evalApp(SLOT_EMIT, { user }) as never, null), host))
+    expect(boundaryFirst(user)).toBe(false)
+    expect(errorsOf(() => user.set(null))).toEqual([])
+    expect(strip(host.innerHTML)).toBe('<div><i>none</i></div>')
   })
 })
