@@ -76,6 +76,24 @@ describe('install hints in published source', () => {
     expect(findings[0]!.message).toContain('packages/tools/x/README.md:3:')
   })
 
+  it.each([
+    'Run npm install. Then start the server with --dev.',
+    'npm install || docker run -d x',
+    'npm install | tee -d',
+    'bun install (docker run -d x)',
+    '| npm install vite | the server with -d |',
+    '[npm install](https://x) and pass --dev',
+    '<code>npm install</code> and then --dev',
+  ])('leaves the flag of something else alone: %s', (line) => {
+    put('packages/tools/x/README.md', line)
+    expect(findBunOnlyInstallHints(root)).toEqual([])
+  })
+
+  it.each(['yarn add --dev vite', 'npm i @types/node@22.1 -d', 'Run npm install -d vite.'])('reports the flag of the command: %s', (line) => {
+    put('packages/tools/x/README.md', line)
+    expect(findBunOnlyInstallHints(root)).toHaveLength(1)
+  })
+
   it('reads an editor extension next to the source', () => {
     put('packages/tools/x/vscode/extension.js', "show('Run `bun add x`.')")
     expect(findBunOnlyInstallHints(root).map((f) => f.code)).toEqual(['doc-claims/install-hint-bun-only'])

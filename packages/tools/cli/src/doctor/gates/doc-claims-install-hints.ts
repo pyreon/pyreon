@@ -33,9 +33,12 @@ const ADDS = /\b(?:bun|npm|pnpm|yarn) (?:add|install|i)\b/
 /** The commands of a line, each up to the next one. */
 const commandsOf = (line: string): string[] => line.split(new RegExp(`(?=${ADDS.source})`)).filter((part) => ADDS.test(part))
 
+/** The flag, before anything that ends the command: a quote, a bracket, a cell of a table, the end of a sentence. */
+const DEV_FLAG = /^(?:[^`'"&,;#\\|()\]<.]|\.(?! ))*\s(?:-d|--dev|--development)(?![\w-])/
+
 /** What is wrong with the flag of a command on this line, or null. */
 function flagFaultOf(line: string): HintFault | null {
-  if (!commandsOf(line).some((command) => /^[^`'"&,;#\\]*\s(?:-d|--dev|--development)(?![\w-])/.test(command))) return null
+  if (!commandsOf(line).some((command) => DEV_FLAG.test(command))) return null
 
   return {
     code: 'doc-claims/install-hint-dev-flag',
