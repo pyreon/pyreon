@@ -44,8 +44,8 @@ const config = (base: string, options: ZeroConfig = {}, ...plugins: Plugin[]) =>
   ssr: { resolve: { conditions: ['bun'] } },
 })
 
-async function onDevServer(base: string, use: (ask: Ask, origin: string) => Promise<void>, ...plugins: Plugin[]): Promise<void> {
-  const server = await createServer({ cacheDir: testCacheDir(), ...config(base, {}, ...plugins), server: { port: 0, host: '127.0.0.1' } })
+async function onDevServer(base: string, use: (ask: Ask, origin: string) => Promise<void>, options?: ZeroConfig, ...plugins: Plugin[]): Promise<void> {
+  const server = await createServer({ cacheDir: testCacheDir(), ...config(base, options, ...plugins), server: { port: 0, host: '127.0.0.1' } })
   try {
     await server.listen()
     const origin = `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`
@@ -118,6 +118,20 @@ describe.each([
       expect(opened.map(({ status, text }) => `${status} ${all(text, /<main id="([^"]*)"/g)[0]}`).sort()).toEqual(['200 about', '200 de-about', '200 home'])
     })
   }, DEV_SERVER_TEST_TIMEOUT_MS)
+
+  it('lists the pages of every language of the app, and leaves one out in every language', async () => {
+    // `/de/about` is a page in a folder of this app, and the sitemap has it as the German one of `/about`.
+    const i18n = { locales: ['en', 'cs'], defaultLocale: 'en' }
+    await start(
+      '/app/',
+      async (ask) => {
+        const [sitemap] = await ask(['/app/sitemap.xml'])
+
+        expect(all(sitemap!.text, /<loc>https:..site.example([^<]*)/g).sort()).toEqual(['/app/', '/app/about', '/app/cs', '/app/cs/about', '/app/cs/de/about'])
+      },
+      { i18n },
+    )
+  }, DEV_SERVER_TEST_TIMEOUT_MS)
 })
 
 describe('the `sitemap.xml` of a build with languages', () => {
@@ -127,7 +141,7 @@ describe('the `sitemap.xml` of a build with languages', () => {
   ] as const)('strategy $strategy: names every page of every language, and each address opens its page', async ({ strategy, en }) => {
     // `/de/about` is a page in a folder of this app; its languages are English and Czech.
     const i18n = { locales: ['en', 'cs'], defaultLocale: 'en', strategy }
-    const seo = { sitemap: { origin: SITE, exclude: ['/de'] } }
+    const seo = { sitemap: { origin: SITE, exclude: ['/de', '/drafts'] } }
     await onBuiltServer(
       '/app/',
       async (ask, dist) => {
@@ -164,6 +178,7 @@ describe('a path with an extension on a dev server', () => {
           expect(`${path} ${post.status} ${await post.text()}`).toBe(`${path} 200 rpc POST`)
         }
       },
+      {},
       rpc,
     )
   }, DEV_SERVER_TEST_TIMEOUT_MS)

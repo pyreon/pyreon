@@ -172,6 +172,12 @@ describe("PZ-11 — zero dev honors vite server.proxy", { timeout: DEV_SERVER_TE
 		expect(body.url).toBe("/backend/x");
 	});
 
+	it("proxies a POST, which no page answers", async () => {
+		const res = await devFetch(`${baseUrl}/backend/x`, "proxied POST", { method: "POST", body: "{}", observe: state });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("x-proxied-backend")).toBe("hit");
+	});
+
 	it("forwards a proxied path as it was sent; a page's is redirected to its canonical path", async () => {
 		const sent = "/backend//a%2Db";
 		const proxied = await devFetch(`${baseUrl}${sent}`, "proxied path in another spelling", {

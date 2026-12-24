@@ -7,7 +7,7 @@ export default createServer({
   routes,
   middleware: [
     seoMiddleware({
-      sitemap: { origin, hreflang: { locales: ['en', 'de'], defaultLocale: 'en' } },
+      sitemap: { origin, exclude: ['/drafts'], hreflang: { locales: ['en', 'de'], defaultLocale: 'en' } },
       robots: { sitemap: `${origin}/sitemap.xml` },
       rss: { title: 'Feed', origin, items: [{ title: 'About', link: '/about' }] },
     }),
