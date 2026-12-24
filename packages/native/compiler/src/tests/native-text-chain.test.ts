@@ -16,7 +16,7 @@ export function c_fractions(): string { const z = 0; const all = [1.5 * 2, 0.1 +
 export function c_empty(): string { const e: number[] = []; const n: number[][] = [[], [1], []]; return 'a' + e + '|' + n.join(';') + '|' + e.join('-') + '|' + n }
 export function c_template(): string { return \`\${xs}|\${ys}|\${xs}|\${ys}|\${names}|\${xs}\` + xs + ys }
 export function c_condition(): string { return ${chain(6, (i) => `(rows.length > ${i} ? xs : [2.5])`)} }
-export function c_reduce(): string { return ${chain(6, (i) => (i % 2 ? 'xs' : `xs.reduce((a, x) => a + x, ${i})`))} }
+export function c_reduce(): string { return ${chain(6, (i) => (i % 2 ? 'xs' : `xs.reduce((a, x) => a + x, ${i}.5)`))} }
 export function c_strings(): string { return ${chain(6, () => "names.join(',')")} }
 export function c_map_join(): string { return ${chain(8, () => "rows.map((r) => r.name + ':' + r.id).join(',')")} }
 export function c_map_numbers(): string { return ${chain(8, () => "rows.map((r) => r.id * 1.5).join(',')")} }
