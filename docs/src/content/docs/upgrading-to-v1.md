@@ -4316,3 +4316,33 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [A total in a group row uses `aggregatedCell`](#a-total-in-a-group-row-uses-aggregatedcell) | table | by hand |
+
+### `@pyreon/table` in 0.61
+
+#### A total in a group row uses `aggregatedCell`
+
+This concerns tables with `columnGroupingFeature` and `rowAggregationFeature`. `flexRenderCell` now chooses the function as TanStack Table does: a total in a group row comes from `aggregatedCell`, and the column that you group by is empty in the rows of the group. Before, both came from `cell`.
+
+A column that formats its value in `cell` shows the total as a plain number now. Give it `aggregatedCell` too:
+
+```tsx
+// before
+columnHelper.accessor('salary', { aggregationFn: 'sum', cell: (info) => money(info.getValue()) })
+
+// after
+columnHelper.accessor('salary', {
+  aggregationFn: 'sum',
+  cell: (info) => money(info.getValue()),
+  aggregatedCell: (info) => money(info.getValue()),
+})
+```
+
+If `cell` asks `info.row.getIsGrouped()` to show a total in another way, move that part to `aggregatedCell`.
