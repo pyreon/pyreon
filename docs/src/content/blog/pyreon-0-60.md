@@ -192,9 +192,9 @@ This release makes apps larger. These are small production builds, gzipped:
 
 | | 0.59.1 | 0.60.0 |
 | --- | ---: | ---: |
-| an app that mounts | 14,665 B | 16,448 B |
+| an app that mounts | 14,665 B | 16,447 B |
 | an app that hydrates | 20,564 B | 22,930 B |
-| a small Zero app, what its first page loads | 34,002 B | 37,725 B |
+| a small Zero app, what its first page loads | 34,002 B | 37,720 B |
 | a counter in React mode | 15,731 B | 24,733 B |
 | a counter in Preact mode | 15,919 B | 24,313 B |
 | a counter in Vue mode | 16,404 B | 20,088 B |
