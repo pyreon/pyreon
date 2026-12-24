@@ -55,6 +55,7 @@
       },
       {
         "topic": "12-field form, four timed operations",
+        "chartTitle": "12-field form, keystroke (blur mode)",
         "pyreon": "Fastest on all four (keystroke 60 µs)",
         "rival": "Solid modular-forms: keystroke 100 µs (one run)",
         "verdict": "pyreon",
