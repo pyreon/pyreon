@@ -24,8 +24,9 @@ import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
+import { forEachExpr } from './expr-walk'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
-import { childStatementLists } from './throw-lowering'
+import { childStatementLists, statementExprs } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
@@ -1370,7 +1371,7 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
     }
   }
   collectSeeds(stmts)
-  if (candidates.size === 0) return
+  // No early return on an empty candidate list: the walk below also widens `reduce` seeds, which need no `let`.
 
   // Walk again with a LOCAL context, seeding `let` bindings and — the part
   // `seedHandlerLocals` does not do — for-of ITEM bindings from the iterated
@@ -1378,8 +1379,15 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
   // and the accumulator is never widened, which is the whole shape.
   const scan = (list: StatementIR[], ctx: InferenceCtx): void => {
     for (const s of list) {
+      for (const e of statementExprs(s)) forEachExpr(e, (n) => widenReduceSeed(n, ctx))
       if (s.kind === 'let') {
-        ctx.locals.set(s.name, inferType(s.expr, ctx))
+        const t = inferType(s.expr, ctx)
+        ctx.locals.set(s.name, t)
+        // A whole-number seed that is not a literal (`let n = xs.length`) is a candidate too: it cannot be respelled,
+        // so it is widened by a Double annotation and converted where it is bound.
+        if (s.expr.kind !== 'literal' && s.declaredType === undefined && t.kind === 'number' && t.float !== true && t.date !== true) {
+          candidates.set(s.name, s)
+        }
         continue
       }
       if (s.kind === 'assign' && s.target.kind === 'identifier') {
@@ -1389,8 +1397,9 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
           // Re-narrow: `candidates` holds the `let` STATEMENT, whose `expr` is
           // the wide ExprIR union, and `float` lives only on the literal
           // variant. (Only literal seeds are collected, so this always holds.)
-          if (written.kind === 'number' && written.float === true && seed.expr.kind === 'literal') {
-            seed.expr = { ...seed.expr, float: true }
+          if (written.kind === 'number' && written.float === true) {
+            if (seed.expr.kind === 'literal') seed.expr = { ...seed.expr, float: true }
+            else seed.declaredType = { kind: 'number', float: true }
             ctx.locals.set(s.target.name, { kind: 'number', float: true })
             candidates.delete(s.target.name)
           }
@@ -1404,10 +1413,59 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
         scan(s.body, inner)
         continue
       }
+      if (s.kind === 'for-range') {
+        const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
+        inner.locals.set(s.item, hasFractionalStep(s) ? { kind: 'number', float: true } : { kind: 'number' })
+        scan(s.body, inner)
+        continue
+      }
       forEachNestedBody(s, (b) => scan(b, { ...ctx, locals: new Map(ctx.locals) }))
     }
   }
   scan(stmts, { ...outer, locals: new Map(outer.locals) })
+}
+
+/**
+ * `xs.reduce((a, x) => a + x / 2, 0)` inside a function body: the whole-number seed of a reduction whose result is a
+ * fraction becomes a Double seed. Kotlin types `fold`'s result from the seed alone (`fold(0L) { … Double … }` is a
+ * return-type error); Swift adapts the literal, so only one target failed.
+ *
+ * `refineReduceSeedFloats` (parse.ts) does this for a component's signals and computeds over a list of records. This
+ * is the same evidence where a body-local list or a list of plain numbers is reduced, which that pass cannot see: it
+ * runs before any body's locals are typed.
+ */
+function widenReduceSeed(e: ExprIR, ctx: InferenceCtx): void {
+  if (e.kind !== 'call' || e.callee.kind !== 'member' || e.callee.property !== 'reduce' || e.args.length !== 2) return
+  const [reducer, seed] = e.args as [ExprIR, ExprIR]
+  if (reducer.kind !== 'arrow' || reducer.params.length < 2) return
+  if (seed.kind !== 'literal' || typeof seed.value !== 'number' || !Number.isInteger(seed.value) || seed.float === true) return
+  const source = inferType(e.callee.object, ctx)
+  if (source.kind !== 'array') return
+  const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
+  inner.locals.set(reducer.params[0]!, { kind: 'number' })
+  inner.locals.set(reducer.params[1]!, source.element)
+  const result = inferType(reducer.body, inner)
+  if (result.kind === 'number' && result.float === true) seed.float = true
+}
+
+/** Is `t` a Double annotation: a resolved fractional number, or the `Double` / `Float` alias as written? */
+export function isDoubleAnnotation(t: TypeIR | undefined): boolean {
+  if (t === undefined) return false
+  if (t.kind === 'number') return t.float === true
+
+  return t.kind === 'typeRef' && (t.name === 'Double' || t.name === 'Float')
+}
+
+/** Is this count-loop stepped by a fraction (`x += 0.25`)? Its counter is then a Double, not the Int of a range. */
+export function hasFractionalStep(s: Extract<StatementIR, { kind: 'for-range' }>): boolean {
+  return s.step?.kind === 'literal' && typeof s.step.value === 'number' && !Number.isInteger(s.step.value)
+}
+
+/** The comparison a count-loop's test was written with (`<`, `<=`, `>`, `>=`), from its direction and inclusiveness. */
+export function rangeTestOperator(s: Extract<StatementIR, { kind: 'for-range' }>): '<' | '<=' | '>' | '>=' {
+  const strict = s.down === true ? '>' : '<'
+
+  return s.inclusive === true ? `${strict}=` : strict
 }
 
 /** Run `visit` on every nested statement list of a control-flow statement. */

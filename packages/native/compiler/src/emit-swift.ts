@@ -184,6 +184,9 @@ import {
   unwrapOptionalType,
   isInlineObjectAnnotation,
   registerComponentFnReturns,
+  hasFractionalStep,
+  isDoubleAnnotation,
+  rangeTestOperator,
   widenFloatLocals,
   rootedAtExtDecl,
   widenFloatSignals,
@@ -1232,6 +1235,30 @@ function swiftLoopBinding(item: string, body: string): string {
   const ident = swiftIdent(item)
   const escaped = ident.replace(/[.*+?^${}()|[\]\\`]/g, '\\$&')
   return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(body) ? ident : '_'
+}
+
+/**
+ * `for (let x = 0; x < 1; x += 0.25)`: a count-loop whose step is a fraction, so its counter is a Double.
+ *
+ * It cannot be a `stride`: that computes `from + i * step`, while the web ADDS the step each turn, and the two
+ * disagree in the last digit (`0.1` seven times is `0.7`, `7 * 0.1` is `0.7000000000000001`). The sequence below adds,
+ * as the web does, and stays a `for … in`, so `break` and `continue` keep their meaning.
+ */
+function emitSwiftFractionalRange(s: Extract<StatementIR, { kind: 'for-range' }>, indent: number): string {
+  const pad = ' '.repeat(indent)
+  const asDouble = (e: ExprIR): string =>
+    numericFloatness(e) === 'double' ? emitSwiftExpr(e, indent) : `Double(${emitSwiftExpr(e, indent)})`
+  const step = emitSwiftExpr(s.step as ExprIR, indent)
+  const test = rangeTestOperator(s)
+  const hadItem = _activeInferCtx.locals.has(s.item)
+  const prevItem = _activeInferCtx.locals.get(s.item)
+  _activeInferCtx.locals.set(s.item, { kind: 'number', float: true })
+  const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
+  if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
+  else _activeInferCtx.locals.delete(s.item)
+  const head = `sequence(first: ${asDouble(s.from)}, next: { $0 ${s.down === true ? '-' : '+'} ${step} }).prefix(while: { $0 ${test} ${asDouble(s.to)} })`
+
+  return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
 }
 
 function numericFloatness(e: ExprIR): 'double' | 'int' | 'other' {
@@ -4423,6 +4450,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         const kw = s.mutable ? 'var' : 'let'
         return `${kw} ${swiftIdent(s.name)} = ${wholeDoubleLiteral(s.expr.value)}`
       }
+      // The same annotation over a whole-number VALUE that is not a literal (`const n: Double = xs.length`, or a local
+      // widened because it is later written a fraction): the value is converted where it is bound.
+      if (s.expr.kind !== 'literal' && isDoubleAnnotation(s.declaredType) && numericFloatness(s.expr) === 'int') {
+        return `${s.mutable ? 'var' : 'let'} ${swiftIdent(s.name)} = Double(${emitSwiftExpr(s.expr, indent)})`
+      }
       const emptyLiteral =
         (s.expr.kind === 'array' && s.expr.elements.length === 0) ||
         (s.expr.kind === 'object' && s.expr.fields.length === 0)
@@ -4482,6 +4514,15 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           const helper = integerOpHelper(op, s.target, s.value)
           if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
         }
+      }
+
+      // A Double target: `%=` has no Double form in Swift (the web's remainder is `pyreonRem`), and a whole-number
+      // operand that is not a literal has to be converted (a literal adapts by itself).
+      if (spelled === undefined && s.op.length === 2 && numericFloatness(s.target) === 'double') {
+        const operand = numericFloatness(s.value) === 'int' && s.value.kind !== 'literal' ? `Double(${value})` : value
+        if (s.op === '%=') return `${target} = pyreonRem(${target}, ${operand})`
+
+        return `${target} ${s.op} ${operand}`
       }
 
       return `${target} ${s.op} ${spelled ?? value}`
@@ -4629,6 +4670,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     case 'continue':
       return s.label !== undefined ? `continue ${swiftIdent(s.label)}` : 'continue'
     case 'for-range': {
+      if (hasFractionalStep(s)) return emitSwiftFractionalRange(s, indent)
       // Canonical count-loop. Step 1 → the range literals (`0..<n` /
       // `0...n`); a literal step > 1 → `stride(from:to:by:)`
       // (inclusive → `through:`). Ranges keep break/continue semantics.
@@ -5778,11 +5820,19 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           case 'sqrt':
             if (args.length === 1) return `sqrt(Double(${args[0]!}))`
             break
+          // `min`/`max` are generic over ONE Comparable type, so a whole-number operand beside a Double one does not
+          // resolve (swiftc: "failed to produce diagnostic"). Convert the whole side; two of a kind stay as written,
+          // so `Math.max(count, 1)` is still an Int.
           case 'min':
-            if (args.length === 2) return `min(${args[0]!}, ${args[1]!})`
-            break
           case 'max':
-            if (args.length === 2) return `max(${args[0]!}, ${args[1]!})`
+            if (args.length === 2) {
+              const kinds = e.args.map((a) => numericFloatness(a))
+              const mixed = kinds.includes('double') && kinds.includes('int')
+              const arg = (i: number): string =>
+                mixed && kinds[i] === 'int' && e.args[i]!.kind !== 'literal' ? `Double(${args[i]!})` : args[i]!
+
+              return `${e.callee.property}(${arg(0)}, ${arg(1)})`
+            }
             break
           case 'pow':
             if (args.length === 2) return `pow(Double(${args[0]!}), Double(${args[1]!}))`

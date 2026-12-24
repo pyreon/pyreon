@@ -20,7 +20,7 @@
 // touched.
 
 import { forEachExpr } from './expr-walk'
-import { childStatementLists } from './throw-lowering'
+import { childStatementLists, statementExprs } from './throw-lowering'
 import { inferType, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
 
@@ -82,34 +82,6 @@ function expectType(e: ExprIR, expected: TypeIR | undefined): void {
 /** Every statement list nested directly in `s`. */
 function nestedBodies(s: StatementIR): StatementIR[][] {
   return childStatementLists(s)
-}
-
-/** Every expression a statement owns directly (not those inside nested bodies). */
-function statementExprs(s: StatementIR): ExprIR[] {
-  switch (s.kind) {
-    case 'let':
-      return [s.expr]
-    case 'assign':
-      return [s.target, s.value]
-    case 'return':
-      return s.expr ? [s.expr] : []
-    case 'expr':
-      return [s.expr]
-    case 'if':
-    case 'while':
-    case 'do-while':
-      return [s.cond]
-    case 'for-of':
-      return [s.iterable]
-    case 'for-range':
-      return s.step ? [s.from, s.to, s.step] : [s.from, s.to]
-    case 'switch':
-      return [s.discriminant, ...s.cases.flatMap((c) => c.tests)]
-    case 'throw':
-      return s.message ? [s.message] : []
-    default:
-      return []
-  }
 }
 
 function forEachStatement(body: StatementIR[], visit: (s: StatementIR) => void): void {
