@@ -159,13 +159,13 @@ The semver promise after 1.0 covers **Stable** packages only. Every published pa
 
 ### Native binary publishing (OIDC trusted publishing)
 
-The 7 platform packages (`@pyreon/compiler-darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl`, `linux-arm64-musl`, `win32-x64-msvc`) ship via `release-native.yml` triggered by tag push. The workflow uses **npm OIDC trusted publishing** — no long-lived `NPM_TOKEN` secret stored in the repo.
+The 7 platform packages (`@pyreon/compiler-darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl`, `linux-arm64-musl`, `win32-x64-msvc`) ship via `release-native.yml` triggered by tag push. The five Linux and Windows packages are built and published on their own; the two macOS packages follow from one macOS job, so a missing macOS runner holds back only them. The workflow uses **npm OIDC trusted publishing** — no long-lived `NPM_TOKEN` secret stored in the repo.
 
 **One-time manual bootstrap (required once, because the packages don't exist yet).** Per [npm's docs](https://docs.npmjs.com/trusted-publishers), trusted publishing is configured on a package's **own settings page** (`npmjs.com → Packages → <package> → Settings → Trusted publishing`) — there is **no** account/org-level pre-registration page, and a trusted publisher **cannot** be configured for a package that has never been published. (An earlier revision of this doc claimed otherwise and pointed at a non-existent `/settings/<org>/publishing/oidc/new` URL — that was wrong; npm has no such flow.) The 7 platform packages therefore need a one-time manual first publish to bring them into existence, after which all future releases are fully automated via OIDC.
 
 Do this **once** (any maintainer with `@pyreon` publish rights):
 
-1. **Build the 7 binaries without publishing.** GitHub → Actions → `release-native.yml` → *Run workflow*, set input `publish: false`. The build matrix produces all 7 `pyreon-compiler-<triple>.node` artifacts (the publish job is gated off). Download all 7 artifacts.
+1. **Build the 7 binaries without publishing.** GitHub → Actions → `release-native.yml` → *Run workflow*, set input `publish: false`. The build jobs produce all 7 `pyreon-compiler-<triple>.node` artifacts (the publish jobs are gated off). Download all 7 artifacts.
 2. **Stage + print the publish commands.** Run `bun scripts/bootstrap-native-publish.ts <downloaded-artifacts-dir>` — it copies each binary into the matching `packages/core/compiler/npm/<short>/pyreon-compiler.node`, runs the >100 KB sanity check, and prints the exact per-package publish command. It does **not** publish anything itself.
 3. **Publish each, manually.** Confirm the account first (`npm whoami` → must have `@pyreon` rights), then run the printed command for each of the 7:
    ```

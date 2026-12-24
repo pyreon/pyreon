@@ -9,6 +9,9 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { renameNames } from '../codemods/one-name/engine'
 import { NAME_CHANGES } from '../codemods/one-name/names'
+import { sharingLibraries } from './shared-libraries'
+
+const { createCompilerHost } = sharingLibraries(ts)
 
 /** Rename a tree of packages: `<package>/<file>` to its source. */
 function renamed(tree: Readonly<Record<string, string>>, assume?: string): Record<string, string> {
@@ -21,7 +24,7 @@ function renamed(tree: Readonly<Record<string, string>>, assume?: string): Recor
       writeFileSync(join(root, path.split('/')[0]!, 'package.json'), JSON.stringify({ name: `@pyreon/${path.split('/')[0]}` }))
     }
     const options: ts.CompilerOptions = { noEmit: true, strict: true, skipLibCheck: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, paths: { '@pyreon/*': [join(root, '*/index.ts')] }, types: [] }
-    const program = ts.createProgram(Object.keys(sources).map((p) => join(root, p)), options)
+    const program = ts.createProgram(Object.keys(sources).map((p) => join(root, p)), options, createCompilerHost(options, true))
     const files = Object.keys(sources).map((p) => program.getSourceFile(join(root, p))!)
     const isExport = (d: ts.Declaration): boolean => !d.getSourceFile().fileName.includes('/tests/')
     const out = renameNames({ ts, program, files, changes: NAME_CHANGES, link: true, mayLink: () => true, isExport, assume: () => assume })
@@ -58,6 +61,16 @@ describe('one-name-per-concept in the repository of the packages', () => {
     expect(out['ui-core/mode.ts']).toBe("import type { ColorMode } from '@pyreon/core'\nexport const useMode = (): ColorMode => 'dark'\n")
     expect(out['ui-core/index.ts']).toBe("import { useMode } from './mode'\nexport { useMode }\n")
     expect(out['meta/index.ts']).toBe("export { useMode } from '@pyreon/ui-core'\n")
+  })
+
+  it('a type of another package that is handed over gets the new name too', () => {
+    const out = renamed({
+      'http/index.ts': 'export interface RequestOptions { timeout?: number }\nexport declare function send(options: RequestOptions): void\n',
+      'upload/index.ts': "import { send } from '@pyreon/http'\nexport interface Own { timeout: number }\nexport const start = (own: Own) => send(own)\nexport const wait = (own: Own) => own.timeout\n",
+    })
+    expect(out['http/index.ts']).toContain('timeoutMs?: number')
+    expect(out['upload/index.ts']).toContain('interface Own { timeoutMs: number }')
+    expect(out['upload/index.ts']).toContain('own.timeoutMs')
   })
 
   it('a page about one package: an untyped result is its result, and an option is not read from it', () => {

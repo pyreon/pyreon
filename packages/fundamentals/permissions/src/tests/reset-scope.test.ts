@@ -71,6 +71,13 @@ describe('resetScope() and permissions', () => {
     expect(can.granted()).toEqual(['posts.read'])
   })
 
+  it("a set made without grants is empty again after resetScope('test')", async () => {
+    const can = createPermissions()
+    can.set({ 'users.manage': true })
+    await resetScope('test')
+    expect([can('users.manage'), can.granted()]).toEqual([false, []])
+  })
+
   it("starts from the initial grants again after resetScope('test')", async () => {
     const can = createPermissions({ 'posts.read': true }, { perUser: false })
     can.set({ 'users.manage': true })

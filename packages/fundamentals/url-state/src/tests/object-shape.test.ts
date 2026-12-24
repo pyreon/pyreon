@@ -83,6 +83,15 @@ it('what `.set()` writes reads back', () => {
   expect(useUrlState<Record<string, unknown>>('f', { min: 0, tags: ['x'] })()).toEqual(value)
 })
 
+it('in production another shape is the default too, and nothing is printed', () => {
+  vi.stubEnv('NODE_ENV', 'production')
+  history.replaceState(null, '', `/?f=${encodeURIComponent('{"min":"5"}')}`)
+  const fallback = { min: 0 }
+  expect(useUrlState('f', fallback)()).toBe(fallback)
+  expect(warn).not.toHaveBeenCalled()
+  vi.unstubAllEnvs()
+})
+
 it('a custom `deserialize` decides for itself', () => {
   history.replaceState(null, '', '/?f=5')
   const f = useUrlState('f', { min: 0 }, { deserialize: (raw) => ({ min: raw as unknown as number }) })
