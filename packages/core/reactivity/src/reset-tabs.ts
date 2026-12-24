@@ -4,9 +4,9 @@
  * others still show that user's page and would act as whoever signs in next.
  * So each of them starts over, like a tab that was closed and opened again.
  *
- * It comes with `resetScope` and with `<UserScope>`. The sign-out may sit in a
- * chunk that another tab never loads; the shell of an app with users is on
- * every page.
+ * It comes with `resetScope`, with `<UserScope>` and with the `signOut()` of
+ * `@pyreon/auth`. The sign-out may sit in a chunk that another tab never loads;
+ * the shell of an app with users is on every page.
  */
 import { isClient } from './environment'
 import { _localStorage, _userStamp, RESET_STAMP } from './reset-disk'
