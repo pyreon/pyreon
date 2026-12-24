@@ -207,6 +207,19 @@ li {
   margin-bottom: var(--space-xs);
 }
 
+/* A checklist (`- [x]`): the box stands where the bullet would. */
+.task-list-item {
+  position: relative;
+  list-style: none;
+}
+
+.task-list-item label > input {
+  position: absolute;
+  top: 0.35em;
+  right: 100%;
+  margin-right: var(--space-sm);
+}
+
 blockquote {
   border-left: 3px solid var(--c-accent);
   padding-left: var(--space-md);

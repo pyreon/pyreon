@@ -39,7 +39,9 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>
  * Can npm install `pkg@version` now? Asked the way an install asks: the version
  * is in the document npm resolves from, and the file is there. "npm accepted
  * the publish" is not enough: 0.60.0 was accepted about two minutes before the
- * registry listed it. Throws when npm gives no clear answer.
+ * registry listed it. "Listed" is not enough either: the file of a listed
+ * version can answer 404 for several minutes, as `@pyreon/compiler-darwin-x64`
+ * 0.60.1 did. Throws when npm gives no clear answer.
  */
 export async function canInstall(
   pkg: string,
