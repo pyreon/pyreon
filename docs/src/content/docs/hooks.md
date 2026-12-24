@@ -53,7 +53,7 @@ function Delivery() {
 }
 ```
 
-Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. One hook needs your help: [`usePush`](#usepush) stays connected until you call `push.stop()`. All hooks can run during server rendering: there they return a start value and do nothing else.
+Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. That is also true for what you start yourself, for example with `push.start()` or `recorder.start()`, in `onMount` or in a click handler. After the component is removed, such a function starts nothing. All hooks can run during server rendering: there they return a start value and do nothing else.
 
 ## Find a hook
 
@@ -2415,16 +2415,13 @@ function connectPush(handlers: PyreonPushHandlers) {
 function News() {
   const push = usePush()
 
-  onMount(() => {
-    push.start(connectPush)
-    return () => push.stop()
-  })
+  onMount(() => push.start(connectPush))
 
   return <p>{() => push.lastNotification()?.title ?? 'No news yet'}</p>
 }
 ```
 
-- **Call `push.stop()` when the component is removed**, as above. The hook does not do it, and the service would stay connected ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- **The connection ends with the component.** The function that you return runs once: when the component is removed, or earlier when you call `push.stop()`. To stay connected in the whole app, call `usePush()` in your top component.
 - The other handlers are `onToken`, `onAuthorization` and `onError`.
 - In this example your service worker sends each message to the page with `client.postMessage({ title, body })`.
 
@@ -2588,7 +2585,7 @@ function useCrashReporter(): {
 function setCrashTransport(send: ((report: string) => void) | undefined): void
 ```
 
-- **Call `start()` in `onMount` of your top component.** It listens until this component is removed. Do not call it in a click handler: then the listeners stay for ever ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- **Call `start()` in `onMount` of your top component.** It listens until this component is removed.
 - **A report stays until you call `clear()`.** Until then every start of the app finds it again, `hadCrash()` is `true`, and the report is sent again.
 - **`recordError` stores a report too.** After it, `hadCrash()` is `true` on the next start, although the app did not stop.
 

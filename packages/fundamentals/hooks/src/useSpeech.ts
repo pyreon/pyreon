@@ -59,11 +59,9 @@ function makeSpeech(): SpeechControls {
     speaking.set(false)
   }
 
-  if (isClient) {
-    // Speech outlives the page's DOM on every browser: navigating away with
-    // an utterance in flight leaves it talking over the next screen.
-    onHookCleanup(stop)
-  }
+  // Speech outlives the page's DOM on every browser: navigating away with
+  // an utterance in flight leaves it talking over the next screen.
+  const gone = onHookCleanup(stop)
 
   return {
     supported,
@@ -71,7 +69,7 @@ function makeSpeech(): SpeechControls {
     stop,
 
     speak: async (text: string): Promise<boolean> => {
-      if (!supported() || text.length === 0) return false
+      if (!supported() || text.length === 0 || gone()) return false
       // Cancel first: queueing is the web default, so without this a second
       // press talks over itself instead of replacing.
       speechSynthesis.cancel()

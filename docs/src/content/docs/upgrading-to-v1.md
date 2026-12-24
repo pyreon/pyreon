@@ -4316,3 +4316,20 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [What a hook started ends with the component](#what-a-hook-started-ends-with-the-component) | hooks | by hand |
+
+### `@pyreon/hooks` in 0.61
+
+#### What a hook started ends with the component
+
+- **`usePush()`** disconnects when its component is removed: the function that you returned from `register` runs then. Before, the push service stayed connected until you called `push.stop()`. A `push.stop()` of your own in `onMount` can stay, the function runs only once.
+- **A start after the component is removed does nothing.** This goes for `start()` of `usePush`, `useCrashReporter`, `useGeolocation`, `useDeviceMotion` and `useAudioRecorder`, `speak()` of `useSpeech`, `request()` of `useWakeLock`, `connect()` of `useWebSocket`, `scan()` of `useBluetooth`, and `schedule()` and `schedulePeriodic()` of `useBackgroundTasks`. Those that return a boolean return `false`.
+
+If something should go on when a page or a dialog closes, call the hook in your top component and pass the result down with props or [context](/docs/core#context).

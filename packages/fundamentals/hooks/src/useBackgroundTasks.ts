@@ -123,7 +123,7 @@ function makeBackgroundTasks(): UseBackgroundTasksResult {
     })
   }
 
-  onHookCleanup(() => {
+  const gone = onHookCleanup(() => {
     for (const cancel of pending.values()) cancel()
     pending.clear()
   })
@@ -135,6 +135,7 @@ function makeBackgroundTasks(): UseBackgroundTasksResult {
       return scheduled().has(name)
     },
     schedule(name, run) {
+      if (gone()) return
       warnNoBackground()
       unschedule(name)
       markScheduled(name)
@@ -151,6 +152,7 @@ function makeBackgroundTasks(): UseBackgroundTasksResult {
       )
     },
     schedulePeriodic(name, everyMinutes, run) {
+      if (gone()) return
       warnNoBackground()
       unschedule(name)
       markScheduled(name)

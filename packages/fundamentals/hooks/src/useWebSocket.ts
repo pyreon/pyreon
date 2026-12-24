@@ -105,7 +105,7 @@ export function useWebSocket(
       // rather than a throw: a component that renders on the server and connects
       // on the client is the normal case, not an error.
       if (isServer || typeof WebSocket === 'undefined') return
-      if (open) return
+      if (open || gone()) return
       open = true
       let ws: WebSocket
       try {
@@ -190,10 +190,10 @@ export function useWebSocket(
       isConnected.set(false)
     }
 
-    if (options.autoConnect !== false) connect()
     // Sockets are the textbook leak: without this, a closed component keeps a
     // live connection and its handlers keep writing to signals nothing reads.
-    onHookCleanup(close)
+    const gone = onHookCleanup(close)
+    if (options.autoConnect !== false) connect()
 
     return {
       lastMessage,

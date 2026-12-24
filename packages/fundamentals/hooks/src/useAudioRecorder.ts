@@ -93,7 +93,7 @@ function makeAudioRecorder(): AudioRecorderControls {
     chunks = []
   }
 
-  if (isClient) onHookCleanup(teardown)
+  const gone = onHookCleanup(teardown)
 
   return {
     supported,
@@ -101,6 +101,7 @@ function makeAudioRecorder(): AudioRecorderControls {
     error,
 
     start: async (): Promise<boolean> => {
+      if (gone()) return false
       // Guard INLINE rather than through `supported()`. The SSR lint rule
       // cannot trace a cross-function guard, and an explicit early return
       // documents the contract at the site that touches the global. Same

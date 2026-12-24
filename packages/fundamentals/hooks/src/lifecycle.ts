@@ -20,9 +20,20 @@ import { getCurrentScope, onCleanup } from '@pyreon/reactivity'
  * no other time. Outside a component (a hook called inside a plain `effect()`,
  * or in a standalone `effectScope().runInScope`) there is no component scope
  * and the effect run is the owner, so `onCleanup` is right there.
+ *
+ * What it returns says whether the owner is gone. A hook that begins something
+ * on demand (`start()`, `connect()`, `request()`) asks it first: called late,
+ * after an `await` for example, it would begin what nothing can end any more.
  */
-export function onHookCleanup(fn: () => void): void {
+export function onHookCleanup(fn: () => void): () => boolean {
+  let gone = false
+  const end = (): void => {
+    gone = true
+    fn()
+  }
   const scope = getCurrentScope()
-  if (scope) scope.add({ dispose: fn })
-  else onCleanup(fn)
+  if (scope) scope.add({ dispose: end })
+  else onCleanup(end)
+
+  return () => gone
 }

@@ -43,9 +43,12 @@
 //   - `fail` keeps the prior token + notifications (stale-while-error).
 //   - `start` is idempotent — a second call while registered does NOT invoke
 //     `register` again; `stop` is safe when not started and safe twice.
+//   - the registration ends with the component (the native emit calls `stop()`
+//     when the screen goes away).
 
 import { batch, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
+import { onHookCleanup } from './lifecycle'
 
 /**
  * A received push notification — title + body + string payload. Mirrors the
@@ -98,8 +101,8 @@ export interface UsePushResult {
   /**
    * Begin forwarding push events via the app-supplied `register`, which
    * receives the handler thunks and returns an unregister thunk stored for
-   * `stop()`. Idempotent — a second call while registered is a no-op and
-   * `register` is NOT invoked again.
+   * `stop()`, which also runs when the component is removed. Idempotent — a
+   * second call while registered is a no-op and `register` is NOT invoked again.
    */
   start(register: (handlers: PyreonPushHandlers) => () => void): void
   /** Stop forwarding and release the registration. Safe when not started. */
@@ -143,6 +146,14 @@ function makePush(): UsePushResult {
     error.set(failure)
   }
 
+  const stop = (): void => {
+    if (!started) return
+    started = false
+    unregister?.()
+    unregister = null
+  }
+  const gone = onHookCleanup(stop)
+
   return {
     token,
     lastNotification,
@@ -155,20 +166,18 @@ function makePush(): UsePushResult {
     authorize,
     fail,
     start(register) {
-      if (started) return
+      if (started || gone()) return
       started = true
-      unregister = register({
+      const end = register({
         onToken: tokenReceived,
         onNotification: notificationReceived,
         onAuthorization: authorize,
         onError: fail,
       })
+      // One of the handlers can have called `stop()` before `register` returned.
+      if (started) unregister = end
+      else end()
     },
-    stop() {
-      if (!started) return
-      started = false
-      unregister?.()
-      unregister = null
-    },
+    stop,
   }
 }

@@ -76,7 +76,13 @@ function makeBluetooth(): UseBluetoothResult {
     : undefined
   const available = signal(nav?.bluetooth !== undefined)
 
+  const stopScan = (): void => {
+    scanning.set(false)
+  }
+  const gone = onHookCleanup(stopScan)
+
   const scan = async (): Promise<void> => {
+    if (gone()) return
     if (!available.peek()) {
       warnIfInsecureContext('useBluetooth')
       error.set('Bluetooth is not available on this platform')
@@ -111,14 +117,6 @@ function makeBluetooth(): UseBluetoothResult {
       scanning.set(false)
     }
   }
-
-  const stopScan = (): void => {
-    scanning.set(false)
-  }
-
-  onHookCleanup(() => {
-    scanning.set(false)
-  })
 
   return {
     supported: () => {

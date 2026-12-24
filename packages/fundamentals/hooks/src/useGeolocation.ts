@@ -142,7 +142,7 @@ function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult
   }
 
   const start = (): void => {
-    if (watchId !== undefined) return
+    if (watchId !== undefined || gone()) return
     if (typeof navigator === 'undefined' || navigator.geolocation === undefined) {
       // No navigator (SSR) or no Geolocation API. The comment here used to
       // call the non-secure origin "rare" — it is not: it is EVERY time the
@@ -195,7 +195,7 @@ function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult
 
   // A watch left running after unmount keeps the GPS active and holds the
   // callback's closure alive — a battery drain the user cannot see.
-  onHookCleanup(stop)
+  const gone = onHookCleanup(stop)
 
   return {
     latitude,

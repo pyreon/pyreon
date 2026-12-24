@@ -128,6 +128,7 @@ export function useWakeLock(): WakeLockControls {
       }
     }
 
+    let gone = (): boolean => false
     if (isClient) {
       const onVisible = () => {
         if (wanted && document.visibilityState === 'visible' && sentinel === null) {
@@ -135,7 +136,7 @@ export function useWakeLock(): WakeLockControls {
         }
       }
       document.addEventListener('visibilitychange', onVisible)
-      onHookCleanup(() => {
+      gone = onHookCleanup(() => {
         document.removeEventListener('visibilitychange', onVisible)
         // A lock outliving its view keeps the user's screen lit with nothing
         // on it — the battery-drain shape of the listener-pile-up leak class.
@@ -148,8 +149,10 @@ export function useWakeLock(): WakeLockControls {
     return {
       active,
       supported,
-      request: () => {
+      request: async () => {
+        if (gone()) return false
         wanted = true
+
         return acquire()
       },
       release: async () => {
