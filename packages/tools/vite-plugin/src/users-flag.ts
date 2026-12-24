@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
 import type { Plugin, ResolvedConfig } from 'vite'
 import { configuredOutputDirs, recordedOutputDirs } from './build-output-dirs'
+import { isInstalled } from './installed-packages'
 import { parseOxc } from './oxc-parse'
 import { dependencyNames, findInDependencies, treeMatches } from './project-files'
 
@@ -260,7 +261,8 @@ export function mayHaveUsers(root: string, outputs: readonly string[] = [join(ro
   return findInDependencies(root, isPyreon, (found) => {
     if (found === null) return true
     const { dir, pkg } = found
-    const names = dependencyNames(dir === root ? pkg : { ...pkg, devDependencies: {} })
+    // The sources of a workspace package may use its devDependencies, as those of the app may.
+    const names = dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })
 
     return names.includes('@pyreon/auth') || (dir !== root && names.some(isPyreon) && treeMatches(dir, saysUsers))
   })

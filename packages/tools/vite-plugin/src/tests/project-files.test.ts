@@ -205,7 +205,7 @@ describe('dependencyMatches', () => {
     expect(dependencyMatches(root, PROVIDERS, NEEDLE)).toBe(true)
   })
 
-  it('follows the devDependencies of the project and of a package of the workspace, not those of an installed one', () => {
+  it('follows the devDependencies of the project, wherever it is, and of a package of the workspace, not those of an installed one', () => {
     const kit = {
       'node_modules/kit/package.json': { peerDependencies: { provider: '1' } },
       'node_modules/kit/index.js': 'needle()',
@@ -213,6 +213,7 @@ describe('dependencyMatches', () => {
     write({
       ...kit,
       'app/package.json': { devDependencies: { shared: 'workspace:*' } },
+      'node_modules/app/package.json': { devDependencies: { kit: '1' } },
       'shared/package.json': { devDependencies: { kit: '1' } },
       'other/package.json': { dependencies: { installed: '1' } },
       'node_modules/installed/package.json': { devDependencies: { kit: '1' } },
@@ -220,6 +221,7 @@ describe('dependencyMatches', () => {
     symlinkSync(join(root, 'shared'), join(root, 'node_modules/shared'))
 
     expect(dependencyMatches(join(root, 'app'), PROVIDERS, NEEDLE)).toBe(true)
+    expect(dependencyMatches(join(root, 'node_modules/app'), PROVIDERS, NEEDLE)).toBe(true)
     expect(dependencyMatches(join(root, 'other'), PROVIDERS, NEEDLE)).toBe(false)
   })
 

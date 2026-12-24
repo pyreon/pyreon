@@ -5,7 +5,7 @@
  * would leave the data of a user behind, so every doubt has to answer "yes".
  * Which builds are asked at all is in `users-flag-build.test.ts`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
@@ -115,9 +115,25 @@ describe('mayHaveUsers', () => {
     expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': { ...signsOut, pkg: { peerDependencies: { '@pyreon/reactivity': '*' } } } }, ['kit']))).toBe(true)
   })
 
+  it('a package of the workspace that has Pyreon only in its devDependencies: yes when it signs out, no when it does not', () => {
+    const shared = project()
+    writeFileSync(join(shared, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/reactivity': '*' } }))
+    const root = withDeps({}, ['shared'])
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(shared, join(root, 'node_modules/shared'))
+    expect(mayHaveUsers(root)).toBe(false)
+    writeFileSync(join(shared, 'src/sign-out.ts'), "export { resetScope as signOut } from '@pyreon/reactivity'\n")
+    expect(mayHaveUsers(root)).toBe(true)
+  })
+
   it('yes: @pyreon/auth in the package.json of the app, or of a dependency', () => {
     expect(mayHaveUsers(withDeps({}, ['@pyreon/auth']))).toBe(true)
     expect(mayHaveUsers(withDeps({ kit: uses('@pyreon/auth') }))).toBe(true)
+    // Also for an app that is itself in a node_modules folder.
+    const app = join(project(), 'node_modules/app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/auth': '*' } }))
+    expect(mayHaveUsers(app)).toBe(true)
   })
 
   it("no: Pyreon's own packages, and a dependency that uses Pyreon and signs nobody out", () => {
