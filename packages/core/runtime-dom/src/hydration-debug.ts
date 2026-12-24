@@ -112,7 +112,7 @@ export function warnHydrationMismatch(
   if (_enabled) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] Hydration mismatch (${type}): expected ${String(expected)}, got ${String(actual)} at ${path}`,
+      `[Pyreon] Hydration mismatch (${type}): expected ${String(expected) || 'nothing'}, got ${String(actual)} at ${path}`,
     )
   }
 
@@ -242,6 +242,15 @@ export function reportFirstText(node: Text, value: unknown, next: TextValue, lea
   if (server !== text) {
     warnHydrationMismatch('text', text, server, compiledMismatchPath(node.parentNode, leaf))
   }
+}
+
+/** A text binder's first value is content, which `show` mounts in place of the server's text: reported when it is no such text. */
+export function reportFirstContent(text: Text, show: () => void): void {
+  const parent = text.parentNode as Element
+  const [sent, server, elements, reads] = [text.data, parent.textContent, parent.childElementCount, readsBefore]
+  show()
+  if (_b.u !== reads || (parent.textContent === server && parent.childElementCount === elements)) return
+  warnHydrationMismatch('text', 'content', sent, compiledMismatchPath(parent, 'reactive'))
 }
 
 /** `_b.u` before a text binder reads its value. */

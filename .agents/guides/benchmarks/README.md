@@ -270,7 +270,7 @@ Each of these produced a wrong published figure at some point.
 ### Hydration
 
 - The hydration fixture uses `<For>`, which is fully adopted on every framework (1,000/1,000). A keyed-list bench cannot measure template-adoption changes; use the app-page shape.
-- Remaining Pyreon-side walk costs (`BENCH_PROFILE=1 bun bench-hydration-profile.ts --build`) are spread across `hydrateVNode`, the row-plan replay (`elByPath` + `replayAdoptPlan`), `_setChild`, per-row `signal`, and `_bindText`. No cliff. `bench-hydration-rowcost.ts` is the per-row cost ladder.
+- Remaining Pyreon-side walk costs (`BENCH_PROFILE=1 bun bench-hydration-profile.ts --build`) are spread across `hydrateVNode`, the row compare (`verifyRow` for `h()` rows, `sameShape` for compiled ones), `_setChild`, per-row `signal`, and `_bindText`. No cliff. `bench-hydration-rowcost.ts` is the per-row cost ladder.
 - Removing `$` markers wholesale is blocked: a non-uniform marker scheme regressed the SSR↔hydration parity fuzz (`packages/core/runtime-dom/src/tests/hydration-parity-fuzz.test.tsx`).
 - Text fusion (`<p>Hello {name}!</p>` → one `_fuse(...)` child) does not affect the 1,000-row fixture (its rows are sole-child and already elide markers). It has no timing measurement yet.
 

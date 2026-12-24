@@ -12,12 +12,12 @@
  *  1. BUILD a plan ONCE from the first row's vnode shape: which positions
  *     need props applied, which are reactive text bindings. Prop-less
  *     elements and static text need NO step at all — that is the win.
- *  2. REPLAY per row: resolve nodes by direct child hops, VERIFY the shape
- *     invariant at every step (tag match, marker shape), apply bindings via
- *     the SAME runtime primitives the interpretive path uses (applyProps,
- *     bindPolymorphicText). Any mismatch returns null → the caller falls
- *     back to the interpretive walk FOR THAT ROW. Correctness is never
- *     traded — the strict-happy-path/bail contract of every Pyreon fast path.
+ *  2. REPLAY per row: walk the row's vnode and the server's nodes together,
+ *     COMPARE all of it (the vnode against the plan, the DOM against the
+ *     vnode), and apply the bindings via the SAME runtime primitives the
+ *     interpretive path uses (applyProps, bindPolymorphicText). Any mismatch
+ *     returns null → the caller falls back to the interpretive walk FOR THAT
+ *     ROW: the server can have rendered one row through another branch.
  *
  * Supported row shapes (anything else → buildRowPlan returns null → all rows
  * interpretive, byte-identical to before): a single element root whose
@@ -27,6 +27,7 @@
  * SVG-in-HTML template quirks, and adjacent text children all bail at BUILD
  * time.
  */
+import { _bindWithAdoption } from './hydration-debug'
 import { contentEnd } from './portal-targets'
 import type { VNode, VNodeChild } from '@pyreon/core'
 import type { HostVNode } from '@pyreon/core/compat'
@@ -64,10 +65,7 @@ interface PropOp {
 }
 
 interface ElementStep {
-  kind: 0 // apply props (+ref) to the element at domPath
-  domPath: number[]
-  /** Tag recorded at build time — replay verifies each row's node matches. */
-  tag: string
+  kind: 0 // apply props (+ref) to an element
   /**
    * Specialized per-prop ops recorded from row 0 (key/children/ref excluded),
    * or null when row 0 carried getter-shaped props (compiler `_rp`
@@ -80,18 +78,9 @@ interface ElementStep {
   ops: PropOp[] | null
 }
 
+/** Bind an accessor to the server's text (inside `<!--$-->…<!--/$-->`, or bare as a sole child). */
 interface ReactiveTextStep {
-  kind: 1 // bind accessor to the SSR text (inside <!--$-->…<!--/$-->, or bare)
-  /** Path to the PARENT element. */
-  domPath: number[]
-  /** Marked form: child index of `<!--$-->`. ELIDED form: index of the text. */
-  markerIndex: number
-  /**
-   * 1 when SSR elided this accessor's range markers because it is the
-   * element's SOLE child (see `soleAccessorChild` in @pyreon/runtime-server):
-   * the slot is ONE bare text node, not a 3-node range.
-   */
-  elided: number
+  kind: 1
 }
 
 type PlanStep = ElementStep | ReactiveTextStep
@@ -102,7 +91,6 @@ const K_TEXT = 1
 const K_FN = 2
 
 export interface RowPlan {
-  rootTag: string
   rootHasWork: boolean
   /** Root element's specialized ops (same contract as ElementStep.ops). */
   rootOps: PropOp[] | null
@@ -116,7 +104,7 @@ export interface RowPlan {
   // handlers, unfired refs) while every DOM-side check still passes, because
   // the SSR DOM came from that row's OWN vnode. The signature makes shape
   // divergence a BAIL (interpretive walk for that row) instead of a silent
-  // wrong page. Verified cheaply: vnode-only property reads, no DOM access.
+  // wrong page.
   /** Per element (DFS order, root first): tag. */
   sigTags: string[]
   /** Per element: children.length. */
@@ -132,8 +120,6 @@ export interface RowPlan {
   /** Per element: 1 when an ElementStep was recorded for it (root: 0). */
   sigHasStep: number[]
 }
-
-const EMPTY_PATH: number[] = []
 
 /**
  * Record the specialized prop ops from row 0, or null when any prop is
@@ -193,7 +179,6 @@ export function buildRowPlan(root: VNodeChild): RowPlan | null {
   if (!isElementVNode(root)) return null
   const rootHasWork = hasPropsWork(root)
   const plan: RowPlan = {
-    rootTag: root.type as string,
     rootHasWork,
     rootOps: rootHasWork ? collectPropOps(root.props as Record<string, unknown>) : null,
     steps: [],
@@ -204,34 +189,25 @@ export function buildRowPlan(root: VNodeChild): RowPlan | null {
     sigKinds: [],
     sigHasStep: [],
   }
-  if (!walkPlan(root, EMPTY_PATH, plan)) return null
+  if (!walkPlan(root, plan)) return null
   plan.sigKeyStart.push(plan.sigKeys.length) // sentinel
 
   return plan
 }
 
 /** Recurse the vnode; append steps + signature; false = unsupported shape. */
-function walkPlan(vnode: VNode, domPath: number[], plan: RowPlan): boolean {
+function walkPlan(vnode: VNode, plan: RowPlan): boolean {
   if (vnode.type === 'select') return false // PZ-09 deferred-value semantics
   const props = vnode.props as Record<string, unknown>
   if ('dangerouslySetInnerHTML' in props || 'innerHTML' in props) return false
-  const isRoot = domPath === EMPTY_PATH
-  const withStep = !isRoot && hasPropsWork(vnode)
+  const withStep = plan.sigTags.length > 0 && hasPropsWork(vnode)
   plan.sigTags.push(vnode.type as string)
   plan.sigKeyStart.push(plan.sigKeys.length)
   recordKeys(props, plan.sigKeys)
   plan.sigHasStep.push(withStep ? 1 : 0)
-  if (withStep) {
-    plan.steps.push({
-      kind: 0,
-      domPath,
-      tag: vnode.type as string,
-      ops: collectPropOps(props),
-    })
-  }
+  if (withStep) plan.steps.push({ kind: 0, ops: collectPropOps(props) })
   const children = vnode.children ?? []
   plan.sigChildCounts.push(children.length)
-  let domIdx = 0
   let prevWasText = false
   for (let i = 0; i < children.length; i++) {
     const child = children[i] as VNodeChild
@@ -246,7 +222,6 @@ function walkPlan(vnode: VNode, domPath: number[], plan: RowPlan): boolean {
       if (child === '') return false // empty text: no DOM node
       plan.sigKinds.push(K_TEXT)
       prevWasText = true
-      domIdx++
       continue
     }
     if (typeof child === 'function') {
@@ -255,22 +230,14 @@ function walkPlan(vnode: VNode, domPath: number[], plan: RowPlan): boolean {
       // extent and SSR emits the bare text alone (1 node).
       if (prevWasText) return false
       plan.sigKinds.push(K_FN)
-      const elided = children.length === 1 ? 1 : 0
-      plan.steps.push({
-        kind: 1,
-        domPath,
-        markerIndex: domIdx,
-        elided,
-      })
+      plan.steps.push({ kind: 1 })
       prevWasText = false
-      domIdx += elided ? 1 : 3
       continue
     }
     if (isElementVNode(child)) {
       prevWasText = false
       plan.sigKinds.push(K_ELEM)
-      if (!walkPlan(child, [...domPath, domIdx], plan)) return false
-      domIdx++
+      if (!walkPlan(child, plan)) return false
       continue
     }
 
@@ -280,35 +247,23 @@ function walkPlan(vnode: VNode, domPath: number[], plan: RowPlan): boolean {
   return true
 }
 
-function resolveDom(root: ChildNode, path: number[]): ChildNode | null {
-  let node: ChildNode | null = root
-  for (let i = 0; i < path.length && node; i++) {
-    node = node.childNodes[path[i] as number] ?? null
-  }
-
-  return node
-}
-
-// ── Per-row shape verify (phase 0) ──────────────────────────────────────────
-// Walks the ROW's vnode in the exact DFS order walkPlan recorded, comparing
-// against the signature and collecting each step's target (element vnode /
-// accessor) in step order — replacing the per-step vnodePath resolution AND
-// closing the shape-divergence hole (see RowPlan signature docs). Pure vnode
-// property reads, no DOM access; ~tens of ns per row for typical rows.
+// ── Per-row verify ──────────────────────────────────────────────────────────
+// Walks the row's vnode in the exact DFS order walkPlan recorded, and the
+// server's nodes with it, and collects each step's target (element vnode /
+// accessor) and node in step order. Reads only: nothing is bound before the
+// whole row is compared.
 interface VerifyState {
   elemIdx: number
   kindIdx: number
   stepIdx: number
+  targets: unknown[]
+  nodes: Node[]
 }
 
-function verifyRowShape(
-  vnode: VNode,
-  plan: RowPlan,
-  st: VerifyState,
-  stepTargets: unknown[],
-): boolean {
+function verifyRow(vnode: VNode, el: Node | null, plan: RowPlan, st: VerifyState): boolean {
   const e = st.elemIdx++
-  if ((vnode.type as string) !== plan.sigTags[e]) return false
+  // `localName`: SVG names are case-adjusted by the parser (see `hydrateElement`). Text and comments have none.
+  if (vnode.type !== plan.sigTags[e] || (el as Element | null)?.localName !== vnode.type) return false
   // Full ordered key-sequence compare (same code path → same insertion
   // order; a differently-ordered-but-equal set bails conservatively).
   const props = vnode.props as Record<string, unknown>
@@ -319,31 +274,41 @@ function verifyRowShape(
     k++
   }
   if (k !== kEnd) return false
-  if (plan.sigHasStep[e] === 1) stepTargets[st.stepIdx++] = vnode
+  if (plan.sigHasStep[e] === 1) {
+    st.nodes[st.stepIdx] = el as Element
+    st.targets[st.stepIdx++] = vnode
+  }
   const children = vnode.children ?? []
   if (children.length !== plan.sigChildCounts[e]) return false
+  let node: ChildNode | null = (el as Element).firstChild
   for (let i = 0; i < children.length; i++) {
     const child = children[i] as VNodeChild
     const want = plan.sigKinds[st.kindIdx++]
-    if (typeof child === 'string') {
-      // An empty string renders NO DOM node — this row's SSR shape would
-      // diverge from the plan's child indices (numbers/bigints never render
-      // empty, so only the string case needs the check).
-      if (want !== K_TEXT || child.length === 0) return false
-    } else if (typeof child === 'number' || typeof child === 'bigint') {
-      if (want !== K_TEXT) return false
+    if (typeof child === 'string' || typeof child === 'number' || typeof child === 'bigint') {
+      if (want !== K_TEXT || node?.nodeType !== 3 || (node as Text).data !== `${child}`) return false
     } else if (typeof child === 'function') {
       if (want !== K_FN) return false
-      stepTargets[st.stepIdx++] = child
+      // An accessor's one text node: bare as a sole child, in its markers otherwise. Rendered empty, or a VNode: the walk's.
+      const marked = children.length > 1
+      if (marked) {
+        if (node?.nodeType !== 8 || (node as Comment).data !== '$') return false
+        node = node.nextSibling
+      }
+      if (node?.nodeType !== 3) return false
+      st.nodes[st.stepIdx] = node
+      st.targets[st.stepIdx++] = child
+      if (marked) {
+        node = node.nextSibling
+        if (node?.nodeType !== 8 || (node as Comment).data !== '/$') return false
+      }
     } else if (isElementVNode(child)) {
-      if (want !== K_ELEM) return false
-      if (!verifyRowShape(child, plan, st, stepTargets)) return false
-    } else {
-      return false
-    }
+      if (want !== K_ELEM || !verifyRow(child, node, plan, st)) return false
+    } else return false
+    node = (node as ChildNode).nextSibling
   }
 
-  return true
+  // Nothing of the server is left over in this element.
+  return node === null
 }
 
 /** Apply a specialized op list. Each op's body is the same primitive
@@ -421,73 +386,14 @@ function wireRef(ref: RefProp, el: Element, c: Cleanup | null): Cleanup | null {
  */
 export function replayRowPlan(plan: RowPlan, rowVNode: VNodeChild, first: ChildNode): Cleanup | null {
   if (!isElementVNode(rowVNode)) return null
-  if (first.nodeType !== 1) return null
   const rootEl = first as Element
-  // `localName`: SVG names are case-adjusted by the parser (see `hydrateElement`).
-  if (rootEl.localName !== plan.rootTag) return null
-
-  // Phase 0 — verify the row's VNODE shape against the signature (tag, key
-  // sequences, child kinds/counts) and collect step targets in step order.
   const steps = plan.steps
   const n = steps.length
-  const stepTargets = new Array<unknown>(n)
-  const st: VerifyState = { elemIdx: 0, kindIdx: 0, stepIdx: 0 }
-  if (!verifyRowShape(rowVNode, plan, st, stepTargets)) return null
-  // Completeness: the walk must have consumed the WHOLE signature — a
-  // truncated row (fewer elements/children than row 0) would otherwise pass
-  // the per-node compares and leave later stepTargets unfilled.
-  if (
-    st.elemIdx !== plan.sigTags.length ||
-    st.kindIdx !== plan.sigKinds.length ||
-    st.stepIdx !== n
-  ) {
-    return null
-  }
+  const nodes = new Array<Node>(n)
+  const targets = new Array<unknown>(n)
+  if (!verifyRow(rowVNode, rootEl, plan, { elemIdx: 0, kindIdx: 0, stepIdx: 0, targets, nodes })) return null
 
-  // Phase 1 — VERIFY every step's DOM + resolve nodes (no side effects yet).
-  const els = new Array<Element>(n)
-  const texts = new Array<Text | null>(n)
-  for (let s = 0; s < n; s++) {
-    const step = steps[s] as PlanStep
-    const node = resolveDom(rootEl, step.domPath)
-    if (!node || node.nodeType !== 1) return null
-    const el = node as Element
-    if (step.kind === 0) {
-      if (el.localName !== step.tag) return null
-      els[s] = el
-      texts[s] = null
-    } else if (step.elided) {
-      // Elided sole-child slot: the markers that used to prove this position
-      // holds a TEXT node are gone, so state the invariant directly. A row
-      // whose accessor rendered empty (no node) or a VNode (an element)
-      // diverges from the recorded shape and bails to the interpretive walk —
-      // the same outcome the triplet check produced for those rows.
-      const text = el.childNodes[step.markerIndex]
-      if (!text || text.nodeType !== 3 || text.nextSibling !== null) return null
-      els[s] = el
-      texts[s] = text as Text
-    } else {
-      const open = el.childNodes[step.markerIndex]
-      const text = el.childNodes[step.markerIndex + 1]
-      const close = el.childNodes[step.markerIndex + 2]
-      if (
-        !open ||
-        open.nodeType !== 8 ||
-        (open as Comment).data !== '$' ||
-        !text ||
-        text.nodeType !== 3 ||
-        !close ||
-        close.nodeType !== 8 ||
-        (close as Comment).data !== '/$'
-      ) {
-        return null
-      }
-      els[s] = el
-      texts[s] = text as Text
-    }
-  }
-
-  // Phase 2 — APPLY (same primitives the interpretive path uses).
+  // APPLY (same primitives the interpretive path uses).
   let disposers: Cleanup[] | null = null
   const rootProps = wireRef(
     (rowVNode.props as Record<string, unknown>).ref as RefProp,
@@ -501,18 +407,15 @@ export function replayRowPlan(plan: RowPlan, rowVNode: VNodeChild, first: ChildN
   for (let s = 0; s < n; s++) {
     const step = steps[s] as PlanStep
     let c: Cleanup | null
+    const node = nodes[s] as Node
     if (step.kind === 0) {
-      const v = stepTargets[s] as VNode
-      c = step.ops
-        ? applyOpList(els[s] as Element, v.props, step.ops)
-        : applyProps(els[s] as Element, v.props)
-      c = wireRef(v.props.ref as RefProp, els[s] as Element, c)
+      const v = targets[s] as VNode
+      c = step.ops ? applyOpList(node as Element, v.props, step.ops) : applyProps(node as Element, v.props)
+      c = wireRef(v.props.ref as RefProp, node as Element, c)
     } else {
-      c = bindPolymorphicText(
-        stepTargets[s] as () => VNodeChild,
-        texts[s] as Text,
-        els[s] as Element,
-      )
+      const bind = (text: Text) => bindPolymorphicText(targets[s] as () => VNodeChild, text, text.parentNode as Element)
+      // Dev: the binder reports the server's text when it corrects it (#4419).
+      c = process.env.NODE_ENV !== 'production' ? _bindWithAdoption(true, bind, node as Text) : bind(node as Text)
     }
     if (c) (disposers ??= []).push(c)
   }
@@ -652,6 +555,74 @@ interface TplSig {
   htmlEls: boolean[] | null
   /** Number of declared innerHTML elements — 0 short-circuits the branch. */
   htmlCount: number
+  /** For the short compare (`sameShape`); `null` when a hole, a slot or declared innerHTML leaves a part of the template open. */
+  shape: Shape | null
+}
+
+/** One element of a template, as `sameShape` reads it. */
+interface Shape {
+  tag: string
+  /** The static `class`, or `''`; on an SVG element it is in `attrs`. */
+  cls: string
+  /** The other static attributes: name, value, name, value … */
+  attrs: string[]
+  /** Its children: an element, a fixed text, or `null` for the `' '` of a dynamic text (as in `TplSig.texts`). */
+  kids: (Shape | string | null)[]
+  /** The template's own element, until the server's was not equal to it: the browser compares what is fixed in one call. */
+  same: Element | null
+}
+
+function shapeOf(el: Element): Shape {
+  const shape: Shape = { tag: el.tagName, cls: '', attrs: [], kids: [], same: el }
+  for (const { name, value } of el.attributes) {
+    if (name === 'class' && typeof el.className === 'string') shape.cls = value
+    else shape.attrs.push(name, value)
+  }
+  for (let n = el.firstChild; n !== null; n = n.nextSibling) {
+    const text = (n as Text).data
+    shape.kids.push(n.nodeType === 1 ? shapeOf(n as Element) : text === ' ' ? null : text)
+  }
+
+  return shape
+}
+
+/**
+ * Is all of `el` what a clone of the template is before its bind? One pass, and what it accepts
+ * `matchDomAgainstTemplate` accepts. The rows of a list come here one by one, and each is compared in full: the server can have
+ * rendered one of them through another branch. The open marker of a dynamic text goes to `opens`.
+ */
+function sameShape(el: Element, shape: Shape, opens: ChildNode[]): boolean {
+  if (shape.same !== null) {
+    if (el.isEqualNode(shape.same)) return true
+    shape.same = null
+  }
+  // Text and comments have none.
+  if (el.tagName !== shape.tag) return false
+  if (shape.cls !== '' && el.className !== shape.cls) return false
+  const { attrs, kids } = shape
+  for (let i = 0; i < attrs.length; i += 2) if (el.getAttribute(attrs[i] as string) !== attrs[i + 1]) return false
+  let n = el.firstChild
+  // Left empty by the template: the bind (`_setChild`) fills it, with a text or nothing here.
+  if (kids.length === 0) return n === null || (n.nodeType === 3 && n.nextSibling === null)
+  for (let i = 0; i < kids.length; i++) {
+    const kid = kids[i] as Shape | string | null
+    if (n === null) return false
+    if (kid === null) {
+      // Bare as a sole child, in its markers otherwise.
+      if (kids.length > 1 && n.nodeType === 8 && (n as Comment).data === '$') {
+        opens.push(n)
+        n = n.nextSibling
+        if (n?.nodeType !== 3) return false
+        n = n.nextSibling
+        if (n?.nodeType !== 8 || (n as Comment).data !== '/$') return false
+      } else if (n.nodeType !== 3) return false
+    } else if (typeof kid === 'string') {
+      if (n.nodeType !== 3 || (n as Text).data !== kid) return false
+    } else if (!sameShape(n as Element, kid, opens)) return false
+    n = n.nextSibling
+  }
+
+  return n === null
 }
 
 const _tplSignature = new WeakMap<HTMLTemplateElement, TplSig | null>()
@@ -815,6 +786,7 @@ function templateSignature(tpl: HTMLTemplateElement): TplSig | null {
     htmlCount,
     midSlots: midSlotCount > 0 ? midSlotList : null,
     midSlotCount,
+    shape: holeCount + htmlCount + midSlotCount > 0 || slotList.includes(true) ? null : shapeOf(root),
   }
   _tplSignature.set(tpl, sig)
 
@@ -854,15 +826,6 @@ interface AdoptMatch {
    */
   parks: { open: Comment; close: Comment }[] | null
   /**
-   * Elements whose ONLY child is the text of an ELIDED sole-child accessor
-   * slot (the template baked a ' ' placeholder there, recorded as `null`).
-   * The marker triplet used to prove per row that such a slot holds a TEXT
-   * node; with the markers gone that guard must be stated explicitly, or a row
-   * whose accessor rendered empty / a VNode would replay unverified and the
-   * compiled bind's `.firstChild` ref would land on null or an element.
-   */
-  soles: Element[] | null
-  /**
    * Elements whose sole dynamic-text slot holds server ELEMENT content
    * (#4385). The caller inserts a parked placeholder text as each one's first
    * child, so the compiled `firstChild` ref resolves to it and the binding
@@ -894,168 +857,6 @@ interface AdoptMatch {
    * by `tplAdoptVerify` once every check has passed.
    */
   htmlEls: Element[] | null
-  /** The template-empty elements, collected only for a plan build (`emptySpots`). */
-  empties: Element[] | null
-}
-
-/**
- * Positional replay plan, built from the FIRST fully-verified row: element
- * child-hop paths to each `$` triplet's parent + its child index, and to each
- * kept/removed bare-text position. Rows of a non-`<!` compiled template are
- * structurally IDENTICAL by construction (same template, no conditional
- * slots), so subsequent rows verify at the recorded SPOTS (is the `$` comment
- * where the plan says?) instead of re-walking every node — any spot mismatch
- * bails that row to the full verify.
- */
-interface TripletSpot {
-  /** Element-index hops from the row root to the triplet's parent element. */
-  path: number[]
-  /** Child index of the `$` open comment within that parent. */
-  childIndex: number
-}
-
-interface AdoptPlan {
-  sig: TplSig
-  tripletSpots: TripletSpot[]
-  /** Element paths whose sole child must still be a lone text node (see
-   *  `AdoptMatch.soles`). */
-  soleTextSpots: number[][]
-  /** domPaths of elements whose EXTRA bare texts get removed (template 0, >1 texts). */
-  removalSpots: number[][]
-  /**
-   * Paths of the template's EMPTY elements (`TplSig.empty`, every one, text
-   * cells included, so a plan recorded from a text row covers a later
-   * structural row), collected by the verify that builds the plan. A replayed row
-   * whose server content there holds anything but text is a #4599 region,
-   * which only the full verify marks: the SAME predicate as the verify's
-   * region branch, so a replayed row never carries an unmarked region.
-   */
-  emptySpots: number[][]
-}
-
-const _tplAdoptPlan = new WeakMap<HTMLTemplateElement, AdoptPlan | null>()
-
-function elByPath(root: Element, path: number[], upto: number): Element | null {
-  let el: Element | null = root
-  for (let i = 0; i < upto && el; i++) {
-    let c: Element | null = el.firstElementChild
-    for (let k = 0; k < (path[i] as number) && c; k++) c = c.nextElementSibling
-    el = c
-  }
-
-  return el
-}
-
-/** Record element paths (element-index hops) alongside a full verify. */
-function buildAdoptPlan(root: Element, sig: TplSig, match: AdoptMatch): AdoptPlan {
-  const tripletSpots: TripletSpot[] = []
-  const removalSpots: number[][] = []
-  const pathOf = (el: Element): number[] => {
-    const path: number[] = []
-    let cur: Element = el
-    while (cur !== root) {
-      const parent = cur.parentElement as Element
-      let idx = 0
-      for (let c = parent.firstElementChild; c && c !== cur; c = c.nextElementSibling) idx++
-      path.unshift(idx)
-      cur = parent
-    }
-
-    return path
-  }
-  if (match.triplets) {
-    for (const t of match.triplets) {
-      const parent = t.open.parentElement as Element
-      let ci = 0
-      for (let n = parent.firstChild; n && n !== t.open; n = n.nextSibling) ci++
-      tripletSpots.push({ path: pathOf(parent), childIndex: ci })
-    }
-  }
-  if (match.removals) {
-    for (const r of match.removals) removalSpots.push(pathOf(r.parentElement as Element))
-  }
-  const soleTextSpots: number[][] = []
-  if (match.soles) for (const el of match.soles) soleTextSpots.push(pathOf(el))
-
-  const emptySpots: number[][] = []
-  if (match.empties) for (const el of match.empties) emptySpots.push(pathOf(el))
-
-  return { sig, tripletSpots, soleTextSpots, removalSpots, emptySpots }
-}
-
-/**
- * Spot-verify + normalize a subsequent row against the recorded plan.
- * Returns false on any spot mismatch (caller re-runs the full verify).
- * Indexed loops throughout — this runs once per row (1000+ times per
- * hydrated table), and a `for…of` over an array allocates an iterator per
- * loop per row.
- */
-function replayAdoptPlan(root: Element, plan: AdoptPlan): boolean {
-  // First, before anything below normalizes the row: a template-empty element
-  // holding anything but text is a #4599 region (see `emptySpots`), which only
-  // the full verify marks. An unmarked region would never be hidden from a ref.
-  const empties = plan.emptySpots
-  for (let s = 0; s < empties.length; s++) {
-    const spot = empties[s] as number[]
-    const el = elByPath(root, spot, spot.length)
-    if (!el) return false
-    for (let c = el.firstChild; c !== null; c = c.nextSibling) if (c.nodeType !== 3) return false
-  }
-  const spots = plan.tripletSpots
-  for (let s = 0; s < spots.length; s++) {
-    const spot = spots[s] as TripletSpot
-    const parent = elByPath(root, spot.path, spot.path.length)
-    if (!parent) return false
-    let n: ChildNode | null = parent.firstChild
-    for (let k = 0; k < spot.childIndex && n; k++) n = n.nextSibling
-    if (!n || n.nodeType !== 8 || (n as Comment).data !== '$') return false
-    const a = n.nextSibling
-    if (a && a.nodeType === 3) {
-      const b = a.nextSibling
-      if (!b || b.nodeType !== 8 || (b as Comment).data !== '/$') return false
-      // Remove ONLY the open marker — the text shifts into the slot position
-      // naturally (compiled refs need the text FIRST); the close marker stays
-      // as an inert trailing comment that travels with the row. One cheap
-      // removeChild beats moving the text (an implicit remove+insert).
-      ;(n as Comment).remove()
-    } else if (a && a.nodeType === 8 && (a as Comment).data === '/$') {
-      parent.insertBefore(document.createTextNode(''), a)
-      ;(n as Comment).remove()
-    } else return false
-  }
-  // Elided sole-child slots: the cheapest statement of the invariant the
-  // triplet check used to carry — this element's only child is a text node.
-  const soles = plan.soleTextSpots
-  for (let s = 0; s < soles.length; s++) {
-    const spot = soles[s] as number[]
-    const parent = elByPath(root, spot, spot.length)
-    if (!parent) return false
-    // An EMPTY slot on this row returns false like any other spot miss: the
-    // caller falls through to the full verify, which MATERIALIZES the text
-    // node and adopts (see `AdoptMatch.emptySlots`). Handling it inline here
-    // would be faster but is not correctness-bearing — the full verify is —
-    // and a branch no test can distinguish is a branch that should not ship.
-    const t = parent.firstChild
-    if (t === null || t.nodeType !== 3 || t.nextSibling !== null) return false
-  }
-  const removals = plan.removalSpots
-  for (let s = 0; s < removals.length; s++) {
-    const spot = removals[s] as number[]
-    const parent = elByPath(root, spot, spot.length)
-    if (!parent) return false
-    let n: ChildNode | null = parent.firstChild
-    while (n) {
-      const nx: ChildNode | null = n.nextSibling
-      if (n.nodeType === 3 && !(nx === null && parent.firstChild === n)) {
-        // remove extras; sole-text keeps are template-0 single-text cases which
-        // never land in removalSpots (removals recorded only for >1 bare texts)
-        ;(n as Text).remove()
-      }
-      n = nx
-    }
-  }
-
-  return true
 }
 
 /** The element's ONLY child is the compiler's dynamic-text placeholder `' '`. */
@@ -1097,19 +898,16 @@ function matchDomAgainstTemplate(
   root: Element,
   expected: TplSig,
   rootDecorated = false,
-  collectEmpties = false,
 ): AdoptMatch | null {
   let removals: Text[] | null = null
   let triplets: { open: Comment; text: Text | null; close: Comment }[] | null = null
   let midSlots: { open: Comment; text: Text | null; close: Comment }[] | null = null
   let parks: { open: Comment; close: Comment }[] | null = null
   const midFlags = expected.midSlots
-  let soles: Element[] | null = null
   let soleTextParks: Element[] | null = null
   let emptySlots: Element[] | null = null
   let holes: Map<Element, ChildNode | null> | null = null
   let htmlEls: Element[] | null = null
-  let empties: Element[] | null = null
   const htmlFlags = expected.htmlEls
   const tags = expected.tags
   const wantCounts = expected.counts
@@ -1228,7 +1026,6 @@ function matchDomAgainstTemplate(
     // (see `_park`, `regions.ts`). Text-only content keeps the sole-text path
     // below, so a plain `{row.x}` cell is never marked.
     if (expected.empty[at] === true) {
-      if (collectEmpties) (empties ??= []).push(el)
       for (let c = el.firstChild; c !== stop; c = (c as ChildNode).nextSibling) {
         if ((c as ChildNode).nodeType !== 3) {
           // Parked now: a failed verify releases it (`sweepParkedTexts`).
@@ -1240,9 +1037,8 @@ function matchDomAgainstTemplate(
     }
     let texts = 0
     let bare: Text[] | null = null
-    // `$`-marked slots interleave with bare texts, so their presence breaks the
-    // 1:1 alignment the static-text comparison below relies on.
-    let sawTriplet = false
+    // The template's texts in order, `null` for a dynamic one (which is not compared).
+    const wantText = expected.texts[at] as (string | null)[]
     // The MOUNT-SLOT region's open marker, once identified (see below). Element
     // descent stops here: everything after it is slot CONTENT, which belongs to
     // the slot's own hydration, not to this template's skeleton.
@@ -1324,7 +1120,8 @@ function matchDomAgainstTemplate(
             n = close.nextSibling
             continue
           }
-          texts++
+          // A fixed text of the template stands here.
+          if (typeof wantText[texts++] === 'string') return false
           const prev = n.previousSibling
           if (prev && prev.nodeType === 3) return false // adjacent-text seam
           const a = n.nextSibling
@@ -1332,7 +1129,6 @@ function matchDomAgainstTemplate(
           if (a.nodeType === 8 && (a as Comment).data === '/$') {
             const after = a.nextSibling
             if (after && after.nodeType === 3) return false
-            sawTriplet = true
             ;(triplets ??= []).push({ open: n as Comment, text: null, close: a as Comment })
             n = a.nextSibling
             continue
@@ -1342,7 +1138,6 @@ function matchDomAgainstTemplate(
           if (!b || b.nodeType !== 8 || (b as Comment).data !== '/$') return false
           const after = b.nextSibling
           if (after && after.nodeType === 3) return false
-          sawTriplet = true
           ;(triplets ??= []).push({ open: n as Comment, text: a as Text, close: b as Comment })
           n = b.nextSibling
           continue
@@ -1352,7 +1147,8 @@ function matchDomAgainstTemplate(
         return false
       }
       if (n.nodeType === 3) {
-        texts++
+        const want = wantText[texts++]
+        if (typeof want === 'string' && (n as Text).data !== want) return false
         ;(bare ??= []).push(n as Text)
       }
       ci++
@@ -1386,35 +1182,10 @@ function matchDomAgainstTemplate(
         wantTexts === 1 &&
         texts === 0 &&
         el.firstChild === stop &&
-        (expected.texts[at] as (string | null)[])[0] === null
+        wantText[0] === null
       ) {
         ;(emptySlots ??= []).push(el)
-        ;(soles ??= []).push(el)
       } else return false
-    } else if (!sawTriplet && bare !== null) {
-      // An elided sole-child accessor slot: the template baked a ' ' here
-      // (recorded `null` = dynamic) and the SSR element carries exactly that
-      // one text node. Record it so every REPLAYED row re-proves it — the
-      // static-text case below needs no such guard, since nothing binds it.
-      if (
-        wantTexts === 1 &&
-        bare.length === 1 &&
-        (expected.texts[at] as (string | null)[])[0] === null &&
-        el.firstChild === bare[0] &&
-        (bare[0] as Text).nextSibling === null
-      ) {
-        ;(soles ??= []).push(el)
-      }
-      // Static-text half of the skeleton gate (see the attribute gate above).
-      // Only meaningful with no triplets, where bare texts align 1:1 with the
-      // template's; `null` entries are baked dynamic slots and are skipped.
-      const wantText = expected.texts[at] as (string | null)[]
-      if (bare.length === wantText.length) {
-        for (let i = 0; i < bare.length; i++) {
-          const w = wantText[i]
-          if (w !== null && (bare[i] as Text).data !== w) return false
-        }
-      }
     }
     // Descend into STATIC element children only. With a slot present, those are
     // exactly the elements before its open marker — anything after is rendered
@@ -1441,7 +1212,7 @@ function matchDomAgainstTemplate(
   if (!walk(root)) return null
   if (idx !== total) return null
 
-  return { removals, triplets, midSlots, parks, soles, soleTextParks, emptySlots, holes, htmlEls, empties }
+  return { removals, triplets, midSlots, parks, soleTextParks, emptySlots, holes, htmlEls }
 }
 
 /** All checks passed — strip markers, ensuring one text node per slot. */
@@ -1508,112 +1279,40 @@ function normalizeDollarTriplets(
   triplets: { open: Comment; text: Text | null; close: Comment }[],
 ): void {
   for (const t of triplets) {
-    // Remove only the OPEN marker (see replayAdoptPlan) — the text shifts to
+    // Remove only the OPEN marker — the text shifts to
     // the slot position; the close marker trails inertly with the row.
     if (!t.text) t.open.parentNode?.insertBefore(document.createTextNode(''), t.close)
     t.open.remove()
   }
 }
 
-
-// One-slot "last template" cache: a hydrating `<For>` calls the verifier with
-// the SAME template for every row, so rows 2..N skip the `tpl.content` /
-// `firstElementChild` DOM getters and the WeakMap probe entirely. Holds ONE
-// extra strong reference to a template that `_tplCache` already retains
-// (bounded by construction — a single slot, overwritten on every template
-// change), so it introduces no new retention class.
-let _lastVerifyTpl: HTMLTemplateElement | null = null
-let _lastVerifyPlan: AdoptPlan | null = null
-
 /**
  * The verifier `_tpl` dispatches to (registered by hydrateRoot at call time):
- * tag gate → positional plan replay (rows 2..N) → full signature/triplet
- * verify + plan build (row 1). True = target normalized, bind may run.
+ * tag → the short compare of the whole element → the full signature/triplet
+ * verify. True = target normalized, bind may run.
  */
 export function tplAdoptVerify(
   tpl: HTMLTemplateElement,
   html: string,
   target: Element,
-  // Defaults to the SAFE path on purpose: a caller that forgets the flag gets
-  // the full skeleton verify, never the unverified replay.
-  allowPlanReplay = false,
   // Declared by the component that decorates this item (`_declareRootDecoration`
-  // in template.ts): the root's `class` / `style` are not compared. It never
-  // arrives together with `allowPlanReplay`: only `deferTpl`'s `__adoptAt` sets
-  // it, and that adoption is always a full verify. It must stay so, because a
-  // replay plan is shared per template and a declaration is per item.
+  // in template.ts): the root's `class` / `style` are not compared.
   rootDecorated = false,
 ): boolean {
-  // The plan fast path is OPT-IN, and the opt-in means "successive targets are
-  // structurally identical" — which only `<For>` rows can promise. The plan is
-  // cached per TEMPLATE and `_tplCache` is keyed by HTML string and is
-  // process-global, so two unrelated components that compile to the same
-  // template share one plan. When replay ran unconditionally, the second one
-  // skipped `matchDomAgainstTemplate` entirely — and for a static template
-  // `replayAdoptPlan` has no spots to check, so it returned true for ANY
-  // same-tag target, silently handing a local template a byte-different server
-  // node. That is precisely the theft the static-skeleton gate exists to stop.
-  let plan: AdoptPlan | null | undefined
-  // A template with declared mount HOLES never takes the plan fast path. The
-  // plan records triplet + removal spots, not hole cursors, so a replayed row
-  // would hand the compiled bind no cursor and `_mountChild` would append a
-  // second copy beside the server's. Refusing costs `<For>` rows whose
-  // renderItem absorbs a component the dispatch-free replay; a silent
-  // duplication would cost the page.
-  if (allowPlanReplay && templateSignature(tpl)?.holeCount) allowPlanReplay = false
-  // Nor does a template with declared innerHTML elements: the replay records
-  // triplet/removal spots, not innerHTML marks, so a replayed row's bind would
-  // find no mark and re-assign `innerHTML` — re-parsing the very children the
-  // adoption kept. Refusing costs such rows the dispatch-free replay (the full
-  // verify still adopts them); a silent re-parse would cost the retention.
-  if (allowPlanReplay && templateSignature(tpl)?.htmlCount) allowPlanReplay = false
-  // Nor a template with mid text slots: the plan records spots against child
-  // indices, and a mid slot is exactly the case where server and clone indices
-  // disagree until the collapse. The full verify still adopts such rows.
-  if (allowPlanReplay && templateSignature(tpl)?.midSlotCount) allowPlanReplay = false
-  if (allowPlanReplay) {
-    if (tpl === _lastVerifyTpl) {
-      plan = _lastVerifyPlan
-    } else {
-      plan = _tplAdoptPlan.get(tpl)
-      if (plan !== undefined) {
-        _lastVerifyTpl = tpl
-        _lastVerifyPlan = plan
-      }
-    }
-    // Rows 2..N: spot-replay against the recorded plan. `sig.tags[0]` IS the
-    // template root's tagName (templateSignature records the root first), so
-    // this gate is the same tag gate the full path runs below.
-    if (plan && target.tagName === (plan.sig.tags[0] as string) && replayAdoptPlan(target, plan)) {
-      if (process.env.NODE_ENV !== 'production')
-        _planCountSink.__pyreon_count__?.('runtime.tpl.adoptPlanReplay')
+  const sig = templateSignature(tpl)
+  if (sig === null || target.tagName !== sig.tags[0]) return false
+  if (sig.shape !== null && !rootDecorated) {
+    const opens: ChildNode[] = []
+    if (sameShape(target, sig.shape, opens)) {
+      // Only the open marker goes, as in `normalizeDollarTriplets`.
+      for (let i = 0; i < opens.length; i++) (opens[i] as ChildNode).remove()
+      if (process.env.NODE_ENV !== 'production') _planCountSink.__pyreon_count__?.('runtime.tpl.adoptSameShape')
 
       return true
     }
   }
-  const troot = tpl.content.firstElementChild
-  if (!troot || target.tagName !== troot.tagName) return false
-  const sig = templateSignature(tpl)
-  const match = sig !== null ? matchDomAgainstTemplate(target, sig, rootDecorated, allowPlanReplay && plan === undefined) : null
+  const match = matchDomAgainstTemplate(target, sig, rootDecorated)
   if (match === null) return false
-  // A row matched through the sole-text relaxation records no plan: the plan's
-  // spot checks are a text-node invariant this row does not satisfy; a later
-  // plain row records it, and replay sends rows like this one to the full verify.
-  if (allowPlanReplay && plan === undefined && match.soleTextParks === null) {
-    // TWO restrictions compose here. #2925 gates replay behind
-    // `allowPlanReplay`; separately, a slot-bearing template is a CONTAINER —
-    // one per hydration, not one per row — so the replay plan buys nothing,
-    // and its positional spot-checks are recorded against child indices that
-    // rendered slot content shifts. Cache a null plan so every such target
-    // takes the full verify.
-    const built =
-      (sig as TplSig).slots.includes(true) || (sig as TplSig).midSlotCount > 0
-        ? null
-        : buildAdoptPlan(target, sig as TplSig, match)
-    _tplAdoptPlan.set(tpl, built)
-    _lastVerifyTpl = tpl
-    _lastVerifyPlan = built
-  }
   if (match.removals) for (const t of match.removals) t.remove()
   if (match.emptySlots) {
     // First child: the element is empty, or holds only a Portal's content.

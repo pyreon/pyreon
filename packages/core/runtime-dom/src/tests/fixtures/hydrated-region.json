@@ -1,0 +1,5 @@
+{
+  "Between": "<main><nav><input id=\"first\" /><iframe id=\"frame\" title=\"t\"></iframe></nav><section><input id=\"same\" /></section><aside><input id=\"last\" /></aside></main>",
+  "Tail": "<main><input id=\"first\" /><p>of the server</p><input id=\"last\" /></main>",
+  "Rows": "<ul><!--pyreon-for--><li><input id=\"row-1\" /></li><li><input id=\"row-2\" /></li><li><input id=\"row-3\" /></li><li><input id=\"row-4\" /></li><!--/pyreon-for:1 2 3 4--></ul>"
+}
