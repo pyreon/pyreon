@@ -176,7 +176,7 @@ It installs **the version your other `@pyreon/*` packages are on**, not the newe
 
 Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
 
-When a `@pyreon/*` range in `package.json` does not include the installed version, or a package is not installed although there is a lockfile, `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
+When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
 
 It takes **the package manager** from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm). So you don't have to remember which `add` command this project uses. Then it prints the setup:
 
