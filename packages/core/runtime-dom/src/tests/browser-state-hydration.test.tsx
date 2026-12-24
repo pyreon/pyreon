@@ -260,6 +260,10 @@ const MISTAKES: Record<string, string> = {
 }
 
 describe('browser state on a page of the server', () => {
+  const fail = (): never => {
+    throw new Error('in what it picks')
+  }
+
   it.each(Object.entries(CONTENT))('%s: is the page of a fresh mount at once, and nothing is reported', async (_name, source) => {
     const { page, fresh, reports } = await hydrate(source)
     expect(page).toBe(fresh)
@@ -302,9 +306,6 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual(['light of the browser'])
   })
 
-  const fail = (): never => {
-    throw new Error('in what it picks')
-  }
   const BROKEN: Record<string, () => VNodeChild> = {
     'a function in it': () => h('b', null, fail),
     'a component in it': () => h(fail, null),
@@ -357,6 +358,33 @@ describe('browser state on a page of the server', () => {
     }
     expect(await reports(_browserSignal(signal(true), false))).toEqual([])
     expect(await reports(signal(true))).toEqual(['b'])
+  })
+
+  it('a list whose row throws leaves nothing switched off for what stands behind it', async () => {
+    const page = (list: () => typeof STORED, row: () => VNodeChild, text: string): VNodeChild =>
+      h('div', null, h('ul', null, h(For, { each: list, by: (r: { id: number }) => r.id, children: row } as never)), h('p', null, () => text))
+    const host = newHost(await renderToString(page(() => DEFAULTS, () => h('li', null, 'a'), 'of the server') as never))
+    const list = _browserSignal(signal(STORED), DEFAULTS)
+    const reports: unknown[] = []
+    const console = spyOnErrors()
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    hydrateRoot(host, page(list, fail, 'of the browser'))
+    off()
+    console.mockRestore()
+    expect(reports).toEqual(['of the browser'])
+  })
+
+  it('a page that opened inside of what it picks changes nothing for what stands behind it', () => {
+    const reports: unknown[] = []
+    const open = (el: Element | null): void => {
+      if (el) hydrateRoot(el, h('u', null, () => 'same'))
+    }
+    const isOn = _browserSignal(signal(true), false)
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    const html = '<main><section><i><u>same</u></i><p>off</p></section></main>'
+    hydrateRoot(newHost(html), h('main', null, () => (isOn() ? h('section', null, h('i', { ref: open }), h('p', null, () => 'on')) : null)))
+    off()
+    expect(reports).toEqual([])
   })
 
   it('a page that opens inside of what it picks reports its own mistakes', () => {
