@@ -3,6 +3,7 @@
  * of what is in it, so `state = { ...state, n }` meets them with every update.
  */
 import { effect } from '../effect'
+import { reconcile } from '../reconcile'
 import { signal } from '../signal'
 import { createStore, isStore, markRaw, shallowReactive, snapshot } from '../store'
 
@@ -160,6 +161,56 @@ describe('a store that holds a store', () => {
     store.cart.add(2)
     expectSame(store.cart, cart)
     expect(sizes).toEqual([1, 2])
+  })
+
+  test('its data is that of plain objects, whatever is copied and changed', () => {
+    /** The same steps for a store and for a plain object. */
+    const run = (seed: number, make: (s: State) => State): string[] => {
+      let random = seed
+      const next = (n: number): number => (random = (random * 48271) % 2147483647) % n
+      const states = [make(initial())]
+      const seen: string[] = []
+      for (let i = 0; i < 12; i++) {
+        const state = states[next(states.length)]!
+        const item = state.items[next(state.items.length)]
+        const steps: Array<() => unknown> = [
+          () => states.push(make({ ...state, n: i })),
+          () => states.push(make({ ...state, items: [...state.items] })),
+          () => state.items.push({ id: i, tags: ['b'] }),
+          () => state.items.shift(),
+          () => (state.items = state.items.map((other) => ({ ...other, id: i }))),
+          () => item?.tags.push(`${i}`),
+          () => (state.user = { ...state.user, name: `${i}` }),
+          () => (state.user.name = `${i}`),
+        ]
+        steps[next(steps.length)]!()
+        seen.push(JSON.stringify(states))
+      }
+
+      return seen
+    }
+    for (let seed = 1; seed <= 400; seed++) expect(run(seed, createStore), `seed ${seed}`).toEqual(run(seed, (s) => s))
+  })
+
+  test('reconcile replaces a shallow store in a list, so its readers hear it', () => {
+    const store = createStore({ list: shallowReactive([{ a: 1 }]) })
+    const seen: number[] = []
+    effect(() => {
+      seen.push(store.list[0]!.a)
+    })
+    reconcile({ list: [{ a: 2 }] }, store)
+    expect(seen).toEqual([1, 2])
+  })
+
+  test('reconcile replaces a Date and a Map in a list', () => {
+    const store = createStore<{ list: unknown[] }>({ list: [new Date(0), new Map([['a', 1]])] })
+    const seen: string[] = []
+    effect(() => {
+      const [date, map] = store.list as [Date, Map<string, number>]
+      seen.push(`${date.getTime()} ${map.get('a')}`)
+    })
+    reconcile({ list: [new Date(5), new Map([['a', 2]])] }, store)
+    expect(seen.at(-1)).toBe('5 2')
   })
 
   test('a frozen object that holds stores', () => {
