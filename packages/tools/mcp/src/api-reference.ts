@@ -14900,7 +14900,7 @@ const xml = generateRssFeed({
   // <gen-docs:api-reference:start @pyreon/zero-content>
 
   'zero-content/defineConfig': {
-    signature: `defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig`,
+    signature: `defineConfig<TCollections>(config: Omit<ContentConfig, 'collections'> & { collections?: TCollections }): Omit<ContentConfig, 'collections'> & { collections: TCollections }`,
     example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'
