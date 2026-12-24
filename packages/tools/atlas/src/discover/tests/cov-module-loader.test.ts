@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createModuleLoader, loadRuntime, missingRuntimeMessage } from '../load'
-import { buildPackageMap } from '../workspace-packages'
+import { buildPackageMap, workspaceResolvePlugin } from '../workspace-packages'
 
 const roots: string[] = []
 const closers: (() => Promise<void>)[] = []
@@ -157,5 +157,71 @@ describe('missingRuntimeMessage', () => {
   it('leaves other failures (a dual instance, a sibling package) alone', () => {
     expect(missingRuntimeMessage('Multiple instances of @pyreon/reactivity detected')).toBeUndefined()
     expect(missingRuntimeMessage('Failed to load url @pyreon/core-extras')).toBeUndefined()
+  })
+})
+
+describe('a component that imports a built package of its monorepo', () => {
+  const BUILT = { 'lib/index.js': 'built', 'lib/token.js': 'built' }
+  const SOURCE = { 'src/index.ts': 'source', 'src/token.ts': 'source' }
+
+  /** What the component gets from `@acme/ui` and from `@acme/ui/token`. */
+  const importedFrom = async (manifest: object, files: Record<string, string>): Promise<unknown[]> => {
+    const root = tempDir()
+    write(root, 'packages/ui/package.json', JSON.stringify({ name: '@acme/ui', type: 'module', ...manifest }))
+    for (const [path, from] of Object.entries(files)) write(root, `packages/ui/${path}`, `export const token = '${from}'\n`)
+    for (const name of ['index', 'token']) write(root, `packages/ui/lib/${name}.d.ts`, "export { token } from './_chunks/token'\n")
+    const file = write(
+      root,
+      'packages/app/src/Button.ts',
+      "import { token } from '@acme/ui'\nimport { token as sub } from '@acme/ui/token'\nexport const Button = () => [token, sub]\n",
+    )
+    const loader = await loaderFor(root, buildPackageMap([join(root, 'packages/ui')]))
+
+    return ((await loader.load(file)).Button as () => unknown[])()
+  }
+  const both = (entry: (name: string) => unknown) => ({ exports: { '.': entry('index'), './token': entry('token') } })
+  const types = (name: string) => `./lib/${name}.d.ts`
+  const js = (name: string) => `./lib/${name}.js`
+
+  it.each<[string, object]>([
+    ['`types` first', both((name) => ({ types: types(name), import: js(name) }))],
+    ['`types` last', both((name) => ({ import: js(name), types: types(name) }))],
+    ['only `import`', both((name) => ({ import: js(name) }))],
+    ['only `default`', both((name) => ({ default: js(name) }))],
+    ['a plain path', both(js)],
+    ['conditions in conditions', both((name) => ({ import: { types: types(name), default: js(name) }, require: './lib/none.cjs' }))],
+    ['a pattern for the subpaths', { exports: { '.': { types: './lib/index.d.ts', import: './lib/index.js' }, './*': { types: './lib/*.d.ts', import: './lib/*.js' } } }],
+  ])('%s: both imports run the built file', async (_, manifest) => {
+    expect(await importedFrom(manifest, { ...BUILT, ...SOURCE })).toEqual(['built', 'built'])
+  })
+
+  it.each<[string, object]>([
+    ['with `bun` beside it', both((name) => ({ bun: `./src/${name}.ts`, types: types(name), import: js(name) }))],
+    ['only `bun`', both((name) => ({ bun: `./src/${name}.ts` }))],
+  ])('%s: both imports run the source', async (_, manifest) => {
+    expect(await importedFrom(manifest, { ...BUILT, ...SOURCE })).toEqual(['source', 'source'])
+  })
+
+  it('not built yet: both imports run the source', async () => {
+    expect(await importedFrom(both((name) => ({ types: types(name), import: js(name) })), SOURCE)).toEqual(['source', 'source'])
+  })
+
+  it.each<[string, object, Record<string, string>]>([
+    ['no `exports`, source', {}, SOURCE],
+    ['no `exports`, `main` is a folder', { main: 'src' }, SOURCE],
+    ['no `exports` and no `main`', {}, { 'index.js': 'source', 'token.js': 'source' }],
+  ])('%s', async (_, manifest, files) => {
+    expect(await importedFrom(manifest, files)).toEqual(['source', 'source'])
+  })
+
+  it('a generated module gets the built file too, not the declaration', () => {
+    const root = tempDir()
+    write(root, 'package.json', JSON.stringify({ name: 'repo', workspaces: ['packages/*'] }))
+    write(root, 'packages/ui/package.json', JSON.stringify({ name: '@acme/ui', ...both((name) => ({ types: types(name), import: js(name) })) }))
+    const [index, token] = ['index', 'token'].map((name) => write(root, `packages/ui/lib/${name}.js`, ''))
+    for (const name of ['index', 'token']) write(root, `packages/ui/lib/${name}.d.ts`, '')
+    const { resolveId } = workspaceResolvePlugin(root)
+    expect(resolveId('@acme/ui', '\0virtual:atlas/catalog')).toBe(index)
+    expect(resolveId('@acme/ui/token', '\0virtual:atlas/catalog')).toBe(token)
   })
 })
