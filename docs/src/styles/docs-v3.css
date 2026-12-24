@@ -1461,7 +1461,7 @@
 .dx .api-badge--property { color: var(--dx-mist); }
 .dx .api-badge--context { color: var(--dx-err); }
 .dx .api-name { padding: 0; border: 0; background: none; font-family: var(--dx-mono); font-size: 14.5px; font-weight: 500; color: var(--dx-strong); }
-.dx .api-signature { margin-top: 8px; font-size: 13px; color: var(--dx-mist); overflow-x: auto; }
+.dx .api-signature { margin-top: 8px; font-size: 13px; color: var(--dx-mist); }
 .dx .api-signature code { padding: 0; border: 0; background: none; color: var(--dx-s-fn); white-space: pre; }
 .dx .api-desc { margin-top: 8px; font-size: 14.5px; line-height: 1.6; color: var(--dx-mist); }
 .dx .prop-table, .dx .compat-matrix { margin: 0 0 22px; border: 1px solid var(--dx-line); border-radius: var(--dx-r-pane); }

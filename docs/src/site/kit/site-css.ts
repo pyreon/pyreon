@@ -38,7 +38,7 @@ const reset = 'margin:0;padding:0;border:0;background:none;font:inherit;color:in
  * Kit components join with `data-scroll-x`, drawings with `data-art`; the class names are those of zero-content and
  * of the docs.
  */
-const scroller = ':is([data-scroll-x],[data-art],.code-block__pre,.dx-code__body,.table-scroll,.prop-table,.compat-matrix)'
+const scroller = ':is([data-scroll-x],[data-art],.code-block__pre,.dx-code__body,.table-scroll,.prop-table,.compat-matrix,.api-signature)'
 const SCROLLER_CSS = `@property --edge-start{syntax:'<length>';inherits:false;initial-value:0px}
 @property --edge-end{syntax:'<length>';inherits:false;initial-value:0px}
 @keyframes s-edge-start{from{--edge-start:0px}to{--edge-start:var(--s-space-400)}}
