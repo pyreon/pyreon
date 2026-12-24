@@ -4,6 +4,7 @@
  */
 import { onMount, onUnmount, type VNodeChild } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { later, serverRenderers } from '@pyreon/test-utils/server'
 import { createResource, createSignal, hydrate, onMount as onMountOfSolid, Suspense } from '../index'
@@ -46,20 +47,8 @@ const App = (): VNodeChild =>
     children: [jsx(Suspense, { fallback: 'wait', children: jsx(Page, {}) }), jsx('i', { children: 'after' })],
   })
 
-/** The page a browser has once the scripts of a stream have put its late parts in place. */
-function load(html: string): HTMLElement {
-  const page = document.createElement('div')
-  page.innerHTML = html
-  for (const late of page.querySelectorAll('template')) {
-    page.querySelector(`#${late.id.replace('-t-', '-s-')}`)!.replaceWith(late.content.cloneNode(true))
-    late.remove()
-  }
-  for (const script of page.querySelectorAll('script')) script.remove()
-
-  return page
-}
-
 beforeEach(() => {
+  document.body.replaceChildren()
   entries = []
   log = []
   outside.set(0)
@@ -67,14 +56,14 @@ beforeEach(() => {
 
 describe.each(serverRenderers(typedJsx as never))('in %s', (_name, render) => {
   it('registers once, with the data', async () => {
-    const page = load(await render(App as never))
+    const page = loadStreamed(await render(App as never))
     expect(page.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<main><p>Ada 0</p><i>after</i></main>')
     expect(entries).toEqual(['title of Ada'])
     expect(log).not.toContain('mount')
   })
 
   it('goes on from the page of the server, and ends with the component', async () => {
-    const page = load(await render(App as never))
+    const page = loadStreamed(await render(App as never))
     const p = page.querySelector('p')
     entries = []
     log = []
@@ -102,7 +91,7 @@ describe.each(serverRenderers(typedJsx as never))('in %s', (_name, render) => {
   })
 
   it('leaves nothing when it goes before the data is there', async () => {
-    const page = load(await render(App as never))
+    const page = loadStreamed(await render(App as never))
     entries = []
     log = []
     hydrate(() => jsx(App, {}), page)()
@@ -133,7 +122,7 @@ describe('a body that throws while it hydrates', () => {
 
   const open = async (): Promise<HTMLElement> => {
     fails = () => false
-    const page = load(await serverRenderers(typedJsx as never)[0]![1](Fails as never))
+    const page = loadStreamed(await serverRenderers(typedJsx as never)[0]![1](Fails as never))
     expect(page.textContent).toBe('Ada 0')
     log = []
 

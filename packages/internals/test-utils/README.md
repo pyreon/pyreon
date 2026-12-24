@@ -8,6 +8,7 @@ Testing utilities for Pyreon UI system + framework tests. Eliminates boilerplate
 
 - `@pyreon/test-utils` — happy-dom / Node-vitest helpers (theme context, mocks, mount + reactive helpers).
 - `@pyreon/test-utils/browser` — real-Chromium helpers (`mountInBrowser`, `flush`) for `*.browser.test.ts(x)` files.
+- `@pyreon/test-utils/load-streamed` — `loadStreamed(html)`: a page from `renderToStream` in the document, after its own scripts ran.
 - `@pyreon/test-utils/cookie-names` — `cookieNameCases(name)` and `cookieValueCases(name)`: which cookie every reader of a `Cookie` header must find for a name, and which value it must return. Run it in the suite of each package that reads one.
 
 ## Main entry (`@pyreon/test-utils`)

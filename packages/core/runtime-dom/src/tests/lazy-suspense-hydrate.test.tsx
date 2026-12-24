@@ -19,8 +19,8 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, lazy, Suspense } from '@pyreon/core'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { disableHydrationWarnings, hydrateRoot, onHydrationMismatch } from '../index'
-import { loadStreamed } from './_load-streamed'
 
 const Quote: ComponentFn<{ who: string }> = (p) => h('p', { class: 'q' }, `quote:${p.who}`)
 

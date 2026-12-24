@@ -52,6 +52,11 @@
       "import": "./src/server/index.ts",
       "types": "./src/server/index.ts"
     },
+    "./load-streamed": {
+      "bun": "./src/load-streamed.ts",
+      "import": "./src/load-streamed.ts",
+      "types": "./src/load-streamed.ts"
+    },
     "./render-counter": {
       "bun": "./src/render-counter.ts",
       "import": "./src/render-counter.ts",

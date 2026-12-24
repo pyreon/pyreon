@@ -221,7 +221,8 @@ mount(<App />, document.getElementById("app")!)
 
 ```typescript
 // PyreonUI — unified provider (replaces 3 separate providers)
-import { PyreonUI, useMode } from "@pyreon/ui-core"
+import { useColorMode } from "@pyreon/core"
+import { PyreonUI } from "@pyreon/ui-core"
 import { enrichTheme } from "@pyreon/unistyle"
 
 const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
@@ -233,7 +234,7 @@ const App = () => (
 )
 
 // Read resolved mode anywhere:
-const mode = useMode()  // "light" | "dark" (reactive signal)
+const mode = useColorMode()  // () => "light" | "dark"; call it in setup, mode() anywhere
 ```
 
 ## Zero features
@@ -383,7 +384,7 @@ const auth: RouteMiddleware = async (ctx) => { ctx.data.user = await getUser(ctx
 | @pyreon/rx | filter, map, sortBy, groupBy, keyBy, uniqBy, take, skip, last, chunk, flatten, find, mapValues, count, sum, min, max, average, distinct, scan, combine, debounce, throttle, search, pipe | Signal-aware reactive transforms |
 | @pyreon/toast | toast, toast.success, toast.error, toast.warning, toast.info, toast.loading, toast.update, toast.dismiss, toast.promise, Toaster | Toast notifications |
 | @pyreon/url-state | useUrlState | URL-synced reactive state |
-| @pyreon/ui-core | config, init, PyreonUI, useMode, Provider, get, set, merge, omit, pick, compose | UI config engine + unified provider |
+| @pyreon/ui-core | config, init, PyreonUI, Provider, get, set, merge, omit, pick, compose | UI config engine + unified provider |
 | @pyreon/styler | styled, css, keyframes, createGlobalStyle, ThemeContext, useTheme | CSS-in-JS |
 | @pyreon/unistyle | responsive breakpoints, CSS property mappings, unit utilities, enrichTheme | CSS utilities |
 | @pyreon/hooks | useHover, useFocus, useBreakpoint, useElementSize, useFocusTrap, useMediaQuery, useScrollLock, useClipboard, useDialog, useTimeAgo, useOnline, useEventListener, useInfiniteScroll, 26+ more | Signal-based hooks |

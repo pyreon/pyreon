@@ -11,6 +11,7 @@ import * as core from '@pyreon/core'
 import { _resetIdCounter } from '@pyreon/core/internal'
 import * as reactivity from '@pyreon/reactivity'
 import * as server from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
@@ -131,19 +132,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** The page a browser holds once a stream's `<Suspense>` swap scripts ran. */
-function applySwaps(host: Element): void {
-  for (const script of [...host.querySelectorAll('script')]) {
-    const ids = /^__NS\("([^"]+)","([^"]+)"\)/.exec(script.textContent)
-    if (ids) {
-      const content = host.querySelector<HTMLTemplateElement>(`#${ids[2]}`)
-      host.querySelector(`#${ids[1]}`)?.replaceWith(content?.content.cloneNode(true) ?? '')
-      content?.remove()
-    }
-    script.remove()
-  }
-}
-
 describe.each([
   ['plain h(), string', 'h', server.renderToString],
   ['plain h(), stream', 'h', streamed],
@@ -166,11 +154,10 @@ describe.each([
     expect(html).not.toContain('in portal')
     expect(serverRan).not.toHaveBeenCalled()
 
-    const host = document.createElement('div')
+    // The page a browser holds once the scripts of a stream ran.
+    const host = loadStreamed(html)
     const target = document.createElement('div')
-    document.body.append(host, target)
-    host.innerHTML = html
-    applySwaps(host)
+    document.body.append(target)
     const sent = [...host.querySelectorAll('*')]
     const visible = host.textContent
 

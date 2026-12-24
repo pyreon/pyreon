@@ -1,6 +1,6 @@
 import type { VNode } from '@pyreon/core'
 import { renderToStream } from '@pyreon/runtime-server'
-import { loadStreamed } from './_load-streamed'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 
 /** The HTML of a streamed page once its own swap scripts ran. */
 export async function streamedPage(root: VNode): Promise<string> {

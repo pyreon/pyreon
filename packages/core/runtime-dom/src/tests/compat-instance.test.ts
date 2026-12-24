@@ -484,6 +484,34 @@ describe('components of Pyreon', () => {
     expect(log.filter((line) => line.startsWith('-'))).toHaveLength(log.length / 2)
   })
 
+  describe('Portal', () => {
+    const one = document.createElement('section')
+    const two = document.createElement('section')
+    const text = () => [one.textContent, two.textContent]
+    const run = async (n: number, view: (i: number) => VNodeChild) => {
+      const seen: (string | null)[][] = []
+      const stop = await show(views(n, (i) => h('div', null, view(i))), () => void seen.push(text()))
+      stop()
+      expect(text()).toEqual(['', ''])
+
+      return seen
+    }
+
+    it.each<[string, (el: Element) => Element | (() => Element)]>([
+      ['an element', (to) => to],
+      ['a function', (to) => () => to],
+    ])('moves its content when the target is another one, and only then: %s', async (_what, target) => {
+      const seen = await run(4, (i) => Portal({ target: target(i < 2 ? one : two), children: a('x') }))
+      expect(seen).toEqual([['x1', ''], ['x1', ''], ['', 'x2'], ['', 'x2']])
+    })
+
+    it('shows other children in place, and keeps the ones that stay', async () => {
+      const seen = await run(3, (i) =>
+        Portal({ target: one, children: [a('x', 'x'), i === 1 ? h('b', { key: 'b' }, 'b') : a('y', `y${i}`)] }))
+      expect(seen).toEqual([['x1y2', ''], ['x1b', ''], ['x1y3', '']])
+    })
+  })
+
   it('its props are live, a handler is the last one', async () => {
     const Label = pyreon((props: { text: string; onPress: () => void }) =>
       h('button', { onClick: () => props.onPress() }, () => props.text))

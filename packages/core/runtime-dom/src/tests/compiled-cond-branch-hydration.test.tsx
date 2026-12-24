@@ -14,11 +14,11 @@ import { signal } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import * as server from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
 import { bindPolymorphicText } from '../mount'
-import { loadStreamed } from './_load-streamed'
 
 type Backend = (source: string, ssr: boolean) => string
 

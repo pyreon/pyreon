@@ -761,6 +761,14 @@ function convert(s: Slot, path: string, v: unknown): unknown {
 /** The props of a Pyreon component: elements in them are live positions, live props stay live. */
 function look(s: Slot, type: VNode['type'], props: Props): Props {
   const all = Object.getOwnPropertyDescriptors(props)
+  // What brings its own mount, a Portal, reads its props once, there: a getter is its value of now.
+  // `Portal()` makes new getters each time, and only another value is another target.
+  if ('_mount' in props) {
+    for (const key in all) if (all[key]!.get) all[key] = { value: props[key], enumerable: true }
+    // Its content is read once too. In a list it is a live position whatever it is now, also `null` or a text.
+    const content = props.children as VNode
+    all.children!.value = { ...content, props: { children: [content.props.children] } }
+  }
   // A lazy component of ours mounts a compat one: it must see its children as written.
   if (!('__load' in Object(type))) {
     for (const key in all) {

@@ -1,7 +1,7 @@
 /* oxlint-disable max-lines-per-function -- one list of cases: a layer runs them all with one call */
 /** Components of a layer below components of Pyreon, on a server's page, and with signals. */
 import type { ComponentFn, ErrorBoundary, VNode, VNodeChild } from '@pyreon/core'
-import { For, Match, nativeCompat, onUnmount, Show, Switch } from '@pyreon/core'
+import { For, Match, nativeCompat, onUnmount, Portal, Show, Switch } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { KeepAlive, Transition } from '@pyreon/runtime-dom'
 import type { FunctionComponent } from '@pyreon/runtime-dom/compat'
@@ -45,6 +45,34 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
         expect(text()).toBe(`s${i}1`)
       })
       expect(page.log).toEqual(['+s01', '|', '|'])
+    })
+
+    describe.each<[string, (content: VNodeChild) => VNodeChild]>([
+      ['createPortal', (content) => createPortal(content, target)],
+      ['<Portal>', (children) => h(Portal as unknown as ComponentFn, { target, children })],
+    ])('%s shows what its content is now', (_how, portal) => {
+      it.each<[string, (() => VNodeChild)[], string[]]>([
+        ['nothing, then an element', [() => null, () => a('k'), () => false, () => a('k')], ['', 'k2', '', 'k3']],
+        ['an element, then nothing', [() => a('k'), () => null, () => a('k')], ['k2', '', 'k3']],
+        ['a text, then another', [() => 'one', () => 'two', () => 3], ['one', 'two', '3']],
+        ['a text, then an element', [() => 'one', () => a('k'), () => 'two'], ['one', 'k2', 'two']],
+        ['a list that gets empty', [() => [a('k', 'k'), 'z'], () => [], () => [a('k', 'k')]], ['k2z', '', 'k3']],
+        ['one that stays beside one that goes', [
+          () => [a('k', 'k'), a('g', 'g')],
+          () => [a('k', 'k'), null],
+          () => [a('k', 'k'), 'z'],
+        ], ['k2g3', 'k2', 'k2z']],
+      ])('%s', async (_what, contents, texts) => {
+        target.textContent = ''
+        const seen: string[] = []
+        const tree = await show(contents.map((content) => () => div(a('s'), portal(content()))), () => {
+          expect(page.el.textContent).toBe('s1')
+          seen.push(target.textContent!)
+        })
+        expect(seen).toEqual(texts)
+        await act(() => tree.unmount())
+        expect(target.textContent).toBe('')
+      })
     })
 
     it('new props reach it', async () => {

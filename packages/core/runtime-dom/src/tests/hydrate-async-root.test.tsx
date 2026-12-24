@@ -24,8 +24,8 @@ import {
 } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import * as ssrHelpers from '@pyreon/runtime-server'
+import { loadStreamed } from '@pyreon/test-utils/load-streamed'
 import { hydrateRoot, onHydrationMismatch } from '../index'
-import { loadStreamed } from './_load-streamed'
 import { streamedPage } from './_streamed-page'
 import { compilePlainModule } from './plain-harness'
 
