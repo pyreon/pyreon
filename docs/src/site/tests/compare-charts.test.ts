@@ -6,6 +6,7 @@ import type { ComparePage } from '../content/types-site'
 const SITE = join(import.meta.dirname, '..')
 const page = (id: string) => JSON.parse(readFileSync(join(SITE, `content/pages/compare/${id}.json`), 'utf8')) as ComparePage
 const chart = (id: string) => readFileSync(join(SITE, `media/compare/${id}.svg`), 'utf8')
+const daysOf = (text: string) => [...new Set(text.match(/\d{4}-\d{2}-\d{2}/g))].sort()
 const titlesOf = (svg: string) => [...svg.matchAll(/<text class="lab"[^>]*>([^<]*)<\/text>/g)].map(([, title = '']) => title)
 
 describe.each(['react', 'solid', 'svelte', 'vue'])('the chart of /compare/%s', (id) => {
@@ -19,10 +20,16 @@ describe.each(['react', 'solid', 'svelte', 'vue'])('the chart of /compare/%s', (
   it('names one measurement over each pair of bars', () => {
     expect(titlesOf(chart(id)).filter((title) => title.includes(' / '))).toEqual([])
   })
+
+  it('says between which days its rows were measured', () => {
+    const drawn = titlesOf(chart(id))
+    const sources = page(id).table.rows.filter((row) => drawn.includes(row.chartTitle ?? row.topic)).map((row) => row.source)
+    const days = daysOf(sources.join(' '))
+    expect(chart(id)).toContain(`measured between ${days[0]} and ${days.at(-1)} · `)
+  })
 })
 
 describe('the sentence above the comparison table', () => {
-  const daysOf = (text: string) => [...new Set(text.match(/\d{4}-\d{2}-\d{2}/g))].sort()
   const measured = (id: string) => page(id).table.rows.filter((row) => /BENCHMARKS/.test(row.source ?? ''))
 
   it('names every day the rows against React were measured on, and no other', () => {
