@@ -127,6 +127,7 @@ describe('every real wait on the shell path is a flush point', () => {
  * spread over several lines in a way that puts its expression on the next line.
  */
 const STREAM_FUNCTIONS = [
+  'streamList',
   'streamVNode',
   'streamComponentNode',
   'streamElementNode',
@@ -147,6 +148,7 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamComponentNode(', 'recursion'],
   ['streamElementNode(', 'recursion'],
   ['streamElementContent(', 'recursion: an element\'s content, closed by its caller on a throw'],
+  ['streamList(', 'recursion'],
   ['streamVNode(', 'recursion'],
   ['bufferComponentRow(', 'recursion: a <For> component row, into its buffer frame'],
   ['inOneString(', 'recursion: an element that goes out as one string, into its buffer frame'],

@@ -104,6 +104,25 @@ function Good(props) {
 }
 ```
 
+## Spreads — Reactive
+
+A spread behaves like the same props written by name, on an element and on a component. Live values update, and the last write of a name decides:
+
+```tsx
+<input {...props} />                        // ✓ every live prop updates
+<a href="/" {...props} rel="noopener" />    // ✓ props may replace href, never rel
+<input {...getInputProps()} onInput={save} />
+// ✓ the call is read again when a signal it read changes; names may come and go
+```
+
+A handler written by name is evaluated once, when the element is created (`onClick={debounce(save)}` keeps its one debounced function). A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
+
+`children` that a call hands on stay in place when its other values change. JSX or a `ref` function written inside the call is new on every read: the JSX is built again, and the `ref` is called again.
+
+A call spread on a **component** is evaluated once, with the component's props. The values behind its getters stay live; the set of names is fixed.
+
+The rule covers JSX. A spread in plain JavaScript (`const copy = { ...props }`) copies the current values; use `mergeProps` or `splitProps` there.
+
 ## Context — Reactive vs Static
 
 Pyreon has two context types:
@@ -300,6 +319,9 @@ libraries elsewhere route everything through a config object instead.
 | `<div>{count()}</div>` | ✓ | Compiler wraps text children |
 | `<div class={active() ? 'a' : 'b'} />` | ✓ | Compiler wraps attributes with calls |
 | `<Comp title={name()} />` | ✓ | Compiler wraps with `_rp()` |
+| `<div {...props} />`, `<Comp {...props} />` | ✓ | Compiler hands the getters over as live values |
+| `<div {...getProps()} />` | ✓ | Compiler reads the call again when its signals change |
+| `const copy = { ...props }` | ✗ | A plain JavaScript spread copies values |
 | `props.title` in JSX | ✓ | Getter property (from `_rp`) |
 | `const x = props.title` in JSX | ✓ | Compiler inlines `props.title` at use site |
 | `let x = props.title` | ✗ | `let` not inlined (mutable) |

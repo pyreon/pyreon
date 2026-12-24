@@ -113,7 +113,7 @@ effect(() => {
 | [`inspectSignal`](#inspectsignal-function) | function | Inspect a signal — pretty-prints its current value, name, and subscriber count to the console (in a `console.group`) and… |
 | [`why`](#why-function) | function | Toggle a global "why-did-it-update?" tracer that logs every signal write between consecutive calls. |
 | [`getReactiveTrace`](#getreactivetrace-function) | function | Returns the last ~50 signal writes (chronological, oldest → newest) from a bounded dev-only ring buffer — the causal… |
-| [`setErrorHandler`](#seterrorhandler-function) | function | Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. |
+| [`setErrorHandler`](#seterrorhandler-function) | function | Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings,… |
 | [`activateReactiveDevtools`](#activatereactivedevtools-function) | function | Opt-in lifecycle for the reactive-devtools bridge — the live signal/computed/effect graph the `@pyreon/devtools`… |
 | [`getReactiveGraph`](#getreactivegraph-function) | function | Fresh snapshot of the live reactive graph + a bounded recent-fire timeline, for the reactive-devtools tabs. |
 | [`describeReactiveGraph`](#describereactivegraph-function) | function | Auto-generated BEHAVIORAL description of the reactive graph — what a change to each signal actually DOES, in English,… |
@@ -267,6 +267,7 @@ doubled()  // 10
 - Expecting `computed()` to re-run when a `.peek()`-read signal changes — `.peek()` bypasses tracking
 - Expecting eager evaluation — the default computed is LAZY: a dependency change only marks it dirty; the derivation runs on the next read. Passing `options.equals` gives the eager variant, which re-evaluates on every notification (the default also gates on value, with `Object.is`, once something subscribes)
 - Expecting `Object.is` to gate a fresh object — the default gate stops `computed(() => items().length)` from re-running its effects when the length is unchanged, but `computed(() => items().slice().sort())` returns a NEW array every time, so it always propagates. Pass `{ equals }` with a content comparison for those
+- Creating a computed that reads context ABOVE the provider it needs — `useContext()` in a computed (and `formatNumber()` or `locale()`, which read context when called) resolves where the computed was CREATED, in the browser and on the server, not where it is read. Create it below the provider, or use a plain function. Only a computed created outside any component or after an `await` in an async component, or one whose creating page is gone, resolves where it is read
 - Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so `dispose()` fully unsubscribes even after conditional-branch flips
 
 **See also:** `signal` · `effect`
@@ -302,6 +303,7 @@ const kept = linked(options, (opts, prev): string =>
 - Writing `signal` + `watch(source, v => sel.set(...))` by hand — it is eager, runs the reset as a separate effect (one stale read in between), and must be disposed; `linked` is one lazy node
 - Reading other signals inside the two-argument `compute` and expecting them to reset the value — `compute` runs untracked; only `source` is tracked. Put every reset trigger in `source`
 - Expecting a source that recomputes to an EQUAL value to reset the override — the source is compared with `Object.is`; return a new identity (or a different value) to force a reset
+- A source that builds a new array or object each time (`linked(() => items().filter(…), …)`) — it never compares equal, so `.set()` has no effect. Put it in a `computed()` and link to that
 - Leaving the two-argument `compute` unannotated while its body reads `prev.value` — TypeScript cannot infer `T` from a body that depends on it and falls back to `unknown`; annotate the return type (`(opts, prev): string => …`)
 - Destructuring `const { set } = sel` — the methods are shared and use `this`, as with `signal`; call `sel.set(v)`
 - Calling `.set()` during a server request on a `linked` created at module level — the override is one value for the whole process, as with a module-level `signal`. Create it in a component or a store for state of one visitor
@@ -316,7 +318,7 @@ const kept = linked(options, (opts, prev): string =>
 (fn: () => (() => void) | void, options?: { name?: string }) => Effect
 ```
 
-Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
+Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. An effect inside content that an update removes (a `<Show>` that turns false) does not run for that update; its cleanup does, so work that must happen at the end belongs in `onCleanup()`. For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
 
 **Parameters**
 
@@ -1112,7 +1114,7 @@ clearReactiveTrace()  // → []
 (fn: (err: unknown) => void) => void
 ```
 
-Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. Without a handler, errors are logged to `console.error` and the effect re-throws (potentially crashing the surrounding frame). With one, the framework calls your handler with the thrown value and continues. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**
+Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**
 
 **Example**
 
@@ -1131,8 +1133,8 @@ count.set(101)  // logs/reports via handler instead of crashing
 **Common mistakes**
 
 - Calling `setErrorHandler` multiple times and expecting all to fire — the second call REPLACES the first. Compose multiple handlers manually if you need a chain
-- Throwing inside the handler — the framework will swallow this too, but you lose visibility. Make handlers no-throw (try/catch internally if needed)
-- Expecting the handler to receive errors from `signal.set()` writes — only effect-runtime errors are routed. Synchronous errors at write time bubble up normally
+- Throwing inside the handler — the error goes to the code that wrote the signal. Make handlers no-throw (try/catch internally if needed)
+- Wrapping a write in `try`/`catch` to catch the error of a binding or a listener — the write returns normally, the error goes to the handler. For the same reason `expect(() => count.set(1)).not.toThrow()` says nothing about the readers
 
 **See also:** `effect` · `renderEffect`
 

@@ -1,3 +1,5 @@
+import { _markFlowControl } from '@pyreon/reactivity/internal'
+
 // ─── Redirect symbol + throw ────────────────────────────────────────────────
 
 const REDIRECT = Symbol.for('pyreon.redirect')
@@ -44,6 +46,7 @@ interface RedirectInfo {
 export function redirect(url: string, status: RedirectStatus = 307): never {
   const err = new Error(`Redirect to ${url}`)
   ;(err as unknown as Record<symbol, RedirectInfo>)[REDIRECT] = { url, status }
+  _markFlowControl(err)
   throw err
 }
 

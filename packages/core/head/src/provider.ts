@@ -1,5 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { nativeCompat, provide, useContext } from '@pyreon/core'
+import { _notCounted, _placeCount } from '@pyreon/core/internal'
 import type { HeadContextValue } from './context'
 import { createHeadContext, HeadContext } from './context'
 
@@ -68,5 +69,6 @@ const HeadProvider: ComponentFn<HeadProviderProps> = (props) => {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _HeadProvider = /* @__PURE__ */ nativeCompat(HeadProvider)
+// Not counted: an entry for the browser may have it where the server has none.
+const _HeadProvider = /* @__PURE__ */ _placeCount(/* @__PURE__ */ nativeCompat(HeadProvider), _notCounted)
 export { _HeadProvider as HeadProvider }

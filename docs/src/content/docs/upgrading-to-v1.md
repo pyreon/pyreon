@@ -1,9 +1,9 @@
 ---
 title: Upgrading to 1.0
-description: Every breaking change between Pyreon 0.54 and the 1.0 release candidate, with before-and-after code and the pyreon upgrade codemod that migrates it, or the step you take by hand.
+description: What to change in your app from Pyreon 0.54 to 0.56, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. 0.56 is the release between 0.55 and the release candidate, mostly fixes, with a few changes in behaviour: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each one with its reason, a before-and-after example and the step to take. An app crossing 0.56 on the way to 1.0 needs those steps too. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
+This page takes an app from **0.54** to **0.56**, on the way to 1.0. The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) cover 0.55. [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each change of 0.56 with its reason, a before-and-after example and the step to take. For the releases after that, read their posts: [0.57](/blog/pyreon-0-57), [0.58](/blog/pyreon-0-58) and [0.59](/blog/pyreon-0-59). From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)).
 
 **On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
 
@@ -14,15 +14,15 @@ On an older version than 0.54? The same command also runs the codemods of the re
 ## How to upgrade
 
 1. **Check the platform floors.** Pyreon 1.0 needs Node.js 22 or later (or Bun 1.3 or later); browsers at Baseline 2024; iOS 17 and Android `minSdk` 26 for the native targets. See the [support matrix](/docs/stability-and-direction#support-matrix).
-2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the release candidate's CLI, not the one your project has installed:
+2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@rc upgrade --to 1.0.0-rc.0 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@rc upgrade --to 1.0.0-rc.0 --exact --write  # apply
+   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to 0.59.1 --exact --write  # apply
    npm install                                                  # or bun install / pnpm install
    ```
 
-   Use the newest release candidate in place of `1.0.0-rc.0`, and `@latest` with `--to 1.0.0` once 1.0.0 is out. The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which 1.0 requires (see [one version for every package](#one-version-for-every-package)).
+   The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
 3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 
@@ -33,14 +33,18 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Node.js 22 and the other platform floors](#platform-floors) | all | by hand |
 | [One version for every package](#one-version-for-every-package) | all | `pyreon upgrade --exact` |
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
+| [`EVENT_HANDLER_ATTRS` is removed](#event_handler_attrs-is-removed) | core | by hand |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
+| [A computed resolves context where it was created](#a-computed-resolves-context-where-it-was-created) | reactivity, runtime-dom, runtime-server | by hand, rarely needed |
 | [Compiled refs run after children and attributes](#compiled-refs-run-after-children-and-attributes) | compiler, runtime-dom | by hand (recompile libraries) |
+| [An element that shows only signals waits for its mount](#an-element-that-shows-only-signals-waits-for-its-mount) | compiler, core, runtime-dom | by hand (recompile libraries) |
 | [An error reaches the `<ErrorBoundary>` that encloses it](#an-error-reaches-the-errorboundary-that-encloses-it) | core, runtime-dom | by hand |
+| [A write no longer throws the error of a reader](#a-write-no-longer-throws-the-error-of-a-reader) | reactivity, runtime-dom | by hand |
 | [Server island names are validated](#server-island-names-are-validated) | server | by hand |
 | [Money uses ISO 4217 digits and codes](#money-uses-iso-4217-digits-and-codes) | money | by hand |
 | [Calendar business hours default to a Saturday and Sunday weekend](#calendar-business-hours-default-to-a-saturday-and-sunday-weekend) | calendar | by hand |
@@ -48,7 +52,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [The `pyreon` bin moved; importing `@pyreon/cli` runs nothing](#the-pyreon-bin-moved) | cli | by hand |
 | [Native router stack elements carry no query](#native-router-stack-elements-carry-no-query) | native-router-swift, native-router-kotlin | by hand |
 | [Android remote images use Coil 3](#android-remote-images-use-coil-3) | native-cli, create-multiplatform | by hand |
-| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom | by hand, rarely needed |
+| [Smaller behaviour changes](#smaller-behaviour-changes) | validate, runtime-dom, runtime-server | by hand, rarely needed |
 
 ## Everyone
 
@@ -67,15 +71,15 @@ deploymentTarget:
 
 ### One version for every package
 
-Every `@pyreon/*` package depends on the others at **exactly** its own version (`"@pyreon/core": "1.0.0-rc.0"`, not `^…`), because packages share internals that change in any release. An install that mixes versions gets duplicate copies of stateful packages (core, router, styler) and fails at runtime. `pyreon upgrade --exact --write` sets every `@pyreon/*` dependency in your `package.json` to the same version; `pyreon info` reports any skew left in the installed tree.
+Every `@pyreon/*` package depends on the others at **exactly** its own version (`"@pyreon/core": "0.59.1"`, not `^…`), because packages share internals that change in any release. An install that mixes versions gets duplicate copies of stateful packages (core, router, styler) and fails at runtime. `pyreon upgrade --exact --write` sets every `@pyreon/*` dependency in your `package.json` to the same version; `pyreon info` reports any skew left in the installed tree.
 
 ```jsonc
 // before
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "1.0.0-rc.0",
-"@pyreon/router": "1.0.0-rc.0"
+"@pyreon/core": "0.59.1",
+"@pyreon/router": "0.59.1"
 ```
 
 ## Core and runtime
@@ -106,6 +110,17 @@ import { mapCompatDomProps } from '@pyreon/core/compat'
 
 The full list, name by name, is in each package's changelog for this release. The type checker reports every import that no longer resolves.
 
+### `EVENT_HANDLER_ATTRS` is removed
+
+`@pyreon/core` no longer exports the list of event-handler names. Whether an attribute name is an event handler follows from its form (`on` and letters), so ask the function:
+
+```ts
+// before
+EVENT_HANDLER_ATTRS.has(name.toLowerCase())
+// after
+isEventHandlerAttr(name)
+```
+
 ### `provide()` after a child was built is not visible to it
 
 A component becomes its children's context owner on its first `provide()`. A `provide()` that runs after the component already built a child (late in the setup body, in `onMount`, in an effect) is no longer visible to that child; before, the child could see it by accident of the owner chain. By hand; development builds warn at the late call.
@@ -124,6 +139,25 @@ function Panel() {
 }
 ```
 
+### A computed resolves context where it was created
+
+`useContext()` inside a `computed()`, and everything that reads context when it is called (`formatNumber()`, `locale()`), now resolves at the place where the computed was created, as in an `effect()`. The server render does the same. Before, it resolved wherever the computed happened to be read. By hand: a computed created **above** a provider, or before the `provide()` call of its own component, no longer sees that provider.
+
+```tsx
+// before: `price` used the provider on the first read, and the default after the next change
+function App() {
+  const price = computed(() => formatNumber(1234.5))
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+// after: a plain function resolves where it is called; or create the computed below the provider
+function App() {
+  const price = () => formatNumber(1234.5)
+  return <GermanLocale>{() => price()}</GermanLocale>
+}
+```
+
+A computed created outside any component, one created after an `await` in an async component, and one that outlives the page that created it (a store's) resolve where they are read.
+
 ### Compiled refs run after children and attributes
 
 A compiled `ref` (written on the element or carried in a spread) now runs after its element's children and attributes are in place, as an `h()` ref always did. A child's ref fires before its parent's, and in a compiled template every ref fires once the whole template is built. A ref that read its element used to see template placeholders and attributes not yet computed; it now sees the mounted content. Most code needs no change, and code that worked around the old order can drop the workaround. Layout reads still belong in `onMount`.
@@ -136,6 +170,87 @@ A compiled `ref` (written on the element or carried in a spread) now runs after 
 ```
 
 By hand, for library authors: **recompile** a library that ships compiled Pyreon output. Output from the new compiler needs the new `@pyreon/runtime-dom`; old output keeps the old ref order on the new runtime. Both are in the same version group, so matching versions (see above) keep them aligned.
+
+### An element that shows only signals waits for its mount
+
+Compiled JSX that is a value (a `const`, a prop, a condition) is built where it stands, as before. New is that it waits for its mount when it shows only what is known: fixed text, an element, a component, and signals that the same file makes with `signal()`, like `<b>{count()}</b>`. Such an element follows its signals after it was hidden and shown again, leaves nothing behind when it is never shown, and is two elements when it is used twice. [When an Element Is Built](/docs/compiler#when-an-element-is-built) has the whole rule.
+
+By hand:
+
+- **A ref on such an element** is set at the mount.
+
+  ```tsx
+  const box = <div ref={ref}>Total</div>
+  ref.current // before: the element; after: null until `box` is on the page
+  ```
+
+  A component inside such an element runs at the mount as well. With server rendering both were so after a reload already.
+
+- **A row with a `key` and the content of a component** are built at the mount, before and after. A call in a row that counts, like `{format(sum.total)}`, sees the last value there. Work the value out above the JSX, which is right everywhere:
+
+  ```tsx
+  const rows = items.map((item) => {
+    sum.total += item.price
+    const total = format(sum.total)
+
+    return <li key={item.id}>{total}</li>
+  })
+  ```
+
+  The compiler warns about it (`variable-read-late`), now also for an object, an array, a `Map` and a `Set` of the component, and in braces that become a function.
+
+- **A built-in method** of a string or an array that the file made, like `{path.join('/')}`, is a plain value and shows the one of its line.
+
+- **A hook called inside JSX** can run after the setup, in the content of a component for example. Call it above the JSX.
+
+  ```tsx
+  const link = <a href={useHref()}>Home</a> // in `<Show>` or a fragment: outside the setup
+  const href = useHref() // in the setup
+  const link = <a href={href}>Home</a>
+  ```
+
+  What a component returns is still built in its setup, also when it was a variable first (`return link`).
+
+- **An id made in the JSX of a component's child** can differ between the server and the browser. In `<Card><label {...idProps()}>Name</label></Card>`, where `idProps()` calls `createUniqueId()`, the server makes the id where the JSX stands and the browser when the label is mounted, after the ids of `Card`. Make ids in the component's setup.
+
+  ```tsx
+  const name = idProps() // in the setup: the same id on both sides
+  return <Card><label {...name}>Name</label></Card>
+  ```
+
+- **A plain part next to a signal in one text** keeps its value in an element that is a `const`, a prop or a row without a `key`. Before, it was read again whenever the signal beside it changed. That was an accident: `{state.count}` alone never followed the store. Write an accessor, as [everywhere in JSX](/docs/reactivity#reading-a-store-in-jsx).
+
+  ```tsx
+  const el = <p>{state.count} {name()}</p> // the `state.count` of this line
+  const el = <p>{() => state.count} {name()}</p> // live
+  ```
+
+- **A library compiled with 0.59 or older** has to be built again: its output can import `_lc`, which `@pyreon/core` no longer exports. The error names the library's file, for example:
+
+  ```text
+  # vite build
+  [MISSING_EXPORT] "_lc" is not exported by "node_modules/@pyreon/core/lib/index.js".
+     ╭─[ node_modules/some-library/lib/index.js:1:10 ]
+
+  # Node.js and the browser
+  SyntaxError: The requested module '@pyreon/core' does not provide an export named '_lc'
+  ```
+
+  Update the library to a version built with the new compiler, or rebuild it if it is yours. Until there is one, stay on 0.59 for all `@pyreon/*` packages.
+
+### An effect that writes what it has read runs again after its first run
+
+The effect runs again after its first run, not in the middle of it. So the code after the write still sees what this run has read, and the cleanup of the first run comes before the second run. Later runs always worked this way.
+
+```tsx
+const step = signal(0)
+effect(() => {
+  const now = step()
+  if (now === 0) step.set(1)
+  log(now)
+})
+// before: 1, 0; after: 0, 1
+```
 
 ### An error reaches the `<ErrorBoundary>` that encloses it
 
@@ -150,7 +265,43 @@ By hand, for library authors: **recompile** a library that ships compiled Pyreon
 <ErrorBoundary fallback={FeedError}><Feed /></ErrorBoundary>
 ```
 
-An error with no enclosing boundary is reported to `registerErrorHandler` and logged in development. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
+A part of the page that throws, or calls `notFound()`, while the page is hydrated now shows the fallback of its boundary, as on a fresh mount. Before, the server's content stayed, and what stood behind the part no longer followed its signals. An error in a row of a `<For>`, in a row of a `.map()` that has a key or stands directly in a component, or in an element that also holds a component, still does not reach the boundary.
+
+In stream mode, a `notFound()` inside a `<Suspense>`, with the `<NotFoundBoundary>` around it, answers 200: the server sends the fallback of the `<Suspense>`, and the not-found page appears in the browser. A component that calls `notFound()` there already did that. New is that it goes for one directly in an element too, `<Suspense fallback={…}><p>{() => notFound()}</p></Suspense>`. For a 404, call `notFound()` in the route's loader. The fallback of an `<ErrorBoundary>` around a `<Suspense>` appears in the browser in the same way.
+
+An error with no enclosing boundary is printed and reported to `registerErrorHandler`. A `<Defer>` chunk that fails to load now goes to the enclosing boundary as well, and the boundary's `reset()` retries it.
+
+### A write no longer throws the error of a reader
+
+`count.set(1)` threw when a binding of the page or a `subscribe()` listener that reads `count` failed. Now that error goes to the error handler, as an error in an `effect()` always did, and the write returns. By hand: move what a `catch` around a write did into the handler.
+
+```ts
+// before
+try {
+  count.set(1)
+} catch (err) {
+  report(err) // a listener or a binding failed
+}
+// after: once, where the app starts
+setErrorHandler(report)
+```
+
+A test that expects the throw collects the errors instead:
+
+```ts
+const errors: unknown[] = []
+setErrorHandler((err) => errors.push(err))
+
+count.set(1)
+
+expect(errors).toHaveLength(1)
+```
+
+A test that says `expect(() => count.set(1)).not.toThrow()` now passes also when a binding fails. Look at the collected errors there as well.
+
+The code inside a `batch()` still throws at its caller, and a component that fails while it is built still fails in its mount.
+
+In a browser, the error of a reader is reported like any uncaught error when no `setErrorHandler()` takes it, so monitoring that listens on `window` sees it. An error in an `effect()` was only printed before: after the upgrade your monitoring can list errors that were always there. With `setErrorHandler()` the handler gets them all, and nothing is reported to `window`. An app that passes errors to its monitoring with `registerErrorHandler()` and also lets the monitoring listen on `window` hears of such an error on both ways, with the same error object; `setErrorHandler(() => {})` leaves only the first. A `redirect()` or `notFound()` that nothing takes is printed and never reported.
 
 ## Router and data loading
 
@@ -358,6 +509,7 @@ A hosted page that waited for the bridge by polling can wait for the `pyreonread
 These need action only if your code depends on the old behaviour:
 
 - **`@pyreon/validate` `email()`** accepts internationalised domains (`jan@müller.de`, punycode TLDs such as `xn--p1ai`) at every precision, and `rfc5322` refuses a domain label longer than 63 characters.
+- **Server HTML** has a name that is in no standard in lower case, as the browser does: `dataTestId` is `datatestid`, not `data-test-id`. Write data attributes with their dashes.
 - **Hydration** recovers from a server/client mismatch without leaving its range. A value that renders nothing (`null`, `false`, `''`) over server content now removes that content and reports the mismatch in development.
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 
@@ -747,3 +899,13 @@ These fix bugs; they are listed because the output differs from 0.55:
 - **`@pyreon/native-compiler`**: on iOS, a sized `<Image>` with `fit="cover"` (the default) or `"none"` is clipped to its frame, as on web and Android; a block-bodied accessor (`each={() => { …; return kept }}`) is lifted into a computed instead of lowering to an empty string, and is named where it cannot be; an object literal with a conditional field lowers to a struct; `pyreon-native check` names a scroller nested in an unbounded scroller of its own axis, which throws at measure time on Android.
 - **`@pyreon/sized-map`**: an LRU `get` on a single-entry map no longer deletes and re-inserts it. Eviction order is unchanged.
 - **Dependency floors** of `@pyreon/code`, `query`, `http`, `table`, `virtual`, `rich-text`, `zero`, `zero-content` and `create-zero` were raised to current patch and minor releases. No API changes.
+
+## Upgrading from 0.59 to 0.60
+
+### `<select defaultValue>` is not in the JSX types any more
+
+**Why.** It did nothing: HTML has no such attribute, and the first option stayed selected.
+
+**By hand**: give the start as a plain `value`, `<select value="b">`. The user can change it, and only a signal moves it later. For a form with a reset button mark the option instead, `<option value="b" selected>`: `form.reset()` goes back to that one.
+
+React's `defaultValue` still works with `@pyreon/react-compat` and `@pyreon/preact-compat`.

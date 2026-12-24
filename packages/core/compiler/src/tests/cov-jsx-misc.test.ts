@@ -20,14 +20,14 @@ describe('jsx.ts — template element REFS are chained and reused', () => {
   })
 
   it('REUSES one captured ref across two bindings on the same element', () => {
-    const out = t('<div><span/><b id={x} class={y}/></div>')
+    const out = t('const App = () => <div><span/><b id={x} class={y}/></div>')
     expect(out.match(/const __e\d+ =/g)).toHaveLength(1)
     expect(out).toContain('_setAttrStatic(__e0, "id", x)')
     expect(out).toContain('_setClassStatic(__e0, y)')
   })
 
   it('the ROOT element needs no ref at all', () => {
-    const out = t('<div id={x}>t</div>')
+    const out = t('const App = () => <div id={x}>t</div>')
     expect(out).not.toContain('const __e0 =')
     expect(out).toContain('_setAttrStatic(__root, "id", x)')
   })
@@ -60,8 +60,8 @@ describe('jsx.ts — a dynamic text child with a FOLLOWING sibling needs a place
 
 describe('jsx.ts — attribute values that are NOT expression containers', () => {
   it('a STRING-valued `ref` is ignored (a ref must be an expression)', () => {
-    const out = t('<div ref="s">x</div>')
-    expect(out).toBe('import { _tpl } from "@pyreon/runtime-dom";\n_tpl("<div>x</div>", () => null)')
+    const out = t('const App = () => <div ref="s">x</div>')
+    expect(out).toBe('import { _tpl } from "@pyreon/runtime-dom";\nconst App = () => _tpl("<div>x</div>", () => null)')
   })
 
   it('a STRING-valued event handler is ignored', () => {
@@ -74,11 +74,11 @@ describe('jsx.ts — attribute values that are NOT expression containers', () =>
   })
 
   it('an EXPRESSION-valued handler IS wired', () => {
-    expect(t('<div onClick={f}>x</div>')).toContain('__ev_click = f')
+    expect(t('const App = () => <div onClick={f}>x</div>')).toContain('__ev_click = f')
   })
 
   it('an EMPTY-expression ref is ignored', () => {
-    expect(t('<div ref={/* c */}>x</div>')).toContain('_tpl("<div>x</div>", () => null)')
+    expect(t('const App = () => <div ref={/* c */}>x</div>')).toContain('_tpl("<div>x</div>", () => null)')
   })
 
   it('an EMPTY-expression handler is ignored', () => {
@@ -114,7 +114,7 @@ describe('jsx.ts (SSR) — operands that keep the h() walk', () => {
   })
 
   it('a `<For>` callback with ZERO parameters still lowers', () => {
-    const out = s('<ul><For each={items} by={(i) => i.id}>{() => <li/>}</For></ul>')
+    const out = s('const App = () => <ul><For each={items} by={(i) => i.id}>{() => <li/>}</For></ul>')
     expect(out).toContain('_ssrForKeyed(items, (i) => i.id, () =>')
   })
 
@@ -139,7 +139,7 @@ describe('jsx.ts — `splitProps` destructure shapes', () => {
 
 describe('jsx.ts — absorbing a MEMBER-tag component child', () => {
   it('a `<Ctx.P/>` child is absorbed (a member tag is a component)', () => {
-    const out = t('<div><Ctx.P/></div>', { templatizeComponentChildren: true })
+    const out = t('const App = () => <div><Ctx.P/></div>', { templatizeComponentChildren: true })
     expect(out).toContain('_mountChild(<Ctx.P/>, __root, null)')
   })
 

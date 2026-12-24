@@ -1,3 +1,6 @@
+import { _b, _reportLater, _waits, type QueuedEffect } from './batch'
+import { isServer } from './environment'
+import { _isFlowControl } from './flow-control'
 import {
   _captureCallerLocation,
   _rdCloseBindingFrame,
@@ -7,12 +10,14 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
-import { _bound, _currentScope, _disposeAll, _ownerScope, _tearDown } from './scope'
+import { _bound, _boundTo, _currentScope, _disposeAll, _ownerScope, _tearDown } from './scope'
 import {
+  cleanupLocalDeps,
   exactDeps,
   getInnerEffectCollector,
   removeSubscriber,
   runCollect,
+  runUntracked,
   runVerify,
   setInnerEffectCollector,
   type SubscriberHost,
@@ -51,7 +56,8 @@ export interface EffectOptions {
 // core registers the capture/restore pair via `setSnapshotCapture`; when unset,
 // effects skip context handling entirely.
 export interface ReactiveSnapshotCapture {
-  capture: () => unknown
+  /** `null` = none. `forComputed`: for a node that may be evaluated anywhere, not only here and in its own re-runs. */
+  capture: (forComputed?: boolean) => unknown
   /** Run `fn` with the previously-captured snapshot active. */
   restore: <T>(snap: unknown, fn: () => T) => T
 }
@@ -65,6 +71,16 @@ export interface ReactiveSnapshotCapture {
  */
 export function setSnapshotCapture(hook: ReactiveSnapshotCapture | null): void {
   _c.s = hook
+}
+
+/** @internal The context a computed created now resolves in, wherever it is read. */
+export function _creationContext(): unknown {
+  return _c.s ? _c.s.capture(true) : null
+}
+
+/** Run `fn` in the context captured at setup; `null` = none was. No closure per effect. */
+export function _inContext<T>(snapshot: unknown, fn: () => T): T {
+  return snapshot === null ? fn() : (_c.s as ReactiveSnapshotCapture).restore(snapshot, fn)
 }
 
 // ─── onCleanup ───────────────────────────────────────────────────────────────
@@ -165,8 +181,8 @@ const LAZY_INNER: unknown[] = []
 // Inner-effect collector state lives in tracking.ts so `runUntracked` can
 // suspend it in lock-step with `_t.e`.
 
-// Global handler for unhandled errors thrown inside effects; defaults to
-// console.error so failures are never silently swallowed. Two surfaces fire on
+// Global handler for unhandled errors of everything that reads signals; the default
+// reports them, so failures are never silently swallowed. Two surfaces fire on
 // every error: the legacy `setErrorHandler` handler, and a globalThis bridge
 // `__pyreon_report_error__` that `@pyreon/core` installs so effect errors reach
 // the same telemetry pipeline as component errors. globalThis-based to avoid an
@@ -181,8 +197,13 @@ const _errorBridge = globalThis as PyreonErrorBridge
 function _defaultErrorHandler(err: unknown): void {
   // Last-resort reporter — MUST fire in production too. Silently swallowing an
   // uncaught effect error is a serious bug; React/Vue/Solid all log in prod.
+  // In a browser it is an uncaught error like any other, so `window.onerror`, error
+  // monitoring and test runners see it. A server only prints: there it could end the
+  // process. A `redirect()` or `notFound()` that nothing took is no error of the page:
+  // it is printed, never reported.
+  if (!isServer && typeof reportError === 'function' && !_isFlowControl(err)) reportError(err)
   // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
-  console.error('[pyreon] Unhandled effect error:', err)
+  else console.error('[pyreon] Unhandled effect error:', err)
 }
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
@@ -228,27 +249,11 @@ export function setErrorHandler(fn: (err: unknown) => void): void {
   _userErrorHandler = fn
 }
 
-/** Two returned cleanups of one effect (a run re-entered by its own write): run both. */
-function chainCleanup(first: () => void, second: () => void): () => void {
-  return () => {
-    try {
-      first()
-    } catch (err) {
-      _errorHandler(err)
-    }
-    second()
-  }
-}
-
-/** Remove an effect from all dependency subscriber sets (local deps array). */
-function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
-  if (deps.length === 1) {
-    removeSubscriber(deps[0] as SubscriberHost, fn)
-    deps.pop()
-  } else if (deps.length > 1) {
-    for (let i = 0; i < deps.length; i++) removeSubscriber(deps[i] as SubscriberHost, fn)
-    deps.length = 0
-  }
+/** Dev only: what the warning about an endless loop calls an effect (`reportDropped` in batch.ts). */
+function nameRun(run: QueuedEffect, options: EffectOptions | undefined): void {
+  const at = options?.__sourceLocation
+  const label = options?.name ?? (at && `${at.file}:${at.line}`)
+  if (label) run._label = label
 }
 
 /**
@@ -268,7 +273,7 @@ function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
  * a run registers (inner effects, `onCleanup`s) belongs to the content it built,
  * so the next run does not end it. The boundary ends it with `dispose(true)`
  * before it builds other content; a run that throws and `dispose()` end it as
- * well.
+ * well. Its `fn` returns no cleanup: there is room for one only.
  */
 export function _effectOwned(fn: () => (() => void) | void): Effect
 export function _effectOwned(fn: () => void, keep: true): KeepingEffect
@@ -310,15 +315,11 @@ export function effect(
   const scope = _currentScope()
   // Capture the context owner + hook at SETUP; re-runs restore it before
   // invoking fn (see the module header).
-  const cap = _c.s
-  const snapshot = cap ? cap.capture() : null
-  // Pre-build the restore wrapper ONCE at setup instead of allocating a
-  // `() => restore(...)` closure on every non-first run.
-  const fnToRunReplay: () => (() => void) | void =
-    snapshot !== null && cap ? () => cap.restore(snapshot, fn) : fn
+  const snapshot = _c.s ? _c.s.capture() : null
   let disposed = false
-  // Bit 1: the first run is still to come. Bit 2: runs keep what earlier ones
-  // registered (`_effectOwned`'s `keep`). One variable: each is a slot in every effect.
+  // Bit 1: the first run is not over. Bit 2: runs keep what earlier ones
+  // registered (`_effectOwned`'s `keep`). Bit 4: the first run is going on. Bit 8:
+  // it was asked for another one. One variable: each is a slot in every effect.
   let mode = options === KEEPING ? 3 : 1
   let cleanup: (() => void) | undefined
   // Local deps array — avoids WeakMap overhead (like renderEffect). `let`: the
@@ -346,12 +347,25 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
+    if (mode & 1) {
+      if (mode & 4) {
+        mode |= 8
+        return
+      }
+      mode |= 4
+    } else if (_waits((run as QueuedEffect)._o, run)) return
+    // Most effects hold nothing to tear down between runs; skip the call.
+    if (mode === 0 && (innerEffects || cleanups || cleanup)) {
+      runCleanup()
+      // A cleanup may dispose its own effect: then there is no next run.
+      if (disposed) return
+    }
+    const owner = _b.o
+    _b.o = run
     if (process.env.NODE_ENV !== 'production') {
       _countSink.__pyreon_count__?.('reactivity.effectRun')
       _rdRecordFire(run)
     }
-    // Most effects hold nothing to tear down between runs; skip the call.
-    if (mode < 2 && (innerEffects || cleanups || cleanup)) runCleanup()
     let end = false
     // Open LAZY inner-effect + onCleanup windows (nothing allocated until
     // actually used), saved/restored so nested runs can't clobber this one.
@@ -375,20 +389,19 @@ export function effect(
           deps = exactDeps(collected)
         }
       } else {
-        ret = runVerify(run, deps, fnToRunReplay)
+        ret = runVerify(run, deps, fn, snapshot)
       }
-      if (typeof ret === 'function') cleanup = cleanup === undefined ? ret : chainCleanup(cleanup, ret)
+      if (typeof ret === 'function') cleanup = ret
     } catch (err) {
       // Kept content that was not finished is never shown: end it below.
-      end = mode > 1
+      end = (mode & 2) !== 0
       _errorHandler(err)
     } finally {
-      // What this run registered is APPENDED, never assigned: a run can be
-      // re-entered (an effect that writes a signal it read during its first
-      // run re-runs nested inside it), and the nested run has already stored
-      // its own inner effects and cleanups here. Assigning dropped them — an
-      // inner effect nobody could dispose, not even `scope.stop()`. Cleanups
-      // registered before a throw are kept too (they used to be dropped).
+      _b.o = owner
+      // What this run registered is APPENDED, never assigned: an effect that
+      // keeps its content still holds what earlier runs registered. Assigning
+      // dropped it: an inner effect nobody could dispose, not even
+      // `scope.stop()`. Cleanups registered before a throw are kept too.
       const own = _c.c
       _c.o = prevCleanupWindow
       _c.c = prevCleanupCollector
@@ -405,11 +418,12 @@ export function effect(
       // collected above, so this one check covers them all.
       if (disposed || end) runCleanup()
       if (disposed) cleanupLocalDeps(deps, run)
+      // Notify scope after each reactive re-run (not the initial synchronous run)
+      // so onUpdate hooks fire after the DOM has settled. In the `finally`: the
+      // first run is over too when the app's error handler throws.
+      if (mode & 1) mode &= ~5
+      else scope?.notifyEffectRan()
     }
-    // Notify scope after each reactive re-run (not the initial synchronous run)
-    // so onUpdate hooks fire after the DOM has settled.
-    if (mode & 1) mode--
-    else scope?.notifyEffectRan()
   }
   // What the sources call, and the identity they know this effect by.
   const run = _bound(body)
@@ -435,8 +449,14 @@ export function effect(
   // (wide fan-out, 1 signal → 100 effects: ~2,090 → ~1,790 ns per write; either
   // flag alone recovers only half). The price is ~40 B on an effect that is
   // never queued — one whose signal writes all run it directly, outside a batch.
-  ;(run as { _eq?: number; _vg?: number })._eq = 0
-  ;(run as { _eq?: number; _vg?: number })._vg = 0
+  // `_o` (the owner, see "Content waits for its owner" in batch.ts) is the third
+  // slot of the same allocation, so it adds no bytes.
+  const flags = run as QueuedEffect
+  flags._eq = 0
+  flags._vg = _b.f ? -_b.g : 0 // made in a flush, see `PASS_BUDGET`
+  _b.p |= 8
+  flags._o = _b.o
+  if (process.env.NODE_ENV !== 'production') nameRun(flags, options)
 
   body()
 
@@ -448,12 +468,15 @@ export function effect(
       const holds = innerEffects || cleanups || cleanup
       // Only a keeping effect has this form. To any other, `true` is a value a
       // caller passed along (`saved.then(e.dispose)`), and the effect ends.
-      const stays = contentOnly === true && mode > 1
+      const stays = contentOnly === true && (mode & 2) !== 0
       // Before the cleanups: one that writes what this effect reads must not run
       // it again.
       if (!stays) disposed = true
       if (holds) _tearDown(run, runCleanup)
       if (stays) return !!holds
+      // Whoever still holds this effect (a detached inner one) must not hold
+      // everything above it too.
+      flags._o = null
       cleanupLocalDeps(deps, run)
     },
   }
@@ -475,8 +498,59 @@ export function effect(
   // to scope.add — that's what keeps child component effects mounted inside
   // `mountFor`'s `runUntracked` wrap alive across the For's next re-run.
   registerEffectHere(e, options === OWNED || options === KEEPING)
+  // After that: a scope that the first run stopped ends the effect there.
+  if (mode & 8) {
+    mode &= 2
+    askedRun(run)
+  }
 
   return e
+}
+
+/**
+ * The run that the first run of `run` asked for: it wrote what it had read. That
+ * update can reach other readers, and one of them can throw. The error is
+ * reported and not thrown at the creator, which would then have no disposer for
+ * a run that stays subscribed.
+ */
+function askedRun(run: () => void): void {
+  try {
+    _b.a!(run)
+  } catch (err) {
+    _errorHandler(err)
+  }
+}
+
+/** The binding whose requested run is going on, and what that run threw. */
+let asked: (() => void) | null = null
+let askedError: { err: unknown } | null = null
+
+/**
+ * `askedRun` for a binding, which has no error handler of its own: what its own run
+ * throws ends it and is thrown at the creator, as by the first run. So the
+ * `<ErrorBoundary>` around the creator catches it.
+ */
+function askedBinding(run: QueuedEffect): void {
+  const outer = asked
+  const outerError = askedError
+  run._ag = false
+  asked = run
+  askedError = null
+  askedRun(run)
+  const own = askedError as { err: unknown } | null
+  asked = outer
+  askedError = outerError
+  if (own !== null) throw own.err
+}
+
+/**
+ * @internal Has the run that is going on written what it had read? Then another one
+ * follows, and what this one returns is out of date already.
+ */
+export function _isAsked(): boolean {
+  const run = _t.e as QueuedEffect | null
+
+  return run !== null && (run._ag === true || run._eq === 1 || run._eq === 2)
 }
 
 /**
@@ -548,6 +622,14 @@ export function _releaseRun(cap: RunCapture): void {
   cap.cleanups = null
 }
 
+/** @internal End what `_captureRun` recorded: nobody uses what that run returned. */
+export function _dropRun({ inner, cleanups }: RunCapture): void {
+  runUntracked(() => {
+    if (inner) _disposeAll(inner)
+    if (cleanups) _disposeAll(cleanups)
+  })
+}
+
 /**
  * The disposer `renderEffect` and `_bind` return for a DEAD binding: one whose
  * first run tracked no dependency. Nothing can re-run such a binding (a re-run
@@ -581,6 +663,10 @@ export const _noopDispose = (): void => {}
 // by `pop()` — and the list is empty whenever no mount is on the stack.
 // Nothing is retained past the frame: the list holds references only while a
 // mount is running.
+//
+// What a write starts is no part of the build that wrote, so a flush closes the
+// frame (`drainQueuesLocked`): another part of the page that a setup updates
+// keeps its bindings when that setup throws.
 interface OwnerFrame {
   /** Open frames. Bindings are recorded only while this is > 0. */
   d: number
@@ -588,11 +674,12 @@ interface OwnerFrame {
   l: (() => void)[]
 }
 
-const _of: OwnerFrame = { d: 0, l: [] }
+/** @internal `_of.l.length` is the mark `_ownEnd` takes. */
+export const _of: OwnerFrame = { d: 0, l: [] }
 
 /**
  * @internal Open an owner frame (see above). Returns the mark to pass to
- * `_closeOwnerFrame` on a normal exit or `_abortOwnerFrame` on a throw —
+ * `_closeOwnerFrame` (or `_leaveOwnerFrame`) on a normal exit or `_abortOwnerFrame` on a throw —
  * exactly one of them, exactly once.
  */
 export function _openOwnerFrame(): number {
@@ -606,6 +693,14 @@ export function _closeOwnerFrame(mark: number): void {
   _of.l.length = mark
 }
 
+/**
+ * @internal Normal exit into the frame around it, which still owns what was recorded. Without one it is forgotten, down
+ * to `mark`: what is below belongs to a build that a flush has set aside.
+ */
+export function _leaveOwnerFrame(mark: number): void {
+  if (--_of.d === 0) _of.l.length = mark
+}
+
 /** @internal Error exit: dispose every binding recorded since `mark`, oldest first. */
 export function _abortOwnerFrame(mark: number): void {
   _of.d--
@@ -614,6 +709,39 @@ export function _abortOwnerFrame(mark: number): void {
   const taken = l.splice(mark)
   for (const dispose of taken) dispose()
 }
+
+/**
+ * @internal A finished part of the page (a component, a boundary) hands its END to the open frame: one entry in place
+ * of everything recorded since `mark`, which that end covers. A throw later in the build then ends the part whole,
+ * once, and its own content is never ended a second time. Returns `end`.
+ */
+export function _ownEnd<T extends () => void>(mark: number, end: T): T {
+  if (_of.d > 0) {
+    _of.l.length = mark
+    _of.l.push(end)
+  }
+  return end
+}
+
+/**
+ * @internal Record a disposer that is not a binding's own. Its owner runs it at
+ * the unmount; the open frame runs it when the mount throws before that owner
+ * has it. Outside a mount this does nothing.
+ */
+export function _recordOwned(dispose: () => void): void {
+  if (_of.d > 0) _of.l.push(dispose)
+}
+
+/** The life of a binding, in one variable. */
+const enum BIND {
+  Live = 0,
+  /** Its first run is going on. */
+  First = 1,
+  /** And something asked for another one. */
+  Again = 2,
+  Disposed = 3,
+}
+type BindState = BIND
 
 /**
  * Static-dep binding — compiler helper for template expressions.
@@ -631,35 +759,41 @@ export function _abortOwnerFrame(mark: number): void {
  */
 export function _bind(fn: () => void): () => void {
   let deps: SubscriberHost[] = []
-  let disposed = false
-
-  // Capture the snapshot AND the hook reference at SETUP, so re-runs dispatch
-  // directly instead of re-checking the module-level hook. `cap` is a stable
-  // closure capture for this binding's lifetime — a later
-  // `setSnapshotCapture(null)` doesn't disturb it, matching setup-time
-  // semantics (the provider chain is fixed at setup).
-  const cap = _c.s
-  const snapshot = cap ? cap.capture() : null
-
-  // Pre-pick the run body at setup so re-runs do a disposed-check + direct
-  // dispatch only, with no per-fire branch. The `if (disposed) return` guard
-  // covers the narrow window where a sibling disposes this effect during the
-  // same flush (dispose normally removes the notify before its run).
-  const run = _bound(
-    snapshot !== null && cap
-      ? () => {
-          /* v8 ignore next */
-          if (disposed) return
-          if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
-          cap.restore(snapshot, fn)
-        }
-      : () => {
-          /* v8 ignore next */
-          if (disposed) return
-          if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
-          fn()
-        },
-  )
+  let state: BindState = BIND.First
+  // Captured at SETUP: the provider chain is fixed then. The service itself is
+  // read when a run needs it; it is installed once, before the first mount.
+  const snapshot = _c.s ? _c.s.capture() : null
+  // See "Content waits for its owner" in batch.ts. Let go of on dispose: a
+  // disposer somebody keeps must not keep everything above the binding.
+  _b.p |= 8 // a new run, see `PASS_BUDGET`
+  let owner = _b.o
+  const run: QueuedEffect = _bound((): void => {
+    // Not live: a sibling disposed it during the flush that queued it, or its
+    // first run is still going on (see `runAgain`).
+    if (state !== BIND.Live) {
+      if (state === BIND.First) {
+        state = BIND.Again
+        run._ag = true
+      }
+      return
+    }
+    if (_waits(owner, run)) return
+    if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
+    try {
+      _inContext(snapshot, fn)
+    } catch (err) {
+      if (asked !== run) {
+        _reportLater(
+          _boundTo(run, () => {
+            if (state === BIND.Live) _errorHandler(err)
+          }),
+        )
+      } else {
+        dispose()
+        askedError = { err }
+      }
+    }
+  })
 
   // First run: track deps so we know what to unsubscribe on dispose. We
   // intentionally call `fn` directly (not `run`) here — the synchronous
@@ -674,13 +808,16 @@ export function _bind(fn: () => void): () => void {
   } catch (err) {
     // Nobody gets a disposer for a binding whose first run threw: unsubscribe
     // it now, or it stays linked and re-runs on every write as an orphan.
-    disposed = true
+    state = BIND.Disposed
     cleanupLocalDeps(collected, run)
     throw err
   } finally {
     deps = exactDeps(collected)
     if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
   }
+
+  const again = (state as BindState) === BIND.Again
+  state = BIND.Live
 
   // Dead binding: the first run subscribed to nothing, so nothing can ever
   // re-run it. Drop the disposer and the scope entry (see `_noopDispose`).
@@ -694,8 +831,9 @@ export function _bind(fn: () => void): () => void {
     _rdRegisterBinding(run, _captureCallerLocation(1), 'dom')
 
   const dispose = () => {
-    if (disposed) return
-    disposed = true
+    if (state === BIND.Disposed) return
+    state = BIND.Disposed
+    owner = null
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()
@@ -709,6 +847,7 @@ export function _bind(fn: () => void): () => void {
   // Template-owned: the compiled template's cleanup is the only owner, so this
   // does NOT register with the ambient scope (see "Template-owned bindings").
   if (_of.d > 0) _of.l.push(dispose)
+  if (again) askedBinding(run)
 
   return dispose
 }
@@ -753,72 +892,74 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   }
 
   let deps: SubscriberHost[] = []
-  let disposed = false
-  let isFirstRun = true
+  let state: BindState = BIND.First
 
   // Same rationale as `_bind`: capture the external context snapshot at
   // SETUP and restore it on signal-driven re-runs so provider lookups stay
   // correct even after `mountReactive`'s cleanup truncates the global stack.
   const snapshot = _c.s ? _c.s.capture() : null
-
-  const trackedFn =
-    snapshot !== null && _c.s
-      ? () => (_c.s as ReactiveSnapshotCapture).restore(snapshot, fn)
-      : fn
+  // See "Content waits for its owner" in batch.ts. Let go of on dispose: a
+  // disposer somebody keeps must not keep everything above the binding.
+  _b.p |= 8 // a new run, see `PASS_BUDGET`
+  let owner = _b.o
 
   const body = () => {
-    if (disposed) return
-    if (isFirstRun) {
-      isFirstRun = false
-      // First run: stack is still intact (we're inside the synchronous
-      // mount), so call fn directly to avoid pushing the snapshot frames
-      // a second time.
-      const collected = deps
-      try {
-        runCollect(run, collected, fn)
-      } finally {
-        deps = exactDeps(collected)
+    // Not live: see `_bind`.
+    if (state !== BIND.Live) {
+      if (state === BIND.First) {
+        state = BIND.Again
+        run._ag = true
       }
-    } else {
-      if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
-      // Re-run: VERIFY the previous dep list positionally (zero Set ops in
-      // the steady state) instead of the old cleanup-all + re-track pair.
-      try {
-        runVerify(run, deps, trackedFn)
-      } finally {
-        // Disposed during this run (see `effect`): reads after the dispose
-        // re-subscribed it.
-        if (disposed) cleanupLocalDeps(deps, run)
+      return
+    }
+    if (_waits(owner, run)) return
+    // What this run creates is content of the same owner.
+    const outer = _b.o
+    _b.o = owner
+    if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
+    // Re-run: VERIFY the previous dep list positionally (zero Set ops in
+    // the steady state) instead of the old cleanup-all + re-track pair.
+    try {
+      runVerify(run, deps, fn, snapshot)
+    } catch (err) {
+      if (asked !== run) {
+        _reportLater(
+          _boundTo(run, () => {
+            if (state === BIND.Live) _errorHandler(err)
+          }),
+        )
+      } else {
+        dispose()
+        askedError = { err }
       }
+    } finally {
+      _b.o = outer
+      // Disposed during this run (see `effect`): reads after the dispose
+      // re-subscribed it.
+      if ((state as BindState) === BIND.Disposed) cleanupLocalDeps(deps, run)
     }
   }
-  const run = _bound(body)
+  const run: QueuedEffect = _bound(body)
 
-  // Dev: bracket the first run with the binding-label frame (the DOM setter it
-  // calls names the binding), and register only a LIVE binding — after the
-  // run, once its deps are known. Registering before the run (as this did)
-  // left every dead binding in the graph as a never-fired node, and coverage
-  // reported each as "created but never executed".
-  // The frame closes in a `finally`, so a first run that throws does not leave
-  // it open to collect later, unrelated writes. That try/finally sits in the
-  // dev branch only: Bun's minifier keeps an emptied `finally {}`. The outer
-  // try/catch runs in both builds: a first run that throws disposes the
-  // binding before the error leaves.
+  // First run: `fn` directly, as in `_bind`. Dev: it is bracketed by the
+  // binding-label frame (the DOM setter it calls names the binding), and only a
+  // LIVE binding is registered, after the run, once its deps are known: a dead
+  // one would stay in the graph as a node that never fires.
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(run)
+  const collected = deps
   try {
-    if (process.env.NODE_ENV !== 'production') {
-      _rdOpenBindingFrame(run)
-      try {
-        body()
-      } finally {
-        _rdCloseBindingFrame()
-      }
-    } else body()
+    runCollect(run, collected, fn)
   } catch (err) {
     // As `_bind`: a first run that threw leaves no subscribed orphan behind.
-    disposed = true
-    cleanupLocalDeps(deps, run)
+    state = BIND.Disposed
+    cleanupLocalDeps(collected, run)
     throw err
+  } finally {
+    deps = exactDeps(collected)
+    if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
   }
+  const again = (state as BindState) === BIND.Again
+  state = BIND.Live
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.
@@ -830,8 +971,9 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     _rdRegisterBinding(run, _captureCallerLocation(2))
 
   const dispose = () => {
-    if (disposed) return
-    disposed = true
+    if (state === BIND.Disposed) return
+    state = BIND.Disposed
+    owner = null
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()
@@ -848,6 +990,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     // Auto-register with scope so render effects are disposed during teardown
     _ownerScope()?.add(dispose)
   }
+  if (again) askedBinding(run)
 
   return dispose
 }

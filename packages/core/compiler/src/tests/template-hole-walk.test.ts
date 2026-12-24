@@ -128,6 +128,7 @@ describe('template holes are walked', () => {
     const out = client('const A = (p) => <ul>{p.xs.map((x) => <li key={x.id}><b>{x.n}</b></li>)}</ul>')
     expect(domJsxLeft(out)).toEqual([])
     expect(out).toContain('_tpl("<li><b></b></li>"')
+    expect(out).toContain('_setChild(__e0, x.n)')
     expect(out).toContain('}, 1, x.id)')
   })
 
@@ -215,6 +216,7 @@ describe.runIf(nativeTransform !== null)('template holes: the native backend is 
   it('an optional-chained map item param is not wrapped as a props read', () => {
     const templated = nativeTransform!(EXTRA[0]![1], 'hole.tsx', false, null, false, undefined, false, true).code
     expect(templated).toContain('_setChild(__root, r.label)')
+    expect(templated).toContain('}, 1, r.id)')
     expect(templated).not.toContain('() => r.label')
     const hPath = nativeTransform!(EXTRA[1]![1], 'hole.tsx', false, null, false, undefined, false, true).code
     expect(hPath).toContain('{r.label}')
@@ -263,6 +265,9 @@ describe('template-bail census over examples/', () => {
     // real-bench catalogue app's Pyreon arm (`examples/real-bench/app/arms/pyreon`), all
     // `child-of-h`: idiomatic arm code, not reshaped for the compiler (its contract forbids it).
     // 331 → 309: keyed roots are templated (see the in-template ceiling above).
-    expect(r.total).toBeLessThanOrEqual(309)
+    // 309 → 315: a call in a spread (`<label {...form.labelProps('title')}>`) is no longer a
+    // template of its own; every element with one is handed to `_liveSpread` (#5405), so names
+    // can come and go. All six are in `examples/hn-clone/src/routes/submit.tsx`.
+    expect(r.total).toBeLessThanOrEqual(315)
   })
 })

@@ -181,6 +181,8 @@ async function UserProfile(props: { userId: string }) {
 const html = await renderToString(<UserProfile userId="123" />)
 ```
 
+The HTML of an async component stands between two comments, `<!--$pas-->` and `<!--$pae-->`, so hydration can find it. A number in the first one (`<!--$pas2-->`) says how many components were rendered at the same place before it, for example the components it is the root of. The browser counts the same components, so render the same tree on both sides: a wrapper component that only one entry has changes the count. `HeadProvider` and the `root` of `hydrateIslands` are not counted.
+
 ### For List Rendering
 
 The `For` component renders list items with hydration markers so the client can claim existing DOM nodes during hydration:
@@ -671,14 +673,14 @@ The `style` attribute accepts two formats:
 
 ### Prop Name Conversion
 
-CamelCase prop names are converted to kebab-case HTML attributes. Two special cases are handled:
+A prop is written under the attribute's name in the standard, see [HTML & SVG Attribute Mapping](#html-svg-attribute-mapping):
 
 ```tsx
 <label className="lbl" htmlFor="inp" />
 // => '<label class="lbl" for="inp"></label>'
 
-<div dataTestId="val" />
-// => '<div data-test-id="val"></div>'
+<td colSpan={2} />
+// => '<td colspan="2"></td>'
 ```
 
 ### Boolean and Null Props
@@ -690,9 +692,7 @@ CamelCase prop names are converted to kebab-case HTML attributes. Two special ca
 | `null`      | Attribute omitted                                   |
 | `undefined` | Attribute omitted                                   |
 
-:::warning{title="ARIA booleans are the exception — rendered as the string 'true'/'false', not presence"}
-`aria-*` attributes are string enums, not HTML's presence-based booleans, so `aria-checked={true}` renders `aria-checked="true"`, not the bare `aria-checked` an ordinary boolean prop would produce. This mirrors the client's runtime behavior exactly (see [`@pyreon/runtime-dom`'s Boolean Attributes](/docs/runtime-dom#boolean-attributes)) so hydration never disagrees on the value.
-:::
+On `aria-*`, `draggable`, `spellcheck`, `contenteditable`, `writingsuggestions` and SVG's `preserveAlpha` a boolean is a word: `aria-checked={true}` renders `aria-checked="true"`, `draggable={false}` renders `draggable="false"`. The client follows the same rule, see [`@pyreon/runtime-dom`](/docs/runtime-dom#true-and-false-as-words).
 
 ### URL Injection Protection
 
@@ -1165,104 +1165,47 @@ Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never clos
 | `_ssrAttr` / `_ssrAttrGen` / `_ssrAttrUrl`      | Serialize ONE dynamic attribute fragment (name-tag-aware / generic / URL-guarded variants) |
 | `_ssrChildren` / `_ssrItem` / `_ssrForKeyed`    | List-rendering fast paths (a `.map()`/`<For>` row, and the keyed-`<For>` marker variant) |
 | `_ssrNode`                                      | Render a nested VNode from within a fast-path hole                              |
-| `_ssrDeferred`                                  | A Suspense-deferred fragment                                                    |
+| `_ssrDeferred`                                  | An element that is rendered where it is placed: it holds a component, or is the only child of one |
 | `decodeKeyFromMarker`                           | Decode a `<For>` key back out of its SSR marker comment                         |
 
 ## HTML & SVG Attribute Mapping
 
-The SSR renderer automatically maps JSX camelCase prop names to their canonical HTML or SVG attribute forms. This ensures that framework-ergonomic prop names compile to spec-compliant HTML.
+The renderer writes every attribute under the name that the standard gives it, however the prop is spelled in JSX. A prop without a capital letter is written as it is, so names in the spelling of the standard (`srcset`, `stroke-width`) need nothing.
 
-### HTML Attribute Conversion
+### HTML Attributes
 
-Pyreon's JSX types use camelCase for all props (following React conventions for TypeScript ergonomics), but the renderer maps them to their correct HTML form:
-
-**Renamed attributes:**
-- `className` → `class`
-- `htmlFor` → `for`
-
-**CamelCase → all-lowercase (no dash):**
-
-Standard HTML attributes that the spec defines as lowercase with no separators are mapped exactly:
+HTML attributes have no dash between their words, so the camelCase spelling becomes lower case. The same goes for a name that is in no standard, on a custom element for example: `<my-upload acceptTypes="image/*" />` writes `accepttypes`, which is also what the browser makes of it.
 
 ```tsx
 <img
   srcSet="/a.jpg 1x, /b.jpg 2x"
   fetchPriority="high"
   crossOrigin="anonymous"
-  referrerPolicy="no-referrer"
 />
-// => <img srcset="/a.jpg 1x, /b.jpg 2x" fetchpriority="high" crossorigin="anonymous" referrerpolicy="no-referrer" />
+// => <img srcset="/a.jpg 1x, /b.jpg 2x" fetchpriority="high" crossorigin="anonymous" />
 ```
 
-Without this mapping, the kebab-case fallback (`src-set`, `fetch-priority`, etc.) would be emitted — non-standard names that browsers silently ignore. This was the root cause of the `<Image priority>` bug: the `fetchpriority` hint on `<img>` tags was being emitted as `fetch-priority`, which the preload scanner ignored.
+Four props have an attribute with another name: `className` is `class`, `htmlFor` is `for`, `acceptCharset` is `accept-charset` and `httpEquiv` is `http-equiv`. ARIA's property names work too: `ariaExpanded` is `aria-expanded`.
 
-A comprehensive list of mapped lowercase attrs: `srcSet`, `fetchPriority`, `imageSrcSet`, `imageSizes`, `crossOrigin`, `referrerPolicy`, `playsInline`, `noModule`, `tabIndex`, `readOnly`, `maxLength`, `minLength`, `colSpan`, `rowSpan`, `formNoValidate`, `formEncType`, `formMethod`, `formTarget`, `formAction`, `autoFocus`, `autoComplete`, `autoPlay`, `autoCapitalize`, `autoCorrect`, `dateTime`, `dirName`, `encType`, `inputMode`, `enterKeyHint`, `hrefLang`, `isMap`, `itemId`, `itemProp`, `itemRef`, `itemScope`, `itemType`, `spellCheck`, `contentEditable`, `noValidate`, `useMap`, `frameBorder`, `marginHeight`, `marginWidth`, `allowFullScreen`, `allowTransparency`, `mediaGroup`, `controlsList`, `disablePictureInPicture`, `disableRemotePlayback`, `radioGroup`, `srcLang`, `popoverTarget`, `popoverTargetAction`.
+### SVG Attributes
 
-**Kebab-case attributes:**
-
-Two HTML attributes are genuinely kebab-case in the spec and must use dashes:
-
-```tsx
-<form acceptCharset="UTF-8">
-  <meta httpEquiv="refresh" />
-</form>
-// => <form accept-charset="UTF-8"><meta http-equiv="refresh" /></form>
-```
-
-### SVG Attribute Conversion
-
-SVG attributes split into two classes per the SVG specification:
-
-**Preserved camelCase (SVG canonical form):**
-
-These attributes MUST stay in their exact camelCase form or browsers silently ignore them:
+SVG keeps the capital letters of some names, and browsers ignore any other spelling. `viewBox`, `preserveAspectRatio`, `gradientUnits`, `refX`, `stdDeviation` and the rest of the list in the HTML standard ("adjust SVG attributes") are written as they are:
 
 ```tsx
 <svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" />
-// => <svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" />
+// => <svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet"></svg>
 ```
 
-Other camelCase SVG attrs that must be preserved: `gradientUnits`, `gradientTransform`, `patternUnits`, `patternContentUnits`, `patternTransform`, `attributeName`, `attributeType`, `baseFrequency`, `calcMode`, `clipPathUnits`, `diffuseConstant`, `edgeMode`, `filterRes`, `filterUnits`, `kernelMatrix`, `kernelUnitLength`, `keyPoints`, `keySplines`, `keyTimes`, `lengthAdjust`, `limitingConeAngle`, `markerHeight`, `markerUnits`, `markerWidth`, `maskContentUnits`, `maskUnits`, `numOctaves`, `pathLength`, `pointsAtX`, `pointsAtY`, `pointsAtZ`, `repeatCount`, `repeatDur`, `requiredExtensions`, `requiredFeatures`, `specularConstant`, `specularExponent`, `spreadMethod`, `startOffset`, `stdDeviation`, `stitchTiles`, `surfaceScale`, `systemLanguage`, `tableValues`, `targetX`, `targetY`, `textLength`, `xChannelSelector`, `yChannelSelector`, `zoomAndPan`.
-
-**CSS-property style kebab-case (SVG presentation attributes):**
-
-SVG presentation attributes follow CSS property naming: camelCase JSX props become kebab-case in the rendered attribute:
+SVG's presentation attributes are named like CSS properties, with dashes. Write them that way (`stroke-width`), as the JSX types do. The server also takes the camelCase spelling, except on a custom element, where `strokeWidth` is a name like any other:
 
 ```tsx
-<path
-  strokeWidth={2}
-  strokeLinecap="round"
-  strokeLinejoin="round"
-  fillOpacity={0.5}
-  textAnchor="middle"
-/>
-// => <path stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.5" text-anchor="middle" />
+<path strokeWidth={2} strokeLinecap="round" textAnchor="middle" />
+// => <path stroke-width="2" stroke-linecap="round" text-anchor="middle"></path>
 ```
 
-A comprehensive list of SVG presentation attributes that become kebab-case: `strokeWidth`, `strokeLinecap`, `strokeLinejoin`, `strokeOpacity`, `strokeDasharray`, `strokeDashoffset`, `strokeMiterlimit`, `fillOpacity`, `fillRule`, `clipPath`, `clipRule`, `floodColor`, `floodOpacity`, `stopColor`, `stopOpacity`, `textAnchor`, `alignmentBaseline`, `baselineShift`, `dominantBaseline`, `letterSpacing`, `lightingColor`, `markerEnd`, `markerStart`, `markerMid`, `pointerEvents`, `shapeRendering`, `textDecoration`, `textRendering`, `vectorEffect`, `wordSpacing`, `writingMode`, `imageRendering`, `colorInterpolation`, `colorInterpolationFilters`, `colorRendering`, `glyphOrientationHorizontal`, `glyphOrientationVertical`.
+### Data Attributes
 
-### The Attribute Resolution Algorithm
-
-The `toAttrName` function uses a three-tier lookup:
-
-1. **HTML_ATTRIBUTE_MAP first** — covers all HTML-spec renames and special cases
-2. **SVG_ATTRIBUTE_MAP second** — covers SVG-specific camelCase preservation and presentation attr kebab mappings
-3. **Fallback: camelCase → kebab-case** — for unknown props (preserves custom data attributes like `dataTestId` → `data-test-id`)
-
-This order ensures that shared attrs (like `tabIndex` in both HTML and SVG) use the HTML definition, and SVG-only attrs are handled correctly.
-
-### Back-Compatibility: User-Written Kebab Attrs
-
-Code that manually writes kebab attributes still works:
-
-```tsx
-// Both forms render identically:
-<path strokeWidth={2} />
-<path {'stroke-width'}: {2} />
-// Both produce: stroke-width="2"
-```
-
-The renderer passes through any prop name that has no uppercase characters, so user-written kebab-case is never munged.
+Write a data attribute with its dashes: `<div data-test-id="val" />`.
 
 ### Single-Word SVG Attrs
 

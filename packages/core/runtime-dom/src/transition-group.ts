@@ -1,8 +1,11 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
-import { _createVNode, _isVNode } from '@pyreon/core/internal'
+import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
+import { _inParent, _rootAt } from './child-ns'
+import { runCssMove, runCssPhase, tell } from './css-phase'
 import { mountOwned } from './mount'
+import { joinRefs } from './teardown'
 
 export interface TransitionGroupProps<T = unknown> {
   /** Wrapper element tag. Default: "div" */
@@ -56,18 +59,18 @@ export interface TransitionGroupProps<T = unknown> {
 
 type ItemEntry = {
   key: string | number
-  ref: ReturnType<typeof createRef<HTMLElement>>
+  el: HTMLElement | null
   cleanup: () => void
   leaving: boolean
   /**
-   * Cancel function for an in-progress enter / leave / move transition —
-   * removes listeners, clears the safety timer, strips active-state
-   * classes, but does NOT fire the onAfterX callback. Called when a
-   * transition is superseded or when the whole TransitionGroup unmounts
-   * mid-transition (so onAfterEnter/Leave doesn't fire on a detached
-   * element and the 5s timer doesn't leak past unmount).
+   * Stops the running enter or leave, from its first class on: takes back the
+   * frame, the listeners, the safety timer and the classes, and does NOT call
+   * onAfterEnter / onAfterLeave. Called when the item changes direction and
+   * when the whole group unmounts.
    */
   cancelTransition: (() => void) | null
+  /** The same for a FLIP move, which may run at the same time as an enter. */
+  cancelMove: (() => void) | null
 }
 
 /**
@@ -142,80 +145,27 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
   // Gates the effect until the container element is in the DOM
   const ready = signal(false)
   let firstRun = true
+  let gone = false
 
-  const applyEnter = (entry: ItemEntry, el: HTMLElement) => {
-    props.onBeforeEnter?.(el)
-    el.classList.remove(cls.lf, cls.la, cls.lt)
-    el.classList.add(cls.ef, cls.ea)
-    requestAnimationFrame(() => {
-      el.classList.remove(cls.ef)
-      el.classList.add(cls.et)
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        entry.cancelTransition = null
-        el.classList.remove(cls.ea, cls.et)
-        props.onAfterEnter?.(el)
-      }
-      entry.cancelTransition = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.ef, cls.ea, cls.et)
-      }
-      el.addEventListener('transitionend', done, { once: true })
-      el.addEventListener('animationend', done, { once: true })
-      // Safety timeout: if CSS animation never fires (off-screen, zero
-      // duration, `display: none`), force cleanup so the entry's
-      // onAfterEnter runs and the listener + closure don't leak.
-      safetyTimer = setTimeout(done, 5000)
+  const startEnter = (entry: ItemEntry, el: HTMLElement) => {
+    entry.cancelTransition?.()
+    entry.cancelTransition = runCssPhase(el, [cls.ef, cls.ea, cls.et], () => {
+      entry.cancelTransition = null
+      tell(props, 'onAfterEnter', el)
     })
   }
 
   const applyLeave = (entry: ItemEntry, el: HTMLElement, onDone: () => void) => {
-    props.onBeforeLeave?.(el)
-    el.classList.remove(cls.ef, cls.ea, cls.et)
-    el.classList.add(cls.lf, cls.la)
-    requestAnimationFrame(() => {
-      el.classList.remove(cls.lf)
-      el.classList.add(cls.lt)
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        entry.cancelTransition = null
-        el.classList.remove(cls.la, cls.lt)
-        props.onAfterLeave?.(el)
-        onDone()
-      }
-      entry.cancelTransition = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.lf, cls.la, cls.lt)
-      }
-      el.addEventListener('transitionend', done, { once: true })
-      el.addEventListener('animationend', done, { once: true })
-      // Safety timeout — CRITICAL here: a list item whose leave transition never
-      // fires (off-screen, zero duration, `display: none`) would stay in the
-      // `entries` Map forever because `onDone` never runs, a real leak that grows
-      // with every list mutation.
-      safetyTimer = setTimeout(done, 5000)
+    entry.cancelTransition?.()
+    entry.cancelMove?.()
+    tell(props, 'onBeforeLeave', el)
+    // The callback unmounted the group: the row has ended with it.
+    if (gone) return
+    entry.cancelTransition = runCssPhase(el, [cls.lf, cls.la, cls.lt], () => {
+      // Removed first, as in <Transition>: a callback that puts the item back
+      // then gets a new one instead of the one being taken down.
+      onDone()
+      tell(props, 'onAfterLeave', el)
     })
   }
 
@@ -224,7 +174,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     for (const [key, entry] of entries) {
       if (newKeys.has(key) || entry.leaving) continue
       entry.leaving = true
-      const el = entry.ref.current
+      const el = entry.el
       if (el) {
         applyLeave(entry, el, () => {
           entry.cleanup()
@@ -237,75 +187,84 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     }
   }
 
-  /** Mount new items and return the list of newly created entries. */
-  const mountNewItems = (items: readonly T[], container: HTMLElement): ItemEntry[] => {
-    const newEntries: ItemEntry[] = []
+  /**
+   * Mount the new items, and take back the ones that return while they leave:
+   * those keep their element and its state. Returns all that have to enter.
+   */
+  const mountNewItems = (items: readonly T[], container: HTMLElement, animate: boolean): ItemEntry[] => {
+    const entering: ItemEntry[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i] as T
       const key = keyFn(item, i)
-      if (entries.has(key)) continue
-      const itemRef = createRef<HTMLElement>()
+      const existing = entries.get(key)
+      if (existing) {
+        if (existing.leaving) {
+          existing.leaving = false
+          if (existing.el) startEnter(existing, existing.el)
+          entering.push(existing)
+        }
+        continue
+      }
+      const entry: ItemEntry = {
+        key,
+        el: null,
+        cleanup: () => {},
+        leaving: false,
+        cancelTransition: null,
+        cancelMove: null,
+      }
+      // Runs right after the element is inserted, before any other code can make
+      // the browser compute its style: an entering item is never on the page
+      // without its start classes.
+      const setElement = (el: HTMLElement | null) => {
+        entry.el = el
+        if (el && animate) startEnter(entry, el)
+      }
       // Both render AND the mount must run untracked — child component setup
       // must NOT subscribe this effect. Otherwise an unrelated signal flip re-runs
       // TransitionGroup, runCleanup() disposes the children's inner effects, and
       // the next mount skips re-rendering kept entries, losing inner reactivity.
       // Same shape as the mountFor / mountKeyedList fix in nodes.ts.
-      const cleanup = runUntracked(() => {
+      entry.cleanup = _inParent(_rootAt(container), runUntracked, () => {
         const rawVNode = render(item, i)
         const vnode =
           _isVNode(rawVNode) && typeof rawVNode.type === 'string'
-            ? _createVNode(rawVNode.type, { ...rawVNode.props, ref: itemRef }, rawVNode.children, rawVNode.key)
+            ? _createVNode(rawVNode.type, { ...rawVNode.props, ref: joinRefs(rawVNode.props.ref, setElement) }, rawVNode.children, rawVNode.key)
             : rawVNode
-        return mountOwned(vnode, container, null)
-      })
-      const entry: ItemEntry = { key, ref: itemRef, cleanup, leaving: false, cancelTransition: null }
-      entries.set(key, entry)
-      newEntries.push(entry)
-    }
-    return newEntries
-  }
+        const unmount = mountOwned(vnode, container, null)
+        // A compiled element (`render={row}` with `row` declared on its own)
+        // takes no injected ref: it has its element once it is mounted.
+        if (_isNativeItem(rawVNode)) setElement(rawVNode.el as HTMLElement)
 
-  const startMoveAnimation = (entry: ItemEntry, el: HTMLElement) => {
-    requestAnimationFrame(() => {
-      el.classList.add(cls.mv)
-      el.style.transform = ''
-      el.style.transition = ''
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        entry.cancelTransition = null
-        el.classList.remove(cls.mv)
+        return unmount
+      })
+      if (gone) {
+        // Unmounted while it was built: nobody else will end it.
+        entry.cancelTransition?.()
+        entry.cleanup()
+
+        return []
       }
-      entry.cancelTransition = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.mv)
-      }
-      el.addEventListener('transitionend', done, { once: true })
-      el.addEventListener('animationend', done, { once: true })
-      safetyTimer = setTimeout(done, 5000)
-    })
+      entries.set(key, entry)
+      entering.push(entry)
+    }
+    return entering
   }
 
   const flipEntry = (entry: ItemEntry, oldPos: DOMRect) => {
-    if (!entry.ref.current) return
-    const newPos = entry.ref.current.getBoundingClientRect()
+    const el = entry.el
+    if (!el) return
+    // A move that still runs would shift the position measured here.
+    entry.cancelMove?.()
+    const newPos = el.getBoundingClientRect()
     const dx = oldPos.left - newPos.left
     const dy = oldPos.top - newPos.top
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
-    const el = entry.ref.current
     el.style.transform = `translate(${dx}px, ${dy}px)`
     el.style.transition = 'none'
-    startMoveAnimation(entry, el)
+    entry.cancelMove = runCssMove(el, cls.mv, () => {
+      entry.cancelMove = null
+    })
   }
 
   /** Apply FLIP move animations for items that shifted position. */
@@ -323,27 +282,34 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
   const recordOldPositions = (): Map<string | number, DOMRect> => {
     const oldPositions = new Map<string | number, DOMRect>()
     for (const [key, entry] of entries) {
-      if (!entry.leaving && entry.ref.current) {
-        oldPositions.set(key, entry.ref.current.getBoundingClientRect())
+      if (!entry.leaving && entry.el) {
+        oldPositions.set(key, entry.el.getBoundingClientRect())
       }
     }
     return oldPositions
   }
 
+  /**
+   * Put the items in the list's order. Only an element that is out of place is
+   * moved: a move takes it out of the document for a moment, which ends its
+   * running CSS transition and loses focus and scroll position. Leaving items
+   * stay where they are.
+   */
   const reorderEntries = (items: readonly T[], container: HTMLElement) => {
+    const ordered = new Set<Node>()
     for (let i = 0; i < items.length; i++) {
-      const key = keyFn(items[i] as T, i)
-      const entry = entries.get(key)
-      if (!entry || entry.leaving || !entry.ref.current) continue
-      container.appendChild(entry.ref.current)
+      const el = entries.get(keyFn(items[i] as T, i))?.el
+      if (el) ordered.add(el)
     }
-  }
-
-  const animateNewEntries = (newEntries: ItemEntry[]) => {
-    for (const entry of newEntries) {
-      queueMicrotask(() => {
-        if (entry.ref.current) applyEnter(entry, entry.ref.current)
-      })
+    const nextInPlace = (from: Node | null): Node | null => {
+      let node = from
+      while (node && !ordered.has(node)) node = node.nextSibling
+      return node
+    }
+    let cursor = nextInPlace(container.firstChild)
+    for (const el of ordered) {
+      if (el === cursor) cursor = nextInPlace(el.nextSibling)
+      else container.insertBefore(el, cursor)
     }
   }
 
@@ -359,10 +325,15 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
 
     const oldPositions = recordOldPositions()
     processLeaves(newKeys)
-    const newEntries = mountNewItems(items, container)
+    if (gone) return
+    const animate = !isFirst || props.appear === true
+    const entering = mountNewItems(items, container, animate)
     reorderEntries(items, container)
 
-    if (!isFirst || props.appear) animateNewEntries(newEntries)
+    // In its place by now, for a callback that measures.
+    if (animate) {
+      for (const { el } of entering) if (el && !gone) tell(props, 'onBeforeEnter', el)
+    }
     if (!isFirst && oldPositions.size > 0) applyFlipMoves(oldPositions)
   })
 
@@ -372,13 +343,13 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
   })
 
   onUnmount(() => {
+    gone = true
     e.dispose()
     for (const entry of entries.values()) {
-      // Cancel any in-progress enter/leave/move transition so the 5s
-      // safety timer doesn't keep running past container unmount and
+      // Stop what runs, so no frame or safety timer outlives the group and
       // onAfterEnter / onAfterLeave don't fire on a detached element.
       entry.cancelTransition?.()
-      entry.cancelTransition = null
+      entry.cancelMove?.()
       entry.cleanup()
     }
     entries.clear()

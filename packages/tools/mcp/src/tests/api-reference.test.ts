@@ -402,7 +402,7 @@ describe('api-reference', () => {
       const entry = API_REFERENCE['core/splitProps']
       expect(entry?.notes).toContain('reactivity')
       expect(entry?.mistakes).toContain('Object.hasOwn')
-      expect(entry?.mistakes?.split('\n').length).toBe(5)
+      expect(entry?.mistakes?.split('\n').length).toBe(4)
     })
 
     it('onMount documents cleanup return value', () => {
@@ -439,9 +439,10 @@ describe('api-reference', () => {
       expect(entry?.mistakes?.split('\n').length).toBe(4)
     })
 
-    it('Transition documents the 5s safety timeout', () => {
+    it('Transition documents when a phase ends', () => {
       const entry = API_REFERENCE['runtime-dom/Transition']
-      expect(entry?.notes).toContain('5')
+      expect(entry?.notes).toContain('has finished')
+      expect(entry?.notes).toContain('ends in the next frame')
       expect(entry?.mistakes?.split('\n').length).toBe(4)
     })
   })

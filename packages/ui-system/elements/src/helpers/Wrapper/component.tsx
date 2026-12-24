@@ -6,7 +6,7 @@
  */
 import { h } from '@pyreon/core'
 import { _mergePropsExcept, _pickProps } from '@pyreon/core/internal'
-import { getShouldBeEmpty } from '../../Element/utils'
+import { getShouldBeEmpty, hasHtmlContent } from '../../Element/utils'
 import { hasGetterProps, IS_DEVELOPMENT } from '../../utils'
 import { internElementBundle } from '../internElementBundle'
 import Styled from './styled'
@@ -91,14 +91,17 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
   // Tag-derived gates are MOUNT-TIME by design (a reactive tag swap is
   // unsupported — it would mean unmounting one DOM element and mounting
   // another; see Text's `paragraph`/`tag` JSDoc for the same contract).
-  const needsFix = !own.dangerouslySetInnerHTML && isWebFixNeeded(own.tag)
+  const needsFix = !hasHtmlContent(props) && isWebFixNeeded(own.tag)
 
   // Void HTML elements (hr, input, img, br, …) cannot have children. Even
   // a falsy `{own.children}` slot becomes `[undefined]` in the vnode and
   // trips runtime-dom's void-element warning. Element already skips passing
   // children to Wrapper for void tags; this guard makes sure the empty
   // slot is dropped here too instead of leaking into the JSX.
-  const isVoidTag = !own.dangerouslySetInnerHTML && getShouldBeEmpty(own.tag)
+  // The sanitized `innerHTML` is passed on with the other attributes and takes
+  // the place of children in the same way.
+  const hasNoChildren =
+    !own.dangerouslySetInnerHTML && (hasHtmlContent(props) || getShouldBeEmpty(own.tag))
 
   // dangerouslySetInnerHTML and children are mutually exclusive — both
   // become inner content (per `runtime-server/src/index.ts:228` and
@@ -129,7 +132,7 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
           gap: own.gap,
           extraStyles: own.extendCss,
         })
-    if (isVoidTag) {
+    if (hasNoChildren) {
       return h(
         Styled,
         _mergePropsExcept(OWN_KEY_SET, props as unknown as Record<string, unknown>, DEV_PROPS, {

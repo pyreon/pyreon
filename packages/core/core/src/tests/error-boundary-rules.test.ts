@@ -6,9 +6,9 @@
  * `@pyreon/runtime-server`'s `serverFallback` (its own tests).
  */
 import { effectScope, setContextOwner } from '@pyreon/reactivity'
+import { _isFlowControl, _markFlowControl } from '@pyreon/reactivity/internal'
 import { dispatchToErrorBoundary, runWithHooks } from '../component'
 import {
-  _isFlowControl,
   _readServerFallback,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,
@@ -20,8 +20,16 @@ import {
 } from '../error-boundary'
 import type { VNodeChild } from '../types'
 
-const redirectErr = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/login' } })
-const notFoundErr = Object.assign(new Error('nf'), { [Symbol.for('pyreon.notFound')]: true })
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
+
+  return err
+}
+
+const redirectErr = flowControl('redirect')
+const notFoundErr = flowControl('nf')
 
 type Getter = (() => VNodeChild) & { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender }
 
@@ -51,7 +59,9 @@ describe('_isFlowControl', () => {
     expect(_isFlowControl(redirectErr)).toBe(true)
     expect(_isFlowControl(notFoundErr)).toBe(true)
     expect(_isFlowControl(new Error('x'))).toBe(false)
-    expect(_isFlowControl(Object.assign(new Error('x'), { [Symbol.for('pyreon.notFound')]: 'yes' }))).toBe(false)
+    // What came as data has no mark, whatever its names are.
+    expect(_isFlowControl(JSON.parse('{"pyreon.flow":true,"Symbol(pyreon.flow)":true}'))).toBe(false)
+    expect(_isFlowControl(JSON.parse(JSON.stringify(redirectErr)))).toBe(false)
     for (const v of [null, undefined, 0, 'boom', false]) expect(_isFlowControl(v)).toBe(false)
   })
 })
@@ -100,6 +110,30 @@ describe('a plain <ErrorBoundary>', () => {
     })
     dispatchToErrorBoundary(new Error('first'))
     expect(() => getter()).toThrow(fallbackErr)
+  })
+
+  test('takes every error of its content until the fallback shows, and keeps the first; an error of the fallback goes outside', () => {
+    const taken: string[] = []
+    const getter = mount(
+      createErrorBoundary({
+        accepts: (e) => {
+          taken.push((e as Error).message)
+
+          return true
+        },
+      }),
+      { fallback: (e, reset) => [(e as Error).message, reset] as never, children: 'child' },
+    )
+    expect(getter()).toBe('child')
+    expect(dispatchToErrorBoundary(new Error('first'))).toBe(true)
+    expect(dispatchToErrorBoundary(new Error('second'))).toBe(true)
+    const [message, reset] = getter() as unknown as [string, () => void]
+    expect(message).toBe('first')
+    expect(dispatchToErrorBoundary(new Error('of the fallback'))).toBe(false)
+    expect(taken).toEqual(['first', 'second'])
+    reset()
+    expect(dispatchToErrorBoundary(new Error('again'))).toBe(true)
+    expect((getter() as unknown as [string])[0]).toBe('again')
   })
 
   test('a throw the inner boundary does not take, and its fallback throwing, go to the outer boundary', () => {

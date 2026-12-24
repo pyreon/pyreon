@@ -26,23 +26,25 @@
  */
 import { _errorHandler } from './effect'
 import type { Computed, ComputedFn, StatefulFn } from './computed'
-import { cleanupLocalDeps, createComputed, propagateEagerChange, readDisposed } from './computed'
-import { _bound, _currentScope, type EffectScope, setCurrentScope } from './scope'
-import { runVerify, type SubscriberHost, trackSubscriber } from './tracking'
+import { createComputed, propagateEagerChange, readDisposed } from './computed'
+import { _bound, _currentScope, type EffectScope, runWithContextOwner, setCurrentScope } from './scope'
+import { cleanupLocalDeps, runVerify, type SubscriberHost, trackSubscriber } from './tracking'
 
 /** @internal What a computed asks of a server. Null in a browser. */
 export interface RequestComputeds {
   /**
    * Evaluate `read`. When it cannot keep the value it is left at `_dirty` 4,
-   * and the result is the value of the current request.
+   * and the result is the value of the current request. `gate`: its explicit
+   * `equals`, if any.
    */
   verify<T>(
     read: ComputedFn<T>,
     recompute: () => void,
     fn: () => T,
-    equals: (prev: T, next: T) => boolean,
-    eager: boolean,
+    gate: false | ((prev: T, next: T) => boolean),
   ): T
+  /** `fn` at the place where its computed was created: `owner` answers with it, or with `null` once it is let go of. */
+  placed<T>(fn: () => T, owner: () => EffectScope | null): () => T
   /** `read` was created: if a request is active, its errors are for that request. */
   created(read: ComputedFn<unknown>): void
   /** `read` was disposed: decide what its next read does. */
@@ -90,6 +92,23 @@ function replay<T>(trial: Trial<T>): T {
   if (trial.error !== undefined) throw trial.error.thrown
 
   return trial.value
+}
+
+/**
+ * `fn` at the place where its computed was created, for as long as that place
+ * answers the code that runs (`_isLive`: an owner of a render answers in its own
+ * request only); else at the place of the reader.
+ */
+function placed<T>(fn: StatefulFn<T>, owner: () => EffectScope | null): StatefulFn<T> {
+  if (owner() === null) return fn
+  const run: StatefulFn<T> = () => {
+    const place = owner()
+
+    return place?._isLive() ? runWithContextOwner(place, fn) : fn()
+  }
+  if (fn._swap !== undefined) run._swap = fn._swap
+
+  return run
 }
 
 /** `fn` for one request: with state of its own (see `StatefulFn`), and `trial` for its first evaluation. */
@@ -140,7 +159,8 @@ function createNode<T>(
   const outer = _currentScope()
   setCurrentScope(request)
   try {
-    return createComputed(line, equals, eager)
+    // No place of its own: `line` has the one of the computed it answers for.
+    return createComputed(line, equals, eager, undefined, null)
   } finally {
     setCurrentScope(outer)
   }
@@ -206,13 +226,15 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
   }
 
   return {
+    placed,
     verify<T>(
       read: ComputedFn<T>,
       recompute: () => void,
       fn: () => T,
-      equals: (prev: T, next: T) => boolean,
-      eager: boolean,
+      gate: false | ((prev: T, next: T) => boolean),
     ): T {
+      const equals = gate || Object.is
+      const eager = gate !== false
       if (read._dirty === 4) return answer(read, fn, equals, eager)
       const outerRead = requestRead
       const outerOwn = ownSourceRead
@@ -227,7 +249,7 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       let next = undefined as T
       let error: { thrown: unknown } | undefined
       try {
-        next = runVerify(recompute, read._deps, run)
+        next = runVerify(recompute, read._deps, run, null)
       } catch (thrown) {
         error = { thrown }
       }

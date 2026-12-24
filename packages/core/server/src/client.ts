@@ -25,9 +25,9 @@
  * ```
  */
 
-import type { ComponentFn } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _IslandIds } from '@pyreon/core/internal'
+import { _IslandIds, _placeCount } from '@pyreon/core/internal'
 import {
   createRouter,
   hydrateLoaderData,
@@ -293,10 +293,18 @@ function withRoot(loader: IslandLoader, loadRoot: () => Promise<ComponentFn>): I
       const Comp = typeof mod === 'function' ? mod : mod.default
       // The island passed as a plain child argument: the root returns it as
       // it is, so the hydrated tree has exactly the server's shape.
-      const Rooted: ComponentFn = (props) => h(Root, null, h(Comp, props))
-      return Rooted
+      const Rooted: ComponentFn = (props) => h(Root, null, h(Content, null, h(Comp, props)))
+
+      return _placeCount(Rooted, () => -Infinity)
     })
 }
+
+/**
+ * The server has no root component around an island, so what the root enters is
+ * not counted: the count goes on behind it, with the one component that is
+ * around the island on both sides (`_IslandIds`).
+ */
+const Content = /* @__PURE__ */ _placeCount((props: { children?: VNodeChild }) => props.children, () => 1)
 
 /**
  * Hydrate all `<pyreon-island>` elements on the page.

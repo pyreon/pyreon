@@ -69,7 +69,8 @@ function dispose<T>(this: LinkedFn<T>): void {
  *
  * The source is compared with `Object.is`: a recomputation that yields the
  * same source value keeps a local override. A write is the newest value until
- * the source changes again.
+ * the source changes again. A source that builds a new array or object each time
+ * drops every write: put it in a `computed()` and link to that.
  *
  * @example
  * const options = signal(['a', 'b'])

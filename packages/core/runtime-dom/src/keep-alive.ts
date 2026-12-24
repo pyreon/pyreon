@@ -43,6 +43,7 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
   const containerRef = createRef<HTMLElement>()
   let childCleanup: (() => void) | null = null
   let childMounted = false
+  let gone = false
 
   onMount(() => {
     const container = containerRef.current
@@ -60,6 +61,8 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
         // the children permanently un-reactive while still rendered.
         childCleanup = runUntracked(() => mountOwned(props.children ?? null, container, null))
         childMounted = true
+        // Unmounted while they were built: nobody else will end them.
+        if (gone) childCleanup()
       }
 
       // Show/hide without unmounting — state is fully preserved
@@ -67,6 +70,7 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
     })
 
     return () => {
+      gone = true
       e.dispose()
       childCleanup?.()
     }

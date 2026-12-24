@@ -1,4 +1,4 @@
-import { signal } from '@pyreon/reactivity'
+import { _bind, setErrorHandler, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import {
@@ -121,6 +121,33 @@ describe('useStream', () => {
     await tick()
     expect(s.status()).toBe('closed')
     dispose()
+  })
+
+  // The error of a text that showed an event was taken for an error of the stream.
+  it('goes on when something that shows an event throws', async () => {
+    const told: string[] = []
+    setErrorHandler((err) => told.push((err as Error).message))
+    const p = pushable<number>()
+    let s!: UseStreamResult<number>
+    const dispose = withProvider(() => {
+      s = useStream(() => p.iterable)
+    })
+    const end = _bind(() => {
+      if (s.latest() === 1) throw new Error('page')
+    })
+    await p.started
+    p.push(1)
+    p.push(2)
+    await tick()
+    expect(s.events()).toEqual([1, 2])
+    expect([s.status(), s.error()]).toEqual(['open', undefined])
+    p.end()
+    await tick()
+    expect(s.status()).toBe('closed')
+    expect(told).toEqual(['page'])
+    end()
+    dispose()
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
   })
 
   it('stays idle while the source is not ready, and starts when a tracked input arrives', async () => {

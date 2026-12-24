@@ -12,14 +12,14 @@
  */
 import { For, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { _selectWait, mount } from '@pyreon/runtime-dom'
+import { mount, trackSelectOptions } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ForPicker, MapPicker } from './fixtures/select-late-options.fixture'
 
 // The h() specs below build `<select value>` without the compiler, which would
 // otherwise emit this call (the fixture module's own compile emits it too).
-_selectWait()
+trackSelectOptions()
 
 const cleanups: (() => void)[] = []
 
@@ -111,6 +111,32 @@ describe('after the value applied, the selection is the user\'s — real Chromiu
     expect(select.value).toBe('a')
     select.value = 'b'
     select.dispatchEvent(new Event('change', { bubbles: true }))
+    options.set(['a', 'b', 'c'])
+    await flush()
+    expect(select.value).toBe('b')
+  })
+
+  it('a pick made while the value still waits stays when its option arrives', async () => {
+    const value = signal('c')
+    const options = signal(['a', 'b'])
+    const select = render(h('select', { value: () => value() }, forOptions(options)))
+    select.value = 'b'
+    for (const type of ['input', 'change']) select.dispatchEvent(new Event(type, { bubbles: true }))
+    options.set(['a', 'b', 'c'])
+    await flush()
+    expect(select.value).toBe('b')
+    // The app writes again, and that value waits for its option again.
+    value.set('d')
+    options.set(['a', 'b', 'c', 'd'])
+    await flush()
+    expect(select.value).toBe('d')
+  })
+
+  it('a value that matches at once ends the wait for the one before', async () => {
+    const value = signal('c')
+    const options = signal(['a', 'b'])
+    const select = render(h('select', { value: () => value() }, forOptions(options)))
+    value.set('b')
     options.set(['a', 'b', 'c'])
     await flush()
     expect(select.value).toBe('b')

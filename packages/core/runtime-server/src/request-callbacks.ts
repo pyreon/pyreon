@@ -10,9 +10,11 @@
  * - The whole run is in the request of the callback: clean-ups, the function,
  *   the report of an error, `onUpdate`. The frames of `provide()` are gone by
  *   then, so `useContext()` in it gives the default.
- * - An error goes to whoever writes when the callback was created outside every
- *   request (so a listener of startup can refuse an action) or belongs to the
- *   same visitor. Else it is reported where the callback runs.
+ * - An error is thrown at whatever called the callback when it was created
+ *   outside every request (so a listener of startup can refuse an action) or
+ *   belongs to the same visitor: an action or `patch()` throws it, and a signal
+ *   reports it at the end of the update, as in a browser. Else it is reported
+ *   where the callback runs.
  * - Only our own stores change: the renderer's, and the request of
  *   `@pyreon/http`. An `AsyncLocalStorage` of the application is the writer's: a
  *   runtime may refuse to enter the whole async context of another request

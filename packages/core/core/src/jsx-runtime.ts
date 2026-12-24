@@ -14,7 +14,7 @@
  * jsx-runtime.ts into the consumer's compilation unit.
  */
 import { Fragment, h } from './h'
-import type { RefProp } from './ref'
+import type { Ref, RefProp } from './ref'
 import type { ClassValue } from './style'
 import type { ComponentFn, Props, VNode, VNodeChild } from './types'
 
@@ -152,6 +152,13 @@ export const jsxs = jsx
 // ─── JSX types ────────────────────────────────────────────────────────────────
 
 type Booleanish = boolean | 'true' | 'false'
+type HiddenValue = boolean | 'until-found' | 'hidden' | ''
+
+/**
+ * An attribute with a dash in its name. It also takes a function that reads
+ * signals, and `null` or `false` for no attribute: `marker-end={selected && 'url(#arrow)'}`.
+ */
+type DashedAttribute<T> = T | (() => T | null | false | undefined) | null | false | undefined
 
 /**
  * Known WAI-ARIA 1.2 `role` tokens — gives `role="…"` autocomplete and
@@ -278,7 +285,14 @@ export type ClipboardEvent<T extends Element = HTMLElement> = TargetedEvent<T, g
 /** Wheel events — `onWheel`. */
 export type WheelEvent<T extends Element = HTMLElement> = TargetedEvent<T, globalThis.WheelEvent>
 
-/** Common HTML attributes accepted by all Pyreon elements */
+/**
+ * Common HTML attributes accepted by all Pyreon elements.
+ *
+ * Every attribute is typed in the spelling of the HTML standard (`tabindex`,
+ * `autocomplete`, `readonly`). The camelCase spelling (`tabIndex`) means the
+ * same. `jsx-attribute-names.types.test.ts` in `@pyreon/test-utils` compares
+ * these types with the standard's own list, so a missing name fails `typecheck`.
+ */
 export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   // Identity
   id?: string | (() => string) | undefined
@@ -287,18 +301,39 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   style?: StyleValue | (() => StyleValue) | undefined
   // Accessible
   role?: AriaRole | (() => AriaRole | undefined) | undefined
-  tabIndex?: number | (() => number) | undefined
+  tabindex?: number | (() => number) | undefined
+  /** Same as `tabindex`. */
+  tabIndex?: PyreonHTMLAttributes<E>['tabindex']
   title?: string | (() => string) | undefined
   lang?: string | undefined
   dir?: 'ltr' | 'rtl' | 'auto' | undefined
-  hidden?: boolean | (() => boolean) | undefined
+  /** `until-found`: hidden, but the browser's page search finds and shows it. */
+  hidden?: HiddenValue | (() => HiddenValue) | undefined
   draggable?: Booleanish | undefined
-  contentEditable?: Booleanish | 'inherit' | 'plaintext-only' | undefined
-  spellCheck?: Booleanish | undefined
-  autoCapitalize?: 'off' | 'on' | 'sentences' | 'words' | 'characters' | undefined
-  translate?: 'yes' | 'no' | undefined
-  enterKeyHint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send' | undefined
-  inputMode?:
+  contenteditable?: Booleanish | 'inherit' | 'plaintext-only' | '' | undefined
+  /** Same as `contenteditable`. */
+  contentEditable?: PyreonHTMLAttributes<E>['contenteditable']
+  spellcheck?: Booleanish | '' | undefined
+  /** Same as `spellcheck`. */
+  spellCheck?: PyreonHTMLAttributes<E>['spellcheck']
+  autocapitalize?: 'off' | 'none' | 'on' | 'sentences' | 'words' | 'characters' | undefined
+  /** Same as `autocapitalize`. */
+  autoCapitalize?: PyreonHTMLAttributes<E>['autocapitalize']
+  translate?: 'yes' | 'no' | '' | undefined
+  /** Whether the browser may correct what the user types. */
+  autocorrect?: 'on' | 'off' | '' | undefined
+  /** Whether the browser may offer to continue the user's text. */
+  writingsuggestions?: 'true' | 'false' | '' | undefined
+  /** Moves the level of the headings inside down by this number, 0 to 8. */
+  headingoffset?: number | undefined
+  /** Stops an outer `headingoffset` at this element. */
+  headingreset?: boolean | undefined
+  /** The parser leaves the element without a custom element registry. */
+  customelementregistry?: boolean | undefined
+  enterkeyhint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send' | undefined
+  /** Same as `enterkeyhint`. */
+  enterKeyHint?: PyreonHTMLAttributes<E>['enterkeyhint']
+  inputmode?:
     | 'none'
     | 'text'
     | 'decimal'
@@ -308,25 +343,46 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
     | 'email'
     | 'url'
     | undefined
+  /** Same as `inputmode`. */
+  inputMode?: PyreonHTMLAttributes<E>['inputmode']
   is?: string | undefined
   slot?: string | undefined
   part?: string | undefined
-  popover?: 'auto' | 'manual' | undefined
-  popoverTarget?: string | undefined
-  popoverTargetAction?: 'toggle' | 'show' | 'hide' | undefined
+  /** `<div popover>` is the same as `popover="auto"`. */
+  popover?: boolean | 'auto' | 'manual' | 'hint' | '' | undefined
+  popovertarget?: string | undefined
+  /** Same as `popovertarget`. */
+  popoverTarget?: PyreonHTMLAttributes<E>['popovertarget']
+  popovertargetaction?: 'toggle' | 'show' | 'hide' | undefined
+  /** Same as `popovertargetaction`. */
+  popoverTargetAction?: PyreonHTMLAttributes<E>['popovertargetaction']
   inert?: boolean | undefined
   /** Keyboard shortcut hint for the element (`accesskey`). */
-  accessKey?: string | undefined
+  accesskey?: string | undefined
+  /** Same as `accesskey`. */
+  accessKey?: PyreonHTMLAttributes<E>['accesskey']
   /** Focus the element when the page or dialog opens. A global attribute in HTML. */
-  autoFocus?: boolean | undefined
+  autofocus?: boolean | undefined
+  /** Same as `autofocus`. */
+  autoFocus?: PyreonHTMLAttributes<E>['autofocus']
   /** Cryptographic nonce matched against a CSP `script-src`/`style-src` source. */
   nonce?: string | undefined
   // Microdata
-  itemScope?: boolean | undefined
-  itemType?: string | undefined
-  itemProp?: string | undefined
-  itemId?: string | undefined
-  itemRef?: string | undefined
+  itemscope?: boolean | undefined
+  /** Same as `itemscope`. */
+  itemScope?: PyreonHTMLAttributes<E>['itemscope']
+  itemtype?: string | undefined
+  /** Same as `itemtype`. */
+  itemType?: PyreonHTMLAttributes<E>['itemtype']
+  itemprop?: string | undefined
+  /** Same as `itemprop`. */
+  itemProp?: PyreonHTMLAttributes<E>['itemprop']
+  itemid?: string | undefined
+  /** Same as `itemid`. */
+  itemId?: PyreonHTMLAttributes<E>['itemid']
+  itemref?: string | undefined
+  /** Same as `itemref`. */
+  itemRef?: PyreonHTMLAttributes<E>['itemref']
   // ARIA
   'aria-label'?: string | (() => string | undefined) | undefined
   'aria-hidden'?: Booleanish | (() => Booleanish | undefined) | undefined
@@ -389,7 +445,7 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   // Events — typed currentTarget via generic E
   onClick?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
   onDblClick?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
-  // React-compat alias for onDblClick — compiler maps to `dblclick` DOM event.
+  /** Same as `onDblClick`. */
   onDoubleClick?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
   onMouseDown?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
   onMouseUp?: ((e: TargetedEvent<E, MouseEvent>) => void) | undefined
@@ -466,41 +522,69 @@ export interface InputAttributes extends PyreonHTMLAttributes<HTMLInputElement> 
   // reactive callable so consumers can spread `useForm.register()`'s
   // return value (which produces `readOnly: Accessor<boolean>`) directly
   // onto `<input>` / `<textarea>` without losing reactivity.
-  readOnly?: boolean | (() => boolean) | undefined
+  readonly?: boolean | (() => boolean) | undefined
+  /** Same as `readonly`. */
+  readOnly?: InputAttributes['readonly']
   required?: boolean | (() => boolean) | undefined
   min?: string | number | undefined
   max?: string | number | undefined
   step?: string | number | undefined
-  minLength?: number | undefined
-  maxLength?: number | undefined
+  minlength?: number | undefined
+  /** Same as `minlength`. */
+  minLength?: InputAttributes['minlength']
+  maxlength?: number | undefined
+  /** Same as `maxlength`. */
+  maxLength?: InputAttributes['maxlength']
   pattern?: string | undefined
   multiple?: boolean | undefined
   name?: string | undefined
   accept?: string | undefined
-  autoComplete?: string | undefined
+  autocomplete?: string | undefined
+  /** Same as `autocomplete`. */
+  autoComplete?: InputAttributes['autocomplete']
   autoFocus?: boolean | undefined
   capture?: 'user' | 'environment' | string | undefined
   form?: string | undefined
-  formAction?: string | undefined
-  formEncType?: string | undefined
-  formMethod?: string | undefined
-  formNoValidate?: boolean | undefined
-  formTarget?: string | undefined
+  formaction?: string | undefined
+  /** Same as `formaction`. */
+  formAction?: InputAttributes['formaction']
+  formenctype?: string | undefined
+  /** Same as `formenctype`. */
+  formEncType?: InputAttributes['formenctype']
+  formmethod?: string | undefined
+  /** Same as `formmethod`. */
+  formMethod?: InputAttributes['formmethod']
+  formnovalidate?: boolean | undefined
+  /** Same as `formnovalidate`. */
+  formNoValidate?: InputAttributes['formnovalidate']
+  formtarget?: string | undefined
+  /** Same as `formtarget`. */
+  formTarget?: InputAttributes['formtarget']
   /** Submits the text direction under this name alongside the value. */
-  dirName?: string | undefined
+  dirname?: string | undefined
+  /** Same as `dirname`. */
+  dirName?: InputAttributes['dirname']
   list?: string | undefined
   size?: number | undefined
   src?: string | (() => string) | undefined
   alt?: string | (() => string) | undefined
   width?: number | string | undefined
   height?: number | string | undefined
+  /** `type="color"`: the user can set the transparency. */
+  alpha?: boolean | undefined
+  /** `type="color"`: the colour space of the value. */
+  colorspace?: 'limited-srgb' | 'display-p3' | undefined
+  /** `type="checkbox"`: shown as a switch. */
+  switch?: boolean | undefined
 }
 
 export interface AnchorAttributes extends PyreonHTMLAttributes<HTMLAnchorElement> {
   href?: string | (() => string) | undefined
   hreflang?: string | undefined
   ping?: string | undefined
-  referrerPolicy?: string | undefined
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: AnchorAttributes['referrerpolicy']
   target?: '_blank' | '_self' | '_parent' | '_top' | string | undefined
   rel?: string | undefined
   download?: string | boolean | undefined
@@ -514,15 +598,27 @@ export interface ButtonAttributes extends PyreonHTMLAttributes<HTMLButtonElement
   name?: string | undefined
   value?: string | undefined
   form?: string | undefined
-  formAction?: string | undefined
-  formMethod?: string | undefined
-  formEncType?: string | undefined
-  formNoValidate?: boolean | undefined
-  formTarget?: string | undefined
+  formaction?: string | undefined
+  /** Same as `formaction`. */
+  formAction?: ButtonAttributes['formaction']
+  formmethod?: string | undefined
+  /** Same as `formmethod`. */
+  formMethod?: ButtonAttributes['formmethod']
+  formenctype?: string | undefined
+  /** Same as `formenctype`. */
+  formEncType?: ButtonAttributes['formenctype']
+  formnovalidate?: boolean | undefined
+  /** Same as `formnovalidate`. */
+  formNoValidate?: ButtonAttributes['formnovalidate']
+  formtarget?: string | undefined
+  /** Same as `formtarget`. */
+  formTarget?: ButtonAttributes['formtarget']
   /** Invoker command run on the `commandFor` target (`show-modal`, `close`, `toggle-popover`, `--custom`…). */
   command?: string | undefined
   /** Id of the element the `command` acts on. */
-  commandFor?: string | undefined
+  commandfor?: string | undefined
+  /** Same as `commandfor`. */
+  commandFor?: ButtonAttributes['commandfor']
 }
 
 export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaElement> {
@@ -534,24 +630,34 @@ export interface TextareaAttributes extends PyreonHTMLAttributes<HTMLTextAreaEle
   // reactive callable so consumers can spread `useForm.register()`'s
   // return value (which produces `readOnly: Accessor<boolean>`) directly
   // onto `<input>` / `<textarea>` without losing reactivity.
-  readOnly?: boolean | (() => boolean) | undefined
+  readonly?: boolean | (() => boolean) | undefined
+  /** Same as `readonly`. */
+  readOnly?: TextareaAttributes['readonly']
   required?: boolean | (() => boolean) | undefined
   rows?: number | undefined
   cols?: number | undefined
-  minLength?: number | undefined
-  maxLength?: number | undefined
+  minlength?: number | undefined
+  /** Same as `minlength`. */
+  minLength?: TextareaAttributes['minlength']
+  maxlength?: number | undefined
+  /** Same as `maxlength`. */
+  maxLength?: TextareaAttributes['maxlength']
   name?: string | undefined
   autoFocus?: boolean | undefined
   form?: string | undefined
   wrap?: 'hard' | 'soft' | undefined
-  autoComplete?: string | undefined
+  autocomplete?: string | undefined
+  /** Same as `autocomplete`. */
+  autoComplete?: TextareaAttributes['autocomplete']
   /** Submits the text direction under this name alongside the value. */
-  dirName?: string | undefined
+  dirname?: string | undefined
+  /** Same as `dirname`. */
+  dirName?: TextareaAttributes['dirname']
 }
 
 export interface SelectAttributes extends PyreonHTMLAttributes<HTMLSelectElement> {
+  /** The choice. A plain value is the one it starts with, a signal moves it; the user can change both. */
   value?: string | string[] | (() => string | string[]) | undefined
-  defaultValue?: string | string[] | undefined
   disabled?: boolean | (() => boolean) | undefined
   required?: boolean | (() => boolean) | undefined
   multiple?: boolean | undefined
@@ -559,7 +665,9 @@ export interface SelectAttributes extends PyreonHTMLAttributes<HTMLSelectElement
   size?: number | undefined
   form?: string | undefined
   autoFocus?: boolean | undefined
-  autoComplete?: string | undefined
+  autocomplete?: string | undefined
+  /** Same as `autocomplete`. */
+  autoComplete?: SelectAttributes['autocomplete']
 }
 
 /** `<optgroup>` — a labelled group of options; `disabled` disables every option in it. */
@@ -592,13 +700,22 @@ interface OptionAttributes extends PyreonHTMLAttributes<HTMLOptionElement> {
 
 export interface FormAttributes extends PyreonHTMLAttributes<HTMLFormElement> {
   action?: string | undefined
-  method?: 'get' | 'post' | undefined
-  encType?: string | undefined
-  noValidate?: boolean | undefined
+  /** `dialog` closes the surrounding `<dialog>` instead of sending the form. */
+  method?: 'get' | 'post' | 'dialog' | undefined
+  enctype?: string | undefined
+  /** Same as `enctype`. */
+  encType?: FormAttributes['enctype']
+  novalidate?: boolean | undefined
+  /** Same as `novalidate`. */
+  noValidate?: FormAttributes['novalidate']
   target?: string | undefined
   name?: string | undefined
-  autoComplete?: string | undefined
-  acceptCharset?: string | undefined
+  autocomplete?: string | undefined
+  /** Same as `autocomplete`. */
+  autoComplete?: FormAttributes['autocomplete']
+  'accept-charset'?: DashedAttribute<string>
+  /** Same as `accept-charset`. */
+  acceptCharset?: FormAttributes['accept-charset']
   rel?: string | undefined
 }
 
@@ -609,13 +726,25 @@ export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
   height?: number | string | (() => number | string) | undefined
   loading?: 'lazy' | 'eager' | undefined
   decoding?: 'auto' | 'async' | 'sync' | undefined
-  crossOrigin?: 'anonymous' | 'use-credentials' | undefined
-  referrerPolicy?: string | undefined
-  srcSet?: string | (() => string) | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  /** Same as `crossorigin`. */
+  crossOrigin?: ImgAttributes['crossorigin']
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: ImgAttributes['referrerpolicy']
+  srcset?: string | (() => string) | undefined
+  /** Same as `srcset`. */
+  srcSet?: ImgAttributes['srcset']
   sizes?: string | (() => string) | undefined
-  fetchPriority?: 'high' | 'low' | 'auto' | undefined
-  isMap?: boolean | undefined
-  useMap?: string | undefined
+  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  /** Same as `fetchpriority`. */
+  fetchPriority?: ImgAttributes['fetchpriority']
+  ismap?: boolean | undefined
+  /** Same as `ismap`. */
+  isMap?: ImgAttributes['ismap']
+  usemap?: string | undefined
+  /** Same as `usemap`. */
+  useMap?: ImgAttributes['usemap']
 }
 
 interface VideoAttributes extends PyreonHTMLAttributes<HTMLVideoElement> {
@@ -623,25 +752,41 @@ interface VideoAttributes extends PyreonHTMLAttributes<HTMLVideoElement> {
   width?: number | string | undefined
   height?: number | string | undefined
   controls?: boolean | undefined
-  autoPlay?: boolean | undefined
+  autoplay?: boolean | undefined
+  /** Same as `autoplay`. */
+  autoPlay?: VideoAttributes['autoplay']
   muted?: boolean | undefined
   loop?: boolean | undefined
   poster?: string | (() => string) | undefined
-  preload?: 'none' | 'metadata' | 'auto' | undefined
-  playsInline?: boolean | undefined
-  crossOrigin?: 'anonymous' | 'use-credentials' | undefined
-  disablePictureInPicture?: boolean | undefined
-  disableRemotePlayback?: boolean | undefined
+  loading?: 'lazy' | 'eager' | undefined
+  preload?: 'none' | 'metadata' | 'auto' | '' | undefined
+  playsinline?: boolean | undefined
+  /** Same as `playsinline`. */
+  playsInline?: VideoAttributes['playsinline']
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  /** Same as `crossorigin`. */
+  crossOrigin?: VideoAttributes['crossorigin']
+  disablepictureinpicture?: boolean | undefined
+  /** Same as `disablepictureinpicture`. */
+  disablePictureInPicture?: VideoAttributes['disablepictureinpicture']
+  disableremoteplayback?: boolean | undefined
+  /** Same as `disableremoteplayback`. */
+  disableRemotePlayback?: VideoAttributes['disableremoteplayback']
 }
 
 interface AudioAttributes extends PyreonHTMLAttributes<HTMLAudioElement> {
   src?: string | (() => string) | undefined
   controls?: boolean | undefined
-  autoPlay?: boolean | undefined
+  autoplay?: boolean | undefined
+  /** Same as `autoplay`. */
+  autoPlay?: AudioAttributes['autoplay']
   muted?: boolean | undefined
   loop?: boolean | undefined
-  preload?: 'none' | 'metadata' | 'auto' | undefined
-  crossOrigin?: 'anonymous' | 'use-credentials' | undefined
+  loading?: 'lazy' | 'eager' | undefined
+  preload?: 'none' | 'metadata' | 'auto' | '' | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  /** Same as `crossorigin`. */
+  crossOrigin?: AudioAttributes['crossorigin']
 }
 
 interface LabelAttributes extends PyreonHTMLAttributes<HTMLLabelElement> {
@@ -651,16 +796,24 @@ interface LabelAttributes extends PyreonHTMLAttributes<HTMLLabelElement> {
 }
 
 interface ThAttributes extends PyreonHTMLAttributes<HTMLTableCellElement> {
-  colSpan?: number | undefined
-  rowSpan?: number | undefined
+  colspan?: number | undefined
+  /** Same as `colspan`. */
+  colSpan?: ThAttributes['colspan']
+  rowspan?: number | undefined
+  /** Same as `rowspan`. */
+  rowSpan?: ThAttributes['rowspan']
   scope?: 'col' | 'row' | 'colgroup' | 'rowgroup' | undefined
   abbr?: string | undefined
   headers?: string | undefined
 }
 
 interface TdAttributes extends PyreonHTMLAttributes<HTMLTableCellElement> {
-  colSpan?: number | undefined
-  rowSpan?: number | undefined
+  colspan?: number | undefined
+  /** Same as `colspan`. */
+  colSpan?: TdAttributes['colspan']
+  rowspan?: number | undefined
+  /** Same as `rowspan`. */
+  rowSpan?: TdAttributes['rowspan']
   headers?: string | undefined
 }
 
@@ -679,11 +832,15 @@ interface IframeAttributes extends PyreonHTMLAttributes<HTMLIFrameElement> {
   width?: number | string | undefined
   height?: number | string | undefined
   allow?: string | undefined
-  allowFullScreen?: boolean | undefined
+  allowfullscreen?: boolean | undefined
+  /** Same as `allowfullscreen`. */
+  allowFullScreen?: IframeAttributes['allowfullscreen']
   loading?: 'lazy' | 'eager' | undefined
   name?: string | undefined
   sandbox?: string | undefined
-  referrerPolicy?: string | undefined
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: IframeAttributes['referrerpolicy']
   title?: string | undefined
   /** Inline document for the frame. The browser prefers it over `src`. */
   srcdoc?: string | (() => string) | undefined
@@ -695,22 +852,36 @@ interface LinkAttributes extends PyreonHTMLAttributes<HTMLLinkElement> {
   type?: string | undefined
   as?: string | undefined
   media?: string | undefined
-  crossOrigin?: 'anonymous' | 'use-credentials' | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  /** Same as `crossorigin`. */
+  crossOrigin?: LinkAttributes['crossorigin']
   integrity?: string | undefined
-  referrerPolicy?: string | undefined
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: LinkAttributes['referrerpolicy']
   hreflang?: string | undefined
   sizes?: string | undefined
-  imageSrcSet?: string | undefined
-  imageSizes?: string | undefined
-  fetchPriority?: 'high' | 'low' | 'auto' | undefined
+  imagesrcset?: string | undefined
+  /** Same as `imagesrcset`. */
+  imageSrcSet?: LinkAttributes['imagesrcset']
+  imagesizes?: string | undefined
+  /** Same as `imagesizes`. */
+  imageSizes?: LinkAttributes['imagesizes']
+  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  /** Same as `fetchpriority`. */
+  fetchPriority?: LinkAttributes['fetchpriority']
   blocking?: string | undefined
+  /** Colour of the site icon for `rel="mask-icon"`. */
+  color?: string | undefined
   disabled?: boolean | undefined
 }
 
 interface MetaAttributes extends PyreonHTMLAttributes<HTMLMetaElement> {
   name?: string | undefined
   content?: string | (() => string) | undefined
-  httpEquiv?: string | undefined
+  'http-equiv'?: DashedAttribute<string>
+  /** Same as `http-equiv`. */
+  httpEquiv?: MetaAttributes['http-equiv']
   charset?: string | undefined
   property?: string | undefined
   media?: string | undefined
@@ -733,18 +904,28 @@ interface ScriptAttributes extends PyreonHTMLAttributes<HTMLScriptElement> {
   type?: string | undefined
   async?: boolean | undefined
   defer?: boolean | undefined
-  crossOrigin?: 'anonymous' | 'use-credentials' | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  /** Same as `crossorigin`. */
+  crossOrigin?: ScriptAttributes['crossorigin']
   integrity?: string | undefined
-  noModule?: boolean | undefined
-  referrerPolicy?: string | undefined
-  fetchPriority?: 'high' | 'low' | 'auto' | undefined
+  nomodule?: boolean | undefined
+  /** Same as `nomodule`. */
+  noModule?: ScriptAttributes['nomodule']
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: ScriptAttributes['referrerpolicy']
+  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  /** Same as `fetchpriority`. */
+  fetchPriority?: ScriptAttributes['fetchpriority']
   blocking?: string | undefined
 }
 
 interface SourceAttributes extends PyreonHTMLAttributes<HTMLSourceElement> {
   src?: string | (() => string) | undefined
   type?: string | undefined
-  srcSet?: string | (() => string) | undefined
+  srcset?: string | (() => string) | undefined
+  /** Same as `srcset`. */
+  srcSet?: SourceAttributes['srcset']
   sizes?: string | (() => string) | undefined
   media?: string | undefined
   width?: number | string | undefined
@@ -799,7 +980,9 @@ interface AreaAttributes extends PyreonHTMLAttributes<HTMLAreaElement> {
   download?: string | boolean | undefined
   ping?: string | undefined
   rel?: string | undefined
-  referrerPolicy?: string | undefined
+  referrerpolicy?: string | undefined
+  /** Same as `referrerpolicy`. */
+  referrerPolicy?: AreaAttributes['referrerpolicy']
 }
 
 /** `<slot name>` — a named slot in a shadow tree. */
@@ -809,10 +992,22 @@ interface SlotAttributes extends PyreonHTMLAttributes<HTMLSlotElement> {
 
 /** `<template>` — declarative shadow DOM attributes. */
 interface TemplateAttributes extends PyreonHTMLAttributes<HTMLTemplateElement> {
-  shadowRootMode?: 'open' | 'closed' | undefined
-  shadowRootDelegatesFocus?: boolean | undefined
-  shadowRootClonable?: boolean | undefined
-  shadowRootSerializable?: boolean | undefined
+  shadowrootmode?: 'open' | 'closed' | undefined
+  /** Same as `shadowrootmode`. */
+  shadowRootMode?: TemplateAttributes['shadowrootmode']
+  shadowrootdelegatesfocus?: boolean | undefined
+  /** Same as `shadowrootdelegatesfocus`. */
+  shadowRootDelegatesFocus?: TemplateAttributes['shadowrootdelegatesfocus']
+  shadowrootclonable?: boolean | undefined
+  /** Same as `shadowrootclonable`. */
+  shadowRootClonable?: TemplateAttributes['shadowrootclonable']
+  shadowrootserializable?: boolean | undefined
+  /** Same as `shadowrootserializable`. */
+  shadowRootSerializable?: TemplateAttributes['shadowrootserializable']
+  shadowrootslotassignment?: 'named' | 'manual' | undefined
+  shadowrootcustomelementregistry?: boolean | undefined
+  /** Updates the existing content that this name refers to. */
+  for?: string | undefined
 }
 
 interface ProgressAttributes extends PyreonHTMLAttributes<HTMLProgressElement> {
@@ -838,7 +1033,9 @@ interface DetailsAttributes extends PyreonHTMLAttributes<HTMLDetailsElement> {
 interface DialogAttributes extends PyreonHTMLAttributes<HTMLDialogElement> {
   open?: boolean | (() => boolean) | undefined
   /** Which user actions close the dialog: `any` (light dismiss), `closerequest` (Escape) or `none`. */
-  closedBy?: 'any' | 'closerequest' | 'none' | undefined
+  closedby?: 'any' | 'closerequest' | 'none' | undefined
+  /** Same as `closedby`. */
+  closedBy?: DialogAttributes['closedby']
   /** Fired after the dialog closes, by `close()`, a form with `method="dialog"` or Escape. */
   onClose?: ((e: TargetedEvent<HTMLDialogElement>) => void) | undefined
   /** Fired when the user asks to dismiss it (Escape). `preventDefault()` keeps it open. */
@@ -878,10 +1075,22 @@ interface CanvasAttributes extends PyreonHTMLAttributes<HTMLCanvasElement> {
 }
 
 /**
+ * A custom element (a tag with a dash). It defines its own attributes,
+ * properties and events, so every name and value is accepted. The global HTML
+ * attributes keep their types.
+ */
+// oxlint-disable-next-line typescript/no-explicit-any -- a ref gets the element's own class.
+export interface CustomElementAttributes extends PyreonHTMLAttributes<any> {
+  // oxlint-disable-next-line typescript/no-explicit-any -- the event type is the element's own.
+  [event: `on${Capitalize<string>}`]: ((event: any) => void) | undefined
+  [name: string]: unknown
+}
+
+/**
  * Attributes for SVG intrinsic elements (`<svg>`, `<path>`, `<g>`, …).
  *
- * This is a broad-but-not-exhaustive set — SVG's attribute surface is large.
- * To add attributes downstream (a rare SVG attribute, a vendor extension),
+ * Every attribute of the SVG 2 standard, in the standard's spelling:
+ * `viewBox`, `stroke-width`. To add a name that is not in the standard,
  * augment this interface via module augmentation:
  *
  * ```ts
@@ -903,12 +1112,12 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   xmlns?: string | undefined
   fill?: string | (() => string) | undefined
   stroke?: string | (() => string) | undefined
-  'stroke-width'?: string | number | (() => string | number) | undefined
-  'stroke-linecap'?: 'butt' | 'round' | 'square' | undefined
-  'stroke-linejoin'?: 'miter' | 'round' | 'bevel' | undefined
-  'fill-rule'?: 'nonzero' | 'evenodd' | undefined
-  'clip-rule'?: 'nonzero' | 'evenodd' | undefined
-  'clip-path'?: string | undefined
+  'stroke-width'?: DashedAttribute<string | number>
+  'stroke-linecap'?: DashedAttribute<'butt' | 'round' | 'square'>
+  'stroke-linejoin'?: DashedAttribute<'miter' | 'round' | 'bevel'>
+  'fill-rule'?: DashedAttribute<'nonzero' | 'evenodd'>
+  'clip-rule'?: DashedAttribute<'nonzero' | 'evenodd'>
+  'clip-path'?: DashedAttribute<string>
   d?: string | (() => string) | undefined
   // Geometry attrs accept the reactive accessor form, like `fill` / `stroke` /
   // `d` / `transform` above — a patched-in-place SVG (minimap rects, helper
@@ -919,6 +1128,10 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   cx?: string | number | (() => string | number) | undefined
   cy?: string | number | (() => string | number) | undefined
   r?: string | number | (() => string | number) | undefined
+  fx?: string | number | (() => string | number) | undefined
+  fy?: string | number | (() => string | number) | undefined
+  fr?: string | number | (() => string | number) | undefined
+  z?: string | number | (() => string | number) | undefined
   rx?: string | number | (() => string | number) | undefined
   ry?: string | number | (() => string | number) | undefined
   x?: string | number | (() => string | number) | undefined
@@ -932,9 +1145,22 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   transform?: string | (() => string) | undefined
   opacity?: string | number | (() => string | number) | undefined
   points?: string | (() => string) | undefined
-  'font-size'?: string | number | undefined
-  'text-anchor'?: 'start' | 'middle' | 'end' | undefined
-  'dominant-baseline'?: string | undefined
+  'font-size'?: DashedAttribute<string | number>
+  'text-anchor'?: DashedAttribute<'start' | 'middle' | 'end'>
+  'dominant-baseline'?: DashedAttribute<string>
+  'alignment-baseline'?: DashedAttribute<string>
+  'baseline-shift'?: DashedAttribute<string | number>
+  'font-family'?: DashedAttribute<string>
+  'font-size-adjust'?: DashedAttribute<string | number>
+  'font-stretch'?: DashedAttribute<string>
+  'font-style'?: DashedAttribute<string>
+  'font-variant'?: DashedAttribute<string>
+  'font-weight'?: DashedAttribute<string | number>
+  'text-decoration'?: DashedAttribute<string>
+  'unicode-bidi'?: DashedAttribute<string>
+  'glyph-orientation-horizontal'?: DashedAttribute<string>
+  'glyph-orientation-vertical'?: DashedAttribute<string>
+  direction?: 'ltr' | 'rtl' | undefined
   // Gradient & pattern
   gradientUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
   gradientTransform?: string | undefined
@@ -949,21 +1175,26 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   orient?: string | number | undefined
   refX?: string | number | undefined
   refY?: string | number | undefined
+  'marker-start'?: DashedAttribute<string>
+  'marker-mid'?: DashedAttribute<string>
+  'marker-end'?: DashedAttribute<string>
   // Clipping & masking
   maskUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
   maskContentUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
   clipPathUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
+  clip?: string | undefined
   // Filter
   filterUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
   primitiveUnits?: 'userSpaceOnUse' | 'objectBoundingBox' | undefined
   // Presentation
   preserveAspectRatio?: string | undefined
-  'color-interpolation'?: string | undefined
-  'color-interpolation-filters'?: string | undefined
-  'shape-rendering'?: string | undefined
-  'image-rendering'?: string | undefined
-  'text-rendering'?: string | undefined
-  'pointer-events'?: string | undefined
+  'color-interpolation'?: DashedAttribute<string>
+  'color-interpolation-filters'?: DashedAttribute<string>
+  'shape-rendering'?: DashedAttribute<string>
+  'image-rendering'?: DashedAttribute<string>
+  'text-rendering'?: DashedAttribute<string>
+  'pointer-events'?: DashedAttribute<string>
+  'transform-origin'?: DashedAttribute<string>
   visibility?: string | undefined
   display?: string | undefined
   overflow?: string | undefined
@@ -973,33 +1204,54 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   dy?: string | number | undefined
   textLength?: string | number | undefined
   lengthAdjust?: 'spacing' | 'spacingAndGlyphs' | undefined
-  'writing-mode'?: string | undefined
-  'letter-spacing'?: string | number | undefined
-  'word-spacing'?: string | number | undefined
+  'writing-mode'?: DashedAttribute<string>
+  'letter-spacing'?: DashedAttribute<string | number>
+  'word-spacing'?: DashedAttribute<string | number>
+  rotate?: string | number | undefined
+  // Text on a path
+  startOffset?: string | number | undefined
+  method?: 'align' | 'stretch' | undefined
+  spacing?: 'auto' | 'exact' | undefined
+  side?: 'left' | 'right' | undefined
+  path?: string | undefined
   // Path
   pathLength?: number | undefined
+  'path-length'?: DashedAttribute<number>
   // Use/href
   href?: string | undefined
   'xlink:href'?: string | undefined
+  'xlink:title'?: string | undefined
   'xmlns:xlink'?: string | undefined
   'xml:space'?: string | undefined
+  // `<a>`, `<image>`, `<script>`, `<style>` in SVG
+  target?: '_blank' | '_self' | '_parent' | '_top' | string | undefined
+  download?: string | boolean | undefined
+  ping?: string | undefined
+  rel?: string | undefined
+  hreflang?: string | undefined
+  referrerpolicy?: string | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  media?: string | undefined
+  // Conditional processing
+  requiredExtensions?: string | undefined
+  systemLanguage?: string | undefined
   // References (paint servers, clip, mask, filter)
   mask?: string | undefined
-  'mask-type'?: string | undefined
+  'mask-type'?: DashedAttribute<string>
   filter?: string | undefined
   color?: string | undefined
-  'stop-color'?: string | undefined
-  'stop-opacity'?: string | number | undefined
+  'stop-color'?: DashedAttribute<string>
+  'stop-opacity'?: DashedAttribute<string | number>
   offset?: string | number | undefined
   // Fill / stroke presentation
-  'fill-opacity'?: string | number | (() => string | number) | undefined
-  'stroke-opacity'?: string | number | (() => string | number) | undefined
-  'stroke-dasharray'?: string | number | undefined
-  'stroke-dashoffset'?: string | number | undefined
-  'stroke-miterlimit'?: string | number | undefined
-  'paint-order'?: string | undefined
-  'vector-effect'?: string | undefined
-  'mix-blend-mode'?: string | undefined
+  'fill-opacity'?: DashedAttribute<string | number>
+  'stroke-opacity'?: DashedAttribute<string | number>
+  'stroke-dasharray'?: DashedAttribute<string | number>
+  'stroke-dashoffset'?: DashedAttribute<string | number>
+  'stroke-miterlimit'?: DashedAttribute<string | number>
+  'paint-order'?: DashedAttribute<string>
+  'vector-effect'?: DashedAttribute<string>
+  'mix-blend-mode'?: DashedAttribute<string>
   // Filter-primitive attributes (feGaussianBlur, feColorMatrix, feFlood, …)
   in?: string | undefined
   in2?: string | undefined
@@ -1011,13 +1263,21 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   operator?: string | undefined
   radius?: string | number | undefined
   scale?: string | number | undefined
-  'flood-color'?: string | undefined
-  'flood-opacity'?: string | number | undefined
+  'flood-color'?: DashedAttribute<string>
+  'flood-opacity'?: DashedAttribute<string | number>
+  'lighting-color'?: DashedAttribute<string>
   baseFrequency?: string | number | undefined
   numOctaves?: string | number | undefined
   seed?: string | number | undefined
   edgeMode?: string | undefined
   kernelMatrix?: string | undefined
+  kernelUnitLength?: string | number | undefined
+  divisor?: string | number | undefined
+  bias?: string | number | undefined
+  targetX?: number | undefined
+  targetY?: number | undefined
+  preserveAlpha?: 'true' | 'false' | undefined
+  stitchTiles?: 'stitch' | 'noStitch' | undefined
   order?: string | number | undefined
   k1?: string | number | undefined
   k2?: string | number | undefined
@@ -1031,12 +1291,47 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
   diffuseConstant?: string | number | undefined
   azimuth?: string | number | undefined
   elevation?: string | number | undefined
+  pointsAtX?: string | number | undefined
+  pointsAtY?: string | number | undefined
+  pointsAtZ?: string | number | undefined
+  limitingConeAngle?: string | number | undefined
   tableValues?: string | undefined
   slope?: string | number | undefined
   intercept?: string | number | undefined
   amplitude?: string | number | undefined
   exponent?: string | number | undefined
+  // Animation (`<animate>`, `<animateMotion>`, `<animateTransform>`, `<set>`)
+  attributeName?: string | undefined
+  begin?: string | undefined
+  dur?: string | undefined
+  end?: string | undefined
+  min?: string | undefined
+  max?: string | undefined
+  restart?: 'always' | 'whenNotActive' | 'never' | undefined
+  repeatCount?: string | number | undefined
+  repeatDur?: string | undefined
+  from?: string | number | undefined
+  to?: string | number | undefined
+  by?: string | number | undefined
+  calcMode?: 'discrete' | 'linear' | 'paced' | 'spline' | undefined
+  keyTimes?: string | undefined
+  keySplines?: string | undefined
+  keyPoints?: string | undefined
+  additive?: 'replace' | 'sum' | undefined
+  accumulate?: 'none' | 'sum' | undefined
+  origin?: string | undefined
+  // The timeline of an `<svg>`
+  playbackorder?: 'all' | 'forwardsonly' | undefined
+  timelinebegin?: 'loadend' | 'loadbegin' | undefined
 }
+
+/**
+ * The SVG attributes for one element: `ref` and the events have its class. Not a
+ * type parameter of `SvgAttributes`, because an app that augments the interface
+ * would have to repeat it.
+ */
+type SvgAttributesOf<E extends SVGElement> = Omit<SvgAttributes, keyof PyreonHTMLAttributes> &
+  Omit<PyreonHTMLAttributes<E>, 'ref'> & { ref?: RefProp<E> | Ref<SVGElement> | undefined }
 
 declare global {
   namespace JSX {
@@ -1193,11 +1488,7 @@ declare global {
       pattern: SvgAttributes
       linearGradient: SvgAttributes
       radialGradient: SvgAttributes
-      stop: SvgAttributes & {
-        offset?: string | number
-        'stop-color'?: string
-        'stop-opacity'?: string | number
-      }
+      stop: SvgAttributes
       image: SvgAttributes & { href?: string; 'xlink:href'?: string }
       textPath: SvgAttributes
       tref: SvgAttributes
@@ -1205,6 +1496,13 @@ declare global {
       metadata: SvgAttributes
       switch: SvgAttributes
       view: SvgAttributes
+      foreignObject: SvgAttributesOf<SVGForeignObjectElement>
+      // SVG animation
+      animate: SvgAttributesOf<SVGAnimateElement>
+      animateMotion: SvgAttributesOf<SVGAnimateMotionElement>
+      animateTransform: SvgAttributesOf<SVGAnimateTransformElement>
+      mpath: SvgAttributesOf<SVGMPathElement>
+      set: SvgAttributesOf<SVGSetElement>
       // SVG filters
       filter: SvgAttributes
       feBlend: SvgAttributes
@@ -1246,7 +1544,11 @@ declare global {
       template: TemplateAttributes
       slot: SlotAttributes
       portal: PyreonHTMLAttributes
-      // Catch-all for custom elements and data-* attrs
+      // Custom elements. The union lets an app declare one of them with an
+      // interface that extends PyreonHTMLAttributes: an interface has no index
+      // signature, so it does not fit CustomElementAttributes.
+      [tagName: `${string}-${string}`]: CustomElementAttributes | PyreonHTMLAttributes<any>
+      // Any other tag that is not listed above
       [tagName: string]: PyreonHTMLAttributes<any>
     }
   }

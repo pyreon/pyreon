@@ -64,6 +64,7 @@ import {
   _bound,
   _boundListener,
   _closeBatch,
+  _failBatch,
   _isPlainRecord,
   _openBatch,
   _resumeSoleSubscriber,
@@ -1290,6 +1291,8 @@ class SetupStore<T extends Record<string, unknown>> {
             if (evs != null) events = evs
             this._detachEvents = outerEvents
           }
+        } catch (err) {
+          _failBatch(err)
         } finally {
           _closeBatch()
         }
@@ -1335,6 +1338,8 @@ class SetupStore<T extends Record<string, unknown>> {
       _openBatch()
       try {
         this._applyLoop(partialOrFn)
+      } catch (err) {
+        _failBatch(err)
       } finally {
         _closeBatch()
       }

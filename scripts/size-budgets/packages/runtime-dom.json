@@ -1,8 +1,8 @@
 {
   "package": "@pyreon/runtime-dom",
-  "bundle": 26011,
+  "bundle": 31354,
   "imports": {
-    "mount": 10949,
-    "mount+hydrate": 19715
+    "mount": 11564,
+    "mount+hydrate": 22522
   }
 }

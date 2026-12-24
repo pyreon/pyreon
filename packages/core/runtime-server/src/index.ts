@@ -15,7 +15,7 @@
  */
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
-import { EffectScope, registerSingleton } from '@pyreon/reactivity'
+import { EffectScope, getContextOwner, registerSingleton, runWithContextOwner, setSnapshotCapture } from '@pyreon/reactivity'
 import {
   _computedsPerRequest,
   _ownRequestSource,
@@ -24,20 +24,38 @@ import {
 } from '@pyreon/reactivity/internal'
 import {
   _childText,
+  _entered,
   _isVNode,
   _isVNodeLike,
   _requestIdFrame,
   _isFlowControl,
+  booleanAttr,
   _jsxToJson,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isElementReplacingProp,
+  lowerAttrName,
+  PROPERTY_ONLY_PROPS,
+  renamedAttr,
   safeAttrText,
+  SVG_CASED_ATTRS,
   getContextStackLength,
   runWithHooks,
   setContextStackProvider,
 } from '@pyreon/core/internal'
+import {
+  atReader,
+  callInRender,
+  currentFrameOwner,
+  type FrameHost,
+  frameHostFields,
+  type FrameOwner,
+  insideFrameOwner,
+  runSetup,
+  setActiveScopeReader,
+} from './frame-owner'
 import { serverFallback } from './server-fallback'
+import { asyncStart, behind, entersComponents, isBlank, isThenable, LOST, type Place, placeIn } from './place'
 import { _setRenderPositionReader } from './render-position'
 import { callbackBinder, type CallbackHome, endCallbackHome } from './request-callbacks'
 import { RequestStore } from './request-store'
@@ -621,6 +639,10 @@ interface RequestCtx {
    * interleave across awaits. Stopped by `releaseRequest`.
    */
   readonly scope: EffectScope
+  /** Context owners of the request's computeds, and the running component's setup (see ./frame-owner). */
+  readonly owners: Map<Map<symbol, unknown>, FrameOwner>
+  setupBase: FrameHost['setupBase']
+  setupOwner: FrameHost['setupOwner']
   /**
    * Open holds. The call that opened the request holds it, and so does every
    * render inside it until that render ends — a streaming handler returns its
@@ -698,8 +720,10 @@ function inRequest<T>(req: RequestCtx | undefined, fn: () => T): T {
 // `?? _fallbackStack` only fires when the provider is called with no active ALS
 // run (a bare `provide()` at module scope, outside any render) — defensive; all
 // render paths run inside `_requests.run(...)`.
+// Inside a computed that resolves context at its creation place, the live stack
+// is the READER's: it must not answer for a value the owner does not have.
 /* v8 ignore next */
-setContextStackProvider(() => _requests.read()?.stack ?? _fallbackStack)
+setContextStackProvider(() => (insideFrameOwner() ? [] : (_requests.read()?.stack ?? _fallbackStack)))
 _setRequestOwnerReader(
   () => _requests.read()?.scope,
   _computedsPerRequest({
@@ -725,6 +749,14 @@ _setRequestOwnerReader(
     enter: (home, fn) => inRequest(home?.req, fn),
   }),
 )
+setActiveScopeReader(() => _requests.renderer()?.scope)
+// `@pyreon/core` installs the browser's pair. A render has no context owner, so
+// here a computed gets the one a browser would have at its place.
+setSnapshotCapture({
+  capture: (forComputed) =>
+    getContextOwner() ?? (forComputed === true ? currentFrameOwner(_requests.renderer()) : null),
+  restore: (owner, fn) => runWithContextOwner(owner as EffectScope, fn),
+})
 
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
   mark.live++
@@ -736,6 +768,8 @@ function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined,
     styles: kind === 'handler' ? {} : undefined,
     stack: [_requestIdFrame()],
     scope,
+    owners: new Map(),
+    ...frameHostFields(),
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
@@ -783,6 +817,8 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     styles: req.styles,
     stack: req.stack.slice(),
     scope: req.scope,
+    owners: req.owners,
+    ...frameHostFields(),
     registries: req.registries,
     inBoundary: true,
     position,
@@ -824,6 +860,9 @@ function endRequest(req: RequestCtx): void {
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
+  // Nothing runs in it again. The application may still hold the scope, and that
+  // must not keep the request.
+  _requestOfScope.delete(req.scope)
   for (const [name, map] of req.registries) {
     const key = REGISTRY_DISPOSERS[name]
     const dispose =
@@ -1053,7 +1092,9 @@ function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // Code that renders for a request itself: a cache that waits for it hears what a handler would tell it.
   if (request !== undefined) noteHandler(request, req.mark, undefined)
 
-  return _requests.run(req, fn, req)
+  const run = (): T => _requests.run(req, fn, req)
+
+  return insideFrameOwner() ? atReader(run) : run()
 }
 
 // ─── Handler frames (#5012) ──────────────────────────────────────────────────
@@ -1247,10 +1288,10 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 /** Render `root` under `req`, which the caller holds; release it when the render ends. */
-function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
+function renderHeld(req: RequestCtx, root: VNode): string | Promise<string> {
   let r: MaybeAsync
   try {
-    r = renderNode(root)
+    r = insideFrameOwner() ? atReader(() => renderAlone(rootValue(root))) : renderAlone(rootValue(root))
   } catch (err) {
     passOn(req.mark, err)
     releaseRequest(req)
@@ -1267,6 +1308,7 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
       throw err
     })
     .finally(() => releaseRequest(req))
+    .then(String)
 }
 
 /**
@@ -1367,7 +1409,7 @@ class FailedHole {
  * the holes behind it still have to start, because what the app gave them may be running: the
  * template throws the error on when it has them all (`_collectHoles`).
  */
-function renderHole(node: VNodeChild, ns: string | undefined, sole = false): MaybeAsync {
+function renderHole(node: VNodeChild, ns: string | undefined, sole = false): HoleHtml {
   try {
     if (ns !== undefined) return asyncPart(inNs(nsAfterPath(ns), () => renderHoleValue(node, sole)))
 
@@ -1377,8 +1419,18 @@ function renderHole(node: VNodeChild, ns: string | undefined, sole = false): May
   }
 }
 
-const renderHoleValue = (node: VNodeChild, sole: boolean): MaybeAsync =>
-  renderNode(sole && typeof node === 'function' ? (node as () => VNodeChild)() : node)
+/**
+ * A hole is a place of its own, because the holes of a template are rendered
+ * before they are joined. `_ssrConcat` finds what stands in front of an async
+ * one, so a hole that was left open says it. Nothing stands beside a sole one.
+ */
+function renderHoleValue(node: VNodeChild, sole: boolean): HoleHtml {
+  if (sole) return renderAlone(typeof node === 'function' ? callInRender(node as () => VNodeChild) : node)
+  const html = renderFrom(0, renderNode, node)
+  if (html instanceof OpenHtml) openHole = true
+
+  return html
+}
 
 /** The caller of a render gets `err`, so it is not reported here. */
 function passOn(mark: VisitorMark | undefined, err: unknown): void {
@@ -1460,11 +1512,10 @@ const _selectValueAls = new AsyncLocalStorage<SelectValueFrame>()
 
 /**
  * Build the frame for a `<select>` about to render its children. `null` when
- * the select carries no usable value: absent, null/undefined (no selection
+ * the select carries no usable value: absent, null or undefined (no selection
  * intent — an option's own `selected` attribute stays authoritative, matching
- * the client where applyStaticProp's null branch never assigns the property),
- * or boolean (the client's boolean branch is presence-attr semantics, never a
- * property set). Function values (compiler-emitted signal thunks) are called
+ * the client where applyStaticProp's null branch never assigns the property).
+ * Function values (compiler-emitted signal thunks) are called
  * once — SSR is one-shot. Array values (a `multiple` idiom Pyreon does NOT
  * support client-side either — `select.value = arr` coerces to a string)
  * String()-coerce the same way the client property assignment would.
@@ -1472,8 +1523,8 @@ const _selectValueAls = new AsyncLocalStorage<SelectValueFrame>()
 function makeSelectFrame(props: Record<string, unknown>): SelectValueFrame | null {
   if (!('value' in props)) return null
   let v: unknown = props.value
-  if (typeof v === 'function') v = (v as () => unknown)()
-  if (v == null || typeof v === 'boolean') return null
+  if (typeof v === 'function') v = callInRender(v as () => unknown)
+  if (v == null) return null
 
   return { value: String(v), matched: false }
 }
@@ -1495,9 +1546,9 @@ function optionSelectedAttr(props: Record<string, unknown>, children: VNodeChild
   if (!frame || frame.matched) return ''
   if ('selected' in props) return ''
   let v: unknown = 'value' in props ? props.value : undefined
-  if (typeof v === 'function') v = (v as () => unknown)()
+  if (typeof v === 'function') v = callInRender(v as () => unknown)
   let optValue: string
-  if (v == null || typeof v === 'boolean') {
+  if (v == null) {
     const acc = { text: '' }
     if (!collectOptionText(children, acc)) return ''
     optValue = acc.text.replace(/\s+/g, ' ').trim()
@@ -1858,7 +1909,7 @@ export function renderToStream(
       const streamBody = () =>
         _streamCtxAls
           .run(ctx, async () => {
-            await streamTree(root, enqueue)
+            await streamTree(rootValue(root), enqueue)
             // Flush styler CSS collected during the shell render. The handler
             // pushed the shell `<head>` BEFORE the appStream started, so
             // per-render styles can't land there — emit a `<style>` inline at the
@@ -1951,12 +2002,14 @@ class StreamRequestHold {
     const active = activeRender()
     if (active !== undefined) {
       this.req = holdRequest(active)
-      return body()
+
+      return insideFrameOwner() ? atReader(body) : body()
     }
 
     return withStylerSSRScope(() =>
       openRequest((r) => {
         this.req = r
+
         return body()
       }),
     )
@@ -1971,9 +2024,21 @@ class StreamRequestHold {
 
 // ─── Streaming renderer ───────────────────────────────────────────────────────
 
-async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<void> {
+/** Stream `children` in order, at one place until one of them writes a node (see `Place`). */
+async function streamList(
+  children: readonly VNodeChild[],
+  enqueue: (s: string) => void,
+  at?: Place,
+): Promise<void> {
+  for (const child of children) {
+    if (at === undefined && entersComponents(child)) at = { entered: 0 }
+    await streamNode(child, enqueue, at)
+  }
+}
+
+async function streamVNode(vnode: VNode, enqueue: (s: string) => void, at?: Place): Promise<void> {
   if (vnode.type === Fragment) {
-    for (const child of vnode.children) await streamNode(child, enqueue)
+    await streamList(vnode.children, enqueue, at)
     return
   }
 
@@ -1984,7 +2049,7 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     // `makeReactiveProps` in `mergeChildrenIntoProps` invokes `_rp` getters
     // when the For COMPONENT runs, which flips `props.each` to the resolved
     // array on the re-emitted ForSymbol vnode. Accept both forms.
-    const items = typeof each === 'function' ? each() : (each as Iterable<unknown>)
+    const items = typeof each === 'function' ? callInRender(each) : (each as Iterable<unknown>)
     // Same block shape as `renderForItems` (see `isElementVNode`) — the two
     // must agree byte for byte, or a streamed page hydrates differently.
     const leadKeys: string[] = []
@@ -1995,7 +2060,7 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     try {
       for (const item of items) {
         const key = by(item)
-        const row = children(item)
+        const row = callInRender(children, item)
         tree.node = row
         if (!marked && isElementVNode(row)) {
           leadKeys.push(safeKeyForMarker(key))
@@ -2026,7 +2091,7 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
   }
 
   if (typeof vnode.type === 'function') {
-    await streamComponentNode(vnode, enqueue)
+    await streamComponentNode(vnode, enqueue, at)
     return
   }
 
@@ -2069,8 +2134,13 @@ function closeForRange(leadKeys: string[], enqueue: (s: string) => void): void {
  * the same STRUCTURAL classification `renderComponent` records, so `<For>`'s
  * string and stream output agree.
  */
-async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): Promise<boolean> {
+async function streamComponentNode(
+  vnode: VNode,
+  enqueue: (s: string) => void,
+  at?: Place,
+): Promise<boolean> {
   if (vnode.type === Suspense) {
+    if (at !== undefined) at.entered = 0
     await streamSuspenseBoundary(vnode, enqueue)
     return false
   }
@@ -2103,13 +2173,17 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       await pending
       pending = pendingLazy(vnode.type)
     }
-    const { vnode: output } = runWithHooks(vnode.type as ComponentFn, mergeChildrenIntoProps(vnode))
+    const props = mergeChildrenIntoProps(vnode)
+    const { vnode: output } = runSetup(_requests.renderer(), () => runWithHooks(vnode.type as ComponentFn, props))
     // Async components: emit sentinel markers around the resolved output so the
     // client hydrate can find the SSR DOM range for the still-pending Promise and
     // attach reactivity to it. `<!--$pas-->` / `<!--$pae-->` nest correctly — the
     // hydrate walker matches the nearest unclosed start.
+    const before = at?.entered ?? 0
+    if (at !== undefined) at.entered = _entered(vnode.type, before)
     if (output instanceof Promise) {
-      enqueue('<!--$pas-->')
+      enqueue(asyncStart(before))
+      if (at !== undefined) at.entered = 0
       asyncOpen = true
       flushStream()
       const resolved = await output
@@ -2119,10 +2193,10 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     } else if (output !== null) {
       tree = openTree(output)
       if (isComponentVNode(output)) {
-        const inner = await streamComponentNode(output, enqueue)
+        const inner = await streamComponentNode(output, enqueue, at ?? { entered: _entered(vnode.type, 0) })
         single = classify && inner
       } else {
-        await streamNode(output, enqueue)
+        await streamNode(output, enqueue, at ?? placeIn(vnode.type, output))
         single = classify && outputIsSingleElement(output, false)
       }
     }
@@ -2230,9 +2304,9 @@ async function streamElementContent(
   const innerHtml = props.innerHTML as string | (() => string) | undefined
   const dangerousHtml =
     typeof dangerous === 'function'
-      ? (dangerous as () => { __html: string })()?.__html
+      ? callInRender(dangerous as () => { __html: string })?.__html
       : dangerous?.__html
-  const plainInnerHtml = typeof innerHtml === 'function' ? (innerHtml as () => string)() : innerHtml
+  const plainInnerHtml = typeof innerHtml === 'function' ? callInRender(innerHtml as () => string) : innerHtml
   if (dangerousHtml) {
     enqueue(dangerousHtml)
   } else if (plainInnerHtml != null && plainInnerHtml !== '') {
@@ -2264,13 +2338,13 @@ async function streamElementContent(
       const streamChildren = async (): Promise<void> => {
         if (frame) {
           await _selectValueAls.run(frame, async () => {
-            if (sole) await streamTree(sole(), enqueue)
-            else for (const child of children) await streamNode(child, enqueue)
+            if (sole) await streamTree(callInRender(sole), enqueue)
+            else await streamList(children, enqueue)
           })
         } else if (sole) {
-          await streamTree(sole(), enqueue)
+          await streamTree(callInRender(sole), enqueue)
         } else {
-          for (const child of children) await streamNode(child, enqueue)
+          await streamList(children, enqueue)
         }
       }
       const code = nsCode(tag)
@@ -2280,15 +2354,15 @@ async function streamElementContent(
 }
 
 /** Stream a tree that the app has just built: the root, a value of an accessor or a promise, what a boundary shows. */
-function streamTree(node: VNodeChild | null, enqueue: (s: string) => void): Promise<void> {
+function streamTree(node: VNodeChild | null, enqueue: (s: string) => void, at?: Place): Promise<void> {
   const tree = openTree(node)
 
-  return tree === undefined ? streamNode(node, enqueue) : streamOpenTree(tree, enqueue)
+  return tree === undefined ? streamNode(node, enqueue, at) : streamOpenTree(tree, enqueue, at)
 }
 
-async function streamOpenTree(tree: OpenTree, enqueue: (s: string) => void): Promise<void> {
+async function streamOpenTree(tree: OpenTree, enqueue: (s: string) => void, at?: Place): Promise<void> {
   try {
-    await streamNode(tree.node as VNodeChild, enqueue)
+    await streamNode(tree.node as VNodeChild, enqueue, at)
     tree.node = undefined
   } finally {
     closeTree(tree)
@@ -2298,7 +2372,18 @@ async function streamOpenTree(tree: OpenTree, enqueue: (s: string) => void): Pro
 async function streamNode(
   node: VNodeChild | null | (() => VNodeChild),
   enqueue: (s: string) => void,
+  at?: Place,
 ): Promise<void> {
+  // Everything but blank text, and what may enter components here, writes a node.
+  if (
+    at !== undefined &&
+    node != null &&
+    typeof node !== 'boolean' &&
+    !entersComponents(node) &&
+    !(typeof node === 'string' && isBlank(node))
+  ) {
+    at.entered = 0
+  }
   if (typeof node === 'function') {
     const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
     if (boundary !== undefined) return streamErrorBoundary(boundary, enqueue)
@@ -2306,7 +2391,7 @@ async function streamNode(
     // closes the range it opened (see `streamElementNode`).
     enqueue('<!--$-->')
     try {
-      await streamTree((node as () => VNodeChild)(), enqueue)
+      await streamTree(callInRender(node as () => VNodeChild), enqueue)
     } finally {
       enqueue('<!--/$-->')
     }
@@ -2326,7 +2411,7 @@ async function streamNode(
     const holes: StreamHole[] = (_streamHoles = [])
     let r: unknown
     try {
-      r = node.render()
+      r = callInRender(() => node.render())
     } catch (err) {
       asyncParts(holes)
       throw err
@@ -2353,16 +2438,16 @@ async function streamNode(
     return
   }
   if (Array.isArray(node)) {
-    for (const child of node) await streamNode(child, enqueue)
+    await streamList(node, enqueue, at)
     return
   }
   // A Promise root (an eligible `_ssr` subtree whose hole was async) — await
   // and stream its value, as `renderNode` does.
-  if (typeof (node as { then?: unknown }).then === 'function') {
+  if (isThenable(node)) {
     // A real wait: a flush point of the shell (`shellPrefix`).
     flushStream()
-    const value = await (node as unknown as Promise<VNodeChild>)
-    await streamTree(value, enqueue)
+    const value = await (node as PromiseLike<VNodeChild>)
+    await streamTree(value, enqueue, at)
 
     return
   }
@@ -2373,7 +2458,7 @@ async function streamNode(
     return
   }
 
-  await streamVNode(node as VNode, enqueue)
+  await streamVNode(node as VNode, enqueue, at)
 }
 
 /**
@@ -2383,13 +2468,17 @@ async function streamNode(
  * `StreamHole` (streamed with `streamNode`, like the h() path), or a Promise of
  * any of these (an async text hole) — awaited, then streamed.
  */
-async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<void> {
-  if (typeof p === 'string') {
-    if (p !== '') enqueue(p)
+async function streamPart(p: unknown, enqueue: (s: string) => void, at: Place = { entered: 0 }): Promise<void> {
+  // One element is a node: see `renderNode`.
+  if (p instanceof RawHtml && p.el) {
+    enqueue(p.value)
+    at.entered = 0
     return
   }
-  if (p instanceof RawHtml) {
-    enqueue(p.value)
+  if (typeof p === 'string' || p instanceof RawHtml) {
+    const html = holeToString(p)
+    if (html !== '') enqueue(behind(html, at.entered))
+    at.entered = enteredBehind(p, at.entered)
     return
   }
   if (p instanceof StreamParts) {
@@ -2400,6 +2489,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     let i = 0
     let text = ''
     try {
+      const inside: Place = { entered: 0 }
       // Nothing is awaited between `<` and `>`, and a tag goes out as one string:
       // a late boundary is written wherever the render waits, and a redirect
       // behind the last chunk, which can end after any string.
@@ -2409,11 +2499,11 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
           text += part
           continue
         }
-        if (text !== '') enqueue(text)
+        if (text !== '') await streamPart(text, enqueue, inside)
         text = ''
-        await streamPart(part, enqueue)
+        await streamPart(part, enqueue, inside)
       }
-      if (text !== '') enqueue(text)
+      if (text !== '') await streamPart(text, enqueue, inside)
     } catch (err) {
       // Close what the statics before the throw opened (see `streamElementNode`).
       enqueue(closersOf(p.parts, i))
@@ -2424,13 +2514,13 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
   }
   if (p instanceof StreamHole) {
     const node = p.node
-    await (p.ns === undefined ? streamNode(node, enqueue) : inNs(p.ns, () => streamNode(node, enqueue)))
+    await (p.ns === undefined ? streamNode(node, enqueue, at) : inNs(p.ns, () => streamNode(node, enqueue, at)))
     return
   }
   if (p instanceof Promise) {
     flushStream()
     const value: unknown = await p
-    await streamPart(value, enqueue)
+    await streamPart(value, enqueue, at)
 
     return
   }
@@ -2589,12 +2679,12 @@ function reportContained(mark: VisitorMark | undefined, err: unknown, component:
 /** A boundary's children, unguarded: a throw reaches the renderer. */
 function boundaryChildren(boundary: ErrorBoundaryRender): VNodeChild {
   const ch = boundary.props.children
-  return typeof ch === 'function' ? (ch as () => VNodeChild)() : ch
+  return typeof ch === 'function' ? callInRender(ch as () => VNodeChild) : ch
 }
 
 /** A boundary's fallback for the error it took (`attempt.shown`). A server render runs no effects, so its `reset` does nothing. */
 function boundaryFallback(boundary: ErrorBoundaryRender, attempt: BoundaryAttempt): VNodeChild {
-  return boundary.props.fallback(attempt.shown, noopReset)
+  return callInRender(() => boundary.props.fallback(attempt.shown, noopReset))
 }
 
 function noopReset(): void {}
@@ -2602,7 +2692,7 @@ function noopReset(): void {}
 /** String mode: the children, or the fallback when they throw an error the boundary takes. */
 function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
   const attempt = new BoundaryAttempt()
-  const done = (open: string, html: string): string => {
+  const done = (open: string, html: Html): string => {
     attempt.leave()
     return `${open}${html}<!--/$-->`
   }
@@ -2614,7 +2704,7 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
     const open = attempt.fail(boundary, err)
     let r: MaybeAsync
     try {
-      r = renderNode(boundaryFallback(boundary, attempt))
+      r = renderAtNewPlace(boundaryFallback(boundary, attempt))
     } catch (fallbackErr) {
       return failed(fallbackErr)
     }
@@ -2623,12 +2713,14 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
   }
   let r: MaybeAsync
   try {
-    r = renderNode(boundaryChildren(boundary))
+    r = renderAtNewPlace(boundaryChildren(boundary))
   } catch (err) {
     return recover(err)
   }
 
-  return typeof r === 'string' ? done('<!--$-->', r) : r.then((html) => done('<!--$-->', html), recover)
+  return typeof r === 'string'
+    ? done('<!--$-->', r)
+    : goOn(r, newPlace, (html) => done('<!--$-->', html), (err) => closed(recover(err)))
 }
 
 /**
@@ -3030,7 +3122,11 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // The async children against the boundary's timeout (`raceSuspenseTimeout`).
         // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
         const result = await raceSuspenseTimeout(
-          _bufferFrameAls.run(ownFrame, () => streamTree(children ?? null, (s) => buf.push(s))),
+          _bufferFrameAls.run(ownFrame, () =>
+            // `<Suspense>` calls a function it got as its content in its own
+            // accessor, whose range markers are written below.
+            streamTree((typeof children === 'function' ? callInRender(children) : children) ?? null, (s) => buf.push(s)),
+          ),
           suspenseTimeoutMs,
           ctx.signal,
         )
@@ -3124,8 +3220,8 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
 // ─── Maybe-sync string renderer ──────────────────────────────────────────────
 //
-// Every function in the string-render family returns `string | Promise<string>`
-// rather than always-Promise. Fully-synchronous subtrees (the overwhelming
+// Every function in the string-render family returns a string or a promise of its
+// HTML rather than always-Promise. Fully-synchronous subtrees (the overwhelming
 // majority) concatenate plain strings with ZERO promise hops; only a genuine
 // `async function Component()` promotes its own subtree, and `.then`
 // continuations resume the sequential child walk from the suspension point, so
@@ -3135,7 +3231,106 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 // links-100 scenario (~500 nodes) ~90us of ~100us per render was promise
 // overhead against ~10us of actual HTML work.
 
-type MaybeAsync = string | Promise<string>
+type MaybeAsync = string | Promise<Html>
+
+/**
+ * The components entered since the last node, at the position this render is at
+ * (see `Place`). Most pages have no async component and never read it, so it
+ * costs them a write per component and per node, no object and no argument.
+ *
+ * It is right only while the render runs without a break, and `LOST` at any
+ * other time. NEVER call `renderNode`, or anything that calls it, in a `.then`:
+ * `goOn` is the only way a render goes on after a wait. Code of the page (a
+ * component, an accessor, a row callback) may render something of its own, so
+ * it is set again behind that.
+ */
+let entered = LOST
+
+/** What a promise gives when components were entered behind the last node of its HTML. */
+class OpenHtml extends RawHtml {
+  constructor(
+    value: string,
+    readonly count: number,
+  ) {
+    super(value)
+  }
+
+  /** Most of what waits only puts it between other HTML. */
+  override toString(): string {
+    return this.value
+  }
+}
+
+type Html = string | OpenHtml
+/** What a hole gives: unlike the rest of the renderer, it says at once that it was left open. */
+type HoleHtml = Html | Promise<Html>
+
+/** The text of a hole that was left open, any other hole as it is. */
+const openText = (hole: unknown): unknown => (hole instanceof OpenHtml ? hole.value : hole)
+
+const enteredIn = (html: unknown): number => (html instanceof OpenHtml ? html.count : 0)
+
+/** The components entered at the place behind `html`, when `before` were entered in front of it. */
+function enteredBehind(html: unknown, before: number): number {
+  return enteredIn(html) + (before !== 0 && isBlank(holeToString(html)) ? before : 0)
+}
+
+/** What a `.then` that rendered at a place returns: the place goes with the HTML. */
+const atPlace = (r: MaybeAsync): HoleHtml =>
+  typeof r === 'string' && entered !== 0 ? new OpenHtml(r, entered) : r
+
+/** Run `render` at a place where `at` components were entered, and leave no number behind. */
+function renderFrom<T>(at: number, render: (value: T) => MaybeAsync, value: T): HoleHtml {
+  entered = at
+  try {
+    return atPlace(render(value))
+  } finally {
+    entered = LOST
+  }
+}
+
+/**
+ * The ONLY way a render goes on after a wait. `at` says from the awaited value
+ * how many components were entered at the place where `render` goes on;
+ * `recover` starts a new place when the wait failed. A `.then` of its own is
+ * for joining HTML that is finished, which renders nothing.
+ */
+function goOn<T>(
+  wait: Promise<T>,
+  at: (value: T) => number,
+  render: (value: T) => MaybeAsync,
+  recover?: (err: unknown) => MaybeAsync,
+): Promise<Html> {
+  return wait.then(
+    (value) => renderFrom(at(value), render, value),
+    recover && ((err: unknown) => renderFrom(0, recover, err)),
+  )
+}
+
+const newPlace = (): number => 0
+
+/** Render `node` on its own: a page, or all that an element holds. Nothing counts on behind it. */
+function renderAlone(node: VNodeChild): MaybeAsync {
+  try {
+    return renderAtNewPlace(node)
+  } finally {
+    entered = LOST
+  }
+}
+
+/** Text is a node, unless hydration skips it. */
+function textAtPlace(html: string): string {
+  if (entered !== 0 && !isBlank(html)) entered = 0
+
+  return html
+}
+
+/** Render `node` where nothing was entered yet: inside an element, a range or a row. */
+function renderAtNewPlace(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
+  entered = 0
+
+  return renderNode(node)
+}
 
 /**
  * Sequentially render `children[start..]` onto `acc`. Synchronous children
@@ -3152,7 +3347,8 @@ function renderChildList(children: readonly VNodeChild[], start: number, acc: st
         const next = i + 1
         const soFar = acc
         if (start === 0) asyncParts(children)
-        return r.then((s) => renderChildList(children, next, soFar + s))
+
+        return goOn(r, enteredIn, (html) => renderChildList(children, next, `${soFar}${html}`))
       }
     }
   } catch (err) {
@@ -3202,14 +3398,29 @@ function soleAccessorChild(
     : null
 }
 
+/**
+ * A function given as the whole page is a sole accessor too: what it returns is
+ * all its container holds, and `hydrateRoot` takes it for that. So no markers,
+ * and the HTML is the same as for the page itself.
+ */
+const rootValue = (root: VNode | (() => VNode) | null): VNode | null =>
+  typeof root === 'function' ? callInRender(root) : root
+
 /** A reactive accessor's snapshot, in its range markers (an `<ErrorBoundary>` renders through its own path). */
 function renderAccessor(node: () => VNodeChild): MaybeAsync {
   const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
   if (boundary !== undefined) return renderErrorBoundary(boundary)
-  const inner = renderNode(node())
+  const inner = renderAtNewPlace(callInRender(node))
   if (typeof inner === 'string') return `<!--$-->${inner}<!--/$-->`
 
   return inner.then((s) => `<!--$-->${s}<!--/$-->`)
+}
+
+/** `html` ends with a node: nothing was entered behind it. */
+function closed(html: MaybeAsync): MaybeAsync {
+  entered = 0
+
+  return html
 }
 
 function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
@@ -3221,11 +3432,12 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // adjacent text siblings merged, misaligning the cursor. Emitted UNIFORMLY —
   // a marked range adjacent to an unmarked one reintroduces the same gaps.
   // The analogue is Solid's `<!--$-->`.
-  if (typeof node === 'function') return renderAccessor(node)
+  if (typeof node === 'function') return closed(renderAccessor(node))
 
   // Already-rendered HTML from the `_ssr` fast path (or a component that
   // returned `_ssr(...)`). Append VERBATIM — it was escaped when built.
-  if (node instanceof RawHtml) return node.value
+  // One element is a node: its text is not looked into, which would join it.
+  if (node instanceof RawHtml) return node.el ? closed(node.value) : textAtPlace(node.value)
 
   // A component-bearing templated subtree — see `DeferredHtml`. Invoking the
   // thunk HERE is the whole point: this is the exact position at which the h()
@@ -3238,26 +3450,28 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
     _streamHoles = undefined
     let r: RawHtml | Promise<RawHtml>
     try {
-      r = node.render()
+      r = callInRender(() => node.render())
     } finally {
       _streamHoles = prev
     }
 
-    return r instanceof RawHtml ? r.value : r.then((x) => x.value)
+    return closed(r instanceof RawHtml ? r.value : r.then((x) => x.value))
   }
 
   // A Promise root — the value of an eligible `_ssr(...)` subtree whose own hole
   // was async. Through a COMPONENT this is handled by `renderComponent`'s Promise
   // branch; at the top level it reaches renderNode directly, so await + re-render.
-  if (node != null && typeof (node as { then?: unknown }).then === 'function') {
-    return (node as unknown as Promise<VNodeChild>).then(renderNode)
+  if (isThenable(node)) {
+    const before = entered
+
+    return goOn(Promise.resolve(node as PromiseLike<VNodeChild>), () => before, renderNode)
   }
 
   // Booleans render nothing — the shared child-text rule (`_childText`).
   if (node == null || typeof node === 'boolean') return ''
 
-  if (typeof node === 'string') return escapeHtml(node)
-  if (typeof node === 'number') return String(node)
+  if (typeof node === 'string') return textAtPlace(escapeHtml(node))
+  if (typeof node === 'number') return closed(String(node))
 
   if (Array.isArray(node)) {
     return renderChildList(node, 0, '')
@@ -3267,7 +3481,7 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // (`_childText` in @pyreon/core): a bigint, or an object such as a `Date`
   // renders its `String()`, as the client does. These used to fall through to
   // `renderElement` and throw a TypeError from inside it.
-  if (!_isVNodeLike(node)) return escapeHtml(_childText(node))
+  if (!_isVNodeLike(node)) return textAtPlace(escapeHtml(_childText(node)))
 
   const vnode = node as VNode
 
@@ -3282,17 +3496,17 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
     // flipping `props.each` to the resolved array on the re-emitted vnode. Accept
     // both; the function arm is never observed in practice.
     /* v8 ignore next */
-    const items = typeof each === 'function' ? each() : (each as Iterable<unknown>)
+    const items = typeof each === 'function' ? callInRender(each) : (each as Iterable<unknown>)
     const arr = Array.isArray(items) ? (items as unknown[]) : [...items]
 
-    return renderForItems(arr, by, children, 0, '<!--pyreon-for-->')
+    return closed(renderForItems(arr, by, children, 0, '<!--pyreon-for-->'))
   }
 
   if (typeof vnode.type === 'function') {
     return renderComponent(vnode as VNode & { type: ComponentFn })
   }
   try {
-    return renderElement(vnode)
+    return closed(renderElement(vnode))
   } catch (err) {
     // An attribute can throw before the children are rendered.
     asyncParts(vnode)
@@ -3381,7 +3595,9 @@ function renderForItems(
   for (let i = start; i < items.length; i++) {
     const item = items[i]
     const key = by(item)
-    const row = children(item)
+    const row = callInRender(children, item)
+    // A row is a place of its own: a node, or a marker, stands before each.
+    entered = 0
     let r: MaybeAsync
     if (!marked && isElementVNode(row)) {
       const k = safeKeyForMarker(key)
@@ -3423,7 +3639,9 @@ function renderForItems(
       const lk = leadKeys
       const mk = marked
 
-      return r.then((s) => renderForItems(items, by, children, next, soFar + s, lk, mk))
+      return goOn(r, newPlace, (html) =>
+        closed(renderForItems(items, by, children, next, `${soFar}${html}`, lk, mk)),
+      )
     }
   }
 
@@ -3432,6 +3650,7 @@ function renderForItems(
 
 function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
   _count('runtime-server.component')
+  const before = entered
   // Snapshot the context-stack length BEFORE the component renders, then trim
   // back after children — that pops every frame pushed via `provide()`. Without
   // it every SSR provider leaks its frame and later siblings see the wrong value
@@ -3454,10 +3673,13 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
     const pending = pendingLazy(vnode.type) ?? (vnode.type === Suspense ? suspenseChildPending(props) : null)
     if (pending) {
       asyncParts(vnode)
-      return pending.then(() => renderComponent(vnode))
+      return goOn(pending, () => before, () => renderComponent(vnode))
     }
-    output = runWithHooks(vnode.type, props).vnode
-    if (output !== null && !(output instanceof Promise)) r = renderNode(output)
+    output = runSetup(_requests.renderer(), () => runWithHooks(vnode.type, props)).vnode
+    if (!(output instanceof Promise)) {
+      entered = _entered(vnode.type, before)
+      if (output !== null) r = renderNode(output)
+    }
   } catch (err) {
     trimContextStack(stackLenBefore)
     asyncParts(vnode)
@@ -3475,18 +3697,20 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
   // to children.
   if (output instanceof Promise) {
     asyncParts(vnode)
-    return output.then(
+    return goOn(
+      output,
+      newPlace,
       (resolved) => {
-        const inner = resolved === null ? '' : renderNode(resolved)
+        const inner = resolved === null ? '' : closed(renderNode(resolved))
         if (typeof inner === 'string') {
           trimContextStack(stackLenBefore)
-          return `<!--$pas-->${inner}<!--$pae-->`
+          return `${asyncStart(before)}${inner}<!--$pae-->`
         }
 
         return inner.then(
           (s) => {
             trimContextStack(stackLenBefore)
-            return `<!--$pas-->${s}<!--$pae-->`
+            return `${asyncStart(before)}${s}<!--$pae-->`
           },
           (err: unknown) => {
             trimContextStack(stackLenBefore)
@@ -3580,9 +3804,9 @@ function renderElement(vnode: VNode): MaybeAsync {
   const innerHtml = props.innerHTML as string | (() => string) | undefined
   const dangerousHtml =
     typeof dangerous === 'function'
-      ? (dangerous as () => { __html: string })()?.__html
+      ? callInRender(dangerous as () => { __html: string })?.__html
       : dangerous?.__html
-  const plainInnerHtml = typeof innerHtml === 'function' ? (innerHtml as () => string)() : innerHtml
+  const plainInnerHtml = typeof innerHtml === 'function' ? callInRender(innerHtml as () => string) : innerHtml
   if (dangerousHtml) {
     html += dangerousHtml
   } else if (plainInnerHtml != null && plainInnerHtml !== '') {
@@ -3609,8 +3833,12 @@ function renderElement(vnode: VNode): MaybeAsync {
     // extent, so no range markers. See `soleAccessorChild`.
     const sole = soleAccessorChild(children)
     const renderInner = sole
-      ? () => renderNode(sole())
-      : () => renderChildList(children, 0, '')
+      ? () => renderAtNewPlace(callInRender(sole))
+      : () => {
+          entered = 0
+
+          return renderChildList(children, 0, '')
+        }
     // Only `<svg>`/`<math>`/`<foreignObject>` enter a namespace scope (see
     // `nsCode`); every other element pays one length-gated tag compare.
     const code = frame ? undefined : nsCode(tag)
@@ -3649,12 +3877,38 @@ function renderElement(vnode: VNode): MaybeAsync {
  * async). The result is FINAL (escaped text OR raw mounted HTML) — `_ssr`
  * concatenates it verbatim.
  */
-export function _esc(v: unknown, ns?: string): MaybeAsync {
+export function _esc(v: unknown, ns?: string): HoleHtml {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
+  if (insideFrameOwner()) return atReader(() => renderHole(v as VNodeChild, ns))
 
   return renderHole(v as VNodeChild, ns)
+}
+
+/** Set by a hole that was left open. A hint for `_ssr`, so that no other template looks for one. */
+let openHole = false
+
+/**
+ * The components entered in front of the async hole `at`. `first` is the hole
+ * behind the last async one, and `behindAsync` what was entered since that one.
+ */
+function enteredBefore(
+  statics: readonly string[],
+  holes: readonly unknown[],
+  at: number,
+  first: number,
+  behindAsync: number,
+): number {
+  let sum = 0
+  for (let i = at; isBlank(statics[i] ?? ''); i--) {
+    if (i === first) return sum + behindAsync
+    const hole = holes[i - 1]
+    sum += enteredIn(hole)
+    if (!isBlank(holeToString(hole))) break
+  }
+
+  return sum
 }
 
 /**
@@ -3671,10 +3925,11 @@ export function _esc(v: unknown, ns?: string): MaybeAsync {
  * case the compiler cannot see at all, a plain identifier that happens to hold
  * a function.
  */
-export function _escSole(v: unknown, ns?: string): MaybeAsync {
+export function _escSole(v: unknown, ns?: string): HoleHtml {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
+  if (insideFrameOwner()) return atReader(() => _escSole(v, ns))
 
   // The one divergence from `_esc`: unwrap the accessor WITHOUT markers.
   return renderHole(v as VNodeChild, ns, true)
@@ -3725,9 +3980,13 @@ export function _ssrAttrGen(name: string, value: unknown): string {
   // into the attribute (`d="() =&gt; geometry()?.path ?? &quot;&quot;"`) while
   // the h() path rendered the resolved value — a visible SSR bug AND a
   // guaranteed hydration mismatch, since the client's `applyAttrProp` resolves.
-  if (typeof value === 'function') return _ssrAttrGen(name, (value as () => unknown)())
-  if (value == null || value === false) return ''
-  if (value === true) return ` ${name}`
+  if (typeof value === 'function') return _ssrAttrGen(name, callInRender(value as () => unknown))
+  if (value == null) return ''
+  if (typeof value === 'boolean') {
+    const text = booleanAttr(name, value)
+
+    return text === null ? '' : text === '' ? ` ${name}` : ` ${name}="${text}"`
+  }
   // A number's string form (digits, `.`, `-`, `e`, `+`, `Infinity`, `NaN`)
   // never contains a character escapeHtml rewrites, so skip the scan: numeric
   // ids / counts are the dominant generic-attribute value on list rows.
@@ -3747,7 +4006,7 @@ export function _ssrAttrGen(name: string, value: unknown): string {
 export function _ssrAttrUrl(tag: string, name: string, value: unknown): string {
   // See `_ssrAttrGen` — same missing branch, same reason. Resolved BEFORE the
   // guard: what is written is the accessor's result, so that is what it judges.
-  if (typeof value === 'function') return _ssrAttrUrl(tag, name, (value as () => unknown)())
+  if (typeof value === 'function') return _ssrAttrUrl(tag, name, callInRender(value as () => unknown))
   if (value == null || value === false) return ''
   if (value === true) return ` ${name}`
   const text = safeAttrText(tag, name, value)
@@ -3834,7 +4093,13 @@ export function _ssr(
 ): RawHtml | Promise<RawHtml> {
   if (rest.length === 0) {
     // oxlint-disable-next-line prefer-rest-params
-    const fast = _ssrFixed(statics, arguments.length - 1, a, b, c, d, e, f)
+    const n = arguments.length - 1
+    let fast = _ssrFixed(statics, n, a, b, c, d, e, f)
+    if (fast === undefined && openHole) {
+      // A component that rendered nothing. Only an async hole asks about it.
+      openHole = false
+      fast = _ssrFixed(statics, n, openText(a), openText(b), openText(c), openText(d), openText(e), openText(f))
+    }
     if (fast !== undefined) return new RawHtml(fast, true)
   }
   // oxlint-disable-next-line prefer-rest-params
@@ -4079,8 +4344,9 @@ export function _ssrForKeyed(
   by: (item: unknown) => unknown,
   item: (item: unknown) => unknown,
 ): RawHtml | Promise<RawHtml> {
+  if (insideFrameOwner()) return atReader(() => _ssrForKeyed(each, by, item))
   try {
-    const items = typeof each === 'function' ? (each as () => unknown)() : each
+    const items = typeof each === 'function' ? callInRender(each as () => unknown) : each
     const arr = Array.isArray(items) ? (items as unknown[]) : [...(items as Iterable<unknown>)]
     const r = _ssrForKeyedFrom(arr, by, item, 0, '<!--pyreon-for-->')
 
@@ -4097,7 +4363,7 @@ function _ssrForKeyedFrom(
   start: number,
   acc: string,
   keys: string | null = null,
-): MaybeAsync {
+): string | Promise<string> {
   // The compiler fuses ONLY a single eligible DOM element per row, so every row
   // is a leading bare row in `renderForItems`' terms: no per-row marker, keys
   // on the closing marker — byte-identical to the h() path.
@@ -4105,7 +4371,7 @@ function _ssrForKeyedFrom(
     const x = items[i]
     const k = safeKeyForMarker(by(x))
     keys = keys === null ? k : `${keys} ${k}`
-    const r = item(x)
+    const r = callInRender(item, x)
     if (typeof r === 'string') {
       acc += r
     } else if (r instanceof RawHtml) {
@@ -4133,7 +4399,8 @@ function _ssrConcat(
   holes: readonly unknown[],
   start: number,
   acc: string,
-): MaybeAsync {
+  behindAsync = 0,
+): string | Promise<string> {
   for (let i = start; i < holes.length; i++) {
     const h = holes[i]
     if (typeof h === 'string') {
@@ -4141,14 +4408,21 @@ function _ssrConcat(
     } else if (h instanceof RawHtml) {
       acc += h.value + (statics[i + 1] ?? '')
     } else {
-      // Async hole (Promise<string> from `_esc(asyncVNode)` / Promise<RawHtml>
-      // from a nested async fast path). Promote + resume the concat after it.
+      // Async hole (a Promise from `_esc(asyncVNode)`, or from a nested async
+      // fast path). Promote + resume the concat after it.
       const next = i + 1
       const soFar = acc
       const between = statics[next] ?? ''
+      const before = enteredBefore(statics, holes, i, start, behindAsync)
 
       return (h as Promise<unknown>).then((r) =>
-        _ssrConcat(statics, holes, next, soFar + holeToString(r) + between),
+        _ssrConcat(
+          statics,
+          holes,
+          next,
+          soFar + behind(holeToString(r), before) + between,
+          enteredBehind(r, before),
+        ),
       )
     }
   }
@@ -4194,7 +4468,7 @@ export function _ssrChildren(items: readonly unknown[]): RawHtml | Promise<RawHt
  * inside an `_ssrDeferred` thunk, which is what places it at the h() path's
  * render time. Calling it eagerly is the bug documented on `DeferredHtml`.
  */
-export function _ssrNode(node: VNodeChild, ns?: string): MaybeAsync | StreamHole {
+export function _ssrNode(node: VNodeChild, ns?: string): HoleHtml | StreamHole {
   if (_streamHoles === undefined) return renderHole(node, ns)
   const hole = new StreamHole(node, ns === undefined ? undefined : nsAfterPath(ns))
   _streamHoles.push(hole)
@@ -4285,21 +4559,17 @@ function renderPropSkipped(key: string): boolean {
 }
 
 function renderPropValue(tag: string, key: string, value: unknown): string | null {
-  // ARIA state/property attributes are STRING enums ("true"/"false"/"mixed"), not
-  // presence-based, so a boolean must serialize to its literal string or
-  // assistive tech won't read the state. Mirrors runtime-dom's client
-  // `applyStaticProp` so hydration sees identical markup; HTML boolean attrs and
-  // data-* keep presence semantics below.
-  if (typeof value === 'boolean' && key.charCodeAt(0) === 97 /* 'a' */ && key.startsWith('aria-')) {
-    {
-      const name = toAttrName(key)
-      return name === null ? null : `${name}="${value ? 'true' : 'false'}"`
-    }
-  }
-  if (value === null || value === undefined || value === false) return null
-  if (value === true) return toAttrName(key) // pre-escaped by the memo
+  // The word `true` / `false` on `aria-*`, `draggable`, `spellcheck`, … and the
+  // attribute's presence on every other: core's `booleanAttr`, as on the client.
+  if (typeof value === 'boolean') {
+    const text = booleanAttr(key, value)
+    const name = text === null ? null : toAttrName(tag, key) // pre-escaped by the memo
 
-  if (key === 'class') {
+    return name === null || text === '' ? name : `${name}="${text}"`
+  }
+  if (value === null || value === undefined) return null
+
+  if (key === 'class' || key === 'className') {
     const cls = cx(value as ClassValue)
     // Emit `class=""` for an EMPTY-STRING resolution (nullish was already
     // omitted above): the CLIENT materializes class="" for the same value
@@ -4317,24 +4587,10 @@ function renderPropValue(tag: string, key: string, value: unknown): string | nul
 
   const text = safeAttrText(tag, key, value)
   if (text === null) return null
-  const name = toAttrName(key)
+  const name = toAttrName(tag, key)
 
   return name === null ? null : `${name}="${escapeHtml(text)}"`
 }
-
-/**
- * Props that exist only as DOM properties, with no content attribute to
- * serialize. Kept in step with the compiled SSR path, which skips the
- * lowercase ones (`indeterminate`, `volume`) at compile time in both backends.
- */
-const PROPERTY_ONLY_PROPS = new Set([
-  'indeterminate',
-  'currentTime',
-  'playbackRate',
-  'defaultPlaybackRate',
-  'volume',
-  'srcObject',
-])
 
 /**
  * One content attribute, two props: `value` and `defaultValue` on an input
@@ -4353,7 +4609,7 @@ function isShadowedDefault(tag: string, key: string, props: Record<string, unkno
   else if (key === 'defaultMuted' && (tag === 'video' || tag === 'audio')) live = 'muted'
   else return false
   let v = props[live]
-  if (typeof v === 'function') v = (v as () => unknown)()
+  if (typeof v === 'function') v = callInRender(v as () => unknown)
 
   return v != null
 }
@@ -4384,14 +4640,18 @@ function renderProp(tag: string, key: string, value: unknown): string | null {
   //     content (see `contentFromProps`).
   //   - `defaultMuted` on a media element is the `muted` content attribute.
   //   - The rest exist only as properties, so there is nothing to serialize.
-  if (key === 'defaultValue' && tag === 'input') return renderProp(tag, 'value', value)
+  if (key === 'defaultValue' && tag === 'input') {
+    const text = typeof value === 'function' ? callInRender(value as () => unknown) : value
+
+    return typeof text === 'boolean' ? null : renderProp(tag, 'value', text)
+  }
   if (key === 'defaultChecked' && tag === 'input') return renderProp(tag, 'checked', value)
   if (key === 'defaultValue' && tag === 'textarea') return null
   if (key === 'defaultMuted' && (tag === 'video' || tag === 'audio')) return renderProp(tag, 'muted', value)
   if (PROPERTY_ONLY_PROPS.has(key)) return null
 
   if (typeof value === 'function') {
-    return renderProp(tag, key, (value as () => unknown)())
+    return renderProp(tag, key, callInRender(value as () => unknown))
   }
 
   return renderPropValue(tag, key, value)
@@ -4442,209 +4702,41 @@ function isVoidElement(tag: string): boolean {
 }
 
 /**
- * camelCase JSX prop → HTML attribute name.
- *
- * Pyreon's JSX types use React-style camelCase (`srcSet`, `fetchPriority`,
- * etc.) for ergonomics + type-checking, but the rendered HTML must use
- * the HTML-spec attribute name. Most are LOWERCASE (no dash) per the
- * spec — `srcSet → srcset`, `fetchPriority → fetchpriority`,
- * `crossOrigin → crossorigin`. A handful are genuinely kebab —
- * `accept-charset`, `http-equiv` — and the rest map to a different
- * name entirely (`className → class`, `htmlFor → for`).
- *
- * The naïve fallback (replace `[A-Z]` with `-<lower>`) is WRONG for
- * standard HTML attrs: it emits `fetch-priority` / `src-set` /
- * `cross-origin` — non-standard names browsers silently ignore. This
- * is the root cause of the `<Image priority>` body-`<img>` bug (PR #1353
- * preload worked in head via `useHead` lowercasing, but the body's
- * `<img fetchPriority="high">` emitted `fetch-priority="high"` which the
- * preload scanner / network stack ignored).
- *
- * The allow-list below mirrors React's `possibleStandardNames` for the
- * cases that diverge from the naïve kebab default. `data-*` / `aria-*` /
- * SVG `viewBox` / `clipPath` / `xlink:*` pass through their original
- * casing (the kebab fallback never fires because the JSX types model
- * them with `-`/`:` in the name already).
+ * SVG's attributes with a dash, which JSX also takes in camelCase
+ * (`strokeWidth`), by that spelling. A closed list: SVG 2, and the names of
+ * SVG 1.1 that it dropped.
  */
-const HTML_ATTRIBUTE_MAP: Record<string, string> = {
-  // Renamed entirely
-  className: 'class',
-  htmlFor: 'for',
-  // camelCase → all-lowercase (no dash)
-  srcSet: 'srcset',
-  fetchPriority: 'fetchpriority',
-  imageSrcSet: 'imagesrcset',
-  imageSizes: 'imagesizes',
-  crossOrigin: 'crossorigin',
-  referrerPolicy: 'referrerpolicy',
-  playsInline: 'playsinline',
-  noModule: 'nomodule',
-  tabIndex: 'tabindex',
-  readOnly: 'readonly',
-  maxLength: 'maxlength',
-  minLength: 'minlength',
-  colSpan: 'colspan',
-  rowSpan: 'rowspan',
-  formNoValidate: 'formnovalidate',
-  formEncType: 'formenctype',
-  formMethod: 'formmethod',
-  formTarget: 'formtarget',
-  formAction: 'formaction',
-  autoFocus: 'autofocus',
-  autoComplete: 'autocomplete',
-  autoPlay: 'autoplay',
-  autoCapitalize: 'autocapitalize',
-  autoCorrect: 'autocorrect',
-  dateTime: 'datetime',
-  dirName: 'dirname',
-  encType: 'enctype',
-  inputMode: 'inputmode',
-  enterKeyHint: 'enterkeyhint',
-  hrefLang: 'hreflang',
-  isMap: 'ismap',
-  itemId: 'itemid',
-  itemProp: 'itemprop',
-  itemRef: 'itemref',
-  itemScope: 'itemscope',
-  itemType: 'itemtype',
-  spellCheck: 'spellcheck',
-  contentEditable: 'contenteditable',
-  noValidate: 'novalidate',
-  useMap: 'usemap',
-  frameBorder: 'frameborder',
-  marginHeight: 'marginheight',
-  marginWidth: 'marginwidth',
-  allowFullScreen: 'allowfullscreen',
-  allowTransparency: 'allowtransparency',
-  mediaGroup: 'mediagroup',
-  controlsList: 'controlslist',
-  disablePictureInPicture: 'disablepictureinpicture',
-  disableRemotePlayback: 'disableremoteplayback',
-  radioGroup: 'radiogroup',
-  srcLang: 'srclang',
-  popoverTarget: 'popovertarget',
-  popoverTargetAction: 'popovertargetaction',
-  // camelCase → kebab-case (HTML spec uses the dash)
-  acceptCharset: 'accept-charset',
-  httpEquiv: 'http-equiv',
-}
+const SVG_DASHED_ATTRS: ReadonlyMap<string, string> = new Map(
+  [
+    'alignment-baseline', 'baseline-shift', 'clip-path', 'clip-rule', 'color-interpolation',
+    'color-interpolation-filters', 'color-profile', 'color-rendering', 'dominant-baseline',
+    'enable-background', 'fill-opacity', 'fill-rule', 'flood-color', 'flood-opacity', 'font-family',
+    'font-size', 'font-size-adjust', 'font-stretch', 'font-style', 'font-variant', 'font-weight',
+    'glyph-orientation-horizontal', 'glyph-orientation-vertical', 'image-rendering', 'letter-spacing',
+    'lighting-color', 'marker-end', 'marker-mid', 'marker-start', 'mask-type', 'paint-order',
+    'pointer-events', 'shape-rendering', 'stop-color', 'stop-opacity', 'stroke-dasharray',
+    'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity',
+    'stroke-width', 'text-anchor', 'text-decoration', 'text-overflow', 'text-rendering',
+    'transform-origin', 'unicode-bidi', 'vector-effect', 'word-spacing', 'writing-mode',
+  ].map((name) => [name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), name]),
+)
 
 /**
- * SVG attribute name map. SVG is case-sensitive: some attrs MUST be
- * camelCase (`viewBox`, `preserveAspectRatio`), some are kebab-case
- * CSS-style properties (`stroke-width`, `text-anchor`), and some map
- * to either form depending on context. React maintains a complete
- * mapping (`SVGDOMPropertyConfig.js`); this covers the production set
- * of attrs a Pyreon user is likely to write in JSX.
- *
- * Why a separate map: HTML's default for camelCase is "lowercase"
- * (in HTML_ATTRIBUTE_MAP) or kebab (the fallback); SVG breaks both
- * rules. `viewBox` MUST stay `viewBox` — browser silently ignores
- * `view-box` or `viewbox`. `strokeWidth` MUST become `stroke-width`
- * (CSS-style kebab) — browser doesn't know `strokewidth`.
- *
- * Lookup order in `toAttrName`: HTML_ATTRIBUTE_MAP first (the
- * authoritative source for HTML attrs), then SVG_ATTRIBUTE_MAP, then
- * the kebab fallback. Some attrs (like `tabIndex`) are shared between
- * HTML + SVG and live in HTML_ATTRIBUTE_MAP; the SVG-only entries
- * here cover what the HTML map doesn't.
+ * JSX prop → attribute name, as the client writes it: in lower case, which is
+ * what `setAttribute` and the HTML parser make of any name (`srcSet` is `srcset`,
+ * `acceptTypes` on a custom element is `accepttypes`). The other names are those
+ * of the standards: SVG's camelCase ones (`viewBox`) and core's `renamedAttr`,
+ * both shared with the client.
  */
-const SVG_ATTRIBUTE_MAP: Record<string, string> = {
-  // camelCase preserved (SVG canonical form)
-  viewBox: 'viewBox',
-  preserveAspectRatio: 'preserveAspectRatio',
-  gradientUnits: 'gradientUnits',
-  gradientTransform: 'gradientTransform',
-  patternUnits: 'patternUnits',
-  patternContentUnits: 'patternContentUnits',
-  patternTransform: 'patternTransform',
-  attributeName: 'attributeName',
-  attributeType: 'attributeType',
-  baseFrequency: 'baseFrequency',
-  calcMode: 'calcMode',
-  clipPathUnits: 'clipPathUnits',
-  diffuseConstant: 'diffuseConstant',
-  edgeMode: 'edgeMode',
-  filterRes: 'filterRes',
-  filterUnits: 'filterUnits',
-  kernelMatrix: 'kernelMatrix',
-  kernelUnitLength: 'kernelUnitLength',
-  keyPoints: 'keyPoints',
-  keySplines: 'keySplines',
-  keyTimes: 'keyTimes',
-  lengthAdjust: 'lengthAdjust',
-  limitingConeAngle: 'limitingConeAngle',
-  markerHeight: 'markerHeight',
-  markerUnits: 'markerUnits',
-  markerWidth: 'markerWidth',
-  maskContentUnits: 'maskContentUnits',
-  maskUnits: 'maskUnits',
-  numOctaves: 'numOctaves',
-  pathLength: 'pathLength',
-  pointsAtX: 'pointsAtX',
-  pointsAtY: 'pointsAtY',
-  pointsAtZ: 'pointsAtZ',
-  repeatCount: 'repeatCount',
-  repeatDur: 'repeatDur',
-  requiredExtensions: 'requiredExtensions',
-  requiredFeatures: 'requiredFeatures',
-  specularConstant: 'specularConstant',
-  specularExponent: 'specularExponent',
-  spreadMethod: 'spreadMethod',
-  startOffset: 'startOffset',
-  stdDeviation: 'stdDeviation',
-  stitchTiles: 'stitchTiles',
-  surfaceScale: 'surfaceScale',
-  systemLanguage: 'systemLanguage',
-  tableValues: 'tableValues',
-  targetX: 'targetX',
-  targetY: 'targetY',
-  textLength: 'textLength',
-  xChannelSelector: 'xChannelSelector',
-  yChannelSelector: 'yChannelSelector',
-  zoomAndPan: 'zoomAndPan',
-  // camelCase → kebab-case (SVG CSS-property style)
-  strokeWidth: 'stroke-width',
-  strokeLinecap: 'stroke-linecap',
-  strokeLinejoin: 'stroke-linejoin',
-  strokeOpacity: 'stroke-opacity',
-  strokeDasharray: 'stroke-dasharray',
-  strokeDashoffset: 'stroke-dashoffset',
-  strokeMiterlimit: 'stroke-miterlimit',
-  fillOpacity: 'fill-opacity',
-  fillRule: 'fill-rule',
-  clipPath: 'clip-path',
-  clipRule: 'clip-rule',
-  floodColor: 'flood-color',
-  floodOpacity: 'flood-opacity',
-  stopColor: 'stop-color',
-  stopOpacity: 'stop-opacity',
-  textAnchor: 'text-anchor',
-  alignmentBaseline: 'alignment-baseline',
-  baselineShift: 'baseline-shift',
-  dominantBaseline: 'dominant-baseline',
-  letterSpacing: 'letter-spacing',
-  lightingColor: 'lighting-color',
-  markerEnd: 'marker-end',
-  markerStart: 'marker-start',
-  markerMid: 'marker-mid',
-  pointerEvents: 'pointer-events',
-  shapeRendering: 'shape-rendering',
-  textDecoration: 'text-decoration',
-  textRendering: 'text-rendering',
-  vectorEffect: 'vector-effect',
-  wordSpacing: 'word-spacing',
-  writingMode: 'writing-mode',
-  imageRendering: 'image-rendering',
-  colorInterpolation: 'color-interpolation',
-  colorInterpolationFilters: 'color-interpolation-filters',
-  colorRendering: 'color-rendering',
-  glyphOrientationHorizontal: 'glyph-orientation-horizontal',
-  glyphOrientationVertical: 'glyph-orientation-vertical',
+function attrNameOf(key: string): string {
+  if (key === 'className') return 'class'
+  if (SVG_CASED_ATTRS.has(key)) return key
+
+  return renamedAttr(key) ?? lowerAttrName(key)
 }
 
 // Resolved-name memo: prop keys are code-shaped (a few dozen distinct keys
-// across millions of calls), so the map + kebab-regex work is paid once per key
+// across millions of calls), so the lookups and the lowercasing are paid once per key
 // per process. The cached value is ALSO pre-escaped, so callers skip their
 // per-call escapeHtml on the name. Bounded at 1,000 entries (leak-class C).
 // A resolved attribute NAME must not contain any character that can terminate the
@@ -4679,16 +4771,14 @@ const warnIfUnsafeAttrName: (key: string) => void =
 // invalid (breakout chars / empty) — callers DROP a null-named attribute.
 const _attrNameCache = new Map<string, string | null>()
 
-function toAttrName(key: string): string | null {
+function toAttrName(tag: string, key: string): string | null {
   const cached = _attrNameCache.get(key)
   if (cached !== undefined) return cached
-  const resolved =
-    HTML_ATTRIBUTE_MAP[key] ??
-    SVG_ATTRIBUTE_MAP[key] ??
-    // Fallback: camelCase → kebab-case. Preserves the existing convention
-    // for unknown / user-defined camelCase props (e.g. `dataTestId` →
-    // `data-test-id`). Tests in `ssr.test.ts:650` lock the fallback.
-    key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+  // Not in the memo, because it depends on the tag: on a custom element
+  // `strokeWidth` is a name like any other.
+  const dashed = SVG_DASHED_ATTRS.get(key)
+  if (dashed !== undefined) return tag.includes('-') ? lowerAttrName(key) : dashed
+  const resolved = attrNameOf(key)
   let result: string | null
   if (resolved.length === 0 || UNSAFE_ATTR_NAME_RE.test(resolved)) {
     warnIfUnsafeAttrName(key)
@@ -4856,7 +4946,7 @@ function rawTextChildren(children: readonly VNodeChild[]): {
       out += String(c)
       return true
     }
-    if (typeof c === 'function') return walk((c as () => unknown)())
+    if (typeof c === 'function') return walk(callInRender(c as () => unknown))
     if (Array.isArray(c)) {
       for (const x of c) if (!walk(x)) return false
       return true
@@ -4867,7 +4957,7 @@ function rawTextChildren(children: readonly VNodeChild[]): {
   const resolved: VNodeChild[] = []
   let ok = true
   for (const c of children) {
-    const v = typeof c === 'function' ? ((c as () => unknown)() as VNodeChild) : c
+    const v = typeof c === 'function' ? (callInRender(c as () => unknown) as VNodeChild) : c
     resolved.push(v)
     if (!walk(v)) ok = false
   }
@@ -5016,8 +5106,10 @@ function contentFromProps(tag: string, props: Record<string, unknown> | null): s
   // server/client divergence for the same props (#4473's class). The text is
   // the element's content here too.
   if (v == null) v = props.textContent ?? props.innerText
-  if (typeof v === 'function') v = (v as () => unknown)()
-  if (v === null || v === undefined || typeof v === 'boolean') return null
+  if (typeof v === 'function') v = callInRender(v as () => unknown)
+  // A boolean `value` is its word, as the property makes it on the client. Any
+  // other boolean is no text.
+  if (v == null || (typeof v === 'boolean' && (tag !== 'textarea' || props.value == null))) return null
 
   return escapeHtml(String(v))
 }
@@ -5087,7 +5179,7 @@ function pendingLazy(type: unknown): Promise<void> | null {
 /** A `<Suspense>`'s direct child, resolved the way `Suspense` itself does, if it is a loading lazy. */
 function suspenseChildPending(props: Record<string, unknown>): Promise<void> | null {
   const ch = props.children
-  const child = typeof ch === 'function' ? (ch as () => unknown)() : ch
+  const child = typeof ch === 'function' ? callInRender(ch as () => unknown) : ch
   if (child == null || typeof child !== 'object' || Array.isArray(child)) return null
 
   return pendingLazy((child as Partial<VNode>).type)

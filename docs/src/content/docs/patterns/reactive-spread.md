@@ -1,6 +1,6 @@
 ---
 title: 'Reactive prop forwarding via JSX spread'
-summary: 'JSX spread on a component keeps props live. On an HTML element, put the spread last and the children in braces between the tags. For manual prop-merging helpers, copy descriptors not values.'
+summary: 'JSX spread on a component or an HTML element keeps props live. The last write of a name decides. For manual prop-merging helpers, copy descriptors not values.'
 seeAlso: [signal-writes, controllable-state]
 ---
 
@@ -27,20 +27,18 @@ const App = () => {
 }
 ```
 
-On a component, `<Comp {...rest}>` always keeps the props live, wherever the spread stands.
+On a component and on an HTML element, a spread always keeps the props live, wherever it stands and whatever the children are.
 
-## On an HTML element, the spread comes last
+## The last write of a name decides
 
-Whether a later change reaches an element depends on how the tag is written:
+Where you put the spread says who wins when both sides have the same prop:
 
-| Element | Attributes from the spread |
+| Element | `class` when `rest` has one too |
 | --- | --- |
-| `<button class="btn" {...rest}>Save</button>` | follow their signals |
-| `<button {...rest} class="btn">Save</button>` | are read once |
-| `<button {...rest}><Icon /></button>`, with a component written inside | are read once |
-| `<input {...rest} />`, and every other self-closing tag | are read once |
+| `<button class="btn" {...rest}>Save</button>` | the one from `rest` |
+| `<button {...rest} class="btn">Save</button>` | `btn` |
 
-The form in the first row covers most components that pass their props on. The spread is last, and the children stand in braces between the tags. They can be anything, components too:
+A component that passes its props on gives its own values first, and the spread last:
 
 ```tsx
 const Button = (props) => {
@@ -54,23 +52,38 @@ const Button = (props) => {
 }
 ```
 
-For the other forms, write the attributes that change by name, after the spread:
-
-```tsx
-const TextInput = (props) => <input {...props} value={props.value} disabled={props.disabled} />
-```
-
 ## Why
 
 Pyreon's reactive-prop contract: `<Comp prop={signal()}>` compiles to a getter-shaped descriptor on the props object. Reading `props.prop` inside any tracking scope subscribes to the underlying signal.
 
 esbuild's automatic JSX runtime compiles `<Comp {...source}>` to `jsx(Comp, { ...source })`. JS-level object spread fires every getter on `source` and stores resolved values — collapsing reactive props to static snapshots before `Comp` ever runs.
 
-The Pyreon compiler intercepts this. For any **component** JSX with `{...source}`, it emits `<Comp {..._wrapSpread(source)}>`. `_wrapSpread` walks `source`'s own keys without firing getters and re-brands each getter-shaped value as an `_rp` thunk pointing back at the live source. JS spread copies the thunks (plain function values, no getters fire), then the framework's `makeReactiveProps` converts them back to getters on the consumer side — preserving the subscription end-to-end.
+The Pyreon compiler intercepts this. For `{...source}` on a component it emits `<Comp {..._wrapSpread(source)}>`. `_wrapSpread` walks `source`'s own keys without firing getters and re-brands each getter-shaped value as an `_rp` thunk pointing back at the live source. JS spread copies the thunks (plain function values, no getters fire), then the framework's `makeReactiveProps` converts them back to getters on the consumer side — preserving the subscription end-to-end.
 
 Fast path: when `source` has no getter descriptors, `_wrapSpread` returns the source object unchanged. Plain object literals (`{ foo: 1 }`) and any source built without `splitProps` / `mergeProps` / signal-bound props pay zero cost.
 
-On an HTML element that compiles to a template, the runtime binds the spread (`_applyProps`) and reads each prop in its own effect. The other forms become a plain object spread, `jsx('input', { ...rest })`, and that reads every getter once.
+An element follows the same rule. `<input {...rest} />` compiles to `<input {..._wrapSpread(rest, 1)} />`, and the root of a compiled template takes the object through `_applyProps`, which reads the getters itself. Both keep every live prop live.
+
+## Spreading the result of a call
+
+Headless hooks return their attributes from a function, and names can appear and disappear:
+
+```tsx
+const getInputProps = () => ({
+  value: query(),
+  ...(active() ? { 'aria-activedescendant': active() } : {}),
+})
+
+const Search = () => <input {...getInputProps()} onInput={(e) => query.set(e.currentTarget.value)} />
+```
+
+On an **element** the call is read again when a signal it read changes. A name that appears is written (except `children`: return them from the start), a name that is gone is removed, and an attribute written after the spread still wins. A handler from the call follows it too; a handler written by name is evaluated once.
+
+Only attributes whose value changed are written again: typed text stays when the call returns the same `value` with a new `aria-invalid`. If the call corrects what the user types, pass a function, `value: () => digits(text())`: it is written each time `text` changes, as by name, also when the corrected value is the one before. With `value: digits(text())` the field would keep showing the letter that was typed.
+
+A function or a getter whose name first appears with a later change is written with every change of the call. Return such a name from the start; `undefined` is enough. An object is compared by its content for `class`, `style` and `dangerouslySetInnerHTML`; any other object is written every time.
+
+On a **component** the call is evaluated once, with the component's props. Return an object whose live values are getters, or pass those props by name.
 
 ## Manual prop-merging helpers
 
@@ -120,10 +133,10 @@ const copy = Object.assign({}, source)  // fires getters
 const copy = { ...source }              // fires getters (this is a JS-level spread, NOT JSX)
 ```
 
-The JSX-level spread on a component, `<Comp {...source}>`, is fine because the compiler wraps it. The JS-level spread `{ ...source }` inside a function body is NOT touched by the compiler — use `mergeProps` or copy descriptors manually.
+The JSX-level spread (`<Comp {...source}>`, `<div {...source}>`) is fine because the compiler wraps it. The JS-level spread `{ ...source }` inside a function body is NOT touched by the compiler — use `mergeProps` or copy descriptors manually.
 
 ## Related
 
-- API: `mergeProps`, `splitProps`, `_rp` (compiler emits), `_wrapSpread` (compiler emits) — all in `@pyreon/core`
+- API: `mergeProps`, `splitProps`, `_rp` (compiler emits), `_wrapSpread` (compiler emits) — all in `@pyreon/core`; `_liveSpread` (compiler emits, for a call on an element) in `@pyreon/runtime-dom`
 - Anti-pattern: "JSX spread on a component value-copies getter-shaped reactive props" (now handled by the compiler) and "Manual prop-pipeline wrappers value-copying getter-shaped reactive props" (the framework-internal cases)
 - Reference fix: PR #584 — compiler-level fix in `@pyreon/compiler` JS + Rust backends, with framework-internal HOC fixes in `@pyreon/rocketstyle` / `@pyreon/styler` / `@pyreon/ui-core` / `@pyreon/elements`

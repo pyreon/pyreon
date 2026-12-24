@@ -13,7 +13,16 @@
  */
 import { ErrorBoundary, h } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { _ssr, _ssrDeferred, _ssrNode, renderToStream } from '../index'
+
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
+
+  return err
+}
 
 async function collect(stream: ReadableStream<string>): Promise<string> {
   const reader = stream.getReader()
@@ -101,7 +110,7 @@ describe('what a released boundary takes', () => {
 
   it('a redirect() that reaches the boundary itself is passed on, not swapped', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const r = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 307 } })
+    const r = flowControl('redirect')
     const seen: unknown[] = []
     // A throw from the boundary's own child expression (not a component), after
     // the release: it reaches the boundary, which does not take a redirect.

@@ -2,7 +2,8 @@
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
 import type { KeepingEffect } from '@pyreon/reactivity/internal'
-import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { _at, _call, _inParent } from './child-ns'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
 import { _slotHydrator, type SlotHydrator } from './parked-text'
@@ -121,6 +122,7 @@ export function _cond(
   receiver?: object,
 ): () => void {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
+  const into = _at(parent)
   let key: unknown = COND_UNSET
   let cl: (() => void) | null | undefined = null
   // OWNERSHIP: what an arm registers while it is built (the effect of a nested
@@ -192,14 +194,13 @@ export function _cond(
     // Otherwise a throw while BUILDING leaves the key and the current arm as they
     // are, so the next run retries (as `_mountSlot` does).
     const value: VNodeChild =
-      typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && br()
-    // Recorded before obtaining. (After obtaining is equivalent: no run nests
-    // inside this one under the batch contract, and the mount and the slot
-    // hydrator report a user-code throw instead of letting it escape.)
-    key = k
+      typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && _call(into, br)
     // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
     const old = cl
     cl = null
+    // No arm is on the page from here until the new one is whole. If that one
+    // throws, the next run builds again, also for the answer the slot had before.
+    key = COND_UNSET
     if (old) runUntracked(old)
     // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
     // value goes to the slot hydrator as an accessor that reads NOTHING, so
@@ -211,7 +212,8 @@ export function _cond(
       // (The slot hydrator mounts untracked itself: no wrapper here.)
       cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
       if (!open) parent.appendChild(placeholder)
-    } else cl = runUntracked(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+    } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
+    key = k
     // Unmounted while the arm was built or mounted: nobody else will end it.
     if (e === null && cl) runUntracked(cl)
   }
@@ -225,6 +227,7 @@ export function _cond(
 
     return unsub
   }
+  const mark = _of.l.length
   // The first run in a batch, as every later run is (signal writes deliver
   // inside one): a write by user code in the arm (a ref, a component's setup
   // or onMount, a binding) is delivered after this run, in subscription order
@@ -238,7 +241,7 @@ export function _cond(
     else _rdLabelBinding(e as KeepingEffect, 'child', parent, undefined, 1)
   }
 
-  return () => {
+  return _ownEnd(mark, () => {
     const own = e as KeepingEffect
     e = null
     if (own) own.dispose()
@@ -250,6 +253,6 @@ export function _cond(
     const end = cl
     cl = null
     if (end) _detachAsUnit(placeholder.parentNode ?? parent, end)
-  }
+  })
 }
 

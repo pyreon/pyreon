@@ -66,15 +66,22 @@ describe('<select value> — static bake is skipped (dead content attribute)', (
     expect(entity).toContain('_setValue(__root, "a&amp;b")')
   })
 
-  it('omit-semantic shapes (undefined/null/false) emit NOTHING — no clobbering of option selected attrs', () => {
-    for (const src of [
-      '<select value={undefined}><option/></select>',
-      '<select value={null}><option/></select>',
-      '<select value={false}><option/></select>',
-    ]) {
+  it('omit-semantic shapes (undefined/null) emit NOTHING — no clobbering of option selected attrs', () => {
+    for (const src of ['<select value={undefined}><option/></select>', '<select value={null}><option/></select>']) {
       const code = compile(src)
-      expect(code).not.toContain('.value')
-      expect(code).not.toContain('<select value=')
+      expect(code).not.toContain('_setValue')
+      expect(code).not.toContain('<select value')
+    }
+  })
+
+  it('a boolean goes through the property, which takes its word, in every spelling', () => {
+    for (const tag of ['select', 'textarea']) {
+      for (const [attr, value] of [['value={false}', false], ['value={true}', true], ['value', true]] as const) {
+        const code = compile(`<div><${tag} ${attr}></${tag}></div>`)
+        // The element is a variable or its path from the root.
+        expect(code).toMatch(new RegExp(`_setValue\\((__e0|__root\\.firstElementChild), ${value}\\)`))
+        expect(code).not.toContain(`<${tag} value`)
+      }
     }
   })
 
@@ -138,7 +145,7 @@ describe('<select value> — bind lines are ordered AFTER the children lines', (
 describe('<select value> turns on late-option handling for its module (#4820)', () => {
   // The runtime's "apply the value once its option arrives" handler is kept out
   // of plain `mount`; a client module that renders `<select value>` installs it
-  // with one module-level `_selectWait()` call. Both backends emit the same
+  // with one module-level `trackSelectOptions()` call. Both backends emit the same
   // bytes (native parity below), and nothing else in the module changes.
   const nativeRequire = createRequire(import.meta.url)
   let native: ((src: string, ssr: boolean) => string) | null = null
@@ -155,7 +162,7 @@ describe('<select value> turns on late-option handling for its module (#4820)', 
     if (native) expect(native(src, ssr)).toBe(js)
     return js
   }
-  const WAIT = 'import { _selectWait } from "@pyreon/runtime-dom";\n_selectWait();\n'
+  const WAIT = 'import { trackSelectOptions as _$trackSelectOptions } from "@pyreon/runtime-dom";\n_$trackSelectOptions();\n'
 
   it.each([
     ['a templated select', 'const A = () => <select value="b"><option value="b">b</option></select>'],
@@ -176,12 +183,12 @@ describe('<select value> turns on late-option handling for its module (#4820)', 
     ['h() with a select', "const A = () => h('select', { value: 'b' })"],
     ['no JSX at all', 'const x = 1'],
   ])('not for %s', (_label, src) => {
-    expect(both(src)).not.toContain('_selectWait')
+    expect(both(src)).not.toContain('trackSelectOptions')
   })
 
   it('not in SSR output', () => {
     expect(both('const A = () => <select value="b"><option value="b">b</option></select>', true)).not.toContain(
-      '_selectWait',
+      'trackSelectOptions',
     )
   })
 })

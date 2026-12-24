@@ -76,6 +76,7 @@ doubled()  // 10`,
 - Expecting \`computed()\` to re-run when a \`.peek()\`-read signal changes — \`.peek()\` bypasses tracking
 - Expecting eager evaluation — the default computed is LAZY: a dependency change only marks it dirty; the derivation runs on the next read. Passing \`options.equals\` gives the eager variant, which re-evaluates on every notification (the default also gates on value, with \`Object.is\`, once something subscribes)
 - Expecting \`Object.is\` to gate a fresh object — the default gate stops \`computed(() => items().length)\` from re-running its effects when the length is unchanged, but \`computed(() => items().slice().sort())\` returns a NEW array every time, so it always propagates. Pass \`{ equals }\` with a content comparison for those
+- Creating a computed that reads context ABOVE the provider it needs — \`useContext()\` in a computed (and \`formatNumber()\` or \`locale()\`, which read context when called) resolves where the computed was CREATED, in the browser and on the server, not where it is read. Create it below the provider, or use a plain function. Only a computed created outside any component or after an \`await\` in an async component, or one whose creating page is gone, resolves where it is read
 - Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so \`dispose()\` fully unsubscribes even after conditional-branch flips`,
   },
 
@@ -96,6 +97,7 @@ const kept = linked(options, (opts, prev): string =>
     mistakes: `- Writing \`signal\` + \`watch(source, v => sel.set(...))\` by hand — it is eager, runs the reset as a separate effect (one stale read in between), and must be disposed; \`linked\` is one lazy node
 - Reading other signals inside the two-argument \`compute\` and expecting them to reset the value — \`compute\` runs untracked; only \`source\` is tracked. Put every reset trigger in \`source\`
 - Expecting a source that recomputes to an EQUAL value to reset the override — the source is compared with \`Object.is\`; return a new identity (or a different value) to force a reset
+- A source that builds a new array or object each time (\`linked(() => items().filter(…), …)\`) — it never compares equal, so \`.set()\` has no effect. Put it in a \`computed()\` and link to that
 - Leaving the two-argument \`compute\` unannotated while its body reads \`prev.value\` — TypeScript cannot infer \`T\` from a body that depends on it and falls back to \`unknown\`; annotate the return type (\`(opts, prev): string => …\`)
 - Destructuring \`const { set } = sel\` — the methods are shared and use \`this\`, as with \`signal\`; call \`sel.set(v)\`
 - Calling \`.set()\` during a server request on a \`linked\` created at module level — the override is one value for the whole process, as with a module-level \`signal\`. Create it in a component or a store for state of one visitor`,
@@ -114,7 +116,7 @@ effect(() => {
   window.addEventListener("resize", handler)
   return () => window.removeEventListener("resize", handler)
 })`,
-    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
+    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. An effect inside content that an update removes (a `<Show>` that turns false) does not run for that update; its cleanup does, so work that must happen at the end belongs in `onCleanup()`. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
     mistakes: `- Passing a dependency array — Pyreon auto-tracks; no array needed
 - \`effect(() => { count })\` — must call the signal: \`effect(() => { count() })\`
 - Nesting \`effect()\` inside \`effect()\` — use \`computed()\` for derived values instead
@@ -495,10 +497,10 @@ effect(() => {
   if (count() > 100) throw new Error('count too high')
 })
 count.set(101)  // logs/reports via handler instead of crashing`,
-    notes: 'Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. Without a handler, errors are logged to `console.error` and the effect re-throws (potentially crashing the surrounding frame). With one, the framework calls your handler with the thrown value and continues. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.** See also: effect, renderEffect.',
+    notes: 'Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.** See also: effect, renderEffect.',
     mistakes: `- Calling \`setErrorHandler\` multiple times and expecting all to fire — the second call REPLACES the first. Compose multiple handlers manually if you need a chain
-- Throwing inside the handler — the framework will swallow this too, but you lose visibility. Make handlers no-throw (try/catch internally if needed)
-- Expecting the handler to receive errors from \`signal.set()\` writes — only effect-runtime errors are routed. Synchronous errors at write time bubble up normally`,
+- Throwing inside the handler — the error goes to the code that wrote the signal. Make handlers no-throw (try/catch internally if needed)
+- Wrapping a write in \`try\`/\`catch\` to catch the error of a binding or a listener — the write returns normally, the error goes to the handler. For the same reason \`expect(() => count.set(1)).not.toThrow()\` says nothing about the readers`,
   },
 
   'reactivity/activateReactiveDevtools': {
@@ -900,7 +902,7 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T`,
     example: `<Show when={isLoggedIn()} fallback={<LoginForm />}>
   <Dashboard />
 </Show>`,
-    notes: `Reactive conditional rendering. Mounts children when \`when\` is truthy, unmounts and shows \`fallback\` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an \`h()\` child (a self-closing \`<input />\`) and several children that include one are rebuilt, and \`<Switch>\` rebuilds its picked branch. A compiled \`{cond() ? <A /> : <B />}\` / \`{() => (cond() ? <A /> : <B />)}\` child whose branches the compiler can prove pure to evaluate (lowered to \`_cond\`) keeps ANY branch, a component included, until the truthiness flips. \`when\` accepts BOTH a value (\`when={true}\`, \`when={signal()}\`) and an accessor (\`when={() => signal()}\`) — the framework normalizes via \`typeof === "function"\`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare \`when={signal}\` reference works because the compiler's signal auto-call rewrites it to \`when={signal()}\`. See also: Switch, Match, For.`,
+    notes: `Reactive conditional rendering. Mounts children when \`when\` is truthy, unmounts and shows \`fallback\` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an \`h()\` child (a self-closing \`<input />\`) and several children that include one are rebuilt. \`<Switch>\` does the same with its picked branch. A compiled \`{cond() ? <A /> : <B />}\` / \`{() => (cond() ? <A /> : <B />)}\` child whose branches the compiler can prove pure to evaluate (lowered to \`_cond\`) keeps ANY branch, a component included, until the truthiness flips. \`when\` accepts BOTH a value (\`when={true}\`, \`when={signal()}\`) and an accessor (\`when={() => signal()}\`) — the framework normalizes via \`typeof === "function"\`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare \`when={signal}\` reference works because the compiler's signal auto-call rewrites it to \`when={signal()}\`. See also: Switch, Match, For.`,
     mistakes: `- \`{cond() ? <A /> : <B />}\` with a branch whose \`on*\` / \`ref\` / \`key\` value reads a signal at render (\`onClick={make(x())}\`) — it compiles to a rebuilding \`_mountSlot\`; move the read into the handler (\`onClick={() => handle(x())}\`)
 - \`<Show when={items().length}>\` — works (truthy check), but be explicit: \`<Show when={items().length > 0}>\`
 - \`<Show when={signal}>\` (bare reference) — relies on the compiler's signal auto-call to rewrite to \`when={signal()}\`. Works defensively but use \`when={() => signal()}\` for explicit accessor semantics across the entire reactive lifecycle.`,
@@ -1103,8 +1105,7 @@ const Badge = () => {
   return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }`,
     notes: 'Split a props object into two parts: the picked keys and the rest. Both halves preserve signal reactivity — reads through either half still track the original reactive prop getters. This is the Pyreon replacement for `const { x, ...rest } = props` destructuring, which captures values once and loses reactivity. See also: mergeProps, cx.',
-    mistakes: `- Spreading \`rest\` on an HTML element in a form that reads it once: an attribute after the spread (\`<button {...rest} class="btn">\`), a component written inside (\`<button {...rest}><Icon /></button>\`) or a self-closing tag (\`<input {...rest} />\`). A later change then does not reach the DOM. Put the spread last and the children in braces between the tags; elsewhere write the attributes that change by name, \`<input {...rest} value={props.value} />\`
-- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
+    mistakes: `- \`const { class: cls, ...rest } = props\` — destructuring captures once, loses reactivity. Use \`splitProps(props, ["class"])\`
 - Passing a non-props object — \`splitProps\` relies on reactive getter descriptors that the compiler creates on props objects
 - Forgetting that symbol-keyed props are preserved — \`splitProps\` uses \`Reflect.ownKeys\` so symbols (like \`REACTIVE_PROP\`) survive
 - Calling \`props.hasOwnProperty(k)\` or \`props.toString()\` — a component that receives ANY reactive (compiler-wrapped) prop gets a NULL-prototype props object, while a component with only static props gets the plain object it was passed; the prototype depends on the call site. Use \`Object.hasOwn(props, k)\` or \`k in props\`, and \`String(props.x)\`. The \`*-compat\` layers restore \`Object.prototype\` before third-party code sees props`,
@@ -1142,7 +1143,7 @@ const merged = mergeProps(defaults, filtered)`,
     </>
   )
 }`,
-    notes: 'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Use for `id`/`for`/`aria-*` attribute pairing in components. See also: splitProps.',
+    notes: 'Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser. Use for `id`/`for`/`aria-*` attribute pairing in components. See also: splitProps.',
   },
 
   'core/Portal': {
@@ -1152,7 +1153,7 @@ const merged = mergeProps(defaults, filtered)`,
     <div class="modal">Content</div>
   </div>
 </Portal>`,
-    notes: 'Render children into a DOM element outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. See also: Dynamic.',
+    notes: 'Render children into a DOM element or shadow root outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. See also: Dynamic.',
   },
 
   'core/mapArray': {
@@ -3634,14 +3635,14 @@ startClient({ App, routes, islandsOnly: islandsOnlyPages(() => hydrateIslandsAut
   // <gen-docs:api-reference:start @pyreon/runtime-dom>
 
   'runtime-dom/mount': {
-    signature: 'mount(root: VNodeChild, container: Element): () => void',
+    signature: 'mount(root: VNodeChild, container: Element | ShadowRoot): () => void',
     example: `import { mount } from "@pyreon/runtime-dom"
 
 const dispose = mount(<App />, document.getElementById("app")!)
 
 // To unmount:
 dispose()`,
-    notes: 'Mount a VNode tree into a container element. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message. See also: hydrateRoot.',
+    notes: 'Mount a VNode tree into a container, an element or a shadow root. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message. See also: hydrateRoot.',
     mistakes: `- \`createRoot(container).render(<App />)\` — Pyreon uses a single function call: \`mount(<App />, container)\`
 - \`mount(<App />, document.getElementById("app"))\` without \`!\` — getElementById returns \`Element | null\`. The runtime throws in dev if null, but TypeScript needs the assertion
 - \`mount(<App />, document.body)\` — mounting directly to body is discouraged; use a dedicated container element
@@ -3649,7 +3650,7 @@ dispose()`,
   },
 
   'runtime-dom/hydrateRoot': {
-    signature: 'hydrateRoot(container: Element, root: VNodeChild): () => void',
+    signature: 'hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void',
     example: `import { hydrateRoot } from "@pyreon/runtime-dom"
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
@@ -3670,7 +3671,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 .fade-enter-from, .fade-leave-to { opacity: 0 }
 */`,
-    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
+    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount; an element that hydration takes over does not enter, because the visitor already sees it. A phase ends when every CSS transition and animation it started, on the element or inside it, has finished; if it started none (no CSS, or CSS that turns motion off for `prefers-reduced-motion`), it ends in the next frame. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
     mistakes: `- Omitting \`show\` — it is REQUIRED; Transition drives visibility itself, so a plain child with no \`show\` will not animate
 - Wrapping the child in a \`<Show>\` — \`show\` already toggles visibility; a nested \`<Show>\` double-gates it
 - Missing CSS classes — \`<Transition name="fade">\` does nothing without \`.fade-enter-active\` / \`.fade-leave-active\` CSS
@@ -3719,7 +3720,7 @@ _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __d0 = _bindText(text, __t0)
   return () => { __d0() }
 })`,
-    notes: 'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and its next use rebuilds it, whichever boundary mounts it again: `mountChild`, the keyed reconciler, hydration), `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace), and `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper); the compiler decides both from the root tag, so the runtime carries no tag list. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically. See also: _bindText, _bindDirect.',
+    notes: `Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a \`<template>\` ONCE per distinct string (module-level cache); every call \`cloneNode(true)\`s the content and invokes \`bind(root)\` — which wires reactive bindings and returns the cleanup. Returns a \`NativeItem\` (the element and its cleanup) that \`mountChild\`/\`hydrateRoot\` consume directly. Sole-dynamic-text children arrive with a BAKED \`" "\` placeholder text node in the html (grabbed via \`.firstChild\` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: \`1\` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a \`key\`, a direct child of an element, a fragment or a component, and any other element that is a value (a \`const\`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); \`2\` when the template is rooted at a bare SVG element such as \`<g>\` or \`<path>\` (the string is parsed inside an \`<svg>\` wrapper so it lands in the SVG namespace); \`4\` when it is rooted at a bare MathML element such as \`<mi>\` or \`<mrow>\` (parsed inside a \`<math>\` wrapper). The compiler decides both from the root tag, so the runtime carries no tag list. \`8\` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. \`64\` marks a root at a tag HTML shares with SVG (\`<a>\`, \`<title>\`, \`<script>\`, \`<style>\`, \`<font>\`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a \`<div>\` and SVG under an \`<svg>\`, as the browser reads the server's markup. The optional fourth argument is the JSX \`key\` of a keyed root (\`<tr key={row.id}>\`, flag \`1\` always set): the item carries it as \`key\`, the same field a VNode carries its key in, so the keyed \`.map()\` reconciler and components reading the keys of their children see it unchanged. \`bind\` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: \`((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)\`. Not intended for direct use — the JSX compiler emits \`_tpl()\` calls automatically. See also: _bindText, _bindDirect.`,
     mistakes: `- COMPILER-EMITTED — never hand-write \`_tpl()\`; the html string + the bind walks (\`.firstChild\`/\`.nextSibling\` captures) are generated to match the JSX exactly, and a hand-written mismatch corrupts the ref walks
 - The html is parsed + cached per DISTINCT string (module-level) then \`cloneNode(true)\`d — a dynamically-built html string defeats the cache (a \`<template>\` parse per unique string)
 - Bindings run against the CLONE after ALL node references are captured (the two-phase ref-hoist) — this is what keeps a dynamic slot before static siblings from corrupting their walks; the capture-before-mutate ordering is load-bearing, not cosmetic`,
@@ -3773,6 +3774,37 @@ declare function reportToTelemetry(name: string, data: unknown): void`,
 - Branching on \`type === "missing"\` — no code path reports it; every corrected mismatch is \`tag\` or \`text\`
 - Never calling the returned function in tests — handlers are module-level and accumulate across test cases
 - Treating a report as a failure — hydration has already corrected the DOM; the report says the server and client rendered different output (time, locale, random ids, client-only state), which is the bug to fix`,
+  },
+
+  'runtime-dom/trackInputLimits': {
+    signature: 'trackInputLimits(): void',
+    example: `import { h } from "@pyreon/core"
+import { mount, trackInputLimits } from "@pyreon/runtime-dom"
+
+trackInputLimits()
+mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // shows 150, not 100`,
+    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, so call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, in \`h()\`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in the next release (not published yet).`,
+    mistakes: `- Calling it in an app that writes \`<input type="range">\` in JSX: the compiler does that already, also with a spread beside the literal \`type\`
+- Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app's value returns when the limits allow it`,
+  },
+
+  'runtime-dom/trackSelectOptions': {
+    signature: 'trackSelectOptions(): void',
+    example: `import { h, For } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { mount, trackSelectOptions } from "@pyreon/runtime-dom"
+
+const names = signal<string[]>([])
+
+trackSelectOptions()
+mount(
+  h("select", { value: "b" }, h(For, { each: names, by: (n: string) => n, children: (n: string) => h("option", { value: n }, n) })),
+  document.body,
+)
+names.set(["a", "b"]) // selects "b"`,
+    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in the next release (not published yet).',
+    mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
+- Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
   },
 
   'runtime-dom/__PYREON_DEVTOOLS__': {
@@ -11627,22 +11659,22 @@ afterEach(() => clearNormCache())`,
   },
 
   'styler/buildProps': {
-    signature: 'buildProps(rawProps: Record<string, any>, generatedCls: string, isDOM: boolean, customFilter?: (prop: string) => boolean): Record<string, any>',
+    signature: 'buildProps(rawProps: Record<string, any>, generatedCls: string, target: string | boolean, customFilter?: (prop: string) => boolean): Record<string, any>',
     example: `import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)`,
-    notes: 'Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot. See also: filterProps, styled.',
+const forwarded = buildProps(rawProps, "sc-abc123", "button")`,
+    notes: 'Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. `target` is the tag of a DOM element, or `false` for a component; `true` is a DOM element whose tag is not known, which drops the attributes that only some elements have (`label`, `color`). **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot. See also: filterProps, styled.',
     mistakes: `- Re-implementing prop forwarding with \`result[key] = source[key]\` — that fires getters and freezes reactive props to a one-time value. styler uses descriptor copy specifically to preserve the \`_rp\` getter contract; any custom forwarder must do the same
-- Passing \`isDOM: true\` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
+- Passing a tag or \`true\` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
 - Assuming a \`customFilter\` still strips \`$\`-props — on a DOM target, a custom filter REPLACES the default allowlist entirely, \`$\`-transient handling included; return \`false\` for \`$\`-prefixed names yourself`,
   },
 
   'styler/filterProps': {
-    signature: 'filterProps(props: Record<string, unknown>): Record<string, unknown>',
+    signature: 'filterProps(props: Record<string, unknown>, tag?: string): Record<string, unknown>',
     example: `import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)`,
-    notes: 'Returns a copy of `props` keeping ONLY known HTML attributes plus `data-*` / `aria-*` (an allowlist, not a denylist); `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`. See also: buildProps.',
+const domSafe = filterProps(props, "input")`,
+    notes: 'Returns a copy of `props` keeping ONLY what a DOM element takes (an allowlist, not a denylist): the attributes of the HTML standard in both spellings (`tabindex`, `tabIndex`), event handlers (`on` and a capital letter), and every name with a dash (`data-*`, `aria-*`). With a `tag`, also the attributes that only some elements have: `label` on `<option>`, `color` on `<link>`. An SVG name without a dash (`viewBox`) needs `shouldForwardProp`. `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`. See also: buildProps.',
   },
 
   'styler/isDynamic': {

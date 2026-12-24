@@ -7,31 +7,26 @@
  * into the clone (`_mountChild` append when nothing static follows it,
  * `_mountSlot` + a `<!>` placeholder otherwise).
  *
- * The load-bearing property is ORDERING. `_tpl(html, bind)` runs `bind` when the
- * CALL EXPRESSION evaluates, so a bind that MOUNTS COMPONENTS is ordered against
- * the enclosing component's setup. #2914 built this emit without that guard and
- * `<Provider>{_tpl(…)}</Provider>` mounted the whole subtree before `provide()`
- * — `ui-showcase-regression` went 26/26 → 4/26 while every synthetic suite in
- * the repo stayed green. Two things make it safe here:
- *
- *  1. A component's SOLE child is `_lc`-wrapped (#2916), so the template call is
- *     deferred to the component's own `props.children` read — after `provide()`.
- *  2. Every OTHER eager-argument position (multi-child component parent, member/
- *     namespaced tag parent, fragment, expression container) BAILS to `h()`.
+ * The load-bearing property is ORDERING: the components have to mount after the
+ * `provide()` of the component around them. #2914 built the template where the
+ * JSX stood, so `<Provider>{_tpl(…)}</Provider>` mounted the whole subtree before
+ * it, and `ui-showcase-regression` went 26/26 → 4/26 while every synthetic suite
+ * in the repo stayed green. A template that is a value is built where it is
+ * mounted now (#5433), in every position.
  *
  * Every spec compiles REAL JSX through `transformJSX` — the actual emit, not a
  * hand-written approximation of it — and mounts it.
  *
  * Bisect (both directions recorded in the PR):
- *  - Neutering the ordering gate (`templateMountIsEagerlyOrdered` → false) makes
- *    the multi-child + member-tag context specs render `DEFAULT`.
+ *  - Building the template where the JSX stands makes every spec of the context
+ *    table render `DEFAULT`.
  *  - Neutering the PZ-08 arm in `elementHasDynamic` corrupts the two-slot
  *    sibling order.
  */
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { transformSync } from 'esbuild'
 import { transformJSX } from '@pyreon/compiler'
-import { For, Fragment, _fuse, _lc, createReactiveContext, h, provide, useContext } from '@pyreon/core'
+import { For, Fragment, _fuse, createReactiveContext, h, provide, useContext } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -67,7 +62,6 @@ const RUNTIME_DEPS = {
   _mountSlot,
   _textSlot,
   _mountChild,
-  _lc,
   _fuse,
   bindPolymorphicText,
   h,
@@ -176,10 +170,10 @@ describe('templatizeComponentChildren — emit shape', () => {
     expect(transformJSX(src, 'test.tsx', ON).code).toContain('v={_rpd(s)}')
   })
 
-  it('PRESERVES nested _tpl + _lc INSIDE an absorbed component child', () => {
+  it('PRESERVES nested _tpl INSIDE an absorbed component child', () => {
     const src = `const N = () => <div class="a"><Card><b>x</b></Card></div>`
     const code = transformJSX(src, 'test.tsx', ON).code
-    expect(code).toContain('_mountChild(<Card>{_lc(() => _tpl("<b>x</b>", () => null, 1))}</Card>')
+    expect(code).toContain('_mountChild(<Card>{_tpl("<b>x</b>", () => null, 1)}</Card>')
   })
 
   it('leaves the emit untouched when the option is OFF', () => {
@@ -188,64 +182,25 @@ describe('templatizeComponentChildren — emit shape', () => {
   })
 })
 
-describe('templatizeComponentChildren — ordering gate (the #2914 blocker)', () => {
-  it("a provider's SOLE child is _lc-deferred, so it sees the provided context", () => {
-    const src = `${CTX}\nconst App = () => <Provider><div class="k"><Leaf /></div></Provider>`
-    expect(emit(src)).toContain('_lc(() => _tpl(')
-    expect(render(src, ON)).toBe(render(src, {}))
+describe('templatizeComponentChildren — the context of the place (the #2914 blocker)', () => {
+  const K = '<div class="k"><Leaf /></div>'
+  it.each([
+    ['the only child', `<Provider>${K}</Provider>`],
+    ['one of several children', `<Provider>${K}<i /></Provider>`],
+    ['the only child of a member tag (#4368)', `<Ns.Provider>${K}</Ns.Provider>`],
+    ['one of several children of a member tag', `<Ns.Provider>${K}<i /></Ns.Provider>`],
+    ['an expression container', `<Provider>{${K}}</Provider>`],
+    ['a fragment child', `<Provider><>${K}</></Provider>`],
+    ['an array', `<Provider>{[${K}, <i />]}</Provider>`],
+    ['a prop', `<Slot slot={${K}} />`],
+    ['a component inside nested fragments', '<Provider><div class="k"><><><Leaf /></></></div><i /></Provider>'],
+  ])('%s reads the provided value', (_, jsx) => {
+    const src = `${CTX}
+const Ns = { Provider }
+const Slot = (props) => { provide(Ctx, () => 'PROVIDED'); return <b>{props.slot}</b> }
+const App = () => ${jsx}`
     expect(render(src, ON)).toContain('PROVIDED')
-  })
-
-  it('BAILS on a multi-child component parent (props.children is an eager array)', () => {
-    const src = `${CTX}\nconst App = () => <Provider><div class="k"><Leaf /></div><i /></Provider>`
-    // Assert the USER-VISIBLE symptom first: with the gate neutered the
-    // template call is an eager argument of `jsx(Provider, …)`, so the bind
-    // mounts <Leaf/> before `provide()` and it reads the DEFAULT.
-    expect(render(src, ON)).toContain('PROVIDED')
-    expect(render(src, ON)).toBe(render(src, {}))
-    // Not templatized at all — this is today's h() behaviour, unchanged.
-    expect(emit(src)).not.toContain('_tpl("<div class=\\"k\\"')
-  })
-
-  it("a member-tag provider is a component like any other (#4368): its SOLE child is _lc-deferred and sees the context", () => {
-    const src = `${CTX}\nconst Ns = { Provider }\nconst App = () => <Ns.Provider><div class="k"><Leaf /></div></Ns.Provider>`
-    expect(emit(src)).toContain('_lc(() => _tpl(')
-    expect(render(src, ON)).toContain('PROVIDED')
-    expect(render(src, ON)).toBe(render(src, {}))
-  })
-
-  it('BAILS on a multi-child member-tag parent and on a namespaced tag parent', () => {
-    const multi = `${CTX}\nconst Ns = { Provider }\nconst App = () => <Ns.Provider><div class="k"><Leaf /></div><i /></Ns.Provider>`
-    expect(render(multi, ON)).toContain('PROVIDED')
-    expect(emit(multi)).not.toContain('_tpl("<div class=\\"k\\"')
-    const ns = `const App = () => <svg:g><div class="k"><Leaf /></div></svg:g>`
-    expect(emit(ns)).not.toContain('_tpl("<div class=\\"k\\"')
-  })
-
-  it('BAILS inside an expression container and a fragment child position', () => {
-    expect(emit(`const App = () => <Provider>{<div class="k"><Leaf /></div>}</Provider>`)).not
-      .toContain('_tpl("<div class=\\"k\\"')
-    expect(emit(`const App = () => <Provider><><div class="k"><Leaf /></div></></Provider>`)).not
-      .toContain('_tpl("<div class=\\"k\\"')
-  })
-
-  it('BAILS when the component sits inside NESTED fragments in an eager position', () => {
-    // The gate's absorb-detection has to mirror `flattenChildren`'s fragment
-    // recursion at any depth. A one-level scan reported "absorbs nothing" here
-    // while the emit absorbed it anyway — gate skipped for a shape needing it.
-    const src = `${CTX}\nconst App = () => <Provider><div class="k"><><><Leaf /></></></div><i /></Provider>`
-    expect(render(src, ON)).toContain('PROVIDED')
-    expect(emit(src)).not.toContain('_tpl("<div class=\\"k\\"')
-  })
-
-  it('a purely STATIC template is unaffected by the gate everywhere', () => {
-    // Only a bind that MOUNTS is ordered against a component's setup, so a
-    // static template still emits in a multi-child (eager) component position.
-    // (Self-closing roots never templatize — that predates this option.)
-    const code = emit(
-      `const App = () => <Provider><div class="k"><b>x</b></div><div class="j"><b>y</b></div></Provider>`,
-    )
-    expect(code).toContain('_tpl("<div class=\\"k\\"><b>x</b></div>"')
+    expect(render(src, ON).replaceAll('<!---->', '')).toBe(render(src, {}).replaceAll('<!---->', ''))
   })
 })
 

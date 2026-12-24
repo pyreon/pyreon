@@ -1,3 +1,4 @@
+import { _b, _ownContent } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
@@ -79,7 +80,7 @@ export class EffectScope {
     return this._effects === null && this._updateHooks === null && !this._pinned
   }
 
-  /** @internal Whether this scope has not been stopped. */
+  /** @internal Whether this scope has not been stopped. A stopped one released its values: nothing resolves context in it. */
   _isLive(): boolean {
     return this._active
   }
@@ -117,9 +118,15 @@ export class EffectScope {
     // inside a component would otherwise hand its cleanups to that component)
     // nor vanish when no window is open (onCleanup inside onMount).
     const token = _enterCleanupFrame()
+    // A component's scope has a parent. One without lives on its own (a store, a
+    // shared theme): its effects are not content of the boundary that happened to
+    // use it first, neither for the order of a flush nor for the memory they hold.
+    const owner = _b.o
+    if (this._parent === null) _b.o = null
     try {
       return fn()
     } finally {
+      _b.o = owner
       _sc.s = prev
       const collected = _exitCleanupFrame(token)
       if (collected !== null) for (const c of collected) this.add(c)
@@ -214,7 +221,8 @@ interface ScopeFrame {
   p: EffectScope | null
 }
 
-const _sc: ScopeFrame = {
+/** @internal Written directly only where a call would cost a stack frame per computed (see `createComputed`). */
+export const _sc: ScopeFrame = {
   s: null,
   o: null,
   r: null,
@@ -357,9 +365,14 @@ export function _unbound(fn: () => void): () => void {
   return fn
 }
 
+/** @internal `fn` for a call that comes later: it runs where `run` (see `_bound`) runs. */
+export function _boundTo(run: () => void, fn: () => void): () => void {
+  return _sc.b === null ? fn : () => _sc.b?.within(run, fn)
+}
+
 /** @internal Run the clean-up of an effect, untracked, where `run` (see `_bound`) runs. */
 export function _tearDown(run: () => void, cleanUp: () => void): void {
-  runUntracked(_sc.b === null ? cleanUp : () => _sc.b?.within(run, cleanUp))
+  runUntracked(_boundTo(run, cleanUp))
 }
 
 /**
@@ -501,6 +514,21 @@ export function runWithContextOwner<T>(owner: EffectScope | null, fn: () => T): 
     _sc.o = prev
     _sc.p = prevPending
   }
+}
+
+/**
+ * @internal For a mount that happens later (an async component, a lazy one that
+ * hydrates when its chunk is there): capture both owners at SETUP and return
+ * what runs the mount under them. The CONTEXT owner, so `useContext()` finds the
+ * providers above; the CONTENT owner, so what is mounted waits for the
+ * condition around it like everything mounted at once ("Content waits for its
+ * owner" in batch.ts).
+ */
+export function _captureOwners(): <T>(mount: () => T) => T {
+  const context = getContextOwner()
+  const content = _b.o
+
+  return (mount) => _ownContent(content, () => runWithContextOwner(context, mount))
 }
 
 /**

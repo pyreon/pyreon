@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { signal } from '@pyreon/reactivity'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { bindEditorToSignal } from '../bind-signal'
 import { createEditor } from '../editor'
 import { _tabKey, createTabbedEditor } from '../tabbed-editor'
@@ -35,7 +36,7 @@ describe('bindEditorToSignal — parse-error WITHOUT onParseError', () => {
       parse: (text) => JSON.parse(text) as Doc,
     })
 
-    expect(() => editor.value.set('{ malformed json')).not.toThrow()
+    expectCleanUpdate(() => editor.value.set('{ malformed json'))
     // signal stays at last valid value
     expect(data().name).toBe('Alice')
 

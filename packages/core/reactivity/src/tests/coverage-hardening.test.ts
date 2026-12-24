@@ -163,7 +163,7 @@ describe('batch — MAX_PASSES guard on a non-converging effect', () => {
       console.warn = origWarn
     }
 
-    // Capped: tier-2 stops after MAX_PASSES (32) — NOT an unbounded loop.
+    // Capped: tier-2 stops after MAX_PASSES (64) — NOT an unbounded loop.
     expect(runs).toBeGreaterThan(1)
     expect(runs).toBeLessThan(200)
     expect(warns.some((w) => w.includes('MAX_PASSES'))).toBe(true)

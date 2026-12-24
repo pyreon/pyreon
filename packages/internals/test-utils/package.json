@@ -32,6 +32,11 @@
       "import": "./src/url-guard-cases.ts",
       "types": "./src/url-guard-cases.ts"
     },
+    "./standard-attributes": {
+      "bun": "./src/standard-attributes.ts",
+      "import": "./src/standard-attributes.ts",
+      "types": "./src/standard-attributes.ts"
+    },
     "./built-lib": {
       "bun": "./src/built-lib.ts",
       "import": "./src/built-lib.ts",

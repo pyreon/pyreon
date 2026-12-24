@@ -46,6 +46,7 @@ export const pages = (a, b) => {
   const later = async () => { await 0; return content() }
   const LateThrow = async () => { await wait(20); throw new Error('later') }
   const Layouts = (props) => <Box><Box><Box>{props.children}</Box></Box></Box>
+  const Icon = () => <i>icon</i>
   const Aside = (props) => <aside>{props.open && props.content}</aside>
   return {
     siblings: () => <main><A /><B /></main>,
@@ -75,6 +76,16 @@ export const pages = (a, b) => {
     'a value in a component that throws at once, which a component returns': () => { const x = A(); return <ThrowBox>{x}</ThrowBox> },
     'a value in an element with an attribute that throws at once': () => { const x = A(); return <main>{create('p', { title: () => Throws() }, x)}</main> },
     'a value beside a slow part in layouts': () => { const x = A(); return <Layouts><Slow /><h1>{x}</h1></Layouts> },
+    'a value of an object next to a component, behind a slow part': () => { const data = { user: A() }; return <Layouts><Slow /><h1><Icon />{data.user}</h1></Layouts> },
+    'a list of an object next to a component, behind a slow part': () => { const data = { users: [A(), B()] }; return <Layouts><Slow /><h1><Icon />{data.users}</h1></Layouts> },
+    'an element of an object next to a component, behind a slow part': () => { const data = { user: create('b', null, A()) }; return <Layouts><Slow /><h1><Icon />{data.user}</h1></Layouts> },
+    'a list next to a component, to which a component adds a value': () => {
+      const rows = [<i>first</i>]
+      const data = { rows }
+      const Adds = () => { rows.push(A()); return 'added' }
+      return <Layouts><h1><Icon />{data.rows}</h1><Adds /><Slow />{rows}</Layouts>
+    },
+    'a variable next to a component in the content of a slow one': () => { let x = A(); const page = <SlowBox><h1><Icon />{x}</h1></SlowBox>; x = 'later'; return page },
     'a value in the root of the page': content,
     'a value in an accessor': () => <main><h1>title</h1>{() => content()}</main>,
     'a value in what a promise gives': () => <main><h1>title</h1>{later()}</main>,
@@ -197,11 +208,25 @@ describe.each(['template', 'h'] as const)('several async parts that fail, compil
     'rows of pairs',
     'a list of values behind a value',
     'a value beside a slow part in layouts',
+    'a list next to a component, to which a component adds a value',
     'a value in an accessor',
     'a value in what a promise gives',
   ])('%s: a string render reports the first one', async (page) => {
     expect(await inNode(form, page, 'string')).toEqual({ code: 0, out: ['one', 'one'] })
   })
+
+  // Compiled to templates, an element with a component in it reads these when it is rendered.
+  if (form === 'h') {
+    it.each([
+      'a value of an object next to a component, behind a slow part',
+      'a list of an object next to a component, behind a slow part',
+      'an element of an object next to a component, behind a slow part',
+      'a variable next to a component in the content of a slow one',
+    ])('%s: both renders end', async (page) => {
+      expect(await inNode(form, page, 'string')).toEqual({ code: 0, out: ['one', 'one'] })
+      expect(await inNode(form, page, 'stream')).toEqual({ code: 0, out: ['ended', 'ended'] })
+    })
+  }
 
   it('a part next to an expression that throws: a string render reports what threw', async () => {
     const { code, out } = await inNode(form, 'a part next to an expression that throws', 'string')
@@ -255,6 +280,7 @@ describe.each(['template', 'h'] as const)('several async parts that fail, compil
     'rows of pairs',
     'a list of values behind a value',
     'a value beside a slow part in layouts',
+    'a list next to a component, to which a component adds a value',
     'a value in an element with an attribute that throws at once',
     'a value in an accessor',
     'a value in what a promise gives',

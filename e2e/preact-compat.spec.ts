@@ -48,6 +48,7 @@ test.describe('preact-compat — real-app smoke', () => {
 
   test('multiple demos co-exist without console errors (lifecycle smoke)', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text()

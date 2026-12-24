@@ -25,6 +25,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { _take } from '../late'
 import { _rsCollapse, _setChild, _tpl } from '../template'
 import { mount } from '../index'
 
@@ -32,7 +33,7 @@ let container: HTMLElement
 
 /** Mount a NativeItem the way the compiled path does. */
 function mountNative(item: unknown): () => void {
-  const native = item as { el: Node; cleanup?: () => void }
+  const native = _take(item as never, document.body) as { el: Node; cleanup?: () => void }
   container.appendChild(native.el)
   return () => {
     native.cleanup?.()
@@ -120,7 +121,7 @@ describe('rocketstyle collapse picks its class per mode', () => {
     // The element is gone; an effect still writing to it keeps the whole
     // subtree alive and does work nobody can see.
     const dark = signal(false)
-    const item = _rsCollapse('<div></div>', 'l', 'd', () => dark())
+    const item = _take(_rsCollapse('<div></div>', 'l', 'd', () => dark()), document.body)
     const el = (item as { el: HTMLElement }).el
     const dispose = mountNative(item)
     dispose()

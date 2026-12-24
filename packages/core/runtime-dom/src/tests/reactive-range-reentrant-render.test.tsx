@@ -23,7 +23,7 @@
  * needs real transition events: see `reactive-range-reentrant-render.browser.test.tsx`.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { For, Fragment, h, Show, _lc, _rp, _rpd, cx } from '@pyreon/core'
+import { For, Fragment, h, Show, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, renderEffect, signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -152,7 +152,6 @@ const RUNTIME_DEPS = {
   bindPolymorphicText,
   _rp,
   _rpd,
-  _lc,
   _cx: cx,
   h,
   Fragment,

@@ -8,6 +8,8 @@ import { expect, test } from 'vitest'
  */
 const RENDERER = [
   '_setRequestOwnerReader', // the scope, for the computeds themselves
+  'setActiveScopeReader', // whether a creation place answers in this request
+  'setSnapshotCapture', // the creation place of a computed; its `lookupContext` notes the read
   '_setRequestOwnerReader', // what the callbacks of a request hold of it
   '_setRequestOwnerReader', // and the styler bag of its render
   '_setRequestScopeImpl', // openHandler
@@ -17,6 +19,9 @@ const RENDERER = [
   'attachLoaderRequest', // the frame a loader belongs to; `ctx.request` reads
   'openRequest',
   'withStylerSSRScope',
+  // The setup that runs now, for the creation place of its computeds.
+  'renderComponent',
+  'streamComponentNode',
   // Steps of the render: held shells, buffers, error reports.
   'asyncPart',
   'asyncParts',
@@ -36,7 +41,7 @@ test('only the listed renderer code gets the request without noting it', () => {
   const callers: string[] = []
   let owner = ''
   for (const line of source.split('\n')) {
-    const top = /^(?:export )?(?:async )?(?:function|class|const) (\w+)|^(_set\w+)\(|^(if \(.*\)) \{/.exec(line)
+    const top = /^(?:export )?(?:async )?(?:function|class|const) (\w+)|^(_?set\w+)\(|^(if \(.*\)) \{/.exec(line)
     if (top !== null) owner = (top[1] ?? top[2] ?? top[3])!
     for (const _ of line.matchAll(/_(?:requests|stylerBags)\.renderer\(\)/g)) callers.push(owner)
   }

@@ -67,7 +67,7 @@ const CASES: Array<[string, string]> = [
     `const A = () => <div class="a"><main class="m"><Button state="primary">Save</Button></main></div>`,
   ],
   // The shape that proves the NATIVE half: the templatized element is itself a
-  // JSX child (sole child of a component, the `_lc` path), so the Rust
+  // JSX child (sole child of a component), so the Rust
   // backend's `parent_is_jsx` frame flag is TRUE when it reaches the hole. At
   // top level that flag is already false, so every case above passes on the
   // native backend with its guard removed and proves only the JS one.

@@ -153,6 +153,52 @@ interface Ctx {
    * conditional arm, after its own draws, so earlier seeds keep their trees.
    */
   rnd9: () => number
+  /**
+   * A TWELFTH independent stream for element spreads (#5405): a live spread
+   * (a call, an object holding a read, JSX inside), a getter-only one, several
+   * of them, and what stands before and after them: a name written again, a
+   * `key`, a `ref`, a handler, a `style`. Inserted at a drawn PLACE, because the
+   * place decides template, `_wrapSpread` or `_liveSpread`. Its own stream keeps
+   * every earlier draw sequence unchanged. (The tenth, the eleventh and the
+   * later ones, `rnd10`, `rnd11` and `rnd13` to `rnd15`, are local to `genComponent`.)
+   */
+  rnd12: () => number
+}
+
+const SPREADS = [
+  '{...make()}',
+  '{...rest}',
+  '{...rest.a}',
+  '{..._wrapSpread(rest, 1)}',
+  '{...(make() as any)}',
+  '{...(ext.on ? make() : null)}',
+  '{...{ ...rest, ...make() }}',
+  '{...make(<b>{ext.x()}</b>)}',
+  '{...{ icon: <i title={ext.t()} />, title: ext.t() }}',
+]
+const BESIDE_SPREADS = [
+  'title="own"',
+  'title={ext.t()}',
+  'id="a"',
+  'class="k"',
+  'style="color: red"',
+  'style={ext.s()}',
+  'key="k"',
+  'key={ext.k}',
+  'ref={ext.r}',
+  'onClick={() => ext.go()}',
+  'onClick={ext.once(ext.go)}',
+  'disabled',
+]
+
+/** One or two spreads and up to two attributes, each put at a drawn place. */
+function insertSpreads(c: Ctx, parts: string[]): void {
+  const put = (part: string) => parts.splice(Math.floor(c.rnd12() * (parts.length + 1)), 0, part)
+  put(pick(c.rnd12, SPREADS))
+  if (c.rnd12() < 0.3) put(pick(c.rnd12, SPREADS))
+  for (let i = Math.floor(c.rnd12() * 3); i > 0; i--) put(pick(c.rnd12, BESIDE_SPREADS))
+  // An element with a live spread is left on the plain path when an `await` holds it up.
+  if (c.aw && c.rnd12() < 0.4) put('{...(await aw(20))}')
 }
 
 /** An `await` in an attribute position (`App` is async when drawn). */
@@ -471,6 +517,7 @@ function genAttrs(c: Ctx): string {
     )
   }
   if (c.aw && c.rnd8() < 0.3) parts.push(genAwaitAttr(c))
+  if (c.rnd12() < 0.12) insertSpreads(c, parts)
 
   return parts.length ? ' ' + parts.join(' ') : ''
 }
@@ -523,8 +570,8 @@ function genChild(c: Ctx): string {
   if (r < 0.55) return `{<><span>a</span><span>b</span></>}`
   // `templatizeComponentChildren`: a BARE fragment child. The absorb scan has
   // to mirror `flattenChildren`'s fragment recursion at any depth, and a hole
-  // can sit under one — so the emitter, the ordering gate AND the re-walk
-  // lookup all have to agree about fragment transparency.
+  // can sit under one — so the emitter and the re-walk
+  // lookup have to agree about fragment transparency.
   if (r < 0.58) return `<>${genComponentChild(c)}${c.rnd() < 0.5 ? genChild(c) : ''}</>`
   if (r < 0.62) return `<><>${genComponentChild(c)}</></>`
 
@@ -606,7 +653,7 @@ function genComponentChildBase(c: Ctx): string {
   if (r < 0.75) return `<Ns.Comp${n}${genAttrs(c)} />`
   if (r < 0.85) return `<Ns.Comp${n}${genAttrs(c)}>{${genExpr(c)}}</Ns.Comp${n}>`
   // A component whose own child is an ELEMENT — exercises the preserved hole
-  // being re-walked (the child must still get its own `_tpl` / `_lc`).
+  // being re-walked (the child must still get its own `_tpl`).
   return `<Comp${n}${genAttrs(c)}><span>{${genExpr(c)}}</span></Comp${n}>`
 }
 
@@ -661,6 +708,12 @@ const asyncStream = (seed: number) => mulberry32((seed ^ 0x3c6ef372) >>> 0)
 const ASYNC_RATE = 0.3
 const isAsyncSeed = (seed: number) => asyncStream(seed)() < ASYNC_RATE
 
+/** What decides whether a module gets `trackInputLimits()`; the order counts too. */
+const LIMIT_ATTRS = [
+  'value={v()}', 'defaultValue="5"', 'type="range"', 'type={`RANGE`}', 'type="text"', 'type={t()}', "type={on() ? 'text' : ('password')}",
+  "type={on() ? 'text' : 'range'}", 'type', 'max={9}', 'max={9n}', 'min={-(9 as number)}', 'min={(m)}', 'step="any"', '{...rest}', 'title={v()}',
+]
+
 const CLASS_SITES = [
   'export class K { #p = 1; r() { return <div>{on() ? <b title={this.#p}>x</b> : null}</div> } }',
   'export class K { static s = <i title={k}>s</i>; static { this.t = <b title={class { static { v() } }}>t</b> } }',
@@ -692,10 +745,92 @@ const CONTAINER_SITES = [
 function genContainerSite(c: Ctx, r: () => number): string {
   const sub: Ctx = {
     ...c,
-    rnd: r, rnd2: r, rnd3: r, rnd4: r, rnd5: r, rnd6: r, rnd7: r, rnd8: r, rnd9: r,
+    rnd: r, rnd2: r, rnd3: r, rnd4: r, rnd5: r, rnd6: r, rnd7: r, rnd8: r, rnd9: r, rnd12: r,
     signals: ['ms'], props: false, pd: false, pq: false, aw: false, helpers: [], depth: 0,
   }
   return `const ms = signal(1)\n${pick(r, CONTAINER_SITES).replace(/@J@/g, () => genElement(sub))}`
+}
+
+/**
+ * An element used as a VALUE is built where it is mounted (#5433). The arm crosses
+ * the place of the element, what it holds, and how a name it reads is written around
+ * it: they decide whether a value is taken where the JSX stands (`((__v0) => …)(n)`)
+ * or read when the element is built.
+ */
+const VALUE_SITES = [
+  'const el = @J@\n  @W@\n  return <main>{el}</main>',
+  'const el = @J@\n  @W@\n  return el',
+  'let el\n  if (k) el = @J@\n  @W@\n  return <main>{el}<b>{n}</b></main>',
+  'const els = [@J@, @J@]\n  @W@\n  return <main>{els}</main>',
+  'const both = k ? @J@ : @J@\n  @W@\n  return <main>{both}</main>',
+  'const el = <main>{@J@}<Comp9 icon={@J@}>{@J@}</Comp9></main>\n  @W@\n  return el',
+  'const out = []\n  for (const i of k) { out.push(@J@); @W@ }\n  return <main>{out}</main>',
+  'const cell = (n) => { const el = @J@; @W@; return el }\n  return <main>{cell(1)}{k.map(cell)}</main>',
+  '@W@\n  return <Show when={() => vs()} fallback={@J@}>{@J@}</Show>',
+  'const rows = k.map((i) => { @W@; m += i; return @J@ })\n  return <main>{rows}</main>',
+]
+
+const VALUE_ELEMENTS = [
+  '<p>{n}</p>',
+  '<p title={n}>{n} of {m}</p>',
+  '<p class={vs() ? "a" : n}>{vs()}{n}</p>',
+  '<p>{g(n)}<Comp9 v={n}>{n}</Comp9></p>',
+  '<ul>{k.map((n) => <li key={n}>{n}{m}</li>)}</ul>',
+  '<p onClick={() => use(n)} ref={(el) => use(el, n)}>{vs() ? <b>{n}</b> : <i>{m}</i>}</p>',
+  '<p {...o} title={n}><i>{n}</i></p>',
+  '<Comp9 v={n}>{n}</Comp9>',
+  '<><b>{n}</b><i>{m}</i></>',
+  '<p>static</p>',
+  '<li key={n}>{n}. {m}</li>',
+  '<Comp9><p title={n}>{n}{o.a}<Comp9 v={m} pick={() => n} /></p><b>{m}</b></Comp9>',
+]
+
+const VALUE_WRITES = ['', '', 'n = 2', 'n++', 'n!--', ';(n as any) += 1', ';[n, m] = [m, n]', ';({ n } = o)', 'use(() => { n = 3 })', '{ let n = 9; n++ }', 'var n']
+
+/** A value site, every draw from `r` alone (other streams untouched). */
+function genValueSite(c: Ctx, r: () => number): string {
+  const sub: Ctx = {
+    ...c,
+    rnd: r, rnd2: r, rnd3: r, rnd4: r, rnd5: r, rnd6: r, rnd7: r, rnd8: r, rnd9: r,
+    signals: ['vs'], props: false, pd: false, pq: false, aw: false, helpers: [], depth: 0,
+  }
+  const site = pick(r, VALUE_SITES)
+    .replace(/@J@/g, () => (r() < 0.7 ? pick(r, VALUE_ELEMENTS) : genElement(sub)))
+    .replace(/@W@/g, () => pick(r, VALUE_WRITES))
+  const declare = site.includes('var n') ? 'var n = 1, m = props.m' : pick(r, ['let n = 1, m = props.m', 'let n = props.n; let m = 0', 'let n = vs(); let m = g(n)'])
+
+  return `const vs = signal(1)\nexport function Late(props) {\n  const { k, o } = props\n  ${declare}\n  ${site}\n}`
+}
+
+const PART_ATTRS = ['', '', ' id="a"', ' title={ext.t()}', ' title={ps()}', ' {...{ title: ext.t() }}', ' {...rest.a}', ' {...rest}', ' {...{ id: "x" }}', ' {...props.rest}']
+const PART_CHILDREN = ['x', '{k}', '{ext.t()}', '{ps()}', '<i {...rest.a}>z</i>', '<i title={ext.t()}>z</i>', '<Comp9 />', '<Comp9 v={k}>z</Comp9>']
+const PART_OTHERS = ['<Comp9 />', '<Comp9 v={ext.t()}>x</Comp9>', 'text', '{/* c */}', '{ext.v}', '{"s"}', '{ps() ? <b>x</b> : null}', '\n  ']
+
+/** One part of a fragment that is a root: an element of a drawn kind, or what can stand beside it. */
+function genRootPart(r: () => number, depth: number): string {
+  const kind = r()
+  if (kind < 0.15) return pick(r, PART_OTHERS)
+  if (kind < 0.25 && depth < 2) return genRootParts(r, depth + 1)
+  // Some of the tags that HTML shares with SVG, too.
+  const tag = pick(r, ['p', 'b', 'a', 'a', 'title', 'g', 'svg'])
+  const attr = pick(r, PART_ATTRS)
+  if (kind < 0.35) return `<${tag}${attr} />`
+  const element = `<${tag}${attr}>${pick(r, PART_CHILDREN)}</${tag}>`
+
+  return kind < 0.45 ? `{${r() < 0.5 ? 'ext.on && ' : ''}${element}}` : element
+}
+
+function genRootParts(r: () => number, depth = 0): string {
+  return `<>${Array.from({ length: 2 + Math.floor(r() * 4) }, () => genRootPart(r, depth)).join('')}</>`
+}
+
+/** A component or a `<For>` row that returns a fragment: what stands in front of a part decides when it is built. */
+function genRootFragment(r: () => number): string {
+  const parts = genRootParts(r)
+  const rows = `<For each={ext.list} by={(k) => k}>{(k) => ${parts}}</For>`
+  const body = pick(r, [parts, parts, rows, `<svg>${rows}</svg>`])
+
+  return `const ps = signal(1)\nexport const Parts = (props) => { const { k, rest } = props; return ${body} }`
 }
 
 function genComponent(seed: number): string {
@@ -731,7 +866,8 @@ function genComponent(seed: number): string {
   const rnd8 = asyncStream(seed)
   const aw = rnd8() < ASYNC_RATE
   const rnd9 = mulberry32((seed ^ 0x3c6ef372) >>> 0)
-  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7, rnd8, aw, rnd9 }
+  const rnd12 = mulberry32((seed ^ 0xc2b2ae35) >>> 0)
+  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7, rnd8, aw, rnd9, rnd12 }
   const lines: string[] = [`import { signal, computed } from "@pyreon/reactivity"`]
   lines.push(...helperLines)
   const body: string[] = []
@@ -784,6 +920,19 @@ function genComponent(seed: number): string {
   // Container sites: JSX the Rust walk once left raw. Its own stream.
   const rnd11 = mulberry32((seed ^ 0x85ebca6b) >>> 0)
   if (rnd11() < 0.3) lines.push(genContainerSite(c, rnd11))
+  // Elements as values (#5433). Its own stream.
+  const rnd14 = mulberry32((seed ^ 0xa54ff53a) >>> 0)
+  if (rnd14() < 0.4) lines.push(genValueSite(c, rnd14))
+  // Fragments that are a root (#5433). Its own stream.
+  const rnd15 = mulberry32((seed ^ 0x9216d5d9) >>> 0)
+  if (rnd15() < 0.4) lines.push(genRootFragment(rnd15))
+  // An `<input>` whose limits can change its value. Its own stream.
+  const rnd13 = mulberry32((seed ^ 0xa0761d65) >>> 0)
+  if (rnd13() < 0.3) {
+    const attrs = Array.from({ length: 1 + Math.floor(rnd13() * 5) }, () => pick(rnd13, LIMIT_ATTRS))
+    const input = `<input ${attrs.join(' ')} />`
+    lines.push(`const Limits = () => ${rnd13() < 0.5 ? input : `<p>${input}</p>`}`)
+  }
   // Wrapper form (backend-parity #1/#2 shapes): the component is the same body
   // in a different container — an arrow, an object-literal property, a
   // higher-order return, or a defaulted props param. Drawn from rnd3 so the
@@ -805,6 +954,12 @@ function genComponent(seed: number): string {
 // value) would otherwise yield a zero-seed run that PASSES having proven
 // nothing — a gate that cannot fail is worse than no gate.
 const SEEDS = Math.max(1, Number(process.env.PYREON_FUZZ_SEEDS) || 300)
+
+/**
+ * Seeds above the budget that were different once, so they always run. 8766: only the native
+ * backend looked through a type cast to see that `title={('t32') as string}` never changes.
+ */
+const FOUND_SEEDS = [8766]
 
 /**
  * Wall-clock budget for the sweep, DERIVED from the seed count rather than
@@ -860,19 +1015,46 @@ const MODES: {
  * them. The `_ssr` form is a hole between `<!--$-->` and `<!--/$-->` statics in
  * an emit carrying `_escSole` (a sole hole never has markers).
  */
-function noteSlotReach(reach: { slot: number; baked: number; cond: number }, js: string, ssr: boolean, ssrTemplate: boolean) {
+function noteSlotReach(
+  reach: { slot: number; baked: number; cond: number; early: number; placed: number; live: number; wrapped: number; awaited: number },
+  js: string,
+  ssr: boolean,
+  ssrTemplate: boolean,
+) {
   if (!ssr && js.includes('_cond(')) reach.cond++
+  if (!ssr && js.includes('((__v0) => _tpl(')) reach.early++
+  if (ssrTemplate && js.includes('_ssrDeferred(() => _ssr(')) reach.placed++
+  if (!ssr && js.includes('_liveSpread(<')) reach.live++
+  if (!ssr && js.includes('_wrapSpread(rest, 1)')) reach.wrapped++
+  if (!ssr && js.includes('{..._wrapSpread((await aw(20)), 1)}')) reach.awaited++
   if (ssr && !ssrTemplate && js.includes('_slot(')) reach.slot++
   if (ssrTemplate && js.includes('<!--$-->", "<!--/$-->') && js.includes('_escSole(')) reach.baked++
+}
+
+/** Every `<Ns.CompN>` as `<NsCompN>`, except in the branch of a conditional. */
+function renameMemberTags(src: string): string {
+  const dots: number[] = []
+  const visit = (node: unknown, inBranch: boolean): void => {
+    if (Array.isArray(node)) for (const item of node) visit(item, inBranch)
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return
+    const n = node as Record<string, unknown> & { type?: string }
+    if (n.type === 'JSXMemberExpression' && !inBranch) dots.push((n.property as { start: number }).start - 1)
+    const branches = { ConditionalExpression: ['consequent', 'alternate'], LogicalExpression: ['right'] }[n.type ?? '']
+    for (const key of Object.keys(n)) visit(n[key], inBranch || branches?.includes(key) === true)
+  }
+  visit(parseSync('fuzz.tsx', src).program, false)
+
+  return dots.sort((a, b) => b - a).reduce((text, at) => text.slice(0, at) + text.slice(at + 1), src)
 }
 
 describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
   test(`${SEEDS} seeds × ${MODES.length} modes are byte-identical`, { timeout: SWEEP_TIMEOUT_MS }, () => {
     const failures: string[] = []
     let firstDivergence = ''
-    const reach = { slot: 0, baked: 0, cond: 0 }
+    const reach = { slot: 0, baked: 0, cond: 0, early: 0, placed: 0, live: 0, wrapped: 0, awaited: 0 }
     let containerSeeds = 0
-    for (let seed = 1; seed <= SEEDS; seed++) {
+    const seeds = Array.from({ length: SEEDS }, (_, i) => i + 1)
+    for (const seed of new Set([...seeds, ...FOUND_SEEDS])) {
       const src = genComponent(seed)
       if (src.includes('const ms = signal(1)')) containerSeeds++
       for (const { label, ssr, ssrTemplate, templatizeComponentChildren: tcc } of MODES) {
@@ -946,6 +1128,14 @@ describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
     // client compiles, or the backends' agreement on it is untested.
     console.warn(`[fuzz-equivalence] client compiles emitting _cond: ${reach.cond}`)
     expect(reach.cond).toBeGreaterThan(SEEDS / 20)
+    // An element that takes a value early must be drawn for the client, and one that is
+    // rendered where it is placed for the server.
+    expect(reach.early).toBeGreaterThan(SEEDS / 10)
+    expect(reach.placed).toBeGreaterThan(SEEDS / 10)
+    // So must both element-spread emits (`insertSpreads`).
+    expect(reach.live).toBeGreaterThan(SEEDS / 20)
+    expect(reach.wrapped).toBeGreaterThan(SEEDS / 20)
+    expect(reach.awaited).toBeGreaterThan(0)
     // The container arm must be drawn on a real share of seeds.
     expect(containerSeeds).toBeGreaterThan(SEEDS * 0.15)
   })
@@ -1010,7 +1200,11 @@ describe('seeded JavaScript fallback — client + SSR', () => {
   // (`<Ns.CompN>`) once compiled as a DOM element in BOTH, so its props were
   // unbranded arrows (#4368). The metamorphic oracle: renaming every member tag
   // to an identifier (`NsCompN`) must not change the emit beyond the tag text.
-  // Run for each backend that is present, every mode.
+  // A member can be assigned at any time, so the identifiers are written too
+  // (`REBIND`): an element used as a value takes both where the JSX stands.
+  // Run for each backend that is present, every mode. A member tag in the branch
+  // of a conditional keeps its name: it is a property read there, which decides
+  // between `_cond` and `_mountSlot` (pinned in `cond-branch-emit.test.ts`).
   test(
     `${SEEDS} seeds: a member tag compiles like the same component bound to an identifier`,
     { timeout: SWEEP_TIMEOUT_MS },
@@ -1035,17 +1229,23 @@ describe('seeded JavaScript fallback — client + SSR', () => {
               .code,
         ])
       }
+      const REBIND = '\nfunction rebind(C) { NsComp0 = NsComp1 = NsComp2 = NsComp3 = C }'
       let exercised = 0
+      let compared = 0
       const failures: string[] = []
       for (let seed = 1; seed <= SEEDS; seed++) {
-        const src = genComponent(seed)
+        const src = genComponent(seed) + REBIND
         if (!src.includes('<Ns.Comp')) continue
         exercised++
-        const renamed = src.replace(/(<\/?)Ns\.Comp/g, '$1NsComp')
+        const renamed = renameMemberTags(src)
         for (const m of MODES) {
           for (const [name, run] of backends) {
             const viaMember = run(src, m)
             const viaIdent = run(renamed, m).replace(/(<\/?)NsComp/g, '$1Ns.Comp')
+            // A member tag in a branch keeps it a plain slot: reading the member is
+            // a read made while the branch is built (`condJsxPure`).
+            if (viaIdent.split('_cond(').length > viaMember.split('_cond(').length) continue
+            compared++
             if (viaMember !== viaIdent && failures.length < 5) {
               failures.push(`seed=${seed} mode=${m.label} backend=${name}\n${src}\n── member ──\n${viaMember}\n── identifier ──\n${viaIdent}`)
             }
@@ -1053,6 +1253,7 @@ describe('seeded JavaScript fallback — client + SSR', () => {
         }
       }
       expect(exercised, 'the grammar stopped generating member tags').toBeGreaterThan(SEEDS * 0.05)
+      expect(compared, 'most outputs are compared').toBeGreaterThan(exercised * MODES.length * backends.length * 0.7)
       expect(failures, failures.join('\n\n')).toEqual([])
     },
   )
@@ -1077,6 +1278,7 @@ describe('seeded JavaScript fallback — client + SSR', () => {
       // an uppercase tag right after the paren is the placeholder form and nothing
       // else — an expression hole is `_mountSlot(expr` or `_mountSlot(() =>`.
       const COMPONENT_SLOT = /_mountSlot\(<[A-Z]/
+      const lateNodes = (code: string): number => code.split('_lateNode(() =>').length
       for (let seed = 1; seed <= SEEDS; seed++) {
         const src = genComponent(seed)
         // Measured over the grammar as it stood: an async seed (#5006) keeps
@@ -1087,7 +1289,8 @@ describe('seeded JavaScript fallback — client + SSR', () => {
         const off = transformJSX_JS(src, 'fuzz.tsx', {}).code
         const on = transformJSX_JS(src, 'fuzz.tsx', { templatizeComponentChildren: true }).code
         if (off !== on) differs++
-        if (on.includes('_mountChild(')) appendForm++
+        // One that 0.59 absorbed and that has a live spread now is made at its mount instead.
+        if (on.includes('_mountChild(') || lateNodes(on) > lateNodes(off)) appendForm++
         if (COMPONENT_SLOT.test(on)) componentSlotForm++
       }
       // Measured at SEEDS=5000 before the async arm (#5006) existed, over every

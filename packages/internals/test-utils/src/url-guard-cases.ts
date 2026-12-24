@@ -132,6 +132,32 @@ export const HANDLER_NAME_CASES: readonly { name: string; written: boolean }[] =
   { name: 'on-click', written: true },
 ]
 
+/** Elements for the spellings below: SVG ones that hold an address or load one, and two HTML ones. */
+export const SPELLING_SITES: readonly { tag: string; svg: boolean }[] = [
+  { tag: 'a', svg: true },
+  { tag: 'image', svg: true },
+  { tag: 'use', svg: true },
+  { tag: 'animate', svg: true },
+  { tag: 'a', svg: false },
+  { tag: 'button', svg: false },
+]
+
+/**
+ * Names in another case than the attribute's. The guard reads a name without its
+ * case, in whatever case the attribute is written then. `attr` is what the
+ * client writes for a path (`null` for a handler, which is no attribute), and
+ * `url` says whether a script URL is refused there. `xlinkHref` is a name that
+ * no browser reads, so it is ordinary text.
+ */
+export const NAME_SPELLINGS: readonly { name: string; attr: string | null; url: boolean }[] = [
+  { name: 'HREF', attr: 'href', url: true },
+  { name: 'xlink:HREF', attr: 'xlink:href', url: true },
+  { name: 'formAction', attr: 'formaction', url: true },
+  { name: 'xlinkHref', attr: 'xlinkhref', url: false },
+  { name: 'onLoad', attr: null, url: false },
+  { name: 'ONLOAD', attr: null, url: false },
+]
+
 /**
  * Attribute names a browser compiles into an event handler: those of the
  * specifications, and those found by running about 2,300 names in Chromium,

@@ -17,7 +17,7 @@ import * as reactivity from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
 import * as server from '@pyreon/runtime-server'
 import { renderToString } from '@pyreon/runtime-server'
-import { query } from '@pyreon/test-utils'
+import { expectCleanUpdate, query } from '@pyreon/test-utils'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
@@ -591,7 +591,7 @@ describe('a custom element gets the same property-or-attribute rule compiled and
       )
       const writes: unknown[] = []
       takeOver(t, els, writes)
-      expect(() => v.set(5)).not.toThrow()
+      expectCleanUpdate(() => v.set(5))
       for (const el of els) {
         expect(Object.hasOwn(el, 'count')).toBe(true)
         expect(el.count).toBe(5)
@@ -629,7 +629,7 @@ describe('a custom element gets the same property-or-attribute rule compiled and
         h('div', null, h(t, { count: () => v() })),
       )
       for (const el of els) lock(el)
-      expect(() => v.set(5)).not.toThrow()
+      expectCleanUpdate(() => v.set(5))
       for (const el of els) {
         expect(Object.hasOwn(el, 'count')).toBe(true)
         expect(el.count).toBe(assigned ? 5 : first)
@@ -656,7 +656,7 @@ describe('a custom element gets the same property-or-attribute rule compiled and
         h('div', null, h(t, { count: () => v() })),
       )
       for (const el of els) lock(el)
-      expect(() => v.set({ o: 1 })).not.toThrow()
+      expectCleanUpdate(() => v.set({ o: 1 }))
       for (const el of els) {
         expect(Object.hasOwn(el, 'count')).toBe(false)
         expect(el.getAttribute('count')).toBe('[object Object]')
@@ -679,13 +679,13 @@ describe('a custom element gets the same property-or-attribute rule compiled and
       )
       for (const el of els) lock(el)
       const second = { o: 2 }
-      expect(() => v.set(second)).not.toThrow()
+      expectCleanUpdate(() => v.set(second))
       for (const el of els) {
         expect(Object.hasOwn(el, 'count')).toBe(true)
         expect(el.count).toBe(second)
         expect(el.hasAttribute('count')).toBe(false)
       }
-      expect(() => v.set(5)).not.toThrow()
+      expectCleanUpdate(() => v.set(5))
       for (const el of els) {
         // non-extensible: ours is deleted and the attribute written; sealed: ours
         // is non-configurable, so it stays and is assigned (as main does)

@@ -132,7 +132,7 @@ const SHAPES: Record<string, { jsx: string; has: string[]; not?: string[] }> = {
   },
   'spread on a DOM element: a shorthand property keeps the binding': {
     jsx: '<div {...{ items, render: () => <b /> }}>t</div>',
-    has: ['<div {...{ items, render: () => <b /> }}>t</div>'],
+    has: ['<div _spread0={() => ({ items, render: () => <b /> })}>t</div>'],
   },
   'spread: method, computed key and nested spread properties': {
     jsx: '<Comp {...{ ...base, [open ? "a" : "b"]: () => <Show when={open} />, render() { return <For each={items}>{(x) => x}</For> } }} />',
@@ -153,7 +153,7 @@ const SHAPES: Record<string, { jsx: string; has: string[]; not?: string[] }> = {
   },
   'spread on a DOM element that builds JSX bails to h()': {
     jsx: '<div {...{ render: () => <For each={items}>{(x) => x}</For> }}>t</div>',
-    has: ['<div {...{ render: () => <For each={_rp(() => items())}>'],
+    has: ['<div {..._wrapSpread({ render: () => <For each={_rp(() => items())}>'],
     not: ['_tpl(', '_applyProps('],
   },
 }

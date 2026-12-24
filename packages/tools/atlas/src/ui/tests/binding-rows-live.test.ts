@@ -114,6 +114,26 @@ describe('a control edit updates the preview in place', () => {
     expect(rows().find((r) => r.name === 'text ← label')?.fires).toBe(2)
   })
 
+  it('follows a click in the preview: the component writes its own control, and its binding is covered', () => {
+    const { el, rows } = setup(
+      catalog((p, ctx) =>
+        h('button', {
+          'aria-pressed': () => String(p.wide),
+          onClick: () => ctx.setValue('wide', !p.wide),
+        }),
+      ),
+    )
+    const button = el.querySelector('button')!
+    const pressed = () => rows().find((r) => r.name === 'aria-pressed ← wide')
+    expect(pressed()).toMatchObject({ status: 'never', fires: 0, mounts: 1 })
+    button.click()
+    expect(el.querySelector('button')).toBe(button)
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(pressed()).toMatchObject({ status: 'covered', fires: 1, mounts: 1 })
+    button.click()
+    expect(pressed()?.fires).toBe(2)
+  })
+
   it('an edit to a value equal to the last one is not an update', () => {
     const { m, rows } = setup(catalog())
     m.setValue('btn', 'label', 'Save')
