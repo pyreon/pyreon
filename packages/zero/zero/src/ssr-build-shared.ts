@@ -24,6 +24,7 @@
  */
 
 import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { applyDocumentAttrs } from '@pyreon/head/ssr'
@@ -265,6 +266,8 @@ export interface BuildSsrBundleOptions {
    * `OPTIONAL_NATIVE_PEERS`, Vite and Node's builtins stay imports.
    */
   selfContained?: boolean
+  /** The export conditions of the runtime (`AdapterCapabilities.conditions`), Node's when left out. */
+  conditions?: readonly string[] | undefined
   /** Where a self-contained build says what is not in the bundle: this build's own logger shows errors only. */
   warn?: (message: string) => void
   /**
@@ -571,18 +574,34 @@ function npmPackageOf(file: string): string | undefined {
   return name && /^@pyreon[\\/]/.test(name) ? undefined : name
 }
 
+/** In this repository the source of a built `@pyreon/*` file lies in `src`, beside `lib`. A published package has no `src`. */
+function sourceOf(file: string): string {
+  const source = file.replace(/^(.*[\\/])lib([\\/].*)\.js$/, '$1src$2')
+
+  return [`${source}.ts`, `${source}.tsx`].find((path) => existsSync(path)) ?? file
+}
+
 /**
- * Bundled npm packages give the build for the place the server runs in. zero
- * sets the `bun` condition for this repository's own sources; it would give the
- * build for Bun. Without it `@pyreon/*` comes from `lib/` here too, as in an
- * installed project.
+ * An npm package in the bundle gives its build for `runtime`, the export
+ * conditions of the place the server runs in. zero sets the `bun` condition for
+ * this repository's own sources, and it would give the build for Bun: it goes,
+ * and `@pyreon/*` alone is still read from the sources.
  */
-export function packageConditionsPlugin(conditions: readonly string[]): Plugin {
+export function packageConditionsPlugin(runtime: readonly string[]): Plugin {
   return {
     name: 'pyreon-zero-package-conditions',
+    enforce: 'pre',
     configResolved(config) {
       const resolve = config.environments.ssr?.resolve
-      if (resolve) resolve.conditions = [...new Set([...resolve.conditions.filter((c) => c !== 'bun'), ...conditions])]
+      if (!resolve) return
+      const others = resolve.conditions.filter((condition) => condition !== 'bun')
+      resolve.conditions = [...new Set([...others, 'module', ...runtime, 'development|production'])]
+    },
+    async resolveId(id, importer, options) {
+      if (!id.startsWith('@pyreon/')) return null
+      const found = await this.resolve(id, importer, { ...options, skipSelf: true })
+
+      return found && !found.external ? { ...found, id: sourceOf(found.id) } : found
     },
   }
 }
@@ -628,12 +647,11 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
   }
 }
 
-/** The plugins of a server bundle that holds every npm package. */
-function bundlingPlugins({ edge, selfContained, warn }: BuildSsrBundleOptions, vite: typeof import('vite')): Plugin[] {
-  if (edge) return [edgeNodeBuiltinsPlugin(), packageConditionsPlugin(['worker', ...vite.defaultClientConditions])]
-  if (selfContained) return [bundledPackagesPlugin(warn ?? console.warn), packageConditionsPlugin(vite.defaultServerConditions)]
+/** How the npm packages get into the server bundle: all of them, or those that the server cannot import by name. */
+function packagePlugins({ edge, selfContained, conditions = ['node'], warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
+  if (edge) return [edgeNodeBuiltinsPlugin(), packageConditionsPlugin(['worker', 'browser'])]
 
-  return []
+  return [...(selfContained ? [bundledPackagesPlugin(warn)] : []), packageConditionsPlugin(conditions)]
 }
 
 /** Which npm packages the server bundle holds, beside `@pyreon/*`. */
@@ -782,20 +800,19 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // `inner-pyreon-options.ts` for the per-option split and why it is typed
       // as a total Record.
       plugins: [
-        ...bundlingPlugins(options, vite),
+        ...packagePlugins(options),
         syntheticEntryResolvePlugin(options.entryPath, options.root),
         pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
         ...userPlugins,
       ] as Plugin[],
       ssr: packagesOf(options),
-      // NOTE this REPLACES the user's whole `resolve` block, so a
+      // NOTE the user's `resolve` block is not carried over, so a
       // `resolve.alias` from their vite.config does not reach this build. That
       // is an un-threaded surface, NOT a known failure — if an alias ever turns
       // out to be load-bearing for a prerendered route, thread it the way
       // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
       // with the bug that motivated it.
-      resolve: { conditions: ['bun'] },
       ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so

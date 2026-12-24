@@ -1216,6 +1216,13 @@ export interface AdapterCapabilities {
    * host installs the dependencies or bundles the function itself.
    */
   selfContained?: boolean
+  /**
+   * The export conditions of the runtime that the server runs in. A server
+   * bundle holds the npm packages that it cannot import by name, and one with
+   * several builds gives the one that is named here. Node's (`['node']`) when
+   * left out. An edge bundle takes `worker`, then `browser`.
+   */
+  conditions?: readonly string[]
 }
 
 /**

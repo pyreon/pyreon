@@ -13,7 +13,7 @@ import pyreon from '@pyreon/vite-plugin'
 import { build, createLogger } from 'vite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { actionId } from '../../actions-transform'
-import { nodeAdapter, vercelAdapter } from '../../adapters'
+import { bunAdapter, cloudflareAdapter, netlifyAdapter, nodeAdapter, vercelAdapter } from '../../adapters'
 import type { Adapter, ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
@@ -49,7 +49,7 @@ module.exports = (path) => [basename(path), ...tried].join(' ')`,
   // Several builds: one for each place, and what a bundler takes by default.
   'many-lib/package.json':
     '{ "name": "many-lib", "version": "1.0.0", "type": "module", "exports": { "bun": "./bun.js", "worker": "./worker.js", "browser": "./browser.js", "node": "./node.js", "default": "./default.js" } }',
-  ...Object.fromEntries(['bun', 'worker', 'browser', 'node', 'default'].map((name) => [`many-lib/${name}.js`, `export const build = '${name}'`])),
+  ...Object.fromEntries(['bun', 'worker', 'browser', 'node', 'default'].map((name) => [`many-lib/${name}.js`, `export const build = 'build for ${name}'`])),
   'lazy-lib/index.js': `const code = (load) => load().catch((err) => err.code)
 export const missing = () => Promise.all([code(() => import('optional-peer')), code(() => import('not-installed'))])`,
 }
@@ -211,8 +211,8 @@ it('each function takes the build of a package that is for its runtime', async (
     'index.tsx': which,
     'node.tsx': `export const runtime = 'nodejs'\n${which}`,
   })
-  expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'worker']])
-  expect(await ask(root, 'ssr-node.func', ['/node'])).toEqual([[200, 'node']])
+  expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'build for worker']])
+  expect(await ask(root, 'ssr-node.func', ['/node'])).toEqual([[200, 'build for node']])
 }, 120_000)
 
 it('a static import that a package makes and that is not there: the build names it', async () => {
@@ -228,6 +228,29 @@ it('a server that runs beside its node_modules imports the packages from there',
   const files = readdirSync(join(root, 'dist/server'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.js'))
   const code = files.map((file) => readFileSync(join(root, 'dist/server', file), 'utf8')).join('\n')
   expect(code).toMatch(/from\s*["']esm-lib["']/)
+}, 120_000)
+
+// pnpm keeps the packages that `@pyreon/part` uses beside it. The server cannot
+// import `deep-lib` by name from its own folder, so its bundle holds it.
+it.each([
+  ['node', nodeAdapter(), 'node'],
+  ['netlify', netlifyAdapter(), 'node'],
+  ['cloudflare', cloudflareAdapter(), 'worker'],
+  ['bun', bunAdapter(), 'bun'],
+])('the %s server holds the build for its runtime of a package that only another package finds', async (name, adapter, runtime) => {
+  const store = 'node_modules/.pnpm/@pyreon+part@1.0.0/node_modules'
+  const files: Record<string, string> = {
+    [`${store}/@pyreon/part/package.json`]: '{ "name": "@pyreon/part", "version": "1.0.0", "type": "module" }',
+    [`${store}/@pyreon/part/index.js`]: `export { build } from 'deep-lib'`,
+  }
+  for (const [file, text] of Object.entries(PACKAGES)) {
+    if (file.startsWith('many-lib/')) files[`${store}/${file.replace('many-lib', 'deep-lib')}`] = text.replace('many-lib', 'deep-lib')
+  }
+  const index = page('return { text: build }', `import { build } from '../../${store}/@pyreon/part/index.js'`)
+  const root = await buildApp(`store-${name}`, adapter, 'ssr', { 'index.tsx': index }, files)
+  const server = readdirSync(join(root, 'dist'), { recursive: true, encoding: 'utf8' }).filter((file) => /server.*\.js$/.test(file))
+  const builds = server.flatMap((file) => readFileSync(join(root, 'dist', file), 'utf8').match(/build for \w+/g) ?? [])
+  expect([...new Set(builds)]).toEqual([`build for ${runtime}`])
 }, 120_000)
 
 it('an import of the app that does not resolve stops the build', async () => {

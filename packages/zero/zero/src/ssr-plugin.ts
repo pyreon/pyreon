@@ -420,6 +420,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           selfContained: adapter.capabilities?.selfContained === true,
+          conditions: adapter.capabilities?.conditions,
           warn: logWarn,
           define,
         })
