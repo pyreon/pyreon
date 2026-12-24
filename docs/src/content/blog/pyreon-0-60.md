@@ -219,7 +219,7 @@ We think the behaviour is worth it, and we are not happy with the size.
 The [upgrade guide](https://pyreon.dev/docs/upgrading-to-v1#upgrading-from-0591-to-060) names every change and who has to act. Most apps should look at these:
 
 1. **Upgrade all `@pyreon/*` packages together.** With npm, run `npm update` after `pyreon upgrade --write`.
-2. **`Invalid Version` from npm:** if `npm ci` or `npm install` stops with it after an install from 24 December, update to 0.60.1 with the commands above. A lockfile written while 0.60.0 was still being published can be incomplete. Bun and pnpm do not stop, but build more slowly until the same update.
+2. **`Invalid Version` from npm:** a project set up with 0.60.0 can stop with this message at `npm ci`, and the commands above repair it.
 3. **Your pages in a frame, forms that post to another origin, camera or location in an embedded page:** the new security headers need a setting for each. The guide has a table.
 4. **Settings that everyone at the browser shares** need `perUser: false` in an app with a Zero session, or a sign-out resets them.
 5. **A middleware returns a `Response` or nothing.** `(ctx) => (ctx.locals.lang = 'en')` returns a value, so write it with braces.
