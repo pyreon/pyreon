@@ -25,7 +25,7 @@ function behindTheName(text: string, name: string): string[] {
   return rest.map((behind) => /^[\w.+-]*/.exec(behind)![0])
 }
 
-/** What Yarn writes for a folder (`link:`, `portal:`, `workspace:`), which it gives no version: the first is of Yarn 1. */
+/** What Yarn writes for a folder, also one that `resolutions` puts in the place of a version: the first is of Yarn 1. */
 const NO_VERSION = ['0.0.0', '0.0.0-use.local']
 
 /** `"@pyreon/core@^0.59.0", "@pyreon/core@^0.60.0":` and on the next line `version "0.60.0"`, or `version: 0.60.0` since Yarn 2. */

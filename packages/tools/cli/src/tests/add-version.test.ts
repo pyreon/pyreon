@@ -285,12 +285,25 @@ describe('the lockfile has another version than the installed one', () => {
   })
 
   it.each([
-    ['Yarn 1, link:', 'link:../core', '"@pyreon/core@link:../core":\n  version "0.0.0"\n  uid ""\n'],
-    ['Yarn 4, link:', 'link:../core', '"@pyreon/core@link:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n  resolution: "@pyreon/core@link:../core::locator=app%40workspace%3A."\n'],
-    ['Yarn 4, portal:', 'portal:../core', '"@pyreon/core@portal:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n'],
-    ['Yarn 4, workspace:', 'workspace:^', '"@pyreon/core@workspace:^, @pyreon/core@workspace:packages/core":\n  version: 0.0.0-use.local\n'],
-  ])('%s has no version in the lockfile: goes on', (_, range, content) => {
+    ['Yarn 1', '"@pyreon/core@^0.60.0", "@pyreon/core@link:../core":\n  version "0.0.0"\n  uid ""\n'],
+    ['Yarn 4', '"@pyreon/core@link:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n'],
+  ])('%s, `resolutions` puts a folder in the place of the version: goes on', (_, content) => {
     write('yarn.lock', content)
+    write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' }, resolutions: { '@pyreon/core': 'link:../core' } })
+    install('@pyreon/core', '0.60.1')
+    expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
+  })
+
+  // No install brings these together: the folder is what the project asks for.
+  it.each<[string, string, string, unknown]>([
+    ['npm', 'file:../core', 'package-lock.json', { packages: { 'node_modules/@pyreon/core': { resolved: '../core', link: true }, 'node_modules/x/node_modules/@pyreon/core': { version: '0.59.1' } } }],
+    ['Bun', 'link:../core', 'bun.lock', '"@pyreon/core": ["@pyreon/core@link:../core", {}], "x/@pyreon/core": ["@pyreon/core@0.59.1", "", {}, "sha512-x"]'],
+    ['pnpm', 'link:../core', 'pnpm-lock.yaml', "  '@pyreon/core@0.59.1':\n    resolution: {}\n"],
+    ['pnpm, workspace:', 'workspace:^', 'pnpm-lock.yaml', "  '@pyreon/core@0.59.1':\n    resolution: {}\n"],
+    ['Yarn 1', 'link:../core', 'yarn.lock', '"@pyreon/core@0.59.1":\n  version "0.59.1"\n\n"@pyreon/core@link:../core":\n  version "0.0.0"\n'],
+    ['Yarn 4', 'portal:../core', 'yarn.lock', '"@pyreon/core@npm:0.59.1":\n  version: 0.59.1\n\n"@pyreon/core@portal:../core::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n'],
+  ])('%s, a linked folder and a version that another package brings: goes on', (_, range, file, content) => {
+    write(file, content)
     write('package.json', { dependencies: { '@pyreon/core': range } })
     install('@pyreon/core', '0.60.1')
     expect(printed(['query'])).toContain('@pyreon/query@0.60.1')

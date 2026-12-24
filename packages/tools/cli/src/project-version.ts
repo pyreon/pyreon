@@ -147,10 +147,13 @@ function otherThanInstalled(asked: readonly Unsettled[]): Unsettled | undefined 
   return others.find(({ step }) => step === 'afterUpgrade') ?? others[0]
 }
 
+/** Not `link:`, `file:` or `workspace:`: the folder is what is installed, and a version in the lockfile is the one another package brings. */
+const isFromRegistry = (range: string): boolean => rangeStart(range) !== null || range.startsWith('catalog:')
+
 /** A pulled lockfile and the `node_modules` from before. The new package would come in the old version, and the install raises the others. */
 function otherThanLocked(cwd: string): Unsettled | undefined {
   const lockedFor = lockedVersions(cwd)
-  for (const [name, range] of declaredIn(cwd)) {
+  for (const [name, range] of declaredIn(cwd).filter(([, asked]) => isFromRegistry(asked))) {
     const installed = installedVersion(cwd, name)
     const locked = lockedFor(name)
     if (installed !== null && locked.length > 0 && !locked.includes(installed)) {
