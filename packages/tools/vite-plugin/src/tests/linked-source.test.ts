@@ -499,7 +499,7 @@ describe('`bun` as the choice of a runtime', () => {
 it('a source file that a linked package names and does not have: the build takes the built one, and says so once', async () => {
   const warnings: string[] = []
   const customLogger = { ...createLogger('silent'), warn: (text: string) => warnings.push(text) }
-  expect(await built('typo.js', { ...SERVER, logLevel: undefined, customLogger })).toEqual(['index: node', 'typo: dist'])
+  expect(await built('typo.js', { ...SERVER, logLevel: 'warn', customLogger })).toEqual(['index: node', 'typo: dist'])
   expect(warnings).toEqual([expect.stringMatching(/\[Pyreon\] .*\/typo\/package\.json names .*\/typo\/src\/indx\.ts under "bun", and there is no such file/)])
 })
 
