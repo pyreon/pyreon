@@ -580,6 +580,19 @@ describe('JSX rules', () => {
     expect(diags.length).toBe(1)
   })
 
+  it('pyreon/no-props-destructure: names the props, and the rest', () => {
+    const source = `const App = ({ name, size: s, ...rest }) => <div {...rest}>{name}{s}</div>`
+    const [diag] = findByRule(lintSource(source), 'pyreon/no-props-destructure')
+    expect(diag?.message).toContain("access as props.name, props.size. For rest props, use `splitProps(props, ['name', 'size'])`.")
+  })
+
+  it('pyreon/no-props-destructure: a Plain Mode file destructures its props', () => {
+    const body = `export const App = ({ name }) => <div>{name}</div>\nexport function Row(props) { const { id } = props; return <p>{id}</p> }`
+    expect(findByRule(lintSource(body), 'pyreon/no-props-destructure').length).toBe(2)
+    expect(findByRule(lintSource(`'use plain'\n${body}`), 'pyreon/no-props-destructure')).toEqual([])
+    expect(findByRule(lintSource(`import { state } from '@pyreon/core/plain'\n${body}`), 'pyreon/no-props-destructure')).toEqual([])
+  })
+
   it('pyreon/no-props-destructure: clean for non-component functions', () => {
     const source = `const fn = ({ a, b }) => a + b`
     const result = lintSource(source)
