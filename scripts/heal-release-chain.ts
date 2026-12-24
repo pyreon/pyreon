@@ -354,25 +354,29 @@ export async function ensureNativeRun(tag: string): Promise<void> {
   // push-triggered one had been created 20s earlier, and the dispatch started
   // a duplicate publishing run. release-native's publish step is idempotent,
   // so a duplicate is now harmless — this keeps it from happening at all.
+  let listed = false
   for (let waited = 0; waited < NATIVE_RUN_WAIT_MS; waited += NATIVE_RUN_POLL_MS) {
     await new Promise((r) => setTimeout(r, NATIVE_RUN_POLL_MS))
     const again = sh(
       ['gh', 'run', 'list', '--workflow', NATIVE_WORKFLOW, '--branch', tag, '--limit', '1', '--json', 'databaseId'],
       { allowFail: true },
     )
+    listed = again.ok
     if (!again.ok) {
-      // "No run" and "cannot SEE runs" are different facts. Dispatching blind on
-      // a failed listing could start a SECOND publishing run on top of one the
-      // tag push already triggered — refuse to act on unverifiable state.
-      console.error(
-        `[heal-release-chain] cannot list ${NATIVE_WORKFLOW} runs — refusing to dispatch blind:\n${again.out}`,
-      )
-      process.exit(2)
-    }
-    if (again.out.includes('databaseId')) {
+      console.warn(`[heal-release-chain] cannot list ${NATIVE_WORKFLOW} runs, asking again:\n${again.out}`)
+    } else if (again.out.includes('databaseId')) {
       console.log(`[heal-release-chain] tag push triggered ${NATIVE_WORKFLOW} on its own — no dispatch needed`)
       return
     }
+  }
+  if (!listed) {
+    // "No run" and "cannot SEE runs" are different facts. Dispatching blind on
+    // a failed listing could start a SECOND publishing run on top of one the
+    // tag push already triggered — refuse to act on unverifiable state.
+    console.error(
+      `::error title=Cannot see the ${NATIVE_WORKFLOW} runs of ${tag}::GitHub gave no answer, so none was started. Re-run this job.`,
+    )
+    process.exit(2)
   }
   console.log(`[heal-release-chain] dispatching ${NATIVE_WORKFLOW} for ${tag} (publish=true)`)
   const d = sh(

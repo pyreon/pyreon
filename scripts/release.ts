@@ -5,11 +5,12 @@
  *   1. The tag `v<version>` goes on this checkout, and `release-native.yml`
  *      builds and publishes the platform packages from it. Not always on the
  *      version commit: when something held that back, the release goes out from
- *      the commit that fixed it (0.59.0).
+ *      the commit that fixed it (0.59.0). Always a commit of `main`, because
+ *      what is built from the tag cannot be taken back.
  *   2. The JavaScript packages are built meanwhile.
  *   3. When npm can install every platform package, `publish.ts` runs.
  *
- * Two cases end without publishing:
+ * Two more cases end without publishing:
  *   - The tag is on another commit (`main` went on since). The `Resume partial
  *     release` job of `release.yml` publishes from the tag. Exit 0.
  *   - A platform package is still missing after `WAIT_MS`. Exit 1, and nothing
@@ -42,6 +43,8 @@ export interface ReleaseSteps {
   /** The commit `v<version>` points at on origin, or null without a tag. */
   taggedCommit(): string | null
   head(): string
+  /** Is `commit` on `main`? */
+  onMain(commit: string): boolean
   tag(commit: string): Promise<void>
   startPlatformBuild(): Promise<void>
   build(): number
@@ -55,10 +58,16 @@ export async function release(version: string, steps: ReleaseSteps): Promise<num
   const tagged = steps.taggedCommit()
   const head = steps.head()
 
-  if (missing.length > 0) {
-    if (tagged === null) await steps.tag(head)
-    await steps.startPlatformBuild()
+  if (tagged === null) {
+    if (!steps.onMain(head)) {
+      console.error(
+        `::error title=${version} is not released::${head.slice(0, 10)} is not a commit of origin/main, and a release goes out from main only. Nothing was tagged or published.`,
+      )
+      return 1
+    }
+    await steps.tag(head)
   }
+  if (missing.length > 0) await steps.startPlatformBuild()
 
   if (tagged !== null && tagged !== head) {
     console.log(
@@ -73,7 +82,7 @@ export async function release(version: string, steps: ReleaseSteps): Promise<num
   const late = missing.length > 0 ? await steps.waitFor(missing) : []
   if (late.length > 0) {
     console.error(
-      `::error title=${version} is not published::npm has no ${late.join(', ')} at ${version}, and without ${late.length === 1 ? 'it' : 'them'} an install of @pyreon/compiler writes a broken lockfile. Nothing was published. Look at the "Release Native Binaries" run of v${version} and re-run its failed jobs; it starts this workflow again when all platform packages are out. If the Rust source does not compile, fix it in the next version: v${version} stays a tag without a release.`,
+      `::error title=${version} is not published::npm has no ${late.join(', ')} at ${version}, and without ${late.length === 1 ? 'it' : 'them'} an install of @pyreon/compiler writes a broken lockfile. Nothing was published. Re-run the failed jobs of the "Release Native Binaries" run of v${version}: it starts this workflow again when all platform packages are out. If they cannot pass, merge the fix with a changeset: the next version PR brings the next number, and v${version} stays a tag without a release.`,
     )
     return 1
   }
@@ -101,6 +110,7 @@ if (import.meta.main) {
     // An annotated tag has a second line, `<tag>^{}`, with the commit.
     taggedCommit: () => git('ls-remote', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`).split('\n').pop()?.split('\t')[0] || null,
     head: () => git('rev-parse', 'HEAD'),
+    onMain: (commit) => spawnSync('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: REPO_ROOT }).status === 0,
     tag: (commit) => ensureUmbrellaTag(tag, commit),
     startPlatformBuild: () => ensureNativeRun(tag),
     build: () => run('bun', ['scripts/build-batched.ts']),

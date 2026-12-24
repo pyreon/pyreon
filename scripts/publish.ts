@@ -450,10 +450,11 @@ if (resolveErrors.length > 0) {
 // lock for every other way to get here (a run by hand, the resume job). It
 // stands before the first publish: a package on npm cannot be taken back.
 //   - A dry run publishes nothing.
-//   - `--only` is the first publish of one new package.
+//   - `--only` is the first publish of one new package; for the compiler itself
+//     they are needed all the same.
 //   - A `release/**` snapshot has no platform packages (`chainDefinedFor`).
 const compilerEntry = plan.find((entry) => entry.pkg.name === '@pyreon/compiler') ?? plan[0]
-if (compilerEntry && !dryRun && !only && chainDefinedFor(compilerEntry.pkg.version, preState)) {
+if (compilerEntry && !dryRun && (!only || only === '@pyreon/compiler') && chainDefinedFor(compilerEntry.pkg.version, preState)) {
   const { version } = compilerEntry.pkg
   const missing = await missingPlatformPackages(version)
   if (missing.length > 0) {

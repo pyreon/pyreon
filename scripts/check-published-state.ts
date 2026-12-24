@@ -378,7 +378,10 @@ if (import.meta.main) {
       const lagNow = classifyLag(sweep, repoVersions)
       const repoNow = repoVersion('@pyreon/core')
       const current = lagNow.filter((l) => l.repo === repoNow)
-      console.log(JSON.stringify({ version: current.length > 0 ? repoNow : '', packages: current.map((l) => l.pkg) }))
+      // Is any package of that version out? The platform packages of the
+      // compiler do not count, nothing names them yet (and they are not swept).
+      const partial = sweep.some((s) => s.npm === repoNow)
+      console.log(JSON.stringify({ version: current.length > 0 ? repoNow : '', packages: current.map((l) => l.pkg), partial }))
     }
 
     // DEAD-RELEASE detection: the repo's package.json version is only ever

@@ -158,7 +158,7 @@ The semver promise after 1.0 covers **Stable** packages only. Every published pa
 5. When npm can install all 7 platform packages → `scripts/publish.ts` publishes each package to npm with provenance, on `latest` (or on the pre-mode dist-tag, such as `rc`, for a release candidate), emits `New tag: <name>@<version>` lines per success so `changesets/action` populates `outputs.published='true'`.
 6. `scripts/heal-release-chain.ts` creates the GitHub Release.
 
-The platform packages come first because `@pyreon/compiler` names them in its exact version: an install while one is missing writes a lockfile without it, and `npm ci` stops on that lockfile with `Invalid Version`. `publish.ts` therefore publishes nothing while one is missing. If they are not out after 25 minutes, the Release run is red with nothing published. Re-run the failed jobs of the `Release Native Binaries` run; when all 7 are out it starts the Release workflow again. A tag alone does not mean that a version is released.
+The platform packages come first because `@pyreon/compiler` names them in its exact version: an install while one is missing writes a lockfile without it, and `npm ci` stops on that lockfile with `Invalid Version`. `publish.ts` therefore publishes nothing while one is missing. If they are not out after 25 minutes, the Release run is red with nothing published. Re-run the failed jobs of the `Release Native Binaries` run; when npm can install all 7 it starts the Release workflow again. If they cannot pass, merge the fix with a changeset: the next version PR brings the next number. A tag alone does not mean that a version is released.
 
 ### Native binary publishing (OIDC trusted publishing)
 
