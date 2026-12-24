@@ -69,6 +69,7 @@ const Figure = el
       & > [data-svg] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; overflow: hidden; }
       & > [data-svg] svg { display: block; width: 100%; height: auto; }
       & > [data-bars] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; padding: ${space[225]}px; }
+      & > [data-svg]:has(+ [data-bars]) { padding: ${space[300]}px; }
       ${media.down.md} { & > [data-svg]:has(+ [data-bars]) { display: none; } }
       ${media.up.md} { & > [data-bars] { display: none; } }
     `,

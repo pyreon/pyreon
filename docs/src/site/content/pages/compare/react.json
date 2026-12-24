@@ -30,7 +30,7 @@
   ],
   "table": {
     "title": "Pyreon and React, line by line.",
-    "note": "Numbers from the 5 Nov 2026 record against React 19.3.1. Where React is ahead, the row says so. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
+    "note": "Measured against React 19.3.1: the bundle on 2026-12-24, the row board, the deep tree and memory on 2026-11-26, server rendering, hydration and the TodoMVC shape on 2026-11-05. Where React is ahead, the row says so. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
     "rows": [
       {
         "topic": "Bundle, same keyed-table app (gzip)",

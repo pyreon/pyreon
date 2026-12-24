@@ -46,7 +46,7 @@ export const checked = {
       ],
       "table": {
         "title": "Pyreon and React, line by line.",
-        "note": "Numbers from the 5 Nov 2026 record against React 19.3.1. Where React is ahead, the row says so. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
+        "note": "Measured against React 19.3.1: the bundle on 2026-12-24, the row board, the deep tree and memory on 2026-11-26, server rendering, hydration and the TodoMVC shape on 2026-11-05. Where React is ahead, the row says so. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
         "rows": [
           {
             "topic": "Bundle, same keyed-table app (gzip)",
@@ -486,7 +486,7 @@ export const checked = {
       ],
       "table": {
         "title": "Pyreon and Solid, line by line.",
-        "note": "Solid is the closest relative Pyreon has, and it wins four of the measured rows below. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
+        "note": "Solid is the closest relative Pyreon has, and it wins three of the measured rows below. Synthetic, author-run, Apple M3 Max, real Chromium unless noted. Reproduce: pyreon.dev/docs/benchmarks",
         "rows": [
           {
             "topic": "`renderToString`, 4 scenarios",
@@ -539,7 +539,7 @@ export const checked = {
             "source": "BENCHMARKS.md 2026-12-24 §7"
           },
           {
-            "topic": "Memory of that mounted tree",
+            "topic": "Memory of the mounted deep tree",
             "pyreon": "355.7 / 355.7 KB retained",
             "rival": "207.2 / 206.8 KB in Solid 1.9 (1.72× lighter); Solid 2.0 retains 409.8 KB, more than Pyreon (no confidence interval)",
             "verdict": "rival",

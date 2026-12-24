@@ -20,3 +20,18 @@ describe.each(['react', 'solid', 'svelte', 'vue'])('the chart of /compare/%s', (
     expect(titlesOf(chart(id)).filter((title) => title.includes(' / '))).toEqual([])
   })
 })
+
+describe('the sentence above the comparison table', () => {
+  const daysOf = (text: string) => [...new Set(text.match(/\d{4}-\d{2}-\d{2}/g))].sort()
+  const measured = (id: string) => page(id).table.rows.filter((row) => /BENCHMARKS/.test(row.source ?? ''))
+
+  it('names every day the rows against React were measured on, and no other', () => {
+    expect(daysOf(page('react').table.note ?? '')).toEqual(daysOf(measured('react').map((row) => row.source).join(' ')))
+  })
+
+  it('counts the measured rows Solid wins', () => {
+    const words = ['none', 'one', 'two', 'three', 'four', 'five', 'six']
+    const lost = measured('solid').filter((row) => row.verdict === 'rival').length
+    expect(page('solid').table.note).toContain(`it wins ${words[lost]} of the measured rows`)
+  })
+})
