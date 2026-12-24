@@ -77,7 +77,9 @@ export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './requ
 export { _isPlainRecord } from './mergeable'
 export { _directRunner } from './direct'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
+export { _browserSignal } from './browser-signal'
 export {
+  _b,
   _closeBatch,
   _contentOwner,
   _failBatch,

@@ -47,6 +47,7 @@ import {
   setCurrentScope,
 } from '@pyreon/reactivity'
 import {
+  _b,
   _captureRun,
   _captureOwners,
   _releaseRun,
@@ -71,6 +72,7 @@ import {
   _bindWithAdoption,
   _popPathRoot,
   _pushPathRoot,
+  _expected,
   compiledMismatchPath,
   compiledParentPath,
   warnHydrationMismatch,
@@ -411,10 +413,14 @@ function soleAccessorChild(children: VNodeChild[] | undefined): (() => VNodeChil
  * binding's own first, tracked run — returns that value, replays the recorded
  * reads into the binding's frame (the exact subscriptions a second call would
  * record) and re-homes the captured effects and cleanups there. Later calls
- * run the accessor. Every path below hands `acc` to exactly one binding, so the
+ * run the accessor. Every `adopt` below hands `acc` to exactly one binding, so the
  * captured work always lands somewhere.
+ *
+ * An accessor that read something only the browser knows (`_browserSignal`) differs
+ * from the server's content without a mistake: what `adopt` finds is not reported then.
  */
-function primeAccessor<T>(child: () => T, parent: Node): { initial: T; acc: () => T } {
+function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T, initial: T) => R): R {
+  const before = _b.u
   const reads: SubscriberHost[] = []
   const run: RunCapture = { inner: null, cleanups: null }
   let initial: T
@@ -437,7 +443,13 @@ function primeAccessor<T>(child: () => T, parent: Node): { initial: T; acc: () =
     return child()
   }
 
-  return { initial, acc }
+  const outside = _expected.on
+  if (_b.u !== before) _expected.on = true
+  try {
+    return adopt(acc, initial)
+  } finally {
+    _expected.on = outside
+  }
 }
 
 /**
@@ -456,9 +468,7 @@ function hydrateSoleAccessorChild(
   el: Element,
   path: string,
 ): Cleanup {
-  const primed = primeAccessor(child, el)
-  const { initial } = primed
-  child = primed.acc
+  return primeAccessor(child, el, (child, initial) => {
   const stop = contentEnd(el)
   const first = el.firstChild === stop ? null : el.firstChild
 
@@ -503,17 +513,18 @@ function hydrateSoleAccessorChild(
   // An empty/null initial does NOT imply a text binding — the accessor can yield
   // a VNode on a later flip — so `mountReactive` remains the only correct
   // boundary either way.
-  if (first !== null) return adoptWholeList(primed, el, first, path)
+  if (first !== null) return adoptWholeList(child, initial, el, first, path)
 
   // SSR rendered nothing into the element — no region to adopt.
   return mountOverEmpty(child, el, stop, path)
+  })
 }
 
 /** Adopt all of `parent`'s own content, `first` and on, for an accessor: with a close marker in place of the elided one. */
-function adoptWholeList(primed: ReturnType<typeof primeAccessor<VNodeChild>>, parent: Node, first: ChildNode, path: string): Cleanup {
+function adoptWholeList(child: () => VNodeChild, initial: VNodeChild, parent: Node, first: ChildNode, path: string): Cleanup {
   const end = document.createComment('pyreon')
   parent.insertBefore(end, contentEnd(parent))
-  const cleanup = adoptReactiveRange(primed.acc, primed.initial, parent, first, end, path)
+  const cleanup = adoptReactiveRange(child, initial, parent, first, end, path)
   end.remove()
 
   return cleanup
@@ -881,9 +892,8 @@ function hydrateReactiveChild(
   const boundary = (child as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary !== undefined) adoptServerFallback(boundary, open)
   if (!open || !end) return hydrateUnmarked(child, domNode, parent, anchor, path)
-  const primed = primeAccessor(child, parent)
-  const { initial } = primed
-  child = primed.acc
+
+  return primeAccessor(child, parent, (child, initial) => {
 
   // Range-marked accessor output: the SSR renderer wraps every function child's
   // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —
@@ -949,6 +959,7 @@ function hydrateReactiveChild(
   const marker = insertMarker(parent, open, 'pyreon')
 
   return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
+  })
 }
 
 /**
@@ -963,9 +974,7 @@ function hydrateUnmarked(
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
-  const primed = primeAccessor(child, parent)
-  const { initial } = primed
-  child = primed.acc
+  return primeAccessor(child, parent, (child, initial) => {
   if (initial == null || typeof initial === 'boolean') {
     const marker = insertMarker(parent, domNode ?? anchor, 'pyreon')
     const cleanup = mountReactive(child, parent, marker, mountOwned)
@@ -989,6 +998,7 @@ function hydrateUnmarked(
   // `<Provider>{props.children}</Provider>` on the other). See
   // `adoptUnmarkedRange`.
   return adoptUnmarkedRange(child, domNode, parent, anchor, path)
+  })
 }
 
 /**
@@ -1525,18 +1535,19 @@ function hydrateWholeList(
   const stop = contentEnd(parent)
   const first = parent.firstChild === stop ? null : parent.firstChild
   if (typeof children === 'function') {
-    // SSR rendered nothing into the slot, so there is no region to adopt —
-    // install the boundary a cold mount would have built, at the end of the
-    // (empty) child list.
-    if (first === null) {
-      return mountOverEmpty(children as () => VNodeChild, parent, stop, slotPath)
-    }
-    // Synthesize the close SSR elided so the shared adoption core runs on
-    // exactly the shape it gets for a marked range — including the removal
-    // contract, which a direct `hydrateChild` call does NOT carry: its
-    // cleanups dispose bindings only, so the server nodes would survive every
-    // future flip and the region would DUPLICATE on the first re-render.
-    return adoptWholeList(primeAccessor(children as () => VNodeChild, parent), parent, first, slotPath)
+    return primeAccessor(children as () => VNodeChild, parent, (child, initial) =>
+      // SSR rendered nothing into the slot, so there is no region to adopt —
+      // install the boundary a cold mount would have built, at the end of the
+      // (empty) child list.
+      first === null
+        ? mountOverEmpty(child, parent, stop, slotPath)
+        : // Synthesize the close SSR elided so the shared adoption core runs on
+          // exactly the shape it gets for a marked range — including the removal
+          // contract, which a direct `hydrateChild` call does NOT carry: its
+          // cleanups dispose bindings only, so the server nodes would survive every
+          // future flip and the region would DUPLICATE on the first re-render.
+          adoptWholeList(child, initial, parent, first, slotPath),
+    )
   }
   // A literal (non-accessor) value installs no reactive boundary, so it is
   // walked against the region directly — there is no later render whose
