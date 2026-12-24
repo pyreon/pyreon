@@ -1,4 +1,4 @@
-import { breakpoints, color, font, gradient, layout, motion, navMedia, radius, text, touch, weight, z, type ColorKey } from '../theme'
+import { breakpoints, color, font, gradient, layout, motion, navMedia, radius, space, text, touch, weight, z, type ColorKey } from '../theme'
 import { SCALE_VARS_CSS } from '../theme-vars'
 import { C } from './classes'
 
@@ -31,6 +31,17 @@ const vars = (mode: 'dark' | 'light') =>
 const focus = `outline:2px solid ${v('focus')};outline-offset:2px;`
 const reset = 'margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;'
 
+/**
+ * A checklist (`- [x]`) in Markdown, on the blog and in the docs: the box hangs where the bullet would be, level
+ * with the first line of its text. The class names are zero-content's. High contrast mode keeps the system's box.
+ */
+const taskBox = ':is(.task-list-item,.task-list-item>p)>label>input'
+const CHECKLIST_CSS = `.task-list-item{position:relative;list-style:none}
+${taskBox}{position:absolute;top:calc((1lh - ${space[200]}px)/2);right:100%;margin:0 ${space[75]}px 0 0;font:inherit}
+@media not (forced-colors:active){${taskBox}{appearance:none;width:${space[200]}px;height:${space[200]}px;border:1px solid ${v('lineHover')};border-radius:${radius.small}px;background:${v('well')}}
+${taskBox}:checked{border-color:${v('accent')};background:${v('accent')}}
+${taskBox}:checked::before{content:'';position:absolute;inset:${space[25]}px;background:${v('solidText')};clip-path:polygon(9% 48%,24% 34%,41% 53%,77% 13%,92% 27%,42% 82%)}}`
+
 export const SITE_CSS_KEY = 'pyreon-site-islands-v1'
 
 export const SITE_CSS = `@layer site{
@@ -43,6 +54,7 @@ body{margin:0}
 :where(h1,h2,h3,h4,summary,figcaption){text-wrap-style:balance}
 :where(p,li,dd,blockquote){text-wrap-style:pretty}
 :where([data-caveat]){text-wrap-style:balance}
+${CHECKLIST_CSS}
 :where(#site-main [id]):not(:where(.dx *)){scroll-margin-top:${layout.anchorOffset}px}
 .${C.srOnly}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 
