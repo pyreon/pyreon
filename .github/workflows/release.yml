@@ -445,7 +445,7 @@ jobs:
                 exit 1
               fi
               if [ "$runs" = 0 ]; then
-                echo "::error title=$version is not released::npm does not have all its platform packages, and no run publishes them. Re-run the failed jobs of the Release Native Binaries run of v$version. If there is none, start it: gh workflow run release-native.yml --ref v$version -f ref=v$version -f publish=true"
+                echo "::error title=$version is not released::npm does not have all its platform packages, and no run publishes them. Re-run the failed jobs of the Release Native Binaries run of v$version. If there is none, start it: gh workflow run release-native.yml --ref v$version -f ref=v$version -f publish=true. If this version can never pass, merge the fix with a changeset: the next version replaces it."
                 exit 1
               fi
               echo "::notice title=$version waits for its platform packages::Nothing is published before npm has all of them. The Release Native Binaries run of v$version is under way and starts this workflow again."

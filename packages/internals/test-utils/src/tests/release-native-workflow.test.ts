@@ -182,8 +182,8 @@ describe('release-native.yml — the two publish jobs', () => {
     const steps = jobs.publish!.steps
     const at = steps.findIndex((s) => s.name === 'Refuse anything but the tag of the version')
 
-    /** Runs the step in a checkout of version 1.2.3 at `HEAD`; `origin` is what `git ls-remote` prints for the tag. */
-    function refuses(ref: string, origin: string): boolean {
+    /** Runs the step in a checkout of version 1.2.3 at `HEAD`; `origin` is what `git ls-remote` prints for the tag, or nothing when it fails. */
+    function answer(ref: string, origin: string | undefined): string {
       const dir = mkdtempSync(join(tmpdir(), 'pyreon-release-ref-'))
       try {
         const write = (file: string, text: string): void => {
@@ -192,16 +192,21 @@ describe('release-native.yml — the two publish jobs', () => {
           if (file.startsWith('bin/')) chmodSync(join(dir, file), 0o755)
         }
         write('packages/core/compiler/npm/linux-x64-gnu/package.json', '{ "version": "1.2.3" }')
-        write('origin', origin)
+        if (origin !== undefined) write('origin', origin)
         write('bin/git', `#!/bin/sh\ncase "$*" in 'rev-parse HEAD') echo ${HEAD};; 'ls-remote origin refs/tags/v1.2.3 refs/tags/v1.2.3^{}') cat origin;; *) exit 9;; esac\n`)
         const script = each(jobs.publish!, steps[at]!.run!)[0]!
         const r = spawnSync('bash', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, REF: ref } })
-        if (r.status !== 0) expect(r.stdout, r.stderr).toMatch(/^::error title=Nothing is published::.* is not the tag v1\.2\.3\./)
 
-        return r.status !== 0
+        return r.status === 0 ? 'publishes' : r.stdout.trim()
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
+    }
+    function refuses(ref: string, origin: string): boolean {
+      const said = answer(ref, origin)
+      if (said !== 'publishes') expect(said).toMatch(/^::error title=Nothing is published::.* is not the tag v1\.2\.3\./)
+
+      return said !== 'publishes'
     }
     const tagOn = (commit: string) => `${commit}\trefs/tags/v1.2.3\n`
 
@@ -224,6 +229,10 @@ describe('release-native.yml — the two publish jobs', () => {
     it('refuses a tag that origin does not have, or has on another commit', () => {
       expect(refuses('v1.2.3', '')).toBe(true)
       expect(refuses('v1.2.3', tagOn(OTHER))).toBe(true)
+    })
+
+    it('says so when GitHub does not answer, and publishes nothing', () => {
+      expect(answer('v1.2.3', undefined)).toMatch(/^::error title=GitHub gave no answer::[^\n]*nothing is published/)
     })
   })
 

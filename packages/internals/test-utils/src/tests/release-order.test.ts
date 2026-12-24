@@ -461,6 +461,7 @@ describe('the workflows', () => {
         const r = detect({ platforms: 1, builds })
         expect(r).toMatchObject({ code: 1, outputs: {} })
         expect(r.out).toContain('::error title=1.2.3 is not released::')
+        expect(r.out).toContain('merge the fix with a changeset')
       }
     })
 

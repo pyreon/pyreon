@@ -340,8 +340,12 @@ jobs:
           REF: ${{ inputs.ref || github.ref }}
         run: |
           VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          if ! TAGS=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}"); then
+            echo "::error title=GitHub gave no answer::It is unknown whether this commit has the tag v$VERSION, so nothing is published. Re-run this job."
+            exit 1
+          fi
           # An annotated tag has a second line with its commit.
-          TAGGED=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" | tail -n 1 | cut -f 1)
+          TAGGED=$(printf '%s\n' "$TAGS" | tail -n 1 | cut -f 1)
           if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
             echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
             exit 1
@@ -488,8 +492,12 @@ jobs:
           REF: ${{ inputs.ref || github.ref }}
         run: |
           VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          if ! TAGS=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}"); then
+            echo "::error title=GitHub gave no answer::It is unknown whether this commit has the tag v$VERSION, so nothing is published. Re-run this job."
+            exit 1
+          fi
           # An annotated tag has a second line with its commit.
-          TAGGED=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" | tail -n 1 | cut -f 1)
+          TAGGED=$(printf '%s\n' "$TAGS" | tail -n 1 | cut -f 1)
           if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
             echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
             exit 1
