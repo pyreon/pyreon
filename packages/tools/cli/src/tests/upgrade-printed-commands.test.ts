@@ -148,7 +148,9 @@ describe('a printed upgrade command does what it says', () => {
   it('the upgrade guide, for versions that are raised already', async () => {
     const guide = readFileSync(join(import.meta.dirname, '../../../../../docs/src/content/docs/upgrading-to-v1.md'), 'utf8')
     const section = guide.split('### The versions are raised already\n')[1]!.split('\n## ')[0]!
-    const commands = commandsIn(section)
+    // The page fills in the released version (docs/vite-plugins/released-version.ts).
+    expect(section).toContain(' --to {{@version}} ')
+    const commands = commandsIn(section.replaceAll('{{@version}}', newestKnown('0.59.0')))
     expect(commands).toHaveLength(1)
     goBack()
     await runPrinted(commands[0]!)

@@ -19,6 +19,7 @@ import publishLlmsTxt from './vite-plugins/publish-llms-txt'
 import { blogBench, blogPlanned } from './vite-plugins/blog'
 import channelGate from './vite-plugins/channel-gate'
 import derivedCounts from './vite-plugins/derived-counts'
+import releasedVersion from './vite-plugins/released-version'
 
 // Pyreon-native docs site, powered by @pyreon/zero + @pyreon/zero-content.
 //
@@ -69,6 +70,8 @@ export default defineConfig({
     blogBench({ moreLabel: blogCopy.bench.more }),
     // virtual:pyreon-blog-planned — the scheduled posts "Up next" lists.
     blogPlanned({ benchMoreLabel: blogCopy.bench.more }),
+    // `{{@version}}` in a docs page → the released version, before content() compiles it.
+    releasedVersion(),
     content({
       highlighter: {
         themes: { light: pyreonSyntaxLight, dark: pyreonSyntaxDark },

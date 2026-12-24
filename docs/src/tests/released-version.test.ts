@@ -1,0 +1,71 @@
+/**
+ * `{{@version}}` in a docs page is the released version (vite-plugins/released-version.ts), so the commands of the upgrade
+ * chapter go to the newest patch without an edit per release.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import releasedVersion, { fillVersions, releasesIn } from '../../vite-plugins/released-version'
+
+const REPO = resolve(import.meta.dirname, '../../..')
+const DOCS = join(REPO, 'docs/src/content/docs')
+const RELEASES = releasesIn(readFileSync(join(REPO, 'packages/tools/cli/CHANGELOG.md'), 'utf8'))
+const CHANGELOG = '# @pyreon/cli\n\n## 1.0.0-rc.0\n\n## 0.61.0\n\n### Minor Changes\n\n- ## 9.9.9\n\n## 0.60.2\n\n## 0.60.1\n\n## 0.6.4\n'
+
+/** The code blocks of a page, as they stand between their fences. */
+const codeIn = (page: string): string => [...page.matchAll(/^( *)```.*\n([\s\S]*?)^\1```$/gm)].map((m) => m[2]).join('\n')
+
+describe('the released version', () => {
+  it('is the newest release, and never a pre-release', () => {
+    expect(releasesIn(CHANGELOG)).toEqual(['0.61.0', '0.60.2', '0.60.1', '0.6.4'])
+    expect(fillVersions('--to {{@version}} --exact', releasesIn(CHANGELOG), 'a.md')).toBe('--to 0.61.0 --exact')
+  })
+
+  it('is the newest one of a line that is named', () => {
+    expect(fillVersions('{{@version:0.60}} {{@version:0.6}}', releasesIn(CHANGELOG), 'a.md')).toBe('0.60.2 0.6.4')
+  })
+
+  it('stops the build for a line without a release and for a marker it does not know', () => {
+    expect(() => fillVersions('{{@version:0.62}}', releasesIn(CHANGELOG), 'a.md')).toThrow(/a\.md: "\{\{@version:0\.62\}\}" has no release/)
+    expect(() => fillVersions('{{@version}}', [], 'a.md')).toThrow(/has no release/)
+    expect(() => fillVersions('{{@versoin}}', releasesIn(CHANGELOG), 'a.md')).toThrow(/malformed/)
+  })
+
+  it('is the version of the packages in this repository, outside a release candidate', () => {
+    const { version } = JSON.parse(readFileSync(join(REPO, 'packages/tools/cli/package.json'), 'utf8')) as { version: string }
+    if (version.includes('-')) expect(RELEASES).not.toContain(version)
+    else expect(RELEASES[0]).toBe(version)
+  })
+
+  it('is filled into the pages of the docs, and nothing else is touched', () => {
+    const plugin = releasedVersion(() => CHANGELOG)
+    const transform = (code: string, id: string) => (plugin.transform as unknown as (c: string, i: string) => { code: string } | null)(code, id)
+    expect(transform('{{@version}}', '/r/docs/src/content/docs/a.md?v=1')?.code).toBe('0.61.0')
+    expect(transform('{{ count }}', '/r/docs/src/content/docs/a.md')).toBeNull()
+    expect(transform('{{@version}}', '/r/docs/src/content/blog/a.md')).toBeNull()
+  })
+})
+
+describe('the pages', () => {
+  it('have the marker in code blocks only, and every one has a release', () => {
+    let used = 0
+    for (const file of readdirSync(DOCS, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.md'))) {
+      const page = readFileSync(join(DOCS, file), 'utf8')
+      const count = (text: string): number => text.split('{{@').length - 1
+      if (count(page) === 0) continue
+      used += count(page)
+      expect(count(codeIn(page)), `${file}: markers in code blocks`).toBe(count(page))
+      expect(fillVersions(page, RELEASES, file)).not.toContain('{{@')
+    }
+    expect(used).toBeGreaterThan(0)
+  })
+
+  it('the upgrade chapter: the way for everybody goes to the newest release, a chapter from 0.60 on to the newest of its line', () => {
+    const [general, ...chapters] = readFileSync(join(DOCS, 'upgrading-to-v1.md'), 'utf8').split(/^## Upgrading from \S+ to /m)
+    const targets = (text: string): Set<string> => new Set([...text.matchAll(/npx @pyreon\/cli@latest upgrade --to (\S+)/g)].map((m) => m[1]!))
+    expect(targets(general!)).toEqual(new Set(['{{@version}}']))
+    const newer = chapters.filter((chapter) => !/^0\.5\d/.test(chapter))
+    expect(newer.length).toBeGreaterThan(0)
+    for (const chapter of newer) expect(targets(chapter)).toEqual(new Set([`{{@version:${chapter.split('\n')[0]}}}`]))
+  })
+})

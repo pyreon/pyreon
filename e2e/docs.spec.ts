@@ -295,6 +295,14 @@ test.describe('docs rendering', () => {
     expect(errors).toEqual([])
   })
 
+  test('the upgrade commands name a released version', async ({ page }) => {
+    await page.goto('/docs/upgrading-to-v1')
+    const commands = page.locator('main pre', { hasText: 'npx @pyreon/cli@latest upgrade' })
+    expect(await commands.count()).toBeGreaterThan(2)
+    for (const text of await commands.allTextContents()) expect(text).toMatch(/upgrade --to \d+\.\d+\.\d+ --exact/)
+    await expect(page.locator('main')).not.toContainText('{{@')
+  })
+
   test('the TOC scroll-spy marks the section in view', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/docs/reactivity-rules')
