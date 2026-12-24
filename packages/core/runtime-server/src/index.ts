@@ -5108,6 +5108,9 @@ function normalizeStyle(value: unknown): string {
     const proto = Object.getPrototypeOf(value)
     if (proto === Object.prototype || proto === null) {
       return Object.entries(value)
+        // Not set, as in the browser. Written out, `null` is a value for a custom property (no fallback of
+        // `var()` applies) and a name for `font-family`, `animation-name` and others.
+        .filter(([, v]) => v != null && v !== '' && typeof v !== 'boolean')
         // Custom properties (`--x`) are case-sensitive and MUST pass through
         // verbatim — kebab-casing corrupts the name. Mirrors the client
         // `applyStyleProp` guard; without it SSR and the client disagree on any
