@@ -250,8 +250,9 @@ test.describe('stat blocks and badges', () => {
           label: (head.textContent ?? '').trim().slice(0, 40),
           inset: Math.round(head.getBoundingClientRect().left - box.left),
           edges,
-          html: leafTexts('span, h3, p'),
-          drawn: leafTexts('svg text'),
+          // The rows of the list are the bars of the chart as text (kit/bars.tsx). Its footnotes are printed lines.
+          html: leafTexts('span:not([data-bars] li span), h3, p'),
+          drawn: leafTexts('svg text, [data-bars] li span'),
           artOverflow: art ? art.scrollWidth - art.clientWidth : 0,
           svgTextOut,
         }
