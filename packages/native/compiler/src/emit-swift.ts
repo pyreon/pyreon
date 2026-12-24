@@ -3409,13 +3409,11 @@ function swiftArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep = 
   return `${v}.map { ${swiftElementText(t.element, '$0')} }.joined(separator: ${sep})`
 }
 
-/** Whether a `+` joins text: one side is a string, or an enum (a string on the web). */
-function isTextPlus(e: ExprIR): e is Extract<ExprIR, { kind: 'binary' }> {
-  return (
-    e.kind === 'binary' &&
-    e.op === '+' &&
-    [e.left, e.right].some((side) => inferType(side, _activeInferCtx).kind === 'string' || enumTypeOfExpr(side) !== undefined)
-  )
+type BinaryIR = Extract<ExprIR, { kind: 'binary' }>
+
+/** Whether it is a `+` that joins text: one side is a string, or an enum (a string on the web). */
+function isTextPlus(e: BinaryIR): boolean {
+  return e.op === '+' && [e.left, e.right].some((side) => inferType(side, _activeInferCtx).kind === 'string' || enumTypeOfExpr(side) !== undefined)
 }
 
 /** An operand of a text `+` as Swift text. */
@@ -3444,10 +3442,10 @@ function swiftTextPart(sub: ExprIR, emitted: string): string {
  * (or many calls) its type checker gives up: "unable to type-check this expression in reasonable time" (Swift 6.1).
  * Such a chain is one call, whose arguments are solved one by one.
  */
-function swiftTextChain(e: Extract<ExprIR, { kind: 'binary' }>, indent: number): string {
+function swiftTextChain(e: BinaryIR, indent: number): string {
   const parts: ExprIR[] = [e.right]
   let first = e.left
-  while (isTextPlus(first)) {
+  while (first.kind === 'binary' && isTextPlus(first)) {
     parts.unshift(first.right)
     first = first.left
   }
