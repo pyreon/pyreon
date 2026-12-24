@@ -278,7 +278,7 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
       kind: 'function',
       signature: 'trackSelectOptions(): void',
       summary:
-        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
+        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
       example: `import { h, For } from "@pyreon/core"
 import { signal } from "@pyreon/reactivity"
 import { mount, trackSelectOptions } from "@pyreon/runtime-dom"

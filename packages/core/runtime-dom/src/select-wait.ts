@@ -1,5 +1,19 @@
-import { _setSelectWaitHook } from './props'
+import { WRITTEN_CHECKED } from '@pyreon/core/internal'
+import { _setSelectWaitHook, DEFAULT_VALUE_INIT } from './props'
+import { _isHydrationActive } from './template'
 import { setValueWait } from './value-wait'
+
+/**
+ * The option of the first value gets `selected`, as in the markup of a server
+ * and as `checked` does it for a box: `form.reset()` brings it back. Later
+ * values only change what is selected. An option with a `selected` of its own
+ * keeps that.
+ */
+function markDefault(sel: HTMLSelectElement): void {
+  // None: an empty value is also what a select without a choice has.
+  const option = sel.options[sel.selectedIndex]
+  if (option && !(WRITTEN_CHECKED in option)) option.toggleAttribute('selected', true)
+}
 
 /**
  * `<select value>` whose matching option does not exist yet (#4820).
@@ -16,13 +30,25 @@ import { setValueWait } from './value-wait'
  */
 function waitForOption(sel: HTMLSelectElement, value: unknown): void {
   setValueWait(sel)
-  if (value == null || sel.multiple || sel.value === (value = String(value))) return
+  if (value == null) return
+  value = String(value)
+  const isFirst = !(DEFAULT_VALUE_INIT in sel)
+  ;(sel as unknown as Record<symbol, unknown>)[DEFAULT_VALUE_INIT] = true
+  if (sel.value === value) {
+    // The server marked the options of an adopted select.
+    if (isFirst && !(_isHydrationActive() && sel.querySelector('[selected]'))) markDefault(sel)
+    return
+  }
+  if (sel.multiple) return
   const observer = new MutationObserver(() => {
     const prev = sel.selectedIndex
     sel.value = value as string
     // Still no such option: keep what the browser selected.
-    if (sel.value === value) setValueWait(sel)
-    else sel.selectedIndex = prev
+    if (sel.value !== value) sel.selectedIndex = prev
+    else {
+      setValueWait(sel)
+      if (isFirst) markDefault(sel)
+    }
   })
   observer.observe(sel, { childList: true, subtree: true })
   setValueWait(sel, observer)
