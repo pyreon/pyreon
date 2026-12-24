@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { dependencyMatches, dependencyNames, packageDir, readPackageJson, treeMatches } from '../project-files'
+import { dependencyMatches, dependencyNames, findInDependencies, packageDir, readPackageJson, treeMatches } from '../project-files'
 
 // A wrong "no" of these searches leaves code out of an app that needs it, so
 // each doubt has a test that it answers `true`, and each `false` a test that
@@ -142,6 +142,27 @@ describe('packageDir', () => {
     symlinkSync(join(root, 'store/lib'), join(root, 'app/node_modules/lib'))
 
     expect(packageDir('lib', join(root, 'app'))).toBe(join(root, 'store/lib'))
+  })
+})
+
+describe('findInDependencies', () => {
+  it('tells of a dependency that is not installed, but not of one that need not be', () => {
+    write({
+      'package.json': {
+        dependencies: { 'pyreon-is-missing': '1', 'pyreon-not-for-this-system': '1' },
+        optionalDependencies: { 'pyreon-not-for-this-system': '1' },
+        peerDependencies: { 'pyreon-is-not-used': '1' },
+      },
+    })
+    const found: (string | null)[] = []
+
+    findInDependencies(root, () => false, (each) => {
+      found.push(each && each.dir)
+
+      return false
+    })
+
+    expect(found).toEqual([root, null])
   })
 })
 
