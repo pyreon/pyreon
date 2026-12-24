@@ -381,7 +381,7 @@ If a package of yours keeps a real build for the Bun runtime under `bun`, one th
 }
 ```
 
-Then `bun` is a choice of the runtime and not the source: a server that runs in Node takes the file for Node, and one that runs in Bun takes the one for Bun. The names that your app gives itself in the `imports` of its own `package.json`, such as `#db`, always choose by runtime.
+Then `bun` is a choice of the runtime and not the source: a server that runs in Node takes the file for Node, and one that runs in Bun takes the one for Bun. The names that a package gives itself in `imports` work in the same way, for example `"#driver": { "bun": "bun:sqlite", "node": "better-sqlite3" }`. The package that is itself the root of the build is never read with `bun` under such a name, with or without a `node` beside it, even if it is a library.
 
 When a package names a file under `bun` that does not exist, the app gets the built file, and the plugin warns with the path.
 

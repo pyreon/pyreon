@@ -58,7 +58,11 @@ beforeAll(() => {
     'deep/index.ts': `export { text } from 'needed'\n`,
     'deep/node_modules/needed/package.json': manifest('needed', { exports: './index.js' }),
     'deep/node_modules/needed/index.js': says('needed: import'),
-    'typo/package.json': manifest('@acme/typo', { exports: { bun: './src/indx.ts', import: './dist/index.js' } }),
+    // Neither the pattern nor the name of another package is a file that is missing.
+    'typo/package.json': manifest('@acme/typo', {
+      exports: { '.': { bun: './src/indx.ts', import: './dist/index.js' }, './more/*': { bun: './more/*.ts', import: './dist/*.js' } },
+      imports: { '#driver': { bun: 'bun:sqlite', default: 'two-runtimes' } },
+    }),
     'typo/dist/index.js': says('typo: dist'),
     // `bun` is a choice of the runtime for all but `./part`, where it is the source.
     'runtimes/package.json': manifest('@acme/runtimes', {
@@ -69,20 +73,32 @@ beforeAll(() => {
         './only-node': { bun: './not-built.js', node: './src/index.node.js' },
       },
       imports: {
-        '#db': { import: { bun: './src/db.bun.js', node: './src/db.node.js', browser: './src/db.browser.js' } },
+        '#db': { import: { bun: './own/db.bun.js', node: './own/db.node.js', browser: './own/db.browser.js' } },
+        '#local': { bun: '@acme/built', default: './own/local.js' },
+        '#driver': { bun: 'bun:sqlite', node: 'two-runtimes', browser: './own/local.js' },
+        '#store': { bun: '@acme/built', node: '@acme/unbuilt', browser: '@acme/two' },
         '#same': '@acme/runtimes',
-        '#other': { bun: 'only-bun', default: '@acme/two' },
+        '#own/*': { bun: './own/*.bun.js', node: './own/*.node.js', browser: './own/*.browser.js' },
+        '#own/part': { bun: './own/part.js', import: './dist/part.js' },
+        '#shop/*': { bun: '@acme/wild/*', default: '@acme/built/*' },
       },
     }),
+    'runtimes/node_modules/two-runtimes/package.json': manifest('two-runtimes', { exports: { bun: './bun.js', node: './node.js' } }),
+    'runtimes/node_modules/two-runtimes/node.js': says('two-runtimes: node'),
+    // It gets a file for Node while the dev server runs.
+    'splits/package.json': manifest('@acme/splits', { exports: { bun: './bun.js', default: './node.js' } }),
+    'splits/bun.js': says('splits: bun'),
+    'splits/node.js': says('splits: node'),
+    'splits/other.js': says('splits: other'),
     ...Object.fromEntries(
-      ['src/index.bun', 'src/index.node', 'src/index.browser', 'src/db.bun', 'src/db.node', 'src/db.browser', 'src/part', 'dist/part', 'src/work', 'dist/work'].map(
+      ['src/index.bun', 'src/index.node', 'src/index.browser', 'own/db.bun', 'own/db.node', 'own/db.browser', 'own/local', 'own/part', 'src/part', 'dist/part', 'src/work', 'dist/work'].map(
         (name) => [`runtimes/${name}.js`, says(name.replace(/.*\/(\w+)\.?/, '$1: '))],
       ),
     ),
   })
   write(app, {
     'package.json': manifest('app', {
-      imports: { '#db': { bun: './db.bun.js', node: './db.node.js', default: './db.browser.js' }, '#log': { bun: './log.bun.js', default: './log.js' } },
+      imports: { '#db': { bun: './db.bun.js', node: './db.node.js', default: './db.browser.js' }, '#log': { bun: './log.bun.js', default: './log.js' }, '#shop': '@acme/unbuilt', '#shop/*': '@acme/built/*' },
     }),
     ...Object.fromEntries(['db.bun', 'db.node', 'db.browser', 'log.bun', 'log'].map((name) => [`${name}.js`, says(name)])),
     'typo.js': `import { text as a } from '@acme/typo'\nimport { text as b } from './typo-again.js'\nimport { text as c } from '@acme/runtimes/only-node'\nconsole.log(a, b, c)\n`,
@@ -128,7 +144,9 @@ beforeAll(() => {
     'page.js': `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })\n`,
   })
   mkdirSync(join(app, 'node_modules/@acme'))
-  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep', 'moved', 'typo', 'runtimes']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep', 'moved', 'typo', 'runtimes', 'splits']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  mkdirSync(join(linked, 'runtimes/node_modules/@acme'))
+  for (const name of ['built', 'unbuilt', 'two']) symlinkSync(join(linked, name), join(linked, 'runtimes/node_modules/@acme', name), 'dir')
   symlinkSync(join(linked, 'own'), join(app, 'node_modules/own'), 'dir')
 })
 
@@ -418,22 +436,48 @@ describe('`bun` as the choice of a runtime', () => {
       await use(async (id, from) => (await ssr.pluginContainer.resolveId(id, from))?.id, 'node')
     })
 
+  const inside = join(linked, 'runtimes/src/work.js')
+  const main = join(app, 'main.js')
+
   it('is no source of a linked package: a `node` beside it says so', async () => {
-    const [main, inside] = [join(app, 'main.js'), join(linked, 'runtimes/src/work.js')]
     await onBothSides(async (fileOf, runtime) => {
       expect(await fileOf('@acme/runtimes', main)).toBe(join(linked, `runtimes/src/index.${runtime}.js`))
       expect(await fileOf('@acme/runtimes/work', main)).toBe(join(linked, 'runtimes/dist/work.js'))
-      expect(await fileOf('#db', inside)).toBe(join(linked, `runtimes/src/db.${runtime}.js`))
-      expect(await fileOf('#same', inside)).toBe(join(linked, `runtimes/src/index.${runtime}.js`))
+      expect(await fileOf('#db', inside)).toBe(join(linked, `runtimes/own/db.${runtime}.js`))
+      expect(await fileOf('#own/db', inside)).toBe(join(linked, `runtimes/own/db.${runtime}.js`))
       // The name of its own counts, not the pattern that fits too.
       expect(await fileOf('@acme/runtimes/part', main)).toBe(join(linked, 'runtimes/src/part.js'))
+      expect(await fileOf('#own/part', inside)).toBe(join(linked, 'runtimes/own/part.js'))
+    })
+  })
+
+  it('nor is it under a name that leads to another package: that one gives its own source, if it is linked', async () => {
+    await onBothSides(async (fileOf, runtime) => {
+      expect(await fileOf('#driver', inside)).toBe(join(linked, runtime === 'node' ? 'runtimes/node_modules/two-runtimes/node.js' : 'runtimes/own/local.js'))
+      expect(await fileOf('#store', inside)).toBe(join(linked, runtime === 'node' ? 'unbuilt/src/index.ts' : 'two/src/index.ts'))
+      expect(await fileOf('#same', inside)).toBe(join(linked, `runtimes/src/index.${runtime}.js`))
+      expect(await fileOf('#local', inside)).toBe(join(linked, 'runtimes/own/local.js'))
+      expect(await fileOf('#shop/part', inside)).toBe(join(linked, 'built/src/part.ts'))
+      expect(await fileOf('#shop', main)).toBe(join(linked, 'unbuilt/src/index.ts'))
+      expect(await fileOf('#shop/part', main)).toBe(join(linked, 'built/src/part.ts'))
     })
   })
 
   it('is no source of the app, which is not a linked package', async () => {
     await onBothSides(async (fileOf, runtime) => {
-      expect(await fileOf('#db', join(app, 'main.js'))).toBe(join(app, `db.${runtime}.js`))
-      expect(await fileOf('#log', join(app, 'main.js'))).toBe(join(app, 'log.js'))
+      expect(await fileOf('#db', main)).toBe(join(app, `db.${runtime}.js`))
+      expect(await fileOf('#log', main)).toBe(join(app, 'log.js'))
+    })
+  })
+
+  it('is one from the moment that the dev server sees the `node` beside it', async () => {
+    const watch = { ignored: ['**'] }
+    await dev(app, { server: { middlewareMode: true, hmr: false, ws: false, watch } }, async ({ environments: { client, ssr } }) => {
+      const files = async () => Promise.all([client, ssr].map(async ({ pluginContainer }) => (await pluginContainer.resolveId('@acme/splits', main))?.id))
+      expect(await files()).toEqual([join(linked, 'splits/bun.js'), join(linked, 'splits/bun.js')])
+      write(linked, { 'splits/package.json': manifest('@acme/splits', { exports: { bun: './bun.js', node: './node.js', default: './other.js' } }) })
+      for (const { pluginContainer } of [client, ssr]) await pluginContainer.watchChange(join(linked, 'splits/package.json'), { event: 'update' })
+      expect(await files()).not.toContain(join(linked, 'splits/bun.js'))
     })
   })
 
