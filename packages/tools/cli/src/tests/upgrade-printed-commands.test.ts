@@ -154,7 +154,7 @@ describe('a printed upgrade command does what it says', () => {
     const section = guide.split('### The versions are raised already\n')[1]!.split('\n## ')[0]!
     // The page fills in the released version (docs/vite-plugins/released-version.ts).
     expect(section).toContain(' --to {{@version}} ')
-    const commands = commandsIn(section.replaceAll('{{@version}}', newestKnown('0.59.0')))
+    const commands = commandsIn(section.replaceAll('{{@version}}', NEWEST))
     expect(commands).toHaveLength(1)
     goBack()
     await runPrinted(commands[0]!)
