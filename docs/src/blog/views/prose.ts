@@ -37,6 +37,7 @@ const css = (m: ModeFn): string => `
   & ul, & ol { margin: 0 0 22px; padding-left: 24px; }
   & li { margin-bottom: 10px; padding-left: 4px; }
   & li > p { margin-bottom: 10px; }
+  & li > ul, & li > ol { margin: ${space[125]}px 0 0; }
   & li::marker { color: ${tone(m, 'accent')}; }
 
   & blockquote { margin: 30px 0; padding: 2px 0 2px 22px; border-left: 3px solid ${tone(m, 'line2')}; color: ${tone(m, 'mist')}; font-size: 16px; line-height: 1.65; }

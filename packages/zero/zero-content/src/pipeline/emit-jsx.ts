@@ -246,8 +246,6 @@ async function emitNode(
       return emitLink(node as Link, headings, opts)
     case 'list':
       return emitList(node as List, headings, opts)
-    case 'listItem':
-      return emitListItem(node as ListItem, headings, opts)
     case 'blockquote':
       return emitBlockquote(node as Blockquote, headings, opts)
     case 'thematicBreak':
@@ -256,15 +254,18 @@ async function emitNode(
       return emitImage(node as MdastImage, opts)
     case 'break':
       return '<br />'
+    // `[ref]: /url` names an address for other links and writes nothing itself.
+    case 'definition':
+      return ''
     case 'html': {
-      // Raw HTML — comes from our own remark plugins (callout +
-      // codegroup wrappers) OR rare hand-written HTML in markdown.
+      // Raw HTML — comes from our own codegroup plugin (its
+      // wrapper) OR rare hand-written HTML in markdown.
       // First-party content; pass through verbatim. Output is JSX so
       // tag-shaped content parses natively.
       const value = (node as { value: string }).value
       // Detect PascalCase JSX component references inside the raw
       // value (e.g. `<CodeGroup labels={...}>` emitted by the
-      // codegroup plugin, `<Callout type="tip">` by callout) and
+      // codegroup plugin) and
       // register them via `mdxComponentRef` so the upstream emit
       // pipeline adds the matching imports. Without this, the docs
       // page compiles JSX that references `CodeGroup` as a free
@@ -358,9 +359,10 @@ async function emitNode(
       return `<div class="table-scroll"><table>${head}${body}</table></div>`
     }
     // `tableRow` / `tableCell` are only valid as children of `table`
-    // and consumed inside the `table` case above. If the walker hits
-    // one standalone (malformed AST), fall through to the default
-    // unhandled-node branch so the issue is loud, not silent.
+    // and consumed inside the `table` case above, and `listItem` only as
+    // a child of `list` (`emitList`, which knows whether it is tight). If
+    // the walker hits one standalone (malformed AST), fall through to the
+    // default unhandled-node branch so the issue is loud, not silent.
     // ─── PR-H audit M5 — footnotes via remark-gfm ────────────────────
     case 'footnoteReference': {
       // Reference site → `<sup><a id="..." href="#fn-..."> N </a></sup>`
@@ -577,25 +579,50 @@ async function emitList(
   const start = node.ordered && typeof node.start === 'number' && node.start !== 1
     ? ` start={${node.start}}`
     : ''
-  const inner = await emitChildren(node.children as Nodes[], headings, opts)
-  return `<${tag}${start}>${inner}</${tag}>`
+  // GitHub's class names, so a stylesheet can take the bullet away beside a checkbox.
+  const className = node.children.some(isTask) ? ' class="contains-task-list"' : ''
+  // CommonMark: a list is loose when a blank line stands between two items, or between two blocks of one item.
+  const loose = node.spread === true || node.children.some((item) => item.spread === true)
+  const items = await Promise.all(
+    node.children.map((item) => emitListItem(item, loose, headings, opts)),
+  )
+
+  return `<${tag}${start}${className}>${items.join('')}</${tag}>`
 }
 
+/** `- [x]` or `- [ ]`: `checked` is `null` for every other item. */
+function isTask(item: ListItem): boolean {
+  return typeof item.checked === 'boolean'
+}
+
+/**
+ * One item. Its texts are paragraphs only in a loose list; in a tight one they stand directly in the `<li>`,
+ * with a space between two blocks: an expression or a component on its own line is a word beside the text.
+ *
+ * The first paragraph of a task is the `<label>` of its checkbox: that names the box for a screen reader in the
+ * page's own language. GFM reads `[x]` at the start of that paragraph, and a link definition may stand before it.
+ */
 async function emitListItem(
   node: ListItem,
+  loose: boolean,
   headings: Heading[],
   opts: EmitOptions,
 ): Promise<string> {
-  const inner = await emitChildren(node.children as Nodes[], headings, opts)
-  // GFM task list checkbox support — comes from remark-gfm in PR 2.
-  const checked = (node as ListItem & { checked?: boolean | null }).checked
-  if (typeof checked === 'boolean') {
-    const cb = checked
-      ? '<input type="checkbox" checked disabled />'
-      : '<input type="checkbox" disabled />'
-    return `<li>${cb}${inner}</li>`
-  }
-  return `<li>${inner}</li>`
+  const task = isTask(node)
+  const label = task ? node.children.findIndex((child) => child.type === 'paragraph') : -1
+  const blocks = await Promise.all(
+    node.children.map(async (child, index) => {
+      if (child.type !== 'paragraph') return emitNode(child, headings, opts)
+      const inner = await emitChildren(child.children, headings, opts)
+      const text = index === label
+        ? `<label><input type="checkbox"${node.checked ? ' checked' : ''} disabled /> ${inner}</label>`
+        : inner
+
+      return loose ? `<p>${text}</p>` : text
+    }),
+  )
+
+  return `<li${task ? ' class="task-list-item"' : ''}>${blocks.filter(Boolean).join(loose ? '' : ' ')}</li>`
 }
 
 async function emitBlockquote(
@@ -686,17 +713,21 @@ function emitImage(node: MdastImage, opts: EmitOptions): string {
 /**
  * Reduce an mdast subtree to its plain-text content. Used for heading
  * slug extraction (where we need the text BEFORE inline formatting is
- * applied) and the headings export.
+ * applied) and the headings export, and for the label of a directive.
+ *
+ * `expression` says what an `{expression}` becomes. A heading leaves it out, and its slug depends on that.
  */
-function mdastChildrenToText(nodes: Nodes[]): string {
+export function mdastChildrenToText(nodes: Nodes[], expression: (source: string) => string = () => ''): string {
   let result = ''
   for (const n of nodes) {
     if (n.type === 'text' || n.type === 'inlineCode') {
       result += softBreaksToSpaces((n as Text | InlineCode).value)
     } else if (n.type === 'break') {
       result += ' '
+    } else if (n.type === 'mdxTextExpression') {
+      result += expression((n as { value: string }).value)
     } else if ('children' in n) {
-      result += mdastChildrenToText((n as { children: Nodes[] }).children)
+      result += mdastChildrenToText((n as { children: Nodes[] }).children, expression)
     }
   }
   return result
