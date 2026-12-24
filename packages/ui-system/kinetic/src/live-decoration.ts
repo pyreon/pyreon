@@ -1,9 +1,10 @@
 import type { ClassValue } from '@pyreon/core'
 import { cx } from '@pyreon/core'
+import { _isHydrationActive } from '@pyreon/runtime-dom/internal'
 import { isDynamicProp, readLiveValue } from './live-prop'
 import { attach } from './live-track'
 import type { CSSProperties } from './types'
-import { layers, mergeRefs, mergeStyles } from './utils'
+import { addClasses, assignStyle, layers, mergeRefs, mergeStyles, removeClasses } from './utils'
 
 /**
  * The user's `class` / `style` where kinetic merges its own into them (#5197).
@@ -81,4 +82,47 @@ export const decoratedProps = (
   })
 
   return extra
+}
+
+/** Kinetic's own class and style on an element that is hidden. */
+export interface HiddenState {
+  readonly class: string | undefined
+  readonly style: CSSProperties | undefined
+}
+
+/**
+ * The ref of an element that is open from the first render in the browser.
+ *
+ * The server may have sent the same element hidden (a stored "open", a media
+ * query): then its hidden class and style are still there, and an open element
+ * renders neither, so nothing took them off and it stayed invisible until it
+ * was closed and opened again. This takes them off while the page of the server
+ * is taken over, before `ref` can start an animation.
+ *
+ * What the user gives the element stays, also when it is the same class or
+ * declaration; so does a value that a component child has set itself.
+ */
+export const shownRef = (
+  holder: object,
+  hidden: HiddenState,
+  ref: (el: HTMLElement | null) => void,
+): ((el: HTMLElement | null) => void) => {
+  if (!_isHydrationActive()) return ref
+
+  return (el) => {
+    if (el) {
+      const style = el.style as unknown as Record<string, unknown>
+      removeClasses(el, hidden.class)
+      addClasses(el, cx(decorationClass(holder)))
+      for (const key in hidden.style) {
+        const now = style[key]
+        style[key] = hidden.style[key as keyof CSSProperties]
+        style[key] = style[key] === now ? '' : now
+      }
+      const own = decorationStyle(holder)
+      if (typeof own === 'string') el.style.cssText += `;${own}`
+      else assignStyle(el, own)
+    }
+    ref(el)
+  }
 }

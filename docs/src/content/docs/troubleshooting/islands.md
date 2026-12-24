@@ -70,6 +70,12 @@ A `ShadowRoot` has the node type of a `DocumentFragment`, so the removers skippe
 
 ---
 
+### [FIXED, 2026-12] A state that adds a `class` or `style` only while it is on, and a server that renders the other state.
+
+Hydration writes the props an element HAS; a key nobody renders is a key nobody takes off. Kinetic renders its hidden class and style only on a hidden element, so one the server sent hidden and the browser opened at once stayed invisible. The component that adds the key takes it off again while hydrating (`shownRef` in `kinetic/src/live-decoration.ts`). Lock: `kinetic/src/__tests__/hidden-on-the-server.test.tsx`.
+
+---
+
 ### Deferred island hydration without the marker's context owner
 
 Context is owner-based, and a late `hydrateRoot` has no parent owner, so `useContext()` cannot reach ancestor providers (rocketstyle crashes reading the theme: `Cannot read properties of undefined (reading 'base')`).
