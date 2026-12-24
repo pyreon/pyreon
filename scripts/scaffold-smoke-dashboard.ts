@@ -222,12 +222,17 @@ async function signIn(origin: string, name: Visitor): Promise<string> {
   return cookie
 }
 
-/** The dev server gives server code the values in `.env.local`, as the project's README says. */
+/**
+ * The dev server gives server code the values in `.env.local`, as the project's
+ * README says; before that file exists, the app says what to put into it.
+ */
 async function checkDevelopment(
   projectDir: string,
   env: Record<string, string>,
   emails: unknown[],
 ): Promise<void> {
+  await withDevServer(projectDir, checkWithoutKeys)
+
   const file = join(projectDir, '.env.local')
   writeFileSync(
     file,
@@ -235,6 +240,53 @@ async function checkDevelopment(
       .map(([key, value]) => `${key}=${value}\n`)
       .join(''),
   )
+  try {
+    await withDevServer(projectDir, async (origin) => {
+      await signIn(origin, 'alice')
+      const res = await fetch(`${origin}/api/email/welcome?to=me@example.com`)
+      const sent = JSON.stringify(emails)
+      if (!res.ok || emails.length !== 1 || !sent.includes(env.APP_URL ?? '')) {
+        throw new Error(
+          `welcome email in development: ${res.status} ${await res.text()}, sent ${sent.slice(0, 300)}`,
+        )
+      }
+    })
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
+
+/** With the real clients: nobody gets in, and each answer names the settings and their file. */
+async function checkWithoutKeys(origin: string): Promise<void> {
+  const signedIn = await fetch(`${origin}/api/signin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'me@example.com', password: 'correct horse' }),
+  })
+  const email = await fetch(`${origin}/api/email/welcome?to=me@example.com`)
+  for (const [what, res, status, setting] of [
+    ['sign-in', signedIn, 503, 'SUPABASE_URL'],
+    ['welcome email', email, 502, 'RESEND_API_KEY'],
+  ] as const) {
+    const body = await res.text()
+    if (res.status !== status || !body.includes(setting) || !body.includes('.env.local')) {
+      throw new Error(`${what} without keys: expected ${status} naming ${setting} and .env.local, got ${res.status} ${body}`)
+    }
+  }
+  if (signedIn.headers.has('set-cookie')) throw new Error('sign-in without keys set a cookie')
+
+  // A cookie from another project on localhost opens nothing.
+  const app = await fetch(`${origin}/app/invoices`, { redirect: 'manual', headers: { cookie: 'sid=old' } })
+  if (app.status !== 302 || app.headers.get('location') !== '/login') {
+    throw new Error(`/app/invoices without keys: expected a redirect to /login, got ${app.status}`)
+  }
+}
+
+/** Runs `check` against the project's dev server, whose output an error then carries. */
+async function withDevServer(
+  projectDir: string,
+  check: (origin: string) => Promise<void>,
+): Promise<void> {
   // The port is picked by the system: listen, read it, close.
   const probe = createServer().listen(0, '127.0.0.1')
   await new Promise((resolve) => probe.once('listening', resolve))
@@ -256,20 +308,12 @@ async function checkDevelopment(
 
   try {
     await untilAnswering(`${origin}/login`, child)
-    await signIn(origin, 'alice')
-    const res = await fetch(`${origin}/api/email/welcome?to=me@example.com`)
-    const sent = JSON.stringify(emails)
-    if (!res.ok || emails.length !== 1 || !sent.includes(env.APP_URL ?? '')) {
-      throw new Error(
-        `welcome email in development: ${res.status} ${await res.text()}, sent ${sent.slice(0, 300)}`,
-      )
-    }
+    await check(origin)
   } catch (error) {
     throw new Error(`${(error as Error).message}\ndev server output:\n${output.slice(-3000)}`, {
       cause: error,
     })
   } finally {
-    rmSync(file, { force: true })
     stopGroup(child)
   }
 }

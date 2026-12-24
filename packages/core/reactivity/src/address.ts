@@ -130,6 +130,10 @@ export function _checkSearch(
   return { issues: Array.isArray(issues) ? (issues as Issue[]) : [{}] }
 }
 
+/** The values of `from` that `keep` lets through, without a prototype. */
+const pick = (from: Record<string, string>, keep: (key: string, value: string) => unknown): Record<string, string> =>
+  Object.assign(Object.create(null), Object.fromEntries(Object.entries(from).filter(([key, value]) => keep(key, value))))
+
 /**
  * Read `raw`, the search of an address, through `schema`. A refused value
  * counts as ABSENT: the keys the schema refuses are left out (all of them,
@@ -142,17 +146,15 @@ export function _readSearch(
   schema: SearchSchema | SearchReader,
   raw: Record<string, string>,
 ): Record<string, unknown> | null {
-  const input: Record<string, string> = Object.create(null)
-  for (const key of Object.keys(raw)) {
-    const value = raw[key]!
-    if (key && value.length <= _MAX_PARAM && !_isUnsafeKey(key)) input[key] = value
-  }
+  const input = pick(raw, (key, value) => key && value.length <= _MAX_PARAM && !_isUnsafeKey(key))
   let result = _checkSearch(schema, input)
   if ('issues' in result) {
     const refused = new Set(issueKeys(result.issues))
     const all = refused.has(undefined)
-    for (const key of Object.keys(input)) if (all || refused.has(key)) delete input[key]
-    result = _checkSearch(schema, input)
+    result = _checkSearch(
+      schema,
+      pick(input, (key) => !all && !refused.has(key)),
+    )
   }
 
   return 'value' in result && typeof result.value === 'object'

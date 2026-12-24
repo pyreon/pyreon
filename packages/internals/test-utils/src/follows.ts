@@ -73,11 +73,30 @@ const asCall: Write = (component, { children, ...fixed }, prop, value) => {
 const STARTS_WITH = new Set(['INPUT value', 'INPUT checked', 'TEXTAREA value', 'OPTION selected', 'VIDEO muted', 'AUDIO muted'])
 const orderless = (css: string): string => css.split(/;\s*/).filter(Boolean).sort().join('; ')
 
+const isDigit = (char: string | undefined): boolean => char !== undefined && char >= '0' && char <= '9'
+
+/** Where the id in this word ends, which counts up from mount to mount: after its last number, as in `pyreon-tab-12-title`. 0 without one. */
+function endOfId(word: string, start: number): number {
+  for (let end = word.length; end > start; end--) {
+    if (isDigit(word[end - 1]) && (end === word.length || word[end] === '-')) return end
+  }
+
+  return 0
+}
+
+/** `value` with `rename` for each id that Pyreon counts up. */
+const renameIds = (value: string, rename: (id: string) => string): string =>
+  value.replace(/[a-z0-9-]+/g, (word) => {
+    const start = `-${word}`.indexOf('-pyreon-')
+    const end = start < 0 ? 0 : endOfId(word, start)
+
+    return end === 0 ? word : word.slice(0, start) + rename(word.slice(start, end)) + word.slice(end)
+  })
+
 /** The page as text: elements, attributes, state of form fields and text, without what may differ from mount to mount. */
 export function pageOf(root: ParentNode): string {
   const ids = new Map<string, string>()
-  const plain = (value: string): string =>
-    value.replace(/\bpyreon-[a-z0-9-]*\d+\b/g, (id) => ids.get(id) ?? ids.set(id, `#${ids.size}`).get(id)!)
+  const plain = (value: string): string => renameIds(value, (id) => ids.get(id) ?? ids.set(id, `#${ids.size}`).get(id)!)
   const lines: string[] = []
   const walk = (parent: Node, depth: number): void => {
     let text = ''

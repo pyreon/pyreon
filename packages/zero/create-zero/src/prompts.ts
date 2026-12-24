@@ -222,7 +222,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
   if (args.integrations !== undefined) {
     integrations = args.integrations
   } else if (yes) {
-    integrations = [...tmpl.defaultIntegrations]
+    integrations = []
   } else {
     const value = await p.multiselect({
       message: 'Backend integrations (space to toggle)',
@@ -230,15 +230,14 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
         {
           value: 'supabase',
           label: 'Supabase',
-          hint: 'Postgres + auth + storage — replaces dashboard auth/db stubs',
+          hint: 'needs a Supabase project — replaces the in-memory auth and data of the dashboard',
         },
         {
           value: 'email',
           label: 'Email (Resend)',
-          hint: 'Resend transport + document-primitives email templates',
+          hint: 'needs a Resend account — sends document-primitives email templates',
         },
       ],
-      initialValues: [...tmpl.defaultIntegrations],
       required: false,
     })
     if (p.isCancel(value)) {

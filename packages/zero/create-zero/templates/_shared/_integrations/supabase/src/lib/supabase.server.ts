@@ -24,9 +24,10 @@ import { visitorToken } from './visitor-token'
  * `supabaseAuth()`.
  */
 export function supabaseFor(request: Request | undefined): SupabaseClient {
+  const { url, anonKey } = settings()
   const token = request ? visitorToken(request) : undefined
 
-  return createClient(url(), anonKey(), { accessToken: async () => token ?? null })
+  return createClient(url, anonKey, { accessToken: async () => token ?? null })
 }
 
 /**
@@ -34,12 +35,30 @@ export function supabaseFor(request: Request | undefined): SupabaseClient {
  * build one per call, take the token from the result and drop the client.
  */
 export function supabaseAuth(): SupabaseClient['auth'] {
-  const client = createClient(url(), anonKey(), {
+  const { url, anonKey } = settings()
+  const client = createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   })
 
   return client.auth
 }
 
-const url = (): string => process.env.SUPABASE_URL ?? ''
-const anonKey = (): string => process.env.SUPABASE_ANON_KEY ?? ''
+/** What to do while the keys are missing; `undefined` once Supabase is set up. */
+export function supabaseProblem(): string | undefined {
+  const url = process.env.SUPABASE_URL ?? ''
+  const hasUrl = /^https?:\/\//i.test(url) && URL.canParse(url)
+  if (hasUrl && process.env.SUPABASE_ANON_KEY) return undefined
+
+  return (
+    'Supabase is not set up. It needs SUPABASE_URL (the https:// address of your project) and ' +
+    'SUPABASE_ANON_KEY. In development, copy .env.example to .env.local, fill in both and restart ' +
+    'the dev server. For a deployed app, set them on your host.'
+  )
+}
+
+function settings(): { url: string; anonKey: string } {
+  const problem = supabaseProblem()
+  if (problem) throw new Error(problem)
+
+  return { url: process.env.SUPABASE_URL ?? '', anonKey: process.env.SUPABASE_ANON_KEY ?? '' }
+}

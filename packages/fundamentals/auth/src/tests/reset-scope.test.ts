@@ -20,7 +20,7 @@ afterEach(() => {
 })
 
 /** An instance signed in as a user, and the order in which things happen. */
-async function signedIn(options: { fetch?: FetchLike; endSession?: string | null | undefined } = {}) {
+async function signedIn(options: { fetch?: FetchLike; endSession?: string | null | undefined; saveFails?: () => boolean } = {}) {
   const log: string[] = []
   let location = ''
   const fetch: FetchLike = async (url, init) => {
@@ -33,6 +33,8 @@ async function signedIn(options: { fetch?: FetchLike; endSession?: string | null
 
     return Response.json({ access_token: 'at-A', token_type: 'Bearer', refresh_token: 'rt-A' })
   }
+  const flows = memoryFlowStore()
+  let isFirst = true
   const auth = createAuth({
     metadata: {
       issuer: ISSUER,
@@ -42,7 +44,14 @@ async function signedIn(options: { fetch?: FetchLike; endSession?: string | null
       ...(options.endSession !== null && { end_session_endpoint: options.endSession ?? `${ISSUER}/logout` }),
     },
     client: { clientId: 'c', redirectUri: 'https://app.example/cb' },
-    flows: memoryFlowStore(),
+    flows: {
+      take: (key) => flows.take(key),
+      save: async (key, flow) => {
+        if (!isFirst && options.saveFails?.()) throw new Error('full')
+        isFirst = false
+        await flows.save(key, flow)
+      },
+    },
     binding: 'b'.repeat(43),
     redirect: (url) => log.push(`to ${new URL((location = url)).pathname}`),
     fetch: options.fetch ?? fetch,
@@ -79,6 +88,73 @@ describe('signOut()', () => {
     batch(() => (done = auth.signOut()))
     expect(await done).toEqual({ revoked: true, error: undefined })
     expect(log).toEqual(['clearing', 'cleared', 'revoked'])
+  })
+
+  describe('a sign-in that starts before the page is cleared', () => {
+    it('waits for that, and then goes to the provider', async () => {
+      const { auth, log } = await signedIn()
+      void auth.signOut({ revokeTokens: false })
+      await auth.signIn()
+
+      expect([auth.status(), auth.error()]).toEqual(['signingIn', undefined])
+      expect(log).toEqual(['clearing', 'cleared', 'to /authorize'])
+    })
+
+    it('ends signed in', async () => {
+      const { auth, signIn } = await signedIn()
+      void auth.signOut({ revokeTokens: false })
+      await signIn()
+      expect(auth.status()).toBe('signedIn')
+      expect(auth.tokens()?.access_token).toBe('at-A')
+    })
+
+    it('goes there once, after the last of two sign-outs', async () => {
+      const { auth, log } = await signedIn()
+      const all = [0, 1].flatMap(() => [auth.signOut({ revokeTokens: false }), auth.signIn()])
+      await Promise.all(all)
+
+      expect(auth.status()).toBe('signingIn')
+      expect(log.filter((line) => line === 'to /authorize')).toHaveLength(1)
+      expect(log.at(-1)).toBe('to /authorize')
+    })
+
+    it('goes there also when nobody was signed in', async () => {
+      const { auth, log } = await signedIn()
+      await auth.signOut({ revokeTokens: false })
+      log.length = 0
+      void auth.signOut()
+      await auth.signIn()
+
+      expect(auth.status()).toBe('signingIn')
+      expect(log).toEqual(['clearing', 'cleared', 'to /authorize'])
+    })
+
+    it.each([
+      ['goes there, which leaves the page behind', false],
+      ['and fails as well: the page is loaded again, because it is empty', true],
+    ])('when the page could not be cleared, %s', async (_what, fails) => {
+      const { auth, log } = await signedIn({ saveFails: () => fails })
+      cleanups.push(registerReset(() => {
+        throw new Error('broken')
+      }))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(location, 'reload').mockImplementation(() => void log.push('reload'))
+      const [left] = await Promise.allSettled([auth.signOut({ revokeTokens: false }), auth.signIn()])
+
+      expect(left).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('1 of the resets failed') } })
+      expect(auth.status()).toBe(fails ? 'error' : 'signingIn')
+      expect(log).toEqual(['clearing', 'cleared', fails ? 'reload' : 'to /authorize'])
+    })
+
+    it('does not start when the user signs out again', async () => {
+      const { auth, log } = await signedIn()
+      void auth.signOut({ revokeTokens: false })
+      const dropped = auth.signIn()
+      await Promise.all([dropped, auth.signOut()])
+
+      expect(auth.status()).toBe('signedOut')
+      expect(log).not.toContain('to /authorize')
+    })
   })
 
   describe('a part of the page that reads the claims of whoever is there', () => {
@@ -237,10 +313,13 @@ describe("resetScope('user')", () => {
     const working = inFlight === 'a refresh' ? auth.refresh() : signIn()
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     await resetScope('user')
-    expect([auth.status(), auth.tokens()]).toEqual(['signedOut', null])
+    // A sign-in that the user waits for says why nothing came of it.
+    const nobody = inFlight === 'a refresh' ? ['signedOut', null, undefined] : ['signedOut', null, 'cancelled']
+    const now = () => [auth.status(), auth.tokens(), auth.error()?.code]
+    expect(now()).toEqual(nobody)
 
     for (const answer of answers) answer(Response.json({ access_token: 'at-A2', token_type: 'Bearer' }))
     await working
-    expect([auth.status(), auth.tokens(), auth.error()]).toEqual(['signedOut', null, undefined])
+    expect(now()).toEqual(nobody)
   })
 })

@@ -2249,7 +2249,7 @@ npm create @pyreon/zero@latest reference -- --template dashboard --integrations 
 
 With Supabase:
 
-1. Copy `src/lib/supabase.ts` and `src/lib/visitor-token.ts`. The shared `supabase` export is gone.
+1. Copy `src/lib/supabase.server.ts` and `src/lib/visitor-token.ts`, and delete your `src/lib/supabase.ts`. The shared `supabase` export is gone.
 2. Change your own server code that imported it. `request` is `ctx.request` in a loader or an API route.
 
    ```ts
@@ -2266,7 +2266,7 @@ With Supabase:
    - `src/lib/auth.ts`, `src/lib/db.ts`, `src/lib/models.ts`
    - `src/routes/app/_layout.tsx`
    - `src/routes/app/dashboard.tsx`, `users.tsx`, `invoices/index.tsx`, `invoices/[id].tsx`, and the `.server.ts` file next to each
-   - If you created the project before 0.54.0: `src/lib/session-cookie.ts`, `credentials.ts` and `post-credentials.ts`, `src/routes/api/*.ts`, `src/routes/login.tsx` and `signup.tsx`
+   - If you created the project before 0.54.0: `src/lib/session-cookie.ts`, `credentials.ts` and `post-credentials.ts`, `src/lib/demo-account.ts`, `src/routes/api/*.ts`, `src/routes/login.tsx` and `signup.tsx`
 4. For a page of your own that reads from `lib/db.ts`, move the call into a `.server.ts` loader next to the page and read it with `useLoaderData()`.
 5. Set up row-level security on `users` and `invoices`, in this order.
 
@@ -2295,7 +2295,7 @@ With Supabase:
 
 With email:
 
-1. Copy `src/lib/email.ts` and `src/routes/api/email/welcome.ts`.
+1. Copy `src/lib/email.server.ts` and `src/routes/api/email/welcome.ts`, and delete your `src/lib/email.ts`. Import `sendEmail` from `lib/email.server`.
 2. Set `APP_URL` in production to the public address of the app.
 3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
 

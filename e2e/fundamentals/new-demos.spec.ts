@@ -93,8 +93,8 @@ test.describe('URL-State demo — params round-trip', () => {
 
   test('the server renders the parameters of the address', async ({ request }) => {
     const html = await (await request.get('/url-state?page=5&q=foo')).text()
-    expect(html).toContain('"page": 5')
-    expect(html).toContain('"q": "foo"')
+    expect(html).toContain('&quot;page&quot;: 5')
+    expect(html).toContain('&quot;q&quot;: &quot;foo&quot;')
   })
 
   test('reset clears all params', async ({ page }) => {

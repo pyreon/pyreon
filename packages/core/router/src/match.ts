@@ -100,16 +100,17 @@ function emptyQueryRecord<T>(): Record<string, T> {
  * source; a genuine app query param by these names has no legitimate use.
  */
 const DANGEROUS_QUERY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-// NOTE on CodeQL `js/remote-property-injection`: that query credits only
-// ALLOWLIST/constant-prefix sanitizers by design, so a blocklist guard like this
-// one is never recognized and the alerts on the write sites are DISMISSED with
-// rationale rather than "fixed". Arbitrary user-chosen keys are the PURPOSE of a
-// query-param record; the real risks are covered by the null-prototype record +
-// dropped dangerous keys above, both bisect-locked in tests/match.test.ts.
+
+/**
+ * The query record of these pairs. They are collected in a `Map` and become
+ * properties here, in one place, so no name from the address is the target of
+ * an assignment while the string is read.
+ */
+const toQueryRecord = <T>(pairs: Map<string, T>): Record<string, T> => Object.assign(emptyQueryRecord<T>(), Object.fromEntries(pairs))
 
 export function parseQuery(qs: string): Record<string, string> {
   if (!qs) return emptyQueryRecord()
-  const result = emptyQueryRecord<string>()
+  const pairs = new Map<string, string>()
   // A repeated key keeps its FIRST value, as `URLSearchParams.get()` returns:
   // a guard reading `to.query` and a loader reading its `request.url` must
   // see the same value (`?role=admin&role=x`).
@@ -117,17 +118,17 @@ export function parseQuery(qs: string): Record<string, string> {
     const eqIdx = part.indexOf('=')
     if (eqIdx < 0) {
       const key = decodeQueryComponent(part)
-      if (key in result) continue
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = ''
+      if (pairs.has(key)) continue
+      if (key && !DANGEROUS_QUERY_KEYS.has(key)) pairs.set(key, '')
     } else {
       const key = decodeQueryComponent(part.slice(0, eqIdx))
-      if (key in result) continue
+      if (pairs.has(key)) continue
       const val = decodeQueryComponent(part.slice(eqIdx + 1))
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = val
+      if (key && !DANGEROUS_QUERY_KEYS.has(key)) pairs.set(key, val)
     }
   }
 
-  return result
+  return toQueryRecord(pairs)
 }
 
 /**
@@ -139,7 +140,7 @@ export function parseQuery(qs: string): Record<string, string> {
  */
 export function parseQueryMulti(qs: string): Record<string, string | string[]> {
   if (!qs) return emptyQueryRecord()
-  const result = emptyQueryRecord<string | string[]>()
+  const pairs = new Map<string, string | string[]>()
   for (const part of qs.split('&')) {
     const eqIdx = part.indexOf('=')
     let key: string
@@ -152,17 +153,17 @@ export function parseQueryMulti(qs: string): Record<string, string | string[]> {
       val = decodeQueryComponent(part.slice(eqIdx + 1))
     }
     if (!key || DANGEROUS_QUERY_KEYS.has(key)) continue
-    const existing = result[key]
+    const existing = pairs.get(key)
     if (existing === undefined) {
-      result[key] = val
+      pairs.set(key, val)
     } else if (Array.isArray(existing)) {
       existing.push(val)
     } else {
-      result[key] = [existing, val]
+      pairs.set(key, [existing, val])
     }
   }
 
-  return result
+  return toQueryRecord(pairs)
 }
 
 export function stringifyQuery(query: Record<string, string>): string {

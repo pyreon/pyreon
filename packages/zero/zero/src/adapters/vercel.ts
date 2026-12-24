@@ -65,7 +65,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
   const defaultEdge = runtime === 'edge'
   return {
     name: 'vercel',
-    capabilities: { edgeRoutes: true, edgeOnly: defaultEdge, nodeRoutes: true, schedules: true },
+    capabilities: { edgeRoutes: true, edgeOnly: defaultEdge, nodeRoutes: true, schedules: true, selfContained: true },
     async build(options: AdapterBuildOptions) {
       if (options.kind === 'ssg') {
         // PR J — SSG branch. Emit a Vercel Build Output API v3 STATIC
@@ -166,7 +166,7 @@ import handler from "./entry-server.js"
 ${platformCompressionLine('vercel')}
 
 ${securityRuntime(options.config)}
-export default async function vercelHandler(req) {
+async function vercelHandler(req) {
   try {
     return await handler(req)
   } catch (err) {
@@ -174,11 +174,15 @@ export default async function vercelHandler(req) {
     return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(req.url)) })
   }
 }
+
+// Vercel hands a web Request to an export with \`fetch\`. A plain function gets Node's (req, res).
+export default { fetch: vercelHandler }
 `.trimStart()
         await writeFile(join(dir, 'index.js'), funcEntry)
+        await writeFile(join(dir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2))
         await writeFile(
           join(dir, '.vc-config.json'),
-          JSON.stringify({ runtime: nodeRuntime, handler: 'index.js', launcherType: 'Nodejs' }, null, 2),
+          JSON.stringify({ runtime: nodeRuntime, handler: 'index.js', launcherType: 'Nodejs', supportsResponseStreaming: true }, null, 2),
         )
       }
 

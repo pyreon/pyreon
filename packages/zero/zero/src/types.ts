@@ -1210,6 +1210,12 @@ export interface AdapterCapabilities {
   nodeRoutes?: boolean
   /** `export const schedule` on API routes maps to a cron this target runs. */
   schedules?: boolean
+  /**
+   * The host gets only what `build()` writes, without `node_modules`. The Node
+   * server is then built with its npm packages inside. Leave it out when the
+   * host installs the dependencies or bundles the function itself.
+   */
+  selfContained?: boolean
 }
 
 /**

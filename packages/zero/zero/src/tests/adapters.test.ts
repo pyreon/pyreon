@@ -130,6 +130,9 @@ describe('vercel adapter build', () => {
     // and Vercel's launcher logged generic 500s without context.
     expect(funcSrc).toMatch(/console\.error\([^)]*Pyreon SSR/)
 
+    // Both files are ES modules, also for a Node that does not look into them.
+    expect(JSON.parse(await readFile(join(vercelDir, 'functions', 'ssr.func', 'package.json'), 'utf-8'))).toEqual({ type: 'module' })
+
     await cleanup()
   })
 })

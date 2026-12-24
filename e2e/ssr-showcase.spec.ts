@@ -256,8 +256,12 @@ test.describe('<Image priority> preload', () => {
     expect(head).toContain('rel="preload"')
     expect(head).toContain('as="image"')
     expect(head).toContain('fetchpriority="high"')
-    // Cross-origin src → crossorigin="anonymous" to avoid double-fetch.
-    expect(head).toContain('crossorigin="anonymous"')
+    // The `crossorigin` of the `<img>`, which has none here: with another one the browser loads the image twice.
+    const imageTags = [head.match(/<link[^>]*as="image"[^>]*>/)?.[0], html.match(/<img[^>]*hero-1920[^>]*>/)?.[0]]
+    for (const tag of imageTags) {
+      expect(tag).toBeDefined()
+      expect(tag).not.toMatch(/crossorigin/i)
+    }
     // Responsive srcset → imagesrcset attribute carries it (so the
     // preload scanner picks the same size the body's <img> will).
     expect(head).toContain('imagesrcset')

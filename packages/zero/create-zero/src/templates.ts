@@ -28,7 +28,8 @@ export interface ProjectConfig {
    * Backend integrations to scaffold. Each entry writes starter files
    * directly into the user's project (no Pyreon-side wrapper package);
    * the user owns the integration code and updates it independently of
-   * Pyreon releases. The `dashboard` template preselects both.
+   * Pyreon releases. Each one needs an account and its keys, so none is ever
+   * a default answer: a new project runs without any account.
    */
   integrations: IntegrationId[]
   /**
@@ -300,8 +301,6 @@ export interface TemplateMeta {
   adapters: readonly AdapterId[]
   /** Default adapter (must be a member of `adapters`). */
   defaultAdapter: AdapterId
-  /** Integrations preselected in the multiselect for this template. */
-  defaultIntegrations: readonly IntegrationId[]
 }
 
 export const TEMPLATES: Record<TemplateId, TemplateMeta> = {
@@ -314,7 +313,6 @@ export const TEMPLATES: Record<TemplateId, TemplateMeta> = {
     forcesMode: false,
     adapters: ['vercel', 'cloudflare', 'netlify', 'node', 'bun', 'static'],
     defaultAdapter: 'vercel',
-    defaultIntegrations: [],
   },
   blog: {
     id: 'blog',
@@ -326,7 +324,6 @@ export const TEMPLATES: Record<TemplateId, TemplateMeta> = {
     // Static-first: blog doesn't need a runtime, so node/bun are excluded.
     adapters: ['static', 'vercel', 'cloudflare', 'netlify'],
     defaultAdapter: 'static',
-    defaultIntegrations: [],
   },
   dashboard: {
     id: 'dashboard',
@@ -338,7 +335,6 @@ export const TEMPLATES: Record<TemplateId, TemplateMeta> = {
     // Server-required: 'static' excluded since auth/db need a runtime.
     adapters: ['vercel', 'cloudflare', 'netlify', 'node', 'bun'],
     defaultAdapter: 'vercel',
-    defaultIntegrations: ['supabase', 'email'],
   },
   monorepo: {
     id: 'monorepo',
@@ -351,7 +347,6 @@ export const TEMPLATES: Record<TemplateId, TemplateMeta> = {
     forcesMode: false,
     adapters: ['vercel', 'cloudflare', 'netlify', 'node', 'bun', 'static'],
     defaultAdapter: 'vercel',
-    defaultIntegrations: [],
   },
 }
 

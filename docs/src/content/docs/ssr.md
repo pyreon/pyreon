@@ -733,7 +733,7 @@ zero({ mode: 'ssr', adapter: vercelAdapter() })
 | ------------ | ----------------------------- | ------------------------------ | ------------------------------------------------------------- |
 | `node`       | `dist/client/`                | `dist/server/`                 | `dist/index.js` (`http` server) + `dist/package.json`         |
 | `bun`        | `dist/client/`                | `dist/server/`                 | `dist/index.ts` (`Bun.serve`)                                 |
-| `vercel`     | `.vercel/output/static/`      | `.vercel/output/functions/ssr.func/` | `index.js` + `.vc-config.json` (nodejs20.x) + `config.json` (v3) |
+| `vercel`     | `.vercel/output/static/`      | `.vercel/output/functions/ssr.func/` | `index.js` + `.vc-config.json` (nodejs22.x) + `config.json` (v3) |
 | `cloudflare` | dist root (left flat)         | `dist/_server/`                | `_worker.js` + `_routes.json` + `_headers`                    |
 | `netlify`    | `dist/publish/`               | `dist/netlify/functions/_server/` | `netlify/functions/ssr.mjs` + `netlify.toml`               |
 | `static`     | `outDir` (no restructuring)   | —                              | none. Fails when a page is not prerendered                    |
@@ -773,7 +773,7 @@ zero({ mode: 'ssr', adapter: bunAdapter() })
 
 ### Vercel
 
-`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs20.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Deploy with `vercel deploy` or push to a connected Git repo.
+`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs22.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Vercel gets no `node_modules`, so the function holds the npm packages your server imports. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there. Deploy with `vercel deploy` or push to a connected Git repo.
 
 ```ts title="vite.config.ts"
 import { vercelAdapter } from '@pyreon/zero/server'

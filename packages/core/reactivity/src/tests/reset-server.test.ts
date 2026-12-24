@@ -3,6 +3,7 @@
 import { expect, it, vi } from 'vitest'
 import { _b } from '../batch'
 import { effect, isServer, registerReset, resetScope, setErrorHandler, signal } from '../index'
+import { _resetState } from '../internal'
 
 it('remembers nothing of what throws', async () => {
   expect(isServer).toBe(true)
@@ -18,4 +19,10 @@ it('remembers nothing of what throws', async () => {
   user.set({ name: 'ada' })
   registerReset(() => user.set(null))
   await expect(resetScope('test')).rejects.toThrow('1 of the resets failed')
+})
+
+it('makes nobody wait for the reset of another request', async () => {
+  const running = resetScope('test')
+  expect(_resetState().over).toBeUndefined()
+  await running.catch(() => {})
 })

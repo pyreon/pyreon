@@ -106,7 +106,7 @@ describe('an optional that is asked for again', () => {
   })
 
   it('reads an error and the marker of a map again', () => {
-    const { kotlin, swift } = targets(file(component('App', "() => { if (auth.error !== null) { console.log(auth.error); drop(); if (auth.error === null) console.log('gone') } if (map.selectedMarkerId !== null) { console.log(map.selectedMarkerId); drop(); if (map.selectedMarkerId === null) console.log('gone') } }")))
+    const { kotlin, swift } = targets(file(component('App', "() => { if (auth.error !== undefined) { console.log(auth.error); drop(); if (auth.error === undefined) console.log('gone') } if (map.selectedMarkerId !== null) { console.log(map.selectedMarkerId); drop(); if (map.selectedMarkerId === null) console.log('gone') } }")))
     expect([kotlin.warnings, swift.warnings]).toEqual([[], []])
     expect(kotlin.code).toContain('if (auth.error.value == null) {')
     expect(kotlin.code).toContain('if (map.selectedMarkerId.value == null) {')

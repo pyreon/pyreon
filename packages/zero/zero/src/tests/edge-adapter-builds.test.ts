@@ -186,7 +186,7 @@ describe("vercelAdapter({ runtime: 'edge' })", () => {
     expect(JSON.parse(await readFile(join(fn(VERCEL_ADAPTER_OUTPUT.functionName), '.vc-config.json'), 'utf-8')))
       .toEqual({ runtime: 'edge', entrypoint: 'index.js' })
     expect(JSON.parse(await readFile(join(fn(VERCEL_ADAPTER_OUTPUT.nodeFunctionName), '.vc-config.json'), 'utf-8')))
-      .toEqual({ runtime: 'nodejs20.x', handler: 'index.js', launcherType: 'Nodejs' })
+      .toEqual({ runtime: 'nodejs20.x', handler: 'index.js', launcherType: 'Nodejs', supportsResponseStreaming: true })
     // The split function carries the NODE bundle.
     expect(await readFile(join(fn(VERCEL_ADAPTER_OUTPUT.nodeFunctionName), 'entry-server.js'), 'utf-8'))
       .toContain('"node"')

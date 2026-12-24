@@ -688,11 +688,26 @@ function wire(s: Slot, key: string, value: unknown): unknown {
   }
   s.r ??= signal(0)
 
-  return () => {
+  const read = (): unknown => {
     s.r!()
     const v = now()
     return typeof v === 'function' ? v() : v
   }
+  if (s.h || key !== 'value') return read
+
+  // Each render asks the accessor again. What the field shows already is not written, and one that stays without a value keeps the user's text.
+  return Object.assign(read, {
+    _spread: () => {
+      let written: unknown = read
+
+      return (text: unknown): boolean => {
+        const was = written
+        written = text
+
+        return was !== read && (text == null ? was == null : shows(s.n as Field, text))
+      }
+    },
+  })
 }
 
 /** `onClickCapture`: a listener of its own, for the way down. It goes with its element, and calls nothing once the handler is gone. */
@@ -932,6 +947,12 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
   fill(s, v, parent, anchor)
 }
 
+/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
+function keepDefault(field: Field, value: unknown): void {
+  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
+  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
+}
+
 function patchHost(s: Slot, vnode: VNode): void {
   const el = s.n as Element
   const old = s.p!
@@ -967,18 +988,22 @@ function patchHost(s: Slot, vnode: VNode): void {
   }
   for (const key in old) if (!(key in props) && key !== 'ref') set(key)
   for (const key in props) if (key !== 'value' && changed(key)) set(key)
-  if (bump) s.r!.set(s.r!.peek() + 1)
   patchKids(s, vnode.children, el, null)
   // A select takes its value once the options are there.
   if ('value' in props) {
     keepField(s)
-    if (changed('value')) set('value')
-    // A form that is reset shows the last render, as in React. A number that is being typed is left alone.
     const field = el as Field
-    if (props.value != null && 'defaultValue' in el && field.defaultValue !== field.value) {
-      if (field.type !== 'number' || el !== document.activeElement) field.defaultValue = field.value
-    }
+    // A Pyreon component that is no `nativeCompat` one gives a function.
+    let { value } = props
+    if (typeof value === 'function' || changed('value')) set('value')
+    // What a function gives can be a signal.
+    while (typeof value === 'function') value = runUntracked(value as () => unknown)
+    // The accessor writes after the batch, and the lines below read the field now.
+    if (bump && value != null && !shows(field, value)) writeProp(el, 'value', value)
+    keepDefault(field, value)
   }
+  // The accessors read the functions of this render, once the options of a select are there.
+  if (bump) s.r!.set(s.r!.peek() + 1)
   if (ref !== vnode.props.ref) {
     detach(s)
     attach(s)

@@ -2202,7 +2202,7 @@
     "/"
    ],
    "slot": "proof-band",
-   "alt": "6.5× faster server rendering than React 19. Pyreon: 109.9 µs; React 19: 714.4 µs. compiled SSR, one run under Bun, synthetic, author-run, Apple M3 Max, record of 2026-11-05.",
+   "alt": "6.5× faster server rendering than React 19. Pyreon: 109.9 µs; React 19: 714.4 µs. compiled SSR, one run, bun, synthetic, author-run, Apple M3 Max, record of 2026-11-05.",
    "theme": "both",
    "poster": {
     "dark": "home/proof-ssr.poster-dark.png",

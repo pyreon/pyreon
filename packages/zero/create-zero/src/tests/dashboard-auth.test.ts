@@ -5,16 +5,17 @@
  * what a deployed app runs until someone replaces it. It used to seed a known
  * login (`demo@example.com` / `demo1234`) in every build, store passwords in
  * plain text, mint session ids from `Math.random`, and write a non-HttpOnly
- * `sid` cookie from page JavaScript. These tests scaffold the template (no
- * integrations -- the in-memory stub) and drive the GENERATED endpoints with
- * real `Request`s.
+ * `sid` cookie from page JavaScript. These tests scaffold the template with
+ * its DEFAULT answers, so they run on what a new user gets, and drive the
+ * GENERATED endpoints with real `Request`s.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { parseArgs } from '../args'
+import { runPrompts } from '../prompts'
 import { scaffold } from '../scaffold'
-import type { ProjectConfig } from '../templates'
 import { importableTsx } from './generated-tsx'
 
 type Handler = (ctx: { request: Request }) => Promise<Response>
@@ -29,21 +30,8 @@ let dir = ''
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'cz-dash-auth-'))
-  const config: ProjectConfig = {
-    name: 'dash-auth',
-    targetDir: dir,
-    template: 'dashboard',
-    renderMode: 'ssr-stream',
-    adapter: 'node',
-    features: [],
-    integrations: [],
-    packageStrategy: 'individual',
-    compat: 'none',
-    aiTools: [],
-    lint: false,
-    typedRoutes: false,
-  }
-  await scaffold(config)
+  const defaults = await runPrompts(parseArgs(['dash-auth', '--template', 'dashboard', '--yes']))
+  await scaffold({ ...defaults, targetDir: dir })
   importableTsx(dir)
   // What the layout imports to draw itself; the tests below only call its middleware.
   vi.doMock('@pyreon/router', () => ({ redirect: vi.fn(), RouterView: 'RouterView', useLoaderData: vi.fn() }))
@@ -129,6 +117,28 @@ describe('dashboard template: generated auth', () => {
       expect((await api.signin(post('https://app.example.com/api/signin', { email: 'c@x.test', password: 'correct horse' }))).status).toBe(200)
     } finally {
       derive.mockRestore()
+    }
+  })
+
+  it('signs in with the account that the sign-in page fills in', async () => {
+    const { demoAccount } = (await import(/* @vite-ignore */ join(dir, 'src/lib/demo-account.ts'))) as {
+      demoAccount: { email: string; password: string }
+    }
+    const api = await endpoints()
+    const res = await api.signin(post('http://localhost:5173/api/signin', demoAccount))
+    expect(await res.json()).toEqual({ ok: true })
+    const cookie = `sid=${sidOf(res.headers.get('set-cookie'))}`
+    const session = await api.session({ request: new Request('http://localhost:5173/api/session', { headers: { cookie } }) })
+    expect(await session.json()).toEqual({ session: expect.objectContaining({ email: demoAccount.email }) })
+  })
+
+  it('has no demo account in a production build', async () => {
+    vi.resetModules()
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(await import(/* @vite-ignore */ join(dir, 'src/lib/demo-account.ts'))).toMatchObject({ demoAccount: undefined })
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 

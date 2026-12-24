@@ -27,6 +27,15 @@ function runSwaps(stream: string): void {
   }
 }
 
+/** A page as a browser without scripts has it. */
+function withoutScripts(html: string): string {
+  const page = document.createElement('div')
+  page.innerHTML = html
+  page.querySelectorAll('script').forEach((el) => el.remove())
+
+  return page.innerHTML
+}
+
 export function serverUseCases(layer: CompatLayer): void {
   const { act, createContext, Fragment, h, hydrate, memo, use, useLayoutEffect, useState } = layer
   const { page, html } = stage(layer)
@@ -119,7 +128,7 @@ export function serverUseCases(layer: CompatLayer): void {
 
       // Taken over before the rest of the page is there.
       const first = later ? stream.slice(0, stream.indexOf(LATE)) : stream
-      const next = await open(view, first.replace(/<script.*?<\/script>/gs, ''))
+      const next = await open(view, withoutScripts(first))
       const rest = document.createElement('div')
       rest.innerHTML = stream.slice(first.length)
       page.el.append(...rest.querySelectorAll('template'))

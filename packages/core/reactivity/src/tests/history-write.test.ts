@@ -66,7 +66,9 @@ describe('_writeHistory', () => {
     expect(_isRefused()).toBe(true)
     expect(calls).toBe(2)
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0]![0]).toContain('refused to write "/b?x=2#h" to the history')
+    // One text: next to a second argument the console would read a `%` in the address as a place to fill.
+    expect(warn.mock.calls[0]).toEqual([expect.stringContaining('refused to write "/b?x=2#h" to the history')])
+    expect(warn.mock.calls[0]![0].endsWith(how === 'throw' ? 'Reported once. SecurityError: more than 100 times per 10 seconds' : 'Reported once.')).toBe(true)
     expect(g.location!.href).toBe(href)
     const { pathname, search, hash } = _location()
     expect(pathname + search + hash).toBe('/b?x=3#h')

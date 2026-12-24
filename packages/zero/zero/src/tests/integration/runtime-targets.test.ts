@@ -125,6 +125,7 @@ describe('vercel', () => {
       runtime: 'nodejs22.x',
       handler: 'index.js',
       launcherType: 'Nodejs',
+      supportsResponseStreaming: true,
     })
     const edgeDir = join(fn, `${VERCEL_ADAPTER_OUTPUT.edgeFunctionName}.func`)
     expect(JSON.parse(readFileSync(join(edgeDir, '.vc-config.json'), 'utf-8'))).toEqual({

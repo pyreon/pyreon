@@ -95,18 +95,25 @@ export function FailsOnMount() {
 const LATE = `import { h } from '@pyreon/core'
 
 const lose = () => fetch('http://localhost:1/profile').catch((error) => error)
-const wait = () => new Promise((done) => setTimeout(done, 200))
+const reported = () =>
+  new Promise((done) => {
+    const { write } = process.stdout
+    process.stdout.write = function (text, ...rest) {
+      if (String(text).includes('no failing scenarios')) setTimeout(done)
+      return write.call(this, text, ...rest)
+    }
+  })
 const button = (press) => h('button', { onClick: () => void press() }, 'Load')
 
 export const LosesLate = () => button(async () => {
   const cause = await lose()
-  await wait()
+  await reported()
   throw new Error('Could not load', { cause })
 })
 
 export const FailsLate = () => button(async () => {
   await lose()
-  await wait()
+  await reported()
   throw new Error('a late bug')
 })
 `

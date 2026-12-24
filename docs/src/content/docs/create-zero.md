@@ -130,20 +130,20 @@ Run without `--yes` (or with any prompt's flag omitted) and you get an ordered s
 7. **Backend integrations** — Supabase, Email (Resend), or none.
 8. **AI tooling** — multi-select of rule files (MCP, `CLAUDE.md`, Cursor, Copilot, `AGENTS.md`).
 9. **Compat mode** — native Pyreon, or a React / Vue / Solid / Preact migration shim.
-10. **Lint** — include `@pyreon/lint` (the prompt advertises "59 Pyreon-specific rules").
+10. **Lint** — include `@pyreon/lint` (the question names how many Pyreon-specific rules it has).
 11. **Typed routes** — `<Link to>` autocompletes real route paths and rejects typos at compile time (default on).
 
 Cancelling at any prompt (Ctrl-C) aborts cleanly.
 
 ## Templates
 
-Four curated starting points, selected by `--template` or interactively. Each declares its own default rendering mode, default feature set, supported adapters, and (for `dashboard`) preselected integrations.
+Four curated starting points, selected by `--template` or interactively. Each declares its own default rendering mode, default feature set and supported adapters.
 
 | Template | Default mode | Mode forced? | Default features | What you get |
 | --- | --- | --- | --- | --- |
 | **`app`** | SSR streaming | no | `store` + `query` + `forms` | Full-featured starter — counter, posts list + detail, an `(admin)` route group, `_layout` / `_error` / `_loading`, and `api/` route handlers. |
 | **`blog`** | Static (SSG) | **yes** | (none) | Markdown-style TSX posts in `src/content/posts/`, an RSS feed at `/api/rss`, SEO-ready. Static-first — `node` / `bun` adapters are excluded. |
-| **`dashboard`** | SSR streaming | **yes** | `store` + `query` + `forms` + `table` | SaaS shape — marketing landing → auth-gated `app/*` routes (dashboard, users, invoices, settings) → an invoice PDF/email export demo built on `@pyreon/document-primitives`. Server-required, so `static` is excluded. Preselects **both** integrations. |
+| **`dashboard`** | SSR streaming | **yes** | `store` + `query` + `forms` + `table` | SaaS shape — marketing landing → auth-gated `app/*` routes (dashboard, users, invoices, settings) → an invoice PDF/email export demo built on `@pyreon/document-primitives`. Server-required, so `static` is excluded. Runs without any account: users, sessions and data are kept in memory. |
 | **`monorepo`** | SSR streaming | no | `store` + `query` + `forms` | Bun workspaces shell — `apps/web/` (a full `app`-shaped project) + `packages/ui/` + `packages/types/`. |
 
 ```bash
@@ -347,20 +347,20 @@ Either way, the specific feature packages are still added to `dependencies` (tem
 
 ## Backend integrations
 
-Two scaffolders that write **plain files into your project** — no Pyreon-side wrapper packages and no version coupling. You own the code and update it independently of Pyreon releases. Select with `--integrations` (csv) or the multiselect.
+Two scaffolders that write **plain files into your project** — no Pyreon-side wrapper packages and no version coupling. You own the code and update it independently of Pyreon releases. Select with `--integrations` (csv) or the multiselect. Each one needs an account and its keys, so no template adds one by default, also with `--yes`.
 
 | Integration | Files written | Dependencies | Env keys |
 | --- | --- | --- | --- |
 | `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
 | `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
 
-Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. Only the dev server loads that file (through the generated `vite.config.ts`); for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). The `dashboard` template preselects both integrations; on `app` / `blog` they're off by default but selectable.
+Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. Only the dev server loads that file (through the generated `vite.config.ts`); for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). Until the Supabase keys are set, nobody can sign in: in development the sign-in page says which keys go into which file, and a deployed app writes it to the server's log.
 
 ```bash
 npm create @pyreon/zero@latest my-saas -- --template dashboard --integrations supabase,email --yes
 ```
 
-**Supabase.** A client belongs to one visitor, so the integration has no shared one. `src/lib/supabase.server.ts` exports two functions, both for server code only:
+**Supabase.** A client belongs to one visitor, so the integration has no shared one. `src/lib/supabase.server.ts` exports two functions that build one, both for server code only:
 
 ```ts
 // a server loader, an API route or middleware: queries as the visitor who sent the request
@@ -370,9 +370,9 @@ const { data } = await supabaseFor(request).from('invoices').select('*')
 const { data, error } = await supabaseAuth().signInWithPassword({ email, password })
 ```
 
-`supabaseFor` takes the visitor's access token from `src/lib/visitor-token.ts`: the HttpOnly session cookie on `dashboard`, the `Authorization: Bearer` header on the other templates. Both clients use the anon key, so your tables need **row-level security**; the dashboard's `src/lib/db.ts` has the schema and starting policies.
+`supabaseFor` takes the visitor's access token from `src/lib/visitor-token.ts`: the HttpOnly session cookie on `dashboard`, the `Authorization: Bearer` header on the other templates. `supabaseProblem()`, the third export, returns what is missing while the keys are not set. Both clients use the anon key, so your tables need **row-level security**; the dashboard's `src/lib/db.ts` has the schema and starting policies.
 
-**Email.** `src/routes/api/email/welcome.ts` sends yourself the welcome email in development (`/api/email/welcome?to=you@example.com`) and answers 404 in a production build. In production, call `sendEmail()` from the server code that needs it. Links in emails use `appUrl()`, which reads `APP_URL`; set it in production.
+**Email.** `src/routes/api/email/welcome.ts` sends yourself the welcome email in development (`/api/email/welcome?to=you@example.com`) and answers 404 in a production build. In production, call `sendEmail()` from the server code that needs it, and look at the `error` in its result: it does not throw when an email cannot be sent, for example because `RESEND_API_KEY` is missing. Links in emails use `appUrl()`, which reads `APP_URL`; set it in production.
 
 The email integration showcases the **document-primitives angle**: the same `<DocDocument>` / `<DocSection>` / `<DocText>` tree renders in the browser **and** exports to email HTML via `@pyreon/document-primitives` — one author surface for many output formats.
 
@@ -509,14 +509,14 @@ The generated project is a complete Pyreon Zero app: file-based routing, SSR/SSG
 
 | Flag | Default (interactive) | Notes |
 | --- | --- | --- |
-| `--template` | prompt (`app` under `--yes`) | Drives mode/adapter/feature/integration defaults |
+| `--template` | prompt (`app` under `--yes`) | Drives mode/adapter/feature defaults |
 | `--mode` | template default | Skipped when the template forces a mode |
 | `--adapter` | template default | Prompt filtered to template-supported adapters |
 | `--preset` | prompt (`Custom`) | `minimal` / `standard` / `dashboard` / `full` |
 | `--features` | template default | csv; overrides `--preset`; not validated |
 | `--with-<feature>` | — | composes on top of the base set; errors on unknown |
 | `--no-<feature>` | — | composes on top; wins over `--with-` for the same feature |
-| `--integrations` | template default (`[]`, both for `dashboard`) | `supabase` / `email` |
+| `--integrations` | (empty) | `supabase` / `email`; each needs an account |
 | `--ai` | `mcp,claude,agents` | `mcp` / `claude` / `cursor` / `copilot` / `agents` |
 | `--compat` | `none` | `react` / `vue` / `solid` / `preact` shim |
 | `--packages` | prompt | `meta` / `individual` (alias: `--package-strategy`) |

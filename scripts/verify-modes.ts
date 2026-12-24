@@ -38,6 +38,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { assertClientClean, checkRouteSizes, measureRoutes, recordRouteSizes, routeHtmlMap } from './zero-app-checks'
 import { findExample } from './example-dirs'
 import { sizeBudgetsDir } from './size-budget-store'
+import { NOT_STATIC, SUPPLIED } from '../examples/fixtures/ssr-showcase/not-static'
 import {
   assertRunsUnderWorkerd,
   invokeIsolated,
@@ -64,6 +65,11 @@ interface Cell {
   mode: Mode
   /** SSG-only: paths to prerender. Falls back to autodetect when omitted. */
   ssgPaths?: string[]
+  /**
+   * SSG-only: the example has pages that no static build can write, and `not-static.ts` beside its config supplies
+   * them through `ssg.onPathError`. Any other page that fails still stops the build.
+   */
+  ssgSuppliesNotStatic?: boolean
   /**
    * SSG-only: on-disk output format (`ssg.format`). `'both'` emits both
    * `dist/<route>/index.html` AND `dist/<route>.html` (byte-identical) so
@@ -965,7 +971,8 @@ const MATRIX: Cell[] = [
       // dev + the scaffold's wrangler.toml). CI sets PYREON_REQUIRE_WORKERD;
       // locally a missing wrangler is a loud skip.
       invokeIsolated(dist, '_worker.js', 'cloudflare')
-      await assertRunsUnderWorkerd(dist)
+      // The page with a query leaves the package of its cache to the project, as every npm package.
+      await assertRunsUnderWorkerd(dist, ['@tanstack/query-core'])
     },
   },
   {
@@ -1431,6 +1438,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     // No ssgPaths → triggers autodetect (which now includes
     // getStaticPaths-driven dynamic-route enumeration from PR A).
     smoke: (dist) => {
@@ -1441,6 +1449,7 @@ const MATRIX: Cell[] = [
       assertFileExists(join(dist, 'posts', '1', 'index.html'))
       assertFileExists(join(dist, 'posts', '2', 'index.html'))
       assertFileExists(join(dist, 'posts', '3', 'index.html'))
+      for (const page of NOT_STATIC) assertFileContains(join(dist, page, 'index.html'), SUPPLIED)
       assertFileDoesNotExist(join(dist, '.zero-ssg-server'))
       // PR C — 404 emission applies in autodetect mode too. The
       // emit404 step runs after the path loop regardless of how paths
@@ -1451,8 +1460,8 @@ const MATRIX: Cell[] = [
       // mounts `<Image priority>` with a responsive `srcset`; the
       // preload emit path runs at render time via `useHead`, so the
       // prerendered HTML's <head> must carry a `<link rel="preload"
-      // as="image" fetchpriority="high" imagesrcset="…" imagesizes="100vw"
-      // crossorigin="anonymous">`. Bisect-verifiable: stash the `useHead`
+      // as="image" fetchpriority="high" imagesrcset="…" imagesizes="100vw">`,
+      // with the `crossorigin` of the `<img>`, or none. Bisect-verifiable: stash the `useHead`
       // block in image.tsx → the assertion fails with `expected … to
       // contain 'rel="preload"'`. Restore → assertion passes.
       const probePath = join(dist, 'image-priority-probe', 'index.html')
@@ -1475,10 +1484,16 @@ const MATRIX: Cell[] = [
           `image-priority-probe: preload missing imagesrcset (the body's <img> uses srcset, so preload must match)`,
         )
       }
-      if (!head.includes('crossorigin="anonymous"')) {
-        throw new Error(
-          `image-priority-probe: preload missing crossorigin (the src is cross-origin → double-fetch without it)`,
-        )
+      // The two requests must be the same one, or the browser loads the image twice.
+      const corsOf = (tag: RegExp) => {
+        const found = probeHtml.match(tag)?.[0]
+        if (found === undefined) throw new Error(`image-priority-probe: no ${tag} in the page`)
+        return found.match(/crossorigin="([^"]*)"/i)?.[1]
+      }
+      const preloadCors = corsOf(/<link[^>]*as="image"[^>]*>/)
+      const imageCors = corsOf(/<img[^>]*hero-1920[^>]*>/)
+      if (preloadCors !== imageCors) {
+        throw new Error(`image-priority-probe: the preload has crossorigin ${preloadCors}, the <img> has ${imageCors}`)
       }
 
       // usePreloadFont SSG gate. The probe route calls usePreloadFont
@@ -1602,6 +1617,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     i18n: {
       locales: ['en', 'de', 'cs'],
       defaultLocale: 'en',
@@ -1733,6 +1749,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     i18n: {
       locales: ['en', 'de', 'cs'],
       defaultLocale: 'en',
@@ -2090,6 +2107,7 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const ssgInner = [
     cell.ssgPaths ? `paths: ${JSON.stringify(cell.ssgPaths)}` : '',
     cell.ssgFormat ? `format: ${JSON.stringify(cell.ssgFormat)}` : '',
+    cell.ssgSuppliesNotStatic ? 'onPathError: supplyNotStatic' : '',
   ]
     .filter(Boolean)
     .join(', ')
@@ -2113,9 +2131,10 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const hasContent = existsSync(join(exampleDir, 'content.config.ts'))
   const contentImport = hasContent ? `import content from '@pyreon/zero-content/plugin'\n` : ''
   const contentCall = hasContent ? 'content(), ' : ''
+  const notStaticImport = cell.ssgSuppliesNotStatic ? `import { supplyNotStatic } from './not-static'\n` : ''
   return `import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
-${contentImport}${seoImport}import { defineConfig } from 'vite'
+${contentImport}${seoImport}${notStaticImport}import { defineConfig } from 'vite'
 
 // Auto-generated by scripts/verify-modes.ts — do not commit.
 export default defineConfig({

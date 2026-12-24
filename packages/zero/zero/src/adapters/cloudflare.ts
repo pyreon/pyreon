@@ -32,8 +32,6 @@ import { warnMissingEnv } from './warn-missing-env'
  * `readFileSync` fallback can't reach a sibling on workerd) → no hydration.
  *
  * Note: Cloudflare Pages Functions have a ~1MB module size limit.
- * For large apps, configure Vite's SSR build to bundle server code:
- * `ssr: { noExternal: true }` in vite.config.ts.
  *
  * Deploy with: `npx wrangler pages deploy ./dist` (with `nodejs_compat` set).
  *

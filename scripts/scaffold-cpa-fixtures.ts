@@ -81,9 +81,9 @@ export const FIXTURES: readonly Fixture[] = [
   {
     name: 'cpa-pw-dash',
     dir: 'fixtures/cpa/dash',
-    // No integrations: tests the in-memory stub end-to-end. The
-    // supabase-integrated dashboard requires a live backend / mock layer.
-    args: ['--template', 'dashboard', '--adapter', 'vercel', '--integrations', '', '--yes'],
+    // The default answers, so the suite runs on what a new user gets. The
+    // dashboard with Supabase needs a backend: `scaffold-smoke-dashboard.ts`.
+    args: ['--template', 'dashboard', '--adapter', 'vercel', '--yes'],
     // e2e/cpa-dash.spec.ts redirect cases.
     extraFiles: [
       'src/routes/redirect-fixtures/chain-a.tsx',

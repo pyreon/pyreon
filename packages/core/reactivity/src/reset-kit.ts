@@ -252,6 +252,11 @@ export class ResetKit {
       end = resolve
     })
     this.end = end
+    if (!isClient) return
+    const state = _resetState()
+    const over = (state.over = Promise.all([state.over, failed]).then(() => {
+      if (state.over === over) state.over = undefined
+    }))
   }
 
   /** Run `fn`; what it throws, or what its promise rejects with, is reported at the end and stops nothing. */

@@ -25,5 +25,5 @@ export async function GET(ctx: ApiContext) {
     data: { name: 'friend', appUrl: appUrl() },
   })
 
-  return Response.json(result)
+  return Response.json(result, { status: 'error' in result ? 502 : 200 })
 }

@@ -117,6 +117,31 @@ describe('registerReset / resetScope', () => {
     expect(fn).not.toHaveBeenCalled()
   })
 
+  it('gives what starts meanwhile the end of all that run, also when one fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const state = _resetState()
+    const ends: (() => void)[] = []
+    on(registerReset(() => new Promise<void>((resolve, reject) => {
+      ends.push(ends.length === 0 ? () => reject(new Error('broken')) : resolve)
+    })))
+    const first = resetScope('test')
+    const overFirst = state.over
+    const second = resetScope('test')
+    const overAll = state.over
+    const log: string[] = []
+    void overFirst!.then(() => log.push('first'))
+    void overAll!.then(() => log.push('all'))
+    await vi.waitFor(() => expect(ends).toHaveLength(2))
+    ends[1]!()
+    await second
+    expect([log, state.over === overAll]).toEqual([[], true])
+
+    ends[0]!()
+    await expect(first).rejects.toThrow('1 of the resets failed')
+    await overAll
+    expect([log, state.over]).toEqual([['first', 'all'], undefined])
+  })
+
   it('clears one task after the call, so what an ended request still wrote goes too', async () => {
     const user = signal<string | null>('ada')
     const draft = signal('')

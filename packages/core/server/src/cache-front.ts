@@ -179,7 +179,7 @@ export function _createMiddlewareFront(
         _logRefusedAnswer(err)
       } else {
         // oxlint-disable-next-line no-console
-        console.error(`[Pyreon] Middleware failed for ${ctx.path}:`, err)
+        console.error('[Pyreon] Middleware failed for %s:', ctx.path, err)
       }
       recordResponseError(req, err)
       _callOnError(onError, err, req, 'middleware')

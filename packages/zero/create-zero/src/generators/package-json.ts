@@ -47,6 +47,13 @@ export const OXFMT_RANGE = '^0.78.0'
  */
 export const VITE_RANGE = '^8.3.8'
 
+/**
+ * What the dashboard's "Export to PDF" button needs beside `@pyreon/document`,
+ * which declares pdfmake as an optional peer. The version its tests run with
+ * (locked by `document-formats.test.ts`).
+ */
+export const PDFMAKE_RANGE = '^0.3.14'
+
 function pyreonVersion(_pkg: string): string {
   return PYREON_VERSION
 }
@@ -126,6 +133,10 @@ export function generatePackageJson(
     allFeatureDeps.add('@pyreon/document')
     allFeatureDeps.add('@pyreon/connector-document')
   }
+
+  // The invoice page exports a PDF on a click. `@pyreon/document` loads pdfmake
+  // for that and declares it as an optional peer, which no install adds.
+  if (config.template === 'dashboard') deps.pdfmake = PDFMAKE_RANGE
 
   for (const dep of allFeatureDeps) {
     if (dep.startsWith('@pyreon/')) {

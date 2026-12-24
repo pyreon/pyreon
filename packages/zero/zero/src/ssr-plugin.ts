@@ -417,6 +417,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
+          selfContained: adapter.capabilities?.selfContained === true,
           define,
         })
       } catch (buildError) {

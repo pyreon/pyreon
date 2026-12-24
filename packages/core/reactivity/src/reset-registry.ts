@@ -51,6 +51,8 @@ export interface ResetState extends Array<Holder> {
   'pyreon:no-users'?: string | undefined
   /** Set while a reset runs, and after one that failed: what joins the page then is not shown, and comes when the page does. */
   joins?: ((entry: OwnHolder) => void) | undefined
+  /** While a reset runs in a browser: the end of all that run now, failed or not. What starts meanwhile and must not be cleared with the rest waits for it. */
+  over?: Promise<unknown> | undefined
   /** The server made this document for a user who has signed out since: a client that starts now does not take it over. */
   stale?: boolean | undefined
   /** How many users this page has cleared. Not counted on a server. */

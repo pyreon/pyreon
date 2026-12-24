@@ -1,6 +1,6 @@
 import { batch, isClient, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
-import { _holdsUntil, _isUsed, _loadAgain, _loadWhenBack, _resetUser } from '@pyreon/reactivity/internal'
+import { _holdsUntil, _isUsed, _loadAgain, _loadWhenBack, _resetState, _resetUser } from '@pyreon/reactivity/internal'
 import {
   AuthError,
   FLOW_TTL_MS,
@@ -126,6 +126,7 @@ export interface Auth {
   expiresAt: Signal<number | null>
   /** What the last sign-in or refresh failed with, or `undefined`. */
   error: Signal<AuthError | undefined>
+  /** Send the user to the provider. While a sign-out still clears the page it waits for that, and another one cancels it. */
   signIn(): Promise<void>
   /**
    * Complete a sign-in from the callback: an absolute URL, or the request's path and query
@@ -386,6 +387,19 @@ export function createAuth(opts: AuthOptions): Auth {
     }
   }
 
+  // The end of the resets that ran when the last attempt started, whoever called them. It waits for that: they clear what is there.
+  let waits: Promise<unknown> | undefined
+  const start = (): number => {
+    const my = ++epoch
+    waits = _resetState().over
+    batch(() => {
+      status.set('signingIn')
+      error.set(undefined)
+    })
+
+    return my
+  }
+
   /** Back to nobody; an attempt in flight is dropped. */
   const forget = (): void => {
     epoch++
@@ -402,7 +416,13 @@ export function createAuth(opts: AuthOptions): Auth {
   let release: (() => void) | undefined
   const hold = (): void => {
     release ??= _holdsUntil(() => {
-      if (status.peek() !== 'signedOut') forget()
+      const was = status.peek()
+      if (was === 'signedOut') return
+      // The attempt started after this reset. A later one gives `over` a new value, and ends the attempt.
+      if (was === 'signingIn' && waits && waits === _resetState().over) return clear()
+      forget()
+      // The user waits for this one, so it does not end without a word.
+      if (was === 'signingIn') error.set(new AuthError('cancelled', "resetScope('user') ran while the sign-in was on its way"))
     })
   }
   /** A disposed instance that still has a session is held until the sign-out. */
@@ -421,11 +441,14 @@ export function createAuth(opts: AuthOptions): Auth {
     expiresAt,
     error,
     async signIn() {
-      const my = ++epoch
-      status.set('signingIn')
-      error.set(undefined)
+      const my = start()
+      if (waits) await waits
+      if (my !== epoch) return
+      // A reset failed, and the page is not shown again.
+      const isEmptyPage = _resetState().joins !== undefined
       try {
         const m = await meta()
+        if (my !== epoch) return
         ensureClaim()
         if (!claim.advertise(m.authorization_response_iss_parameter_supported === true)) {
           throw new AuthError(
@@ -434,15 +457,21 @@ export function createAuth(opts: AuthOptions): Auth {
           )
         }
         const { url, flow } = await beginAuthorization(m, opts.client, binding)
-        await opts.flows.save(await flowKey(flow.state, owner), flow)
+        const key = await flowKey(flow.state, owner)
+        if (my !== epoch) return
+        await opts.flows.save(key, flow)
         if (my === epoch) opts.redirect(url)
       } catch (e) {
-        if (my === epoch) fail(e)
+        if (my !== epoch) return
+        fail(e)
+        // It was to leave the document behind, and goes nowhere now.
+        if (isEmptyPage) _loadAgain()
       }
     },
     async handleCallback(url) {
-      const my = ++epoch
-      status.set('signingIn')
+      const my = start()
+      if (waits) await waits
+      if (my !== epoch) return
       // The response the exchange received, until it is committed (see discardIssued).
       let issued: { m: OidcMetadata; t: TokenResponse } | undefined
       try {
@@ -527,12 +556,14 @@ export function createAuth(opts: AuthOptions): Auth {
       const held = tokens.peek()
       const idToken = held?.id_token
       let cleared = Promise.resolve()
+      let my = epoch
       // One update: the page leaves with the user, so nothing on it reads the claims of nobody.
       batch(() => {
         forget()
+        // Here: an effect that signs in again when nobody is there runs at the end of this update.
+        my = epoch
         if (isClient) cleared = _resetUser()
       })
-      const my = epoch
       const m = metaResolved
       /** Whether the page goes to the provider. */
       const endSession = (): boolean => {

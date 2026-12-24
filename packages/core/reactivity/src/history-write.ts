@@ -48,8 +48,7 @@ export function _writeHistory(how: 'pushState' | 'replaceState', state: unknown,
     warned = true
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] The browser refused to write "${url}" to the history, most likely because the page writes it too often (Safari allows 100 writes in 10 seconds). The app goes on; the address follows with the next accepted write. Debounce what changes the URL. Reported once.`,
-      refusal ?? '',
+      `[Pyreon] The browser refused to write "${url}" to the history, most likely because the page writes it too often (Safari allows 100 writes in 10 seconds). The app goes on; the address follows with the next accepted write. Debounce what changes the URL. Reported once.${refusal === undefined ? '' : ` ${String(refusal)}`}`,
     )
   }
 }

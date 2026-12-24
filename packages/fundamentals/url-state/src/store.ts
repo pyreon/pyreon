@@ -76,14 +76,14 @@ const pageHost: AddressHost = {
 
 /** The first value of every parameter, with the edits in. */
 function firstValues(params: URLSearchParams, edits: ReadonlyMap<string, Values>): Record<string, string> {
-  const record = Object.create(null) as Record<string, string>
-  for (const [key, value] of params) if (!(key in record)) record[key] = value
+  const first = new Map<string, string>()
+  for (const [key, value] of params) if (!first.has(key)) first.set(key, value)
   for (const [key, values] of edits) {
-    if (values.length === 0) delete record[key]
-    else record[key] = values[0]!
+    if (values.length === 0) first.delete(key)
+    else first.set(key, values[0]!)
   }
 
-  return record
+  return Object.assign(Object.create(null), Object.fromEntries(first))
 }
 
 /** The query that says what `params` and the edits say. */

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => {
     groupMultiselectCalls: [] as Array<{
       options: Record<string, Array<{ value: string; label: string }>>
     }>,
+    multiselectCalls: [] as Array<{ message: string; initialValues?: string[] }>,
   }
   const routed = (map: Record<string, unknown>, kind: string) =>
     async ({ message }: { message: string }) => {
@@ -49,7 +50,10 @@ vi.mock('../ui', () => ({
   text: vi.fn(async () => h.state.textReturn),
   confirm: vi.fn(async () => h.state.confirmReturn),
   select: vi.fn(h.routed(h.selectReturns, 'select')),
-  multiselect: vi.fn(h.routed(h.multiselectReturns, 'multiselect')),
+  multiselect: vi.fn(async (opts: { message: string; initialValues?: string[] }) => {
+    h.state.multiselectCalls.push(opts)
+    return h.routed(h.multiselectReturns, 'multiselect')(opts)
+  }),
   groupMultiselect: vi.fn(
     async (opts: { options: Record<string, Array<{ value: string; label: string }>> }) => {
       h.state.groupMultiselectCalls.push(opts)
@@ -60,7 +64,7 @@ vi.mock('../ui', () => ({
 
 import type { CliArgs } from '../args'
 import { resolveFeatures, runPrompts } from '../prompts'
-import { PRESETS } from '../templates'
+import { PRESETS, TEMPLATES, type TemplateId } from '../templates'
 
 function interactiveArgs(over: Partial<CliArgs> = {}): CliArgs {
   return {
@@ -88,6 +92,7 @@ const MODES = ['ssr-stream', 'ssr-string', 'ssg', 'spa', 'isr']
 
 beforeEach(() => {
   state.groupMultiselectCalls.length = 0
+  state.multiselectCalls.length = 0
   for (const k of Object.keys(selectReturns)) delete selectReturns[k]
   for (const k of Object.keys(multiselectReturns)) delete multiselectReturns[k]
   state.textReturn = 'cz-interactive-test-does-not-exist'
@@ -156,6 +161,37 @@ describe('runPrompts — full interactive flow (the user-facing path)', () => {
 
     expect(cfg.features).toEqual([...PRESETS.standard.features])
     expect(state.groupMultiselectCalls).toHaveLength(0) // picker not shown for a preset
+  })
+})
+
+// An integration needs an account and its keys; without them the project does not work.
+describe('integrations are chosen, never a default answer', () => {
+  const templates = Object.keys(TEMPLATES) as TemplateId[]
+
+  it.each(templates)('%s: --yes adds none', async (template) => {
+    const cfg = await runPrompts(interactiveArgs({ name: 'cz-yes', yes: true, template }))
+    expect(cfg.integrations).toEqual([])
+  })
+
+  it.each(templates)('%s: none is selected when the question is asked', async (template) => {
+    Object.assign(multiselectReturns, { 'Backend integrations': [] })
+    // Every other question is answered by its flag.
+    await runPrompts(
+      interactiveArgs({
+        name: 'cz-asked',
+        template,
+        mode: TEMPLATES[template].defaultMode,
+        adapter: TEMPLATES[template].defaultAdapter,
+        features: [],
+        packageStrategy: 'meta',
+        ai: [],
+        compat: 'none',
+        lint: false,
+        typedRoutes: false,
+      }),
+    )
+    expect(state.multiselectCalls).toHaveLength(1)
+    expect(state.multiselectCalls[0]?.initialValues ?? []).toEqual([])
   })
 })
 

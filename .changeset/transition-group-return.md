@@ -33,4 +33,4 @@
 - **Changed:** an element that hydration takes over does not enter, also with `appear`: the visitor already sees it. `appear` animates what is rendered in the browser.
 - **Changed:** a `show` that reads several signals starts an animation only when its own value changes.
 
-An app that imports `Transition` gets about 0.5 kB larger (gzip: +506 B with `Transition`, +572 B with both). `mount` alone stays the same.
+An app that uses `<Transition>` gets about 0.5 KB larger, gzipped, and one that uses only `<TransitionGroup>` about 0.7 KB. An app with neither stays the same.

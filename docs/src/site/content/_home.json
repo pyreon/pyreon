@@ -128,7 +128,7 @@
      "stat": "6.5×",
      "label": "faster server rendering than React 19",
      "detail": "1,000 rows: 109.9 µs vs 714.4 µs; 5.7× at 10 rows",
-     "condition": "compiled SSR, one run under Bun",
+     "condition": "compiled SSR, one run, bun",
      "source": "record §5 bench:ssr"
     }
    ],
