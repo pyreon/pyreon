@@ -22,6 +22,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { diagnoseError } from '../diagnose'
 import { transformPlain } from '../plain'
 
 type NativePlain = (code: string, filename: string, known: string[] | null) => { code: string; warnings: Array<{ message: string }> } | null
@@ -37,10 +38,11 @@ try {
   // JS-only run: the JS pre-pass is still executed.
 }
 
-/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; `splitProps` drops keys; JSX renders to a string. */
+/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; a computed runs once; `splitProps` drops keys; JSX renders to a string. */
 const RUNTIME = `
 const h = (t, p, ...c) => typeof t === 'function' ? t({ ...(p ?? {}), children: c }) : '<' + t + '>' + c.flat().join('');
 const signal = (v) => { const s = () => v; s.set = (n) => { v = n }; s.peek = () => v; return s };
+const computed = (f) => { let c; return () => (c ??= [f()])[0] };
 const __plainSplitProps = (p, keys) => { const r = { ...p }; for (const k of keys) delete r[k]; return [null, r] };
 `
 
@@ -72,6 +74,10 @@ const SHAPES: Array<[string, number, string]> = [
   ['var re-declares a prop with a fallback', 0, `function Comp({ a }) { var a = a ?? 'x'; return a }\n__o.v = Comp({ a: 'given' })`],
   ['var in a branch not taken', 0, `function Comp({ a }) { if (count > 0) { var a = 'branch' } return a }\n__o.v = Comp({ a: 'given' })`],
   ['var in a branch taken', 5, `function Comp({ a }) { if (count > 0) { var a = 'branch' } return a }\n__o.v = Comp({ a: 'given' })`],
+  ['a later parameter reads a default that is bound', 0, `function Comp({ a = [1] }, b = a, c = () => a) { b.push(2); return [a, c(), a === b] }\n__o.v = Comp({})`],
+  ['a later parameter reads a prop whose default reads a bound one', 0, `function Comp({ a = [1], d = a }, b = d) { b.push(2); return [a, d] }\n__o.v = Comp({})`],
+  ['a later parameter reads the rest', 0, `function Comp({ a, ...rest }, b = rest.z) { return [a, b, rest.z] }\n__o.v = Comp({ a: 1, z: 2 })`],
+  ['a later parameter reads a literal default', 0, `function Comp({ a = 1 }, b = a) { return [a, b] }\n__o.v = Comp({})`],
   ['var with no initializer', 0, `function Comp({ a }) { var a; return a }\n__o.v = Comp({ a: 'given' })`],
   ['default reads state, body var of that name', 5, `function Comp({ a = count }) { var count = 1; return a }\n__o.v = Comp({})`],
   ['default reads state, body let of that name', 5, `function Comp({ a = count }) { let count = 1; return a }\n__o.v = Comp({})`],
@@ -122,8 +128,49 @@ const SHAPES: Array<[string, number, string]> = [
   ['wrapped state writes', 1, `(count as any) = 2; count! += 3; (count satisfies number)++; [(count as any)] = [count * 2]\n__o.v = count`],
 ]
 
+// A default that is more than a read is bound where the pattern stood: JS
+// evaluates it there, once, and only for a prop that is not given.
+const BOUND: Array<[string, number, string]> = [
+  // what belongs to the function it is written in
+  ['arguments, read in a function', 0, `function C({ a = arguments[1] }, b) { function f() { return a } return f('x', 'y') }\n__o.v = C({}, 'B')`],
+  ['arguments, read in a method and a getter', 0, `function C({ a = arguments[1] }, b) { const o = { m() { return a }, get g() { return a } }; return [o.m('x', 'y'), o.g] }\n__o.v = C({}, 'B')`],
+  ['arguments, read in a class field', 0, `function C({ a = arguments[1] }, b) { class K { v = a } return new K().v }\n__o.v = C({}, 'B')`],
+  ['arguments in an arrow, called in a function', 0, `function C({ a = () => arguments[1] }, b) { function f() { return a() } return f('x', 'y') }\n__o.v = C({}, 'B')`],
+  ['this, read in a method and a class field', 0, `function C({ a = this.k }) { class K { k = 'inner'; v = a; m() { return a } } return [new K().v, new K().m()] }\n__o.v = C.call({ k: 'outer' }, {})`],
+  ['new.target, read in a constructor function', 0, `function C({ a = typeof new.target }) { function F() { this.v = a } return new F().v }\n__o.v = C({})`],
+  ['its own function keeps its own arguments', 0, `function C({ a = function () { return arguments[0] } }) { return a('mine') }\n__o.v = C({}, 'B')`],
+  // a function that reads a prop declared after it
+  ['a function reads a later prop whose default reads an earlier one', 0, `function C({ size = 1, on = () => label, label = \`Size \${size}\` }) { return on() }\n__o.v = C({})`],
+  ['the same in an object', 0, `function C({ size = 1, on = { run: () => label }, label = \`Size \${size}\` }) { return on.run() }\n__o.v = C({})`],
+  ['two functions that read each other', 0, `function C({ a = () => b, b = () => a }) { return [a() === b, b() === a] }\n__o.v = C({})`],
+  // one value
+  ['a call', 0, `let n = 0; const make = () => ++n; function C({ a = make() }) { const f = () => a; return [a, f(), a] }\n__o.v = C({})`],
+  ['an array that is written', 0, `function C({ a = [] }) { a.push(1); a.push(2); return a }\n__o.v = C({})`],
+  ['an object that is written', 0, `function C({ a = { n: 1 } }) { a.n++; a.x = 'x'; return a }\n__o.v = C({})`],
+  ['a function, a class, a regular expression', 0, `function C({ f = () => {}, K = class {}, r = /x/g }) { r.test('xx'); return [f === f, K === K, r.lastIndex] }\n__o.v = C({})`],
+  ['an update expression', 0, `let n = 0; function C({ a = ++n }) { return [a, a] }\n__o.v = [C({}), C({}), n]`],
+  ['one for each call of the component', 0, `function C({ a = [] }) { a.push(1); return a }\nC({})\n__o.v = C({})`],
+  ['a default that is another prop with a made default', 0, `const make = () => ({}); function C({ a = make(), b = a }) { return [a === b, b === a] }\n__o.v = C({})`],
+  ['made from state', 4, `const twice = (x) => [x * 2]; function C({ a = twice(count) }) { return [a, a === a] }\n__o.v = C({})`],
+  ['in a nested pattern', 0, `let n = 0; const make = () => ++n; function C({ u: { a = make() } }) { return [a, a] }\n__o.v = C({ u: {} })`],
+  // when it runs
+  ['not for a prop that is given', 0, `let n = 0; const make = () => ++n; function C({ a = make() }) { return a }\n__o.v = [C({ a: 'given' }), n]`],
+  ['for a prop that nothing reads', 0, `let n = 0; const make = () => ++n; function C({ a = make() }) { return 'x' }\n__o.v = [C({}), n]`],
+  ['for a prop given as undefined', 0, `const make = () => 'made'; function C({ a = make() }) { return a }\n__o.v = C({ a: undefined })`],
+  ['in order, before the body', 0, `const seen = []; const see = (x) => { seen.push(x); return x }; function C({ a = see('a'), b = see('b') }) { see('body'); return [b, a] }\nC({})\n__o.v = seen`],
+  // where the pattern stands
+  ['read where its name is re-bound', 3, `const twice = (x) => x * 2; function C({ a = twice(count) }) { return [1].map((count) => [a, count]) }\n__o.v = C({})`],
+  ['the body re-binds a name it reads', 3, `const twice = (x) => x * 2; function C({ a = twice(count) }) { const count = 1; return [a, count] }\n__o.v = C({})`],
+  ['an arrow with an expression body', 0, `const C = ({ a = [] }) => [a, a === a]\n__o.v = C({})`],
+  ['an arrow with an expression body and a rest', 0, `const C = ({ a = [], ...rest }) => [a, a === a, rest]\n__o.v = C({ b: 1 })`],
+  ['a pattern in the body', 0, `function C(props) { const { a = [], b = 1 } = props; return [a, a === a, b] }\n__o.v = C({})`],
+  ['a pattern in the body, with a rest, on one line', 0, `function C(props) { const { a, ...rest } = props; return [a, rest] }\n__o.v = C({ a: 1, b: 2 })`],
+  ['a pattern in the body without a semicolon', 0, `const make = () => ({}); function C(props) { const { a = make() } = props\nreturn a === a }\n__o.v = C({})`],
+  ['a pattern in a for head', 0, `const make = () => ({}); function C(props) { for (const { a = make(), b = [] } = props; ;) return [a === a, b === b] }\n__o.v = C({})`],
+]
+
 describe('Plain Mode props — the output computes what the source does', () => {
-  for (const [label, n, body] of SHAPES) {
+  for (const [label, n, body] of [...SHAPES, ...BOUND]) {
     it(label, () => {
       const expected = execute(reference(n, body))
       expect(String(expected)).not.toMatch(/^threw/)
@@ -137,6 +184,49 @@ describe('Plain Mode props — the output computes what the source does', () => 
       }
     })
   }
+
+  it('a bound default stays live, and only a name the body re-binds keeps the pattern', () => {
+    const kept = BOUND.filter(([, n, body]) => transformPlain(plain(n, body), 'c.tsx')!.warnings.length > 0)
+    expect(kept.map(([label]) => label)).toEqual(['the body re-binds a name it reads'])
+  })
+
+  it('an element default is made for each read; a name in the source is never taken', () => {
+    const js = transformPlain(plain(0, `const __default0 = 1; export function C({ icon = <b>i</b> }) { return <p>{icon}{__default0}</p> }`), 'c.tsx')!
+    expect(js.code).toContain('const __default_0 = () => (<b>i</b>); return <p>{(props.icon ?? __default_0())}{__default0}</p>')
+  })
+
+  it('an awaited default keeps the pattern', () => {
+    const body = `export async function C(props) { const { a = await load() } = props; const f = () => a; return <p>{f()}</p> }`
+    const js = transformPlain(plain(0, body), 'c.tsx')!
+    expect(js.code).toContain('const { a = await load() } = props;')
+    expect(js.warnings.map((w) => w.message)).toEqual([
+      '[plain] the default of `a` is awaited: props destructuring kept, read once, not live. Await the value in a statement of its own.',
+    ])
+    if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)).toMatchObject({ code: js.code, warnings: [{ message: js.warnings[0]!.message }] })
+  })
+
+  it.each([
+    ['is written', `function C({ a }) { a = 1; return a }`],
+    ['is re-declared', `function C({ a }) { var a; return a }`],
+    ['is re-bound', `function C({ a = count }) { return [1].map((count) => a) }`],
+    ['is awaited', `async function C(props) { const { a = await 1 } = props; return a }`],
+    ['is read in the default of another parameter', `function C({ a = [] }, b = a) { return b }`],
+    ['is read before it is initialized', `function C({ a = b, b }) { return a }`],
+  ])('the diagnose catalog explains a pattern that is kept: a name %s', (reason, body) => {
+    const { message } = transformPlain(plain(0, body), 'c.tsx')!.warnings[0]!
+    expect(message).toContain(reason)
+    expect(diagnoseError(message)?.cause).toContain('its props are read once')
+  })
+
+  it('a pattern in the body with a rest leaves a statement of its own', () => {
+    const js = transformPlain(plain(0, `function C(props) { const { a, ...rest } = props; return [a, rest] }`), 'c.tsx')!
+    expect(js.code).toContain(`const rest = __plainSplitProps(props, ['a'])[1]; return [props.a, rest]`)
+  })
+
+  it('`native` writes every default where the prop is read', () => {
+    const js = transformPlain(plain(0, `export function C({ a = [], f = () => {} }) { return <p on={f}>{a}</p> }`), 'c.tsx', { native: true })!
+    expect(js.code).toContain('export function C(props) { return <p on={(props.f ?? (() => {}))}>{(props.a ?? ([]))}</p> }')
+  })
 
   // A default that reads a binding not yet initialized where JS evaluates it
   // (a later parameter, the pattern's own or a later key, its rest) throws a
@@ -199,16 +289,16 @@ describe('Plain Mode props — the output computes what the source does', () => 
   }
   // A read inside a function that is the default value, or in an object or
   // array literal that is, runs later, when the binding is initialized: no
-  // TDZ error in JS, so it stays live.
+  // TDZ error in JS, so it stays live. Such a default is bound once.
   const DEFERRED: Array<[string, string, string]> = [
-    ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
-    ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
-    ['an IIFE inside a closure', `function C({ a = () => (() => b)() }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => (() => b)()))'],
-    ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ m() { return b } }))'],
-    ['a closure in an object literal', `function C({ a = { f: () => b } }, b) { return a.f() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ f: () => b }))'],
-    ['a closure in an array literal', `function C({ a = [() => b] }, b) { return a[0]() }\n__o.v = C({}, 'B')`, '(props.a ?? ([() => b]))'],
-    ['a call inside a closure', `const call = (f) => f()\nfunction C({ a = () => call(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => call(() => b)))'],
-    ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
+    ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, 'const __default0 = () => b; return (props.a ?? __default0)()'],
+    ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, 'const __default0 = () => props.c; return (props.a ?? __default0)()'],
+    ['an IIFE inside a closure', `function C({ a = () => (() => b)() }, b) { return a() }\n__o.v = C({}, 'B')`, 'const __default0 = () => (() => b)(); return (props.a ?? __default0)()'],
+    ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, 'const __default0 = { m() { return b } }; return (props.a ?? __default0).m()'],
+    ['a closure in an object literal', `function C({ a = { f: () => b } }, b) { return a.f() }\n__o.v = C({}, 'B')`, 'const __default0 = { f: () => b }; return (props.a ?? __default0).f()'],
+    ['a closure in an array literal', `function C({ a = [() => b] }, b) { return a[0]() }\n__o.v = C({}, 'B')`, 'const __default0 = [() => b]; return (props.a ?? __default0)[0]()'],
+    ['a call inside a closure', `const call = (f) => f()\nfunction C({ a = () => call(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, 'const __default0 = () => call(() => b); return (props.a ?? __default0)()'],
+    ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, 'const __default0 = () => b; return (<p>{(props.a ?? __default0)()}</p>)'],
     ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
     ['an outer component parameter', `function A({ x }, b) { const B = ({ y = b }) => <i>{y}{x}</i>; return <B /> }\n__o.v = A({ x: 1 }, 'B')`, '(__props.y ?? (b))'],
   ]
@@ -228,7 +318,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
   // (read once, with the warning), and the output computes what JS does.
   const KEPT_NO_THROW: Array<[string, string]> = [
     ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
-    ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a call that stores it', `const store = (f) => f\nfunction C({ a = store(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
   ]
   for (const [label, body] of KEPT_NO_THROW) {
     it(`kept, as JS computes it — ${label}`, () => {

@@ -2755,6 +2755,19 @@ const geometry = () => props.shape
     }),
   },
   {
+    // Plain Mode could not turn a destructured prop into a live `props.x`
+    // read, so it kept the pattern as written (`keptMessage` in plain.ts and
+    // plain.rs). One warning, one reason in front of it, one fix behind it.
+    pattern: /props destructuring kept, read once, not live/,
+    diagnose: () => ({
+      cause:
+        "Plain Mode turns a destructured prop into a live read of `props.x`. Here that would give another value than JavaScript does, so the component keeps its destructuring as written: it works, but its props are read once, when the component is called, and do not follow the parent. The start of the warning names the reason: the prop (or the rest) is assigned, a `var` declares its name again, a name that its default reads means something else where the prop is read, its default is awaited, the default of another parameter reads it, or its default reads a name that is not initialized yet. In the last case JavaScript throws `Cannot access 'x' before initialization` when the prop is missing, and so does the component.",
+      fix: 'Do what the end of the warning says: change a local copy instead of the prop, rename the `var` or the inner binding, await in a statement of its own, read the prop in the body, or declare the name before the default that reads it. Or take `props` whole and read `props.x` where you need it: that is always live.',
+      fixCode:
+        "// `b` is read before it is initialized:\nfunction Field({ a = b, b }) { … }\n// declare it before the default that reads it:\nfunction Field({ b, a = b }) { … }\n\n// `open` is written:\nfunction Panel({ open }) { open = false; … }\n// keep a state of its own:\nfunction Panel(props) { let open = state(props.open); … }",
+    }),
+  },
+  {
     // Deep plain state reassigned with a NON-OBJECT value. `let user =
     // state({ … })` (a literal object/array initializer) is DEEP state — a
     // whole reassignment compiles to `user.set(createStore(v))`, and

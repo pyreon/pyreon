@@ -195,7 +195,8 @@ const SHAPES: Array<[string, string, unknown[]]> = [
   ['a default that reads state', `function C({ a, z = count }) { effect(() => { if (a) log(z) }) }`, [0, 1]],
   ['a default that reads state, after an await', `function C({ z = count }) { effect(async () => { await 0; log(z) }) }`, [0, 1]],
   ['a default that reads a prop', `function C({ a, b, z = b }) { effect(() => { if (a) log(z) }) }`, ['one', 'two']],
-  ['a default that is not reached is not evaluated', `function C({ b, z = make() }) { effect(() => { if (b === 'never') log(z) }) }`, []],
+  ['a default with a call runs once, reached or not', `function C({ a, b, z = make() }) { effect(() => { if (a) log(b + z) }); effect(() => { if (a) log(z) }) }`, ['made', 'onem', 'm', 'twom']],
+  ['a default that computes from state', `function C({ a, z = [count].map((n) => n + 1)[0] }) { effect(() => { if (a) log(z) }) }`, [1, 2]],
   // not a read of the prop, or not one of this run
   ['a local of the same name', `function C({ a, b }) { effect(() => { const b = 'local'; if (a) log(b) }) }`, ['local']],
   ['a local in the branch, the prop after it', `function C({ a, b }) { effect(() => { if (a) { const b = 'local'; log(b) } if (a) log(b) }) }`, ['local', 'one', 'local', 'two']],
@@ -224,7 +225,7 @@ const GUARDS: Array<[string, string, unknown[]]> = [
   ['a key of a prop that the pattern names, after an await', `function C({ st: { n } }) { effect(async () => { await 0; log(n) }) }`, [0, 1]],
 ]
 
-/** What a prologue takes from a default: the reads it does itself. Nothing below may log 'made'. */
+/** What a prologue takes from a default: the reads it does itself. Only the call of the component runs its code. */
 const DEFAULTS: Array<[string, string, string | undefined]> = [
   ['a call', 'make()', 'props.z'],
   ['a call beside a read', 'make() + count', 'props.z, count()'],
@@ -307,7 +308,7 @@ describe('Plain Mode — the tracking prologue only reads', () => {
       const js = transformPlain(program(component), 'c.jsx')!
       const effectLine = /effect\(\(\) => \{(.*?) if \(on\)/.exec(js.code)?.[1] ?? ''
       expect([...effectLine.matchAll(/try \{ (.*?) \} catch \{\}/g)].map((m) => m[1]).join(', ')).toBe(expected)
-      expect(await run(js.code.replace(/<i>.*?<\/i>/g, 'null'), shapeWorld)).toEqual([])
+      expect(await run(js.code.replace(/<i>.*?<\/i>/g, 'null'), shapeWorld)).toEqual(text.includes('make') ? ['made'] : [])
       if (nativePlain) expect(nativePlain(program(component), 'c.jsx', null)?.code).toBe(js.code)
     })
   }
