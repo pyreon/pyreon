@@ -10,3 +10,4 @@
 - With `zero({ i18n })` that sitemap lists the pages of every language, and `hreflang: true` links the languages of a page.
 - `sitemap.exclude` leaves a page out in every language, there and in the `sitemap.xml` of a build: `'/admin'` finds `/de/admin` too, and `'/de/admin'` only the German page. Before, a build with `useSsgPaths` listed `/de/admin`. A page without a language prefix can no longer be left out on its own.
 - API routes (`src/routes/api/posts.ts`) are no longer listed as pages, neither there nor in the `sitemap.xml` of a build.
+- On Vercel and Cloudflare the server is asked for `/robots.txt`, `/sitemap.xml`, `/favicon.*` and `/site.webmanifest` when the build has no such file, so `seoMiddleware` or an API route can answer them. The host used to answer 404 by itself.

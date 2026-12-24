@@ -45,8 +45,11 @@ import { warnMissingEnv } from './warn-missing-env'
  * }
  * ```
  */
-/** Cloudflare Pages' cap on `_routes.json` include + exclude rules. */
+/** Cloudflare Pages rejects a `_routes.json` with more include and exclude rules. The worker serves what is past it. */
 const CLOUDFLARE_ROUTES_RULE_LIMIT = 100
+
+/** The files that a browser or a crawler asks for by itself: first in line for a rule, which saves a call of the worker. */
+const ASKED_OFTEN = /^\/(?:favicon\.[^/]+|site\.webmanifest|robots\.txt|sitemap\.xml)$/
 
 export function cloudflareAdapter(): Adapter {
   return {
@@ -243,20 +246,13 @@ export default {
       } catch {
         // No hybrid prerender pass ran — nothing to exclude.
       }
+      const isAskedOften = (path: string): boolean => ASKED_OFTEN.test(path)
       const exclude = [
         `${assetPrefix}/*`,
-        '/favicon.*',
-        '/site.webmanifest',
-        '/robots.txt',
-        '/sitemap.xml',
+        ...staticFiles.filter(isAskedOften),
         ...prerenderedExcludes,
-      ]
-      // Cloudflare rejects a `_routes.json` with more than 100 include+exclude
-      // rules; files past the limit are still served, by the worker (above).
-      for (const path of staticFiles) {
-        if (1 + exclude.length >= CLOUDFLARE_ROUTES_RULE_LIMIT) break
-        if (!exclude.includes(path)) exclude.push(path)
-      }
+        ...staticFiles.filter((path) => !isAskedOften(path)),
+      ].slice(0, CLOUDFLARE_ROUTES_RULE_LIMIT - 1)
       const routesConfig = { version: 1, include: ['/*'], exclude }
 
       await writeFile(

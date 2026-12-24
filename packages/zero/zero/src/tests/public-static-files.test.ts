@@ -1,13 +1,10 @@
 /**
  * `public/` files must be served AS FILES by every serverless / edge deploy.
  *
- * The adapters used to carve out only a hardcoded list (`/favicon.*`,
- * `/robots.txt`, `/sitemap.xml`, `/site.webmanifest`); any other public file
- * reached the SSR function and came back as a server-rendered HTML page. On
- * Netlify Edge — which runs BEFORE static files — even `robots.txt` did.
- * Found by running the artifacts in their real runtimes
- * (`e2e/edge-runtimes.spec.ts`); these specs pin the emitted routing so the
- * class is also caught without a runtime.
+ * Only the files that are there: a path without a file is the app's, which may
+ * answer `/robots.txt` with a middleware or an API route. A list written by
+ * hand is wrong in both directions. `e2e/edge-runtimes.spec.ts` runs the
+ * artifacts in their real runtimes; these specs read the routing they get.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -65,6 +62,56 @@ function ssr(outDir: string) {
   }
 }
 
+/** Which side of the host answers a path: the route list that each adapter wrote for the files in `client`, read as the host reads it. */
+const HOSTS = {
+  'netlify edge': async () => {
+    const outDir = join(root, 'netlify')
+    await netlifyAdapter({ edge: true }).build(ssr(outDir))
+    const name = NETLIFY_ADAPTER_OUTPUT.edgeFunctionName
+    const src = await readFile(join(outDir, NETLIFY_ADAPTER_OUTPUT.edgeFunctionsDir, name, `${name}.js`), 'utf-8')
+    const config = JSON.parse(src.slice(src.indexOf('export const config = ') + 'export const config = '.length)) as {
+      excludedPattern: string[]
+    }
+
+    return (path: string) => (config.excludedPattern.some((re) => new RegExp(re).test(path)) ? 'file' : 'server')
+  },
+  vercel: async () => {
+    const outDir = join(root, 'vercel')
+    await vercelAdapter({ runtime: 'edge' }).build(ssr(outDir))
+    const config = JSON.parse(
+      await readFile(join(outDir, VERCEL_ADAPTER_OUTPUT.outputDir, 'config.json'), 'utf-8'),
+    ) as { routes: { src?: string; dest?: string; continue?: boolean }[] }
+
+    // Vercel anchors `src`; resolve the FIRST route that matches, like the platform does
+    // (a `continue` route, the security headers, adds to the answer and lets the next one match).
+    return (path: string) => {
+      for (const r of config.routes) {
+        const m = r.src === undefined || r.continue === true ? null : new RegExp(`^${r.src}$`).exec(path)
+        const dest = m && r.dest?.replace(/\$(\d+)/g, (_, i: string) => m[Number(i)] ?? '')
+        if (m) return dest === path ? 'file' : dest === `/${VERCEL_ADAPTER_OUTPUT.functionName}` ? 'server' : dest
+      }
+      return undefined
+    }
+  },
+  cloudflare: async () => {
+    const { exclude } = await cloudflareRoutes()
+
+    // `*` stands for any text, also with slashes.
+    const patterns = exclude.map((rule) => new RegExp(`^${rule.split('*').map((text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`))
+    return (path: string) => (patterns.some((re) => re.test(path)) ? 'file' : 'server')
+  },
+}
+
+async function cloudflareRoutes(): Promise<{ include: string[]; exclude: string[]; worker: string }> {
+  const outDir = await mkdtemp(join(root, 'cf-'))
+  await cloudflareAdapter().build(ssr(outDir))
+
+  return {
+    ...(JSON.parse(await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.routesFile), 'utf-8')) as { include: string[]; exclude: string[] }),
+    worker: await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8'),
+  }
+}
+
 const PUBLIC = ['/.well-known/security.txt', '/humans.txt', '/icons/a+b.png', '/robots.txt']
 
 describe('listStaticFiles', () => {
@@ -86,67 +133,43 @@ describe('listStaticFiles', () => {
 })
 
 describe('adapters route public files to the static layer', () => {
-  it('netlify edge: every public file is excluded from the edge function', async () => {
-    const outDir = join(root, 'netlify')
-    await netlifyAdapter({ edge: true }).build(ssr(outDir))
-    const name = NETLIFY_ADAPTER_OUTPUT.edgeFunctionName
-    const src = await readFile(join(outDir, NETLIFY_ADAPTER_OUTPUT.edgeFunctionsDir, name, `${name}.js`), 'utf-8')
-    const config = JSON.parse(src.slice(src.indexOf('export const config = ') + 'export const config = '.length)) as {
-      pattern: string[]
-      excludedPattern: string[]
-    }
-    const excluded = (path: string) => config.excludedPattern.some((re) => new RegExp(re).test(path))
-    for (const path of PUBLIC) expect(excluded(path), path).toBe(true)
-    // Exact matches only — pages that merely share a prefix still render.
-    for (const path of ['/', '/humans', '/humans.txt/x', '/robotsXtxt']) expect(excluded(path), path).toBe(false)
+  describe.each(Object.entries(HOSTS))('%s', (_host, build) => {
+    it('serves every public file from the static layer, and nothing that only looks like one', async () => {
+      const answers = await build()
+      for (const path of PUBLIC) expect(answers(path), path).toBe('file')
+      for (const path of ['/', '/humans', '/humans.txt/x', '/robotsXtxt']) expect(answers(path), path).toBe('server')
+    })
+
+    it('leaves a name to the app when there is no such file, also one that crawlers and browsers ask for', async () => {
+      const names = ['/favicon.ico', '/favicon.svg', '/feed.json', '/manifest.webmanifest', '/robots.txt', '/rss.xml', '/site.webmanifest', '/sitemap.xml']
+      await rm(join(client, 'robots.txt'))
+      const without = await build()
+      expect(names.map((path) => [path, without(path)])).toEqual(names.map((path) => [path, 'server']))
+
+      for (const path of names) await writeFile(join(client, path), '')
+      const present = await build()
+      expect(names.map((path) => [path, present(path)])).toEqual(names.map((path) => [path, 'file']))
+    })
   })
 
-  it('vercel: public files are routed to static/ before the SSR catch-all', async () => {
-    const outDir = join(root, 'vercel')
-    await vercelAdapter({ runtime: 'edge' }).build(ssr(outDir))
-    const config = JSON.parse(
-      await readFile(join(outDir, VERCEL_ADAPTER_OUTPUT.outputDir, 'config.json'), 'utf-8'),
-    ) as { routes: { src?: string; dest?: string; continue?: boolean }[] }
-    // Vercel anchors `src`; resolve the FIRST route that matches, like the platform does
-    // (a `continue` route, the security headers, adds to the answer and lets the next one match).
-    const destFor = (path: string) => {
-      for (const r of config.routes) {
-        const m = r.src === undefined || r.continue === true ? null : new RegExp(`^${r.src}$`).exec(path)
-        if (m) return r.dest?.replace(/\$(\d+)/g, (_, i: string) => m[Number(i)] ?? '')
-      }
-      return undefined
-    }
-    for (const path of PUBLIC) expect(destFor(path), path).toBe(path)
-    expect(destFor('/humans')).toBe(`/${VERCEL_ADAPTER_OUTPUT.functionName}`)
-  })
-
-  it('cloudflare: public files bypass the worker, and the worker serves any it does receive from ASSETS', async () => {
-    const outDir = join(root, 'cf')
-    await cloudflareAdapter().build(ssr(outDir))
-    const routes = JSON.parse(await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.routesFile), 'utf-8')) as {
-      exclude: string[]
-    }
-    for (const path of PUBLIC) expect(routes.exclude, path).toContain(path)
+  it('cloudflare: the worker serves any public file it does receive from ASSETS', async () => {
+    const { exclude, worker } = await cloudflareRoutes()
     // The staged server bundle and platform files are NOT public.
-    expect(routes.exclude.some((p) => p.includes('entry-server') || p.startsWith('/_'))).toBe(false)
-    const worker = await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8')
+    expect(exclude.some((p) => p.includes('entry-server') || p.startsWith('/_'))).toBe(false)
     expect(worker).toContain(`const STATIC_FILES = new Set(${JSON.stringify(PUBLIC)})`)
     expect(worker).toContain('return secured(await env.ASSETS.fetch(request), new URL(request.url))')
   })
 
   it('cloudflare: stays within the 100-rule _routes.json limit, leaving the overflow to the worker', async () => {
     for (let i = 0; i < 150; i++) await writeFile(join(client, `f${String(i).padStart(3, '0')}.txt`), '')
-    const outDir = join(root, 'cf-many')
-    await cloudflareAdapter().build(ssr(outDir))
-    const routes = JSON.parse(await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.routesFile), 'utf-8')) as {
-      include: string[]
-      exclude: string[]
-    }
-    expect(routes.include.length + routes.exclude.length).toBe(100)
-    const worker = await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8')
+    await writeFile(join(client, 'sitemap.xml'), '')
+    const { include, exclude, worker } = await cloudflareRoutes()
+    expect(include.length + exclude.length).toBe(100)
     // Past the limit the file is not excluded — but the worker still knows it.
-    expect(routes.exclude).not.toContain('/f149.txt')
+    expect(exclude).not.toContain('/f149.txt')
     expect(worker).toContain('"/f149.txt"')
+    // The files that are asked for most are no part of the overflow.
+    expect(exclude).toEqual(expect.arrayContaining(['/assets/*', '/robots.txt', '/sitemap.xml', '/f000.txt']))
   })
 })
 

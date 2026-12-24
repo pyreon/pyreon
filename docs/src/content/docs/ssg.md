@@ -501,10 +501,10 @@ export default {
 }
 ```
 
-When `useSsgPaths` is `true`, sitemap emission moves from `generateBundle` to `closeBundle` (with `enforce: 'post'`) so it runs **after** the SSG plugin, which hands it the list of prerendered pages. The list leaves out paths that failed, paths that redirect, and paths your app answers with `notFound()`. Falls back gracefully to the file-system walk when nothing was prerendered (non-SSG build).
+When `useSsgPaths` is `true`, the sitemap is written after the pages and before the [adapter](/docs/zero#deployment-adapters) takes the output, so the host gets it too. It does not matter where `seoPlugin()` stands among the plugins. The list leaves out paths that failed, paths that redirect, and paths your app answers with `notFound()`. When nothing was prerendered (a build that is not SSG), the pages of the route tree are listed.
 
 :::note
-`seoPlugin()` must come **after** `zero()` in the Vite plugins array (the canonical ordering) so its `closeBundle` fires after the pages are written. `enforce: 'post'` pushes it to the tail regardless, but keep the order conventional.
+Without `useSsgPaths` the sitemap lists pages behind a sign-in too, unless `exclude` names them: `exclude: ['/account']`. With it, a page whose guard or middleware did not let the build through is left out.
 :::
 
 ### Trailing slashes

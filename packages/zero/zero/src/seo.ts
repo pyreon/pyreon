@@ -5,6 +5,7 @@ import { isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { escapeJsonForScript } from '@pyreon/core'
 import type { Middleware } from '@pyreon/server'
 import type { Plugin, ResolvedConfig } from 'vite'
+import { beforeAdapter } from './before-adapter'
 import { viteI18n, viteRouteBase } from './config'
 import { appAddress, isFullUrl, joinBase, pathInApp, withoutBase } from './join-base'
 import { getPrerenderedList } from './prerendered-list'
@@ -81,12 +82,8 @@ export interface SitemapConfig {
    * skips dynamic routes (`[id]` / `[...slug]`) because their concrete
    * values aren't knowable without running each route's enumerator.
    *
-   * Sequencing: when `true`, sitemap.xml emission moves from Vite's
-   * `generateBundle` hook (where the SSG plugin's path enumeration
-   * hasn't run yet) to `closeBundle` with `enforce: 'post'` so it
-   * runs AFTER the SSG plugin. The user must ensure `seoPlugin()` is
-   * placed AFTER `zero()` in the Vite plugin array (the canonical
-   * ordering — `closeBundle` hooks fire in plugin-registration order).
+   * The file is then written after the pages and before the adapter takes the
+   * output, wherever `seoPlugin()` stands among the plugins.
    *
    * Falls back gracefully: when nothing was prerendered (mode is
    * not `ssg`, or the SSG step was skipped), the sitemap still walks
@@ -494,11 +491,11 @@ function underBase({ sitemap, rss, ...rest }: SeoPluginConfig, base: string): Se
   }
 }
 
-/** What a build says when it goes on without its `sitemap.xml`. */
-function noSitemap(error: unknown, routesDir: string): string {
+/** What a build says when the route files cannot be read: `what` it did instead. */
+function sitemapSays(what: string, error: unknown, routesDir: string): string {
   const cause = error instanceof Error ? error.message : String(error)
 
-  return `[Pyreon] seoPlugin wrote no sitemap.xml: ${cause}. It lists the pages of ${routesDir}: check Vite's \`root\`, or remove \`sitemap\` from the config of seoPlugin.`
+  return `[Pyreon] seoPlugin ${what}: ${cause}. It lists the pages of ${routesDir}: check Vite's \`root\`, or remove \`sitemap\` from the config of seoPlugin.`
 }
 
 /**
@@ -523,10 +520,6 @@ function noSitemap(error: unknown, routesDir: string): string {
  * }
  */
 export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
-  // PR F — when `useSsgPaths` is true, sitemap.xml emission moves to
-  // `closeBundle` (post-SSG) so the SSG plugin's list of pages is
-  // available. Otherwise it stays at `generateBundle` for the
-  // file-scan-only fast path.
   const useSsgPaths = userConfig.sitemap?.useSsgPaths === true
   let root = process.cwd()
   let distDir = ''
@@ -536,13 +529,44 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
   let base = () => '/'
   let i18n = (): I18nRoutingConfig | undefined => undefined
 
+  /** `useSsgPaths`: the pages are known when all are written, so the file is written then too. */
+  const writeSitemap = async (): Promise<void> => {
+    const config = underBase(userConfig, base())
+    if (!output.take() || !config.sitemap || !useSsgPaths) return
+
+    const { scanRouteFiles } = await import('./fs-router')
+    const routesDir = join(root, 'src', 'routes')
+    // None when nothing was prerendered. `unlisted`: the scan of the route
+    // files below finds the static ones of them too.
+    const prerendered = getPrerenderedList(thisBuild) ?? { paths: [], unlisted: [] }
+
+    try {
+      // The static routes that were not prerendered. A page that both name is
+      // in the sitemap once. An app can name its pages in `ssg.paths` and have
+      // no route files.
+      const files = await scanRouteFiles(routesDir).catch((error: unknown) => {
+        const known = prerendered.paths.length > 0
+        if (!known && !config.sitemap?.additionalPaths?.length) throw error
+        if (!known) thisBuild.logger.warn(sitemapSays('names only the `additionalPaths` in sitemap.xml', error, routesDir))
+
+        return []
+      })
+      const merged: SitemapConfig = {
+        ...config.sitemap,
+        additionalPaths: [...prerendered.paths.map((path) => ({ path })), ...(config.sitemap.additionalPaths ?? [])],
+      }
+      const sitemap = renderSitemap(inLanguages(pagesIn(files), i18n()), merged, i18n(), prerendered.unlisted)
+      await writeFile(join(distDir, 'sitemap.xml'), sitemap, 'utf-8')
+    } catch (error) {
+      thisBuild.logger.warn(sitemapSays('wrote no sitemap.xml', error, routesDir))
+    }
+  }
+
   return {
     name: 'pyreon-zero-seo',
     apply: 'build',
-    // `enforce: 'post'` for the closeBundle case so we run AFTER the
-    // SSG plugin has its list of pages. `closeBundle` hooks fire in
-    // plugin-registration order, but enforce-post pushes us to the
-    // tail regardless of where seoPlugin lands in the user's array.
+    // Zero writes the sitemap before its adapter runs. A build without that
+    // step (a SPA) gets to `closeBundle` first, which has to be the last one.
     ...(useSsgPaths ? ({ enforce: 'post' } as const) : {}),
 
     configResolved(resolved) {
@@ -551,13 +575,13 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
       base = () => viteRouteBase(resolved)
       i18n = () => viteI18n(resolved)
       distDir = resolve(resolved.root, resolved.build.outDir)
+      if (useSsgPaths) beforeAdapter(resolved, writeSitemap)
     },
 
     async generateBundle(_, _bundle) {
       const config = underBase(userConfig, base())
 
-      // Skip sitemap emission here when `useSsgPaths` is true — moves to
-      // `closeBundle` below, where the list of prerendered pages is known.
+      // With `useSsgPaths` it is written once the prerendered pages are known: `writeSitemap`.
       if (config.sitemap && !useSsgPaths) {
         const { scanRouteFiles } = await import('./fs-router')
         const routesDir = join(root, 'src', 'routes')
@@ -572,7 +596,7 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
             source: sitemap,
           })
         } catch (error) {
-          this.warn(noSitemap(error, routesDir))
+          this.warn(sitemapSays('wrote no sitemap.xml', error, routesDir))
         }
       }
 
@@ -601,43 +625,7 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
 
     writeBundle: output.written,
 
-    async closeBundle() {
-      // PR F — `useSsgPaths` path. Take the pages the SSG plugin wrote at its
-      // own `closeBundle`, merge into the file-scan paths, emit sitemap.xml to
-      // dist via writeFile (Vite's `emitFile` API only works during the
-      // bundling phase, not at closeBundle).
-      const config = underBase(userConfig, base())
-      if (!output.take() || !config.sitemap || !useSsgPaths) return
-
-      const { scanRouteFiles } = await import('./fs-router')
-      const routesDir = join(root, 'src', 'routes')
-      // None when nothing was prerendered. `unlisted`: the scan of the route
-      // files below finds the static ones of them too.
-      const prerendered = getPrerenderedList(thisBuild) ?? { paths: [], unlisted: [] }
-
-      try {
-        // File-scan still runs as a fallback for static routes that
-        // weren't prerendered (e.g. static routes that are present
-        // alongside the SSG output). The merge dedups
-        // by path so a static route emitted by both paths only
-        // appears once in the sitemap.
-        let files: string[] = []
-        try {
-          files = await scanRouteFiles(routesDir)
-        } catch {
-          // routesDir missing — only the prerendered pages land in the sitemap.
-        }
-
-        const merged: SitemapConfig = {
-          ...config.sitemap,
-          additionalPaths: [...prerendered.paths.map((path) => ({ path })), ...(config.sitemap.additionalPaths ?? [])],
-        }
-        const sitemap = renderSitemap(inLanguages(pagesIn(files), i18n()), merged, i18n(), prerendered.unlisted)
-        await writeFile(join(distDir, 'sitemap.xml'), sitemap, 'utf-8')
-      } catch (error) {
-        this.warn(noSitemap(error, routesDir))
-      }
-    },
+    closeBundle: writeSitemap,
   }
 }
 

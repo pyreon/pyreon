@@ -43,6 +43,7 @@ import {
   innerBuildActiveInProcess,
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
+import { runBeforeAdapter } from './before-adapter'
 import { setPrerenderedList } from './prerendered-list'
 import { lastStep, writtenOutput } from './written-output'
 import { resolveConfig } from './config'
@@ -2344,6 +2345,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // into `.vercel/output/static/`) copies only publishable output — never
       // the internal `.zero-ssg-server` bundle. Other adapters ignore this dir.
       await rm(ssrOutDir, { recursive: true, force: true })
+
+      if (!served) await runBeforeAdapter(thisBuild)
 
       // PWA — the output is final (every page prerendered, internal SSR
       // bundle removed), so the precache list is exactly what ships. Written

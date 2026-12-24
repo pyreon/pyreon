@@ -22,6 +22,7 @@ import {
 } from '../internal-server'
 import { toRfc822 } from '../internal'
 import { setPrerenderedList } from '../prerendered-list'
+import { beforeAdapter, runBeforeAdapter } from '../before-adapter'
 import { endBuild } from './end-build'
 
 describe('formatLoc (trailingSlash policy)', () => {
@@ -578,13 +579,16 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
     const root = mkdtempSync(join(tmpdir(), 'pyreon-seo-fixture-'))
     const distDir = join(root, 'dist')
     mkdirSync(distDir, { recursive: true })
-    const build = { root, build: { outDir: 'dist' } } as unknown as ResolvedConfig
+    const warnings: string[] = []
+    const logger = { warn: (text: string) => warnings.push(text) }
+    const build = { root, logger, build: { outDir: 'dist' } } as unknown as ResolvedConfig
     if (paths !== null) setPrerenderedList(build, { paths, unlisted: [] })
 
     return {
       root,
       distDir,
       build,
+      warnings,
       cleanup: () => rmSync(root, { recursive: true, force: true }),
     }
   }
@@ -634,8 +638,42 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
       const xml = readFileSync(join(f.distDir, 'sitemap.xml'), 'utf-8')
       expect(xml).toContain('<loc>https://example.com/mine</loc>')
       expect(xml).not.toContain('/other-build')
+      expect(f.warnings).toEqual([expect.stringMatching(/^\[Pyreon\] seoPlugin names only the `additionalPaths` in sitemap\.xml: ENOENT/)])
     } finally {
       other.cleanup()
+      f.cleanup()
+    }
+  })
+
+  it('an app that names its pages in `ssg.paths` needs no route files', async () => {
+    const f = makeFixture(['/about'])
+    try {
+      const plugin = seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }) as any
+      plugin.configResolved(f.build)
+      await endBuild(plugin)
+      expect(readFileSync(join(f.distDir, 'sitemap.xml'), 'utf-8')).toContain('<loc>https://example.com/about</loc>')
+      expect(f.warnings).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('is written once: before the adapter runs, and not again at the end of the build', async () => {
+    const f = makeFixture(['/about'])
+    try {
+      const plugin = seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }) as any
+      const sitemap = join(f.distDir, 'sitemap.xml')
+      plugin.configResolved(f.build)
+      plugin.writeBundle({})
+      const found: boolean[] = []
+      beforeAdapter(f.build, async () => void found.push(existsSync(sitemap)))
+      await runBeforeAdapter(f.build)
+      expect(found).toEqual([true])
+      expect(readFileSync(sitemap, 'utf-8')).toContain('<loc>https://example.com/about</loc>')
+      writeFileSync(sitemap, 'as the adapter took it')
+      await plugin.closeBundle()
+      expect(readFileSync(sitemap, 'utf-8')).toBe('as the adapter took it')
+    } finally {
       f.cleanup()
     }
   })
@@ -752,10 +790,13 @@ describe('seoPlugin in an app with languages', () => {
   it('says so too when the sitemap waits for the prerendered pages', async () => {
     const plugin = seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }) as any
     const warnings: string[] = []
-    plugin.configResolved({ root: join(root, 'src'), build: { outDir: 'dist' } })
-    plugin.warn = (text: string) => warnings.push(text)
+    // The build wrote its other files: only the routes are missing.
+    const dist = mkdtempSync(join(root, 'dist-'))
+    plugin.configResolved({ root: join(root, 'src'), logger: { warn: (text: string) => warnings.push(text) }, build: { outDir: dist } })
     await endBuild(plugin)
     expect(warnings).toEqual([expect.stringMatching(/^\[Pyreon\] seoPlugin wrote no sitemap\.xml: ENOENT/)])
+    expect(warnings[0]).toContain(join(root, 'src/src/routes'))
+    expect(existsSync(join(dist, 'sitemap.xml'))).toBe(false)
   })
 
   it('an app with an empty list of languages keeps its pages', async () => {

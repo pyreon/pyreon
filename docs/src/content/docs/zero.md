@@ -1656,7 +1656,7 @@ The standalone form (`import { seoPlugin } from '@pyreon/zero/seo'` + a separate
 
 `generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
 
-**Per request.** `seoMiddleware(config)` takes the same config and answers `/sitemap.xml`, `/robots.txt` and `/rss.xml` when they are asked for, in development and on the built server. The sitemap lists the app's routes without a param, in every language of `zero({ i18n })`; `additionalPaths` adds the others. Pages behind a guard are listed too: name them in `exclude`. `hreflang: true` links the languages of a page:
+**Per request.** `seoMiddleware(config)` takes the same config and answers `/sitemap.xml`, `/robots.txt` and `/rss.xml` when they are asked for, in development and on the built server. The sitemap lists the app's routes without a param, in every language of `zero({ i18n })`; `additionalPaths` adds the others. It lists the pages behind a sign-in too, unless `exclude` names them. (The `sitemap.xml` of an SSG build with `useSsgPaths` leaves those out by itself.) When the build has a `robots.txt` or `sitemap.xml` of its own, from `public/` or `seoPlugin`, a host serves that file and does not ask the server. `hreflang: true` links the languages of a page:
 
 ```ts title="src/entry-server.ts"
 import { routes } from 'virtual:zero/routes'
