@@ -74,22 +74,34 @@ function isExcerptTail(ch: string): boolean {
   return /\s/.test(ch) || ',;:.–—-'.includes(ch)
 }
 
+/** The text of the first paragraph that has one, whitespace collapsed. */
+function firstParagraph(nodes: readonly Nodes[]): string {
+  for (const node of nodes) {
+    if (node.type !== 'paragraph') continue
+    const text = plainText(node).replace(/\s+/g, ' ').trim()
+    if (text !== '') return text
+  }
+
+  return ''
+}
+
+/** What stands in the callouts of a tree. */
+function inCallouts(nodes: readonly Nodes[]): Nodes[] {
+  return nodes.flatMap((node) => (node.type === 'mdxJsxFlowElement' && node.name === 'Callout' ? node.children : []))
+}
+
 /**
- * The first paragraph of a markdown tree as plain text, whitespace
- * collapsed, cut at a word boundary to at most `max` characters (with `…`
- * when cut). Empty when the body has no top-level paragraph.
+ * The first paragraph of a markdown tree as plain text, cut at a word
+ * boundary to at most `max` characters (with `…` when cut). A callout is
+ * an aside, so its text counts only on a page with no other paragraph.
  *
  * @internal exported for the pipeline + tests
  */
 export function excerptOf(tree: Root, max = 200): string {
-  for (const node of tree.children) {
-    if (node.type !== 'paragraph') continue
-    const text = plainText(node).replace(/\s+/g, ' ').trim()
-    if (text.length === 0) continue
-    if (text.length <= max) return text
-    const cut = text.slice(0, max)
-    const space = cut.lastIndexOf(' ')
-    return `${trimEndChars(space > max / 2 ? cut.slice(0, space) : cut, isExcerptTail)}…`
-  }
-  return ''
+  const text = firstParagraph(tree.children) || firstParagraph(inCallouts(tree.children))
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const space = cut.lastIndexOf(' ')
+
+  return `${trimEndChars(space > max / 2 ? cut.slice(0, space) : cut, isExcerptTail)}…`
 }

@@ -254,15 +254,18 @@ async function emitNode(
       return emitImage(node as MdastImage, opts)
     case 'break':
       return '<br />'
+    // `[ref]: /url` names an address for other links and writes nothing itself.
+    case 'definition':
+      return ''
     case 'html': {
-      // Raw HTML — comes from our own remark plugins (callout +
-      // codegroup wrappers) OR rare hand-written HTML in markdown.
+      // Raw HTML — comes from our own codegroup plugin (its
+      // wrapper) OR rare hand-written HTML in markdown.
       // First-party content; pass through verbatim. Output is JSX so
       // tag-shaped content parses natively.
       const value = (node as { value: string }).value
       // Detect PascalCase JSX component references inside the raw
       // value (e.g. `<CodeGroup labels={...}>` emitted by the
-      // codegroup plugin, `<Callout type="tip">` by callout) and
+      // codegroup plugin) and
       // register them via `mdxComponentRef` so the upstream emit
       // pipeline adds the matching imports. Without this, the docs
       // page compiles JSX that references `CodeGroup` as a free
@@ -591,10 +594,11 @@ function isTask(item: ListItem): boolean {
 }
 
 /**
- * One item. Its texts are paragraphs only in a loose list; in a tight one they stand directly in the `<li>`.
+ * One item. Its texts are paragraphs only in a loose list; in a tight one they stand directly in the `<li>`,
+ * with a space between two blocks: an expression or a component on its own line is a word beside the text.
  *
- * The first text of a task is the `<label>` of its checkbox: that names the box for a screen reader in the
- * page's own language. GFM reads `[x]` only at the start of a paragraph, so a task always begins with one.
+ * The first paragraph of a task is the `<label>` of its checkbox: that names the box for a screen reader in the
+ * page's own language. GFM reads `[x]` at the start of that paragraph, and a link definition may stand before it.
  */
 async function emitListItem(
   node: ListItem,
@@ -603,11 +607,12 @@ async function emitListItem(
   opts: EmitOptions,
 ): Promise<string> {
   const task = isTask(node)
+  const label = task ? node.children.findIndex((child) => child.type === 'paragraph') : -1
   const blocks = await Promise.all(
     node.children.map(async (child, index) => {
       if (child.type !== 'paragraph') return emitNode(child, headings, opts)
       const inner = await emitChildren(child.children, headings, opts)
-      const text = task && index === 0
+      const text = index === label
         ? `<label><input type="checkbox"${node.checked ? ' checked' : ''} disabled /> ${inner}</label>`
         : inner
 
@@ -615,7 +620,7 @@ async function emitListItem(
     }),
   )
 
-  return `<li${task ? ' class="task-list-item"' : ''}>${blocks.join('')}</li>`
+  return `<li${task ? ' class="task-list-item"' : ''}>${blocks.filter(Boolean).join(loose ? '' : ' ')}</li>`
 }
 
 async function emitBlockquote(
@@ -706,17 +711,21 @@ function emitImage(node: MdastImage, opts: EmitOptions): string {
 /**
  * Reduce an mdast subtree to its plain-text content. Used for heading
  * slug extraction (where we need the text BEFORE inline formatting is
- * applied) and the headings export.
+ * applied) and the headings export, and for the label of a directive.
+ *
+ * `expression` says what an `{expression}` becomes. A heading leaves it out, and its slug depends on that.
  */
-export function mdastChildrenToText(nodes: Nodes[]): string {
+export function mdastChildrenToText(nodes: Nodes[], expression: (source: string) => string = () => ''): string {
   let result = ''
   for (const n of nodes) {
     if (n.type === 'text' || n.type === 'inlineCode') {
       result += softBreaksToSpaces((n as Text | InlineCode).value)
     } else if (n.type === 'break') {
       result += ' '
+    } else if (n.type === 'mdxTextExpression') {
+      result += expression((n as { value: string }).value)
     } else if ('children' in n) {
-      result += mdastChildrenToText((n as { children: Nodes[] }).children)
+      result += mdastChildrenToText((n as { children: Nodes[] }).children, expression)
     }
   }
   return result

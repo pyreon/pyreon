@@ -213,7 +213,7 @@ li {
   list-style: none;
 }
 
-.task-list-item input {
+.task-list-item label > input {
   position: absolute;
   top: 0.35em;
   right: 100%;

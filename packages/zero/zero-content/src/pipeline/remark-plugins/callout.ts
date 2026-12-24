@@ -2,7 +2,7 @@ import { visit } from '../visit'
 import type { Root } from 'mdast'
 import type { ContainerDirective } from 'mdast-util-directive'
 import type { MdxJsxFlowElement } from 'mdast-util-mdx-jsx'
-import { extractDirectiveLabel } from './math-mermaid-details'
+import { takeDirectiveLabel } from './math-mermaid-details'
 
 // ─── pyreon-remark-callout ────────────────────────────────────────────────
 //
@@ -199,11 +199,8 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
       // A `[label]` always gets stripped from the body when present (or it
       // renders as leading body text). Its VALUE becomes the title only when
       // no explicit `{title="…"}` attribute overrides it — the attribute wins.
-      const label = extractDirectiveLabel(directive)
-      if (label !== undefined) {
-        directive.children.shift() // drop the directiveLabel paragraph
-        if (title === undefined) title = label
-      }
+      const label = takeDirectiveLabel(directive)
+      title ??= label
 
       const callout: MdxJsxFlowElement = {
         type: 'mdxJsxFlowElement',

@@ -20,7 +20,7 @@ async function page(md: string): Promise<string> {
   return body(html).replace(/^<article[^>]*>|<\/article>$/g, '')
 }
 
-/** `toHast` puts a line break around every block, which no browser shows. */
+/** `toHast` puts a line break around every block, and the page a space between two blocks of a tight item. No browser shows either. */
 function oneLine(html: string): string {
   return html.replace(/\s*(<\/?(?:ul|ol|li|p|blockquote|hr)\b[^>]*>)\s*/g, '$1')
 }
@@ -39,13 +39,27 @@ describe('lists have the markup of CommonMark', () => {
     ['a tight list in a loose one', '- a\n  - x\n  - y\n\n- b\n', '<ul><li><p>a</p><ul><li>x</li><li>y</li></ul></li><li><p>b</p></li></ul>'],
     ['a quote in a tight item', '- a\n  > q\n- b\n', '<ul><li>a<blockquote><p>q</p></blockquote></li><li>b</li></ul>'],
   ])('%s', async (_, md, expected) => {
-    expect(await page(md)).toBe(expected)
+    expect(oneLine(await page(md))).toBe(expected)
     expect(oneLine(markdownToFeedHtml(md, 'https://x.dev/'))).toBe(expected)
   })
 
   it('a code block in a tight item stands between its texts', async () => {
     const html = await page('- a\n  ```ts\n  x\n  ```\n  b\n')
-    expect(html).toMatch(/^<ul><li>a<div [\s\S]*<\/div>b<\/li><\/ul>$/)
+    expect(html).toMatch(/^<ul><li>a <div [\s\S]*<\/div> b<\/li><\/ul>$/)
+  })
+
+  it.each([
+    ['an expression', '- total\n  {1 + 1}\n  files\n', 'total 2 files'],
+    ['a comment', '- before\n  {/* note */}\n  after\n', 'before after'],
+    ['a component', '- press\n  <kbd>K</kbd>\n  now\n', 'press K now'],
+  ])('words stay apart around %s', async (_, md, words) => {
+    const text = (await page(md)).replace(/<[^>]+>/g, '')
+    expect(text.replace(/\s+/g, ' ').trim()).toBe(words)
+  })
+
+  it('words stay apart around inline math', async () => {
+    const html = await page('- energy\n  :::math{inline}\n  E\n  :::\n  here\n')
+    expect(html).toMatch(/^<ul><li>energy <.*> here<\/li><\/ul>$/s)
   })
 })
 
@@ -67,8 +81,14 @@ describe('checklists', () => {
     )
   })
 
+  it('a link definition may stand before the text', async () => {
+    expect(await page('- [ref]: /u\n  [x] done\n')).toBe(
+      `<ul class="contains-task-list"><li class="task-list-item"><label>${CHECKED} done</label></li></ul>`,
+    )
+  })
+
   it('the label ends before a nested list', async () => {
-    expect(await page('1. [ ] a\n   - [x] x\n   - y\n2. b\n')).toBe(
+    expect(oneLine(await page('1. [ ] a\n   - [x] x\n   - y\n2. b\n'))).toBe(
       `<ol class="contains-task-list"><li class="task-list-item"><label>${BOX} a</label>`
       + `<ul class="contains-task-list"><li class="task-list-item"><label>${CHECKED} x</label></li><li>y</li></ul>`
       + '</li><li>b</li></ol>',
@@ -77,18 +97,18 @@ describe('checklists', () => {
 
   it('the label ends before a code block', async () => {
     const html = await page('- [ ] run\n  ```sh\n  x\n  ```\n')
-    expect(html).toContain(`<li class="task-list-item"><label>${BOX} run</label><div `)
+    expect(html).toContain(`<li class="task-list-item"><label>${BOX} run</label> <div `)
   })
 
   it('a list without a task has no class', async () => {
-    expect(await page('- a\n  - [ ] b\n')).toContain('<ul><li>a<ul class="contains-task-list">')
+    expect(oneLine(await page('- a\n  - [ ] b\n'))).toContain('<ul><li>a<ul class="contains-task-list">')
   })
 })
 
 describe('a callout keeps its own paragraphs', () => {
   it('in a tight list item', async () => {
     const html = await page('- a\n  :::note\n  one\n  :::\n- b\n')
-    expect(html).toMatch(/^<ul><li>a<(?:div|aside)\b/)
+    expect(html).toMatch(/^<ul><li>a <(?:div|aside)\b/)
     expect(html).toContain('<p>one</p>')
     expect(html).toContain('<li>b</li>')
   })
@@ -106,7 +126,13 @@ describe('a callout keeps its own paragraphs', () => {
   })
 
   it('formatted words of a `[label]` stay in the title', async () => {
-    const html = await page(':::warning[Use **one** `key`]\nbody\n:::\n')
-    expect(html).toContain('Use one key')
+    const html = await page(':::warning[Use **one** `key` in {"children"}]\nbody\n:::\n')
+    expect(html).toContain('Use one key in &quot;children&quot;')
+  })
+
+  it.each(['[]', '[  ]'])('an empty label (`:::details%s`) leaves nothing behind', async (label) => {
+    const html = await page(`:::details${label}\nbody\n:::\n`)
+    expect(html).toContain('<p>body</p>')
+    expect(html.match(/<p>/g)).toHaveLength(1)
   })
 })

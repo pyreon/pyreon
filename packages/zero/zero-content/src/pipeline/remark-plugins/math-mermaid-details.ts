@@ -63,9 +63,13 @@ export function extractDirectiveBody(node: DirectiveNode): string {
 }
 
 /**
- * Extract the leading label from a container directive (the text in
+ * Take the leading label out of a container directive (the text in
  * the bracketed `[...]` after the directive name). `:::details[Why?]`
  * → `Why?`. Returns `undefined` when no label.
+ *
+ * The label is the title or the summary, so it leaves the body, and an
+ * empty one leaves it too. A label with no text but other content (an
+ * image) cannot become plain text and stays in the body.
  *
  * remark-directive surfaces the label as the FIRST child paragraph
  * whose `data?.directiveLabel === true` (set on the paragraph itself
@@ -74,7 +78,7 @@ export function extractDirectiveBody(node: DirectiveNode): string {
  *
  * @internal exported for testing
  */
-export function extractDirectiveLabel(
+export function takeDirectiveLabel(
   node: ContainerDirective | LeafDirective | TextDirective,
 ): string | undefined {
   const children = node.children as Array<{
@@ -89,8 +93,12 @@ export function extractDirectiveLabel(
   const onParagraph = first.data?.directiveLabel === true
   const onChild = first.children?.[0]?.data?.directiveLabel === true
   if (!onParagraph && !onChild) return undefined
-  // The attribute it becomes holds plain text, so formatting falls away and its words stay.
-  return mdastChildrenToText((first as Paragraph).children).trim() || undefined
+  // The attribute it becomes holds plain text, so formatting falls away and its words stay, an expression as its source.
+  const { children: inline } = first as Paragraph
+  const label = mdastChildrenToText(inline, (source) => source).trim()
+  if (label !== '' || inline.every((child) => child.type === 'text')) children.shift()
+
+  return label || undefined
 }
 
 function makeJsxElement(
@@ -205,9 +213,7 @@ export function remarkMathMermaidDetails(
           return index + 1
         }
         case 'details': {
-          const label = extractDirectiveLabel(directive)
-          // The label is the summary, so it leaves the body.
-          if (label !== undefined) directive.children.shift()
+          const label = takeDirectiveLabel(directive)
           const jsx = {
             type: 'mdxJsxFlowElement' as const,
             name: 'Details',
