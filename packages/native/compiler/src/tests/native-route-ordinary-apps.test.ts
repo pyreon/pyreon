@@ -2,6 +2,7 @@
 // lowers or that never reaches the page, and an import that holds no code or that has nothing to do with the route.
 
 import { describe, expect, it } from 'vitest'
+import { HOLDS_DATA } from '../route-source'
 import { compileApp, TARGETS, withGuard, withLoader, withPage, type Files } from './route-app'
 
 const MOUNT = "import { mount } from '@pyreon/runtime-dom'\nimport { h } from '@pyreon/core'\nimport { App } from './App'\n"
@@ -50,6 +51,11 @@ it.each(TARGETS)('a function that gives a query its options runs with the page (
 
 describe('an import that the compiler cannot follow', () => {
   const loads = withLoader('async () => { return await items() }', "import { items } from './api'")
+
+  it('holds data by the end of its name, before a `#`, or with a `?`', () => {
+    for (const name of ['x.css', 'x.css#a', 'x.CSS', './a/b.avif#c.js', 'x.ts?raw', 'x?a#b', 'x.json#']) expect(HOLDS_DATA.test(name), name).toBe(true)
+    for (const name of ['x.cssx', './a.avif/b', 'x.ts', 'x.ts#a.css.js', './css', 'x#css']) expect(HOLDS_DATA.test(name), name).toBe(false)
+  })
 
   it.each(TARGETS)('holds no code, or belongs to the bundler (%s)', (target) => {
     for (const from of ['./about.md', './about.mdx', './text.txt?raw', './job.ts?worker', '~icons/mdi/home']) {

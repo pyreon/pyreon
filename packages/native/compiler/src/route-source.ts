@@ -183,7 +183,7 @@ export interface ExportHome {
 }
 
 /** Files that hold no code of the app: a bundler gives their content or their address, or makes a module of them. */
-export const HOLDS_DATA = /\?|\.(?:json5?|mdx?|css|s[ac]ss|less|styl|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|[ot]tf|eot|mp[34]|webm|ogg|wav|pdf|txt|html|csv|ya?ml|toml|wasm)(?:[?#].*)?$/i
+export const HOLDS_DATA = /\?|\.(?:json5?|mdx?|css|s[ac]ss|less|styl|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|[ot]tf|eot|mp[34]|webm|ogg|wav|pdf|txt|html|csv|ya?ml|toml|wasm)(?:#|$)/i
 
 const unread = (why: string): ExportHome => ({ packages: [], unread: why })
 
