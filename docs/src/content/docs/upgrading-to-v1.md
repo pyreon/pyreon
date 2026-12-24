@@ -61,6 +61,12 @@ The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-co
    Without `--to` the command goes to the highest version it finds in the project, which can be the old one again. The `pyreon` in `node_modules` can be the old one too, and does not have the new codemods.
 4. Install again, with npm by `npm update`.
 
+### npm stops with "Invalid Version"
+
+`npm ci` and `npm install` can end with `npm error Invalid Version:` when the lockfile is from 24 December 2026, the day 0.60.0 came out. The packages with the native compiler, one for each platform, stand in that lockfile without a version. Raise the versions as in [How to upgrade](#how-to-upgrade), with `npm update` at the end: the new lockfile has them.
+
+The same steps help with Bun and pnpm. Nothing stops there, but the project builds with the slower JavaScript compiler until the lockfile has the native one.
+
 ## Summary
 
 | Change | Packages | Handled by |
