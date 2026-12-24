@@ -1,5 +1,118 @@
 # @pyreon/i18n
 
+## 0.60.0
+
+### Minor Changes
+
+- [#5590](https://github.com/pyreon/pyreon/pull/5590) [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `i18n.exists(key)` is reactive like `t`: in an effect, a computed or JSX it runs again on a language switch and when messages load, so `<Show when={() => i18n.exists(key)}>` follows both. For one answer that does not follow, use `untrack(() => i18n.exists(key))`.
+
+  It also finds a text that has only plural forms (`items_one`, `items_other`), and takes the values of `t` (`exists(key, { count, context })`) to ask for one form.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/i18n` joins the one locale source, and a module-level instance has one locale per request on a server.
+
+  - `<I18nProvider>` provides the app's locale source (`provideLocaleSource` from `@pyreon/core`) with the instance's locale. `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` read it through `@pyreon/ambient`, so `i18n.locale.set('de')` now also moves `<DateTime>`, `<Num>`, the formatters and calendars below the provider. Remove a `provideLocale(() => i18n.locale())` you wrote next to the provider; it is harmless but redundant. An app that set ambient's `setLocale` to something different from the i18n locale now formats in the i18n locale below `<I18nProvider>`.
+  - `createI18n({ locale })` takes a tag, which the instance owns, or a `Signal<string>` it follows (zero's `routeLocale`, or your own): `i18n.locale` is then that signal.
+  - An instance created with a tag keeps its locale per request on a server: `i18n.locale.set()` during a request changes that request only; outside a request it sets the default every request starts from. A browser bundle gets the plain signal (see `@pyreon/reactivity/request-scope` below), so the scoping costs a browser nothing.
+  - `loadedNamespaces` is now a plain accessor `() => Set<string>` (it was a `Computed`) and answers for the current locale. Calling it is unchanged.
+  - A `loader` gets a locale of letters, digits, `-` and `_`, up to 64 characters. `loadNamespace` rejects any other with a `[Pyreon]` error before the loader runs. Match a locale that comes from outside the app against your supported locales with `matchLocale` before you set it.
+  - `availableLocales` lists a locale only once messages exist for it. A failed load used to add the locale and keep an empty entry for it for good.
+
+  `@pyreon/reactivity/request-scope` (a new subpath; the main entry is unchanged) exports `requestScopedSignal(base)`, moved from `@pyreon/zero`: a module-level signal that is per request while a server request is active and `base` everywhere else. Each facade's per-request entry is keyed by its base signal, so two facades can never share one. The subpath is split by export condition: a browser resolves a build that returns `base` itself (and fails a server renderer's load loudly if it ever runs on a server), so no browser bundle carries the facade. zero's theme and locale signals use it from there, so a zero app's browser bundle no longer carries it either.
+
+  The native (PMTC) warning for a non-literal `createI18n` locale now says a bound signal is web-only and names the literal or `matchLocale(preferredLocales(), …)` alternative.
+
+  Upgrade: manual — `loadedNamespaces` is an accessor (call sites unchanged; a type that named `Computed<Set<string>>` needs `() => Set<string>`); a loader receives only locales of letters, digits, `-` and `_`; formatters below `<I18nProvider>` follow the i18n locale.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One name per concept: `pending()` and `error()` on everything that loads or submits
+
+  What is on its way has `pending()`, and what went wrong is in `error()`, which is `undefined` when nothing did:
+
+  - form: `isSubmitting` is `pending`, `submitError` is `error` (`errors` is still the map of the fields).
+  - feature: the record that edit mode loads is `form.record.pending()` and `form.record.error()` (they were `isLoading` and `loadError`). `form.record.data()` is new: the record as the server sent it.
+  - `useFetch`: `isPending` is `pending`. `createResource`: `loading` is `pending`. Both give an `Error` for a rejection without a reason.
+  - router and i18n: `loading` and `isLoading` are `pending`. i18n has a new `error()`: why a namespace that the current locale shows could not be loaded. A loader that throws at once is a failed load like one that rejects: `loadNamespace` rejects and `pending()` ends.
+  - query: `error()` of `useQuery`, `useInfiniteQuery`, `useMutation` and `useSSE` is `undefined`, not `null`, when nothing failed, and so are `data()` of `useSSE` before the first message and `error` of the query states in Atlas. `result()` is still TanStack's own object, with `null`.
+  - upload: `isUploading` is `pending`; the `busy` prop of the drop zone is `pending`; `error()` of a file is `undefined` instead of `null` when there is none.
+  - auth: `Auth` and `useOidc()` have `pending()`, and their `error()` is `undefined` instead of `null`.
+  - `useAuth`, `useGeolocation`, `usePayments`, `usePush`, `useWebSocket`, `useBackgroundTasks`, `useCrashReporter` and `useMap` return accessors like every other hook: `auth.user` is `auth.user()`, so a destructured value stays live. `error()` of the first five is `undefined` instead of `null` when nothing failed.
+  - On iOS and Android an absent `error()` in a template or in `String(...)` reads `undefined`, as on the web.
+
+  `pyreon upgrade` makes these edits with the codemod `one-name-per-concept`. It finds the names by their type, changes only what the types prove, and lists the rest with file and line: a comparison with `null` that such an `error()` can reach through a variable or a function is on that list. `pyreon upgrade` stops without a change when a `@pyreon/*` import cannot be found, so install the project first. It also stops when the codemod fails, and names the `package.json` files of a workspace that it does not raise. If you raised the versions by hand before the codemod ran, it changes nothing for those packages and says how to go back one step: https://pyreon.dev/docs/upgrading-to-v1#the-versions-are-raised-already
+
+  Upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-name-per-concept
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A function next to every provider component
+
+  `provideForm`, `provideI18n`, `providePermissions`, `provideQueryClient`, `provideRouter`, `provideHead` and `provideChartTheme` do what the provider component does, from the setup of your own component:
+
+  ```tsx
+  function App(props: { children?: VNodeChild }) {
+    provideQueryClient(client)
+    provideI18n(i18n)
+
+    return <>{props.children}</>
+  }
+  ```
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Children of a provider switch. In `<QueryClientProvider client={client}>{user() ? <App /> : <Login />}</QueryClientProvider>` the page stayed at the first answer for ever, also after signing in or out. The same was true below `<FormProvider>`, `<I18nProvider>`, `<HeadProvider>`, `<HydrationBoundary>`, `<IsRestoringProvider>`, `<PersistQueryClientProvider>` and `<QueryErrorResetBoundary>`.
+
+  `<HydrationBoundary>` also takes a new `state`: when a loader ran again, its data goes into the client, and data the page has fetched since stays when it is newer. Paused mutations go in once, with the first `state` that is not empty. After `resetScope('user')`, a `state` object that was in a client before is left out.
+
+  **Breaking:** a function child of these providers is followed like every other function child, so it runs again and has no mount and no unmount. Hooks that were called straight in it belong in a component; development warns where they are not.
+
+  ```tsx
+  // before
+  ;<QueryClientProvider client={client}>
+    {() => {
+      const user = useQuery(options)
+      return <p>{user.data()}</p>
+    }}
+  </QueryClientProvider>
+  // after
+  const User = () => {
+    const user = useQuery(options)
+    return <p>{user.data()}</p>
+  }
+  ;<QueryClientProvider client={client}>
+    <User />
+  </QueryClientProvider>
+  ```
+
+### Patch Changes
+
+- [#5590](https://github.com/pyreon/pyreon/pull/5590) [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In a language that has the plural category `zero`, `key_zero` is the form for every count in it, tried before `key_other` like every other category: Latvian takes it for 0, 10 to 20 and 30. For `count: 0`, `key_zero` is still tried first in every language.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In a React or Preact compat app, a provider of Pyreon (`RouterProvider`, `PyreonUI`, `QueryClientProvider`, `HeadProvider` and the others) is set up once and stays when its parent renders again. Its children change in place, whatever they are: an element, a text or nothing. So a router no longer ends when `{user ? <App /> : null}` changes below it.
+
+  A component you mark with `nativeCompat()` that reads `props.children` once, while it sets up, is mounted again when they change from or to a text, a number or nothing. To keep its state, read them in a function: `{() => props.children}`. One case is not followed: a component that reads them in an effect or a `computed()`, and shows what it read once inside an element of its own.
+
+- [#5579](https://github.com/pyreon/pyreon/pull/5579) [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The README passes the i18n instance to `I18nProvider` as `value`.
+
+- [#5590](https://github.com/pyreon/pyreon/pull/5590) [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Trans t={t}>` accepts the `t` of a typed instance (`createI18n<typeof en>()`), and `i18nKey` is then checked against its keys: a wrong key is a type error that names the nearest one. With a plain `t`, or without `t`, any key is accepted as before. `TransProps` has an optional type parameter for the keys. Types only.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/zero`: the routed locale is the app's one locale source, and `setLocale(locale, config)` is `switchLocale(locale)`.
+
+  - `switchLocale(tag)` replaces `setLocale(tag, config)`: it reads the config `zero({ i18n })` registered, so the second argument is gone, and it returns a `Promise` that settles with the navigation. The old name collided with `@pyreon/ambient`'s `setLocale(tag)`.
+  - Only a configured locale is written. The promise of `switchLocale` rejects with a `[Pyreon]` error for any other tag, and when no `zero({ i18n })` is configured. It never throws from the call. A navigation that is refused or fails resolves, and stores nothing: the choice is stored once the page in the new locale is there, also when a click on a link in that locale replaced the navigation. If the tag comes from a form or a URL, check it first or handle the rejection.
+  - On the server `switchLocale` does nothing (with a development warning): the request URL decides the locale. `setLocale` used to write the fallback `localeSignal`; write that with `localeSignal.set(tag)` if you relied on it.
+  - With `zero({ i18n })`, every page is wrapped in a provider of the routed locale: `routeLocale`, a new export, is that locale as a `Signal<string>` (read: `useLocale()`; `set`/`update`: `switchLocale`). `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` follow the URL, and `createI18n({ locale: routeLocale, messages })` binds an i18n instance to it (also at module level on a server: every read while a page renders is that request's URL). Reading it runs an effect again only when the locale changes, not on every navigation. This replaces the `effect(() => i18n.locale.set(useLocale()))` recipe.
+  - With `zero({ i18n })`, zero writes `<html lang dir>` from the routed locale (only ever a configured locale, as a canonical tag: `pt_BR` is `pt-BR`; an unknown URL prefix is the default locale). A `useHead({ htmlAttrs: { lang } })` of your own still wins. Both come from zero's `createApp`; a server entry of your own that renders without it must provide them (recipe in the zero docs, 'The routed locale is the app's locale').
+  - In a route loader, take the locale from `ctx.path`: `extractLocaleFromPath(path)` now works with only a path and uses the `zero({ i18n })` config. `useLocale()`, `routeLocale` and a bound `t()` do not answer for the page a loader runs for; reading them there warns in development, as do `formatNumber()` and `locale()` (in a browser up to the loader's first `await`).
+  - `switchLocale` and `extractLocaleFromPath` keep a trailing slash (`/de/about/` → `/cs/about/`).
+  - `switchLocale` on a page with no router (an islands-only page) loads the localized page; `setLocale` changed only the address bar.
+  - `<Meta origin>` generates the hreflang alternates from the registered `zero({ i18n })` config when no `i18n` prop is passed. It writes none when `alternateLocales` is passed, when the canonical is on another site, or when `autoCanonical` is off. Without an `origin` nothing changes (search engines ignore relative hreflang). A trailing slash on `origin` no longer gives a double slash.
+
+  `@pyreon/i18n` exports `localeDirection(tag)` from its main and `/core` entries: the writing direction of a locale tag (`'rtl'` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts).
+
+  `@pyreon/cli`: `pyreon upgrade` gains the `zero-switch-locale` and `zero-remove-i18n-routing` codemods.
+
+  Upgrade: codemod zero-switch-locale
+
+- Updated dependencies [[`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311)]:
+  - @pyreon/core@0.60.0
+  - @pyreon/reactivity@0.60.0
+  - @pyreon/native-compiler@0.60.0
+
 ## 0.59.1
 
 No changes in this release.

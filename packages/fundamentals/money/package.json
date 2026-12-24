@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/money",
-  "version": "0.59.1",
+  "version": "0.60.0",
   "description": "Exact amounts of money as plain data for Pyreon: decimal-string amounts, bigint math, rounding modes, allocation that never loses a cent",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/money#readme",

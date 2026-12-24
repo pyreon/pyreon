@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/form",
-  "version": "0.59.1",
+  "version": "0.60.0",
   "description": "Signal-based form management for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/form#readme",
   "bugs": {

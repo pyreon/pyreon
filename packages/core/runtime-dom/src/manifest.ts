@@ -271,7 +271,7 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
         'Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app\'s value returns when the limits allow it',
       ],
       seeAlso: ['trackSelectOptions', 'mount'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: 'trackSelectOptions',
@@ -296,7 +296,7 @@ names.set(["a", "b"]) // selects "b"`,
         'Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user\'s; set the signal to select something else',
       ],
       seeAlso: ['trackInputLimits', 'mount'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: '__PYREON_DEVTOOLS__',

@@ -1,5 +1,584 @@
 # @pyreon/zero
 
+## 0.60.0
+
+### Minor Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server action can name the queries it made stale: `ctx.invalidate(['posts'], ['stats', id])`. The browser that called the action, through `<Form>`, `useSubmission` or a direct call, refetches the matching queries on screen and marks the others stale, before it follows a `redirect()` or re-runs loaders. There is nothing to wire up: it reaches every client under a mounted `<QueryClientProvider>` or `<PersistQueryClientProvider>`.
+
+  - One array per key, matched by prefix as in `invalidateQueries({ queryKey })`.
+  - The browser is told however the action ends (a value, `fail()`, `redirect()` or an error).
+  - The keys travel to the browser: put nothing private in one. A key JSON cannot carry unchanged (a `Date`, a class instance) is skipped and logged on the server; it never fails the action.
+
+  `ActionContext` has a new required member, `invalidate`.
+
+  Upgrade: manual — a test that calls an action's handler with a context it built by hand adds `invalidate: () => {}` to it.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A click on a page with route middleware runs it, as a page load does.** When a route file or a `_layout` above it has `middleware`, the router asks the server before it shows the page, also when the page has no server loader. A redirect becomes a navigation, a 401, 403 or 404 page is loaded as a document, and a `loader` of the browser runs after the answer. Such a click costs one request, the same one that brings the data of a server loader. `revalidate()` asks too; a new query or fragment on the page that is on screen does not. Apps without a server (`ssg`, `spa`, an adapter of files only) make no request.
+
+  An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps don't change.
+
+  In `@pyreon/router` a route record has a new field for this, `hasServerMiddleware`. zero sets it. `diagnose` in `@pyreon/compiler` explains the error of a router that has such a record and no `serverData()`.
+
+  Upgrade: none
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A guard or route middleware that throws `notFound()` now renders the app's not-found page instead of a bare 404 ([#5114](https://github.com/pyreon/pyreon/issues/5114)).
+
+  The page renders inside the layouts ABOVE the record that denied. It is the page a loader's `notFound()` renders (the deepest `notFoundComponent`, zero's `_404`, inside its layouts), looked up for the deepest layout above the denier whose not-found page sits on layouts above it only, else for `/`. A catch-all route is not chosen.
+
+  A denied navigation is ONE run: every guard and middleware step runs at most once, on the server, on the data endpoint and in the browser alike, and the step that denied never runs again. **The page renders only if nothing ran before the denial but the steps of the page's own layouts**: no middleware or `beforeEnter` of another matched record (the denying record's own earlier steps included), and no other global guard. If one ran, the answer is the bare 404 (in the browser, a cancelled navigation). **The middleware of the whole matched chain runs before any `beforeEnter`**, so a `beforeEnter` that refuses a route whose records below the page's layouts have middleware always gives the bare 404. To get the page, load the data in the route's loader (it never runs for a refused route) and refuse in the route's first step. An approved layout between the page and the refusing route that has steps of its own needs its own `notFoundComponent`, so the page renders inside it. Development logs the reason once per route. What the page's own layouts' steps wrote stays, their middleware data (`ctx.data`) included, and so does what the denying step itself wrote before it threw. So call `notFound()` before you write to a store or to `ctx.data`.
+
+  The steps of the page's chain that have not run yet run once, in order, each with the not-found route as `to` (`to.isNotFound` is `true`): the `beforeEnter` of its layouts when a route middleware denied, and the global guards after the one that denied. Of those, a redirect is followed (one to the URL being asked for gives the bare denial), and a second `notFound()` falls to the next not-found page further out, or to the bare denial when there is none. A cancel refuses the page: the denial stays bare, the server's 404 with `private, no-store` and a cancelled navigation in the browser. A thrown error (sync or async) is the navigation's error, as on any route: the server answers 500 and the browser reports it to `onError`. Nothing of the denied route or below renders, none of its loaders runs, and none of its meta applies. The loaders of the layouts above it do run.
+
+  - **Who passes it:** It takes the router option `guardNotFound`. On a server, `guardNotFoundPages()` from the new subpath `@pyreon/router/guard-not-found`. In a browser, `lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found'))`, which loads the page selection on the first denial that happens in the browser; hydrating a page the server rendered does not load it. `@pyreon/server` (`createHandler`, and `startClient` lazily) and zero (server render, dev server, data endpoint, and its browser client lazily) pass them for you. A hand-built SPA or SSR setup passes them to `createRouter` itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page (a browser router without it still hydrates a page the server sent). The chunk loads with a route chunk's retries. One that still cannot load fails the navigation as a route chunk does: a stale deploy loads the target as a document, any other failure is reported to `onError` and cancels. On the first load of a page the refusal does not wait for that code: the page the server sent leaves the screen as soon as the guard has answered, the not-found page appears when its code is there, and when it cannot load, the place stays empty and the failure is reported (no reload).
+  - **In the browser** a client navigation renders the page in place: the URL moves as on any navigation, with no document load, in every router mode. The first navigation of a client-rendered app does the same. A browser hydrating the page the server sent runs no guard and none of the denied route's steps. Route middleware runs again in the browser on hydration, as on every page (only the not-found page's own layouts', once: that is how `ctx.data`, never sent to the browser, reaches it), so when the denier overwrote a store value an earlier middleware wrote, the hydrated page shows the middleware's value ([#5350](https://github.com/pyreon/pyreon/issues/5350)).
+  - **The same address again:** the guards are asked at every navigation. A page that is refused again at the same address shows the not-found page of the guard that refuses now, and one that is let through shows itself. `resetScope('user')` forgets the refusal, so the next user's guard decides.
+  - **On the server:**
+    - The page answers status 404 with `Cache-Control: private, no-store`.
+    - The page sends the store state as it stands at the denial (see above). The denied route's loaders never run; the page's run once.
+    - The loader-data blob carries the path the page was looked up for, and a hydrating browser resolves it with the same resolver.
+  - **SSG** does not pass the value: a guard-denied path is still not prerendered.
+  - **The data endpoint** answers 404 with the page the server chose (`at`) and that page's server-loader data (`runServerLoaders` returns `{ kind: 'data', data, at }`). A browser uses it only when its own guards chose the same page. When only the server's guard denies, the client navigation is still cancelled.
+
+  These keep the bare 404 (`private, no-store`) on the server and the cancelled navigation in the browser:
+
+  - a denial after anything but the page's own layouts' steps had run (see above);
+  - an app with no not-found page above the denier;
+  - a pathless group that denies and has its own `notFoundComponent` (its page shadows the root one);
+  - a global `beforeEach` that denies while the not-found page sits on the root layout;
+  - a `lazy()` value as `notFoundComponent` (the not-found lookup skips it everywhere).
+
+  Workaround: put the `notFoundComponent` on a layout above the guarded one. For a global guard, deny with a `beforeEnter` on the guarded layout instead.
+
+  Upgrade: manual — a guard of the not-found page's chain that throws a plain `Error` now answers 500 on the server (the navigation's error, as on any route); before this change the guard's `notFound()` answered a bare 404 without running it. zero's `createApp({ guardNotFound })` takes the router value instead of `true`. An app that relied on a guard's `notFound()` showing nothing of the app now shows its `_404` page inside the layouts above the guard. A client that read the data endpoint's 404 body directly can now get `at` and `data` in it. `runServerLoaders` can now return `at` on its `data` result. The server HTML and the client JS must come from the same router version: HTML from this version hydrated by an older router's client renders blank.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `imagePlugin({ cdn })` works for images that you import from your source folder: the provider gets the address that the image has in your deployed app.
+
+  - **`src` is an address in your deployed app.** The build ships the original image, and the provider gets its path, for example `/assets/img/hero-1a2b3c4d.jpg`. An image from `public/` keeps the path it had, such as `/photos/a.jpg`. `src` always starts with `/` and has no base path. The new `opts.base` has the base, for a CDN that reads from the root of your site.
+  - **The built-in providers write one slash** between their prefix and the image; Cloudinary, Imgix and Bunny had two. The Vercel provider adds the app's base path.
+  - **`null` leaves the image to the local build**, as documented.
+  - **In development** the page shows the image itself, because no CDN has it yet.
+  - `src` and `srcset` are the last of your `formats`, as for images without a CDN. Before, they were the first one.
+  - **`<Image priority>`.** The preload link has the `crossorigin` of the image, or none, so the browser uses it for an image on another host too. `crossorigin` is a new prop of `<Image>`, for images that you read in a canvas.
+
+  Upgrade: manual — `src` is the path of the original in your deployed app, and the CDN has to fetch it from there. If a provider of your own changes `src` before it builds the URL, check whether it still has to.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `virtual:pyreon/islands-registry` has types. Add one line to a `.d.ts` file of your app, for example `env.d.ts`: `/// <reference types="@pyreon/server/islands-registry" />`. In a Zero app you can write `@pyreon/zero/islands-registry` instead.
+
+  Upgrade: none
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A middleware returns a `Response` or nothing.** Any other value refuses the request with a 500, and a `[Pyreon]` line in the server log names the middleware and says how to continue, redirect or refuse. In 0.59.1 the request continued.
+
+  - `(ctx) => (ctx.locals.user = await load())` and `(ctx) => (ctx.locals.lang = …)` return the value they set, and `(ctx) => isAdminPath(ctx) && new Response(…)` returns `false` for every other path. With braces they return nothing.
+  - The rule holds for app and route middleware, in front of pages, the data endpoint, API routes and actions, and for what an API route handler returns, in `zero dev` and in production. `compose` and `testMiddleware` follow it.
+  - The visitor sees `Internal Server Error` only. The log has one line per middleware and type of value, and at most 20 per process. `onError` hears of every refused request.
+  - `onLimit` of `rateLimitMiddleware`: the request gets the default 429 when it returns no `Response`.
+
+  **`isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest` in `zero({ … })` are errors**, at build and when the server starts, as `isr.cacheKey` and `isr.responseFilter` are. A function in `vite.config.ts` does not reach the server; the error shows the lines for `src/entry-server.ts`.
+
+  **A second server entry beside `src/entry-server.ts` is an error** in an app with a server. With `mode: 'ssg'` or `'spa'` it stays a warning.
+
+  Upgrade: manual — write middleware that sets something with braces, `(ctx) => { ctx.locals.lang = … }`, return a `Response` to redirect or refuse, move the ISR functions from `zero({ isr })` to `createServer({ config: { isr } })`, and keep one server entry.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Keep what was typed after a failed form post made without JavaScript, safely by default.
+
+  - `@pyreon/zero`: a failed no-JS post (status 400 or above) keeps its posted text fields on the server, for that request only (files skipped, 64 KiB cap). `useSubmission(action).echo(name)` reads one of them while the page re-renders; only the values read reach the page and its hydration template. The re-rendered answer is now `Cache-Control: private, no-store` (was `no-store`).
+  - `@pyreon/zero`: a password never comes back into the page. A posted value is taken out of an `<input type="password">` (or one whose `autocomplete` names a secret), whatever the field is called, and the hydration result gets a value only for a field that is on the page and takes no secret. A field whose name reads like a secret (`password`, `pin`, `token`, `apiKey`, `cardNumber`, `heslo`, …) is dropped before the page renders.
+  - `@pyreon/zero`: `defineAction(handler, { secrets: ['iban'] })` and `defineAction(schema, handler, { secrets })` declare the ones nobody can guess. The server drops their values before the page renders; a name covers everything nested under it (`account` covers `account.password` and `account[password]`, `members.password` covers `members[0][password]`), and a text that cannot be a field name throws when the action is defined. An issue of any `fail()` keeps its message unless the message contains a secret or a longer part of one; then it says `Invalid value`. This is a safety net: a check must not put the typed value into its message. A declared name reads as `undefined` with `useSubmission(action).echo`. An issue is sent with its `path`, `message`, `code`, `key` and `params` only; the `path` keeps its form, a text or a list. A posted secret, declared or named like one, is also left out of `fail()` data: under any key, at any depth, in lists and class instances. A longer text that holds its whole value says `Invalid value`, and any posted text under a key that reads like a secret is left out. Declare a short secret, such as a PIN, with `secrets`, and do not return it in `fail()` data. In development, a field that is not kept because of its name, a secret in `fail()` data and a message that quotes one each log a warning.
+  - `@pyreon/zero`: an action sends at most 1,000 issues, and messages of at most 2,000 characters, which is what the browser reads. A result JSON cannot hold (a BigInt, a value that contains itself) no longer breaks the body of the re-rendered page: it is reported through `onError` and the page hydrates without it.
+  - `@pyreon/form`: new subpath `@pyreon/form/echo`. `formEcho(form, useSubmission(action))` returns a binder like `form.register` that names each field bound through it and puts its posted value back, and touches no other field. Bind every field with it: a checkbox, a file, a field bound with `{ type: 'password' }` and a secret get their name only. An app that does not import the subpath pays nothing for it.
+
+  - `@pyreon/zero`: after a no-JS post, the result for hydration is written at the end of the document instead of inside `<Form>`. A page that posts through a plain `<form method="post">` and reads `useSubmission(action)` now keeps the result when it hydrates.
+
+  Upgrade: none
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The form consumes the shared `FieldIssue` shape and owns its field errors.
+
+  - `@pyreon/form/issues` (new subpath, outside the main entry so a form that does not use it pays nothing): `setIssues(form, issues)` routes `FieldIssue`s by path (leaf, then ancestor field; the first issue per path wins), shows an issue matching no field through `formMessage(form, failed)`, and focuses the first errored field; `formatIssue` maps an issue to its displayed text (for example through i18n by `key`). `useForm({ issues: fieldIssues() })` routes what `onSubmit` throws or returns when it is a field-issue carrier (an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body once the app called `carryFieldIssues()` from `@pyreon/http/schema`, a zero `fail(422, { issues })`); the submit then fails without an `error()`. `formMessage(form, 'Could not save. Please try again.')` is the one call for the whole form: the message about the input as a whole, from the server or from a rule of your own schema without a path ("Passwords must match"), else your text when the submit itself broke; `failed` may be a function of the error, and the raw error is never shown on its own. A returned failure whose issues cannot be read (`fail(409, { error })`) fails the submit like a thrown one. A plain `{ issues }` object and a thrown `@pyreon/validate` `ValidationError` do not count.
+  - Fixed: an error set with `setFieldError`, `setErrors`, `setIssues` or by `bindFileField` disappeared when the user left the field, because blur validation cleared it. It stays now until the field's value changes, the next submit (or `validate()` / `trigger()`), or a reset.
+  - Fixed: a submit that was still running when the form was reset wrote its error onto the new form, and the next submit was joined to it instead of being sent. `reset()` now ends it for the form, also while a schema is still checking; a late failure is logged in development, and a late success does not mark a newer submit as successful.
+  - **Breaking (codemod `form-field-error-writes`):** `FieldState.error` and `useField(...).error` are read-only accessors (`ReadonlySignal<FieldError>`): call them to read. `.set` is gone; write errors through `form.setFieldError` / `form.setErrors` / `setIssues(form, …)`. `.peek()` and `.subscribe()` are gone too (by hand: `untrack(() => field.error())`, and an `effect`).
+  - Fixed: a field's error, and the `checked`, `disabled`, `readOnly` and `aria-*` bindings of `register()`, stopped updating after the first component that read them unmounted (a dialog closed and opened again). They belong to no component now, and are plain accessors: call them to read.
+  - `resetScope('user')` also clears a form that stays on the page (in a shell outside `<UserScope>`): what was typed, its errors, what `reset(values)` loaded and the rows of a `useFieldArray` go, a submit still running shows nothing in it, and the form is back at its `initialValues` (an accessor is asked again; a field it names no longer is blank). zero's `<Form>` loses what was typed too, and calls no `onSuccess` for a submission the sign-out overtook. An edit form of `@pyreon/feature` refuses to submit until it is built again: it does not hold the record any more.
+  - Fixed: a file input bound with `register(name, { type: 'file' })` went on showing and posting the chosen file after `reset()` or `setFieldValue(name, null)`. It is emptied with its field; a list the app still holds stays whole.
+  - Fixed: leaving an input whose field was removed with `unregisterField` was an unhandled rejection.
+  - Fixed: zero's `<Form>` threw after a successful submit when a control in it was called `reset`.
+  - Fixed: after a failed post without JavaScript and a corrected one, zero's `<Form>` showed the first, rejected values again.
+  - Fixed: `reset()` during a validation left `isValidating` on, and `<Submit>` disabled, until the old validator answered.
+  - `<Form of={form}>` renders `method="post"`, and every input below it that spreads `register()` gets its `name`, so a submit before hydration posts the fields under their form keys. In any other form `register()` sets no `name`: write it yourself, in a form with `method="post"`. **Breaking (codemod `form-register-name-last`):** the bag now has a `name`, so write your own AFTER the spread (`<input {...form.register('email')} name="email" />`); one before it is overwritten, and TypeScript reports it (TS2783). The codemod moves it, and lists for you what it cannot follow (a form that comes from a prop or an import, another spread between the two, `register()` spread into an object). A wrapper component that types `name` as a string gets a type error for the bag: accept an accessor, or write `name` after the spread.
+  - `@pyreon/lint` (`pyreon/no-id-with-register-spread`) and the MCP `validate` detector (`register-spread-with-id`) also report a `name` before a `register()` spread.
+  - `@pyreon/core`: `name` on `<input>`, `<textarea>` and `<select>` accepts an accessor, like `id`, `value` and `disabled`.
+  - **Breaking (codemod `form-field-error-writes`):** `@pyreon/upload`'s `bindFileField(uploader, form, name, options?)` takes the form and the field name and writes the error through `form.setFieldError`.
+  - **Breaking (by hand):** `@pyreon/zero`'s `ActionInputError` drops `fields`; read the issues from `issues`. An `ActionFailure` (from `fail()` or a failed client call) carries its `data.issues` through the field-issue protocol, so a form routes a returned or thrown failure directly.
+  - Fixed: an `onSubmit` that rejects without a reason (`Promise.reject()`) left the error of the form empty (`submitError()`, now `error()`); it holds an `Error` now.
+  - `useField('email')` (from context, without a type argument) type-checks when its `register()` props are spread onto an input, textarea or select; `value()` stays `unknown`. The same holds for `useFormContext().register('email')`. In development, typing into a text-like `register()` binding whose field held a boolean, a `Date` or an array warns and names the right binding, unless a wrapper converts the value itself; where the field's type is known it stays a type error.
+
+  Upgrade: manual — `error.peek()` becomes `untrack(() => field.error())`; zero action failures: read `result.data.issues` instead of `result.data.fields`; form and upload writes migrate with codemod form-field-error-writes, and a `name` before a `register()` spread with codemod form-register-name-last
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/zero`: a schema-validated action's 422 `issues` are `@pyreon/validation` `FieldIssue`s, and an `ActionFailure` (from `fail()` on the server, and the browser's direct-call result) is a field-issue carrier: `fieldIssuesOf(failure)` from `@pyreon/validation/issues` returns its `data.issues`.
+
+  **What the browser gets now:** an action's 422 sends each issue's `code` and i18n `key`, and the `params` the schema declared itself (`min`, `max`, `length`, `expected`, `divisor`, `pattern`, `prefix`, `suffix`, `substring`, `protocol`, `discriminant`, `class`). Everything in a `FieldIssue` an action sends is visible to the client. A param that is not schema-declared (`actual`, `received`, `input`, `value`, a length of the input, a custom check's data) is never sent, unless the issue is marked `publicParams: true` (`@pyreon/validate`'s `.refine(fn, { params, publicParams: true })` / `.serverCheck(…)`). zero now depends on `@pyreon/validation` (types and `toFieldIssues`, used on the server).
+
+  Upgrade: none
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One navigation link. `Link` and `useLink` live in `@pyreon/router`, and `@pyreon/zero` re-exports them. The router's `RouterLink` is now `Link`, and zero's own `<Link href>` is gone: the prop is `to` everywhere.
+
+  - `prefetch` is `'intent'` (default: hover, focus, touch start), `'viewport'` or `'none'`. `'hover'` is gone.
+  - A link is active by whole path segments: `/users` is active on `/users/1`, not on `/users-admin`.
+  - `classifyHref` has a new kind, `'unsafe'`, for an address that may not be a link: `<Link>` renders an `<a>` without an `href` for it and never navigates, whatever `external` says. An address on another host is external.
+  - `useLink(props)` returns everything `<Link>` puts on its `<a>`, for your own link component. It replaces zero's `createLink` and `LinkRenderProps`.
+  - Removed from zero: `createLink`, `LinkRenderProps`, `prefetchRoute`. Use `useLink` and `router.preloadComponents(path)`.
+  - The native compiler lowers the router's `<Link>`; the `<RouterLink>` tag is gone there too.
+
+  Upgrade: codemod link-unify
+
+  The by-hand steps (`createLink`, `prefetchRoute`) are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-link
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One name per concept in Zero: the colour mode, rate limits, image paths
+
+  - The colour mode is called that everywhere: `colorMode`, `setColorMode`, `toggleColorMode`, `resolvedColorMode`, `initColorMode`, `ColorModeToggle`, `colorModeScript` and `setSSRColorModeDefault`, from `@pyreon/zero/color-mode` (it was `@pyreon/zero/theme`), and `zero({ colorMode: true })`. The stored key and the `data-theme` attribute are the same, so a visitor keeps the choice and your CSS keeps working.
+  - `rateLimitMiddleware({ windowMs, key })`: the window is in **milliseconds** (it was `window`, in seconds), and `keyFn` is `key`. The middleware throws when it is created with one of the former names, or with a `max` or `windowMs` that is not a number in range, and warns in development about a `windowMs` below 1000.
+  - `ogImagePath(name, { locale, outDir, format })` and `loadSearchIndex(url, { fetch })` take one options object, and `fetchFn` of `useSearch` is `fetch`.
+
+  The codemod multiplies a number that is written in `window`. A window from a variable, and every place that reads or sets one, stays as it is and is listed with the factor.
+
+  Upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-name-per-concept
+
+  Upgrade: codemod one-name-per-concept
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A server has one page cache, and its purges are on the server.** `createServer` returns a server with `revalidateNow(key)`, `revalidateTag(tag)` and `revalidateAll()`, for `mode: 'isr'` and for single pages with `export const renderMode = 'isr'` alike. ([#5386](https://github.com/pyreon/pyreon/issues/5386))
+
+  ```ts
+  // src/entry-server.ts
+  export const server = createServer({
+    routes,
+    routeMiddleware,
+    apiRoutes,
+    config: {
+      isr: {
+        tagsForRequest: (req) => (new URL(req.url).pathname.startsWith('/blog') ? ['posts'] : []),
+      },
+    },
+  })
+  export default server
+
+  // src/routes/api/posts-changed.ts
+  import { server } from '../../entry-server'
+  export const POST = async () => Response.json(await server.revalidateTag('posts'))
+  ```
+
+  **`createISRHandler` around `createServer` is an error**, at build when the entry spells it out, else when the server starts. The two kept pages apart from each other, so a purge of the outer one could leave the old page in the inner one. The message shows the lines to write. The same goes for a `createISRHandler` around another one. `createISRHandler` stays for a `createHandler` of `@pyreon/server` and for a function of your own. When such a function calls a server with a page cache, the handler logs an error once, and its purges reject with what to write.
+
+  **`wrapServer(server, fn)` in `@pyreon/server`** puts a function of your own around the whole server, for example an error tracker. The result has everything the server has: its middleware, which `zero dev` runs, and its purges. It replaces `keepCacheFront(fn, server)`. `zero dev` now says when the default export of the server entry hides its middleware, and loads the entry before the API routes, so an API route can import the server from it. ([#5389](https://github.com/pyreon/pyreon/issues/5389))
+
+  **One answer to "how long is a page fresh"**: a page behind a route guard is never kept; else the `revalidate` of the page or of the nearest layout decides, then `isr.revalidate`, then 60 seconds. `isr.revalidate` is optional now, so `isr: { cacheKey }` needs nothing else.
+
+  Containers that share the folder of `createFsStore(dir)` can write the same page at the same time.
+
+  **How to upgrade:** run `pyreon upgrade`. It moves the options into `createServer({ config: { mode: 'isr', isr } })` where the entry spells them out, and renames `keepCacheFront`. Elsewhere the build stops and prints the lines. A page with `export const renderMode = 'ssr'` of its own is then rendered for every request; the outer handler kept it too.
+
+  Upgrade: codemod zero-one-page-cache
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `resetScope('user')`: one call clears everything that belongs to the signed-in user
+
+  ```ts
+  await api.logout()
+  await resetScope('user')
+  await router.replace('/login')
+  ```
+
+  - **Every package takes part by being loaded**: stores, state-tree singletons, permissions, query and mutation caches, router loader data and prefetches, `localStorage`, `sessionStorage`, cookies, IndexedDB, synced documents, toasts, command recents, uploads, secrets. There is no list to keep.
+  - **What is in flight ends** with an `AbortError`: requests, token refreshes, mutations with all their callbacks. Everything is cleared one task later, so what they still wrote goes too.
+  - **The page leaves and is built again** around the clearing. `<UserScope>` from `@pyreon/core` does the same for an app shell outside `<RouterView>`. The container of `mount()` and `hydrateRoot()` holds what is mounted in it until that is unmounted, so a reset also reaches what only the page uses, such as permissions made in a component.
+  - **The router loads the page again as on a first visit**, unless the app navigates. A guard or a loader that finds the session gone may call `resetScope('user')` itself and return `/login`.
+  - **A sign-in waits for the sign-out before it**: `auth.signOut(); auth.signIn()` clears the page first and then goes to the provider. So does one after `resetScope('user')`, or after the `signOut()` of another provider. One that was on its way before `resetScope('user')` ends signed out with the error `cancelled`.
+  - **Every other tab of the browser starts over**, once per sign-out. Tabs whose guards call `resetScope('user')` when they load do not load each other again and again, and what stood in the fields of a page does not come back with the new one.
+  - **Every reset runs**, also when one throws; an `AggregateError` reports them together, and the page is loaded again as a document, which leaves behind what could not be cleared. When the visitor chooses to stay on a page that asks before it is left, it stays empty until it is loaded again: the next click or key press does that, in Firefox it can take a manual reload. So does whatever on the page cannot show nobody (`user().name`): a text, a condition, a `computed`, an `effect()` or a listener that threw when it last ran.
+  - **A `computed` made at module level** has no last value after a reset: when it throws because nobody is signed in, the page gets `undefined`. An error of a `computed` that only removed content read is dropped, also when that read it through another one: it runs again when it is next read. One with an `equals` option that nothing reads tells its error then too, not at the write.
+  - **The title of the tab** goes with its page: `resetScope` empties a `useHead` title when the next page sets none.
+  - **Going back asks the server again after the cookies changed**: a zero page without a `Cache-Control` of its own says `Vary: Cookie` when the request had a cookie.
+  - **On a server** it clears the state of its own request only, and a token `refresh()` of `@pyreon/http` belongs to one request.
+  - **`perUser: false`** keeps what every user of the browser shares: `useStorage('theme', 'light', { perUser: false })`, and the same option on a store, an `asHook` singleton, permissions, a query, `useDatabase`, a synced document and command recents.
+  - **`registerReset(fn)`** adds state of your own; **`resetSignal()`** ends a plain `fetch`, and `refresh()` of `@pyreon/http` hands its callback a signal.
+  - **A zero app needs no call**: when a request ends the session, or leaves another `userId` in it (`sessionMiddleware({ userKey })` names another key), the browser clears before it goes on.
+  - **Tests**: `render(ui, { wrap: [await withRouter({ routes }), withQueryClient(), withI18n({ … }), withTheme()] })`, and the `@pyreon/testing/vitest` setup file runs `resetScope('test')` after each test.
+  - **iOS and Android**: `<UserScope>` compiles to its children, and the compiler names a call of `resetScope` as web only.
+
+  An app that signs nobody out carries nothing of it: `@pyreon/vite-plugin` decides from the sources, with or without zero, and stops the build when `resetScope` or `<UserScope>` is in the finished files all the same, or when a file loads a `@pyreon/*` package from outside the build. In an app that does, it is about 8 KB gzipped. A `resetScope('user')` that is called in such a build after all loads the page again, like a reset that failed. `zero({ users: true })`, or `pyreon({ users: true })` without zero, always keeps it.
+
+  What to change:
+
+  - **Apps with a zero session:** a sign-out now deletes stored values too. Add `perUser: false` to a theme, a sidebar or another setting that every user of the browser shares. Zero's own theme and locale stay.
+  - **Tests:** `renderWithRouter`, `renderWithQueryClient`, `renderWithI18n` and `renderWithTheme` are gone: write `render(ui, { wrap: [withRouter(…)] })` and read `router`, `navigate`, `client`, `i18n`, `setLocale` and `setMode` from the wrapper. `@pyreon/testing/store` and `clearToasts` are gone: the setup file, or `afterEach(() => resetScope('test'))`, does it.
+  - **state-tree:** a write to a field of a destroyed model does nothing. `resetHook()` and `resetAllHooks()` destroy the instance, so call the hook again afterwards.
+  - **router:** a router that two `<RouterProvider>`s show is destroyed when the last of them leaves, not the first. `destroy()` keeps the guards and hooks, so a router that is shown again asks them. When the app adds them in the setup of a component and is mounted again, they add up: `beforeEach()` and `afterEach()` return a function that removes the one they added, so call it in `onUnmount()`. A router that is shown again loads its page as on a first visit, guards included. `revalidate()` and the background refresh of a `staleWhileRevalidate` route end when the next navigation loads its data; an answer or an error of theirs that comes later is dropped.
+  - **upload:** `clear()` no longer starts the files that waited. `createResumeStore` and its types come from `@pyreon/upload`, no longer from `@pyreon/upload/core`: what it saves belongs to the signed-in user, and the core entry depends on nothing.
+
+  Upgrade: manual — add perUser: false to stored settings every user of the browser shares; import createResumeStore and its types from @pyreon/upload instead of @pyreon/upload/core; in tests replace renderWithX(ui, options) by render(ui, { wrap: [withX(options)] }). The first and the last need a decision or a second variable, so no codemod does it; TypeScript reports the import.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A directory has one `_layout`, `_error`, `_loading` and `_404` file, whatever the extension (`_not-found` is another name for `_404`). A second one, such as `_layout.ts` beside `_layout.tsx`, stops the build and shows as an error in `zero dev`. The message names both files.
+
+  The reason: which of the two files was used depended on the order in which the file system lists them, so it could differ between two machines.
+
+  Upgrade: manual — 0.59.1 used one of them and named it in a warning, and the error names it too. Keep that one, move the other's `middleware` into it, and delete the other.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A page answers with the status its navigation came to.** `createHandler`, `createServer`, `zero dev` and the static build use one rule, in string and stream mode and for `HEAD`:
+
+  - `403` when a guard or route middleware refuses the page (`false`). The answer has the app around an empty view and nothing of the page.
+  - `404` when no route has the address, also in an app without a not-found page, when a loader answers `notFound()`, and when a guard or route middleware does.
+  - `200` for a page, and for every address of an app without routes.
+
+  What a guard decides is for one visitor and one moment: a refused page and the not-found page of a guard leave as `Cache-Control: private, no-store`, without a CDN header. `renderPage` says so in `denied`. The status of a stream is fixed when its first bytes leave.
+
+  **A stored page that is gone leaves the cache.** When a background render answers 404 or 410, or a redirect, because the loader says `notFound()` or `redirect()` or the route was removed, the stored page is deleted. The next visitor gets that answer, and the page is stored again once it is back. A server error keeps the stored page, and so does an answer that your own function in `createISRHandler` gives in place of the handler it calls, which may be for that visitor only. A store without `delete` cannot drop the page.
+
+  **A static build writes the answer of a guard for nobody.** The guard runs during the build without a visitor. When it does not let the page through:
+
+  - With a server there is no file: the server asks the guard for each request.
+  - In a static app the file holds the app without the page, and the guard runs in the browser. The file is marked `noindex`, is not in the sitemap, and is named in the build output.
+  - An islands-only page starts no app in the browser, so it gets no file.
+  - A path whose guard answers `notFound()` gets no file.
+
+  Upgrade: manual — a refused page answers 403 and an address without a route 404 instead of 200: adjust monitors and tests that expect 200. A page whose loader says `notFound()` or `redirect()` leaves the page cache at the next background render. A guard that sends every visitor of a static page to the same place belongs in the loader (`redirect()`).
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **The secret of `revalidateHandler` is in `PYREON_REVALIDATE_SECRET`** (it was `VERCEL_REVALIDATE_TOKEN`). The handler works on every host with a server, so its variable is not named after one. `vercelAdapter().revalidate(path)` reads the same variable.
+
+  The former name is not read as a secret. When it is the only one set, the handler answers 500 as without a secret, and the server log says which name to set. The handler also logs a missing secret now, once.
+
+  Upgrade: manual — rename the environment variable VERCEL_REVALIDATE_TOKEN to PYREON_REVALIDATE_SECRET where you deploy; an app that sets `secretEnvVar` keeps its own name.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One `search` per route. A route says once which parameters its address has, and the loader, the page and its URL cells read the same checked, typed result.
+
+  ```tsx
+  // src/routes/orders.tsx
+  export const search = defineSearch(
+    s.object({
+      q: s.string().default(''),
+      page: s.coerce.number().int().min(1).default(1),
+    }),
+  )
+  export const loader = (ctx: LoaderContext<typeof search>) => listOrders(ctx.search)
+  const current = useSearch<typeof search>() // current().page is a number
+  ```
+
+  - `defineSearch` of `@pyreon/router` takes any synchronous Standard Schema, or a function. `search` replaces `validateSearch`; `useSearch` replaces `useValidatedSearch`, `lazySearch` replaces `lazyValidateSearch`, and the type `SearchReader` replaces `SearchValidator`.
+  - A refused value counts as absent: `?page=abc&q=tea` is page 1 of `tea`. An address that the schema refuses even without the refused keys is answered like a path without a route (a catch-all page, else the 404 page), and no loader or component of the route runs. In development the console and the 404 page name the route, the key and the fix.
+  - The name `search` is special in a route file now, and only what `defineSearch` made counts. A plain function there fails the build and a plain schema makes the page not found; the text says what to write. Any other export of that name is ignored, with a warning in development: give it another name.
+  - The data of a loader is cached under the checked search, so a parameter the route does not know never runs it again. Such a loader gets `search` and no `query`.
+  - A change of the search keeps the page mounted, as before.
+  - `resolveRoute(path, routes)` answers which records serve a path, whatever its query says.
+  - A route table written by hand takes the same value: `search: defineSearch(schema)`. It brings the code that reads an address, so an app without a `search` does not bundle it.
+  - A broken escape in an address (`?a=%E0%A4`) reads as the replacement character.
+  - `useSearchParams` and `useTypedSearchParams` are gone. Read with `useSearch()`, write with a URL cell of `@pyreon/url-state`.
+
+  Upgrade: codemod router-search
+
+  The steps by hand are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-search-for-a-route
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route gate written as the docs show it works in `zero dev`. In 0.59, `export const middleware = requireUser({ redirectTo: '/login' })` in a layout or a page stopped the app in the dev server with an error about `node:async_hooks`; so did `useSession()` and `useNonce()` in a component. Production builds were not affected.
+
+  - **The browser's copy of a route file has no `middleware`, `getStaticPaths` and `og`.** Only the server reads them. Zero takes them out in dev and in a build, together with the imports and declarations of the file that only they used, so a gate may import server code. What the component or the loader also uses stays, and so do `import './x'` and what a top-level declaration needs to run.
+  - **`@pyreon/zero/session` and `@pyreon/zero/csp` load in the browser**, for `useSession` and `useNonce`.
+  - **`@pyreon/server/client` exports `useRequestLocals`.** Import it from there in a component: `import { useRequestLocals } from '@pyreon/server/client'`. The export of `@pyreon/server` stays, for code only the server loads.
+  - `generateRouteModule` puts `getStaticPaths` only into the server's route records (`{ serverLoaders: true }`).
+
+  Upgrade: manual — if other browser code imports `middleware`, `getStaticPaths` or `og` from a route file, move the value to a file of its own and import it from there in both places.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In an app with a `base`, `redirect('/login')` leads to the same page on the server as in the browser. Under `/app` the server answered `Location: /login`, a path outside the app; now it answers `/app/login`. That holds for a loader, a guard, a component, a route's `redirect` field and a form action, for a redirect in a stream that has started, and in `vite dev`.
+
+  - `requireUser({ redirectTo: '/login' })` and the `redirect` of `createPreviewHandler` follow the same rule. A sign-in page outside the app needs its full address, `https://…`.
+  - A path that has the base already stays as it is, also when the browser gets it as the result of an action or from a server loader. So `redirect(next)` leads back to the page after `requireUser`; called through JavaScript it led to `/app/app/dashboard`.
+  - In a loader or a guard that runs in the browser, `/login` is the form that is right.
+
+  Upgrade: manual — in an app with a `base`, write `redirect()` and `redirectTo` targets without it (`/login`), give a sign-in page outside the app its full address, and do not put the base into the `Location` header yourself.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every answer whose handling read or wrote the session gets `Cache-Control: private, no-store` and `Vary: Cookie`, whoever built it: a page, its data, an API route, a middleware that answers itself, a redirect, an error. The same holds while a visitor sees a preview.
+
+  - An answer with a `Cache-Control` of its own, or with a CDN header such as `CDN-Cache-Control`, goes out as it is.
+  - A public header that a middleware sets for pages applies to a page only while the visitor's session is empty.
+
+  Upgrade: manual — when a middleware reads the session for every request, give the API answers that a browser or a CDN may keep a `Cache-Control` of their own.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A static build fails when a page is missing.** With `mode: 'ssg'`, `zero build` ends with a non-zero exit code when a page could not be prerendered. It still writes every other page and prints every error first. Before, it ended with exit code 0, so a CI job could deploy a site without the page. ([#5414](https://github.com/pyreon/pyreon/issues/5414))
+
+  - An error that an `<ErrorBoundary>` caught counts as a failure, also on a page that answers `notFound()` and on the 404 page.
+  - The build also fails when it cannot write any page: `ssg.paths` is empty or not an array, or `index.html` is missing.
+  - Not a failure: a `redirect()`, a `notFound()` from a loader, a guard or a component below a `<NotFoundBoundary>`, and a page for which `ssg.onPathError` returns HTML.
+  - The error report moves out of the output folder, to `node_modules/.cache/pyreon-zero/ssg-errors.json`. The build prints the path.
+
+  **The same rule for every adapter: with a server the build goes on, without one it fails.**
+
+  - In `mode: 'ssr'` and `'isr'` the server renders a page that could not be prerendered. The HTML from `ssg.onPathError`, and the not-found page at a path whose loader answers `notFound()`, are therefore no longer written there.
+  - The `static` adapter has no server. With `mode: 'ssr'` or `'isr'` it now fails and names the pages that need a server. A page with `renderMode = 'spa'` gets the client shell, as in `mode: 'ssg'`. An adapter of your own can say the same with `filesOnly: true`.
+
+  **How to upgrade:**
+
+  - Fix the page the build names, or return the HTML to publish in its place from `ssg.onPathError`.
+  - When `getStaticPaths` throws, fix it, or catch the error inside it and return the pages you can build. `onPathError` is not called for it.
+  - Give a component that throws `notFound()` a `<NotFoundBoundary>`, or throw it from the route's loader.
+  - With `adapter: 'static'`, set `mode: 'ssg'`. The default mode is `'ssr'`.
+  - Remove a CI step that looked for `dist/_pyreon-ssg-errors.json`; the exit code replaces it.
+
+  A dynamic route without `getStaticPaths` still only prints a warning. One whose `getStaticPaths` returns `[]` now prints a line and still passes.
+
+  **API routes are no longer listed as pages.** Files in `src/routes/api/` are left out of `sitemap.xml` and get no prerendered page. `llms.txt` lists them under "API endpoints". A build without a server prints that nothing answers them and leaves them out of `llms.txt`. Middleware does not change: a layout's `middleware` still covers the API routes below it. ([#5415](https://github.com/pyreon/pyreon/issues/5415))
+
+  **Not-found pages are not listed as pages.** A path whose loader answers `notFound()`, or that matches no route, is left out of a sitemap built with `useSsgPaths`, and a server answers it with status 404 instead of the prerendered file. The sitemap plugin now reads the route files from Vite's `root`. Prerendered pages are served from files on Node and Bun also when `useSsgPaths` is on.
+
+  **`_pyreon-ssg-paths.json` is written only in a build with a server.** It lists the prerendered pages for the server and its adapter, and is no longer copied into the client folder. A build without a server does not write it.
+
+  **With a server, an adapter is called once, with `kind: 'ssr'`.** Before, an app with a prerendered page first got a call with `kind: 'ssg'` too. An adapter of your own needs no change if it handles `kind: 'ssr'`.
+
+  **A failed client build shows its own error only.** The steps after it no longer run: no server bundle from older files, no summary, and with `mode: 'spa'` and `pwa` no second error about `sw.js` in place of the first.
+
+  **`pwa` with `mode: 'spa'` accepts an absolute `build.outDir`.** The service worker was written to a path below the project root, and the build failed.
+
+  **`adapter: 'deno'` works by name.** The config check refused it, although `denoAdapter()` worked.
+
+  **The build summary counts prerendered pages only.** It no longer counts the client shell as a page, or a page from `ssg.onPathError` as failed. ([#5427](https://github.com/pyreon/pyreon/issues/5427)) An `ssr` or `isr` build now also prints the error when `getStaticPaths` throws and no other page is static.
+
+  Upgrade: manual — fix each page the build names or return its HTML from `ssg.onPathError`, set `mode: 'ssg'` with `adapter: 'static'`, and stop reading `dist/_pyreon-ssg-errors.json`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A stored page (ISR, SSG) is rendered from exactly what its key says.
+
+  - For a route with a `search`, the key is the path plus the checked search: `/orders`, `/orders?page=1` and `/orders?utm_source=x` are one page, `/orders?page=2` is another.
+  - Parameters that a `cacheKey` does not tell apart are not in the address while the page renders. In the browser the page hydrates as it was rendered and then goes to the search of the address bar.
+  - Pages of addresses with a query take at most a fifth of `maxEntries`, in a store of your own too; the least used goes first. Each process counts the pages it stores and serves, so give the entries of a shared store a lifetime. An address with a query over 512 characters or with more than 32 parameters is rendered and not stored.
+  - `createISRHandler` around a function that calls your handler does the same, also when the function hands on a copy of the request. It does not ask that function for a compressed page when the page is for the store: compress in front of the cache.
+  - A page is stored only when the cache can run the app's middleware again for the next visitor. `createISRHandler` around a plain function that calls a handler with middleware stores none of the pages it ran for, and says so once. Write `createISRHandler(wrapServer(handler, fn), options)`: the middleware then runs in front of the cache for every visitor.
+  - The middleware runs in front of a background render too. When it answers that render itself, the stored page stays, and the log says so with the status.
+  - With `'path-only'` or a `cacheKey` of your own, a function in `createISRHandler` that is not a page handler (a feed, for example) gets the URL with the parameters the key keeps, and no others.
+  - A visitor with a `Cookie` or `Authorization` header, whose page is not stored, gets the page of the address they opened. When they leave a page that never ends, the cache lets it go after `revalidateTimeoutMs`.
+  - `revalidateNow('/posts/[x]')` also finds the page visited as `/posts/%5Bx%5D`, and the other way round; the same for `|` and `!'()*`.
+  - The code for that is only in a client that needs it. zero sees it in the build. With `@pyreon/server` alone, pass it when you write pages with `prerender()`: `startClient({ App, routes, storedPages })`.
+  - `startClient` of `@pyreon/server` runs the loaders of the route when the page came without server markup.
+  - A prerendered page is the page of the empty search. A route whose `search` refuses it has none: the build reports the reason and writes no file.
+
+  Upgrade: manual — a function around a handler with middleware goes into `wrapServer` before `createISRHandler`; a `cacheKey` that ignores a parameter the server renders must include it now; a `cacheKey` that only dropped tracking parameters can go where the route has a `search`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/zero/server` no longer exports `i18nRouting()`. It was deprecated and did nothing: `zero({ i18n })` negotiates the locale (cookie, then `Accept-Language`) in `zero dev` and in production. Remove the plugin call from `vite.config` and put any of its options (`detectLocale`, `cookieName`, `strategy`) in `zero({ i18n })`.
+
+  Upgrade: codemod zero-remove-i18n-routing
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **`revalidateHandler`: a call says what happened.** The API route for "this page has changed" webhooks is now called `revalidateHandler` (it was `vercelRevalidateHandler`, and works on every host with a server). It answers `{ accepted: true }` only when the next visitor gets a fresh page, or when your host took the request.
+
+  ```ts
+  // src/routes/api/_pyreon-revalidate.ts
+  import { revalidateHandler } from '@pyreon/zero/server'
+  import { server } from '../../entry-server'
+
+  export const POST = revalidateHandler({
+    onRevalidate: (path) => server.revalidateNow(path),
+  })
+  ```
+
+  - `onRevalidate` is required, and it returns what happened: the result of `revalidateNow` or `revalidateTag`, a `Response`, or `true` / `false`.
+  - The handler takes the context of the API route, so `export const POST = revalidateHandler(…)` works as written.
+  - A path passes when its page exports `revalidate`, and not `0`. The handler asks the same function as the page cache of the server. Pages that are rendered on request are included now.
+  - The build no longer writes `_pyreon-revalidate.json`.
+  - An error in `onRevalidate` answers 500 without its text. The text is in the server log.
+
+  **`Adapter.revalidate(path)` answers `{ accepted }`** instead of `{ regenerated }`. It says that the host took the request, which is all that a host reports.
+
+  **The build names prerendered pages that export a `revalidate` time.** Such a page is a file, so the time has no effect. Use `renderMode = 'isr'`, or `revalidate = false` and a new deployment when the content changes.
+
+  Upgrade: codemod zero-revalidate-handler
+
+  The codemod renames the import. The type checker names what is left to do by hand:
+
+  - Export the server from `src/entry-server.ts` (`export const server = createServer({ … })`), pass `onRevalidate`, and return the result of `server.revalidateNow(path)`.
+  - Pass the context instead of the request: `handler(ctx)`, not `handler(ctx.request)`. Or export the handler directly.
+  - Remove `manifestPath`.
+  - Read `accepted` instead of `regenerated` or `revalidated`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **BREAKING (`@pyreon/zero`): security headers and compression are on by default.** Every answer of a Zero app (pages, streamed pages, API routes, redirects, errors, the data endpoint) and every static file the deploy serves carries `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)`, `X-Frame-Options: DENY` and a baseline CSP (`object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'`), which restricts no script and no style. Production answers to https requests add `Strict-Transport-Security`. The server compresses its answers with br, zstd or gzip, and the node and bun builds write `.br` / `.gz` siblings of static files.
+
+  - New config: `zero({ security: { frame, csp, hsts, headers }, compression: { threshold, encodings } })`; `false` turns one off. `routeRules[glob].frame` changes who may frame some paths, and always writes `X-Frame-Options` and `frame-ancestors` together.
+  - Static hosts get the headers through their own file: `_headers` (Cloudflare Pages, Netlify and others), the Vercel output, or the nginx and Caddy lines the `static` build prints. Where your own host file sets a header, that value is sent. A `frame` with a list of origins needs `frame-ancestors`, so if that file has its own `Content-Security-Policy` without it, the build stops and prints the lines to add.
+  - `securityHeaders()` and `compressionMiddleware()` in the `middleware` list of `createServer` throw in development, naming the config key. An app whose own middleware calls one of them gets the same error, and `pyreon upgrade` lists such a call with file and line: remove it and put its options in the zero config, or set `compression: false` (`security: false`) to keep it. They stay for a plain `createHandler`; `securityHeaders(config?)` takes the same options as `zero({ security })`.
+  - `Cross-Origin-Opener-Policy` is a setting, `security.headers`, and not sent by default: it cuts a sign-in popup that returns to a page of the app from the page that opened it.
+  - `cspMiddleware` and `buildCspHeader` throw for a directive name they do not know (`'script-src'` instead of `scriptSrc`), and the message names the right one.
+  - A form post to a server action that has no `Sec-Fetch-Site`, `Origin` and `Referer` header is answered with `403`. Current browsers always send one of them, and JSON calls are accepted without. For a client that posts forms and cannot send `Origin`: `createServer({ actions: { allowMissingOrigin: true } })`. `Sec-Fetch-Site` is read before `Origin`, so an app behind a proxy that ends TLS accepts its own pages' posts.
+  - A page that carries a CSP nonce is always `private`, also when a `cacheMiddleware` rule asks for shared caching.
+
+  An app needs a setting if it
+
+  - is shown in a frame on another page, or shows its own pages or files in a frame;
+  - posts a form to another origin, or answers a form post with a redirect to another origin (a payment page, a sign-in without JavaScript);
+  - shows a PDF with `<object>` or `<embed>`, or has a `<base href>` with another origin;
+  - embeds a page of another origin that uses the camera, the microphone or the location;
+  - cannot promise https for a year, or sits behind a proxy that compresses or sends these headers itself;
+  - has answers that must not be compressed (`compression.filter`);
+  - receives form posts from something that is not a browser;
+  - passes header names (`'script-src'`) as keys to `cspMiddleware` or `buildCspHeader`.
+
+  The setting for each is in the upgrade guide, "Upgrading from 0.59.1 to 0.60".
+
+  `@pyreon/create-zero`: new apps no longer list `securityHeaders()` and `varyEncoding()` in their server entry. `@pyreon/cli`: `pyreon upgrade` gets the codemod `zero-security-defaults`. `@pyreon/atlas`: the workbench stays embeddable in a frame on another site (`?embed`).
+
+  Upgrade: codemod zero-security-defaults
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/zero`: the routed locale is the app's one locale source, and `setLocale(locale, config)` is `switchLocale(locale)`.
+
+  - `switchLocale(tag)` replaces `setLocale(tag, config)`: it reads the config `zero({ i18n })` registered, so the second argument is gone, and it returns a `Promise` that settles with the navigation. The old name collided with `@pyreon/ambient`'s `setLocale(tag)`.
+  - Only a configured locale is written. The promise of `switchLocale` rejects with a `[Pyreon]` error for any other tag, and when no `zero({ i18n })` is configured. It never throws from the call. A navigation that is refused or fails resolves, and stores nothing: the choice is stored once the page in the new locale is there, also when a click on a link in that locale replaced the navigation. If the tag comes from a form or a URL, check it first or handle the rejection.
+  - On the server `switchLocale` does nothing (with a development warning): the request URL decides the locale. `setLocale` used to write the fallback `localeSignal`; write that with `localeSignal.set(tag)` if you relied on it.
+  - With `zero({ i18n })`, every page is wrapped in a provider of the routed locale: `routeLocale`, a new export, is that locale as a `Signal<string>` (read: `useLocale()`; `set`/`update`: `switchLocale`). `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` follow the URL, and `createI18n({ locale: routeLocale, messages })` binds an i18n instance to it (also at module level on a server: every read while a page renders is that request's URL). Reading it runs an effect again only when the locale changes, not on every navigation. This replaces the `effect(() => i18n.locale.set(useLocale()))` recipe.
+  - With `zero({ i18n })`, zero writes `<html lang dir>` from the routed locale (only ever a configured locale, as a canonical tag: `pt_BR` is `pt-BR`; an unknown URL prefix is the default locale). A `useHead({ htmlAttrs: { lang } })` of your own still wins. Both come from zero's `createApp`; a server entry of your own that renders without it must provide them (recipe in the zero docs, 'The routed locale is the app's locale').
+  - In a route loader, take the locale from `ctx.path`: `extractLocaleFromPath(path)` now works with only a path and uses the `zero({ i18n })` config. `useLocale()`, `routeLocale` and a bound `t()` do not answer for the page a loader runs for; reading them there warns in development, as do `formatNumber()` and `locale()` (in a browser up to the loader's first `await`).
+  - `switchLocale` and `extractLocaleFromPath` keep a trailing slash (`/de/about/` → `/cs/about/`).
+  - `switchLocale` on a page with no router (an islands-only page) loads the localized page; `setLocale` changed only the address bar.
+  - `<Meta origin>` generates the hreflang alternates from the registered `zero({ i18n })` config when no `i18n` prop is passed. It writes none when `alternateLocales` is passed, when the canonical is on another site, or when `autoCanonical` is off. Without an `origin` nothing changes (search engines ignore relative hreflang). A trailing slash on `origin` no longer gives a double slash.
+
+  `@pyreon/i18n` exports `localeDirection(tag)` from its main and `/core` entries: the writing direction of a locale tag (`'rtl'` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts).
+
+  `@pyreon/cli`: `pyreon upgrade` gains the `zero-switch-locale` and `zero-remove-i18n-routing` codemods.
+
+  Upgrade: codemod zero-switch-locale
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Images, favicons, local fonts, OG images, canonical URLs and the sitemap are right when the app has a base path, such as `base: '/app/'`, or loads its files from a CDN.
+
+  - **`?optimize` images.** The `src` and every `srcset` entry start with the base. Before, they pointed to `/assets/img/…` at the root of the host, so each optimized image was a 404. A `./` base and Vite's `experimental.renderBuiltUrl` work too, and a space in the file name no longer breaks the `srcset`.
+  - **Favicons.** The icon and manifest links that zero adds to the page start with the base, and the icons in `site.webmanifest` are found under every base and locale.
+  - **Local fonts.** A `src` such as `/fonts/brand.woff2` in `font.local` gets the base, as other files in `public/` do. A `src` that already starts with the base stays as it is.
+  - **`<Meta>`.** The canonical URL that comes from `origin`, `og:url`, the `hreflang` links of `i18n`, the image of `ogTemplate` and the links of `favicon` have the app's base path. If your `origin` ends with the base, nothing changes for the URLs of pages. If you added the base yourself through `ogImageDir`, remove it there.
+  - **`hreflang` links** name only pages of your app: `<Meta>` leaves them out when the canonical URL is on another site.
+  - **Sitemap, RSS feed and `llms.txt`.** `zero({ seo, ai })`, `seoPlugin()` and `aiPlugin()` add the base to `origin`, so the sitemap has the same URLs as `<Meta>`. If your `origin` ends with the base, or a path in `additionalPaths` or the feed starts with it, it is not added again. A full URL there stays exactly as you write it, also one on another site, and `exclude` finds a path that you write with the base in both forms, with the base and without it. The start page is `https://example.com/app/`, with the slash of its canonical URL. In development, `llms.txt` is also found under the base.
+  - **`ogImagePath()` and `faviconLinks()`** return paths with the base when you call them in a component. If you put the base in front of them yourself, remove it.
+  - **Dark favicons.** `<Meta favicon>` has a link for the light and the dark icon when the config has a `darkSource`, so the icon follows the theme, also when the visitor changes it. If you pass `faviconLinks()` to `useHead()` yourself, pass a function, `useHead(() => ({ link: faviconLinks(locale, config) }))`, and it does the same. For a locale with an icon of its own, `faviconLinks()` no longer names dark icons that were never made.
+  - **Dev server.** With a base path, optimized images and the images of `ogImagePlugin` load in development as well.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Pages that use `@pyreon/dnd` work on the dev server of an app installed from npm. They stayed empty in the browser, with "does not provide an export named 'bind'" in the console: the library behind the package is CommonJS, and Vite does not convert what a package in `node_modules` imports. The Excel, PDF and PowerPoint exports of `@pyreon/document` failed on the dev server for the same reason and work now too, and so does `@pyreon/testing` in Vitest's browser mode ("does not provide an export named 'elementRoles'"), and the axe audit in `atlas dev`. A `<Mermaid>` diagram of `@pyreon/zero-content` is drawn when the installed Mermaid has CommonJS behind it, as 11 does; it stayed source text. Built apps were not affected. If you added these libraries to `optimizeDeps.include` yourself, you can remove them.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Hooks work in every component of a compat app, not only in JSX. A page, `_layout`, `_error`, `_loading` or `_404` with `useState` at its top failed with "Hook called outside of a component render" in a `--compat react` or `--compat preact` project. So did a component passed to `styled()`, `rocketstyle`, `Dynamic`, `Defer`, `lazy()` of `@pyreon/core`, `island()`, a slot of `@pyreon/elements`, a table cell or a `@pyreon/flow` node.
+
+  A component without a hook, such as `({ value }) => <b>{value}</b>`, shows a changed prop in these places too; it kept the first value. One that sets something up in its body (an effect, `useForm`, `useQuery`) still runs once. If a component makes a bare `signal()` and also reads a changing prop in its body, the change makes the signal anew: read the prop in a function, `{() => props.query.tab}`, or keep the state in `useState`. Development warns about it. A component whose only hook is `useContext`, `useDeferredValue` or `useTransition` follows later changes now. In Preact mode, `defaultProps` of a function component are filled in here as well.
+
+  Storybook's default render shows such a component inside its layer as well.
+
+  In development, two compat layers on one page and a layer that loads after the app has started are reported in the console.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `zero dev` works under a base path (`zero({ base: '/app/' })`). The browser gets Vite's client and every module the page imports (`/app/@vite/client`, `/app/@id/…`), so the page hydrates, hot reload runs and the error overlay is there. Before, zero answered these URLs with its 404 page and the page stayed static in development; builds were not affected. API routes with a dot in the URL (`/app/api/files/report.csv`) and an API that a plugin serves under the base are reached, too. In `spa`, `ssg` and `isr` mode a page is left to the browser, as it is without a base, so a page that reads `window` works, and `/app` leads to `/app/`. A page in a file under `src/routes/api/` is rendered in `ssr` mode.
+
+  A page whose address starts with `@` (`/@ada` of `src/routes/[handle].tsx`) runs its middleware in `zero dev`, and `ssr` mode renders it.
+
+  `@pyreon/vite-plugin` loads its development error messages from under the base path.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/i18n` joins the one locale source, and a module-level instance has one locale per request on a server.
+
+  - `<I18nProvider>` provides the app's locale source (`provideLocaleSource` from `@pyreon/core`) with the instance's locale. `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` read it through `@pyreon/ambient`, so `i18n.locale.set('de')` now also moves `<DateTime>`, `<Num>`, the formatters and calendars below the provider. Remove a `provideLocale(() => i18n.locale())` you wrote next to the provider; it is harmless but redundant. An app that set ambient's `setLocale` to something different from the i18n locale now formats in the i18n locale below `<I18nProvider>`.
+  - `createI18n({ locale })` takes a tag, which the instance owns, or a `Signal<string>` it follows (zero's `routeLocale`, or your own): `i18n.locale` is then that signal.
+  - An instance created with a tag keeps its locale per request on a server: `i18n.locale.set()` during a request changes that request only; outside a request it sets the default every request starts from. A browser bundle gets the plain signal (see `@pyreon/reactivity/request-scope` below), so the scoping costs a browser nothing.
+  - `loadedNamespaces` is now a plain accessor `() => Set<string>` (it was a `Computed`) and answers for the current locale. Calling it is unchanged.
+  - A `loader` gets a locale of letters, digits, `-` and `_`, up to 64 characters. `loadNamespace` rejects any other with a `[Pyreon]` error before the loader runs. Match a locale that comes from outside the app against your supported locales with `matchLocale` before you set it.
+  - `availableLocales` lists a locale only once messages exist for it. A failed load used to add the locale and keep an empty entry for it for good.
+
+  `@pyreon/reactivity/request-scope` (a new subpath; the main entry is unchanged) exports `requestScopedSignal(base)`, moved from `@pyreon/zero`: a module-level signal that is per request while a server request is active and `base` everywhere else. Each facade's per-request entry is keyed by its base signal, so two facades can never share one. The subpath is split by export condition: a browser resolves a build that returns `base` itself (and fails a server renderer's load loudly if it ever runs on a server), so no browser bundle carries the facade. zero's theme and locale signals use it from there, so a zero app's browser bundle no longer carries it either.
+
+  The native (PMTC) warning for a non-literal `createI18n` locale now says a bound signal is web-only and names the literal or `matchLocale(preferredLocales(), …)` alternative.
+
+  Upgrade: manual — `loadedNamespaces` is an accessor (call sites unchanged; a type that named `Computed<Set<string>>` needs `() => Set<string>`); a loader receives only locales of letters, digits, `-` and `_`; formatters below `<I18nProvider>` follow the i18n locale.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - TypeScript knows the types of `?optimize`, `?component`, `?raw` and `?font` imports when a `.d.ts` file of the app has the line `/// <reference types="@pyreon/zero/image-types" />` or `/// <reference types="@pyreon/zero/font-types" />`. An import with overrides, such as `?font&family=Serif`, needs its own `declare module` block; the comment in `font-types.d.ts` shows it.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The build cache for `?optimize` images no longer keeps wrong files.
+
+  - **A variant that fails to encode is not cached.** The build ships the original image for it and says so, as before. The next build now tries again. Before, the original stayed in the cache, and later builds shipped it without a warning.
+  - **The original has a file name of its own.** Browsers keep these files for a year, so visitors who loaded the original now get the variant after the next build.
+  - **A cut file is never cached.** When a build was killed or the disk was full while a variant was written, later builds shipped the cut image. Two containers that share a cache folder no longer write to the same temporary file.
+  - **Upgrading is enough.** Entries of earlier versions are not used, so the first build encodes every image once more. The image files get new names, so visitors who have a wrong file in their browser cache load the right one. You can delete `node_modules/.cache/pyreon-zero-images` to free the space of the old entries.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `island()` without a `name` gets its name in `.ts` files as well as in `.tsx` files, and in an app on a compat layer.
+
+  An island is named and put into the browser's registry however its call is written: with a comma behind the last argument, a type argument, a typed variable, a type assertion, an `async` loader or one with a body, a `name` in quotes or backticks, and with comments anywhere. A commented-out `name` is no name.
+
+  Islands and exported signals are found in an app whose `root` is a link, as in `node_modules` of a Bun or pnpm workspace, and in a source folder that is a link.
+
+  A page that shows the code of its own files through `?raw`, `?url` or `?worker` keeps the islands and signals of those files. Files ending in `.mts` and `.mjs` are read at the start as well.
+
+  When an app starts its islands from the registry, the build names each island whose loader the registry cannot repeat, and says how to write it.
+
+  Server actions: the action's id goes in front of the handler, also with a comment between `defineAction` and its arguments.
+
+  The project map (`.pyreon/context.json`) shows the registry name of an island with a type assertion around its call.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `resetScope('user')` reaches a page that has not started yet
+
+  - **A page that waits for its route's code** is built again after the reset, with the data loaded for whoever is signed in then. `startClient` of `@pyreon/zero` and `@pyreon/server` uses neither the loader data nor the markup the document came with.
+  - **On a page of islands**, an island that has not started yet leaves the page together with its props. Islands that run, `never` islands and plain HTML stay, so end the sign-out with a page load.
+  - **A server island** does not show a fragment that was asked for before the reset, and one that has not asked yet stays on its fallback.
+  - **A document that is still arriving** is covered too: the islands in its later parts do not start.
+  - **An island in an app** follows the app: inside `<RouterView>` and `<UserScope>` it leaves with the page, in a shell outside of them it stays with its props.
+
+  Upgrade: none
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `revalidateNow(page)` finds a page the way it was stored. Give the address as a visitor opens it: on a route with a `search`, `/orders?page=1` and `/orders?utm_source=x` drop the page they are answered with. Pages of the path with another query stay. The path may be written in any usual way: `/news/`, `//news` and `/%6eews` drop the page `/news`.
+
+  With a `cacheKey` function, `revalidateNow` takes a key that function returns and drops every page under it, also those with a query, and those that another server or an earlier run put into the same store. A key with a line break is not used: its page is rendered for every request, and the console says why. The same goes for a `cacheKey` that returns no string.
+
+  The answer has a `problem` when a stored page cannot be dropped, for example because the store has no `delete`, when nothing can be stored under what you gave, or when you gave an address and the page of that address is stored under a key of your `cacheKey`. `revalidateTag` says so too.
+
+- [#5579](https://github.com/pyreon/pyreon/pull/5579) [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The README shows the options that the plugins and the middleware have: `templates` as a list, `origin` for the sitemap, `window` in seconds, `scriptSrc`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The dev server gets the changes in `src/routes` on Linux and with `server.watch.usePolling` too: an edited, new or deleted route file is used without a restart. And after it refused a route file, such as a second `_layout` of a directory, the next request reads the routes folder again instead of repeating the old answer.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route that exports `og` needs `sharp` as a dependency, not as a dev dependency: the running server draws the image of an SSR or ISR route. The error message, the README and the docs say `bun add sharp` now.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - With `ssr: { mode: 'stream' }`, a title or meta tag that `useHead()` sets in a late `<Suspense>` part follows the order of the page, as with `mode: 'string'`. The part that was ready last won.
+  - The server of a zero app holds `@pyreon/server` and `@pyreon/runtime-server` once. Their main entry came from `lib` and their subpaths from `src`, two copies with a state of their own.
+  - In dev, an app that does not list these two packages can load their subpaths too. They are found through `@pyreon/zero`, like the main entry.
+
+- [#5603](https://github.com/pyreon/pyreon/pull/5603) [`41b6ff7`](https://github.com/pyreon/pyreon/commit/41b6ff704841b779618c252de3fbba9171a65557) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `vite build --watch` keeps running when a page of a static app cannot be prerendered. It prints the page, its route file and the error, and the next change is built. The same goes for security headers that cannot be written. A build without `--watch` ends with the error, as before.
+
+- [#5582](https://github.com/pyreon/pyreon/pull/5582) [`e067bec`](https://github.com/pyreon/pyreon/commit/e067becef8634e747f813a0d419f5f23af414443) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `zero preview` and `vite preview` answer a static build (`mode: 'ssg'`) like a static host. A page opened without the final slash (`/posts`) got the home page, and with it the data of the home page, so a page with a loader failed with `Cannot read properties of undefined`. An address that does not exist got the home page with status 200. Now a path gets the page written for it, a redirect recorded by the build is followed, and everything else gets the nearest `404.html` with status 404. The build is read for each request, so an open preview shows the next build too. An entry of `_redirects.json` that is no redirect is skipped with a warning. Apps with `mode: 'spa'` still fall back to `index.html`, and server builds are previewed as before.
+
+  Under a `base`, the redirects that a static build records lead to the path with the base: `redirect('/login')` is `/app/login` in `_redirects`, `_redirects.json` and the page of `redirectsAsHtml`, as in the browser.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `init({ cssVariables: true })` the variables of the theme are on the page once and in front of every other rule, on a page that only the client renders, on a page from the server and after hydration.
+
+  - **A global style can change a theme variable on every page**, for example `:root { --px-color-primary: … }` in a `createGlobalStyle`. On a server page it won until hydration, and in the browser the theme won.
+  - **After a change of the theme** no variable of the old theme stays, also when the page came from the server.
+  - **The variables follow the theme on every page.** They were written only when a component read the theme. A page whose components are all plain `styled` kept the old ones after a change, and a page that only names variables in its CSS had none.
+
+  **Check your code** if a global style sets a `--px-*` variable of the theme at `:root`. On a page that only the client renders it had no effect, and now it does. To let the theme decide, remove it from the global style and put the value into the theme.
+
+  `sheet.getStyleTag()` writes the variables in a tag of their own, `<style data-pyreon-vars>`, in front of `<style data-pyreon-styler>`. A page that the browser hydrates needs these tags: with the text of `sheet.getStyles()` in a hand-written `<style data-pyreon-styler>`, a change of the theme leaves the variables as they are.
+
+  With `ssg: { cssMode: 'asset' }` the variables are in a file of their own, one for each theme, linked in front of the CSS file. The page has no inline `<style>` from the styler, as before.
+
+  `@pyreon/zero` finds the installed `@pyreon/*` packages also when Vite's `root` is a subfolder of the project.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Vercel: the Node function holds the npm packages your server imports, so it starts without `node_modules`. It exports `{ fetch }`, the form in which Vercel passes a web `Request` and sends the `Response`, streams its answer (`supportsResponseStreaming`), and has a `package.json` that marks its files as ES modules. A package with a native addon, or one that reads its own files at run time, does not work in the function. An adapter of your own gets the same server build with `capabilities: { selfContained: true }`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Image>`, `<OptimizedImage>` and components made with `createImage()` follow their props: a changed `src`, `alt`, `width`, `height`, `srcset`, `sizes`, `formats`, `placeholder`, `priority`, `loading`, `class`, `style`, `fit` or `decoding` now changes the image, where it kept the values of its first render. A new `src` shows its placeholder until it has loaded. `raw` and `optimize` choose the elements and are still read once, when the image is mounted. An image with `raw` and `priority` is now loaded eagerly (it had `loading="lazy"`).
+
+  The types of `<img>` take a function for `loading` and `fetchpriority`, as for `src` and `sizes`: `loading={() => img.loading}` with the values of `useImage()`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - With `zero({ i18n })`, the islands of an islands-only page (`export const hydrate = 'islands'`) now read the locale of the URL. No router and no routes module run on such a page, so `useLocale()` returned `'en'` there whatever the URL, and formatters used the browser's language over the server's HTML. zero wraps every island in the routed locale; your own `islandRoot` runs inside it and can read it. The router is still not loaded.
+
+- [#5590](https://github.com/pyreon/pyreon/pull/5590) [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Drop the `@capsizecss/core` dependency: `fallbackAdjust` computes the size-adjusted fallback `@font-face` itself (`src/font-stack.ts`, an independent implementation). The output is the same except where the old one was wrong. An ascent, descent or line-gap override is no longer left out when the web font's raw number is 0 or happens to equal the system font's on a different em size, so the swap no longer shifts for those fonts. A family name that is not a plain CSS identifier (`3270`) is quoted, and quotes in a name are escaped.
+
+  `Trebuchet MS` works as a system fallback on Linux. Its metrics were looked up under a name with the wrong case, so a build there skipped the fallback with a warning.
+
+- [#5579](https://github.com/pyreon/pyreon/pull/5579) [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The README starts with the create command and shows a server loader, a layout and how to turn on streaming.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Script>{code()}</Script>` runs the code. An inline script with a call or a signal in it got the source text of a function instead, so nothing ran and no error was reported. `src` is no longer required by the type, as an inline script has none.
+- Updated dependencies [[`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`3515d81`](https://github.com/pyreon/pyreon/commit/3515d81c14372a8c2896e250d7b933066423eb20), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311)]:
+  - @pyreon/core@0.60.0
+  - @pyreon/reactivity@0.60.0
+  - @pyreon/compiler@0.60.0
+  - @pyreon/runtime-server@0.60.0
+  - @pyreon/runtime-dom@0.60.0
+  - @pyreon/router@0.60.0
+  - @pyreon/vite-plugin@0.60.0
+  - @pyreon/server@0.60.0
+  - @pyreon/head@0.60.0
+  - @pyreon/i18n@0.60.0
+  - @pyreon/validation@0.60.0
+  - @pyreon/sized-map@0.60.0
+
 ## 0.59.1
 
 ### Patch Changes
