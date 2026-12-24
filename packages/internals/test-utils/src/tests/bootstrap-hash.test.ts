@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   computeLibHash,
   computePkgHash,
+  findInlinedPackages,
   type ManifestEntry,
   parseManifest,
   serializeManifest,
@@ -131,6 +132,59 @@ describe('staleReason — source side', () => {
     write('src/tests/a.test.ts', 'anything')
     write('src/b.test.tsx', 'anything')
     expect(check(entry, 'salt')).toBe(null)
+  })
+})
+
+describe('a private package that the build writes into lib/', () => {
+  const files: Record<string, string> = {
+    'packages/internals/order/package.json': '{"name":"@fake/order","private":true}',
+    'packages/internals/order/src/index.ts': "export { sign } from '@fake/sign'",
+    'packages/internals/sign/package.json': '{"name":"@fake/sign","private":true}',
+    'packages/internals/sign/src/index.ts': 'export const sign = 1',
+    'packages/tools/private-app/package.json': '{"name":"@fake/private-app","private":true,"scripts":{"build":"build"}}',
+    'packages/tools/core/package.json': '{"name":"@fake/core","scripts":{"build":"build"}}',
+    'packages/tools/core/src/index.ts': 'export const core = 1',
+    'packages/tools/cli/package.json': '{"name":"@fake/cli","scripts":{"build":"build"}}',
+    'packages/tools/cli/src/index.ts': "import { core } from '@fake/core'\nexport const load = () => import('@fake/order/sub')",
+    'packages/tools/other/package.json': '{"name":"@fake/other","scripts":{"build":"build"}}',
+    'packages/tools/other/src/index.ts': "// like `@fake/order`\nexport const other = '@fake/order'",
+    'packages/tools/other/src/manifest.ts': "import { sign } from '@fake/order'",
+    'packages/tools/other/src/tests/a.ts': "import { sign } from '@fake/order'",
+  }
+  const hashes = (): Record<string, string> => {
+    const inlined = findInlinedPackages(pkg)
+
+    return Object.fromEntries(['cli', 'core', 'other'].map((name) => [name, computePkgHash(join(pkg, 'packages/tools', name), 'salt', inlined)]))
+  }
+  const changedBy = (rel: string, content: string): string[] => {
+    const before = hashes()
+    write(rel, content)
+    const after = hashes()
+
+    return Object.keys(before).filter((name) => before[name] !== after[name])
+  }
+
+  beforeEach(() => {
+    for (const [rel, content] of Object.entries(files)) write(rel, content)
+  })
+
+  it('is one without a build of its own', () => {
+    expect([...findInlinedPackages(pkg).keys()].sort()).toEqual(['@fake/order', '@fake/sign'])
+  })
+
+  it.each([
+    ['its source', 'packages/internals/order/src/index.ts', 'export const sign = 2'],
+    ['its package.json', 'packages/internals/order/package.json', '{"name":"@fake/order","private":true,"sideEffects":false}'],
+    ['one that it imports itself', 'packages/internals/sign/src/index.ts', 'export const sign = 2'],
+  ])('%s changed: the package that imports it is stale, and no other', (_, rel, content) => {
+    expect(changedBy(rel, content)).toEqual(['cli'])
+  })
+
+  it.each([
+    ['its tests', 'packages/internals/order/src/tests/a.ts', 'export {}'],
+    ['a published package, which stays an import', 'packages/tools/core/package.json', '{"name":"@fake/core","version":"2.0.0"}'],
+  ])('%s changed: the package that imports it is fresh', (_, rel, content) => {
+    expect(changedBy(rel, content)).not.toContain('cli')
   })
 })
 
