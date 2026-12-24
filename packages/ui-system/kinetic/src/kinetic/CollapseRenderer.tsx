@@ -191,7 +191,8 @@ const CollapseRenderer = ({
   // Merged into the user's style by `decoratedProps` below, which keeps that
   // style live (#5197).
   const collapseStyle = {
-    ...(stage() !== 'entered' ? { overflow: 'hidden' } : {}),
+    // The key stays when it is open: the server may have sent it closed.
+    overflow: stage() === 'entered' ? undefined : 'hidden',
     ...(stage() === 'hidden'
       ? { height: '0px' }
       : stage() === 'entered'

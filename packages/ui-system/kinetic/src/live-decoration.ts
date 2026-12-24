@@ -2,9 +2,9 @@ import type { ClassValue } from '@pyreon/core'
 import { cx } from '@pyreon/core'
 import { _isHydrationActive } from '@pyreon/runtime-dom/internal'
 import { isDynamicProp, readLiveValue } from './live-prop'
-import { attach } from './live-track'
+import { attach, entries } from './live-track'
 import type { CSSProperties } from './types'
-import { addClasses, assignStyle, layers, mergeRefs, mergeStyles, removeClasses } from './utils'
+import { layers, mergeRefs, mergeStyles } from './utils'
 
 /**
  * The user's `class` / `style` where kinetic merges its own into them (#5197).
@@ -99,8 +99,12 @@ export interface HiddenState {
  * was closed and opened again. This takes them off while the page of the server
  * is taken over, before `ref` can start an animation.
  *
- * What the user gives the element stays, also when it is the same class or
- * declaration; so does a value that a component child has set itself.
+ * An element the server sent open is left as it is:
+ * - The hidden class goes only when all of it is at the end, where the server
+ *   adds it: one name of it may be the element's own. A `class` the user gives
+ *   is written in full by the renderer and needs nothing.
+ * - A declaration goes only when it has the hidden value as the browser reads
+ *   it (units, shorthands, `--x`), and the user's own comes back for it.
  */
 export const shownRef = (
   holder: object,
@@ -111,17 +115,16 @@ export const shownRef = (
 
   return (el) => {
     if (el) {
-      const style = el.style as unknown as Record<string, unknown>
-      removeClasses(el, hidden.class)
-      addClasses(el, cx(decorationClass(holder)))
-      for (const key in hidden.style) {
-        const now = style[key]
-        style[key] = hidden.style[key as keyof CSSProperties]
-        style[key] = style[key] === now ? '' : now
+      const { classList, style } = el
+      const added = 'class' in holder ? undefined : hidden.class
+      if (added && ` ${classList.value}`.endsWith(` ${added}`)) {
+        classList.value = classList.value.slice(0, -added.length - 1)
       }
-      const own = decorationStyle(holder)
-      if (typeof own === 'string') el.style.cssText += `;${own}`
-      else assignStyle(el, own)
+
+      const own = entries(el, 'style', decorationStyle(holder))
+      for (const [name, value] of entries(el, 'style', hidden.style)) {
+        if (style.getPropertyValue(name) === value) style.setProperty(name, own.get(name) ?? '')
+      }
     }
     ref(el)
   }

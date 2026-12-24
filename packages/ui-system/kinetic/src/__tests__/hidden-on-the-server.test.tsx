@@ -8,7 +8,7 @@
 import type { VNode } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { hydrateRoot } from '@pyreon/runtime-dom'
+import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fade, kinetic } from '../index'
@@ -30,6 +30,8 @@ const shapes: Record<string, (p: Show) => VNode> = {
   'kinetic, classes': (p) => h(Classes, p, 'text'),
   'kinetic, classes and an own class': (p) => h(Classes, { ...p, class: 'card' }, 'text'),
   'kinetic, stagger': (p) => h(List, p, h('li', null, 'one'), h('li', null, 'two')),
+  'kinetic, classes with free space': (p) => h(kinetic('div').leaveClass({ to: ' gone\n   away ' }), p, 'text'),
+  'kinetic, a custom property': (p) => h(kinetic('div').leaveTo({ '--gone': '4px' } as never), p, 'text'),
   'Transition, style': (p) => h(Transition, { ...p, ...styles }, h('div', null, 'text')),
   'Transition, class': (p) => h(Transition, { ...p, leaveTo: 'gone' }, h('div', null, 'text')),
   'Transition, a component as its child': (p) => h(Transition, { ...p, ...styles, leaveTo: 'gone' }, h(Box, null, 'text')),
@@ -69,6 +71,7 @@ it('what the user gives the element stays, also the same class or declaration', 
     'live style': (p) => h(Fade, { ...p, style: () => ({ opacity: 0, color: 'red' }) } as never, 'text'),
     'another value': (p) => h(Fade, { ...p, style: { opacity: 0.5, color: 'red' } }, 'text'),
     class: (p) => h(Classes, { ...p, class: 'gone card' }, 'text'),
+    'class, at the end': (p) => h(Classes, { ...p, class: 'card gone' }, 'text'),
     'live class': (p) => h(Classes, { ...p, class: () => 'gone card' } as never, 'text'),
   }
   const seen: Record<string, string> = {}
@@ -85,8 +88,19 @@ it('what the user gives the element stays, also the same class or declaration', 
     'live style': '0, red',
     'another value': '0.5, red',
     class: 'card gone',
+    'class, at the end': 'card gone',
     'live class': 'card gone',
   })
+})
+
+it('.collapse(): an open wrapper does not keep cutting off what is in it', async () => {
+  const Panel = kinetic('div').collapse()
+  host.innerHTML = await renderToString(h(Panel, { show: () => false }, 'text'))
+  expect(host.innerHTML).toContain('overflow: hidden')
+  const dispose = hydrateRoot(host, h(Panel, { show: () => true }, 'text'))
+  expect((host.firstElementChild as HTMLElement).style.overflow).toBe('')
+  expect((host.firstElementChild as HTMLElement).style.height).toBe('auto')
+  dispose()
 })
 
 it('a value that a component child sets itself stays', async () => {
@@ -113,4 +127,14 @@ it('closes and opens as ever afterwards, and `appear` starts from its own hidden
   expect(el.style.opacity).toBe('1')
   dispose()
   vi.useRealTimers()
+})
+
+it('without a page of the server nothing is taken off, also what equals the hidden state', () => {
+  const Own = (props: Record<string, unknown>) =>
+    h('section', { ref: props.ref, class: 'own gone', style: { opacity: 0 } }, 'text')
+  const dispose = mount(h(Transition, { show: () => true, ...styles, leaveTo: 'gone' }, h(Own, null)), host)
+  const el = host.firstElementChild as HTMLElement
+  expect(el.className).toBe('own gone')
+  expect(el.style.opacity).toBe('0')
+  dispose()
 })

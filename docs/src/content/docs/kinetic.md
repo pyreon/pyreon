@@ -373,7 +373,7 @@ const Reveal = kinetic('section').preset(slideUp)
 
 The prerendered HTML contains the heading and paragraph (with the hidden-state class/style applied); when the client hydrates and `show` flips `true`, the enter animation plays on the same element. The internal `applyEnter` clears the SSR-baked hidden class first so it can't fight the enter-to state.
 
-If `show` is already `true` in the browser's first render (a stored value, a media query), the element opens at once: the hidden class and style of the server are taken off, and no enter animation runs unless you set `appear`.
+If `show` is already `true` in the browser's first render (a stored value, a media query), the element opens at once: the hidden class and style of the server are taken off, and no enter animation runs unless you set `appear`. This needs the class and style on the element that gets the `ref`: a component child that puts them on an inner element has to take them off itself.
 
 :::warning{title="Initially-hidden transitions don't unmount on a later leave"}
 For a component that starts **hidden** at SSR/mount, `unmount: true` no longer triggers a true DOM removal after a subsequent leave animation — the element stays in the DOM with the leave-to class applied (same trade-off as Framer Motion / react-transition-group). An **initially-visible** transition keeps the full unmount semantic for the visible → hidden transition. If you need a started-hidden element to be genuinely removed, drive its mount/unmount yourself outside kinetic.

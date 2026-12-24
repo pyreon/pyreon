@@ -14,7 +14,7 @@ import type { Layers } from './utils'
  * from the element's own document does the CSS-text parsing, `url(a;b)` and
  * shorthands included.
  */
-const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
+export const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
   const out = new Map<string, string>()
   if (key === 'class') {
     for (const token of cx(value as ClassValue).split(/\s+/)) if (token) out.set(token, '')
