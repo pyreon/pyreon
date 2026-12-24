@@ -8,17 +8,21 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { platformPackages } from '../../../../../scripts/platform-packages'
-import { release, WAIT_MS, type ReleaseSteps } from '../../../../../scripts/release'
-import { parseWorkflowYaml } from '../../../../../scripts/workflow-yaml'
+import { CACHE_MS, release, WAIT_MS, type ReleaseSteps } from '../../../../../scripts/release'
+import { evaluate, parseWorkflowYaml } from '../../../../../scripts/workflow-yaml'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../../..')
 const LINUX = '@pyreon/compiler-linux-x64-gnu'
 
+// Nearly every test starts processes, and git, bun and a shell in turn take seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
 describe('release', () => {
   /** Runs a release over the given facts; returns its exit code and the steps with an effect, in order. */
-  async function run(facts: { missing?: string[]; tagged?: string | null; head?: string; onMain?: boolean; late?: string[]; build?: number; publish?: number }) {
+  async function run(facts: { newest?: string | null; missing?: string[]; tagged?: string | null; head?: string; onMain?: boolean; late?: string[]; build?: number; publish?: number }) {
     const done: string[] = []
     const steps: ReleaseSteps = {
+      newest: async () => (facts.newest === undefined ? '1.2.2' : facts.newest),
       missing: async () => facts.missing ?? [],
       taggedCommit: () => facts.tagged ?? null,
       head: () => facts.head ?? 'version-commit',
@@ -27,6 +31,7 @@ describe('release', () => {
       startPlatformBuild: async () => void done.push('start platform build'),
       build: () => (done.push('build'), facts.build ?? 0),
       waitFor: async (packages) => (done.push(`wait for ${packages.length}`), facts.late ?? []),
+      letCachesExpire: async () => void done.push('let caches expire'),
       publish: () => (done.push('publish'), facts.publish ?? 0),
     }
 
@@ -42,7 +47,7 @@ describe('release', () => {
   it('tags, starts the platform packages, waits for them, and publishes last', async () => {
     expect(await run({ missing: [LINUX, '@pyreon/compiler-darwin-x64'] })).toEqual({
       code: 0,
-      done: ['tag version-commit', 'start platform build', 'build', 'wait for 2', 'publish'],
+      done: ['tag version-commit', 'start platform build', 'build', 'wait for 2', 'let caches expire', 'publish'],
     })
   })
 
@@ -76,8 +81,18 @@ describe('release', () => {
   it('releases a version without a tag from the checkout, whatever commit that is', async () => {
     expect(await run({ missing: [LINUX], head: 'the-fix' })).toEqual({
       code: 0,
-      done: ['tag the-fix', 'start platform build', 'build', 'wait for 1', 'publish'],
+      done: ['tag the-fix', 'start platform build', 'build', 'wait for 1', 'let caches expire', 'publish'],
     })
+  })
+
+  it('does nothing when npm has a newer version', async () => {
+    expect(await run({ newest: '1.3.0', missing: [LINUX] })).toEqual({ code: 1, done: [] })
+    expect(await run({ newest: '1.2.10', tagged: 'version-commit' })).toEqual({ code: 1, done: [] })
+    expect(vi.mocked(console.error).mock.calls.join()).toContain('npm already has 1.2.10')
+  })
+
+  it.each(['1.2.3', '1.2.3-rc.4', null])('goes on when the newest version on npm is %s', async (newest) => {
+    expect(await run({ newest, tagged: 'version-commit' })).toEqual({ code: 0, done: ['build', 'publish'] })
   })
 
   it('ends with the code of a failed build or publish', async () => {
@@ -142,15 +157,18 @@ describe('release.ts', () => {
   const commit = (message: string): void => void git('commit', '-q', '--allow-empty', '-m', message)
 
   /**
-   * `there` is the look at npm that finds the platform package, counted from 1. `runs` are the answers to "is there a
+   * `there` is the look at npm that finds the platform package, counted from 1. `newest` is what npm has of the package
+   * that is ahead. `runs` are the answers to "is there a
    * release-native.yml run", the last one repeated.
    */
-  function start(facts: { there?: number; runs?: ('none' | 'one' | 'no answer')[] }) {
+  function start(facts: { there?: number; newest?: [pkg: string, version: string]; runs?: ('none' | 'one' | 'no answer')[] }) {
     at.write(
       'preload.ts',
       `let looks = 0
       globalThis.fetch = (async (url: string) => {
         if (url.endsWith('.tgz')) return new Response(null)
+        const pkg = /\\/(@pyreon\\/[^/]+)\\/latest$/.exec(url)?.[1]
+        if (pkg) return Response.json({ version: (${JSON.stringify(Object.fromEntries([facts.newest ?? []]))} as Record<string, string>)[pkg] ?? '1.2.2' })
         return Response.json({ versions: ++looks >= ${facts.there ?? 1e9} ? { '1.2.3': {} } : {} })
       }) as never
       const real = globalThis.setTimeout
@@ -167,7 +185,8 @@ describe('release.ts', () => {
         real(next, 1)
         return timer
       }) as never
-      globalThis.clearTimeout = ((timer: unknown) => void (timers = timers.filter((t) => t !== timer))) as never`,
+      globalThis.clearTimeout = ((timer: unknown) => void (timers = timers.filter((t) => t !== timer))) as never
+      process.on('exit', () => console.log('took ' + now + ' ms'))`,
     )
     at.write('runs', (facts.runs ?? ['none']).join('\n'))
     at.write(
@@ -186,12 +205,25 @@ describe('release.ts', () => {
       ran: at.lines('ran.txt').map((line) => /build-batched|publish/.exec(line)?.[0]),
       gh: at.lines('gh.txt'),
       tag: git('ls-remote', 'origin', TAG).split('\t')[0],
+      took: Number(/took (\d+) ms/.exec(r.stdout)?.[1]),
     }
   }
 
   it('tags its commit, starts the platform build with publishing on, and publishes when npm has the packages', () => {
     const r = start({ there: 5 })
     expect(r, r.out).toMatchObject({ code: 0, ran: ['build-batched', 'publish'], gh: [START], tag: git('rev-parse', 'HEAD') })
+  })
+
+  it('gives the caches of npm time after the last platform package, and only then', () => {
+    expect(start({ there: 5 }).took).toBeGreaterThanOrEqual(CACHE_MS)
+    git('push', '-q', 'origin', `:${TAG}`)
+    expect(start({ there: 1 }).took).toBeLessThan(CACHE_MS)
+  })
+
+  it.each(['@pyreon/reactivity', '@pyreon/core', '@pyreon/zero'])('neither tags nor publishes when npm has a newer %s', (pkg) => {
+    const r = start({ there: 1, newest: [pkg, '1.10.0'] })
+    expect(r, r.out).toMatchObject({ code: 1, ran: [], gh: [], tag: '' })
+    expect(r.out).toContain('npm already has 1.10.0')
   })
 
   it('publishes nothing when the packages do not come', () => {
@@ -340,7 +372,7 @@ describe('the workflows', () => {
 
   it.each(['stable', 'resume-publish'])('give %s more time than it waits for the platform packages', (name) => {
     // Build and publish took up to 15 minutes, npm's visibility up to 7 (0.59.1, 0.60.0).
-    expect(Number(releaseJobs[name]!['timeout-minutes'])).toBeGreaterThan(WAIT_MS / 60_000 + 15 + 7)
+    expect(Number(releaseJobs[name]!['timeout-minutes'])).toBeGreaterThan((WAIT_MS + CACHE_MS) / 60_000 + 15 + 7)
   })
 
   // Without a status function GitHub skips a job when one before it failed, and a failed `stable` is what these are for.
@@ -381,8 +413,11 @@ describe('the workflows', () => {
     const TAG = 'abc\\trefs/tags/v1.2.3'
     const RESUMED = { name: 'Resume partial release 1.2.3', conclusion: 'failure' }
 
-    /** `lag` are the exit codes of the looks at npm, `platforms` that of the look for the platform packages. */
-    function detect(facts: { lag?: number[]; platforms?: number; tag?: string; earlier?: unknown[] }) {
+    /**
+     * `lag` are the exit codes of the looks at npm, `platforms` that of the look for the platform packages, `builds` the
+     * states of the release-native.yml runs of the tag.
+     */
+    function detect(facts: { lag?: number[]; platforms?: number; tag?: string; earlier?: unknown[]; builds?: string[] | 'no answer' }) {
       const step = releaseJobs['resume-detect']!.steps.find((s) => s.run?.includes('--lag-json'))!.run!
       at.write('lag', (facts.lag ?? [1]).join('\n'))
       at.write('jobs.json', { jobs: facts.earlier ?? [] })
@@ -396,7 +431,13 @@ describe('the workflows', () => {
         exit "$code"\n`,
       )
       // `gh api <path> --jq <query>`: one run, whose jobs are asked for with the real query.
-      at.write('bin/gh', '#!/bin/sh\nfor query; do :; done\ncase "$2" in */jobs) jq -r "$query" jobs.json;; *) echo 7;; esac\n')
+      at.write('builds.json', facts.builds === 'no answer' ? '' : (facts.builds ?? []).map((status) => ({ status })))
+      at.write(
+        'bin/gh',
+        `#!/bin/sh\nfor query; do :; done
+        case "$*" in 'run list --workflow release-native.yml --branch v1.2.3 '*) [ -s builds.json ] || exit 1; jq "$query" builds.json; exit;; esac
+        case "$2" in */jobs) jq -r "$query" jobs.json;; *) echo 7;; esac\n`,
+      )
       at.write('bin/git', `#!/bin/sh\nprintf '${facts.tag ?? TAG}'\n`)
       at.write('bin/sleep', '#!/bin/sh\n')
 
@@ -410,8 +451,23 @@ describe('the workflows', () => {
       expect(detect({})).toMatchObject({ code: 0, outputs: all })
     })
 
-    it('leaves a version to its platform packages while one is missing', () => {
-      expect(detect({ platforms: 1 })).toMatchObject({ code: 0, outputs: nothing })
+    it.each(['in_progress', 'queued', 'pending', 'waiting'])('leaves a version to its platform packages while a run that is %s publishes them', (state) => {
+      expect(detect({ platforms: 1, builds: ['completed', state] })).toMatchObject({ code: 0, outputs: nothing })
+    })
+
+    // A green run closes the issue that says "Release is red".
+    it('is red while a platform package is missing and nobody publishes it', () => {
+      for (const builds of [[], ['completed', 'completed']]) {
+        const r = detect({ platforms: 1, builds })
+        expect(r).toMatchObject({ code: 1, outputs: {} })
+        expect(r.out).toContain('::error title=1.2.3 is not released::')
+      }
+    })
+
+    it('is red when GitHub does not say whether somebody publishes it', () => {
+      const r = detect({ platforms: 1, builds: 'no answer' })
+      expect(r).toMatchObject({ code: 1, outputs: {} })
+      expect(r.out).toContain('Run this workflow again')
     })
 
     it.each([0, 1])('is red for a version that has no tag, whether npm has its platform packages or not', (platforms) => {
@@ -545,7 +601,7 @@ describe('the workflows', () => {
           'bin/gh',
           `#!/bin/sh\nfor query; do :; done\nif [ "$1" = run ]; then echo "\${*%--jq*}" | sed 's/^/gh /' >> asked.txt; ${next('runs')}; [ "$value" != fails ] || exit 1; echo "$value" | jq "$query"; else echo "gh $*" >> log.txt; fi\n`,
         )
-        at.write('bin/sleep', '#!/bin/sh\n')
+        at.write('bin/sleep', '#!/bin/sh\n[ "$1" -lt 60 ] || echo "sleep $1" >> log.txt\n')
         const { code, out } = runStep(at, job.steps.at(-1)!.run!)
 
         return { code, out, log: at.lines('log.txt'), asked: at.lines('asked.txt') }
@@ -557,36 +613,52 @@ describe('the workflows', () => {
     const PLATFORMS = 'bun scripts/platform-packages.ts 1.2.3'
     const COMPILER = 'curl https://registry.npmjs.org/@pyreon%2Fcompiler/1.2.3'
     const START = 'gh workflow run release.yml --ref main'
+    const CACHES = `sleep ${CACHE_MS / 1000}`
 
     it('runs without the npm token', () => {
       expect(job.needs).toEqual(['publish', 'publish-macos'])
       expect(job.permissions).toEqual({ contents: 'read', actions: 'write' })
     })
 
+    // A build job that failed after its upload leaves its publish jobs green, and then every package is out.
+    it('runs when all of them are out, whatever became of the build jobs', () => {
+      const runs = (linux: string, macos: string) => {
+        const condition = job.if!.replace(/^\$\{\{|\}\}$/g, '').replace('!cancelled()', 'true')
+
+        return evaluate(condition.trim(), { 'needs.publish.result': linux, 'needs.publish-macos.result': macos }, true)
+      }
+      expect(job.if).toContain('!cancelled() &&')
+      expect(runs('success', 'success')).toBe(true)
+      for (const other of ['failure', 'skipped', 'cancelled', 'abandoned']) {
+        expect(runs('success', other), other).toBe(false)
+        expect(runs(other, 'success'), other).toBe(false)
+      }
+    })
+
     it('starts the release when no run is left that could publish the version', () => {
       const r = continueRelease([false], [['completed', 'completed']])
-      expect(r, r.out).toMatchObject({ code: 0, log: [PLATFORMS, COMPILER, START] })
+      expect(r, r.out).toMatchObject({ code: 0, log: [PLATFORMS, CACHES, COMPILER, START] })
       expect(r.asked[0]).toContain('--workflow release.yml --branch main')
     })
 
     it('waits until npm can install the platform packages', () => {
-      expect(continueRelease([false], [[]], [1, 2, 0])).toMatchObject({ code: 0, log: [PLATFORMS, PLATFORMS, PLATFORMS, COMPILER, START] })
+      expect(continueRelease([false], [[]], [1, 2, 0])).toMatchObject({ code: 0, log: [PLATFORMS, PLATFORMS, PLATFORMS, CACHES, COMPILER, START] })
     })
 
     it('starts nothing when the run that waited publishes the version', () => {
-      expect(continueRelease([false, false, true], [['in_progress'], ['in_progress']])).toMatchObject({ code: 0, log: [PLATFORMS, COMPILER, COMPILER, COMPILER] })
+      expect(continueRelease([false, false, true], [['in_progress'], ['in_progress']])).toMatchObject({ code: 0, log: [PLATFORMS, CACHES, COMPILER, COMPILER, COMPILER] })
     })
 
     it.each(['in_progress', 'queued', 'pending', 'waiting'])('starts the release when a run that was %s ends without it', (state) => {
-      expect(continueRelease([false, false], [[state], ['completed']])).toMatchObject({ code: 0, log: [PLATFORMS, COMPILER, COMPILER, START] })
+      expect(continueRelease([false, false], [[state], ['completed']])).toMatchObject({ code: 0, log: [PLATFORMS, CACHES, COMPILER, COMPILER, START] })
     })
 
     it('looks again when GitHub does not answer', () => {
-      expect(continueRelease([false, false], ['fails', []])).toMatchObject({ code: 0, log: [PLATFORMS, COMPILER, COMPILER, START] })
+      expect(continueRelease([false, false], ['fails', []])).toMatchObject({ code: 0, log: [PLATFORMS, CACHES, COMPILER, COMPILER, START] })
     })
 
     it('looks for longer than a release waits', () => {
-      expect(Number(job['timeout-minutes'])).toBeGreaterThan(WAIT_MS / 60_000 + 10)
+      expect(Number(job['timeout-minutes'])).toBeGreaterThan((WAIT_MS + CACHE_MS) / 60_000 + 10)
     })
   })
 })

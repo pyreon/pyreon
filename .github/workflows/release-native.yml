@@ -21,7 +21,7 @@ on:
         required: false
         default: main
       publish:
-        description: 'Publish per-platform packages to npm (use with caution — usually triggered by tag push instead)'
+        description: 'Publish per-platform packages to npm (only with a version tag as ref, e.g. v1.2.3; usually the tag push does it)'
         required: false
         default: 'false'
         type: choice
@@ -332,6 +332,20 @@ jobs:
           # published the stub package.json VERSION of main around a binary
           # built at the tag.
           ref: ${{ inputs.ref || github.ref }}
+      # A published version cannot be taken back, and nothing compares its binary
+      # with the source later. From a version PR or from main the source may
+      # still change under the same number, so the tag has to be there first.
+      - name: Refuse anything but the tag of the version
+        env:
+          REF: ${{ inputs.ref || github.ref }}
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          # An annotated tag has a second line with its commit.
+          TAGGED=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" | tail -n 1 | cut -f 1)
+          if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
+            echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -469,6 +483,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
+      - name: Refuse anything but the tag of the version
+        env:
+          REF: ${{ inputs.ref || github.ref }}
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          # An annotated tag has a second line with its commit.
+          TAGGED=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" | tail -n 1 | cut -f 1)
+          if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
+            echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -519,6 +544,9 @@ jobs:
   continue-release:
     name: Continue the release
     needs: [publish, publish-macos]
+    # The publish jobs also run after a failed build job. Without a status
+    # function GitHub would skip this one then, although all packages are out.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish-macos.result == 'success' }}
     runs-on: ubuntu-latest
     # Longer than `release.ts` waits for these packages, and the build before.
     timeout-minutes: 60
@@ -536,12 +564,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # npm accepts a package minutes before it can be installed, and a
-        # Release run that starts in between ends without publishing.
+        # Release run that starts in between ends without publishing. The five
+        # minutes after that: `CACHE_MS` in `scripts/release.ts`.
         # A Release run under way publishes the version, or it stopped waiting a
         # moment ago. So look until the version is on npm or no run is left.
         run: |
           VERSION=$(jq -er .version packages/core/compiler/package.json)
           until bun scripts/platform-packages.ts "$VERSION"; do sleep 30; done
+          sleep 300
           until curl -sf -o /dev/null --max-time 20 "https://registry.npmjs.org/@pyreon%2Fcompiler/$VERSION"; do
             RUNNING=$(gh run list --workflow release.yml --branch main --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length') || RUNNING='no answer'
             if [ "$RUNNING" = 0 ]; then

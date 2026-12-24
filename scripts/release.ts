@@ -8,9 +8,12 @@
  *      the commit that fixed it (0.59.0). Always a commit of `main`, because
  *      what is built from the tag cannot be taken back.
  *   2. The JavaScript packages are built meanwhile.
- *   3. When npm can install every platform package, `publish.ts` runs.
+ *   3. Five minutes after npm can install every platform package, `publish.ts`
+ *      runs.
  *
- * Two more cases end without publishing:
+ * Three more cases end without publishing:
+ *   - npm has a newer version, because this is an old run started again. To
+ *     publish would move `latest` back. Exit 1.
  *   - The tag is on another commit (`main` went on since). The `Resume partial
  *     release` job of `release.yml` publishes from the tag. Exit 0.
  *   - A platform package is still missing after `WAIT_MS`. Exit 1, and nothing
@@ -23,9 +26,10 @@
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { repoVersion } from './check-published-state'
+import { npmChannelVersion, repoVersion, SENTINELS } from './check-published-state'
 import { ensureNativeRun, ensureUmbrellaTag, validateReleaseVersion } from './heal-release-chain'
-import { canInstall, missingPlatformPackages } from './platform-packages'
+import { canInstall, missingPlatformPackages, withRetries } from './platform-packages'
+import { compareSemver, distTagFor, readPreState } from './release-channel'
 import { waitForRegistryVisibility } from './wait-for-registry'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -37,7 +41,15 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
  */
 export const WAIT_MS = 25 * 60_000
 
+/**
+ * npm's package lists may be cached for five minutes (`max-age=300`), so an
+ * install elsewhere can still get the list without the newest platform package.
+ */
+export const CACHE_MS = 5 * 60_000
+
 export interface ReleaseSteps {
+  /** The newest version npm has on the dist-tag `version` goes to; null when it has none. */
+  newest(): Promise<string | null>
   /** Platform packages npm cannot install yet. */
   missing(): Promise<string[]>
   /** The commit `v<version>` points at on origin, or null without a tag. */
@@ -50,10 +62,18 @@ export interface ReleaseSteps {
   build(): number
   /** Waits for `packages`; returns those still missing. */
   waitFor(packages: string[]): Promise<string[]>
+  /** Waits `CACHE_MS`. */
+  letCachesExpire(): Promise<void>
   publish(): number
 }
 
 export async function release(version: string, steps: ReleaseSteps): Promise<number> {
+  const newest = await steps.newest()
+  if (newest !== null && compareSemver(newest, version) > 0) {
+    console.error(`::error title=${version} is not published::npm already has ${newest}. Publishing ${version} now would make it the version users get. Nothing was tagged or published.`)
+    return 1
+  }
+
   const missing = await steps.missing()
   const tagged = steps.taggedCommit()
   const head = steps.head()
@@ -86,8 +106,17 @@ export async function release(version: string, steps: ReleaseSteps): Promise<num
     )
     return 1
   }
+  if (missing.length > 0) await steps.letCachesExpire()
 
   return steps.publish()
+}
+
+/** The newest version on the dist-tag of `version`. More than one package is asked, because the newer release may be half out. */
+async function newestOnNpm(version: string): Promise<string | null> {
+  const tag = distTagFor(version, readPreState(REPO_ROOT))
+  const found = await Promise.all(SENTINELS.map((pkg) => withRetries(() => npmChannelVersion(pkg, tag))))
+
+  return found.filter((v) => v !== null).sort(compareSemver).at(-1) ?? null
 }
 
 const run = (command: string, args: string[]): number =>
@@ -106,6 +135,7 @@ if (import.meta.main) {
   const tag = `v${version}`
 
   process.exitCode = await release(version, {
+    newest: () => newestOnNpm(version),
     missing: () => missingPlatformPackages(version),
     // An annotated tag has a second line, `<tag>^{}`, with the commit.
     taggedCommit: () => git('ls-remote', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`).split('\n').pop()?.split('\t')[0] || null,
@@ -130,6 +160,11 @@ if (import.meta.main) {
       )
 
       return seen.pending
+    },
+    letCachesExpire: () => {
+      console.log('npm has the platform packages; publishing in five minutes, when no cache holds an older list')
+
+      return new Promise((resolve) => setTimeout(resolve, CACHE_MS))
     },
     publish: () => run('bun', ['run', 'scripts/publish.ts']),
   })

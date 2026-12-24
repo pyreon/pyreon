@@ -437,7 +437,18 @@ jobs:
             code=0
             bun scripts/platform-packages.ts "$version" || code=$?
             if [ "$code" -eq 1 ]; then
-              echo "::notice title=$version waits for its platform packages::Nothing is published before npm has all of them. If the Release Native Binaries run of v$version is red, re-run its failed jobs. If there is none, start it: gh workflow run release-native.yml --ref v$version -f ref=v$version -f publish=true"
+              # Green closes the issue "Release is red", so it is green only
+              # while a run is under way that publishes them.
+              runs=$(gh run list --workflow release-native.yml --branch "v$version" --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length') || runs=''
+              if [ -z "$runs" ]; then
+                echo "::error title=GitHub gave no answer::It is unknown whether the platform packages of $version are on their way. Run this workflow again."
+                exit 1
+              fi
+              if [ "$runs" = 0 ]; then
+                echo "::error title=$version is not released::npm does not have all its platform packages, and no run publishes them. Re-run the failed jobs of the Release Native Binaries run of v$version. If there is none, start it: gh workflow run release-native.yml --ref v$version -f ref=v$version -f publish=true"
+                exit 1
+              fi
+              echo "::notice title=$version waits for its platform packages::Nothing is published before npm has all of them. The Release Native Binaries run of v$version is under way and starts this workflow again."
               version=''
               packages=''
             elif [ "$code" -ne 0 ]; then

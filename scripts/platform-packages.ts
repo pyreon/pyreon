@@ -66,22 +66,25 @@ export async function canInstall(
   throw new Error(`[Pyreon] npm answered ${file.status} for the file of ${pkg}@${version}`)
 }
 
+/** Asks npm up to three times; throws the last error. */
+export async function withRetries<T>(ask: () => Promise<T>, retryMs?: number): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ask()
+    } catch (error) {
+      if (attempt === LOOKUP_ATTEMPTS) throw error
+      await new Promise((resolve) => setTimeout(resolve, retryMs ?? 2000 * attempt))
+    }
+  }
+}
+
 /** The platform packages npm cannot install at `version`. Throws when npm gives no answer after three attempts. */
 export async function missingPlatformPackages(
   version: string,
   options: { root?: string; fetch?: Fetch; retryMs?: number } = {},
 ): Promise<string[]> {
   const found = await Promise.all(
-    platformPackages(options.root).map(async (pkg) => {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          return { pkg, there: await canInstall(pkg, version, options.fetch) }
-        } catch (error) {
-          if (attempt === LOOKUP_ATTEMPTS) throw error
-          await new Promise((resolve) => setTimeout(resolve, options.retryMs ?? 2000 * attempt))
-        }
-      }
-    }),
+    platformPackages(options.root).map(async (pkg) => ({ pkg, there: await withRetries(() => canInstall(pkg, version, options.fetch), options.retryMs) })),
   )
 
   return found.filter(({ there }) => !there).map(({ pkg }) => pkg)
