@@ -178,16 +178,23 @@ public class PyreonOidcAuth(
             fail(PyreonAuthError.InvalidRedirectUri)
             return
         }
-        launchRefreshPending = false
-        status.value = PyreonOidcStatus.SIGNING_IN
-        error.value = null
+        synchronized(sessionLock) {
+            if (my != epoch.get()) return // A sign-out or a newer attempt came before the executor got here.
+            launchRefreshPending = false
+            status.value = PyreonOidcStatus.SIGNING_IN
+            error.value = null
+        }
         try {
             val m = metadata()
             redirectClaim.reclaimIfReleased()
             if (!redirectClaim.advertise(m.issParameterSupported)) throw PyreonAuthError.RedirectShared
-            val url = PyreonAuthCore(store).begin(
-                m.authorizationEndpoint, m.issuer, clientId, redirectUri, scope, authorizationParams = authorizationParams,
-            )
+            // One step against a sign-out: it either ends this attempt here, or finds the flow and drops it.
+            val url = synchronized(sessionLock) {
+                if (my != epoch.get()) return
+                PyreonAuthCore(store).begin(
+                    m.authorizationEndpoint, m.issuer, clientId, redirectUri, scope, authorizationParams = authorizationParams,
+                )
+            }
             val b = browser ?: throw PyreonAuthError("no_browser", "no browser is available to sign in with")
             val callback = b.authorize(url, redirectUri)
             if (my != epoch.get()) return
@@ -235,6 +242,7 @@ public class PyreonOidcAuth(
             if (taken != null) synchronized(sessionLock) { if (my == epoch.get()) runCatching { core.restore(taken) } }
             throw e
         }
+        if (my != epoch.get()) return // A sign-out or a newer attempt came first: the code goes nowhere.
         redirectClaim.reclaimIfReleased()
         redirectClaim.advertise(m.issParameterSupported)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
@@ -454,8 +462,9 @@ public class PyreonOidcAuth(
 
     /**
      * Clear the session — here and in every other live instance over the same stored session
-     * (same client and issuer), which shares the record this removes. Then, in the background,
-     * revoke its tokens at the provider when it advertises a `revocation_endpoint` (RFC 7009), and
+     * (same client and issuer), which shares the record this removes. A sign-in that is still at the
+     * provider ends too: an answer that comes later is refused (`unknown_flow`). Then, in the background,
+     * revoke the session's tokens at the provider when it advertises a `revocation_endpoint` (RFC 7009), and
      * with [endProviderSession] also end the session AT THE PROVIDER (RP-initiated logout) —
      * otherwise the next sign-in completes without a prompt.
      */
@@ -529,6 +538,8 @@ public class PyreonOidcAuth(
         clear()
         error.value = null
         status.value = PyreonOidcStatus.SIGNED_OUT
+        // A store that throws here throws for the answer too, which is then refused.
+        runCatching { PyreonAuthCore(store).drop(issuer, redirectUri) }
     }
 
     private fun finishSignOut(held: HeldTokens, endProviderSession: Boolean) {

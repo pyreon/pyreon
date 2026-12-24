@@ -179,17 +179,30 @@ public final class PyreonOidcAuth {
 
     // MARK: - actions (fire-and-forget for UI; the *Now forms are awaitable)
 
-    public func signIn() { _Concurrency.Task { await signInNow() } }
+    public func signIn() {
+        // The attempt starts with this call, not with the task: a sign-out right after it ends it.
+        guard let my = startAttempt() else { return }
+        _Concurrency.Task { await signIn(my) }
+    }
     public func refresh() { _Concurrency.Task { await refreshNow() } }
 
     public func signInNow() async {
-        guard redirectUriValid else { fail(PyreonAuthError.invalidRedirectUri); return }
+        guard let my = startAttempt() else { return }
+        await signIn(my)
+    }
+
+    private func startAttempt() -> Int? {
+        guard redirectUriValid else { fail(PyreonAuthError.invalidRedirectUri); return nil }
         epoch += 1
-        let my = epoch
         status = PyreonOidcStatus.signingIn
         error = nil
+        return epoch
+    }
+
+    private func signIn(_ my: Int) async {
         do {
             let m = try await metadata()
+            guard my == epoch else { return } // A sign-out or a newer attempt came first: no browser opens.
             redirectClaim.reclaimIfReleased()
             guard redirectClaim.advertise(iss: m.issParameterSupported) else { throw PyreonAuthError.redirectShared }
             let core = PyreonAuthCore(backend: store)
@@ -240,6 +253,7 @@ public final class PyreonOidcAuth {
             if let taken, my == epoch { core.restore(taken) }
             throw error
         }
+        guard my == epoch else { return } // A sign-out or a newer attempt came first: the code goes nowhere.
         redirectClaim.reclaimIfReleased()
         _ = redirectClaim.advertise(iss: m.issParameterSupported)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
@@ -411,7 +425,8 @@ public final class PyreonOidcAuth {
     deinit { redirectClaim.release() }
 
     /// Clear the session — here and in every other live instance over the same stored session
-    /// (same client and issuer), which shares the record this removes. Then revoke its tokens at the
+    /// (same client and issuer), which shares the record this removes. A sign-in that is still at the
+    /// provider ends too: an answer that comes later is refused (`unknown_flow`). Then revoke the session's tokens at the
     /// provider when it advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession`
     /// also end the session AT THE PROVIDER (RP-initiated logout) — otherwise the next sign-in
     /// completes without a prompt.
@@ -471,6 +486,7 @@ public final class PyreonOidcAuth {
         clear()
         status = PyreonOidcStatus.signedOut
         error = nil
+        PyreonAuthCore(backend: store).drop(issuer: issuer, redirectUri: redirectUri)
     }
 
     private func finishSignOut(_ held: (access: [String], refresh: [String], idToken: String?), endProviderSession: Bool) async {

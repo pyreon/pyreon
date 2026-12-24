@@ -328,11 +328,26 @@ public final class PyreonAuthCore {
     func take(callback: URL, issuer: String, now: Date = Date()) throws -> PyreonAuthFlow {
         let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"] ?? ""
         guard let flow = Self.decode(backend.read(key: key(state))) else { throw PyreonAuthError.unknownFlow }
-        // Discovery may name the issuer without the final slash the app configured.
-        func bare(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
-        try requireAnswer(flow, callback: callback, sameIssuer: bare(flow.issuer) == bare(issuer), now: now)
+        try requireAnswer(flow, callback: callback, sameIssuer: Self.isSameIssuer(flow.issuer, issuer), now: now)
         remove(state: state)
         return flow
+    }
+
+    /// Discovery may name the issuer without the final slash the app configured.
+    private static func isSameIssuer(_ a: String, _ b: String) -> Bool {
+        func bare(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
+        return bare(a) == bare(b)
+    }
+
+    /// Remove the pending flows `take` would give an instance of `issuer` at `redirectUri`. A sign-out ends them:
+    /// whatever the provider still answers then finds none, in this launch of the app and in the next.
+    func drop(issuer: String, redirectUri: String) {
+        let target = PyreonRedirect.target(redirectUri)
+        for state in readIndex().keys {
+            guard let flow = Self.decode(backend.read(key: key(state))), Self.isSameIssuer(flow.issuer, issuer),
+                  PyreonRedirect.target(flow.redirectUri) == target else { continue }
+            remove(state: state)
+        }
     }
 
     /// Put a taken flow back: its code was not used, so the callback can be delivered again.

@@ -394,10 +394,24 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
     internal fun take(callbackUrl: String, issuer: String, nowMs: Long = System.currentTimeMillis()): PyreonAuthFlow = synchronized(FLOWS) {
         val state = PyreonCallbackQuery.parse(callbackUrl)["state"] ?: ""
         val flow = backend.read(key(state))?.let { deserialize(it) } ?: throw PyreonAuthError.UnknownFlow
-        // Discovery may name the issuer without the final slash the app configured.
-        requireAnswer(flow, callbackUrl, flow.issuer.removeSuffix("/") == issuer.removeSuffix("/"), nowMs)
+        requireAnswer(flow, callbackUrl, isSameIssuer(flow.issuer, issuer), nowMs)
         remove(state)
         flow
+    }
+
+    /** Discovery may name the issuer without the final slash the app configured. */
+    private fun isSameIssuer(a: String, b: String) = a.removeSuffix("/") == b.removeSuffix("/")
+
+    /**
+     * Remove the pending flows [take] would give an instance of [issuer] at [redirectUri]. A sign-out ends
+     * them: whatever the provider still answers then finds none, in this launch of the app and in the next.
+     */
+    internal fun drop(issuer: String, redirectUri: String): Unit = synchronized(FLOWS) {
+        val target = PyreonRedirect.target(redirectUri)
+        for (state in readIndex().keys) {
+            val flow = backend.read(key(state))?.let { deserialize(it) } ?: continue
+            if (isSameIssuer(flow.issuer, issuer) && PyreonRedirect.target(flow.redirectUri) == target) remove(state)
+        }
     }
 
     /** Put a taken flow back: its code was not used, so the callback can be delivered again. */
