@@ -1029,8 +1029,14 @@ a parameter filled in, such as `/users/1`) is left out with a warning.
 function by its name, or an array of them that must all allow it.
 
 ```tsx
-function isAdmin(to: { path: string }): boolean {
-  return useAuth().store.role() === 'admin'
+const closed = signal(false)
+
+function isOpen(): boolean {
+  return !closed()
+}
+
+function AdminLayout() {
+  return <Stack><Heading>Admin</Heading><RouterView /></Stack>
 }
 
 export function App() {
@@ -1039,7 +1045,8 @@ export function App() {
       { path: '/account', component: Account, beforeEnter: () => useAuth().store.signedIn() },
       {
         path: '/admin',
-        beforeEnter: [() => useAuth().store.signedIn(), isAdmin], // covers /admin/users and /admin/logs
+        component: AdminLayout,
+        beforeEnter: [isOpen, () => useAuth().store.role() === 'admin'], // covers /admin/users and /admin/logs
         children: [
           { path: 'users', component: Users },
           { path: 'logs', component: Logs },
@@ -1051,9 +1058,13 @@ export function App() {
 }
 ```
 
-A parent's guard covers its descendants at any depth, parents first, also when
-the parent has no component. The page a stack opens on passes its own guards
-too, and a redirect passes those of the page it leads to. A refused page shows
+Read a store in the guard itself, as above: a plain function that calls
+`useAuth()` is a compile error, because native code runs a hook only in a
+component, in a `use*` hook or in a guard.
+
+A parent's guard covers its descendants at any depth, parents first. The page a
+stack opens on passes its own guards too, and a redirect passes those of the
+page it leads to. A refused page shows
 the wildcard page, or an "access denied" text when there is none (or when the
 wildcard has a guard of its own).
 
