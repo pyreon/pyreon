@@ -666,7 +666,7 @@ export function routeTargetPath(url: URL, config: ZeroConfig): string {
   return pathname
 }
 
-function stripLocale(pathname: string, config: ZeroConfig): string {
+export function stripLocale(pathname: string, config: ZeroConfig): string {
   const locales = config.i18n?.locales
   if (locales?.length) {
     const first = pathname.split('/')[1] ?? ''

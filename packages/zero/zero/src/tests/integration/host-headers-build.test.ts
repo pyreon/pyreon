@@ -10,7 +10,7 @@ import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
-import { build, preview } from 'vite'
+import { build, type InlineConfig, preview } from 'vite'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
@@ -104,6 +104,45 @@ describe('security headers of a real static build', () => {
       ).rejects.toThrow("/embed/*\n  Content-Security-Policy: default-src 'self'; frame-ancestors https://partner.example\n")
     } finally {
       vi.unstubAllEnvs()
+      await rm(join(FIXTURE, 'public'), { recursive: true, force: true })
+    }
+  }, 180_000)
+
+  it('says in watch mode why they cannot be written, and builds the next change', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const own = join(FIXTURE, 'public', '_headers')
+    const trigger = join(FIXTURE, 'changed.txt')
+    mkdirSync(join(FIXTURE, 'public'), { recursive: true })
+    writeFileSync(own, "/*\n  Content-Security-Policy: default-src 'self'\n")
+    writeFileSync(trigger, '')
+    const config = vite({ mode: 'spa', buildSummary: false, routeRules: { '/embed/**': { frame: ['https://partner.example'] } } })
+    const watched: InlineConfig = {
+      ...config,
+      plugins: [
+        ...config.plugins,
+        {
+          name: 'test-watch-trigger',
+          buildStart() {
+            this.addWatchFile(trigger)
+          },
+        },
+      ],
+      // Polling: a Mac tells late of files that were written before the watcher started.
+      build: { ...config.build, watch: { chokidar: { usePolling: true, interval: 50 } } },
+    }
+    const watcher = await build(watched)
+    if (!('close' in watcher)) throw new Error('Vite returned no watcher')
+    try {
+      const reason = expect.stringContaining('frame-ancestors https://partner.example')
+      await vi.waitFor(() => expect(printed).toHaveBeenCalledWith(reason), { timeout: 60_000, interval: 100 })
+
+      writeFileSync(own, '/*\n  X-Own: yes\n')
+      writeFileSync(trigger, 'changed')
+      const written = () => readFileSync(HEADERS, 'utf-8')
+      await vi.waitFor(() => expect(written()).toMatch(/X-Frame-Options: DENY[^]*X-Own: yes/), { timeout: 60_000, interval: 100 })
+    } finally {
+      await watcher.close()
       await rm(join(FIXTURE, 'public'), { recursive: true, force: true })
     }
   }, 180_000)

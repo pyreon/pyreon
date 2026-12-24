@@ -4,7 +4,10 @@
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { collectFileRouteModes } from './fs-router'
+import { matchPattern, stripLocale } from './pipeline'
 import { writeFileAtomic } from './ssr-build-shared'
+import type { ZeroConfig } from './types'
 
 /** One entry of the build's error list. */
 export interface SsgError {
@@ -66,6 +69,25 @@ export function missingOutputMessage(missing: MissingOutput, reportPath: string 
   const where = `The errors are printed above${reportPath ? ` and saved in ${reportPath}` : ''}.`
 
   return `[Pyreon] ${[...what, where, ...how].join(' ')}`
+}
+
+/**
+ * A line for everything that is missing: the page, its route file and what went
+ * wrong. For watch mode, where the next build's output follows and the errors
+ * above are soon out of sight.
+ */
+export async function causesOf(errors: readonly SsgError[], root: string, config: ZeroConfig): Promise<string> {
+  // Sorted: the file that serves a path is the first one that matches it.
+  const files = await collectFileRouteModes(join(root, 'src', 'routes'), config.mode, config.routeRules).catch(() => [])
+  const lines = errors.filter(({ missing }) => missing !== 'nothing').map(({ path, error }) => {
+    const own = stripLocale(path, config)
+    const file = files.find(({ pattern }) => pattern === own || matchPattern(pattern, own))
+    const where = file ? `${path} (src/routes/${file.filePath})` : path
+
+    return `\n  ${where}: ${error instanceof Error ? error.message : String(error)}`
+  })
+
+  return lines.join('')
 }
 
 export function listOf(paths: readonly string[]): string {
