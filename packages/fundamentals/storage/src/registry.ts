@@ -198,7 +198,7 @@ export function addSignal<T>(
   if (options) refuseFormerNames(options)
   const userLeft = _forUser()
   const isClosed = (quiet?: true): boolean => !entry.forPage && options?.perUser !== false && userLeft(quiet)
-  // Only this browser has these two, so a page of the server shows the default until it is hydrated.
+  // Only this browser has these two. A page of the server shows the default, and that is no mistake of the app.
   const shared = backend === 'local' || backend === 'session' ? _browserSignal(sig, defaultValue) : sig
   const signal = wrapSignal(shared, {
     set: (value: T) => {

@@ -25,7 +25,7 @@ export type DeviceInfo = {
   screen: () => DeviceScreen
 }
 
-/** What the server says. */
+/** What the server answers: it has no screen. */
 const NO_SCREEN: DeviceScreen = { width: 0, height: 0, scale: 1 }
 
 /**

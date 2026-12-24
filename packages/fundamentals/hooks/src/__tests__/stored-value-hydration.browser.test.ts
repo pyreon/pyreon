@@ -3,9 +3,10 @@
  * default, opened by a visitor who has a stored value. Real Chromium, real
  * `localStorage`. Here and not in `@pyreon/storage`, which has no renderer.
  *
- * The page is taken over as sent, and shows the stored value before the browser
- * paints. The app never sees the default: an effect that saves what it reads
- * would write it over the stored value.
+ * Taking the page over shows the stored value at once, and nothing is reported.
+ * Neither the page nor the app ever reads the default: an effect that saves what
+ * it reads would write it over the stored value, and content that only a visitor
+ * without a stored value gets would be set up for everybody.
  */
 import { h, onMount, Show, type VNodeChild } from '@pyreon/core'
 import { computed, effect } from '@pyreon/reactivity'
@@ -42,10 +43,6 @@ function hydrate(html: string, page: () => VNodeChild): void {
 
 const shown = (): string => host.innerHTML.replace(/<!--[^>]*-->/g, '')
 
-const settled = async (): Promise<void> => {
-  await Promise.resolve()
-}
-
 /** A text, a class and a part of the page that follow one stored value. */
 const view = (theme: StorageSignal<string>): VNodeChild =>
   h(
@@ -56,27 +53,42 @@ const view = (theme: StorageSignal<string>): VNodeChild =>
   )
 
 const SENT = '<main class="light"><p>light</p><!--$--><i>day</i><!--/$--></main>'
-const LIGHT = '<main class="light"><p>light</p><i>day</i></main>'
 const DARK = '<main class="dark"><p>dark</p><b>night</b></main>'
 
 describe.each([
   ['useStorage', useStorage, () => localStorage],
   ['useSessionStorage', useSessionStorage, () => sessionStorage],
 ] as const)('%s on a page of the server', (_name, useStored, storage) => {
-  it('takes the text, the class and the condition over as sent, and shows the stored value before the browser paints', async () => {
+  it('shows the stored value once the page is taken over, in the paragraph the server sent', () => {
     storage().setItem('theme', '"dark"')
-    hydrate(SENT, () => view(useStored('theme', 'light')))
+    host.innerHTML = SENT
     const paragraph = host.querySelector('p')
-    expect(shown()).toBe(LIGHT)
-    let isPainted = false
-    requestAnimationFrame(() => (isPainted = true))
-    await settled()
+    cleanups.push(hydrateRoot(host, h(() => view(useStored('theme', 'light')), null)))
 
-    expect(isPainted).toBe(false)
     expect(shown()).toBe(DARK)
     expect(host.querySelector('p')).toBe(paragraph)
     expect(mismatches).toEqual([])
     expect(storage().getItem('theme')).toBe('"dark"')
+  })
+
+  it('never sets up what only a visitor without the stored value gets', () => {
+    storage().setItem('user', '"ada"')
+    const ran: string[] = []
+    const Login = () => {
+      ran.push('setup')
+      onMount(() => void ran.push('mount'))
+
+      return h('i', null, 'log in')
+    }
+    hydrate('<main><!--$--><i>log in</i><!--/$--></main>', () => {
+      const user = useStored('user', '')
+
+      return h('main', null, h(Show, { when: () => user() === '', fallback: h('b', null, 'hello') }, h(Login, null)))
+    })
+
+    expect(shown()).toBe('<main><b>hello</b></main>')
+    expect(ran).toEqual([])
+    expect(mismatches).toEqual([])
   })
 
   it('has the stored value at the first read of a page mounted in the browser', () => {
@@ -96,7 +108,7 @@ describe.each([
 })
 
 describe('what the app itself reads while its page is hydrated', () => {
-  it('an effect that saves never saves the default over the stored value', async () => {
+  it('an effect that saves never saves the default over the stored value', () => {
     localStorage.setItem('draft', '"half a letter"')
     const saved: string[] = []
     hydrate('<p></p>', () => {
@@ -108,7 +120,6 @@ describe('what the app itself reads while its page is hydrated', () => {
 
       return h('p', null, () => draft())
     })
-    await settled()
 
     expect(saved).toEqual(['half a letter'])
     expect(localStorage.getItem('copy')).toBe('half a letter')
@@ -132,7 +143,7 @@ describe('what the app itself reads while its page is hydrated', () => {
     expect(read).toEqual(['dark', 'dark!', 'dark', 'dark!', 'dark'])
   })
 
-  it('a write in a setup counts on from the stored value, and stays', async () => {
+  it('a write in a setup counts on from the stored value, and stays', () => {
     localStorage.setItem('visits', '7')
     hydrate('<p>0</p>', () => {
       const visits = useStorage('visits', 0)
@@ -140,7 +151,6 @@ describe('what the app itself reads while its page is hydrated', () => {
 
       return h('p', null, () => visits())
     })
-    await settled()
 
     expect(shown()).toBe('<p>8</p>')
     expect(localStorage.getItem('visits')).toBe('8')
@@ -148,7 +158,7 @@ describe('what the app itself reads while its page is hydrated', () => {
 })
 
 describe('more than one reader', () => {
-  it('two components with the same key show one value, and go on together', async () => {
+  it('two components with the same key show one value, and go on together', () => {
     localStorage.setItem('theme', '"dark"')
     const signals: StorageSignal<string>[] = []
     const Kid = () => {
@@ -158,7 +168,6 @@ describe('more than one reader', () => {
       return h('p', null, () => theme())
     }
     hydrate('<div><p>light</p><p>light</p></div>', () => h('div', null, h(Kid, null), h(Kid, null)))
-    await settled()
     expect(shown()).toBe('<div><p>dark</p><p>dark</p></div>')
     signals[0]?.set('blue')
 
@@ -166,18 +175,16 @@ describe('more than one reader', () => {
     expect(mismatches).toEqual([])
   })
 
-  it('a signal made outside every component works the same', async () => {
+  it('a signal made outside every component works the same', () => {
     localStorage.setItem('module-theme', '"dark"')
     const theme = useStorage('module-theme', 'light')
     hydrate(SENT, () => view(theme))
-    expect(shown()).toBe(LIGHT)
-    await settled()
 
     expect(shown()).toBe(DARK)
     expect(mismatches).toEqual([])
   })
 
-  it('what runs already never goes back to the default when an island hydrates later', async () => {
+  it('what runs already never goes back to the default when an island hydrates later', () => {
     localStorage.setItem('theme', '"dark"')
     const page = document.createElement('div')
     document.body.append(page)
@@ -210,8 +217,6 @@ describe('more than one reader', () => {
       return h('i', null, () => theme())
     }
     hydrate('<i>light</i>', () => h(Island, null))
-    expect(shown()).toBe('<i>light</i>')
-    await settled()
 
     expect(shown()).toBe('<i>dark</i>')
     expect(saved).toEqual(['dark', 'dark', 'dark'])
