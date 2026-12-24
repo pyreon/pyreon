@@ -176,6 +176,8 @@ What everyone at the browser shares gets a mark, `useStorage('sidebar', 'open', 
 
 The Vue, Solid and Svelte layers came closer to their originals as well. In those three, a render of the parent still makes the DOM of its child components again, as in 0.59.
 
+Pyreon's own hooks work in the components of all five layers. Those of `@pyreon/hooks`, `useSubscription()` and `useSSE()` last as long as the component calls them: a debounced save survives the next key press, and a connection stays open. `onMount()`, `effect()`, `useHead()` and `useQuery()` begin and end with each run of the component's body.
+
 ## Smaller things we like
 
 - An error in one text on the page no longer reaches the code that wrote the signal. `count.set(1)` returns, everything else updates, and the error goes to your error handler.
@@ -190,12 +192,14 @@ This release makes apps larger. These are small production builds, gzipped:
 
 | | 0.59.1 | 0.60.0 |
 | --- | ---: | ---: |
-| an app that mounts | 14,665 B | 16,447 B |
-| an app that hydrates | 20,564 B | 22,929 B |
-| a small Zero app, what its first page loads | 34,002 B | 37,652 B |
-| a counter in React mode | 15,731 B | 23,822 B |
-| a counter in Preact mode | 15,919 B | 23,403 B |
-| a counter in Solid mode | 16,746 B | 19,968 B |
+| an app that mounts | 14,665 B | 16,448 B |
+| an app that hydrates | 20,564 B | 22,930 B |
+| a small Zero app, what its first page loads | 34,002 B | 37,725 B |
+| a counter in React mode | 15,731 B | 24,733 B |
+| a counter in Preact mode | 15,919 B | 24,313 B |
+| a counter in Vue mode | 16,404 B | 20,088 B |
+| a counter in Solid mode | 16,746 B | 20,418 B |
+| a counter in Svelte mode | 16,845 B | 20,331 B |
 
 The table app of our [benchmark](https://pyreon.dev/docs/benchmarks) grows from 19.7 to 21.7 KB. React and Preact apps grow most, because keeping components and elements in place takes code. An app that signs users out is about 8 KB larger than one that does not; the build leaves that code out of apps that do not need it.
 
