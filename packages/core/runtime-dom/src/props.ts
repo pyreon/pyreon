@@ -24,7 +24,6 @@ import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
 import { _userCodeHook } from './parked-text'
 import { releaseRef } from './teardown'
-import { _isHydrationActive } from './template'
 
 type Cleanup = () => void
 
@@ -254,7 +253,6 @@ export function bindSpread(el: Element, getProps: () => Props, deferRef?: 1): De
     }
     written = now
     inner = applyProps(el, attrs)
-    noteStyleWrite(el as HTMLElement)
     const next = (props as { ref?: unknown } | null)?.ref
     if (next !== ref) {
       ref = next
@@ -725,40 +723,28 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 }
 
 /**
- * Whether the declaration on the element has to go before anything but a string
- * is written.
- *
- * - `writeStyle` last wrote a STRING: `style={c ? 'color:red' : undefined}` and
- *   `style={c ? 'color:red' : { width: 1 }}` both kept `color: red` forever,
- *   because the string branch tracks its text only for the skip-if-equal
- *   compare. The cache is dropped too, so that the next string is written.
- * - It is the first write to an element of the SERVER: the declaration is the
- *   server's own. `style={isOpen() ? undefined : 'display: none'}` stayed
- *   hidden, and a key the browser does not have stayed too.
- *
- * Never otherwise: a style set by someone else is not ours to wipe. That is why
- * a write that sets nothing leaves a record too: `onMount` runs while hydrating,
- * and the width it sets has to survive the element's SECOND write.
+ * The styles in `page` are the ones of the SERVER: whatever the app writes to
+ * such an element first replaces its style, as if `writeStyle` had written a
+ * string before. Only the hydration of a page calls it, before the app writes
+ * anything. So a width that an `onMount` sets stays, and an app that only mounts
+ * does not have this code.
  */
-const replacesDeclaration = (el: HTMLElement): boolean =>
-  _prevStyleText.delete(el) || (_isHydrationActive() && !_prevStyleKeys.has(el))
-
-/** A spread was written: a `style` that a later object of it has is not the element's first write. */
-function noteStyleWrite(el: HTMLElement): void {
-  if (!_prevStyleText.has(el) && !_prevStyleKeys.has(el)) _prevStyleKeys.set(el, NO_KEYS)
+export function _noteServerStyles(page: ParentNode): void {
+  // An element with a record of its own is in a part of the page that runs already.
+  for (const el of page.querySelectorAll<HTMLElement>('[style]')) if (!_prevStyleKeys.has(el)) _prevStyleText.set(el, { raw: '', css: null })
 }
 
 /**
- * The declarations of a style object, by their CSS names. A `null` or
- * `undefined` value (`{ background: active ? 'x' : null }`) unsets its property
- * at once, also one that somebody else has set.
+ * The declarations of a style object, by their CSS names. A value of `null`,
+ * `undefined` or a boolean (`{ background: isActive && 'x' }`) unsets its
+ * property at once, also one that somebody else has set.
  */
 function readDeclarations(styles: Record<string, unknown>, style: CSSStyleDeclaration): Declarations {
   const all = new Map<string, string>()
   for (const key in styles) {
     const name = key.startsWith('--') ? key : toKebabCase(key)
     const value = styles[key]
-    if (value == null) style.removeProperty(name)
+    if (value == null || typeof value === 'boolean') style.removeProperty(name)
     else all.set(name, normalizeStyleValue(key, value))
   }
 
@@ -767,9 +753,8 @@ function readDeclarations(styles: Record<string, unknown>, style: CSSStyleDeclar
 
 /** `setProperty` takes `!important` as an argument of its own, and ignores a value that has it. */
 function setDeclaration(style: CSSStyleDeclaration, name: string, css: string): void {
-  const important = css.includes('!') ? css.search(/!\s*important\s*$/i) : -1
-  if (important < 0) style.setProperty(name, css)
-  else style.setProperty(name, css.slice(0, important), 'important')
+  const plain = css.includes('!') ? css.replace(/!\s*important\s*$/i, '') : css
+  style.setProperty(name, plain, plain === css ? '' : 'important')
 }
 
 function writeStyle(el: HTMLElement, value: unknown): void {
@@ -804,7 +789,12 @@ function writeStyle(el: HTMLElement, value: unknown): void {
     return
   }
 
-  if (replacesDeclaration(el)) el.removeAttribute('style')
+  // Anything but a string replaces a STRING declaration this function last wrote:
+  // `style={c ? 'color:red' : undefined}` and `style={c ? 'color:red' : { width: 1 }}`
+  // both kept `color: red` forever, because the string branch tracks its text only
+  // for the skip-if-equal compare. The cache is dropped too, so that the next string
+  // is written. Never otherwise: a style set by someone else is not ours to wipe.
+  if (_prevStyleText.delete(el)) el.removeAttribute('style')
 
   const { style } = el
   const prev = _prevStyleKeys.get(el)
@@ -813,7 +803,6 @@ function writeStyle(el: HTMLElement, value: unknown): void {
   // What goes, goes first: removing `margin` takes a `margin-top` along.
   if (prev) for (const name of prev.keys()) if (!next.has(name)) style.removeProperty(name)
   for (const [name, css] of next) setDeclaration(style, name, css)
-  // Recorded even when it is empty: see `replacesDeclaration`.
   if (prev !== next) _prevStyleKeys.set(el, next)
 }
 

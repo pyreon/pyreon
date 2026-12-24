@@ -10,7 +10,7 @@ import { _bind, renderEffect, type Signal, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
 import { transformSync } from 'esbuild'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
 import { hydrateRoot, mount } from '../index'
 
@@ -136,6 +136,45 @@ describe('a style of the server that the browser gives differently', () => {
     expect(styleIn(running)).toBe('width: 40px; color: red;')
   })
 
+  it('what was set on a part that runs already stays when the page around it hydrates', () => {
+    const isOn = signal(true)
+    const page = document.createElement('div')
+    page.innerHTML = '<main><section><p style="opacity: 0">a</p></section></main>'
+    hydrateRoot(query(page, 'section'), h('p', { style: () => (isOn() ? { color: 'red' } : { color: 'blue' }) }, 'a'))
+    query<HTMLElement>(page, 'p').style.width = '40px'
+    hydrateRoot(page, h('main', null, h('section', null)))
+    isOn.set(false)
+    expect(styleIn(page)).toBe('color: blue; width: 40px;')
+  })
+
+  it.each(['lazy', 'async'])('in a part that hydrates later (%s): the browser\'s, and what someone sets then stays', async (kind) => {
+    const isOn = signal(true)
+    const Part: core.ComponentFn = () => h('p', { style: () => (isOn() ? { color: 'red' } : undefined) }, 'a')
+    let land!: () => void
+    const code = new Promise<void>((done) => (land = done))
+    const lazyPart = async (): Promise<{ default: core.ComponentFn }> => {
+      await code
+
+      return { default: Part }
+    }
+    const asyncPart = async (): Promise<core.VNodeChild> => {
+      await code
+
+      return h(Part, null)
+    }
+    const Later: unknown = kind === 'lazy' ? core.lazy(lazyPart) : asyncPart
+    const [open, close] = kind === 'lazy' ? ['<!--$-->', '<!--/$-->'] : ['<!--$pas-->', '<!--$pae-->']
+    const host = document.createElement('div')
+    host.innerHTML = `<main>${open}<p style="display: none">a</p>${close}</main>`
+    hydrateRoot(host, h('main', null, h(Later as never, null)))
+    expect(styleIn(host)).toBe('display: none;')
+    land()
+    await vi.waitFor(() => expect(styleIn(host)).toBe('color: red;'))
+    query<HTMLElement>(host, 'p').style.width = '40px'
+    isOn.set(false)
+    expect(styleIn(host)).toBe('width: 40px;')
+  })
+
   const OTHERS: Record<string, string> = {
     'a ref before it': "const App = () => <main><p ref={(el) => { el.style.width = '40px' }} style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }}>a</p></main>",
     'a ref after it': "const App = () => <main><p style={isOn() ? { color: 'red' } : { color: 'blue', opacity: 0 }} ref={(el) => { el.style.width = '40px' }}>a</p></main>",
@@ -158,6 +197,27 @@ describe('a style of the server that the browser gives differently', () => {
 })
 
 describe('a style that is an object or nothing', () => {
+  /** An element with a width that somebody else set, and its style, which goes from one object to another. */
+  function change(from: Record<string, unknown>, to: Record<string, unknown>): string {
+    const style = signal(from)
+    const host = document.createElement('div')
+    mount(h('p', { style: () => style() }, 'a'), host)
+    query<HTMLElement>(host, 'p').style.width = '40px'
+    style.set(to)
+
+    return styleIn(host)
+  }
+
+  it('a null takes away what somebody else has set, a name that is not there does not', () => {
+    expect(change({ color: 'red' }, { color: 'blue', width: null })).toBe('color: blue;')
+    expect(change({ color: 'red' }, { color: 'blue' })).toBe('color: blue; width: 40px;')
+  })
+
+  it.each([false, true, null, undefined])('a value of %s is not set', (nothing) => {
+    expect(change({ color: 'red' }, { color: nothing })).toBe('width: 40px;')
+    expect(change({ '--accent': 'red' }, { '--accent': nothing })).toBe('width: 40px;')
+  })
+
   it.each(['false', 'null', 'undefined', '0', '{}'])('%s takes the object away again', (nothing) => {
     const isOn = signal(true)
     const host = document.createElement('div')
