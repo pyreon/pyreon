@@ -252,6 +252,46 @@ function isReadyMade(node: N): boolean {
   }
 }
 
+/**
+ * The functions and names a default only holds: itself, or in an array, an
+ * object, an element or a branch of it. Evaluating the default does not run
+ * them. Anything else on the way (a call, a member, an operator, a template, a
+ * spread) may, so what is not found here counts as run.
+ */
+function heldBy(node: N, into = new Set<N>()): Set<N> {
+  const n = unwrapTypeLayers(node)
+  const hold = (parts: N[]): void => parts.forEach((part) => heldBy(part, into))
+  switch (n?.type) {
+    case 'Identifier':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      into.add(n)
+      break
+    case 'ArrayExpression':
+      hold(n.elements)
+      break
+    case 'ObjectExpression':
+      hold(n.properties.map((p: N) => p.value))
+      break
+    case 'ConditionalExpression':
+      hold([n.consequent, n.alternate])
+      break
+    case 'LogicalExpression':
+      hold([n.left, n.right])
+      break
+    case 'JSXElement':
+      hold([...n.openingElement.attributes.map((a: N) => a.value), ...n.children])
+      break
+    case 'JSXFragment':
+      hold(n.children)
+      break
+    case 'JSXExpressionContainer':
+      heldBy(n.expression, into)
+  }
+
+  return into
+}
+
 export function transformPlain(
   code: string,
   filename = 'input.tsx',
@@ -519,28 +559,39 @@ function plainPass(
   /** The warning for a props pattern kept as written: why, what it costs, how to avoid it. */
   const keptMessage = (why: string, fix: string): string => `${why}: props destructuring kept, read once, not live. ${fix}.`
   /**
-   * While a props default is rendered: the names it reads from outside itself,
-   * and the names not yet initialized where JS evaluates it (`tdz`).
+   * While a props default is rendered: the names it reads from outside itself
+   * (`used`: what they hold may run now; `later`: only once it runs), and the
+   * names not yet initialized where JS evaluates it (`tdz`).
    */
-  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  let defaultSink: {
+    reads: DefaultRead[]
+    used: Set<string>
+    later: Set<string>
+    depth: number
+    tdz: Set<string>
+    held: Set<N>
+    lazy: number
+    owner: number
+  } | null = null
   /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
-  let calls = 0
-  const noteDefaultRead = (name: string): void => {
+  const keepUninitialized = (owner: number, name: string): void =>
+    keepPropsLocal(owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+  const noteDefaultRead = (node: N): void => {
+    const name: string = node.name
     if (laterParamsOf.size > 0) noteLaterParamRead(name)
     if (defaultSink === null) return
+    const index = scopeIndexOf(name)
+    if (index >= defaultSink.depth) return
+    const { reads, used, later, tdz, held, owner } = defaultSink
     // A read of a later parameter, or of the pattern's own or a later key or
     // rest, that may run while the default is evaluated (not inside a
     // function that runs later): a TDZ error in JS when the prop is missing.
     // Pasted at a read site it would read the initialized binding, so the
     // pattern is kept and still throws.
-    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
-      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
-    }
-    const index = scopeIndexOf(name)
-    if (index >= defaultSink.depth) return
-    const reads = defaultSink.reads
+    const now = defaultSink.lazy === lazy
+    if (now && tdz.has(name)) keepUninitialized(owner, name)
+    ;(now && !held.has(node) ? used : later).add(name)
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
@@ -585,7 +636,7 @@ function plainPass(
     return `(${access} ?? ${b.defaultText})`
   }
   const rewriteRead = (node: N): void => {
-    noteDefaultRead(node.name)
+    noteDefaultRead(node)
     const b = lookup(node.name)
     if (!b) return
     const tmp = readOverride !== null && funcDepth === readOverrideDepth ? readOverride.get(node.name) : undefined
@@ -846,19 +897,22 @@ function plainPass(
     // (law 1), with every prop of the pattern in scope, as JS has them, on a
     // scratch copy. The ones a read repeats (`(props.k ?? (default))`) come
     // first: a bound function may read a prop that is declared after it.
+    const laterOf = new Map<string, Set<string>>()
+    const ran: Array<{ tdz: Set<string>; used: Set<string> }> = []
     for (const { local, binding, node, bound, tdz } of [...defaulted.filter((d) => !d.bound), ...defaulted.filter((d) => d.bound)]) {
       const saved = defaultSink
-      const savedCalls = calls
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
-      calls = 0
+      const used = new Set<string>()
+      const later = new Set<string>()
+      defaultSink = { reads, used, later, depth: scopes.length, tdz, held: heldBy(node), lazy, owner }
       openFrame(funcDepth, null, null)
       condDepth++
       const text = rewrittenText(node)
       condDepth--
       binding.defaultTracks = trackStack.pop()!.gated
       defaultSink = saved
-      calls = savedCalls
+      ran.push({ tdz, used })
+      laterOf.set(local, later)
       if (!bound) {
         binding.defaultText = `(${text})`
         binding.defaultReads = reads
@@ -869,6 +923,16 @@ function plainPass(
         declared.push(`${bound.name} = ${bound.open}${text}${bound.close}`)
         // A nested prop has its default made at the first read: its parent may still be missing.
         if (bound.runs && !binding.key.includes('.')) running.push(`'${binding.key}' in ${propsVar} || ${bound.read}`)
+      }
+    }
+    // `{ f = () => b, a = f() }, b`: a default that uses `f` may run what `f`
+    // holds, and so on through what that reads (`used` grows on the way).
+    for (const { tdz, used } of ran) {
+      for (const name of used) {
+        for (const read of laterOf.get(name) ?? []) {
+          if (tdz.has(read)) keepUninitialized(owner, read)
+          used.add(read)
+        }
       }
     }
 
@@ -932,10 +996,9 @@ function plainPass(
 
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    // A function at any depth in the callee or an argument of a call, \`new\`
-    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
-    // any other one runs later (a closure that is the default value).
-    const deferred = calls > 0 ? 0 : 1
+    // A function that a default only holds runs later; any other one in it may
+    // be called there and then (an IIFE, \`[1].map(() => b)\`).
+    const deferred = defaultSink?.held.has(fn) ? 1 : 0
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -1573,13 +1636,6 @@ function plainPass(
 
   // ── Expressions ───────────────────────────────────────────────────────────
 
-  function walkExpr(node: N, valueUsed: boolean): void {
-    const type = node?.type
-    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
-    calls += call
-    walkNode(node, valueUsed)
-    calls -= call
-  }
   /** `recorded`: the path as a whole is, so its steps are not recorded on their own. */
   function walkMember(node: N, recorded: boolean): void {
     const saved = inPath
@@ -1588,7 +1644,7 @@ function plainPass(
     inPath = saved
     if (node.computed && node.property) walkExpr(node.property, true)
   }
-  function walkNode(node: N, valueUsed: boolean): void {
+  function walkExpr(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
     switch (node.type) {
       case 'Identifier':
@@ -1648,7 +1704,7 @@ function plainPass(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
-            noteDefaultRead(p.value.name)
+            noteDefaultRead(p.value)
             const b = lookup(p.value.name)
             if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
               ms.appendLeft(p.value.end, `: ${p.value.name}()`)

@@ -373,8 +373,6 @@ struct P<'a> {
     default_count: u32,
     /// Open functions that run later (mirror of JS `lazy`).
     lazy: u32,
-    /// Open calls, `new` and tags of the default being rendered (mirror of JS `calls`).
-    calls: u32,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
     /// The props patterns whose later parameters are being walked (mirror of JS).
@@ -537,22 +535,27 @@ impl<'a> P<'a> {
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     /// Mirror of JS `noteDefaultRead`.
-    fn note_default_read(&mut self, name: &str) {
+    fn note_default_read(&mut self, name: &str, span_start: u32) {
         if !self.later_params_of.is_empty() {
             self.note_later_param_read(name);
         }
-        let Some(sink) = self.default_sink.as_ref() else { return };
-        let depth = sink.depth;
+        let index = self.scope_index_of(name);
+        let Some(sink) = self.default_sink.as_mut() else { return };
+        if index.is_some_and(|i| i >= sink.depth) {
+            return;
+        }
         // A read of a later parameter, or of the pattern's own or a later key
         // or rest, that may run while the default is evaluated: a TDZ error in
         // JS, so the pattern is kept (mirror of JS).
-        if sink.lazy == self.lazy && sink.tdz.contains(name) {
-            let owner = sink.owner;
-            self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
+        let now = sink.lazy == self.lazy;
+        if now && !sink.held.contains(&span_start) {
+            sink.used.add(name.to_string());
+        } else {
+            sink.later.add(name.to_string());
         }
-        let index = self.scope_index_of(name);
-        if !index.map_or(true, |i| i < depth) {
-            return;
+        if now && sink.tdz.contains(name) {
+            let owner = sink.owner;
+            self.keep_uninitialized(owner, name);
         }
         // A prop is pasted as `(props_var.key ?? (its default))`: those are the
         // names (its own reads are already flattened — mirror of JS).
@@ -571,6 +574,10 @@ impl<'a> P<'a> {
                 }
             }
         }
+    }
+
+    fn keep_uninitialized(&mut self, owner: u32, name: &str) {
+        self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
     }
 
     /// Mirror of JS `noteLaterParamRead`.
@@ -631,7 +638,7 @@ impl<'a> P<'a> {
     }
 
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
-        self.note_default_read(name);
+        self.note_default_read(name, span_start);
         let Some(b) = self.lookup(name) else { return };
         if self.func_depth == self.read_override_depth && matches!(b, Bind::State | Bind::Store) {
             let tmp = self
@@ -1216,10 +1223,64 @@ struct DefaultRead {
 /// Mirror of the JS `defaultSink` record.
 struct DefaultSink {
     reads: Vec<DefaultRead>,
+    used: OrderedSet,
+    later: OrderedSet,
     depth: usize,
     tdz: FxHashSet<String>,
+    /// The functions and names of `held_by`, by the start of their span.
+    held: FxHashSet<u32>,
     lazy: u32,
     owner: u32,
+}
+
+/// Mirror of JS `heldBy`: the functions and names a default only holds.
+fn held_by(node: &Expression, into: &mut FxHashSet<u32>) {
+    match unwrap_ts(node) {
+        n @ (Expression::Identifier(_) | Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => {
+            into.insert(n.span().start);
+        }
+        Expression::ArrayExpression(a) => a.elements.iter().filter_map(|el| el.as_expression()).for_each(|e| held_by(e, into)),
+        Expression::ObjectExpression(o) => {
+            for p in &o.properties {
+                if let ObjectPropertyKind::ObjectProperty(p) = p {
+                    held_by(&p.value, into);
+                }
+            }
+        }
+        Expression::ConditionalExpression(c) => {
+            held_by(&c.consequent, into);
+            held_by(&c.alternate, into);
+        }
+        Expression::LogicalExpression(l) => {
+            held_by(&l.left, into);
+            held_by(&l.right, into);
+        }
+        Expression::JSXElement(el) => held_by_element(el, into),
+        Expression::JSXFragment(f) => held_by_children(&f.children, into),
+        _ => {}
+    }
+}
+fn held_by_element(el: &JSXElement, into: &mut FxHashSet<u32>) {
+    for attr in &el.opening_element.attributes {
+        let JSXAttributeItem::Attribute(a) = attr else { continue };
+        match &a.value {
+            Some(JSXAttributeValue::ExpressionContainer(c)) => c.expression.as_expression().into_iter().for_each(|e| held_by(e, into)),
+            Some(JSXAttributeValue::Element(el)) => held_by_element(el, into),
+            Some(JSXAttributeValue::Fragment(f)) => held_by_children(&f.children, into),
+            _ => {}
+        }
+    }
+    held_by_children(&el.children, into);
+}
+fn held_by_children(children: &[JSXChild], into: &mut FxHashSet<u32>) {
+    for child in children {
+        match child {
+            JSXChild::ExpressionContainer(c) => c.expression.as_expression().into_iter().for_each(|e| held_by(e, into)),
+            JSXChild::Element(el) => held_by_element(el, into),
+            JSXChild::Fragment(f) => held_by_children(&f.children, into),
+            _ => {}
+        }
+    }
 }
 
 /// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
@@ -1484,18 +1545,32 @@ impl<'a> P<'a> {
         // A default's reads are rewritten (law 1), with every prop of the
         // pattern in scope, on a scratch copy (mirror of JS `rewrittenText`):
         // first the defaults a read repeats, then the bound ones.
+        let mut later_of: FxHashMap<String, OrderedSet> = FxHashMap::default();
+        let mut ran: Vec<(FxHashSet<String>, OrderedSet)> = Vec::new();
         let (bound, repeated): (Vec<_>, Vec<_>) = defaulted.into_iter().partition(|d| d.bound.is_some());
         for d in repeated.into_iter().chain(bound) {
-            let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz: d.tdz, lazy: self.lazy, owner };
+            let mut held = FxHashSet::default();
+            held_by(d.expr, &mut held);
+            let sink = DefaultSink {
+                reads: Vec::new(),
+                used: OrderedSet::new(),
+                later: OrderedSet::new(),
+                depth: self.scopes.len(),
+                tdz: d.tdz,
+                held,
+                lazy: self.lazy,
+                owner,
+            };
             let saved = self.default_sink.replace(sink);
-            let saved_calls = std::mem::replace(&mut self.calls, 0);
             self.open_frame(self.func_depth, None, None);
             self.cond_depth += 1;
             let text = self.rewritten_text(d.expr);
             self.cond_depth -= 1;
             self.default_tracks[d.tracks] = self.track.pop().map(|f| f.gated.items).unwrap_or_default();
-            self.calls = saved_calls;
-            let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
+            let Some(sink) = std::mem::replace(&mut self.default_sink, saved) else { continue };
+            let reads = sink.reads;
+            ran.push((sink.tdz, sink.used));
+            later_of.insert(d.local.clone(), sink.later);
             if let Some(b) = &d.bound {
                 if let Some(moved) = reads.iter().map(|r| &r.name).find(|n| in_body.contains(*n)) {
                     let why = format!("`{moved}` is re-bound where `{}` is read", d.local);
@@ -1514,6 +1589,21 @@ impl<'a> P<'a> {
             {
                 *default_text = Some(format!("({text})"));
                 *default_reads = reads;
+            }
+        }
+        // What another default holds may run too (mirror of JS).
+        for (tdz, mut used) in ran {
+            let mut i = 0;
+            while i < used.items.len() {
+                if let Some(later) = later_of.get(&used.items[i]) {
+                    for read in &later.items {
+                        if tdz.contains(read) {
+                            self.keep_uninitialized(owner, read);
+                        }
+                        used.add(read.clone());
+                    }
+                }
+                i += 1;
             }
         }
         if declared.is_empty() {
@@ -1724,23 +1814,24 @@ impl<'a> P<'a> {
         };
         // A named function expression binds its own name inside itself.
         let own = if f.r#type == FunctionType::FunctionExpression { f.id.as_ref() } else { None };
-        self.walk_function_core(&f.params, body, f.generator, f.r#async, component_name, own.map(|id| id.name.as_str()));
+        self.walk_function_core(f.span.start, &f.params, body, f.generator, f.r#async, component_name, own.map(|id| id.name.as_str()));
     }
 
     fn walk_arrow(&mut self, f: &ArrowFunctionExpression<'a>) {
         match &f.body {
             ArrowFunctionBody::FunctionBody(b) => {
-                self.walk_function_core(&f.params, FnBody::Block(b), false, f.r#async, None, None)
+                self.walk_function_core(f.span.start, &f.params, FnBody::Block(b), false, f.r#async, None, None)
             }
             other => match other.as_expression() {
-                Some(e) => self.walk_function_core(&f.params, FnBody::Expr(e), false, f.r#async, None, None),
-                None => self.walk_function_core(&f.params, FnBody::None, false, f.r#async, None, None),
+                Some(e) => self.walk_function_core(f.span.start, &f.params, FnBody::Expr(e), false, f.r#async, None, None),
+                None => self.walk_function_core(f.span.start, &f.params, FnBody::None, false, f.r#async, None, None),
             },
         }
     }
 
     fn walk_function_core(
         &mut self,
+        start: u32,
         params: &FormalParameters<'a>,
         body: FnBody<'_, 'a>,
         generator: bool,
@@ -1759,9 +1850,9 @@ impl<'a> P<'a> {
         if let Some(rest) = &params.rest {
             self.walk_decorators(&rest.decorators);
         }
-        // A function at any depth in the callee or an argument of a call,
-        // `new` or tag may run now; any other one runs later (mirror of JS).
-        let deferred = u32::from(self.calls == 0);
+        // A function that a default only holds runs later; any other one in it
+        // may be called there and then (mirror of JS).
+        let deferred = u32::from(self.default_sink.as_ref().is_some_and(|s| s.held.contains(&start)));
         self.lazy += deferred;
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
@@ -2563,19 +2654,7 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Mirror of JS `walkExpr`: counts the open calls, `new` and tags.
     fn walk_expr(&mut self, node: &Expression<'a>, value_used: bool) {
-        let call = u32::from(match node {
-            Expression::CallExpression(_) | Expression::NewExpression(_) | Expression::TaggedTemplateExpression(_) => true,
-            Expression::ChainExpression(c) => matches!(c.expression, ChainElement::CallExpression(_)),
-            _ => false,
-        });
-        self.calls += call;
-        self.walk_node(node, value_used);
-        self.calls -= call;
-    }
-
-    fn walk_node(&mut self, node: &Expression<'a>, value_used: bool) {
         match node {
             Expression::Identifier(id) => {
                 self.rewrite_read(id.name.as_str(), id.span.start, id.span.end);
@@ -2671,7 +2750,7 @@ impl<'a> P<'a> {
                                 // `{ count }` — appending `()` in place would be
                                 // invalid: expand.
                                 if let Expression::Identifier(id) = &prop.value {
-                                    self.note_default_read(id.name.as_str());
+                                    self.note_default_read(id.name.as_str(), id.span.start);
                                     let b = self.lookup(id.name.as_str()).cloned();
                                     match b {
                                         Some(Bind::State)
@@ -3667,7 +3746,6 @@ fn plain_pass(
         default_prefix: String::new(),
         default_count: 0,
         lazy: 0,
-        calls: 0,
         rest_owners: FxHashMap::default(),
         later_params_of: FxHashSet::default(),
     };

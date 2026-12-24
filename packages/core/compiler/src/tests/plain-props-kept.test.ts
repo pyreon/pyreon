@@ -231,10 +231,9 @@ describe('Plain Mode props — the output computes what the source does', () => 
   // A default that reads a binding not yet initialized where JS evaluates it
   // (a later parameter, the pattern's own or a later key, its rest) throws a
   // TDZ ReferenceError when the prop is missing, unless the read is in a
-  // function that runs later. A function at any depth in the callee or an
-  // argument of a call, \`new\` or tag may run now. Pasted at a read site the
-  // default would read the initialized binding, so the pattern is kept and
-  // the output throws the same error.
+  // function that the default only holds (\`heldBy\`): that one runs later. Pasted
+  // at a read site the default would read the initialized binding, so the
+  // pattern is kept and the output throws the same error.
   const TDZ: Array<[string, string]> = [
     ['a later parameter', `function C({ a = b }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a later parameter, read in JSX', `function C({ a = b }, b) { return <p>{a}</p> }\n__o.v = C({}, 'B')`],
@@ -268,6 +267,21 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['a closure passed to a constructor', `class K { constructor(f) { this.v = f() } }\nfunction C({ a = new K(() => b).v }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a later key in a closure passed to map', `function C({ a = [1].map(() => c)[0], c }) { return a }\n__o.v = C({ c: 'C' })`],
     ['the rest in a closure passed to map', `function C({ a = [1].map(() => rest)[0], ...rest }) { return a }\n__o.v = C({ z: 1 })`],
+    // so may a function that anything but a call reaches
+    ['a getter that is read', `function C({ a = { get v() { return b } }.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a setter that is written', `function C({ a = ({ set v(x) { b } }).v = 1 }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a coercion', `function C({ a = +{ valueOf: () => b } }, b) { return a }\n__o.v = C({}, 1)`],
+    ['a comparison', `function C({ a = { valueOf: () => b } > 0 }, b) { return a }\n__o.v = C({}, 1)`],
+    ['a template literal', `function C({ a = \`\${{ toString: () => b }}\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a spread iterator', `function C({ a = [...{ *[Symbol.iterator]() { yield b } }] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a spread getter', `function C({ a = { ...{ get v() { return b } } } }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a computed key', `function C({ a = { [{ toString: () => b }]: 1 } }, b) { return a }\n__o.v = C({}, 'B')`],
+    // and what another default holds
+    ['a closure in an earlier default', `function C({ f = () => b, a = f(), b }) { return a }\n__o.v = C({ b: 'B' })`],
+    ['a closure in an earlier default, a later parameter', `function C({ f = () => b, a = f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in an object in an earlier default', `function C({ o = { f: () => b }, a = o.f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure through two more defaults', `function C({ f = () => b, g = () => f(), h = g, a = [h()] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['itself through an earlier default', `function C({ f = () => a, a = f() }) { return a }\n__o.v = C({})`],
     ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
   ]
   for (const [label, body] of TDZ) {
@@ -297,6 +311,10 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, 'const __default0 = { m() { return b } }; return (props.a ?? __default0).m()'],
     ['a closure in an object literal', `function C({ a = { f: () => b } }, b) { return a.f() }\n__o.v = C({}, 'B')`, 'const __default0 = { f: () => b }; return (props.a ?? __default0).f()'],
     ['a closure in an array literal', `function C({ a = [() => b] }, b) { return a[0]() }\n__o.v = C({}, 'B')`, 'const __default0 = [() => b]; return (props.a ?? __default0)[0]()'],
+    ['a closure in a branch', `function C({ a = count ? () => 'no' : () => b }, b) { return a() }\n__o.v = C({}, 'B')`, `computed(() => (count() ? () => 'no' : () => b))`],
+    ['a closure in an element', `const Row = ({ onClick }) => onClick\nfunction C({ a = <Row onClick={() => b} /> }, b) { return a() }\n__o.v = C({}, 'B')`, 'const __default0 = () => (<Row onClick={() => b} />)'],
+    ['a closure that another default passes on', `function C({ f = () => b, g = f, o = { g } }, b) { return o.g() }\n__o.v = C({}, 'B')`, 'const __default0 = () => b'],
+    ['a parameter of a called closure, named like a later one', `function C({ a = [1].map((b) => b)[0] }, b) { return a }\n__o.v = C({}, 'B')`, '[1].map((b) => b)[0]'],
     ['a call inside a closure', `const call = (f) => f()\nfunction C({ a = () => call(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, 'const __default0 = () => call(() => b); return (props.a ?? __default0)()'],
     ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, 'const __default0 = () => b; return (<p>{(props.a ?? __default0)()}</p>)'],
     ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
