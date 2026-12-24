@@ -1,5 +1,5 @@
 import { el, pair, tone, type ModeFn } from '../../site/kit/bases'
-import { breakpoints, font, gradient, layout, radius, syntax, text, touch, weight } from '../../site/theme'
+import { breakpoints, font, gradient, layout, radius, space, syntax, text, touch, weight } from '../../site/theme'
 
 /** Width of a bench block's number column (fits `130 µs`, `17.2 KB`, `34.7×` at 34px). */
 const BENCH_NUMBER = '8.5rem'
@@ -67,17 +67,18 @@ const css = (m: ModeFn): string => `
   & hr { height: 1px; border: 0; margin: 48px 0; background: ${tone(m, 'line')}; }
   & img { max-width: 100%; height: auto; border-radius: ${radius.pane}px; }
 
-  & table { display: block; max-width: 100%; overflow-x: auto; margin: 0 0 26px; border-collapse: collapse; font-size: 15px; line-height: 1.55; }
+  & .table-scroll { margin: 0 0 ${space[325]}px; }
+  & table { border-collapse: collapse; font-size: 15px; line-height: 1.55; }
   & th, & td { padding: 10px 14px; border-bottom: 1px solid ${tone(m, 'line')}; text-align: left; vertical-align: top; }
   & th { color: ${tone(m, 'text')}; font-weight: ${weight.medium}; border-bottom-color: ${tone(m, 'line2')}; white-space: nowrap; }
   & td { min-width: ${layout.tableCellMin}; }
   & td code, & th code { overflow-wrap: normal; }
 
-  & .code-block { position: relative; margin: 24px 0 30px; border: 1px solid ${tone(m, 'line')}; border-radius: ${radius.pane}px; background: ${m(syntax.light.bg, syntax.dark.bg)}; overflow: hidden; }
+  & .code-block { --edge-bg: ${m(syntax.light.bg, syntax.dark.bg)}; position: relative; margin: 24px 0 30px; border: 1px solid ${tone(m, 'line')}; border-radius: ${radius.pane}px; background: ${m(syntax.light.bg, syntax.dark.bg)}; overflow: hidden; }
   & .code-block__header { height: 40px; padding: 0 16px; border-bottom: 1px solid ${tone(m, 'line')}; font-family: ${font.mono}; font-size: ${text.mono.size}px; line-height: 40px; color: ${tone(m, 'fog')}; }
   & .code-block::before { content: attr(data-lang); position: absolute; top: 0; left: 16px; height: 40px; font-family: ${font.mono}; font-size: ${text.mono.size}px; line-height: 40px; color: ${tone(m, 'fog')}; }
   & .code-block__gutter--empty { display: none; }
-  & .code-block pre { margin: 0; padding: 18px 20px; overflow-x: auto; background: transparent !important; font-family: ${font.mono}; font-size: 14px; line-height: 1.7; tab-size: 2; }
+  & .code-block pre { width: max-content; min-width: 100%; margin: 0; padding: 18px 20px; background: transparent !important; font-family: ${font.mono}; font-size: 14px; line-height: 1.7; tab-size: 2; }
   & .code-block pre:focus-visible { outline: 2px solid ${tone(m, 'focus')}; outline-offset: -2px; }
   & .code-block pre code { font: inherit; background: none; padding: 0; }
   [data-theme='dark'] & .shiki span, [data-theme='dark'] & .shiki { color: var(--shiki-dark, inherit) !important; }

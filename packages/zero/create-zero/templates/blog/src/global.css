@@ -207,6 +207,12 @@ li {
   margin-bottom: var(--space-xs);
 }
 
+/* A wide table scrolls in its own box, never the page. */
+.table-scroll {
+  overflow-x: auto;
+  margin-bottom: var(--space-md);
+}
+
 blockquote {
   border-left: 3px solid var(--c-accent);
   padding-left: var(--space-md);

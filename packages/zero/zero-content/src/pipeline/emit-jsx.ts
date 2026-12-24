@@ -353,7 +353,9 @@ async function emitNode(
       const body = bodyRows.length > 0
         ? `<tbody>${(await Promise.all(bodyRows.map((r) => renderRow(r, false)))).join('')}</tbody>`
         : ''
-      return `<table>${head}${body}</table>`
+      // The wrapper is what scrolls: a `<table>` can only do that as `display: block`, and then it lays out no
+      // columns of its own and some screen readers no longer call it a table.
+      return `<div class="table-scroll"><table>${head}${body}</table></div>`
     }
     // `tableRow` / `tableCell` are only valid as children of `table`
     // and consumed inside the `table` case above. If the walker hits

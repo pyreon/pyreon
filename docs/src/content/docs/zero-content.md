@@ -269,7 +269,7 @@ A claim with a footnote.[^1]
 [^1]: The footnote definition.
 ```
 
-Tables emit `<table>` with per-column `text-align` from the alignment row. Task-list items emit disabled `<input type="checkbox">`. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
+A table is a `<table>` in a `<div class="table-scroll">`, with per-column `text-align` from the alignment row; give that box `overflow-x: auto`, so that a wide table scrolls in it and not the whole page. Task-list items emit disabled `<input type="checkbox">`. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
 
 ### Internal links
 
