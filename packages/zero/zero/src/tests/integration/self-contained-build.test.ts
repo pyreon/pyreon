@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import pyreon from '@pyreon/vite-plugin'
-import { build } from 'vite'
+import { build, createLogger } from 'vite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { actionId } from '../../actions-transform'
 import { nodeAdapter, vercelAdapter } from '../../adapters'
 import type { Adapter, ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
@@ -40,6 +41,15 @@ module.exports = (path) => [basename(path), ...tried].join(' ')`,
   'addon-lib/addon.node': '\0 no JavaScript',
   'lazy-lib/package.json':
     '{ "name": "lazy-lib", "version": "1.0.0", "type": "module", "exports": "./index.js", "peerDependencies": { "optional-peer": "1" }, "peerDependenciesMeta": { "optional-peer": { "optional": true } } }',
+  // An adapter that the app does not use, with its peer: `import()` keeps the rest of the package working.
+  'half-lib/package.json': '{ "name": "half-lib", "version": "1.0.0", "type": "module", "sideEffects": false, "exports": "./index.js" }',
+  'half-lib/index.js': `export { unused } from './unused.js'\nexport const adapter = () => import('./adapter.js').then(() => 'loaded', (err) => err.code)`,
+  'half-lib/adapter.js': `import 'adapter-peer'`,
+  'half-lib/unused.js': `import { peer } from 'unused-peer'\nexport const unused = () => peer`,
+  // Several builds: one for each place, and what a bundler takes by default.
+  'many-lib/package.json':
+    '{ "name": "many-lib", "version": "1.0.0", "type": "module", "exports": { "bun": "./bun.js", "worker": "./worker.js", "browser": "./browser.js", "node": "./node.js", "default": "./default.js" } }',
+  ...Object.fromEntries(['bun', 'worker', 'browser', 'node', 'default'].map((name) => [`many-lib/${name}.js`, `export const build = '${name}'`])),
   'lazy-lib/index.js': `const code = (load) => load().catch((err) => err.code)
 export const missing = () => Promise.all([code(() => import('optional-peer')), code(() => import('not-installed'))])`,
 }
@@ -72,12 +82,24 @@ function write(root: string, files: Record<string, string>): void {
   }
 }
 
-async function buildApp(name: string, adapter: Adapter, mode: ZeroConfig['mode'], routes: Record<string, string>): Promise<string> {
+/** What the last build said in `logger.warn`. */
+let warnings: string[] = []
+
+/** `files` lie beside `src/routes`. */
+async function buildApp(
+  name: string,
+  adapter: Adapter,
+  mode: ZeroConfig['mode'],
+  routes: Record<string, string>,
+  files: Record<string, string> = {},
+): Promise<string> {
   const root = join(WORK, name)
+  warnings = []
   cpSync(resolve(import.meta.dirname, 'fixture-isr-locale'), root, { recursive: true })
   rmSync(join(root, 'src/routes'), { recursive: true })
   write(join(root, 'src/routes'), routes)
   write(join(root, 'node_modules'), PACKAGES)
+  write(root, files)
   // Mode 'auto' reads the routes of the working directory when the plugin is made.
   const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
   const zero = zeroPlugin({ mode, adapter })
@@ -86,7 +108,7 @@ async function buildApp(name: string, adapter: Adapter, mode: ZeroConfig['mode']
     cacheDir: testCacheDir(),
     root,
     configFile: false,
-    logLevel: 'error',
+    customLogger: { ...createLogger('error'), warn: (text) => warnings.push(text) },
     plugins: [pyreon(), ...zero],
     build: { outDir: 'dist', emptyOutDir: true },
   })
@@ -94,16 +116,25 @@ async function buildApp(name: string, adapter: Adapter, mode: ZeroConfig['mode']
   return root
 }
 
-/** Copies the function out of the repo, starts it in a new process and gives status and heading of each path. */
-async function ask(root: string, func: string, paths: string[]): Promise<unknown> {
+/** Copies the function out of the repo, starts it in a new process and gives status and heading, or else the text, of each answer. */
+async function ask(root: string, func: string, requests: (string | [path: string, init: RequestInit])[]): Promise<unknown> {
   const dir = mkdtempSync(join(OUTSIDE, 'func-'))
   cpSync(join(root, '.vercel/output/functions', func), dir, { recursive: true })
-  const source = `const { serveVercelFunction } = await import(${JSON.stringify(LAUNCHER)})
-const origin = await serveVercelFunction(${JSON.stringify(join(dir, 'index.js'))})
+  const index = JSON.stringify(join(dir, 'index.js'))
+  // Vercel calls the default export of an edge function with the Request.
+  const send = readFileSync(join(dir, '.vc-config.json'), 'utf8').includes('"edge"')
+    ? `const { default: handler } = await import(${index})
+const send = (path, init) => handler(new Request('https://site.test' + path, init))`
+    : `const { serveVercelFunction } = await import(${JSON.stringify(LAUNCHER)})
+const origin = await serveVercelFunction(${index})
+const send = (path, init) => fetch(origin + path, init)`
+  const source = `${send}
 const answers = []
-for (const path of ${JSON.stringify(paths)}) {
-  const res = await fetch(origin + path)
-  answers.push([res.status, /<h1[^>]*>(.*?)<\\/h1>/.exec(await res.text())?.[1]])
+for (const request of ${JSON.stringify(requests)}) {
+  const [path, init] = [request].flat()
+  const res = await send(path, init)
+  const text = await res.text()
+  answers.push([res.status, /<h1[^>]*>(.*?)<\\/h1>/.exec(text)?.[1] ?? text])
 }
 console.log('RESULT' + JSON.stringify(answers))
 process.exit(0)`
@@ -135,6 +166,10 @@ describe.each(['ssr', 'isr', 'auto'] as const)("the Vercel function of mode '%s'
     ])
   })
 
+  it('says nothing about the imports that a package can do without', () => {
+    expect(warnings.filter((text) => text.includes('[Pyreon]'))).toEqual([])
+  })
+
   it('has no build tool in it', () => {
     expect(readdirSync(join(root, '.vercel/output/functions/ssr.func/assets')).filter((file) => /postcss|jiti/.test(file))).toEqual([])
   })
@@ -144,12 +179,48 @@ describe.each(['ssr', 'isr', 'auto'] as const)("the Vercel function of mode '%s'
   })
 })
 
-it('the Node function beside an edge function answers without node_modules', async () => {
-  const root = await buildApp('split', vercelAdapter({ runtime: 'edge' }), 'ssr', {
-    'index.tsx': HOME,
-    'node.tsx': `export const runtime = 'nodejs'\n${HOME}`,
+it('a request body reaches the function: an API route, a server action, a form post to a page', async () => {
+  const root = await buildApp('post', vercelAdapter(), 'ssr', {
+    'index.tsx': `import { defineAction } from '@pyreon/zero/actions'
+export const greet = defineAction(async (ctx) => 'Hello ' + (ctx.json as { name: string }).name)
+export default () => <button onClick={() => greet({ name: 'Ann' })}>Greet</button>
+`,
+    'api/echo.ts': `export const POST = async ({ request }: { request: Request }) => new Response('echo ' + (await request.text()))\n`,
+    'form.tsx': `import { defineAction, fail, useSubmission } from '@pyreon/zero/actions'
+export const action = defineAction(async ({ formData }) => fail(422, { error: 'No ' + formData?.get('name') }))
+export default () => <h1>{() => useSubmission(action).result()?.error}</h1>
+`,
   })
-  expect(await ask(root, 'ssr-node.func', ['/node'])).toEqual([[200, 'Hello from a package']])
+  const post = (body: string, type: string): RequestInit => ({ method: 'POST', body, headers: { 'content-type': type, 'sec-fetch-site': 'same-origin' } })
+  expect(
+    await ask(root, 'ssr.func', [
+      ['/api/echo', post('one', 'text/plain')],
+      [`/_zero/actions/${actionId('src/routes/index.tsx', 'greet')}`, post('{ "name": "Ann" }', 'application/json')],
+      ['/form', post('name=Bob', 'application/x-www-form-urlencoded')],
+    ]),
+  ).toEqual([
+    [200, 'echo one'],
+    [200, '"Hello Ann"'],
+    [422, 'No Bob'],
+  ])
+}, 120_000)
+
+it('each function takes the build of a package that is for its runtime', async () => {
+  const which = page('return { text: build }', `import { build } from 'many-lib'`)
+  const root = await buildApp('split', vercelAdapter({ runtime: 'edge' }), 'ssr', {
+    'index.tsx': which,
+    'node.tsx': `export const runtime = 'nodejs'\n${which}`,
+  })
+  expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'worker']])
+  expect(await ask(root, 'ssr-node.func', ['/node'])).toEqual([[200, 'node']])
+}, 120_000)
+
+it('a static import that a package makes and that is not there: the build names it', async () => {
+  const root = await buildApp('adapter', vercelAdapter(), 'ssr', { 'index.tsx': page('return { text: await adapter() }', `import { adapter } from 'half-lib'`) })
+  expect(warnings.filter((text) => text.includes('[Pyreon]'))).toEqual([
+    expect.stringMatching(/"half-lib" imports "adapter-peer".*loads .*\/node_modules\/half-lib\/adapter\.js\. Install "adapter-peer"/),
+  ])
+  expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'ERR_MODULE_NOT_FOUND']])
 }, 120_000)
 
 it('a server that runs beside its node_modules imports the packages from there', async () => {
@@ -161,4 +232,10 @@ it('a server that runs beside its node_modules imports the packages from there',
 
 it('an import of the app that does not resolve stops the build', async () => {
   await expect(buildApp('typo', vercelAdapter(), 'ssr', { 'index.tsx': `import 'not-installed'\n${HOME}` })).rejects.toThrow(/not-installed/)
+}, 120_000)
+
+it('so does one of a `@pyreon/*` package, wherever the package manager puts it', async () => {
+  const folder = 'node_modules/.pnpm/@pyreon+part@1.0.0/node_modules/@pyreon/part'
+  const files = { [`${folder}/package.json`]: '{ "name": "@pyreon/part", "version": "1.0.0", "type": "module" }', [`${folder}/index.js`]: `import 'not-installed'` }
+  await expect(buildApp('pnpm', vercelAdapter(), 'ssr', { 'index.tsx': `import '../../${folder}/index.js'\n${HOME}` }, files)).rejects.toThrow(/not-installed/)
 }, 120_000)

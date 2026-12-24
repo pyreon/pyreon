@@ -158,6 +158,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
+  let logWarn: (msg: string) => void = consoleWarn
   // USER plugins captured for forwarding into the inner SSR sub-build.
   // See `ssg-plugin.ts` + `buildSsrBundle`'s `outerPlugins`
   // option for the filtering rules. Same propagation pattern keeps SSR
@@ -233,6 +234,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       // Informational output honours `logLevel` (see ssg-plugin).
       logInfo = (msg) => resolved.logger.info(msg)
+      logWarn = (msg) => resolved.logger.warn(msg)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
       cssTarget = resolved.build.cssTarget
@@ -418,6 +420,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           selfContained: adapter.capabilities?.selfContained === true,
+          warn: logWarn,
           define,
         })
       } catch (buildError) {
