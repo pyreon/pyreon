@@ -160,6 +160,8 @@ export const typed: StandardSchemaV1<unknown, { title: string }> = config.collec
 export const none = defineConfig({ mdxDir: 'src/mdx' }).collections[name]
 // @ts-expect-error -- the option is called \`mdxDir\`
 export const wrong = defineConfig({ mdxDirectory: 'src/mdx' })
+// @ts-expect-error -- the option is called \`searchable\`
+export const typo = defineConfig({ collections: { guides: { type: 'pages', schema, serchable: true } } })
 `,
     )
 
