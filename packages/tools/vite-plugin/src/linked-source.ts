@@ -5,12 +5,13 @@ import { createIdResolver, type Environment, normalizePath, type Plugin, type Ro
 import { isInstalled } from './installed-packages'
 import { ModuleSyntax } from './module-syntax'
 import { bareSpecifierPackage } from './optional-peers'
+import { packageOwner, type PackageOwner } from './package-owner'
 import { keepOutside, type PrebundlePlugin } from './prebundle-outside'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 
 type Resolver = ReturnType<typeof createIdResolver>
 type Options = Parameters<Rollup.PluginContext['resolve']>[2]
-type Context = Pick<Rollup.PluginContext, 'resolve'> & { environment?: Environment | undefined }
+type Context = Pick<Rollup.PluginContext, 'resolve' | 'warn'> & { environment?: Environment | undefined }
 
 /** Vite looks up the file of a `require()`, and that of a `new URL()`, by rules of its own. */
 const RULES = {
@@ -55,6 +56,9 @@ export interface LinkedSource {
  * it that need the Bun runtime, as `react-dom/server` does, and would give them to a browser or to Node. So no environment
  * has the condition, and only a linked package is asked a second time, with it. That holds for the browser, the dev server
  * and each server bundle alike: all of them read one and the same file.
+ *
+ * Two files under `bun` are no source, but for the Bun runtime: one with a `node` beside it, and one that the app itself has
+ * under a name of its own (`"imports": { "#db": { "bun": … } }`), because the app is not a linked package.
  */
 export function linkedSource(): LinkedSource {
   type Pair = { plain: Resolver; source: Resolver }
@@ -71,9 +75,17 @@ export function linkedSource(): LinkedSource {
     })
   }
 
+  const owners = new Map<string, PackageOwner | undefined>()
+  const ownerOf = (folder: string): PackageOwner | undefined => {
+    if (!owners.has(folder)) owners.set(folder, packageOwner(folder))
+
+    return owners.get(folder)
+  }
+
   // Vite's resolvers remember what they have looked up, also what was not there.
   const forget = (): void => {
     resolvers = new WeakMap()
+    owners.clear()
   }
 
   /**
@@ -81,7 +93,9 @@ export function linkedSource(): LinkedSource {
    * Undefined for an installed package.
    */
   const sourceOf = async (environment: Environment, id: string, importer: string | undefined, kind: Kind) => {
-    if (!(id.startsWith('#') || bareSpecifierPackage(id))) return undefined
+    const isOwnName = id.startsWith('#')
+    if (!(isOwnName || bareSpecifierPackage(id))) return undefined
+    if (isOwnName && (!importer || ownerOf(dirname(importer))?.root === ownerOf(environment.config.root)?.root)) return undefined
     const { plain, source } = resolversOf(environment, kind)
     // Vite throws for a file that is not there.
     const usual = await plain(environment, id, importer).catch(() => undefined)
@@ -89,8 +103,22 @@ export function linkedSource(): LinkedSource {
     const found = await source(environment, id, importer).catch(() => undefined)
     // The file may be written later, and Vite does not watch for new ones outside its root.
     if (!found && !usual) forget()
+    const isSource = found && found !== usual && isLinked(found, environment) && !ownerOf(dirname(found))?.isForBun(withoutQuery(found))
 
-    return { file: found && found !== usual && isLinked(found, environment) ? found : undefined, usual }
+    return { file: isSource ? found : undefined, usual, found }
+  }
+
+  const named = new Set<string>()
+  /** `usual` is taken because the look-up of the source found no file. */
+  const warnOfMissing = (context: Context, usual: string): void => {
+    const owner = ownerOf(dirname(usual))
+    for (const file of owner?.missingSources() ?? []) {
+      if (named.has(file)) continue
+      named.add(file)
+      context.warn(
+        `[Pyreon] ${owner!.root}/package.json names ${file} under "bun", and there is no such file. The app gets the built file of the package instead, which can be older than its source. Correct the path under "bun", or write the file.`,
+      )
+    }
   }
 
   return {
@@ -98,6 +126,7 @@ export function linkedSource(): LinkedSource {
       const { environment } = context
       if (!environment) return undefined
       const source = await sourceOf(environment, id, importer, kindOf(options?.kind))
+      if (source?.usual && !source.found) warnOfMissing(context, source.usual)
       if (!source?.file) return undefined
 
       // An import that stays outside the bundle, or that another plugin answers, is not ours. What the dev server bundled
@@ -112,7 +141,7 @@ export function linkedSource(): LinkedSource {
     async urls(environment, syntax) {
       // Vite leaves these URLs alone on a server.
       if (environment?.config.consumer !== 'client') return []
-      const importer = syntax.id.split('?')[0]!
+      const importer = withoutQuery(syntax.id)
       const edits: TextEdit[] = []
       for (const { url, start, end } of moduleUrls(syntax)) {
         const source = await sourceOf(environment, url, importer, 'url')
@@ -186,6 +215,8 @@ export function linkedSourcePlugin(linked: LinkedSource): Plugin {
   }
 }
 
+const withoutQuery = (file: string): string => file.split('?')[0]!
+
 const kindOf = (kind: string | undefined): Kind => (kind === 'require-call' ? 'require' : 'import')
 
 /** By the real path. With `resolve.preserveSymlinks`, Vite answers with the link, which is in `node_modules` for each package. */
@@ -193,7 +224,7 @@ function isLinked(file: string, { config }: Environment): boolean {
   if (!isAbsolute(file)) return false // a module of the runtime, as `fs`
   if (!config.resolve.preserveSymlinks) return !isInstalled(file)
   try {
-    return !isInstalled(realpathSync(file.split('?')[0]!))
+    return !isInstalled(realpathSync(withoutQuery(file)))
   } catch {
     return false // An alias can name a file that is not there.
   }

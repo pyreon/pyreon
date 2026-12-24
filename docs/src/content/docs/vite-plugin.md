@@ -372,20 +372,20 @@ A package of your own monorepo can export its source under `bun`, beside the bui
 
 The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. The `url()` and `@import` of a stylesheet take the built file, so build a package that gives a stylesheet something: without that file, a picture or a font is missing. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
 
-If a package of yours keeps a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example, a server that runs in Node gets that file too. Name the file that you want in an alias:
+If a package of yours keeps a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example, put a `node` entry beside it:
 
-```ts
-import { fileURLToPath } from 'node:url'
-
-export default defineConfig({
-  plugins: [pyreon()],
-  resolve: {
-    alias: { '@acme/db': fileURLToPath(new URL('../db/dist/node.js', import.meta.url)) },
-  },
-})
+```json
+{
+  "name": "@acme/db",
+  "exports": { "bun": "./dist/bun.js", "node": "./dist/node.js" }
+}
 ```
 
-The real path of a package decides: one is linked when that path has no `node_modules` in it. In a workspace that lies below a folder of that name, each package counts as installed.
+Then `bun` is a choice of the runtime and not the source: a server that runs in Node takes the file for Node, and one that runs in Bun takes the one for Bun. The names that your app gives itself in the `imports` of its own `package.json`, such as `#db`, always choose by runtime.
+
+When a package names a file under `bun` that does not exist, the app gets the built file, and the plugin warns with the path.
+
+The real path of a package decides: one is linked when that path has no `node_modules` in it. A package that the package manager copies there counts as installed, as pnpm does it for an injected or a `file:` dependency. In a workspace that lies below a folder of that name, each package counts as installed.
 
 Do not run `vite optimize` by hand. The dev server bundles your dependencies ahead by itself, and after that command a page can have two copies of a linked package, one of them from its built file. If you have run it, delete `node_modules/.vite` and start the dev server again. A browser that has opened the page since then needs its cache cleared too.
 
@@ -1095,6 +1095,15 @@ If imports fail to resolve, check:
 1. The package lists the path you import in its `exports`, with an `import` or `default` entry
 2. Your `tsconfig.json` has the correct `moduleResolution` setting
 3. Pyreon packages are installed and accessible in `node_modules`
+
+The message `"." is not exported under the conditions ["module", "browser", …]` names a package that has no file for the browser, only one for Node or Bun. Import it in server code only. If its file for Bun does run in a browser, let the app take it:
+
+```ts
+export default defineConfig({
+  plugins: [pyreon()],
+  resolve: { conditions: ['bun'] },
+})
+```
 
 ### Asset Requests Hitting SSR Handler
 

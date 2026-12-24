@@ -100,7 +100,7 @@ async function buildApp(
   write(join(root, 'src/routes'), routes)
   write(join(root, 'node_modules'), PACKAGES)
   write(root, files)
-  for (const pkg of ['built', 'unbuilt']) {
+  for (const pkg of ['built', 'unbuilt', 'runtimes']) {
     if (!files[`packages/${pkg}/package.json`]) continue
     mkdirSync(join(root, 'node_modules/@acme'), { recursive: true })
     symlinkSync(join(root, 'packages', pkg), join(root, 'node_modules/@acme', pkg), 'dir')
@@ -261,23 +261,35 @@ const WORKSPACE: Record<string, string> = Object.fromEntries(
 )
 
 WORKSPACE['packages/built/dist/index.js'] = `export const text = 'acme built from dist'\n`
+// With a `node` beside it, `bun` is a build for Bun and not the source. The app chooses by runtime in the same way.
+WORKSPACE['packages/runtimes/package.json'] =
+  '{ "name": "@acme/runtimes", "version": "1.0.0", "type": "module", "exports": { "bun": "./bun.js", "node": "./node.js", "default": "./other.js" } }'
+WORKSPACE['package.json'] = '{ "name": "app", "type": "module", "imports": { "#db": { "bun": "./db.bun.js", "node": "./db.node.js", "default": "./db.other.js" } } }'
+for (const runtime of ['bun', 'node', 'other']) {
+  WORKSPACE[`packages/runtimes/${runtime}.js`] = `export const text = 'acme runtimes for ${runtime}'\n`
+  WORKSPACE[`db.${runtime}.js`] = `export const text = 'acme db for ${runtime}'\n`
+}
 WORKSPACE['src/entry-client.ts'] = `import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n`
 
 it.each([
-  ['node', nodeAdapter()],
-  ['netlify', netlifyAdapter()],
-  ['cloudflare', cloudflareAdapter()],
-  ['vercel', vercelAdapter()],
-  ['vercel, at the edge', vercelAdapter({ runtime: 'edge' })],
-])('%s: a package linked from a workspace gives its source to the browser and to the server', async (name, adapter) => {
-  const index = `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'\nexport default () => <h1>{a + ', ' + b}</h1>\n`
+  ['node', nodeAdapter(), 'node'],
+  ['bun', bunAdapter(), 'bun'],
+  ['netlify', netlifyAdapter(), 'node'],
+  ['cloudflare', cloudflareAdapter(), 'other'],
+  ['vercel', vercelAdapter(), 'node'],
+  ['vercel, at the edge', vercelAdapter({ runtime: 'edge' }), 'other'],
+])('%s: a package linked from a workspace gives its source to the browser and to the server', async (name, adapter, runtime) => {
+  const index = `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'
+import { text as c } from '@acme/runtimes'\nimport { text as d } from '#db'
+export default () => <h1>{[a, b, c, d].join(', ')}</h1>\n`
   const root = await buildApp(`workspace-${name.replaceAll(/\W+/g, '-')}`, adapter, 'ssr', { 'index.tsx': index }, WORKSPACE)
   const scripts = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => /^(?:dist|\.vercel).*\.js$/.test(file))
-  const textsIn = (files: string[]) => [...new Set(files.flatMap((file) => readFileSync(join(root, file), 'utf8').match(/acme \w+ from \w+/g) ?? []))].sort()
+  const textsIn = (files: string[]) => [...new Set(files.flatMap((file) => readFileSync(join(root, file), 'utf8').match(/acme \w+ (?:from|for) \w+/g) ?? []))].sort()
   const isServer = (file: string) => /server|functions/.test(file)
   const source = ['acme built from src', 'acme unbuilt from src']
-  expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(source)
-  expect(textsIn(scripts.filter(isServer))).toEqual(source)
+  const forRuntime = (its: string) => [source[0], `acme db for ${its}`, `acme runtimes for ${its}`, source[1]]
+  expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(forRuntime('other'))
+  expect(textsIn(scripts.filter(isServer))).toEqual(forRuntime(runtime))
 }, 120_000)
 
 // pnpm keeps the packages that `@pyreon/part` uses beside it. The server cannot

@@ -133,7 +133,7 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 ## What it does
 
 - Wires `@pyreon/compiler`'s JSX reactive transform into `.tsx` / `.jsx` / `.pyreon` files (auto-call signals, hoist static subtrees, `_tpl` + `_bind`).
-- Reads a package that is linked from your workspace from the file it exports under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`), so an edit needs no build of that package. The browser, the server and web workers read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. An installed package (its real path is in `node_modules`) never gives its `bun` file, which may need the Bun runtime. For another file of a linked package, name it in `resolve.alias`.
+- Reads a package that is linked from your workspace from the file it exports under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`), so an edit needs no build of that package. The browser, the server and web workers read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. An installed package (its real path is in `node_modules`) never gives its `bun` file, which may need the Bun runtime. A linked package with a `node` entry beside `bun` gives the file for the runtime too: there `bun` is a build for Bun and not the source. For another file of a linked package, name it in `resolve.alias`.
 - Configures the JSX runtime to `@pyreon/core` via `esbuild.jsx = 'automatic'` + `jsxImportSource`.
 - In dev: auto-injects debug names into `signal()` calls so devtools show meaningful labels.
 - In dev SSR: catch-all middleware loads the server entry via `ssrLoadModule` and renders every non-asset request.

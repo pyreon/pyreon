@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { build, createServer, type InlineConfig, type Plugin, type Rollup, type ViteDevServer } from 'vite'
+import { build, createLogger, createServer, type InlineConfig, type Plugin, type Rollup, type ViteDevServer } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import pyreon from '../index'
 
@@ -58,9 +58,35 @@ beforeAll(() => {
     'deep/index.ts': `export { text } from 'needed'\n`,
     'deep/node_modules/needed/package.json': manifest('needed', { exports: './index.js' }),
     'deep/node_modules/needed/index.js': says('needed: import'),
+    'typo/package.json': manifest('@acme/typo', { exports: { bun: './src/indx.ts', import: './dist/index.js' } }),
+    'typo/dist/index.js': says('typo: dist'),
+    // `bun` is a choice of the runtime for all but `./part`, where it is the source.
+    'runtimes/package.json': manifest('@acme/runtimes', {
+      exports: {
+        '.': { bun: './src/index.bun.js', node: './src/index.node.js', browser: './src/index.browser.js' },
+        './*': { bun: './src/*.js', node: './dist/*.js', default: './dist/*.js' },
+        './part': { bun: './src/part.js', import: './dist/part.js' },
+        './only-node': { bun: './not-built.js', node: './src/index.node.js' },
+      },
+      imports: {
+        '#db': { import: { bun: './src/db.bun.js', node: './src/db.node.js', browser: './src/db.browser.js' } },
+        '#same': '@acme/runtimes',
+        '#other': { bun: 'only-bun', default: '@acme/two' },
+      },
+    }),
+    ...Object.fromEntries(
+      ['src/index.bun', 'src/index.node', 'src/index.browser', 'src/db.bun', 'src/db.node', 'src/db.browser', 'src/part', 'dist/part', 'src/work', 'dist/work'].map(
+        (name) => [`runtimes/${name}.js`, says(name.replace(/.*\/(\w+)\.?/, '$1: '))],
+      ),
+    ),
   })
   write(app, {
-    'package.json': manifest('app', {}),
+    'package.json': manifest('app', {
+      imports: { '#db': { bun: './db.bun.js', node: './db.node.js', default: './db.browser.js' }, '#log': { bun: './log.bun.js', default: './log.js' } },
+    }),
+    ...Object.fromEntries(['db.bun', 'db.node', 'db.browser', 'log.bun', 'log'].map((name) => [`${name}.js`, says(name)])),
+    'typo.js': `import { text as a } from '@acme/typo'\nimport { text as b } from './typo-again.js'\nimport { text as c } from '@acme/runtimes/only-node'\nconsole.log(a, b, c)\n`,
+    'typo-again.js': `export { text } from '@acme/typo'\n`,
     'node_modules/with-browser/package.json': manifest('with-browser', { exports: { bun: './bun.js', browser: './browser.js', import: './import.js' } }),
     'node_modules/with-browser/bun.js': says('with-browser: bun'),
     'node_modules/with-browser/browser.js': says('with-browser: browser'),
@@ -102,7 +128,7 @@ beforeAll(() => {
     'page.js': `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })\n`,
   })
   mkdirSync(join(app, 'node_modules/@acme'))
-  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep', 'moved']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'deep', 'moved', 'typo', 'runtimes']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
   symlinkSync(join(linked, 'own'), join(app, 'node_modules/own'), 'dir')
 })
 
@@ -382,6 +408,55 @@ describe('a linked package', () => {
       expect(Object.keys({ ...discovered, ...optimized })).toContain('needed')
     })
   })
+})
+
+describe('`bun` as the choice of a runtime', () => {
+  /** Asks the dev server for the browser and for the server, which runs in Node. */
+  const onBothSides = (use: (fileOf: (id: string, from: string) => Promise<string | undefined>, runtime: 'browser' | 'node') => Promise<void>) =>
+    dev(app, { ssr: { noExternal: true } }, async ({ environments: { client, ssr } }) => {
+      await use(async (id, from) => (await client.pluginContainer.resolveId(id, from))?.id, 'browser')
+      await use(async (id, from) => (await ssr.pluginContainer.resolveId(id, from))?.id, 'node')
+    })
+
+  it('is no source of a linked package: a `node` beside it says so', async () => {
+    const [main, inside] = [join(app, 'main.js'), join(linked, 'runtimes/src/work.js')]
+    await onBothSides(async (fileOf, runtime) => {
+      expect(await fileOf('@acme/runtimes', main)).toBe(join(linked, `runtimes/src/index.${runtime}.js`))
+      expect(await fileOf('@acme/runtimes/work', main)).toBe(join(linked, 'runtimes/dist/work.js'))
+      expect(await fileOf('#db', inside)).toBe(join(linked, `runtimes/src/db.${runtime}.js`))
+      expect(await fileOf('#same', inside)).toBe(join(linked, `runtimes/src/index.${runtime}.js`))
+      // The name of its own counts, not the pattern that fits too.
+      expect(await fileOf('@acme/runtimes/part', main)).toBe(join(linked, 'runtimes/src/part.js'))
+    })
+  })
+
+  it('is no source of the app, which is not a linked package', async () => {
+    await onBothSides(async (fileOf, runtime) => {
+      expect(await fileOf('#db', join(app, 'main.js'))).toBe(join(app, `db.${runtime}.js`))
+      expect(await fileOf('#log', join(app, 'main.js'))).toBe(join(app, 'log.js'))
+    })
+  })
+
+  it('is what a server that runs in Bun takes', async () => {
+    const resolve = { conditions: ['bun', 'module'] }
+    const bun: Plugin = { name: 'bun', configEnvironment: () => ({ resolve }) }
+    const files: (string | undefined)[] = []
+    const asks: Plugin = {
+      name: 'asks',
+      async buildStart() {
+        for (const id of ['@acme/runtimes', '#db', 'two-runtimes']) files.push((await this.resolve(id, join(app, 'main.js')))?.id)
+      },
+    }
+    await built('part.js', { ...SERVER, plugins: [bun, asks] })
+    expect(files).toEqual([join(linked, 'runtimes/src/index.bun.js'), join(app, 'db.bun.js'), join(app, 'node_modules/two-runtimes/bun.js')])
+  })
+})
+
+it('a source file that a linked package names and does not have: the build takes the built one, and says so once', async () => {
+  const warnings: string[] = []
+  const customLogger = { ...createLogger('silent'), warn: (text: string) => warnings.push(text) }
+  expect(await built('typo.js', { ...SERVER, logLevel: undefined, customLogger })).toEqual(['index: node', 'typo: dist'])
+  expect(warnings).toEqual([expect.stringMatching(/\[Pyreon\] .*\/typo\/package\.json names .*\/typo\/src\/indx\.ts under "bun", and there is no such file/)])
 })
 
 describe('an installed package', () => {
