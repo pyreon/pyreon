@@ -218,8 +218,8 @@ public final class PyreonOidcAuth {
     }
 
     /// Complete a sign-in from a redirect delivered some other way (a universal link). A URL that
-    /// answers no pending sign-in of this instance (unknown or used state, expired, another provider
-    /// or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
+    /// answers no pending sign-in of this instance (unknown or used state, expired, another client,
+    /// provider or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
     /// instance reports the reason in `error`.
     public func handleCallback(_ url: String) {
         // The attempt starts with this call, not with the task: a sign-out right after it ends it.
@@ -236,7 +236,7 @@ public final class PyreonOidcAuth {
     /// completes the sign-in, and the second finds no flow.
     private func startAttempt(from url: URL) -> (PyreonAuthFlow, Int)? {
         let flow: PyreonAuthFlow
-        do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer) } catch {
+        do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer, clientId: clientId) } catch {
             if currentAccessToken == nil && refreshToken == nil && status != PyreonOidcStatus.signingIn {
                 self.error = (error as? PyreonAuthError)?.code ?? "unknown"
                 status = PyreonOidcStatus.error
@@ -474,6 +474,7 @@ public final class PyreonOidcAuth {
         }
         signOutLocally()
         for o in others { o.signOutLocally() }
+        PyreonAuthCore(backend: store).drop(issuer: issuer, clientId: clientId)
         return (access, refresh, hint)
     }
 
@@ -490,11 +491,11 @@ public final class PyreonOidcAuth {
 
     private func signOutLocally() {
         signedOutExplicitly = true
+        launchRefreshPending = false
         epoch += 1
         clear()
         status = PyreonOidcStatus.signedOut
         error = nil
-        PyreonAuthCore(backend: store).drop(issuer: issuer, redirectUri: redirectUri)
     }
 
     private func finishSignOut(_ held: (access: [String], refresh: [String], idToken: String?), endProviderSession: Bool) async {

@@ -13,6 +13,7 @@ import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -183,6 +184,11 @@ class LocatedStore(override val location: String, private val entries: HashMap<S
     override fun remove(key: String): Boolean = entries.remove(key) != null
 }
 
+private const val FLOWS_KEY = "pyreon.auth.flows"
+
+/** The sign-ins still at the provider. */
+private fun flows(s: MemStore) = s.entries[FLOWS_KEY]?.split(",")?.size ?: 0
+
 class MemStore : PyreonSecureBackend {
     val entries = HashMap<String, String>()
     /** Refuse every SESSION write (as a Keystore that cannot encrypt would): what an instance holds then differs from the store. */
@@ -222,7 +228,7 @@ fun testSignInRehydrateRefresh() {
     check((auth.expiresAt.value ?: 0.0) > System.currentTimeMillis()) { "expiresAt in ms" }
     check(auth.status.value.toString() == "signedIn") { "status renders camelCase" }
     check(store.entries["pyreon.auth.session.app|https://idp.example"] != null) { "session persisted" }
-    check(store.entries.keys.none { it.startsWith("pyreon.auth.flow.") }) { "pending flow consumed" }
+    check(flows(store) == 0) { "pending flow consumed" }
 
     // Rehydrate: a relaunch is signed in from the store, with no network at all.
     val before = p.requests.size
@@ -767,7 +773,7 @@ fun testTokenEndpointHttpsAtUse() {
     val meta = PyreonOidcMetadata(issuer = "http://evil.example", authorizationEndpoint = "https://idp.example/auth", tokenEndpoint = "http://evil.example/token")
     for (call in listOf<() -> Unit>(
         { PyreonOidcClient.refresh(meta, "app", "rt", transport) },
-        { PyreonOidcClient.exchangeCode(meta, "app", PyreonAuthFlow("s", "n", "v", "r", "http://evil.example", 0), "code", transport) },
+        { PyreonOidcClient.exchangeCode(meta, "app", PyreonAuthFlow("s", "n", "v", "r", meta.issuer, 0, "app"), "code", transport) },
     )) {
         val e = runCatching(call).exceptionOrNull()
         check(e is PyreonAuthError && e.code == "insecure_url") { "http token endpoint must be refused, got $e" }
@@ -1068,13 +1074,13 @@ fun testCallbackDeliveredTwice() {
     val url = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
     val both = CountDownLatch(2)
     s.afterRead = { key ->
-        if (key.startsWith("pyreon.auth.flow.")) {
+        if (key == FLOWS_KEY) {
             both.countDown()
             both.await(300, TimeUnit.MILLISECONDS)
         }
     }
     val taken = AtomicInteger()
-    val threads = List(2) { Thread { runCatching { PyreonAuthCore(s).take(url, ISS) }.onSuccess { taken.incrementAndGet() } } }
+    val threads = List(2) { Thread { runCatching { PyreonAuthCore(s).take(url, ISS, "app") }.onSuccess { taken.incrementAndGet() } } }
     threads.forEach { it.start() }
     threads.forEach { it.join() }
     s.afterRead = null
@@ -1099,7 +1105,7 @@ fun testCallbackCanBeRetried() {
     val again = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
     val fresh = make(p, s, FakeBrowser(p))
     p.discoveryStatus = 503
-    s.duringWrite = { if (it.startsWith("pyreon.auth.flow.")) throw IllegalStateException("store is full") }
+    s.duringWrite = { if (it == FLOWS_KEY) throw IllegalStateException("store is full") }
     fresh.handleCallback(again)
     s.duringWrite = null
     check(fresh.error.value == code) { "not the store's error: ${fresh.error.value}" }
@@ -1107,7 +1113,6 @@ fun testCallbackCanBeRetried() {
 
 /** What else happens while discovery runs for a callback, and then fails: the URL again, a sign-out, a new sign-in. */
 fun testCallbackOvertakenDuringDiscovery() {
-    fun flows(s: MemStore) = s.entries.keys.count { it.startsWith("pyreon.auth.flow.") }
     fun begin(p: FakeProvider, s: MemStore) = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
 
     // The URL again changes nothing, and the sign-in is pending afterwards.
@@ -1154,14 +1159,14 @@ fun testCallbackOvertakenDuringDiscovery() {
 
 /** A sign-out also ends the sign-ins still at the provider, for every instance over the store, so after a relaunch too. */
 fun testSignOutEndsSignInsAtTheProvider() {
-    fun flows(s: MemStore) = s.entries.keys.count { it.startsWith("pyreon.auth.flow.") }
     fun begin(p: FakeProvider, s: MemStore) = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
     val p = FakeProvider()
     val s = MemStore()
     val backs = listOf(begin(p, s), begin(p, s))
-    // Those of another client stay: another redirect URI, or another provider.
-    PyreonAuthCore(s).begin("$ISS/auth", ISS, "other", "com.example.app:/other")
-    PyreonAuthCore(s).begin("https://other.example/auth", "https://other.example", "other", "com.example.app:/oauth")
+    // Also one at another redirect URI. Those of another client stay: another client id, or another provider.
+    PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/other")
+    PyreonAuthCore(s).begin("$ISS/auth", ISS, "other", "com.example.app:/oauth")
+    PyreonAuthCore(s).begin("https://other.example/auth", "https://other.example", "app", "com.example.app:/oauth")
     make(p, s, FakeBrowser(p)).signOutNow()
     check(flows(s) == 2) { "the sign-ins of the other clients stay: ${flows(s)}" }
     for (back in backs) {
@@ -1183,7 +1188,6 @@ fun testSignOutEndsSignInsAtTheProvider() {
 
 /** A sign-out before the sign-in reached the provider: no browser opens, and no code is used. */
 fun testSignOutBeforeTheProviderIsAsked() {
-    fun flows(s: MemStore) = s.entries.keys.count { it.startsWith("pyreon.auth.flow.") }
     val p = FakeProvider()
     val s = MemStore()
     val b = FakeBrowser(p)
@@ -1258,6 +1262,65 @@ fun testSignOutEndsSignInsOfOtherInstances() {
     check(elsewhere.status.value == PyreonOidcStatus.SIGNED_IN) { "a sign-in over another store goes on: ${elsewhere.status.value}" }
 }
 
+/** The start of a sign-in and a sign-out on two threads: the sign-out ends it, wherever it comes in between. */
+fun testSignOutWhileASignInIsStored() {
+    val p = FakeProvider()
+    val s = MemStore()
+    val outs = ArrayList<Thread>()
+    lateinit var auth: PyreonOidcAuth
+    // Read after the check that the attempt still counts and before the flow is stored: a sign-out starts here,
+    // and gets as far as the lock lets it.
+    val params = object : AbstractMap<String, String>() {
+        override val entries: Set<Map.Entry<String, String>> get() {
+            val out = Thread { auth.signOutNow() }.also { outs.add(it) }
+            out.start()
+            while (out.state != Thread.State.BLOCKED && out.state != Thread.State.TERMINATED) Thread.yield()
+            return emptySet()
+        }
+    }
+    auth = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", authorizationParams = params,
+        store = s, browser = FakeBrowser(p).apply { cancel = true }, transport = p, executor = INLINE,
+    )
+    auth.signInNow()
+    outs.forEach { it.join() }
+    check(outs.isNotEmpty() && flows(s) == 0 && auth.status.value == PyreonOidcStatus.SIGNED_OUT) { "nothing pending: ${flows(s)} ${auth.status.value}" }
+}
+
+/** Two clients over one store that start at the same time: both sign-ins are pending. */
+fun testTwoClientsStartAtOnce() {
+    val p = FakeProvider()
+    val s = MemStore()
+    // Each read waits for the one of the other, which comes only when nothing orders them.
+    val both = CyclicBarrier(2)
+    s.afterRead = { key -> if (key == FLOWS_KEY) runCatching { both.await(300, TimeUnit.MILLISECONDS) } }
+    val threads = listOf("app", "other").map { client ->
+        val auth = PyreonOidcAuth(
+            issuer = ISS, clientId = client, redirectUri = "com.example.app:/oauth",
+            store = s, browser = FakeBrowser(p).apply { cancel = true }, transport = p, executor = INLINE,
+        )
+        Thread { auth.signInNow() }
+    }
+    threads.forEach { it.start() }
+    threads.forEach { it.join() }
+    s.afterRead = null
+    check(flows(s) == 2) { "both are pending: ${flows(s)}" }
+}
+
+/** A restored session waits for its refresh until the first use: after a sign-out it asks for none. */
+fun testSignOutBeforeTheLaunchRefresh() {
+    val p = FakeProvider()
+    val s = MemStore()
+    s.entries[SESSION_KEY] = """{"issuer":"$ISS","accessToken":"old","expiresAt":1,"refreshToken":"rt-0","claims":{"sub":"user-1"}}"""
+    val auth = make(p, s, FakeBrowser(p))
+    val other = make(p, s, FakeBrowser(p))
+    auth.signOut()
+    for (a in listOf(auth, other)) {
+        a.start()
+        check(a.status.value == PyreonOidcStatus.SIGNED_OUT && a.error.value == null) { "signed out: ${a.status.value} ${a.error.value}" }
+    }
+}
+
 /** A store that throws while the flow is looked up is a refused callback, not a crash of the caller. */
 fun testCallbackWithThrowingStore() {
     val p = FakeProvider()
@@ -1265,13 +1328,15 @@ fun testCallbackWithThrowingStore() {
     val b = FakeBrowser(p)
     val auth = make(p, s, b)
     auth.signIn()
-    val fail: (String) -> Unit = { if (it.startsWith("pyreon.auth.flow.")) throw IllegalStateException("keystore") }
+    val fail: (String) -> Unit = { if (it == FLOWS_KEY) throw IllegalStateException("keystore") }
     s.afterRead = fail
     auth.handleCallback("com.example.app:/oauth?code=c&state=s")
     check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.error.value == null && auth.accessToken.value == "at-0") { "the session stays: ${auth.error.value}" }
     // Nor does it stop a sign-out with a sign-in still at the provider.
     p.revocationStatus = 200
+    s.afterRead = null
     PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth")
+    s.afterRead = fail
     make(p, s, b).signOutNow()
     check(s.entries[SESSION_KEY] == null && p.revoked.size == 2) { "signed out and revoked: ${p.revoked.size}" }
     val broken = MemStore().also { it.afterRead = fail }
@@ -1323,5 +1388,8 @@ fun main() {
     testSignOutBeforeTheProviderIsAsked()
     testSignOutEndsSignInsOfOtherInstances()
     testCallbackWithThrowingStore()
+    testSignOutWhileASignInIsStored()
+    testTwoClientsStartAtOnce()
+    testSignOutBeforeTheLaunchRefresh()
     println("[PyreonOidcAuthTest] all smoke tests passed")
 }

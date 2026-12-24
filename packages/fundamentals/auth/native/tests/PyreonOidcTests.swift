@@ -24,6 +24,7 @@ struct PyreonOidcTests {
     static let iss = "https://idp.example"
     static let ep = "https://idp.example/auth"
 
+    @MainActor
     static func begin(_ core: PyreonAuthCore, now: Date = Date()) throws -> URL {
         try core.begin(authorizationEndpoint: ep, issuer: iss, clientId: "app", redirectUri: "https://app.example/cb", now: now)
     }
@@ -33,7 +34,8 @@ struct PyreonOidcTests {
         return URL(string: "https://app.example/cb?state=\(s)\(extra)")!
     }
 
-    static func raises(_ what: String, _ want: PyreonAuthError, _ f: () throws -> Void) {
+    @MainActor
+    static func raises(_ what: String, _ want: PyreonAuthError, _ f: @MainActor () throws -> Void) {
         do { try f(); expect(false, "\(what): expected \(want)") }
         catch let e as PyreonAuthError { expect(e == want, "\(what): got \(e)") }
         catch { expect(false, "\(what): unexpected \(error)") }
@@ -88,11 +90,11 @@ struct PyreonOidcTests {
 
         // A taken flow goes back with its age, and an issuer matches with and without its final slash.
         let started = Date(), back = cb(try begin(core, now: started), "&code=a")
-        core.restore(try core.take(callback: back, issuer: iss + "/", now: started))
-        raises("restored, then expired", .flowExpired) { _ = try core.take(callback: back, issuer: iss, now: started.addingTimeInterval(PyreonAuthCore.flowTtl + 1)) }
-        raises("another issuer", .issuerMismatch) { _ = try core.take(callback: back, issuer: iss + "x") }
-        _ = try core.take(callback: back, issuer: iss)
-        raises("taken once", .unknownFlow) { _ = try core.take(callback: back, issuer: iss) }
+        core.restore(try core.take(callback: back, issuer: iss + "/", clientId: "app", now: started))
+        raises("restored, then expired", .flowExpired) { _ = try core.take(callback: back, issuer: iss, clientId: "app", now: started.addingTimeInterval(PyreonAuthCore.flowTtl + 1)) }
+        raises("another issuer", .issuerMismatch) { _ = try core.take(callback: back, issuer: iss + "x", clientId: "app") }
+        _ = try core.take(callback: back, issuer: iss, clientId: "app")
+        raises("taken once", .unknownFlow) { _ = try core.take(callback: back, issuer: iss, clientId: "app") }
 
         // Abandoned flows: a sign-in the user never completes must not stay in the
         // persistent store forever. `begin` sweeps expired flows and caps the rest.
@@ -101,11 +103,47 @@ struct PyreonOidcTests {
         let old = Date(timeIntervalSinceNow: -11 * 60)
         for _ in 0..<5 { _ = try begin(sweep, now: old) }
         let fresh = try begin(sweep)
-        expect(store.count == 2, "expired flows swept on begin (got \(store.count))")
+        expect(store.flows == 1, "expired flows swept on begin (got \(store.flows))")
         _ = try sweep.complete(callback: cb(fresh, "&code=c"), issuer: iss)
         expect(store.count == 0, "completing the last flow empties the store (got \(store.count))")
         for _ in 0..<(PyreonAuthCore.maxPendingFlows + 5) { _ = try begin(sweep) }
-        expect(store.count == PyreonAuthCore.maxPendingFlows + 1, "live flows are capped (got \(store.count))")
+        expect(store.flows == PyreonAuthCore.maxPendingFlows && store.count == 1, "live flows are capped (got \(store.flows))")
+        // The oldest goes first, whatever order they were stored in, and the new one always stays.
+        let now = Date(), capped = PyreonAuthCore(backend: CountingStore())
+        let newer = cb(try begin(capped, now: now), "&code=a"), oldest = cb(try begin(capped, now: now - 2), "&code=a")
+        for _ in 1..<PyreonAuthCore.maxPendingFlows { _ = try begin(capped, now: now - 1) }
+        raises("the oldest went", .unknownFlow) { _ = try capped.take(callback: oldest, issuer: iss, clientId: "app") }
+        _ = try capped.take(callback: newer, issuer: iss, clientId: "app")
+
+        // An earlier version stored each flow on its own, and an index of them where all of them are now.
+        let older = CountingStore(), after = PyreonAuthCore(backend: older)
+        older.entries = ["pyreon.auth.flows": #"{"old1":1,"old2":99999999999}"#, "pyreon.auth.flow.old1": "{}", "pyreon.auth.flow.old2": "{}"]
+        raises("a sign-in of the earlier version", .unknownFlow) {
+            _ = try after.take(callback: URL(string: "https://app.example/cb?state=old2&code=a")!, issuer: iss, clientId: "app")
+        }
+        after.drop(issuer: iss, clientId: "app")
+        expect(older.count == 3, "nothing is lost before the first sign-in (got \(older.count))")
+        let first = cb(try begin(after), "&code=a")
+        expect(Array(older.entries.keys) == ["pyreon.auth.flows"] && older.flows == 1, "the first sign-in removes them (\(older.entries.keys))")
+        _ = try after.take(callback: first, issuer: iss, clientId: "app")
+        expect(older.count == 0, "nothing left")
+
+        // A client is an issuer and a client id: one leaves the pending sign-ins of another alone, also at the same address.
+        let own = CountingStore(), clients = PyreonAuthCore(backend: own)
+        let mine = cb(try begin(clients), "&code=a")
+        raises("another client", .unknownFlow) { _ = try clients.take(callback: mine, issuer: iss, clientId: "other") }
+        clients.drop(issuer: iss, clientId: "other")
+        clients.drop(issuer: "https://other.example", clientId: "app")
+        expect(own.flows == 1, "another client's sign-out leaves it")
+        let flow = try clients.take(callback: mine, issuer: iss, clientId: "app")
+        for (client, issuer) in [("other", iss), ("app", "https://other.example")] {
+            let meta = PyreonOidcMetadata(issuer: issuer, authorizationEndpoint: ep, tokenEndpoint: "https://idp.example/token")
+            let transport = CountingTransport()
+            var code: String?
+            do { _ = try await PyreonOidcClient.exchangeCode(meta, clientId: client, flow: flow, code: "a", transport: transport) }
+            catch { code = (error as? PyreonAuthError)?.code }
+            expect(code == "issuer_mismatch" && transport.count == 0, "its code is not exchanged for \(client) at \(issuer) (\(code ?? "nil"))")
+        }
         PyreonOidcVectorChecks.run(expect)
         // Raw and escaped; the shared vector has the raw one only.
         for (header, has) in [("{\"typ\":\"\u{feff}JWT\"}", true), ("{\"typ\":\"\\uFEFFJWT\"}", true), ("{\"typ\":\"JWT\"}", false)] {
@@ -121,6 +159,8 @@ struct PyreonOidcTests {
 final class CountingStore: PyreonSecureBackend {
     var entries: [String: String] = [:]
     var count: Int { entries.count }
+    /// The sign-ins still at the provider.
+    var flows: Int { entries["pyreon.auth.flows"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [Any] }?.count ?? 0 }
     /// Refuse every SESSION write (as a keychain that cannot store would): what an instance holds
     /// then differs from the store.
     var failSessionWrites = false

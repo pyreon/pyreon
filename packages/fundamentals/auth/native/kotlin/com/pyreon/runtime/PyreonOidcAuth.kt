@@ -188,7 +188,8 @@ public class PyreonOidcAuth(
             val m = metadata()
             redirectClaim.reclaimIfReleased()
             if (!redirectClaim.advertise(m.issParameterSupported)) throw PyreonAuthError.RedirectShared
-            // One step against a sign-out: it either ends this attempt here, or finds the flow and drops it.
+            // The check and the flow's way into the store are one step against a sign-out, so under the session
+            // lock: a sign-out before it ends this attempt here, one after it finds the flow and drops it.
             val url = synchronized(sessionLock) {
                 if (my != epoch.get()) return
                 PyreonAuthCore(store).begin(
@@ -206,7 +207,7 @@ public class PyreonOidcAuth(
 
     /**
      * Complete a sign-in from a redirect delivered some other way (an App Link). A URL that answers no
-     * pending sign-in of this instance (unknown or used state, expired, another provider or address)
+     * pending sign-in of this instance (unknown or used state, expired, another client, provider or address)
      * is refused: a session and a sign-in in flight stay as they are, and a signed-out instance
      * reports the reason in [error].
      */
@@ -215,7 +216,7 @@ public class PyreonOidcAuth(
         // first completes the sign-in, and the second finds no flow.
         val (flow, my) = synchronized(sessionLock) {
             val taken = try {
-                PyreonAuthCore(store).take(url, issuer)
+                PyreonAuthCore(store).take(url, issuer, clientId)
             } catch (e: Throwable) {
                 if (!holdsSession && status.value != PyreonOidcStatus.SIGNING_IN) {
                     error.value = (e as? PyreonAuthError)?.code ?: "unknown"
@@ -512,6 +513,8 @@ public class PyreonOidcAuth(
         }
         signOutLocally()
         for (o in others) o.signOutLocally()
+        // A store that throws here throws for the answer too, which is then refused.
+        runCatching { PyreonAuthCore(store).drop(issuer, clientId) }
         HeldTokens(access.toList(), refresh.toList(), hint)
     }
 
@@ -535,12 +538,11 @@ public class PyreonOidcAuth(
 
     private fun signOutLocally() {
         signedOutExplicitly = true
+        launchRefreshPending = false
         epoch.incrementAndGet()
         clear()
         error.value = null
         status.value = PyreonOidcStatus.SIGNED_OUT
-        // A store that throws here throws for the answer too, which is then refused.
-        runCatching { PyreonAuthCore(store).drop(issuer, redirectUri) }
     }
 
     private fun finishSignOut(held: HeldTokens, endProviderSession: Boolean) {
