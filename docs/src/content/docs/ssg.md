@@ -475,11 +475,11 @@ So search engines and users see a 404 in the right language with the right navig
 </url>
 ```
 
-`hreflang` accepts three forms: `true` uses the config of `zero({ i18n })`, so you declare the locales once; an explicit `I18nRoutingConfig` object (use this when the project doesn't run SSG but still wants hreflang); or `false` / omitted for plain `<url>` entries. See [Sitemap](#sitemap-from-resolved-paths).
+`hreflang` accepts three forms: `true` takes the languages from `zero({ i18n })`, with or without `useSsgPaths`; an explicit `I18nRoutingConfig` object is for languages that `zero({ i18n })` does not know; `false` / omitted gives plain `<url>` entries. See [Sitemap](#sitemap-from-resolved-paths).
 
 ## Sitemap from resolved paths
 
-By default `seoPlugin`'s sitemap walks the file-system route tree and silently skips dynamic routes (their concrete values aren't knowable at scan time). In SSG mode, opt into the real prerendered path set:
+By default `seoPlugin`'s sitemap lists the pages of the file-system route tree, in every language of `zero({ i18n })`, and silently skips dynamic routes (their concrete values aren't knowable at scan time). In SSG mode, opt into the real prerendered path set:
 
 ```ts title="vite.config.ts"
 import { seoPlugin } from '@pyreon/zero/seo'

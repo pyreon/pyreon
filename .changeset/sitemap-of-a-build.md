@@ -1,0 +1,9 @@
+---
+'@pyreon/zero': patch
+---
+
+The `sitemap.xml` of a build names each page at its own address, in every language.
+
+- With `zero({ i18n })` it lists the pages of all languages, also without `useSsgPaths`, and `hreflang: true` links them. It used to list the paths without a language only: with the strategy `'prefix'` no page has such an address.
+- The page of `posts/index.tsx` is `/posts`, as in the links of the app. It used to be `/posts/`, which has no file with `ssg.format: 'file'`. For a host that redirects `/posts` to `/posts/`, `trailingSlash: 'always'` writes every address with the slash.
+- When there is no `src/routes` below the `root` of Vite, the build says that it wrote no `sitemap.xml`. It used to say nothing.

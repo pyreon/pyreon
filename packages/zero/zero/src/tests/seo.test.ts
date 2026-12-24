@@ -2,14 +2,18 @@ import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ResolvedConfig } from 'vite'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { parseFileRoutes } from '../fs-router'
+import { expandRoutesForLocales, type I18nRoutingConfig } from '../i18n-routing'
 import {
   generateRobots,
   generateRssFeed,
   generateSitemap,
   jsonLd,
   seoPlugin,
+  type SitemapConfig,
 } from '../seo'
+import { serializeServerConfig } from '../server-config'
 import {
   clusterPathsByLocale,
   formatLoc,
@@ -95,7 +99,7 @@ describe('generateSitemap', () => {
     expect(sitemap).toContain('<?xml version="1.0"')
     expect(sitemap).toContain('<loc>https://example.com</loc>')
     expect(sitemap).toContain('<loc>https://example.com/about</loc>')
-    expect(sitemap).toContain('<loc>https://example.com/posts/</loc>')
+    expect(sitemap).toContain('<loc>https://example.com/posts</loc>')
   })
 
   it('dedups a path present in BOTH the route scan and additionalPaths (no duplicate <url>)', () => {
@@ -128,6 +132,12 @@ describe('generateSitemap', () => {
     expect(sitemap).toContain('<loc>https://example.com/open</loc>')
   })
 
+  it('lists no API route: a file in the top `api` folder is no page', () => {
+    const sitemap = generateSitemap(['index.tsx', 'api/posts.ts', 'api/index.ts', 'docs/api/intro.tsx'], config)
+    const addresses = [...sitemap.matchAll(/<loc>[^<]*?example.com([^<]*)/g)].map(([, path]) => path)
+    expect(addresses).toEqual(['', '/docs/api/intro'])
+  })
+
   it('excludes the not-found view under both of its names', () => {
     // `_404.tsx` is the fs-router's not-found slot, not a page; it used to
     // be published as `/_404`.
@@ -137,16 +147,13 @@ describe('generateSitemap', () => {
     expect(sitemap.split('<url>').length - 1).toBe(1)
   })
 
-  it('dedups a nested index scanned as /posts/ against the SSG path /posts', () => {
-    // The route scan spells a nested index with a trailing slash; the SSG
-    // manifest (seoPlugin `useSsgPaths`) lists the same page without one.
-    const sitemap = generateSitemap(['index.tsx', 'posts/index.tsx'], {
+  it('names a nested index as the router does, and lists it once', () => {
+    const sitemap = generateSitemap(['index.tsx', 'posts/index.tsx', '(app)/index.tsx', '(app)/team/index.tsx'], {
       origin: 'https://example.com',
-      additionalPaths: [{ path: '/posts' }, { path: '/posts/hello' }],
+      additionalPaths: [{ path: '/posts' }, { path: '/posts/' }, { path: '/posts/hello' }],
     })
-    expect(sitemap.split('<url>').length - 1).toBe(3)
-    expect(sitemap).toContain('<loc>https://example.com/posts/</loc>')
-    expect(sitemap).not.toContain('<loc>https://example.com/posts</loc>')
+    const addresses = [...sitemap.matchAll(/<loc>https:\/\/example\.com([^<]*)/g)].map(([, path]) => path)
+    expect(addresses).toEqual(['', '/posts', '/team', '/posts/hello'])
   })
 
   it('excludes layout, error, and loading files', () => {
@@ -322,6 +329,11 @@ describe('clusterPathsByLocale (PR K)', () => {
     expect(cluster.variantsByLocale.get('en')).toEqual({ path: '/about' })
     expect(cluster.variantsByLocale.get('de')).toEqual({ path: '/de/about' })
     expect(cluster.variantsByLocale.get('cs')).toEqual({ path: '/cs/about' })
+  })
+
+  it('groups them however a trailing slash is written', () => {
+    const clusters = clusterPathsByLocale([{ path: '/posts/' }, { path: '/de/posts' }, { path: '/cs/' }, { path: '/' }], i18n)
+    expect(clusters.map(({ variantsByLocale }) => [...variantsByLocale.keys()])).toEqual([['en', 'de'], ['cs', 'en']])
   })
 
   it('picks the default-locale variant as the canonical entry', () => {
@@ -658,6 +670,102 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
     } finally {
       f.cleanup()
     }
+  })
+})
+
+describe('seoPlugin in an app with languages', () => {
+  const FILES = ['index.tsx', 'about.tsx', 'admin/index.tsx', 'admin/users.tsx']
+  const root = mkdtempSync(join(tmpdir(), 'pyreon-seo-languages-'))
+  const routes = join(root, 'src/routes')
+
+  beforeAll(() => {
+    mkdirSync(join(routes, 'admin'), { recursive: true })
+    for (const file of FILES) writeFileSync(join(routes, file), 'export default () => null\n')
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  /** The `sitemap.xml` of a build of the app. The SSG plugin has written `prerendered`, and nothing at `unlisted`. */
+  async function sitemapOf(i18n: I18nRoutingConfig, sitemap: Partial<SitemapConfig>, prerendered: string[] = [], unlisted: string[] = []): Promise<string> {
+    const dist = mkdtempSync(join(root, 'dist-'))
+    const build = { root, define: { __ZERO_SERVER_CONFIG__: JSON.stringify(serializeServerConfig({ i18n }).value) }, build: { outDir: dist } }
+    setPrerenderedList(build as unknown as ResolvedConfig, { paths: prerendered, unlisted })
+    const plugin = seoPlugin({ sitemap: { origin: 'https://example.com', ...sitemap } }) as any
+    plugin.configResolved(build)
+    let xml: string | undefined
+    await plugin.generateBundle.call({ emitFile: ({ source }: { source: string }) => (xml = source) })
+    await endBuild(plugin)
+
+    return xml ?? readFileSync(join(dist, 'sitemap.xml'), 'utf-8')
+  }
+
+  const pagesOf = async (...build: Parameters<typeof sitemapOf>) =>
+    [...(await sitemapOf(...build)).matchAll(/<loc>https:\/\/example\.com([^<]*)/g)].map((match) => match[1]!).sort()
+
+  const languages = { locales: ['en', 'de'], defaultLocale: 'en' }
+  const strategies = [
+    { strategy: undefined, en: '' },
+    { strategy: 'prefix-except-default', en: '' },
+    { strategy: 'prefix', en: '/en' },
+  ] as const
+
+  it.each(strategies)('strategy $strategy: lists the pages that the app has, with and without the prerendered ones', async ({ strategy, en }) => {
+    const i18n = { ...languages, ...(strategy && { strategy }) }
+    const pages = [en, '/de'].flatMap((prefix) => ['', '/about', '/admin', '/admin/users'].map((path) => prefix + path)).sort()
+    expect(await pagesOf(i18n, {})).toEqual(pages)
+    expect(await pagesOf(i18n, { useSsgPaths: true })).toEqual(pages)
+    expect(await pagesOf(i18n, { useSsgPaths: true }, pages.map((path) => path || '/'))).toEqual(pages)
+  })
+
+  it.each(strategies)('strategy $strategy: `hreflang: true` links the languages of every page', async ({ strategy, en }) => {
+    const i18n = { ...languages, ...(strategy && { strategy }) }
+    const names = ['', '/about', '/admin', '/admin/users']
+    for (const sitemap of [{}, { useSsgPaths: true }]) {
+      const xml = await sitemapOf(i18n, { ...sitemap, hreflang: true }, ['/de/admin'])
+      expect([...xml.matchAll(/<loc>https:\/\/example\.com([^<]*)/g)].map((match) => match[1]).sort()).toEqual(names.map((name) => en + name))
+      expect([...xml.matchAll(/hreflang="de" href="https:\/\/example\.com([^"]*)/g)].map((match) => match[1]).sort()).toEqual(names.map((name) => `/de${name}`))
+    }
+  })
+
+  it('a page that one language does not have stays listed in the others', async () => {
+    const without = (path: string) => pagesOf(languages, { useSsgPaths: true }, [], [path])
+    expect(await without('/about')).toEqual(['', '/admin', '/admin/users', '/de', '/de/about', '/de/admin', '/de/admin/users'])
+    expect(await without('/de/about/')).toEqual(['', '/about', '/admin', '/admin/users', '/de', '/de/admin', '/de/admin/users'])
+    expect(await without('/admin')).toContain('/admin/users')
+  })
+
+  it('reads the routes below the root of Vite, and says when there are none', async () => {
+    const plugin = seoPlugin({ sitemap: { origin: 'https://example.com' } }) as any
+    const warnings: string[] = []
+    const files: string[] = []
+    const context = { warn: (text: string) => warnings.push(text), emitFile: ({ fileName }: { fileName: string }) => files.push(fileName) }
+    for (const folder of [root, join(root, 'src')]) {
+      plugin.configResolved({ root: folder, build: { outDir: 'dist' } })
+      await plugin.generateBundle.call(context)
+    }
+    expect(files).toEqual(['sitemap.xml'])
+    expect(warnings).toEqual([expect.stringMatching(/^\[Pyreon\] seoPlugin wrote no sitemap\.xml: ENOENT/)])
+    expect(warnings[0]).toContain(join(root, 'src/src/routes'))
+  })
+
+  it('an app with an empty list of languages keeps its pages', async () => {
+    expect(await pagesOf({ locales: [], defaultLocale: 'en' }, {})).toEqual(['', '/about', '/admin', '/admin/users'])
+  })
+
+  it.each(strategies)('strategy $strategy: `exclude` finds the prerendered pages of every language, with and without `hreflang`', async ({ strategy, en }) => {
+    const i18n = { ...languages, ...(strategy && { strategy }) }
+    const prerendered = expandRoutesForLocales(parseFileRoutes(FILES), i18n).map(({ urlPath }) => urlPath)
+    const pages = (exclude: string, hreflang: boolean) => pagesOf(i18n, { exclude: [exclude], hreflang, useSsgPaths: true }, prerendered)
+    expect((await pages('/admin', false)).filter((path) => path.includes('admin'))).toEqual([])
+    expect((await pages('/admin', true)).filter((path) => path.includes('admin'))).toEqual([])
+    expect((await pages('/admin', false)).filter((path) => path.includes('about'))).toEqual(expect.arrayContaining([`${en}/about`, '/de/about']))
+    expect((await pages('/de/admin', false)).filter((path) => path.includes('admin'))).toEqual(expect.arrayContaining([`${en}/admin`, `${en}/admin/users`]))
+    expect((await pages('/de/admin', false)).filter((path) => path.startsWith('/de/admin'))).toEqual([])
+  })
+
+  it('`exclude` finds the pages of every language in `additionalPaths`', async () => {
+    const additionalPaths = ['/de/drafts/1', '/drafts/2', '/de/posts/1'].map((path) => ({ path }))
+    const pages = await pagesOf(languages, { exclude: ['/drafts'], additionalPaths })
+    expect(pages.filter((path) => /drafts|posts/.test(path))).toEqual(['/de/posts/1'])
   })
 })
 

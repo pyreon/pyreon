@@ -47,24 +47,30 @@ export function formatLoc(origin: string, path: string, mode: TrailingSlash): st
 }
 
 /**
- * Whether `path` is excluded by an `exclude` list. See {@link SitemapConfig.exclude}.
+ * Whether `path` is excluded by an `exclude` list, as it is written or without
+ * the prefix of its language: with `i18n`, `/admin` names `/de/admin` too. See
+ * {@link SitemapConfig.exclude}.
  *
  * @internal — exported for unit testing.
  */
-export function isExcluded(path: string, exclude: readonly (string | RegExp)[]): boolean {
-  const p = stripTrailingSlash(path)
-  return exclude.some((e) => {
-    if (e instanceof RegExp) {
-      // A `g`/`y` regex keeps `lastIndex` between calls; reset it so the
-      // match does not depend on the previous path.
-      e.lastIndex = 0
-      return e.test(p)
-    }
-    const n = stripTrailingSlash(e)
-    if (n === '/') return true
+export function isExcluded(path: string, exclude: readonly (string | RegExp)[], i18n?: I18nRoutingConfig): boolean {
+  const names = [path]
+  if (i18n) names.push(stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, i18n.strategy ?? 'prefix-except-default').unPrefixed)
 
-    return p === n || p.startsWith(`${n}/`)
-  })
+  return names.map(stripTrailingSlash).some((name) => exclude.some((entry) => isNamedBy(name, entry)))
+}
+
+function isNamedBy(path: string, entry: string | RegExp): boolean {
+  if (entry instanceof RegExp) {
+    // A `g`/`y` regex keeps `lastIndex` between calls; reset it so the
+    // match does not depend on the previous path.
+    entry.lastIndex = 0
+
+    return entry.test(path)
+  }
+  const prefix = stripTrailingSlash(entry)
+
+  return prefix === '/' || path === prefix || path.startsWith(`${prefix}/`)
 }
 
 export function stripTrailingSlash(path: string): string {
@@ -100,7 +106,7 @@ export function clusterPathsByLocale(
   // Build a map: unPrefixedPath → (locale | null → entry).
   const byUnPrefixed = new Map<string, Map<string | null, SitemapEntry>>()
   for (const entry of entries) {
-    const { unPrefixed, locale } = stripLocalePrefix(entry.path, locales, defaultLocale, strategy)
+    const { unPrefixed, locale } = stripLocalePrefix(stripTrailingSlash(entry.path), locales, defaultLocale, strategy)
     let cluster = byUnPrefixed.get(unPrefixed)
     if (!cluster) {
       cluster = new Map()

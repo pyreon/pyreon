@@ -823,7 +823,7 @@ plugins: [pyreon(), zero({ mode: 'ssg', adapter: netlifyAdapter() })]
 function seoPlugin(config: SeoPluginConfig): Plugin // server-only
 ```
 
-SEO plugin — emits `sitemap.xml`, `robots.txt`, JSON-LD, and hreflang cross-references. `sitemap.useSsgPaths: true` auto-detects from SSG output manifest (paths from `getStaticPaths` × locale variants flow in automatically). `sitemap.hreflang: true` auto-detects i18n config from the SSG manifest → clusters per-locale URLs into ONE `<url>` with `<xhtml:link rel='alternate' hreflang>` siblings + `x-default` entry. `sitemap.trailingSlash: 'always' | 'never' | 'preserve'` (default `'preserve'`) controls non-root `<loc>` slashes — set `'always'` for hosts that 301 `/path` → `/path/` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's `base` is added to `origin`, unless `origin` ends with it already. Falls back to fs-router walk when SSG manifest is absent.
+SEO plugin — emits `sitemap.xml`, `robots.txt`, JSON-LD, and hreflang cross-references. `sitemap.useSsgPaths: true` auto-detects from SSG output manifest (paths from `getStaticPaths` × locale variants flow in automatically). `sitemap.hreflang: true` takes the languages from `zero({ i18n })` → clusters per-locale URLs into ONE `<url>` with `<xhtml:link rel='alternate' hreflang>` siblings + `x-default` entry. `sitemap.trailingSlash: 'always' | 'never' | 'preserve'` (default `'preserve'`) controls non-root `<loc>` slashes — set `'always'` for hosts that 301 `/path` → `/path/` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's `base` is added to `origin`, unless `origin` ends with it already. Falls back to fs-router walk, in every language of `zero({ i18n })`, when SSG manifest is absent. `sitemap.exclude: ['/admin']` leaves the page out in every language.
 
 **Example**
 
@@ -842,7 +842,7 @@ seoPlugin({
 
 - Setting `useSsgPaths: true` in non-SSG mode — silently falls back to fs-router walk (no SSG manifest to read). Same effect as omitting the flag
 - Setting `hreflang: true` without `zero({ i18n })` — emits a plain single-URL sitemap (no clustering). Configure i18n on zero() to activate hreflang
-- Expecting `hreflang: I18nRoutingConfig` (explicit form) to override the SSG manifest's i18n config — explicit wins, but typically the auto-detect is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing
+- Passing `hreflang: I18nRoutingConfig` (explicit form) for the languages that `zero({ i18n })` has already — explicit wins, but typically `true` is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing
 
 **See also:** `aiPlugin` · `zero`
 
