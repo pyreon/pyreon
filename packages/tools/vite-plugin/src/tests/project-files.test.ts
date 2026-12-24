@@ -171,9 +171,41 @@ describe('dependencyMatches', () => {
     expect(dependencyMatches(root, PROVIDERS, NEEDLE)).toBe(true)
   })
 
-  it('does not look at the providers, nor at a package that has nothing to do with them', () => {
+  it('goes through a package that does not use a provider itself', () => {
+    write({
+      'package.json': { dependencies: { plain: '1' } },
+      'node_modules/plain/package.json': { dependencies: { between: '1' } },
+      'node_modules/plain/index.js': 'hay',
+      'node_modules/between/package.json': { optionalDependencies: { kit: '1' } },
+      'node_modules/kit/package.json': { peerDependencies: { provider: '1' } },
+      'node_modules/kit/index.js': 'needle()',
+    })
+
+    expect(dependencyMatches(root, PROVIDERS, NEEDLE)).toBe(true)
+  })
+
+  it('follows the devDependencies of the project and of a package of the workspace, not those of an installed one', () => {
+    const kit = {
+      'node_modules/kit/package.json': { peerDependencies: { provider: '1' } },
+      'node_modules/kit/index.js': 'needle()',
+    }
+    write({
+      ...kit,
+      'app/package.json': { devDependencies: { shared: 'workspace:*' } },
+      'shared/package.json': { devDependencies: { kit: '1' } },
+      'other/package.json': { dependencies: { installed: '1' } },
+      'node_modules/installed/package.json': { devDependencies: { kit: '1' } },
+    })
+    symlinkSync(join(root, 'shared'), join(root, 'node_modules/shared'))
+
+    expect(dependencyMatches(join(root, 'app'), PROVIDERS, NEEDLE)).toBe(true)
+    expect(dependencyMatches(join(root, 'other'), PROVIDERS, NEEDLE)).toBe(false)
+  })
+
+  it('does not look at the project, the providers, nor a package that has nothing to do with them', () => {
     write({
       'package.json': { dependencies: { provider: '1', unrelated: '1' } },
+      'index.js': 'needle()',
       'node_modules/provider/package.json': { dependencies: { provider: '1' } },
       'node_modules/provider/index.js': 'needle()',
       'node_modules/unrelated/package.json': {},

@@ -21,7 +21,7 @@ import { _NO_USERS } from '@pyreon/reactivity/internal'
 import type { Plugin, ResolvedConfig } from 'vite'
 import { configuredOutputDirs, recordedOutputDirs } from './build-output-dirs'
 import { parseOxc } from './oxc-parse'
-import { dependencyNames, packageDir, readPackageJson, treeMatches } from './project-files'
+import { dependencyNames, findInDependencies, treeMatches } from './project-files'
 
 export const USERS_FLAG = 'globalThis.__PYREON_USERS__'
 
@@ -256,23 +256,12 @@ const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
  */
 export function mayHaveUsers(root: string, outputs: readonly string[] = [join(root, 'dist')]): boolean {
   if (treeMatches(root, saysUsers, outputs)) return true
-  const seen = new Set<string>()
-  const queue = [root]
-  while (queue.length > 0) {
-    const from = queue.pop()!
-    const pkg = readPackageJson(from)
-    if (pkg === null) return true
-    const names = dependencyNames(from === root ? pkg : { ...pkg, devDependencies: {} })
-    if (names.includes('@pyreon/auth') || (from !== root && names.some(isPyreon) && treeMatches(from, saysUsers))) return true
-    for (const name of names) {
-      if (isPyreon(name)) continue
-      const dir = packageDir(name, from)
-      if (dir === null && pkg.dependencies?.[name] !== undefined && pkg.optionalDependencies?.[name] === undefined) return true
-      if (dir === null || seen.has(dir)) continue
-      seen.add(dir)
-      queue.push(dir)
-    }
-  }
 
-  return false
+  return findInDependencies(root, isPyreon, (found) => {
+    if (found === null) return true
+    const { dir, pkg } = found
+    const names = dependencyNames(dir === root ? pkg : { ...pkg, devDependencies: {} })
+
+    return names.includes('@pyreon/auth') || (dir !== root && names.some(isPyreon) && treeMatches(dir, saysUsers))
+  })
 }
