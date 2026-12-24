@@ -4,8 +4,9 @@ import { type ConfigEnv, loadConfigFromFile, type Plugin, type UserConfig } from
 /**
  * Vite config wrapper for the "shipped lib" e2e projects
  * (`e2e-configs/compat-layers.config.ts`). It loads the example's own
- * `vite.config.ts` from the working directory and then removes the `bun`
- * resolve condition, which both the example and `@pyreon/vite-plugin` add.
+ * `vite.config.ts` from the working directory, removes the `bun` resolve
+ * condition that the example sets, and tells `@pyreon/vite-plugin` not to read
+ * a linked package from its source.
  *
  * Without `bun`, every `@pyreon/*` import resolves through its `import`
  * condition, which points at the package's built `lib/`. That is what a
@@ -37,6 +38,8 @@ function dropBunCondition(): Plugin {
     },
   }
 }
+
+process.env.PYREON_DISABLE_LINKED_SOURCE = '1'
 
 export default async (env: ConfigEnv): Promise<UserConfig> => {
   const root = process.cwd()

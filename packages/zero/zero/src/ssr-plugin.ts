@@ -85,7 +85,7 @@ import { hasServer } from './has-server'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
-import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
+import { buildSsrBundle, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
@@ -420,7 +420,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           selfContained: adapter.capabilities?.selfContained === true,
-          conditions: adapter.capabilities?.conditions,
+          conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,
           define,
         })

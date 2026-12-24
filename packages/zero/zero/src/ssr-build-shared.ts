@@ -24,7 +24,6 @@
  */
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { applyDocumentAttrs } from '@pyreon/head/ssr'
@@ -55,7 +54,7 @@ import { isRoutePath } from './route-path'
  * cannot load a native addon either way.
  */
 export const OPTIONAL_NATIVE_PEERS: readonly string[] = ['sharp']
-import type { ZeroConfig } from './types'
+import type { AdapterCapabilities, ZeroConfig } from './types'
 
 /**
  * The kind of synthetic entry to render. SSG needs a full per-path
@@ -266,7 +265,7 @@ export interface BuildSsrBundleOptions {
    * `OPTIONAL_NATIVE_PEERS`, Vite and Node's builtins stay imports.
    */
   selfContained?: boolean
-  /** The export conditions of the runtime (`AdapterCapabilities.conditions`), Node's when left out. */
+  /** The export conditions of the runtime, see `runtimeConditions`. Node's when left out. */
   conditions?: readonly string[] | undefined
   /** Where a self-contained build says what is not in the bundle: this build's own logger shows errors only. */
   warn?: (message: string) => void
@@ -574,38 +573,6 @@ function npmPackageOf(file: string): string | undefined {
   return name && /^@pyreon[\\/]/.test(name) ? undefined : name
 }
 
-/** In this repository the source of a built `@pyreon/*` file lies in `src`, beside `lib`. A published package has no `src`. */
-function sourceOf(file: string): string {
-  const source = file.replace(/^(.*[\\/])lib([\\/].*)\.js$/, '$1src$2')
-
-  return [`${source}.ts`, `${source}.tsx`].find((path) => existsSync(path)) ?? file
-}
-
-/**
- * An npm package in the bundle gives its build for `runtime`, the export
- * conditions of the place the server runs in. zero sets the `bun` condition for
- * this repository's own sources, and it would give the build for Bun: it goes,
- * and `@pyreon/*` alone is still read from the sources.
- */
-export function packageConditionsPlugin(runtime: readonly string[]): Plugin {
-  return {
-    name: 'pyreon-zero-package-conditions',
-    enforce: 'pre',
-    configResolved(config) {
-      const resolve = config.environments.ssr?.resolve
-      if (!resolve) return
-      const others = resolve.conditions.filter((condition) => condition !== 'bun')
-      resolve.conditions = [...new Set([...others, 'module', ...runtime, 'development|production'])]
-    },
-    async resolveId(id, importer, options) {
-      if (!id.startsWith('@pyreon/')) return null
-      const found = await this.resolve(id, importer, { ...options, skipSelf: true })
-
-      return found && !found.external ? { ...found, id: sourceOf(found.id) } : found
-    },
-  }
-}
-
 /**
  * For a Node server bundle that holds its npm packages. An import that a
  * PACKAGE makes and that cannot be bundled stays an import, so it fails when it
@@ -615,7 +582,7 @@ export function packageConditionsPlugin(runtime: readonly string[]): Plugin {
  * the app itself, or of `@pyreon/*`, that does not resolve still does.
  *
  * Nothing can go on without a STATIC import, so `warn` names it, if its file is
- * in the bundle.
+ * in the bundle. That holds for the app's own import of a native package too.
  */
 export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
   // What to say about a file, if the bundle has it.
@@ -625,15 +592,25 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
     name: 'pyreon-zero-bundled-packages',
     enforce: 'pre',
     async resolveId(id, importer, options) {
-      const name = importer && npmPackageOf(importer)
-      if (!name || id.startsWith('\0')) return null
+      if (!importer || id.startsWith('\0')) return null
+      const name = npmPackageOf(importer)
+      const wanted = /^(?:@[^/]+\/)?[^@./#][^/]*/.exec(id)?.[0]
+      const isStatic = options.kind === 'import-statement'
+      if (isStatic && wanted && OPTIONAL_NATIVE_PEERS.includes(wanted)) {
+        missing.set(
+          `[Pyreon] ${name ? `"${name}"` : 'Your app'} imports "${id}", a native package, which the server bundle cannot have. ` +
+            `The server fails where it loads ${importer}. Use a package without native code there.`,
+          importer,
+        )
+      }
+      if (!name) return null
       // Vite throws for a path that a package does not export.
       const found = await this.resolve(id, importer, { ...options, skipSelf: true }).catch(() => null)
       if (found && !/\.node$|__vite-optional-peer-dep/.test(found.id)) return found
-      if (options.kind === 'import-statement') {
+      if (isStatic) {
         missing.set(
           `[Pyreon] "${name}" imports "${id}", which was not found or is a native addon, so the server bundle does not have it. ` +
-            `The server fails where it loads ${importer}. Install "${id}" if your app uses that part of "${name}".`,
+            `The server fails where it loads ${importer}.${wanted ? ` Install "${wanted}" if your app uses that part of "${name}".` : ''}`,
           importer,
         )
       }
@@ -647,20 +624,34 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
   }
 }
 
-/** How the npm packages get into the server bundle: all of them, or those that the server cannot import by name. */
-function packagePlugins({ edge, selfContained, conditions = ['node'], warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
-  if (edge) return [edgeNodeBuiltinsPlugin(), packageConditionsPlugin(['worker', 'browser'])]
+/** How the npm packages get into a server bundle that holds all of them. */
+function packagePlugins({ edge, selfContained, warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
+  if (edge) return [edgeNodeBuiltinsPlugin()]
 
-  return [...(selfContained ? [bundledPackagesPlugin(warn)] : []), packageConditionsPlugin(conditions)]
+  return selfContained ? [bundledPackagesPlugin(warn)] : []
 }
 
-/** Which npm packages the server bundle holds, beside `@pyreon/*`. */
-function packagesOf({ edge, selfContained }: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
-  if (edge) return { target: 'webworker', noExternal: true }
-  // `@pyreon/zero/server` names Vite in build code, which a server never runs.
-  if (selfContained) return { external: [...OPTIONAL_NATIVE_PEERS, 'vite'], noExternal: true }
+/**
+ * The export conditions of the runtime that an adapter's server runs in. Not
+ * `browser` for a worker: the bundle reaches build code, whose browser builds
+ * want WebAssembly packages.
+ */
+export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilities = {}): readonly string[] {
+  return conditions ?? (edgeRoutes === 'native' ? ['workerd', 'worker'] : ['node'])
+}
 
-  return { external: [...OPTIONAL_NATIVE_PEERS] }
+/**
+ * Which npm packages the server bundle holds, beside `@pyreon/*`, and which
+ * build of them: the one for the place the server runs in. (A package linked
+ * from a workspace gives its source, see `linked-source.ts` of the Vite plugin.)
+ */
+function packagesOf({ edge, selfContained, conditions = runtimeConditions() }: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
+  const resolve = { conditions: ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production'] }
+  if (edge) return { target: 'webworker', noExternal: true, resolve }
+  // `@pyreon/zero/server` names Vite in build code, which a server never runs.
+  if (selfContained) return { external: [...OPTIONAL_NATIVE_PEERS, 'vite'], noExternal: true, resolve }
+
+  return { external: [...OPTIONAL_NATIVE_PEERS], resolve }
 }
 
 /**

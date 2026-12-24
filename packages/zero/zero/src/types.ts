@@ -1219,8 +1219,9 @@ export interface AdapterCapabilities {
   /**
    * The export conditions of the runtime that the server runs in. A server
    * bundle holds the npm packages that it cannot import by name, and one with
-   * several builds gives the one that is named here. Node's (`['node']`) when
-   * left out. An edge bundle takes `worker`, then `browser`.
+   * several builds gives the one that is named here. When left out: a worker's
+   * (`['workerd', 'worker']`) with `edgeRoutes: 'native'`, else Node's
+   * (`['node']`). An edge bundle takes `worker`, then `browser`.
    */
   conditions?: readonly string[]
 }

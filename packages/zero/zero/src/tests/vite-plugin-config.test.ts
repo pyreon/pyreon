@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
-import { resolveConfig } from 'vite'
+import { defaultClientConditions, defaultServerConditions, resolveConfig } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // `zeroPlugin()` returns Plugin[] — `[mainPlugin]` for non-SSG modes,
@@ -36,11 +36,12 @@ describe('zero vite-plugin config', () => {
     expect(plugin.name).toBe('pyreon-zero')
   })
 
-  it('config() returns resolve.conditions with bun', async () => {
+  it("leaves the export conditions of the app alone: they are Vite's and `@pyreon/vite-plugin`'s", async () => {
     const { zeroPlugin } = await vitePluginModulePromise
-    const plugin = getMainPlugin(zeroPlugin())
-    const config = await plugin.config({ root: process.cwd() })
-    expect(config.resolve.conditions).toContain('bun')
+    const plugins = [zeroPlugin({ mode: 'ssr' })]
+    const { environments } = await resolveConfig({ configFile: false, logLevel: 'silent', plugins }, 'serve')
+    expect(environments.client!.resolve.conditions).toEqual(defaultClientConditions)
+    expect(environments.ssr!.resolve.conditions).toEqual(defaultServerConditions)
   })
 
   it('config() returns optimizeDeps.exclude array', async () => {

@@ -47,6 +47,7 @@ const detail = args.includes('--detail')
 const jsonOut = args.includes('--json') ? args[args.indexOf('--json') + 1] : undefined
 /** Diagnosis only: resolve Pyreon packages to SOURCE so `--detail` attributes per src file. */
 const fromSource = args.includes('--source')
+if (!fromSource) process.env.PYREON_DISABLE_LINKED_SOURCE = '1'
 
 /** Npm consumers never see the repo-internal `bun` (source) condition. */
 function publishedShape(): Plugin {

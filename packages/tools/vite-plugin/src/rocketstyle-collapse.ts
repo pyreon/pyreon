@@ -9,7 +9,7 @@
  *
  * The render runs through a programmatic Vite SSR server bound to the
  * CONSUMER's own `vite.config` — so module resolution is identical to
- * the app's real build (workspace `bun` condition, app aliases,
+ * the app's real build (source of linked packages, app aliases,
  * app-local relative imports, whatever). Parity with the runtime-mounted
  * class is then guaranteed BY CONSTRUCTION: it is literally the same
  * `renderToString` + `@pyreon/styler` code path the client uses, and

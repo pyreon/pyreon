@@ -90,12 +90,17 @@ export async function createModuleLoader(
     ssrLoadModule: (url: string) => Promise<Record<string, unknown>>
     close: () => Promise<void>
   }
-  type CreateServer = (config: Record<string, unknown>) => Promise<ViteServer>
+  type Environment = { config: unknown }
+  type ViteModule = {
+    createServer: (config: Record<string, unknown>) => Promise<ViteServer>
+    createIdResolver: (config: unknown) => (environment: Environment, id: string, importer?: string) => Promise<string | undefined>
+  }
 
-  let createServer: CreateServer
+  let createServer: ViteModule['createServer']
+  let createIdResolver: ViteModule['createIdResolver']
   let plugin: unknown
   try {
-    createServer = ((await import('vite')) as unknown as { createServer: CreateServer }).createServer
+    ;({ createServer, createIdResolver } = (await import('vite')) as unknown as ViteModule)
     const mod = (await import('@pyreon/vite-plugin')) as unknown as {
       default?: (o?: unknown) => unknown
       pyreon?: (o?: unknown) => unknown
@@ -170,6 +175,21 @@ export async function createModuleLoader(
         }
       : undefined
 
+  // Node takes the built files of `@pyreon/*`, and this process holds them already. The Pyreon plugin reads a package that is
+  // linked from a workspace from its source, which would be a second copy of the framework, so this answers before it. Under
+  // Bun both take the source.
+  let asHost: ReturnType<ViteModule['createIdResolver']> | undefined
+  const hostCopy = {
+    name: 'atlas:host-copy',
+    enforce: 'pre' as const,
+    resolveId(this: { environment: Environment }, id: string, importer?: string): Promise<string | undefined> | undefined {
+      if (!id.startsWith('@pyreon/')) return undefined
+      asHost ??= createIdResolver(this.environment.config)
+
+      return asHost(this.environment, id, importer)
+    },
+  }
+
   const server = await createServer({
     root,
     configFile: false,
@@ -230,7 +250,7 @@ export async function createModuleLoader(
     //      a `bun` export resolves exactly as before.
     // The workspace resolver is `enforce: 'pre'`, so it answers before Vite's
     // own resolution reaches `node_modules` and finds nothing.
-    plugins: workspaceResolver ? [workspaceResolver, plugin] : [plugin],
+    plugins: [workspaceResolver, isBun ? undefined : hostCopy, plugin],
   })
 
   return {

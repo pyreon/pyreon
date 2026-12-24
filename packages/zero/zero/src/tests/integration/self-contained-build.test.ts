@@ -5,7 +5,7 @@
  * http, called by the rule of Vercel's launcher, in a process of its own.
  */
 import { execFile } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -85,7 +85,7 @@ function write(root: string, files: Record<string, string>): void {
 /** What the last build said in `logger.warn`. */
 let warnings: string[] = []
 
-/** `files` lie beside `src/routes`. */
+/** `files` lie beside `src/routes`. A package in `packages` is linked into `node_modules`, as a workspace does it. */
 async function buildApp(
   name: string,
   adapter: Adapter,
@@ -100,6 +100,11 @@ async function buildApp(
   write(join(root, 'src/routes'), routes)
   write(join(root, 'node_modules'), PACKAGES)
   write(root, files)
+  for (const pkg of ['built', 'unbuilt']) {
+    if (!files[`packages/${pkg}/package.json`]) continue
+    mkdirSync(join(root, 'node_modules/@acme'), { recursive: true })
+    symlinkSync(join(root, 'packages', pkg), join(root, 'node_modules/@acme', pkg), 'dir')
+  }
   // Mode 'auto' reads the routes of the working directory when the plugin is made.
   const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
   const zero = zeroPlugin({ mode, adapter })
@@ -223,11 +228,56 @@ it('a static import that a package makes and that is not there: the build names 
   expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'ERR_MODULE_NOT_FOUND']])
 }, 120_000)
 
+it('a file that a package lacks, and a native package: the build names both, and proposes to install neither', async () => {
+  const files = {
+    'node_modules/torn-lib/package.json': '{ "name": "torn-lib", "version": "1.0.0", "type": "module", "exports": "./index.js" }',
+    'node_modules/torn-lib/index.js': `export const parts = () => Promise.allSettled([import('./torn.js'), import('./image.js')])`,
+    'node_modules/torn-lib/torn.js': `import './gone.js'`,
+    'node_modules/torn-lib/image.js': `import sharp from 'sharp'\nexport default sharp`,
+  }
+  const index = page('return { text: String((await parts()).length) }', `import { parts } from 'torn-lib'`)
+  const own = page('return { text: typeof sharp }', `import sharp from 'sharp'`)
+  await buildApp('torn', vercelAdapter(), 'ssr', { 'index.tsx': index, 'image.tsx': own }, files)
+  expect(warnings.filter((text) => text.includes('[Pyreon]')).sort()).toEqual([
+    expect.stringMatching(/"torn-lib" imports "\.\/gone\.js".*loads .*\/torn-lib\/torn\.js\.$/),
+    expect.stringMatching(/"torn-lib" imports "sharp", a native package.*loads .*\/torn-lib\/image\.js/),
+    expect.stringMatching(/Your app imports "sharp", a native package.*loads .*\/src\/routes\/image\.tsx/),
+  ])
+}, 120_000)
+
 it('a server that runs beside its node_modules imports the packages from there', async () => {
   const root = await buildApp('node', nodeAdapter(), 'ssr', { 'index.tsx': HOME })
   const files = readdirSync(join(root, 'dist/server'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.js'))
   const code = files.map((file) => readFileSync(join(root, 'dist/server', file), 'utf8')).join('\n')
   expect(code).toMatch(/from\s*["']esm-lib["']/)
+}, 120_000)
+
+/** The packages of the user's own workspace: the source under `bun`, and built files of an older state, or none. */
+const WORKSPACE: Record<string, string> = Object.fromEntries(
+  ['built', 'unbuilt'].flatMap((name) => [
+    [`packages/${name}/package.json`, `{ "name": "@acme/${name}", "version": "1.0.0", "type": "module", "exports": { "bun": "./src/index.ts", "import": "./dist/index.js" } }`],
+    [`packages/${name}/src/index.ts`, `export const text: string = 'acme ${name} from src'\n`],
+  ]),
+)
+
+WORKSPACE['packages/built/dist/index.js'] = `export const text = 'acme built from dist'\n`
+WORKSPACE['src/entry-client.ts'] = `import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n`
+
+it.each([
+  ['node', nodeAdapter()],
+  ['netlify', netlifyAdapter()],
+  ['cloudflare', cloudflareAdapter()],
+  ['vercel', vercelAdapter()],
+  ['vercel, at the edge', vercelAdapter({ runtime: 'edge' })],
+])('%s: a package linked from a workspace gives its source to the browser and to the server', async (name, adapter) => {
+  const index = `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'\nexport default () => <h1>{a + ', ' + b}</h1>\n`
+  const root = await buildApp(`workspace-${name.replaceAll(/\W+/g, '-')}`, adapter, 'ssr', { 'index.tsx': index }, WORKSPACE)
+  const scripts = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => /^(?:dist|\.vercel).*\.js$/.test(file))
+  const textsIn = (files: string[]) => [...new Set(files.flatMap((file) => readFileSync(join(root, file), 'utf8').match(/acme \w+ from \w+/g) ?? []))].sort()
+  const isServer = (file: string) => /server|functions/.test(file)
+  const source = ['acme built from src', 'acme unbuilt from src']
+  expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(source)
+  expect(textsIn(scripts.filter(isServer))).toEqual(source)
 }, 120_000)
 
 // pnpm keeps the packages that `@pyreon/part` uses beside it. The server cannot
@@ -236,6 +286,7 @@ it.each([
   ['node', nodeAdapter(), 'node'],
   ['netlify', netlifyAdapter(), 'node'],
   ['cloudflare', cloudflareAdapter(), 'worker'],
+  ['own worker', { name: 'own', capabilities: { edgeRoutes: 'native' }, build: async () => {} } satisfies Adapter, 'worker'],
   ['bun', bunAdapter(), 'bun'],
 ])('the %s server holds the build for its runtime of a package that only another package finds', async (name, adapter, runtime) => {
   const store = 'node_modules/.pnpm/@pyreon+part@1.0.0/node_modules'
@@ -247,7 +298,7 @@ it.each([
     if (file.startsWith('many-lib/')) files[`${store}/${file.replace('many-lib', 'deep-lib')}`] = text.replace('many-lib', 'deep-lib')
   }
   const index = page('return { text: build }', `import { build } from '../../${store}/@pyreon/part/index.js'`)
-  const root = await buildApp(`store-${name}`, adapter, 'ssr', { 'index.tsx': index }, files)
+  const root = await buildApp(`store-${name.replace(' ', '-')}`, adapter, 'ssr', { 'index.tsx': index }, files)
   const server = readdirSync(join(root, 'dist'), { recursive: true, encoding: 'utf8' }).filter((file) => /server.*\.js$/.test(file))
   const builds = server.flatMap((file) => readFileSync(join(root, 'dist', file), 'utf8').match(/build for \w+/g) ?? [])
   expect([...new Set(builds)]).toEqual([`build for ${runtime}`])

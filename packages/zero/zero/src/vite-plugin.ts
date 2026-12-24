@@ -935,8 +935,8 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 
 		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
-			// The "bun" export condition points to TS source — esbuild's
-			// dep optimizer would compile them with the wrong JSX runtime.
+			// A linked one is read from its TS source — esbuild's dep optimizer
+			// would compile that with the wrong JSX runtime.
 			const cwd = viteUserConfig.root ?? process.cwd()
 			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(cwd)
 
@@ -974,18 +974,6 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			assertPublicEnv(config.env, publicEnvVars, configEnv?.command)
 
 			return {
-				resolve: {
-					conditions: ['bun'],
-				},
-				// Vite's SSR module graph has its own resolver that defaults to the
-				// "node" condition — which would pick the built `lib/index.js` for
-				// every `@pyreon/*` package and bypass workspace source edits. Mirror
-				// the client-side "bun" condition so dev SSR uses `src/`.
-				ssr: {
-					resolve: {
-						conditions: ['bun'],
-					},
-				},
 				optimizeDeps: {
 					exclude: pyreonExclude,
 				},
