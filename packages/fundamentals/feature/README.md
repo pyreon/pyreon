@@ -165,7 +165,7 @@ update({ id: user.id, data: { active: !user.active } })
 
 ## `reference(feature)`
 
-Foreign-key field for cross-feature relationships. Returns a Zod-compatible schema that validates as `string | number` and carries metadata about the referenced feature for form dropdowns and table links.
+Foreign-key field for cross-feature relationships: a schema for a `string | number` that goes into an object schema of Zod (3 and 4), Valibot or ArkType. With Zod, `fields` names the other feature, for form dropdowns and table links. Wrap it with your library to make it optional: `z.optional(reference(users))`. Zod 3 accepts it too, but its types ask for the methods of its own class: write `reference(users) as unknown as z.ZodType<string | number>` there.
 
 ```tsx
 const users = defineFeature({
@@ -278,8 +278,9 @@ isError() && (
 - **`api` is a string base path**, not an object. RESTful URLs are derived: `GET /api`, `GET /api/:id`, `POST /api`, `PUT /api/:id`, `DELETE /api/:id`, `GET /api?q=…`.
 - **`useUpdate` does optimistic updates with rollback** — the cache reflects the new value immediately and rolls back on error. Useful by default; if you don't want this, write the mutation manually via `useMutation`.
 - **`useForm({ mode: 'edit', id })` triggers a fetch** — `record.pending` (and `pending`) is `true` while loading; submitting is refused until it lands. Skip the `id` (or pass `mode: 'create'`) to use the form for creation.
-- **`reference(feature)` is a Zod-shaped schema** — it returns `string | number` runtime-validated values. Pass any `{ name: string }` (a Feature is one) — the metadata flows into the generated form / table renderers.
-- **Auto-generated `initialValues` use type defaults** — `string → ''`, `number → 0`, `boolean → false`, `enum → first value`. Override via `initialValues` if your schema has non-default defaults.
+- **A create form leaves out `id`** — the server makes it, so the form neither asks for it nor sends it, whatever rule the schema has. Set it with `initialValues` or `setFieldValue`, or put an input for it on the page, to send your own; then the rule applies. With Valibot or ArkType, a rule over several fields may wait for a valid `id`: give such a feature a schema with an optional `id`.
+- **`reference(feature)` takes any `{ name: string }`** (a Feature is one). It checks for a string or a number, not whether the record exists.
+- **Auto-generated `initialValues` use type defaults** — `string → ''`, `number → 0`, `boolean → false`, `enum → first value`, `date` and `id` → `undefined`. A `.default(…)` in the schema wins; `initialValues` wins over both.
 
 ## Documentation
 

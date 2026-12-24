@@ -4316,3 +4316,37 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [A create form sends no blank `id`](#a-create-form-sends-no-blank-id) | feature | by hand |
+| [A refused field that is not on the page sets `form.error()`](#a-refused-field-that-is-not-on-the-page-sets-formerror) | form | by hand |
+
+### `@pyreon/feature` in 0.61
+
+#### A create form sends no blank `id`
+
+`useForm()` of a feature leaves the `id` of a new record out, also in `form.values()`. Before, it was sent as `id: ''`, and a schema with `id: z.uuid()` refused the form.
+
+- Remove workarounds such as `form.fields.id.disabled.set(true)` or `z.uuid().or(z.literal(''))`.
+- If your server needs the key in the body, send it: `useForm({ initialValues: { id: crypto.randomUUID() } })`.
+
+### `@pyreon/form` in 0.61
+
+#### A refused field that is not on the page sets `form.error()`
+
+If the schema refuses a field that has neither an input nor a place for its error, the form now says so: `form.error()` is set, and `formMessage(form, failed)` returns your text. Before, the button did nothing. In development, the console names the field.
+
+A form that shows the error of such a field only through `form.errors()` now shows both messages. Bind the element with `errorProps()`, and only the error of the field is left:
+
+```tsx
+// before
+<p>{() => form.errors().tags}</p>
+
+// after
+<p {...form.errorProps('tags')}>{() => form.errors().tags}</p>
+```
