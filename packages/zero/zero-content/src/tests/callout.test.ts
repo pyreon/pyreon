@@ -104,15 +104,12 @@ body
     expect(code).toContain('title="attr"')
   })
 
-  it('escapes < and > in the title attribute (XSS-safety)', async () => {
-    // remark-directive's attribute syntax. The escapeAttr helper
-    // converts <, > to entities so the emitted JSX never has
-    // un-escaped tags inside the attribute literal.
-    const md = `:::tip{title="A<B>C"}
+  it('a title with <, > and quotes stays one attribute', async () => {
+    const md = `:::tip{title='A<B>C "d"'}
 body
 :::`
     const code = await out(md)
-    expect(code).toContain('<Callout type="tip" title="A&lt;B&gt;C">')
+    expect(code).toContain('<Callout type="tip" title={"A<B>C \\"d\\""}>')
   })
 
   it('leaves unknown directive names (passed to codegroup or skipped)', async () => {
