@@ -510,3 +510,39 @@ jobs:
             exit 0
           fi
           exit "$CODE"
+
+  # Every platform package is out, so the JavaScript packages may follow
+  # (`scripts/release.ts` publishes nothing before that). Usually the Release
+  # run is still waiting for them and goes on by itself. If it gave up, this
+  # starts it again: a run whose macOS job had to be repeated an hour later must
+  # not leave the version unpublished.
+  continue-release:
+    name: Continue the release
+    needs: [publish, publish-macos]
+    runs-on: ubuntu-latest
+    # Longer than `release.ts` waits for these packages, and the build before.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Start the Release workflow when no run publishes the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A Release run under way publishes the version, or it stopped waiting a
+        # moment ago. So look until the version is on npm or no run is left.
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/package.json)
+          until curl -sf -o /dev/null --max-time 20 "https://registry.npmjs.org/@pyreon%2Fcompiler/$VERSION"; do
+            RUNNING=$(gh run list --workflow release.yml --branch main --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length') || RUNNING='no answer'
+            if [ "$RUNNING" = 0 ]; then
+              gh workflow run release.yml --ref main
+              echo "::notice title=Release started again::All platform packages of $VERSION are on npm."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "@pyreon/compiler@$VERSION is on npm"
