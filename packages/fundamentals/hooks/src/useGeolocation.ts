@@ -36,7 +36,8 @@
 // null reads as empty on all three targets (the native emit wraps the optional
 // interpolation; a raw one would print `Optional(37.3349)` on Swift).
 
-import { batch, signal } from '@pyreon/reactivity'
+import { batch, runUntracked, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
@@ -104,6 +105,10 @@ export interface UseGeolocationResult {
  * ```
  */
 export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocationResult {
+  return _lasting(useGeolocation, options, makeGeolocation)
+}
+
+function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult {
   const latitude = signal<number | null>(null)
   const longitude = signal<number | null>(null)
   const accuracy = signal<number | null>(null)
@@ -152,6 +157,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
       tracking.set(true)
       error.set(undefined)
     })
+    const { enableHighAccuracy = false, timeout = 10_000, maximumAge = 0 } = runUntracked(now)
     watchId = navigator.geolocation.watchPosition(
       (pos) => {
         // ONE fix must be ONE reactive update. Four bare `.set()` calls would
@@ -183,11 +189,7 @@ export function useGeolocation(options: UseGeolocationOptions = {}): UseGeolocat
           watchId = undefined
         }
       },
-      {
-        enableHighAccuracy: options.enableHighAccuracy ?? false,
-        timeout: options.timeout ?? 10_000,
-        maximumAge: options.maximumAge ?? 0,
-      },
+      { enableHighAccuracy, timeout, maximumAge },
     )
   }
 

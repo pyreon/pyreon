@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isServer, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export type BreakpointMap = Record<string, number>
 
@@ -28,6 +29,10 @@ function getActive(bps: [string, number][]): string {
  * Return the currently active breakpoint name as a reactive signal.
  */
 export function useBreakpoint(breakpoints: BreakpointMap = defaultBreakpoints): () => string {
+  return _lasting(useBreakpoint, null, () => makeBreakpoint(breakpoints))
+}
+
+function makeBreakpoint(breakpoints: BreakpointMap): () => string {
   // Build the [name, min] tuples directly from a for-in scan instead of
   // `Object.entries(...).sort(...)`. Skips the intermediate entries
   // tuple-array allocation. Fires once per useBreakpoint call (per

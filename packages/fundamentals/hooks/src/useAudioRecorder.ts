@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
@@ -51,6 +52,10 @@ export type AudioRecorderControls = {
  * ```
  */
 export function useAudioRecorder(): AudioRecorderControls {
+  return _lasting(useAudioRecorder, null, makeAudioRecorder)
+}
+
+function makeAudioRecorder(): AudioRecorderControls {
   const recording = signal(false)
   const error = signal('')
 

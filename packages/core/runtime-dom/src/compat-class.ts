@@ -18,6 +18,7 @@ import {
   useImperativeHandle,
 } from './compat-hooks'
 import { type CompatEffect, type CompatInstance, endEffect, LAYOUT } from './compat-instance'
+import { keep } from './compat-run'
 import { noop } from './mount'
 
 type Any = Record<string, unknown>
@@ -50,7 +51,7 @@ type Instance = Component<Props, Any>
 
 /** Make the instance of the class that stands at `x`. */
 function create(type: ComponentClass, x: CompatInstance, props: Props, context: unknown): Instance {
-  const c = new type(props, context)
+  const c = keep(x, {}, () => new type(props, context))
   c._x = x
   x.hooks.push(c)
   const end: CompatEffect = { when: LAYOUT, fn: noop, owner: x, cleanup: () => c.componentWillUnmount?.() }
@@ -88,7 +89,7 @@ function classBody(type: ComponentClass): (props: Props) => VNodeChild {
     const { props: oldProps, state: oldState } = c
     // The old methods run only in a class that has none of the new ones.
     const isOld = !type.getDerivedStateFromProps && !c.getSnapshotBeforeUpdate
-    if (isOld && !kept) call(c, 'componentWillMount')
+    if (isOld && !kept) keep(x, {}, () => call(c, 'componentWillMount'))
     if (isOld && kept && c._given !== x.props) call(c, 'componentWillReceiveProps', props, context)
     const state = takeState(type, c, props)
     // What these methods set is part of this render.

@@ -60,6 +60,7 @@
 //     carrying a number here would diverge from what native can render.
 
 import { batch, signal, type Signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** An in-app product — id + display name + pre-formatted localized price. */
 export interface PyreonProduct {
@@ -343,6 +344,10 @@ function createTransitions({ products, owned, purchasing, error }: PaymentSignal
  * `usePayments` story. See the header for the exact native mirror contract.
  */
 export function usePayments(): UsePaymentsResult {
+  return _lasting(usePayments, null, makePayments)
+}
+
+function makePayments(): UsePaymentsResult {
   const signals: PaymentSignals = {
     products: signal<PyreonProduct[]>([]),
     owned: signal<ReadonlySet<string>>(new Set()),

@@ -664,6 +664,6 @@ export function createComputed<T>(
   if (process.env.NODE_ENV !== 'production') devRegister(read, recompute, dev)
 
   _requestComputeds()?.created(read as ComputedFn<unknown>)
-  _ownerScope()?.add({ dispose: read.dispose })
+  _ownerScope()?.add({ dispose: read.dispose }, true)
   return read as unknown as Computed<T>
 }

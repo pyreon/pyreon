@@ -57,6 +57,7 @@ import {
 } from '@pyreon/runtime-dom'
 import { capturing, type ErrorCapturedHook, guarded, guardedHook, raise } from './errors'
 import { getCurrentCtx, getHookIndex, type RenderContext, runPart, toCompatComponent } from './jsx-runtime'
+import { ignoringOwnWrites } from './own-writes'
 import {
   normalizeProps,
   type PropDeclarations,
@@ -829,7 +830,7 @@ function _watchSingle<T>(
       if (running) return
       running = true
       try {
-        const newValue = getter()
+        const newValue = ignoringOwnWrites(getter)
         if (skipFirstRun) {
           skipFirstRun = false
         } else if (initialized) {
@@ -875,7 +876,7 @@ function _watchSingle<T>(
     if (running) return
     running = true
     try {
-      const newValue = getter()
+      const newValue = ignoringOwnWrites(getter)
       if (skipFirstRun) {
         skipFirstRun = false
       } else if (initialized) {
@@ -930,8 +931,10 @@ function _watchEffect(fn: (onCleanup: (fn: () => void) => void) => void): () => 
     if (running) return
     running = true
     try {
-      runCleanup()
-      run(onCleanup)
+      ignoringOwnWrites(() => {
+        runCleanup()
+        run(onCleanup)
+      })
     } finally {
       running = false
     }

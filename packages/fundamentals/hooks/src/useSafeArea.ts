@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -41,6 +42,10 @@ const ZERO: SafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 }
  * ```
  */
 export function useSafeArea(): () => SafeAreaInsets {
+  return _lasting(useSafeArea, null, makeSafeArea)
+}
+
+function makeSafeArea(): () => SafeAreaInsets {
   const insets = signal<SafeAreaInsets>(ZERO)
 
   if (isClient) {

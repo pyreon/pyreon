@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface WindowSize {
   width: number
@@ -16,6 +17,10 @@ export interface UseWindowResizeOptions {
  * Fires once after resize stops — guarantees the final dimensions.
  */
 export function useWindowResize({ debounceMs = 200 }: UseWindowResizeOptions = {}): () => WindowSize {
+  return _lasting(useWindowResize, debounceMs, makeWindowResize)
+}
+
+function makeWindowResize(debounceMs: () => number): () => WindowSize {
   const size = signal<WindowSize>({
     width: isClient ? window.innerWidth : 0,
     height: isClient ? window.innerHeight : 0,
@@ -32,7 +37,7 @@ export function useWindowResize({ debounceMs = 200 }: UseWindowResizeOptions = {
       timer = setTimeout(() => {
         timer = undefined
         size.set({ width: window.innerWidth, height: window.innerHeight })
-      }, debounceMs)
+      }, debounceMs())
     }
     window.addEventListener('resize', onResize)
     return () => {

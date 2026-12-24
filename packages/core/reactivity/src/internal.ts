@@ -61,6 +61,7 @@ export {
   _devOwner,
   _disposeAll,
   _hasRequestOwnerReader,
+  _lasting,
   _onRequestOwnerReader,
   _ownerScope,
   _ownRequestSource,
@@ -76,7 +77,17 @@ export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './requ
 export { _isPlainRecord } from './mergeable'
 export { _directRunner } from './direct'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
-export { _closeBatch, _contentOwner, _failBatch, _openBatch, _ownContent, _waits, type QueuedEffect } from './batch'
+export {
+  _closeBatch,
+  _contentOwner,
+  _failBatch,
+  _muteRunner,
+  _openBatch,
+  _ownContent,
+  _restoreRunner,
+  _waits,
+  type QueuedEffect,
+} from './batch'
 export {
   _hasSubscribers,
   _resumeSoleSubscriber,

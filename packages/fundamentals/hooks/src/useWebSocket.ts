@@ -44,6 +44,7 @@
 //     and keep its own bounded history.
 
 import { batch, isServer, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /** Live socket handle. Mirrors the native `PyreonWebSocket` container. */
@@ -85,121 +86,123 @@ export function useWebSocket(
   url: string,
   options: UseWebSocketOptions = {},
 ): UseWebSocketResult {
-  const lastMessage = signal<string | null>(null)
-  const messages = signal<string[]>([])
-  const isConnected = signal(false)
-  const error = signal<string | undefined>(undefined)
+  return _lasting(`useWebSocket ${url}`, null, () => {
+    const lastMessage = signal<string | null>(null)
+    const messages = signal<string[]>([])
+    const isConnected = signal(false)
+    const error = signal<string | undefined>(undefined)
 
-  // Lifecycle flag, deliberately SEPARATE from `isConnected` — the same split
-  // the Swift container makes between `_connected` and `isConnected`. After a
-  // failure the socket is dead (`isConnected()` is `false`) but the lifecycle is
-  // still open until `close()` cleans up, so guarding `connect` on the
-  // reactive flag would allow a double-open.
-  let open = false
-  let sock: WebSocket | null = null
+    // Lifecycle flag, deliberately SEPARATE from `isConnected` — the same split
+    // the Swift container makes between `_connected` and `isConnected`. After a
+    // failure the socket is dead (`isConnected()` is `false`) but the lifecycle is
+    // still open until `close()` cleans up, so guarding `connect` on the
+    // reactive flag would allow a double-open.
+    let open = false
+    let sock: WebSocket | null = null
 
-  const connect = (): void => {
-    // No WebSocket during SSR, and none in a runtime without it. Silent no-op
-    // rather than a throw: a component that renders on the server and connects
-    // on the client is the normal case, not an error.
-    if (isServer || typeof WebSocket === 'undefined') return
-    if (open) return
-    open = true
-    let ws: WebSocket
-    try {
-      ws = new WebSocket(url)
-    } catch (cause) {
-      // An invalid URL throws SYNCHRONOUSLY from the constructor rather than
-      // firing onerror, so without this the failure would escape the hook and
-      // leave `open` stuck true — no further connect would ever be attempted.
-      open = false
-      error.set(`[Pyreon] useWebSocket: could not open "${url}": ${String(cause)}`)
-      return
-    }
-    sock = ws
-    ws.onopen = () => {
-      batch(() => {
-        isConnected.set(true)
-        error.set(undefined) // cleared on open, matching Swift's `opened()`
-      })
-    }
-    ws.onmessage = (event: MessageEvent) => {
-      // Text frames only — see the header note. A Blob/ArrayBuffer payload is
-      // dropped rather than coerced, because the native half can only ever
-      // deliver a String and a coerced "[object Blob]" would be a target
-      // difference disguised as data.
-      if (typeof event.data !== 'string') return
-      const text = event.data
-      batch(() => {
-        lastMessage.set(text)
-        const next = [...messages.peek(), text]
-        const max = options.maxMessages
-        messages.set(max !== undefined && next.length > max ? next.slice(next.length - max) : next)
-      })
-    }
-    ws.onerror = () => {
-      // The browser deliberately withholds error detail (it is a
-      // cross-origin-information leak), so there is nothing more specific to
-      // report here than that the socket failed.
-      batch(() => {
+    const connect = (): void => {
+      // No WebSocket during SSR, and none in a runtime without it. Silent no-op
+      // rather than a throw: a component that renders on the server and connects
+      // on the client is the normal case, not an error.
+      if (isServer || typeof WebSocket === 'undefined') return
+      if (open) return
+      open = true
+      let ws: WebSocket
+      try {
+        ws = new WebSocket(url)
+      } catch (cause) {
+        // An invalid URL throws SYNCHRONOUSLY from the constructor rather than
+        // firing onerror, so without this the failure would escape the hook and
+        // leave `open` stuck true — no further connect would ever be attempted.
+        open = false
+        error.set(`[Pyreon] useWebSocket: could not open "${url}": ${String(cause)}`)
+        return
+      }
+      sock = ws
+      ws.onopen = () => {
+        batch(() => {
+          isConnected.set(true)
+          error.set(undefined) // cleared on open, matching Swift's `opened()`
+        })
+      }
+      ws.onmessage = (event: MessageEvent) => {
+        // Text frames only — see the header note. A Blob/ArrayBuffer payload is
+        // dropped rather than coerced, because the native half can only ever
+        // deliver a String and a coerced "[object Blob]" would be a target
+        // difference disguised as data.
+        if (typeof event.data !== 'string') return
+        const text = event.data
+        batch(() => {
+          lastMessage.set(text)
+          const next = [...messages.peek(), text]
+          const max = options.maxMessages
+          messages.set(max !== undefined && next.length > max ? next.slice(next.length - max) : next)
+        })
+      }
+      ws.onerror = () => {
+        // The browser deliberately withholds error detail (it is a
+        // cross-origin-information leak), so there is nothing more specific to
+        // report here than that the socket failed.
+        batch(() => {
+          isConnected.set(false)
+          error.set(`[Pyreon] useWebSocket: connection to "${url}" failed`)
+        })
+      }
+      ws.onclose = () => {
+        open = false
+        sock = null
         isConnected.set(false)
-        error.set(`[Pyreon] useWebSocket: connection to "${url}" failed`)
-      })
+      }
     }
-    ws.onclose = () => {
+
+    const send = (text: string): void => {
+      // `readyState` rather than the reactive flag: a frame sent between
+      // construction and `onopen` would throw InvalidStateError, and the native
+      // `send` is a documented no-op when not connected.
+      // `sock.OPEN`, not the global `WebSocket.OPEN`: the constant lives on the
+      // prototype of every instance, so this touches no browser global and is
+      // SSR-safe by construction rather than by short-circuit ordering.
+      if (sock === null || sock.readyState !== sock.OPEN) return
+      sock.send(text)
+    }
+
+    const close = (): void => {
+      if (!open) return
       open = false
+      const ws = sock
       sock = null
+      /* v8 ignore next — the null arm is unreachable through the public API:
+         `open` is only true between `connect()` assigning `sock` and either this
+         close or the server-initiated `onclose`, both of which reset `open`
+         first, and a throwing constructor resets `open` without ever setting
+         `sock`. It stays as a guard because the invariant is maintained by three
+         separate assignments. */
+      if (ws !== null) {
+        // Drop the handlers BEFORE closing. A frame already queued can otherwise
+        // arrive between close() and teardown and write into a disposed
+        // component's signals.
+        ws.onopen = null
+        ws.onmessage = null
+        ws.onerror = null
+        ws.onclose = null
+        ws.close()
+      }
       isConnected.set(false)
     }
-  }
 
-  const send = (text: string): void => {
-    // `readyState` rather than the reactive flag: a frame sent between
-    // construction and `onopen` would throw InvalidStateError, and the native
-    // `send` is a documented no-op when not connected.
-    // `sock.OPEN`, not the global `WebSocket.OPEN`: the constant lives on the
-    // prototype of every instance, so this touches no browser global and is
-    // SSR-safe by construction rather than by short-circuit ordering.
-    if (sock === null || sock.readyState !== sock.OPEN) return
-    sock.send(text)
-  }
+    if (options.autoConnect !== false) connect()
+    // Sockets are the textbook leak: without this, a closed component keeps a
+    // live connection and its handlers keep writing to signals nothing reads.
+    onHookCleanup(close)
 
-  const close = (): void => {
-    if (!open) return
-    open = false
-    const ws = sock
-    sock = null
-    /* v8 ignore next — the null arm is unreachable through the public API:
-       `open` is only true between `connect()` assigning `sock` and either this
-       close or the server-initiated `onclose`, both of which reset `open`
-       first, and a throwing constructor resets `open` without ever setting
-       `sock`. It stays as a guard because the invariant is maintained by three
-       separate assignments. */
-    if (ws !== null) {
-      // Drop the handlers BEFORE closing. A frame already queued can otherwise
-      // arrive between close() and teardown and write into a disposed
-      // component's signals.
-      ws.onopen = null
-      ws.onmessage = null
-      ws.onerror = null
-      ws.onclose = null
-      ws.close()
+    return {
+      lastMessage,
+      messages,
+      isConnected,
+      error,
+      connect,
+      send,
+      close,
     }
-    isConnected.set(false)
-  }
-
-  if (options.autoConnect !== false) connect()
-  // Sockets are the textbook leak: without this, a closed component keeps a
-  // live connection and its handlers keep writing to signals nothing reads.
-  onHookCleanup(close)
-
-  return {
-    lastMessage,
-    messages,
-    isConnected,
-    error,
-    connect,
-    send,
-    close,
-  }
+  })
 }

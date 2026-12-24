@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isServer, watch } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseInertOthersOptions {
   /**
@@ -162,31 +163,38 @@ export function useInertOthers(
     opts = { enabled: options }
   }
 
-  const rawActive = opts.enabled
-  const isActive: () => boolean =
-    rawActive === undefined
-      ? () => true
-      : typeof rawActive === 'function'
-        ? rawActive
-        : () => rawActive
+  _lasting(useInertOthers, { getEl, opts }, (now) => {
+    let held: HTMLElement | null = null
+    let targets: HTMLElement[] = []
+    const hold = (el: HTMLElement | null): void => {
+      // The same element again keeps what it holds: a dialog that opened meanwhile, further out in the page, stays usable.
+      if (el === held) return
+      held = el
+      const last = targets
+      targets = el ? collectOthers(el) : []
+      acquireInert(targets)
+      releaseInert(last)
+    }
 
-  onMount(() => {
-    // The watch source combines arming + element identity, so flipping
-    // `enabled` OR the element mounting/unmounting (signal-backed ref) both
-    // re-run the application. The callback returns its release as the watch
-    // cleanup — `watch` runs it before the next application and on stop.
-    const stop = watch(
-      () => (isActive() ? getEl() : null),
-      (el) => {
-        if (!el) return
-        const targets = collectOthers(el)
-        acquireInert(targets)
-        return () => releaseInert(targets)
-      },
-      { immediate: true },
-    )
+    onMount(() => {
+      // Arming + element identity together, so flipping `enabled` OR the
+      // element mounting/unmounting (signal-backed ref) both apply it anew.
+      const stop = watch(
+        () => {
+          const { getEl: element, opts: { enabled = true } } = now()
+          const armed = typeof enabled === 'function' ? enabled() : enabled
 
-    return stop
+          return armed ? element() : null
+        },
+        hold,
+        { immediate: true },
+      )
+
+      return () => {
+        stop()
+        hold(null)
+      }
+    })
   })
 }
 

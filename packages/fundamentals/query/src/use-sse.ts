@@ -1,7 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, isServer, signal } from '@pyreon/reactivity'
-import { _holdsUntil } from '@pyreon/reactivity/internal'
+import { batch, effect, isClient, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _holdsUntil, _lasting } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -108,6 +108,11 @@ export interface UseSSEResult<T> {
  * ```
  */
 export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
+  return _lasting(useSSE, options, makeSSE<T>)
+}
+
+function makeSSE<T>(now: () => UseSSEOptions<T>): UseSSEResult<T> {
+  const options = runUntracked(now)
   const queryClient = useQueryClient()
   const data = signal<T | undefined>(undefined)
   const status = signal<SSEStatus>('disconnected')
@@ -140,12 +145,15 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
     : null
 
   function getUrl(): string {
-    return typeof options.url === 'function' ? options.url() : options.url
+    const { url } = now()
+
+    return typeof url === 'function' ? url() : url
   }
 
   function isEnabled(): boolean {
-    if (options.enabled === undefined) return true
-    return typeof options.enabled === 'function' ? options.enabled() : options.enabled
+    const { enabled = true } = now()
+
+    return typeof enabled === 'function' ? enabled() : enabled
   }
 
   function handleMessage(event: MessageEvent): void {
@@ -156,7 +164,8 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
 
     let parsed: T
     try {
-      parsed = options.parse ? options.parse(event.data as string) : (event.data as T)
+      const last = now()
+      parsed = last.parse ? last.parse(event.data as string) : (event.data as T)
     } catch (err) {
       // A malformed payload is a real, observable failure: surface it on
       // `error()` (keeping the last good `data()`), instead of dropping it.
@@ -175,7 +184,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
     })
 
     try {
-      options.onMessage?.(parsed, queryClient)
+      now().onMessage?.(parsed, queryClient)
     } catch (err) {
       // A throwing handler must not take the stream down — but swallowing it
       // silently hides real bugs. Report it in dev.
@@ -218,7 +227,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
       error.set(event)
       readyState.set(es?.readyState ?? EventSource.CLOSED)
     })
-    options.onError?.(event)
+    now().onError?.(event)
 
     // EventSource auto-reconnects for transient errors, but if readyState is CLOSED
     // the browser has given up and we need to handle reconnection ourselves
@@ -271,7 +280,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
 
     try {
       es = new EventSource(getUrl(), {
-        withCredentials: options.withCredentials ?? false,
+        withCredentials: now().withCredentials ?? false,
       })
       readyState.set(EventSource.CONNECTING)
     } catch {
@@ -295,7 +304,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
         readyState.set(EventSource.OPEN)
         reconnectAttempts = 0
       })
-      options.onOpen?.(event)
+      now().onOpen?.(event)
     }
 
     attachListeners(es)
@@ -350,11 +359,16 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   // documented pattern) must NOT silently flip the stream back on
   // against their intent. Mirrors useSubscription. Use manualReconnect()
   // to resume after an explicit close.
+  let last = options
+  let url: string | undefined
+  let enabled: boolean | undefined
   effect(() => {
-    if (typeof options.url === 'function') options.url()
-    if (typeof options.enabled === 'function') options.enabled()
-
-    if (intentionalClose) return
+    const next = { options: now(), url: getUrl(), enabled: isEnabled() }
+    // The next run of a React component brings other options, often for the same connection.
+    const same = next.options !== last && next.url === url && next.enabled === enabled
+    last = next.options
+    ;({ url, enabled } = next)
+    if (same || intentionalClose) return
     reconnectAttempts = 0
     connect()
   })

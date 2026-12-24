@@ -149,6 +149,12 @@ The render takes the field away under the typing hand. After the first letter th
 
 ---
 
+### A hook of ours that holds something between two events, made without `_lasting()`
+
+A timer, a socket, a place in an order, or a signal that something outside writes. In the compat layers a body runs again and calls the hook again, so without it the debounced save is lost, the connection opens anew, and a signal written at mount (`useElementSize`) asks for the next run without end. Write `return _lasting(useThing, args, make)` (`@pyreon/reactivity/internal`): `make(now)` runs once per component, and `now()` is what the last run on the page gave. Read `now()` in an effect or a callback, never in an accessor that the body calls (each run gives new closures, so the body would ask for the next run each time), and compare before you act: a new getter is often the same element or address. `hooks/src/tests/body-runs-again.test.ts` walks every exported hook; one that holds nothing goes on its list.
+
+---
+
 ### A compat primitive that starts work in every run of the body
 
 A compat component's body runs again on every update, so a primitive that the original calls once has to keep what its first run made. solid-compat's `createResource` without a source function sent a request per run, and the answer asked for the next run, without end; `from()` subscribed per run. Make such a thing with `instanceSlot(ctx, create)`: one hook slot, its own effect scope, ended with the component. A microtask loop starves timers, so a test cannot time out of it: count with `renderCounter()` from `@pyreon/test-utils/render-counter`, which throws in the body. Tests: `solid-compat/src/tests/component-resource.test.ts`.

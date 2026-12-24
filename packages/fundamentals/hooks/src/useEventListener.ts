@@ -45,9 +45,12 @@ export function useEventListener<K extends keyof WindowEventMap>(
   // A boolean is `capture`, as for `addEventListener`.
   const { target, ...listener } = typeof options === 'boolean' ? { capture: options, target: undefined } : options
   let bound: EventTarget | null = null
+  // The browser takes the same function only once: two components that share a handler, or the next run of one body, would end
+  // each other's.
+  const own = (e: Event): void => handler(e as WindowEventMap[K])
   const bind = (el: EventTarget): void => {
     bound = el
-    el.addEventListener(event, handler as EventListener, listener)
+    el.addEventListener(event, own, listener)
   }
   const resolve = (): EventTarget | null | undefined =>
     typeof target === 'function' ? target() : target
@@ -75,7 +78,7 @@ export function useEventListener<K extends keyof WindowEventMap>(
   }
 
   onHookCleanup(() => {
-    bound?.removeEventListener(event, handler as EventListener, listener)
+    bound?.removeEventListener(event, own, listener)
     bound = null
   })
 }

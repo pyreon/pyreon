@@ -45,6 +45,7 @@
 //     `register` again; `stop` is safe when not started and safe twice.
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * A received push notification — title + body + string payload. Mirrors the
@@ -110,6 +111,10 @@ export interface UsePushResult {
  * `usePush` story. See the header for the exact native mirror contract.
  */
 export function usePush(): UsePushResult {
+  return _lasting(usePush, null, makePush)
+}
+
+function makePush(): UsePushResult {
   const token = signal<string | null>(null)
   const lastNotification = signal<PyreonPushNotification | null>(null)
   const notifications = signal<PyreonPushNotification[]>([])

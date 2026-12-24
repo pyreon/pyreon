@@ -277,8 +277,12 @@ export interface HeadEntry {
 export interface HeadContextValue {
   /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
   waits?: true | (() => void) | undefined
-  add(id: symbol, entry: HeadEntry): void
-  remove(id: symbol): void
+  /**
+   * `place` is @internal: entries with the same one stand together, where the first of them was added. A component whose body
+   * runs again gives the same one each time, so what it says does not move behind what the page inside it says.
+   */
+  add(id: symbol, entry: HeadEntry, place?: object): void
+  remove(id: symbol, place?: object): void
   /** Returns deduplicated tags — last-added entry wins per key */
   resolve(): HeadTag[]
   /** Returns the merged titleTemplate (last-added wins) */
@@ -325,7 +329,7 @@ function assignDocumentAttrs(target: Record<string, string>, source: Record<stri
 }
 
 export function createHeadContext(): HeadContextValue {
-  const map = new Map<symbol, HeadEntry>()
+  const places = new Map<object | symbol, Map<symbol, HeadEntry>>()
 
   // ── Cached resolve ───────────────────────────────────────────────────────
   let dirty = true
@@ -344,7 +348,7 @@ export function createHeadContext(): HeadContextValue {
     const htmlAttrs: Record<string, string> = {}
     const bodyAttrs: Record<string, string> = {}
 
-    for (const entry of map.values()) {
+    for (const entry of [...places.values()].flatMap((entries) => [...entries.values()])) {
       for (const tag of entry.tags) {
         if (tag.key) keyed.set(tag.key, tag)
         else unkeyed.push(tag)
@@ -361,12 +365,14 @@ export function createHeadContext(): HeadContextValue {
   }
 
   return {
-    add(id, entry) {
-      map.set(id, entry)
+    add(id, entry, place) {
+      const entries = places.get(place ?? id) ?? new Map<symbol, HeadEntry>()
+      places.set(place ?? id, entries.set(id, entry))
       dirty = true
     },
-    remove(id) {
-      map.delete(id)
+    remove(id, place) {
+      const entries = places.get(place ?? id)
+      if (entries?.delete(id) && !entries.size) places.delete(place ?? id)
       dirty = true
     },
     resolve() {

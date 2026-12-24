@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /** Which way round the display currently is. */
@@ -34,6 +35,10 @@ export type OrientationState = {
  * ```
  */
 export function useScreenOrientation(): OrientationState {
+  return _lasting(useScreenOrientation, null, makeScreenOrientation)
+}
+
+function makeScreenOrientation(): OrientationState {
   const read = (): { type: ScreenOrientation; angle: number } => {
     if (!isClient || typeof screen === 'undefined') {
       // SSR has no display. Portrait is the honest default: it is what a

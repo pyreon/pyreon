@@ -42,6 +42,8 @@ export class EffectScope {
    * retained) unless pinned, because a holder could still register into it.
    */
   _pinned = false
+  /** @internal Only the scope of a body that runs again has it: see {@link _lasting}. */
+  declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -86,8 +88,11 @@ export class EffectScope {
     return this._active
   }
 
-  /** Register an effect/computed to be disposed when this scope stops. */
-  add(e: { dispose(): void } | (() => void)): void {
+  /**
+   * Register an effect/computed to be disposed when this scope stops. A computed says so in the second argument: a scope of
+   * another kind can give it another owner (see `BodyScope` in `@pyreon/runtime-dom`).
+   */
+  add(e: { dispose(): void } | (() => void), _isComputed?: boolean): void {
     if (!this._active) {
       // A plain function is a cleanup, not a node: nothing is lost by running it.
       if (process.env.NODE_ENV !== 'production' && typeof e !== 'function') _stoppedAddHook?.(this)
@@ -249,6 +254,20 @@ export function getCurrentScope(): EffectScope | null {
 /** @internal The current scope WITHOUT pinning it — see `getCurrentScope`. */
 export function _currentScope(): EffectScope | null {
   return _sc.s
+}
+
+/**
+ * @internal The part of a hook that lasts as long as its component: a timer, a place in an order, a connection, what it found.
+ *
+ * The body of a component runs once, so `make` does too, and `now()` is what the hook got. A layer of React or Preact runs the
+ * body again with every state change. Then the part is made in the first run that calls `hook`, every run after it gets the same
+ * one, and it ends with the component or with the first run that does not call `hook`. `now()` is what the last run on the page
+ * has given to the hook, and tells an effect of the part when that changes. Two calls of one hook are told apart by their order.
+ */
+export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T): T {
+  const scope = _currentScope()
+
+  return scope?._last ? scope._last(hook, now, make) : make(() => now)
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────

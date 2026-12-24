@@ -46,7 +46,7 @@ A nullish handler is legal and ignored (`applyEventProp` in `runtime-dom/src/pro
 
 ### Pyreon-flavored helper components in compat-mode apps without `nativeCompat()`
 
-The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, and in React and Preact mode a wrapped body runs again when its parent renders again or a signal it reads changes. `onMount()` / `onUnmount()` / `effect()` begin and end with each run, and a signal made in the body starts over (`provide()` works).
+The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, and in React and Preact mode a wrapped body runs again when its parent renders again or a signal it reads changes. `onMount()` / `onUnmount()` / `effect()` begin and end with each run, and a signal made in the body starts over (`provide()` works); the hooks of `@pyreon/hooks` last (`_lasting`).
   - In Vue, Solid and Svelte mode every child is mounted again when its parent renders again, a marked one too (#5256): state that has to last belongs outside of the component.
   - Call `nativeCompat(MyHelper)` from `@pyreon/core` (`core/src/compat-marker.ts`) so compat runtimes route it through `h()`. Framework components (`RouterView`, `PyreonUI`, `FormProvider`, …) are already marked.
   - A test that renders once cannot see this; the compat runtime suite (`e2e/cpa-app-compat.spec.ts`, run by the `cpa-smoke-app-<x>-compat` cells of `scripts/scaffold-smoke.ts` against fresh `--compat` scaffolds) catches it.

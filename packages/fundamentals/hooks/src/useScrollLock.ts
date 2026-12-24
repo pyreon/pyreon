@@ -1,4 +1,5 @@
 import { lockScroll, onUnmount } from '@pyreon/core'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * Lock page scroll. Returns `lock` / `unlock` for this caller's one hold.
@@ -9,21 +10,23 @@ import { lockScroll, onUnmount } from '@pyreon/core'
  * the page's previous inline styles. Released automatically on unmount.
  */
 export function useScrollLock(): { lock: () => void; unlock: () => void } {
-  let release: (() => void) | null = null
+  return _lasting(useScrollLock, null, () => {
+    let release: (() => void) | null = null
 
-  const lock = () => {
-    if (release) return
-    release = lockScroll()
-  }
+    const lock = () => {
+      if (release) return
+      release = lockScroll()
+    }
 
-  const unlock = () => {
-    if (!release) return
-    const r = release
-    release = null
-    r()
-  }
+    const unlock = () => {
+      if (!release) return
+      const r = release
+      release = null
+      r()
+    }
 
-  onUnmount(unlock)
+    onUnmount(unlock)
 
-  return { lock, unlock }
+    return { lock, unlock }
+  })
 }

@@ -1,5 +1,5 @@
 import { isClient, signal, type Signal } from '@pyreon/reactivity'
-import { _claimUserData, _holdsInstance, _localStorage, _removeUserKey, type Holder } from '@pyreon/reactivity/internal'
+import { _claimUserData, _holdsInstance, _lasting, _localStorage, _removeUserKey, type Holder } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -90,8 +90,14 @@ export interface CrashReport {
  * ```
  */
 export function useCrashReporter(): UseCrashReporterResult {
+  return _lasting(useCrashReporter, null, makeCrashReporter)
+}
+
+function makeCrashReporter(): UseCrashReporterResult {
   const about: AboutUser = { lastCrash: signal(''), hadCrash: signal(false), breadcrumbs: [] }
   let started = false
+  let stop: (() => void) | undefined
+  onHookCleanup(() => stop?.())
 
   const persist = (message: string, stack: string): void => {
     if (!isClient) return
@@ -158,10 +164,10 @@ export function useCrashReporter(): UseCrashReporterResult {
       }
       window.addEventListener('error', onError)
       window.addEventListener('unhandledrejection', onRejection)
-      onHookCleanup(() => {
+      stop = () => {
         window.removeEventListener('error', onError)
         window.removeEventListener('unhandledrejection', onRejection)
-      })
+      }
     },
   }
   _holdsInstance(about, forget)

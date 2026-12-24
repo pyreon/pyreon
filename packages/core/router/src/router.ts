@@ -647,12 +647,14 @@ export function useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker {
     throw new Error(
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
-  router._blockers.add(fn)
-  const entry: UnloadBlocker = { fn, router, beforeUnload: options?.beforeUnload }
+  // Its own function: two that got the same one are two blockers, and the end of one leaves the other.
+  const own: BlockerFn = (to, from) => fn(to, from)
+  router._blockers.add(own)
+  const entry: UnloadBlocker = { fn: own, router, beforeUnload: options?.beforeUnload }
   addUnloadBlocker(entry)
 
   const remove = () => {
-    router._blockers.delete(fn)
+    router._blockers.delete(own)
     removeUnloadBlocker(entry)
   }
 
