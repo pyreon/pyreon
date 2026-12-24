@@ -86,6 +86,7 @@ import {
   nativeView,
   type NativeHoist,
 } from "./native-types";
+import { nestsReferences } from "./native-size";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
 
@@ -1156,7 +1157,8 @@ function responseCfg(
 ): string {
   const response = typedResponse(op);
   if (!response) return "";
-  return `, { response: ${schemaExpr(response, { native, validator, models })} }`;
+  const nameStructs = native && models !== undefined && !nestsReferences(response, models);
+  return `, { response: ${schemaExpr(response, { native, validator, models, nameStructs })} }`;
 }
 
 /**
@@ -1560,6 +1562,7 @@ export function emitNativeModules(
       defer,
       validator: dialect.name,
       models: modelTypes,
+      nameStructs: !nestsReferences(model.type, modelTypes, model.name),
     });
     // zod is recognised ONLY inside `@pyreon/validation`'s `zodSchema(...)` —
     // the recognizer keys on that distinctive wrapper call rather than on the
