@@ -63,6 +63,16 @@ describe('one-name-per-concept in the repository of the packages', () => {
     expect(out['meta/index.ts']).toBe("export { useMode } from '@pyreon/ui-core'\n")
   })
 
+  it('a type of another package that is handed over gets the new name too', () => {
+    const out = renamed({
+      'http/index.ts': 'export interface RequestOptions { timeout?: number }\nexport declare function send(options: RequestOptions): void\n',
+      'upload/index.ts': "import { send } from '@pyreon/http'\nexport interface Own { timeout: number }\nexport const start = (own: Own) => send(own)\nexport const wait = (own: Own) => own.timeout\n",
+    })
+    expect(out['http/index.ts']).toContain('timeoutMs?: number')
+    expect(out['upload/index.ts']).toContain('interface Own { timeoutMs: number }')
+    expect(out['upload/index.ts']).toContain('own.timeoutMs')
+  })
+
   it('a page about one package: an untyped result is its result, and an option is not read from it', () => {
     const page = 'declare const camera: any\ndeclare const wake: any\nexport const all = [camera.isAvailable(), wake.active()]\n'
     const out = renamed({ 'hooks/page.ts': page }, '@pyreon/hooks')
