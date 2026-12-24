@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hydrateRoot } from '../index'
 import { compilePlainModule, mountComponent } from './plain-harness'
 
-const { Show, For, h, lazy } = core
+const { Show, For, h, lazy, onMount, onUnmount } = core
 const { signal } = reactivity
 const PAGES = 8
 
@@ -63,6 +63,12 @@ const CASES: [string, string, string][] = [
     '<For each={[items[p.i]]} by={(x) => x.id}>{(x) => x.el}</For>',
   ],
   ['an async component that never settles', 'const Row = () => new Promise((done) => kept.push(done))', '<Row/>'],
+  ['an async component that never settles, through a prop', 'const Row = () => new Promise((done) => kept.push(done))', '<Row get={() => big.on}/>'],
+  [
+    'an async component that never settles, through its hooks',
+    'const Row = (q) => { onMount(() => q.get()); onUnmount(() => q.get()); return new Promise((done) => kept.push(done)) }',
+    '<Row get={() => big.on}/>',
+  ],
 ]
 
 describe('a page that is gone is not kept', () => {
@@ -77,7 +83,7 @@ describe('a page that is gone is not kept', () => {
       const { exports } = compilePlainModule<{ App: () => unknown }>(
         `${HEAD}${declarations}${PAGE(content)}`,
         ['App'],
-        { ready, n, refs, kept, writes, Show, For, WeakRef },
+        { ready, n, refs, kept, writes, Show, For, WeakRef, onMount, onUnmount },
       )
       const { container, cleanup } = mountComponent(exports.App)
       for (let i = 0; i < PAGES; i++) {

@@ -2,7 +2,7 @@
  * The hooks of an async component that is mounted (first render in the browser, client navigation): `onMount` runs
  * when its content is on the page, `onUnmount` when it leaves, both once, as for every other component.
  */
-import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { ComponentFn, ErrorContext, VNodeChild } from '@pyreon/core'
 import {
   createContext,
   createRef,
@@ -14,6 +14,7 @@ import {
   onMount,
   onUnmount,
   provide,
+  registerErrorHandler,
   Show,
   Suspense,
   useContext,
@@ -360,6 +361,118 @@ describe('an async component that fails', () => {
     expect(log).toEqual(['unmount'])
     stop()
     expect(log).toEqual(['unmount'])
+  })
+})
+
+describe('an async component that fails is reported like one that is not async', () => {
+  const boom = new Error('boom')
+  const plain = function Bad() {
+    throw boom
+  } as ComponentFn
+  const rejected = async function Bad() {
+    throw boom
+  } as unknown as ComponentFn
+
+  /** What the error handlers and the console got, and what the page shows. */
+  async function run(page: VNodeChild) {
+    const reports: Partial<ErrorContext>[] = []
+    const stopReports = registerErrorHandler(({ component, phase, error, props }) => {
+      reports.push({ component, phase, error, props })
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stop = mount(page, host)
+    await settle()
+    const text = host.textContent
+    stop()
+    stopReports()
+
+    return { reports, logged: logged.mock.calls, text }
+  }
+
+  const REPORT = { component: 'Bad', phase: 'setup', error: boom, props: { id: 1 } }
+
+  it.each([
+    ['plain', plain],
+    ['async', rejected],
+  ])('%s, no boundary: one report, one line in the console', async (_, Bad) => {
+    const { reports, logged } = await run(h(Bad, { id: 1 }))
+    expect(reports).toEqual([REPORT])
+    expect(logged).toEqual([['[Pyreon] <Bad> threw during setup:', boom]])
+  })
+
+  it.each([
+    ['plain', plain],
+    ['async', rejected],
+  ])('%s, a boundary takes the error: one report, nothing in the console', async (_, Bad) => {
+    const { reports, logged, text } = await run(h(ErrorBoundary, { fallback: () => 'failed' }, h(Bad, { id: 1 })))
+    expect(text).toBe('failed')
+    expect(reports).toEqual([REPORT])
+    expect(logged).toEqual([])
+  })
+
+  it.each([
+    ['plain', plain],
+    ['async', rejected],
+  ])('%s, the boundary passes the error on to the next one: one report', async (_, Bad) => {
+    const inner = {
+      fallback: (error: unknown) => {
+        throw error
+      },
+    }
+    const page = h(ErrorBoundary, { fallback: () => 'outer' }, h(ErrorBoundary, inner, h(Bad, { id: 1 })))
+    const { reports, logged, text } = await run(page)
+    expect(text).toBe('outer')
+    expect(reports).toEqual([REPORT])
+    expect(logged).toEqual([])
+  })
+
+  it('its own onErrorCaptured takes the error: one report, nothing in the console', async () => {
+    const Bad = async function Bad() {
+      onErrorCaptured(() => true)
+      throw boom
+    } as unknown as ComponentFn
+    const { reports, logged } = await run(h(Bad, { id: 1 }))
+    expect(reports).toEqual([REPORT])
+    expect(logged).toEqual([])
+  })
+
+  it.each([
+    ['no boundary', (page: VNodeChild) => page, 1],
+    ['a boundary', (page: VNodeChild) => h(ErrorBoundary, { fallback: () => 'failed' }, page), 0],
+  ])('its content throws while it is built, %s: one report', async (_, around, lines) => {
+    const ref = (): void => {
+      throw boom
+    }
+    const Bad = async function Bad() {
+      return h('p', { ref })
+    } as unknown as ComponentFn
+    const { reports, logged } = await run(around(h(Bad, { id: 1 })))
+    expect(reports).toEqual([{ ...REPORT, phase: 'render' }])
+    expect(logged).toHaveLength(lines)
+  })
+
+  it('an error that comes after the component is gone is nobody\'s: no report', async () => {
+    const { promise, fail } = answer()
+    const reports: unknown[] = []
+    const stopReports = registerErrorHandler((context) => {
+      reports.push(context)
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stop = mount(h((() => promise) as unknown as ComponentFn, null), host)
+    stop()
+    fail(boom)
+    await settle()
+    stopReports()
+    expect(reports).toEqual([])
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('unmounted twice: its hooks run once', async () => {
+    const stop = mount(h(hooked(async (el) => h('p', { ref: el })), null), host)
+    await settle()
+    stop()
+    stop()
+    expect(log).toEqual([...MOUNTED, ...ENDED])
   })
 })
 

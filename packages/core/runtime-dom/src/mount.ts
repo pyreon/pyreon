@@ -3,6 +3,7 @@ import type {
   ForProps,
   LifecycleHooks,
   NativeItem,
+  Props,
   RefProp,
   VNode,
   VNodeChild,
@@ -695,17 +696,9 @@ function mountComponent(
     exitPendingOwner(prevPending, prevLate)
     _abortOwnerFrame(ownerFrame)
     scope.dispose()
-    reportError({
-      component: componentName,
-      phase: 'setup',
-      error: err,
-      timestamp: Date.now(),
-      props: vnode.props as Record<string, unknown>,
-    })
+    reportFailure(componentName, 'setup', err, vnode.props)
     const handled = dispatchToErrorBoundary(err, true)
-    if (!handled) {
-      console.error(`[Pyreon] <${componentName}> threw during setup:`, err)
-    }
+    if (!handled) logFailure(componentName, 'setup', err)
     if (process.env.NODE_ENV !== 'production') {
       // PZ-10: "props.X is not a function", caused by the reactive-prop
       // auto-unwrap. Printed even when an ErrorBoundary handled the throw — the
@@ -764,7 +757,12 @@ function mountComponent(
     // The owner the resolved subtree mounts under: this scope if the setup
     // provided before its first await, the parent's otherwise. `null` once
     // unmounted: a promise that never settles must not keep the page it was on.
+    // The same goes for `props` and `hooks`. (`vnode` itself is not captured:
+    // that would keep it for every component with a hook, async or not.)
     let underOwners: ReturnType<typeof _captureOwners> | null = _captureOwners()
+    let props: Props | null = vnode.props
+    // `render` from the answer on: the body before it is the setup.
+    let phase: 'setup' | 'render' = 'setup'
     const placeholder = document.createComment('async')
     parent.insertBefore(placeholder, anchor)
     let resolvedCleanup: Cleanup = noop
@@ -777,57 +775,47 @@ function mountComponent(
         // (placeholder included) sits in an off-screen element.
         const liveParent = placeholder.parentNode
         if (owners === null || liveParent === null) return
-        try {
-          // The resolved subtree mounts in a microtask, outside both the
-          // owner and the batch every other mount runs in, so re-enter both:
-          //  - the owner: this component's scope, so descendants'
-          //    `useContext()` reach the ancestors' providers AND anything
-          //    this component `provide()`d before its first await — the
-          //    owner the synchronous path gives `mountChild` (#4377);
-          //  - a batch: an effect-driven mount (`<Show>`, a route swap)
-          //    already runs inside the effect flush, so what it notifies
-          //    applies AFTER it finishes. Without one, a still-loading
-          //    `lazy()` in the subtree registers with the enclosing
-          //    `<Suspense>`, which moves its content off-screen
-          //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
-          //    through this mount (`insertBefore` NotFoundError, empty page).
-          batch(() =>
-            owners(() => {
-              if (resolved != null) {
-                resolvedCleanup = _call(_rootAt(liveParent), () =>
-                  mountOwned(resolved as VNodeChild, liveParent, placeholder),
-                )
-                // Unmounted while it was built: nobody else will end it.
-                if (!underOwners) resolvedCleanup()
-              }
-              // Only now: `onMount` runs when the elements of the component exist.
-              if (underOwners && hooks.mount) {
-                mountCleanups = runMountHooks(hooks.mount, scope, componentName)
-                // Unmounted by one of them.
-                if (!underOwners) runUnmountHooks(mountCleanups, componentName)
-              }
-            }),
-          )
-        } catch (err) {
-          // Under the component's owner: the boundary is resolved through the
-          // owner chain, and this microtask runs outside it.
-          const handled =
-            propagateError(err, hooks) ||
-            owners(() => dispatchToErrorBoundary(err))
-          if (!handled && process.env.NODE_ENV !== 'production') {
-            console.error(`[Pyreon] <${componentName}> threw during async render:`, err)
-          }
-        }
+        phase = 'render'
+        // The resolved subtree mounts in a microtask, outside both the
+        // owner and the batch every other mount runs in, so re-enter both:
+        //  - the owner: this component's scope, so descendants'
+        //    `useContext()` reach the ancestors' providers AND anything
+        //    this component `provide()`d before its first await — the
+        //    owner the synchronous path gives `mountChild` (#4377);
+        //  - a batch: an effect-driven mount (`<Show>`, a route swap)
+        //    already runs inside the effect flush, so what it notifies
+        //    applies AFTER it finishes. Without one, a still-loading
+        //    `lazy()` in the subtree registers with the enclosing
+        //    `<Suspense>`, which moves its content off-screen
+        //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
+        //    through this mount (`insertBefore` NotFoundError, empty page).
+        batch(() =>
+          owners(() => {
+            if (resolved != null) {
+              resolvedCleanup = _call(_rootAt(liveParent), () =>
+                mountOwned(resolved as VNodeChild, liveParent, placeholder),
+              )
+              // Unmounted while it was built: nobody else will end it.
+              if (!underOwners) resolvedCleanup()
+            }
+            // Only now: `onMount` runs when the elements of the component exist.
+            if (underOwners && hooks.mount) {
+              mountCleanups = runMountHooks(hooks.mount, scope, componentName)
+              // Unmounted by one of them.
+              if (!underOwners) runUnmountHooks(mountCleanups, componentName)
+            }
+          }),
+        )
       })
       .catch((err) => {
         const owners = underOwners
         if (owners === null) return
-        const handled =
-          propagateError(err, hooks) ||
-          owners(() => dispatchToErrorBoundary(err))
-        if (!handled && process.env.NODE_ENV !== 'production') {
-          console.error(`[Pyreon] <${componentName}> async render rejected:`, err)
-        }
+        // Like a setup that throws: reported once, by name, whoever takes the error.
+        reportFailure(componentName, phase, err, props)
+        // Under the component's owner: the boundary is resolved through the
+        // owner chain, and this microtask runs outside it.
+        const handled = propagateError(err, hooks) || owners(() => dispatchToErrorBoundary(err, true))
+        if (!handled) logFailure(componentName, phase, err)
       })
 
     if (process.env.NODE_ENV !== 'production') {
@@ -847,6 +835,7 @@ function mountComponent(
     _closeOwnerFrame(ownerFrame)
 
     return () => {
+      if (!underOwners) return
       if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
       underOwners = null
       resolvedCleanup()
@@ -854,6 +843,7 @@ function mountComponent(
       scope.dispose()
       runUnmountHooks(hooks.unmount, componentName)
       runUnmountHooks(mountCleanups, componentName)
+      props = hooks = null as never
     }
   }
 
@@ -890,14 +880,8 @@ function mountComponent(
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
     if (!handled) {
-      reportError({
-        component: componentName,
-        phase: 'render',
-        error: err,
-        timestamp: Date.now(),
-        props: vnode.props as Record<string, unknown>,
-      })
-      console.error(`[Pyreon] <${componentName}> threw during render:`, err)
+      reportFailure(componentName, 'render', err, vnode.props)
+      logFailure(componentName, 'render', err)
     }
 
     return noop
@@ -963,6 +947,16 @@ function mountComponent(
     runUnmountHooks(hooks.unmount, componentName)
     runUnmountHooks(mountCleanups, componentName)
   }
+}
+
+/** A component failed: the app's error handlers get the error with the component's name and props. */
+export function reportFailure(component: string, phase: 'setup' | 'render', error: unknown, props: unknown): void {
+  reportError({ component, phase, error, timestamp: Date.now(), props: props as Record<string, unknown> })
+}
+
+/** The console text for a component that failed and whose error nobody took. */
+export function logFailure(component: string, phase: 'setup' | 'render', error: unknown): void {
+  console.error(`[Pyreon] <${component}> threw during ${phase}:`, error)
 }
 
 /** Run a component's `onMount` hooks in its scope. Gives back the cleanups they returned, or `null`. One that throws never stops the others. */
