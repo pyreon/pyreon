@@ -127,6 +127,43 @@ describe.each(writings)('%s', (_name, compile) => {
     }
   })
 
+  it.each([
+    ['in front of', '<p>old<b>x</b></p>', '<p><b>x</b></p>'],
+    ['behind', '<p><b>x</b>old</p>', '<p><b>x</b></p>'],
+    ['between', '<p><b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
+    ['in front of and between', '<p>a<b>x</b>old<i>y</i></p>', '<p><b>x</b><i>y</i></p>'],
+  ])('only the server has a text, %s the elements', async (_where, server, browser) => {
+    for (const place of [
+      `{C ? ${browser} : ${server}}`,
+      `<section><For each={[1, 2, 3]} by={(x) => x}>{(x) => (x === 2 && !C ? ${server} : ${browser})}</For></section>`,
+    ]) {
+      const r = await hydrate(compile, between(place))
+      expect(r.page()).toBe(r.fresh())
+      expect(r.reports.length).toBeGreaterThan(0)
+      expect(r.kept()).toEqual(expect.arrayContaining(NEIGHBOURS))
+      expect(r.end()).toBe('')
+    }
+  })
+
+  it('white space of the server beside the elements is no difference', async () => {
+    for (const server of ["<p>{' '}<b>x</b></p>", "<p><b>x</b>{' '}</p>", "<p>{' '}<b>x</b>{' '}</p>"]) {
+      const r = await hydrate(compile, between(`{C ? <p><b>x</b></p> : ${server}}`))
+      expect(r.page().replaceAll(' ', '')).toBe(r.fresh().replaceAll(' ', ''))
+      expect(r.reports).toEqual([])
+      expect(r.kept()).toEqual(expect.arrayContaining([...NEIGHBOURS, 'b']))
+      expect(r.host.querySelectorAll('p')).toHaveLength(1)
+    }
+  })
+
+  // The part that fails looked for its `<b>` in vain. That says nothing about the place around it.
+  it('behind a component that fails, an element finds its own', async () => {
+    const parts = `const Fails = () => <div>{C ? <b>x</b> : <s>s</s>}<i ref={() => { if (C) throw new Error('in a ref') }}>i</i></div>`
+    const r = await hydrate(compile, `${parts}; const App = () => <main><Fails /><q>q</q>{C ? null : <u>old</u>}<b id="own">own</b></main>`)
+    expect(r.kept()).toEqual(expect.arrayContaining(['main', 'q', 'b']))
+    expect(r.host.querySelector('#own')).toBe(r.host.querySelector('main')?.lastElementChild)
+    expect(r.host.querySelector('u')).toBeNull()
+  })
+
   // A list is compiled once and hydrated row by row: each row is compared, not only the first.
   it.each<[string, string, string[]]>([
     ['another element in it', 'x === N && C ? <li><b>b</b></li> : <li><i>i</i></li>', ['tag']],

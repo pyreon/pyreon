@@ -1874,19 +1874,22 @@ function hydrateRegion(
   loose = false
   missing = ''
   kept = later = null
-  const start = firstReal(first)
-  const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
-  if (boundary !== undefined) {
-    // The walk put what the server had not in front of `end`: the boundary goes behind it again.
-    const stop = end ?? contentEnd(parent)
-    if (boundary.nextSibling !== stop) parent.insertBefore(boundary, stop)
-  }
-  const closed = closeRegion(cleanup, rest === end ? null : rest, parent, boundary ?? end, path)
-  loose = wasLoose
-  missing = wasMissing
-  kept = outer
+  try {
+    const start = firstReal(first)
+    const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
+    if (boundary !== undefined) {
+      // The walk put what the server had not in front of `end`: the boundary goes behind it again.
+      const stop = end ?? contentEnd(parent)
+      if (boundary.nextSibling !== stop) parent.insertBefore(boundary, stop)
+    }
 
-  return closed
+    return closeRegion(cleanup, rest === end ? null : rest, parent, boundary ?? end, path)
+  } finally {
+    // The component around it catches what throws in it, and the walk goes on behind that one.
+    loose = wasLoose
+    missing = wasMissing
+    kept = outer
+  }
 }
 
 /** What the walk left over from `rest` on is nobody's. */

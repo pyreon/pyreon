@@ -298,7 +298,7 @@ export function emptiedHint(el: Node): string {
   const tag = `<${localName}${id ? ` id="${id}"` : ''}${cls ? ` class="${cls}"` : ''}>`
 
   return (
-    `. The browser renders ${tag} empty, so what it held was removed. If a script fills it, do that in onMount or in a ref, ` +
+    `. The browser renders ${tag} empty, so what it held was removed. If a script fills it, do that in a ref, or in the onMount of the component that renders it, ` +
     `or give the element dangerouslySetInnerHTML={{ __html: '' }}: hydration then keeps what it holds.`
   )
 }

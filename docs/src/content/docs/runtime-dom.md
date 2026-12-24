@@ -293,9 +293,9 @@ Common causes of hydration mismatches:
 
 #### An element that a script fills
 
-An element that the client renders without children is empty after hydration, as it is after a client-side navigation. What a script put into it before hydration (a map, a widget, another app) is removed and reported.
+An element that the client renders without children is empty after hydration, as it is after a client-side navigation. What a script put into it before hydration (a map, a widget, a page of its own with `hydrateRoot`) is removed and reported.
 
-Fill it in `onMount` or in a `ref`. Both run after the element was emptied, and what they put in stays:
+Fill it in a `ref`, or in the `onMount` of the component that renders it. Both run after the element was emptied, and what they put in stays:
 
 ```tsx
 <div ref={(el) => el && startMap(el)} />
@@ -307,7 +307,7 @@ If the content has to be there before, say that the page does not know it. Hydra
 <div id="map" dangerouslySetInnerHTML={{ __html: '' }} />
 ```
 
-Not emptied are a custom element (a name with a dash, which fills itself), a `<textarea>` (its text is its value), `<html>`, `<head>`, `<body>` and the container that you hydrate. In a compiled element without children, one text with nothing beside it stays too, and is not reported.
+Not emptied are a custom element (a name with a dash, which fills itself), a `<textarea>` (its text is its value), an element with `contenteditable` and what is in it (a visitor may have written there), `<html>`, `<head>`, `<body>` and the container that you hydrate. In a compiled element without children, one text with nothing beside it stays too, and is not reported.
 
 ### Hydration Debug
 

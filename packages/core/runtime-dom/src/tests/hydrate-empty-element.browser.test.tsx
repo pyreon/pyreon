@@ -6,6 +6,7 @@
  */
 import { h, onMount } from '@pyreon/core'
 import { afterEach, describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { hydrateRoot, onHydrationMismatch } from '../index'
 import * as compiled from './fixtures/empty-elements.fixture'
 
@@ -105,6 +106,33 @@ describe('what fills an element itself (real Chromium)', () => {
     expect((r.box as HTMLTextAreaElement).value).toBe('typed')
     expect((r.box as HTMLTextAreaElement).defaultValue).toBe('draft')
     expect(r.reports).toEqual([])
+  })
+
+  it.each([
+    ['true', '', compiled.Editable, written('div', { contenteditable: 'true' })],
+    ['plaintext-only', '', compiled.PlainText, written('div', { contenteditable: 'plaintext-only' })],
+    ['true', '<p style="min-height: 1em"></p>', compiled.InEditable, () => h('main', null, h('div', { id: 'box', contenteditable: 'true' }, h('p', { style: 'min-height: 1em' })), h('b', null, 'z'))],
+  ])('contenteditable="%s" keeps what was typed, sent as "%s"', async (value, inside, ...apps) => {
+    for (const App of apps) {
+      const host = document.createElement('div')
+      document.body.append(host)
+      open.push(() => host.remove())
+      host.innerHTML = around(`<div id="box" contenteditable="${value}">${inside}</div>`)
+      const box = host.querySelector('#box') as HTMLElement
+      await userEvent.click(box)
+      await userEvent.keyboard('typed')
+      const text = document.getSelection()?.anchorNode
+      expect(text?.textContent).toBe('typed')
+      const reports: string[] = []
+      open.push(onHydrationMismatch((m) => reports.push(m.type)), hydrateRoot(host, h(App as never, null)))
+      expect(box.textContent).toBe('typed')
+      expect(box.contains(text as Node)).toBe(true)
+      // The caret is where it was: the visitor goes on typing.
+      await userEvent.keyboard(', more')
+      expect(box.textContent).toBe('typed, more')
+      expect(reports).toEqual([])
+      for (const close of open.splice(0).toReversed()) close()
+    }
   })
 
   it('a script does it in a ref or in onMount', () => {

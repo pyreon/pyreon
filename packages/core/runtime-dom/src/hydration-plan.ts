@@ -1164,15 +1164,18 @@ function matchDomAgainstTemplate(
     if (wantSlot && slotOpen === null) return false
     const wantTexts = wantCounts[at] as number
     if (texts !== wantTexts) {
-      // Template expects NO texts here → the bind manages this element's
-      // content (`_setChild`). A SOLE bare text is KEPT — `_setChild`'s
-      // sole-text fast path writes `.data` in place, reusing the SSR node
-      // (and the value matches by construction, making the write ~free).
-      // Multiple bare texts are removed pre-bind (parser-merge shapes the
-      // sole-text path can't reuse). Any other mismatch is a structural
-      // divergence: bail.
+      // The template expects NO texts here. Leaves it the element EMPTY, the
+      // bind manages its content (`_setChild`). A SOLE bare text is KEPT —
+      // `_setChild`'s sole-text fast path writes `.data` in place, reusing the
+      // SSR node (and the value matches by construction, making the write
+      // ~free). Multiple bare texts are removed pre-bind (parser-merge shapes
+      // the sole-text path can't reuse). Beside the template's elements a text
+      // is the server's alone: white space shows nothing and is removed. Any
+      // other mismatch is a structural divergence: bail.
       if (wantTexts === 0 && bare) {
-        if (bare.length > 1) (removals ??= []).push(...bare)
+        const isManaged = expected.empty[at] === true
+        if (!isManaged && bare.some((t) => /[^ \t\n\r\f]/.test(t.data))) return false
+        if (!isManaged || bare.length > 1) (removals ??= []).push(...bare)
       } else if (
         // An elided sole-child slot whose accessor rendered EMPTY: the template
         // wants one DYNAMIC text here and the element has no children at all.

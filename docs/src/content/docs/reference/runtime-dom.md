@@ -143,7 +143,7 @@ hydrateRoot(document.getElementById("app")!, <App />)
 **Common mistakes**
 
 - Passing arguments in `mount` order — `hydrateRoot(container, root)` takes the container FIRST (opposite of `mount(root, container)`)
-- Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in `onMount` or in a `ref`, or give it `dangerouslySetInnerHTML={{ __html: "" }}` so that hydration keeps what it holds
+- Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: "" }}` so that hydration keeps what it holds
 
 **See also:** `mount` · `@pyreon/runtime-server`
 

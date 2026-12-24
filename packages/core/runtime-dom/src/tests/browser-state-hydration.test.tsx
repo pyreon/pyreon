@@ -374,7 +374,7 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual(['of the browser'])
   })
 
-  // `__html: ''`: the page does not know what is in the element, so hydration leaves it to the page inside. In the next test too.
+  // `__html: ''`: the page does not know what is in the element, so hydration leaves it to the page inside.
   it('a page that opened inside of what it picks changes nothing for what stands behind it', () => {
     const reports: unknown[] = []
     const open = (el: Element | null): void => {
@@ -388,6 +388,21 @@ describe('browser state on a page of the server', () => {
     expect(reports).toEqual([])
   })
 
+  // Without it the element is emptied for the page inside, which then misses what the server had there.
+  it('a page that opened in an emptied element reports what it misses, and nothing that stands behind it', () => {
+    const reports: unknown[] = []
+    const open = (el: Element | null): void => {
+      if (el) hydrateRoot(el, h('u', null, () => 'same'))
+    }
+    const isOn = _browserSignal(signal(true), false)
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    const html = '<main><section><i><u>same</u></i><p>off</p></section></main>'
+    hydrateRoot(newHost(html), h('main', null, () => (isOn() ? h('section', null, h('i', { ref: open }), h('p', null, () => 'on')) : null)))
+    off()
+    expect(reports).toEqual(['u'])
+  })
+
+  // `__html: ''` as above.
   it('a page that opens inside of what it picks reports its own mistakes', () => {
     const reports: unknown[] = []
     const open = (el: Element | null): void => {

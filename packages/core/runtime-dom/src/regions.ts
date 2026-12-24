@@ -18,10 +18,12 @@ import { _batch, PARKED, type Parked, _takeParked } from './parked-text'
 
 /**
  * Whether an element that the browser renders without children keeps what it holds. A custom element fills itself, the text of a
- * `<textarea>` is its value, and `<html>`, `<head>` and `<body>` hold more than the page. Any other element is emptied: after
- * hydration a page is what the browser renders.
+ * `<textarea>` is its value, what stands in a `contenteditable` is what the visitor wrote, and `<html>`, `<head>` and `<body>` hold
+ * more than the page. Any other element is emptied: after hydration a page is what the browser renders.
  */
-export const keepsContent = (el: Element): boolean => /-|^(textarea|html|head|body)$/.test(el.localName)
+export const keepsContent = (el: Element): boolean =>
+  /-|^(textarea|html|head|body)$/.test(el.localName) ||
+  (el.closest('[contenteditable]')?.getAttribute('contenteditable') ?? 'false') !== 'false'
 
 /**
  * The user-code hook (`_userCodeHook`, run by `_ref` and spreads with the

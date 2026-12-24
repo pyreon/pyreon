@@ -2,8 +2,8 @@
  * An element that the browser renders without children is empty after hydration. What
  * stood in it (the server rendered something else, or a script filled it) goes and is
  * reported, `h()` as in a compiled template. It stays where it is not the page's: in a
- * custom element, a `<textarea>`, an element whose content a prop writes, and in
- * `<html>`, `<head>` and `<body>`. In Chromium: `hydrate-empty-element.browser.test.tsx`.
+ * custom element, a `<textarea>`, a `contenteditable`, an element whose content a prop
+ * writes, and in `<html>`, `<head>` and `<body>`. In Chromium: `hydrate-empty-element.browser.test.tsx`.
  */
 import { For, Fragment, h, onMount, Portal, type Props } from '@pyreon/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +57,16 @@ describe('an element that the browser renders empty', () => {
       const r = hydrate(sent, App)
       expect(r.page()).toBe(around(`<${tag}></${tag}>`))
       expect(r.kept()).toEqual(['main', 'b', tag, 'b'])
+      expect(r.reports()).toBe(1)
+    }
+  })
+
+  it('one that nobody can write in: `contenteditable="false"`', () => {
+    const sent = around('<div contenteditable="false">sent<i>i</i></div>')
+    const jsx = around('<div contenteditable="false"></div>')
+    for (const App of [page('div', { contenteditable: 'false' }), ...compiled(jsx).map(([, app]) => app)]) {
+      const r = hydrate(sent, App)
+      expect(r.page()).toBe(jsx)
       expect(r.reports()).toBe(1)
     }
   })
@@ -164,6 +174,12 @@ describe('a box that a script fills', () => {
       expect(hydrate(server, App).page()).toBe(around('<div id="box"><u>its own</u></div>'))
       closeAll()
     }
+    // Two pages, two reports: the outer one has nothing where the server's `<u>` is, and the inner one then has no `<u>`.
+    const reports: string[] = []
+    open.push(onHydrationMismatch(({ actual, expected }) => reports.push(`${expected || 'nothing'} <- ${actual}`)))
+    expect(hydrate(server, page('div', { id: 'box', ref: start })).page()).toBe(around('<div id="box"><u>its own</u></div>'))
+    expect(reports).toEqual(['nothing <- u', 'u <- null'])
+    closeAll()
     // Told that the page does not know what is in it, its element stays for the page inside.
     const html = `dangerouslySetInnerHTML={{ __html: '' }}`
     for (const App of [
@@ -210,6 +226,24 @@ describe('what an element without children keeps', () => {
     const r = hydrate(around('<textarea>draft</textarea>'), page('textarea'))
     expect(r.host.querySelector('textarea')?.value).toBe('draft')
     expect(r.reports()).toBe(0)
+  })
+
+  it.each(['true', '', 'plaintext-only'])('what a visitor wrote in `contenteditable="%s"`, and in an element in it', (value) => {
+    const wrote = 'typed <i>text</i>'
+    const editable = (inside: string) => around(`<div contenteditable="${value}">${inside}</div>`)
+    const attribute = { contenteditable: value }
+    for (const [html, jsx, App] of [
+      [editable(wrote), editable(''), page('div', attribute)],
+      [editable(`<p>${wrote}</p>`), editable('<p></p>'), () => h('main', null, h('b', null, 'a'), h('div', attribute, h('p', null)), h('b', null, 'z'))],
+    ] as const) {
+      const withRef = jsx.replace('<div ', '<div ref={() => {}} ')
+      for (const each of [App, ...compiled(jsx).map(([, app]) => app), ...compiled(withRef).map(([, app]) => app)]) {
+        const r = hydrate(html, each)
+        expect(r.page()).toBe(html)
+        expect(r.kept()).toContain('i')
+        expect(r.reports()).toBe(0)
+      }
+    }
   })
 
   it.each([
