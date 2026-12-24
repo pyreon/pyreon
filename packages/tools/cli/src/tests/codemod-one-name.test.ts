@@ -597,12 +597,16 @@ export const b = createHttp({ baseUrl: '/', ...options })
 
   it('`null` next to a value without a type names the packages it can come from', () => {
     const { code, byHand } = migrateOne(`import { useQuery } from '@pyreon/query'
+import { useForm } from '@pyreon/form'
 export const failed = (q: any) => q.error() !== null
-export const other = (q: any) => q.rows() !== null
-export const make = useQuery
+export const sent = (f: any) => f.isSubmitting() !== null
+export const make = [useQuery, useForm]
 `)
     expect(code).toContain('q.error() !== null')
-    expect(byHand).toEqual(['src/App.tsx:2: `error` of a value without a type: if it comes from @pyreon/query, it gives `undefined` now, not `null`: compare with `== null`, or with `undefined`'])
+    expect(byHand).toEqual([
+      'src/App.tsx:3: `error` of a value without a type: if it comes from @pyreon/query, it gives `undefined` now, not `null`: compare with `== null`, or with `undefined`',
+      'src/App.tsx:4: `isSubmitting` of a value without a type: if it comes from @pyreon/form, it is `pending` now',
+    ])
   })
 
   it('options without a type, and a key that is only known when the code runs', () => {

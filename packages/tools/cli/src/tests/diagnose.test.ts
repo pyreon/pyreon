@@ -27,6 +27,9 @@ describe('diagnose', () => {
     expect(await answer(KNOWN)).toEqual({ code: 0, out: [formatDiagnosis(known)], err: [] })
     const { code, out } = await answer(`\u001b[31mTypeError: props\u001b[0m.when is not\u202e a function\r\n    at x`, true)
     expect([code, JSON.parse(out[0]!)]).toEqual([0, expect.objectContaining({ found: true, cause: known.cause })])
+    // This diagnosis quotes the name.
+    const quoted = (name: string) => answer(`Refused to write event-handler attribute "${name}"`)
+    expect(await quoted('on\u001b[1mclick')).toEqual(await quoted('onclick'))
   })
 
   it('returns 1 for an unknown message and says where to look', async () => {
