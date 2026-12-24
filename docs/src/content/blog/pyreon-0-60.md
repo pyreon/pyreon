@@ -12,8 +12,8 @@ Is it still loading? In Pyreon 0.59 the answer depended on whom you asked. A for
 In 0.60 all of them say `pending()`. What went wrong is in `error()`, and it is `undefined` when nothing did. A time in milliseconds ends in `Ms`. That is the spirit of the whole release: where Pyreon had two ways to say or do something, it now has one. It is a big one, with more than 300 changelog entries, and it changes names that your app uses. So it comes with a command that does most of the work:
 
 ```bash
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # shows the plan and every file it would change
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # does it
+npx @pyreon/cli@latest upgrade --to 0.60.1 --exact          # shows the plan and every file it would change
+npx @pyreon/cli@latest upgrade --to 0.60.1 --exact --write  # does it
 npm update                                                  # or bun install, pnpm install, yarn install
 ```
 
@@ -190,7 +190,7 @@ Pyreon's own hooks work in the components of all five layers. Those of `@pyreon/
 
 This release makes apps larger. These are small production builds, gzipped:
 
-| | 0.59.1 | 0.60.0 |
+| | 0.59.1 | 0.60.1 |
 | --- | ---: | ---: |
 | an app that mounts | 14,665 B | 16,447 B |
 | an app that hydrates | 20,564 B | 22,930 B |
@@ -219,12 +219,13 @@ We think the behaviour is worth it, and we are not happy with the size.
 The [upgrade guide](https://pyreon.dev/docs/upgrading-to-v1#upgrading-from-0591-to-060) names every change and who has to act. Most apps should look at these:
 
 1. **Upgrade all `@pyreon/*` packages together.** With npm, run `npm update` after `pyreon upgrade --write`.
-2. **Your pages in a frame, forms that post to another origin, camera or location in an embedded page:** the new security headers need a setting for each. The guide has a table.
-3. **Settings that everyone at the browser shares** need `perUser: false` in an app with a Zero session, or a sign-out resets them.
-4. **A middleware returns a `Response` or nothing.** `(ctx) => (ctx.locals.lang = 'en')` returns a value, so write it with braces.
-5. **Monitors and tests** that expect 200 for a refused page or an unknown address see 403 and 404 now.
-6. **`rateLimitMiddleware` takes `windowMs`,** in milliseconds. It was `window`, in seconds.
-7. **CI:** `pyreon upgrade` exits with 1 or 2 when something is left to do.
+2. **`Invalid Version` from npm:** if `npm ci` or `npm install` stops with it after an install from 24 December, update to 0.60.1 with the commands above. A lockfile written while 0.60.0 was still being published can be incomplete. Bun and pnpm do not stop, but build more slowly until the same update.
+3. **Your pages in a frame, forms that post to another origin, camera or location in an embedded page:** the new security headers need a setting for each. The guide has a table.
+4. **Settings that everyone at the browser shares** need `perUser: false` in an app with a Zero session, or a sign-out resets them.
+5. **A middleware returns a `Response` or nothing.** `(ctx) => (ctx.locals.lang = 'en')` returns a value, so write it with braces.
+6. **Monitors and tests** that expect 200 for a refused page or an unknown address see 403 and 404 now.
+7. **`rateLimitMiddleware` takes `windowMs`,** in milliseconds. It was `window`, in seconds.
+8. **CI:** `pyreon upgrade` exits with 1 or 2 when something is left to do.
 
 Then run your type checker. It finds most of what is left.
 
@@ -234,4 +235,4 @@ Then run your type checker. It finds most of what is left.
 npm create @pyreon/zero@latest
 ```
 
-The release is on [GitHub](https://github.com/pyreon/pyreon/releases/tag/v0.60.0), and the details are in the `CHANGELOG.md` of each package. If your upgrade does not go as described here, [open an issue](https://github.com/pyreon/pyreon/issues) and tell us.
+The release is on [GitHub](https://github.com/pyreon/pyreon/releases/tag/v0.60.1), and the details are in the `CHANGELOG.md` of each package. If your upgrade does not go as described here, [open an issue](https://github.com/pyreon/pyreon/issues) and tell us.
