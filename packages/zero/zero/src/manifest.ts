@@ -43,10 +43,10 @@ export default defineConfig({
         strategy: 'prefix-except-default',  // default-locale unprefixed for SEO
       },
       ssg: {
-        concurrency: 8,                     // PR D — parallel render workers
+        concurrency: 8,                     // pages rendered at the same time
         onProgress: ({ completed, total }) => console.log(\`\${completed}/\${total}\`),
       },
-      adapter: vercelAdapter(),             // PR J — emits .vercel/output/config.json
+      adapter: vercelAdapter(),             // writes .vercel/output/config.json
     }),
     seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true, hreflang: true } }),
     aiPlugin({ name: 'My App', description: 'My Pyreon app', origin: 'https://example.com' }),
@@ -60,15 +60,13 @@ import type { GetStaticPaths } from '@pyreon/zero/server'
 export const getStaticPaths: GetStaticPaths<{ id: string }> = () =>
   POSTS.map((p) => ({ params: { id: String(p.id) } }))
 
-export const revalidate = 60  // PR I — wires platform ISR per-route (Vercel/Cloudflare/Netlify)
-
 export default function PostPage() { /* component body */ }`,
   features: [
     'mode: ssg / ssr / isr / spa — single config field',
     'Dev error overlay — SSR, loader and middleware errors (server 500 page) and hydration mismatches (over the page): route + phase, source-mapped file link + Open in editor, code frame, diagnose-catalog fix when one matches, dimmed library frames, plain-text copy for an AI assistant; dev server only',
     'i18n route duplication (prefix / prefix-except-default strategies)',
     'getStaticPaths per route — dynamic-route × locale compounds at SSG',
-    'Per-route revalidate — wires platform ISR via Adapter.revalidate',
+    '`export const revalidate` per route: for how long the ISR cache keeps the page fresh. It wins over `isr.revalidate`',
     'Security headers on every answer and static file by default — zero({ security }), framing per path through routeRules[glob].frame, false opts out',
     'br / zstd / gzip compression by default, streamed pages flushed chunk by chunk — zero({ compression }), false opts out',
     'Concurrent SSG render loop with onProgress callback',
@@ -269,7 +267,7 @@ startClient({
       signature:
         'type GetStaticPaths<TParams> = () => Array<{ params: TParams }> | Promise<Array<{ params: TParams }>>',
       summary:
-        'Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`.',
+        'Per-route export type for dynamic-route enumeration at SSG build time. Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`.',
       example: `import type { GetStaticPaths } from '@pyreon/zero/server'
 
 // src/routes/posts/[id].tsx
@@ -296,7 +294,7 @@ export const getStaticPaths: GetStaticPaths<{ slug: string }> = async () => {
       signature:
         'interface Adapter { name: string; build(options: AdapterBuildOptions): Promise<void>; capabilities?: AdapterCapabilities; filesOnly?: boolean; revalidate?(path: string): Promise<AdapterRevalidateResult> }',
       summary:
-        "Deployment adapter contract. `build()` is auto-invoked by SSG's `closeBundle` AFTER the path render loop (PR J) and writes platform-specific routing config: Vercel emits `.vercel/output/config.json`; Cloudflare emits `_routes.json` with zero-function `exclude: ['/*']`; Netlify emits `netlify.toml` with `publish = '.'` + asset cache headers. `revalidate(path)` asks the host to serve a page fresh and answers `{ accepted }`: Vercel POSTs to the app's own `revalidateHandler`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (`_headers`, or the Vercel output). Static / node / bun / deno have nothing to ask (`accepted: false`). `capabilities` declares what the target can deploy beyond one Node function: per-route `export const runtime = 'edge'` (vercel `ssr-edge.func`, netlify edge function, cloudflare natively), whole-app edge (`vercelAdapter({ runtime: 'edge' })`, `netlifyAdapter({ edge: true })`, `denoAdapter()`), and API-route `export const schedule` crons (vercel `crons`, netlify scheduled functions, `Deno.cron`, node/bun `{ scheduler: true }`). `selfContained: true` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of `node:*` imports.",
+        "Deployment adapter contract. `build()` is auto-invoked by SSG's `closeBundle` AFTER the path render loop and writes platform-specific routing config: Vercel emits `.vercel/output/config.json`; Cloudflare emits `_routes.json` with zero-function `exclude: ['/*']`; Netlify emits `netlify.toml` with `publish = '.'` + asset cache headers. `revalidate(path)` asks the host to serve a page fresh and answers `{ accepted }`: Vercel POSTs to the app's own `revalidateHandler`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (`_headers`, or the Vercel output). Static / node / bun / deno have nothing to ask (`accepted: false`). `capabilities` declares what the target can deploy beyond one Node function: per-route `export const runtime = 'edge'` (vercel `ssr-edge.func`, netlify edge function, cloudflare natively), whole-app edge (`vercelAdapter({ runtime: 'edge' })`, `netlifyAdapter({ edge: true })`, `denoAdapter()`), and API-route `export const schedule` crons (vercel `crons`, netlify scheduled functions, `Deno.cron`, node/bun `{ scheduler: true }`). `selfContained: true` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of `node:*` imports.",
       example: `import { vercelAdapter, cloudflareAdapter, netlifyAdapter, staticAdapter, denoAdapter } from '@pyreon/zero/server'
 
 // Vercel — emits .vercel/output/config.json v3 STATIC variant
@@ -567,7 +565,7 @@ createServer({
       kind: 'function',
       signature: 'function netlifyAdapter(): Adapter',
       summary:
-        'Netlify adapter. SSG branch emits `netlify.toml` with `publish = "."` + `Cache-Control` headers for `/assets/*`. PR B\'s `dist/_redirects` covers loader-thrown redirects (Netlify reads the file natively). ISR `revalidate(path)` POSTs to a Build Hook URL with `trigger_title=revalidate:<path>` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API).',
+        'Netlify adapter. SSG branch emits `netlify.toml` with `publish = "."` + `Cache-Control` headers for `/assets/*`. `dist/_redirects` covers loader-thrown redirects (Netlify reads the file natively). ISR `revalidate(path)` POSTs to a Build Hook URL with `trigger_title=revalidate:<path>` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API).',
       example: 'plugins: [pyreon(), zero({ mode: \'ssg\', adapter: netlifyAdapter() })]',
       seeAlso: ['Adapter', 'zero'],
     },
@@ -581,8 +579,8 @@ createServer({
       example: `seoPlugin({
   sitemap: {
     origin: 'https://example.com',
-    useSsgPaths: true,      // PR F — auto-detect SSG paths
-    hreflang: true,         // PR K — auto-detect i18n + emit cross-refs
+    useSsgPaths: true,      // the pages that the build wrote
+    hreflang: true,         // each page names its other languages
   },
   robots: { sitemap: 'https://example.com/sitemap.xml' },
 })`,
