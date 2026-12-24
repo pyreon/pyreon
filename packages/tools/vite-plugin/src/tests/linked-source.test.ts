@@ -40,7 +40,11 @@ beforeAll(() => {
     'two/dist/index.cjs': `exports.text = 'FILE two: require'\n`,
     'wild/package.json': manifest('@acme/wild', { exports: { './*': { bun: './src/*.ts', import: './dist/*.js' } } }),
     'wild/dist/built.js': says('built: dist'),
-    'typo/package.json': manifest('@acme/typo', { exports: { bun: './src/indx.ts', import: './dist/index.js' } }),
+    // Neither the pattern nor the name of another package is a file that is missing.
+    'typo/package.json': manifest('@acme/typo', {
+      exports: { '.': { bun: './src/indx.ts', import: './dist/index.js' }, './more/*': { bun: './more/*.ts', import: './dist/*.js' } },
+      imports: { '#driver': { bun: 'bun:sqlite', default: 'two-runtimes' } },
+    }),
     'typo/dist/index.js': says('typo: dist'),
     // `bun` is a choice of the runtime for all but `./part`, where it is the source.
     'runtimes/package.json': manifest('@acme/runtimes', {
@@ -50,15 +54,30 @@ beforeAll(() => {
         './part': { bun: './src/part.js', import: './dist/part.js' },
         './only-node': { bun: './not-built.js', node: './src/index.node.js' },
       },
-      imports: { '#db': { import: { bun: './src/db.bun.js', node: './src/db.node.js' } }, '#same': '@acme/runtimes', '#other': { bun: 'only-bun', default: '@acme/two' } },
+      imports: {
+        '#db': { import: { bun: './own/db.bun.js', node: './own/db.node.js' } },
+        '#local': { bun: '@acme/built', default: './own/local.js' },
+        '#driver': { bun: 'bun:sqlite', node: 'two-runtimes' },
+        '#store': { bun: '@acme/built', node: '@acme/unbuilt' },
+        '#same': '@acme/runtimes',
+        '#own/*': { bun: './own/*.bun.js', node: './own/*.node.js' },
+        '#own/part': { bun: './own/part.js', import: './dist/part.js' },
+        '#shop/*': { bun: '@acme/wild/*', node: '@acme/built/*' },
+      },
     }),
+    'runtimes/node_modules/two-runtimes/package.json': manifest('two-runtimes', { exports: { bun: './bun.js', node: './node.js' } }),
+    'runtimes/node_modules/two-runtimes/node.js': says('two-runtimes: node'),
+    // It gets a file for Node while a build watches.
+    'splits/package.json': manifest('@acme/splits', { exports: { bun: './bun.js', default: './node.js' } }),
+    'splits/bun.js': says('splits: bun'),
+    'splits/node.js': says('splits: node'),
     ...Object.fromEntries(
-      ['src/index.bun', 'src/index.node', 'src/db.bun', 'src/db.node', 'src/part', 'dist/part', 'src/work', 'dist/work'].map((name) => [`runtimes/${name}.js`, says(name.replace(/.*\/(\w+)\.?/, '$1: '))]),
+      ['src/index.bun', 'src/index.node', 'own/db.bun', 'own/db.node', 'own/local', 'own/part', 'src/part', 'dist/part', 'src/work', 'dist/work'].map((name) => [`runtimes/${name}.js`, says(name.replace(/.*\/(\w+)\.?/, '$1: '))]),
     ),
   })
   write(app, {
     'package.json': manifest('app', {
-      imports: { '#db': { bun: './db.bun.js', node: './db.node.js' }, '#log': { bun: './log.bun.js', default: './log.js' } },
+      imports: { '#db': { bun: './db.bun.js', node: './db.node.js' }, '#log': { bun: './log.bun.js', default: './log.js' }, '#shop': '@acme/unbuilt', '#shop/*': '@acme/built/*' },
     }),
     ...Object.fromEntries(['db.bun', 'db.node', 'log.bun', 'log'].map((name) => [`${name}.js`, says(name)])),
     'typo.js': `import { text as a } from '@acme/typo'\nimport { text as b } from './typo-again.js'\nimport { text as c } from '@acme/runtimes/only-node'\nconsole.log(a, b, c)\n`,
@@ -80,7 +99,9 @@ beforeAll(() => {
     'installed.js': `import { text as a } from 'with-browser'\nimport { text as b } from 'two-runtimes'\nconsole.log(a, b)\n`,
   })
   mkdirSync(join(app, 'node_modules/@acme'))
-  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'typo', 'runtimes']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  for (const name of ['built', 'unbuilt', 'no-source', 'two', 'wild', 'typo', 'runtimes', 'splits']) symlinkSync(join(linked, name), join(app, 'node_modules/@acme', name), 'dir')
+  mkdirSync(join(linked, 'runtimes/node_modules/@acme'))
+  for (const name of ['built', 'unbuilt', 'wild']) symlinkSync(join(linked, name), join(linked, 'runtimes/node_modules/@acme', name), 'dir')
 })
 
 afterAll(() => rmSync(work, { recursive: true, force: true }))
@@ -113,6 +134,12 @@ async function lookUp(root: string, use: (fileOf: FileOf, context: Rollup.Plugin
     },
   }
   await built('part.js', { ...SERVER, root, plugins: [asks] })
+}
+
+/** Tells the plugin of a changed file, as a build that watches does it. */
+function changed({ environment }: Rollup.PluginContext, file: string, event: 'create' | 'update'): void {
+  const plugin = environment.plugins.find(({ name }) => name === 'pyreon') as { watchChange(id: string, change: { event: typeof event }): void }
+  plugin.watchChange(file, { event })
 }
 
 describe('a linked package', () => {
@@ -168,8 +195,7 @@ describe('a linked package', () => {
 
       expect(await fileOf('@acme/wild/built')).toBe(join(linked, 'wild/dist/built.js'))
       write(linked, { 'wild/src/built.ts': says('built: src') })
-      const plugin = context.environment.plugins.find(({ name }) => name === 'pyreon') as { watchChange(id: string, change: { event: 'create' }): void }
-      plugin.watchChange(source!, { event: 'create' })
+      changed(context, source!, 'create')
       expect(await fileOf('@acme/wild/built')).toBe(source)
     })
   })
@@ -181,10 +207,24 @@ describe('`bun` as the choice of a runtime', () => {
     await lookUp(app, async (fileOf) => {
       expect(await fileOf('@acme/runtimes')).toBe(join(linked, 'runtimes/src/index.node.js'))
       expect(await fileOf('@acme/runtimes/work')).toBe(join(linked, 'runtimes/dist/work.js'))
-      expect(await fileOf('#db', inside)).toBe(join(linked, 'runtimes/src/db.node.js'))
-      expect(await fileOf('#same', inside)).toBe(join(linked, 'runtimes/src/index.node.js'))
+      expect(await fileOf('#db', inside)).toBe(join(linked, 'runtimes/own/db.node.js'))
+      expect(await fileOf('#own/db', inside)).toBe(join(linked, 'runtimes/own/db.node.js'))
       // The name of its own counts, not the pattern that fits too.
       expect(await fileOf('@acme/runtimes/part')).toBe(join(linked, 'runtimes/src/part.js'))
+      expect(await fileOf('#own/part', inside)).toBe(join(linked, 'runtimes/own/part.js'))
+    })
+  })
+
+  it('nor is it under a name that leads to another package: that one gives its own source, if it is linked', async () => {
+    const inside = join(linked, 'runtimes/src/work.js')
+    await lookUp(app, async (fileOf) => {
+      expect(await fileOf('#driver', inside)).toBe(join(linked, 'runtimes/node_modules/two-runtimes/node.js'))
+      expect(await fileOf('#store', inside)).toBe(join(linked, 'unbuilt/src/index.ts'))
+      expect(await fileOf('#same', inside)).toBe(join(linked, 'runtimes/src/index.node.js'))
+      expect(await fileOf('#local', inside)).toBe(join(linked, 'runtimes/own/local.js'))
+      expect(await fileOf('#shop/part', inside)).toBe(join(linked, 'built/src/part.ts'))
+      expect(await fileOf('#shop')).toBe(join(linked, 'unbuilt/src/index.ts'))
+      expect(await fileOf('#shop/part')).toBe(join(linked, 'built/src/part.ts'))
     })
   })
 
@@ -192,6 +232,16 @@ describe('`bun` as the choice of a runtime', () => {
     await lookUp(app, async (fileOf) => {
       expect(await fileOf('#db')).toBe(join(app, 'db.node.js'))
       expect(await fileOf('#log')).toBe(join(app, 'log.js'))
+    })
+  })
+
+  it('is one from the moment that a build which watches sees the `node` beside it', async () => {
+    const file = join(linked, 'splits/package.json')
+    await lookUp(app, async (fileOf, context) => {
+      expect(await fileOf('@acme/splits')).toBe(join(linked, 'splits/bun.js'))
+      write(linked, { 'splits/package.json': manifest('@acme/splits', { exports: { bun: './bun.js', node: './node.js' } }) })
+      changed(context, file, 'update')
+      expect(await fileOf('@acme/splits')).toBe(join(linked, 'splits/node.js'))
     })
   })
 

@@ -33,8 +33,8 @@ export interface LinkedSource {
  * under it that need the Bun runtime, as `react-dom/server` does, and would give them to Node. So the bundle does not have the
  * condition, and only a linked package is asked a second time, with it. The browser has the condition, so both read one file.
  *
- * Two files under `bun` are no source, but for the Bun runtime: one with a `node` beside it, and one that the app itself has
- * under a name of its own (`"imports": { "#db": { "bun": … } }`), because the app is not a linked package.
+ * Two files under `bun` are no source, but for the Bun runtime: one with a `node` beside it, and one that the root package of
+ * the build has under a name of its own (`"imports": { "#db": { "bun": … } }`), because the app is not a linked package.
  */
 export function linkedSource(): LinkedSource {
   type Pair = { plain: Resolver; source: Resolver }
@@ -65,18 +65,32 @@ export function linkedSource(): LinkedSource {
   }
 
   /**
+   * What to ask for in place of a name that a package gives itself (`#db`): the other package that it leads to, or the name
+   * itself, for a file of a linked package. Undefined where the package chooses by runtime, as the app always does.
+   */
+  const behindOwnName = ({ config }: Environment, id: string, importer: string | undefined, kind: Kind): string | undefined => {
+    const owner = importer ? ownerOf(dirname(importer)) : undefined
+    const name = withoutQuery(id)
+    const always = [kind === 'require' ? 'require' : 'import', config.isProduction ? 'production' : 'development']
+    const own = owner?.ownName(name, [...config.resolve.conditions, ...always])
+    if (!own) return undefined
+    if (own.target && bareSpecifierPackage(own.target)) return own.target + id.slice(name.length)
+
+    return own.byRuntime || owner!.root === ownerOf(config.root)?.root ? undefined : id
+  }
+
+  /**
    * What a linked package gives: its source `file`, if it has one, and the `usual` one that Vite would take, if it is built.
    * Undefined for an installed package.
    */
   const sourceOf = async (environment: Environment, id: string, importer: string | undefined, kind: Kind) => {
-    const isOwnName = id.startsWith('#')
-    if (!(isOwnName || bareSpecifierPackage(id))) return undefined
-    if (isOwnName && (!importer || ownerOf(dirname(importer))?.root === ownerOf(environment.config.root)?.root)) return undefined
+    const name = id.startsWith('#') ? behindOwnName(environment, id, importer, kind) : id
+    if (!name || !(name.startsWith('#') || bareSpecifierPackage(name))) return undefined
     const { plain, source } = resolversOf(environment, kind)
     // Vite throws for a file that is not there.
-    const usual = await plain(environment, id, importer).catch(() => undefined)
+    const usual = await plain(environment, name, importer).catch(() => undefined)
     if (usual && !isLinked(usual, environment)) return undefined
-    const found = await source(environment, id, importer).catch(() => undefined)
+    const found = await source(environment, name, importer).catch(() => undefined)
     // The file may be written later, and Vite does not watch for new ones outside its root.
     if (!found && !usual) forget()
     const isSource = found && found !== usual && isLinked(found, environment) && !ownerOf(dirname(found))?.isForBun(withoutQuery(found))
