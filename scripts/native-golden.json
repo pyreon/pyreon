@@ -3212,8 +3212,8 @@
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-02.tsx|swift": {
-      "sha": "0898eed17cc60b1a089b6b05777fa6f8f4079268c4423ee709c5f13f54f398d2",
-      "bytes": 5951,
+      "sha": "71c39db5612246e4f48e37af3ecfe5e6a527dd0427e527a71cf46c7e66e4d653",
+      "bytes": 5954,
       "warnings": 8
     },
     "golden-fixture:hooks-fetch-02.tsx|kotlin": {

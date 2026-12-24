@@ -33,7 +33,7 @@ A camelCase function with no JSX anywhere, whose returns are all `null` / `undef
 
 A local annotated optional whose first value is present (`let v: string | null = 'a'`) keeps its optional type when a later write may make it a nil. Swift did not build, and Android printed `null` where the web prints `undefined`.
 
-An array becomes text as on the web in every position (`` `${xs}` ``, `String(xs)`, `'a' + xs`, `xs.toString()`, and an array inside a joined array): its elements joined by `,`, with a fractional number as JavaScript prints it. It printed `[7.0, 0.5]`.
+An array becomes text as on the web in every position (`` `${xs}` ``, `String(xs)`, `'a' + xs`, `xs.toString()`, and an array inside a joined array): its elements joined by `,`, with a fractional number as JavaScript prints it. It printed `[7.0, 0.5]`. On Swift, a text of several computed parts with a callback or a joined list among them (`'a' + xs + '|' + rows.map(…).join(',')`), or of more than six computed parts, is one call of the runtime's `pyreonText`, so the type checker of Swift 6.1 solves it.
 
 `typeof x` lowers from the static type (`"string"`, `"number"`, `"boolean"`, `"function"`, `"object"`, and for an optional `"undefined"` or `"object"` when absent). Before, it was not supported and emitted "". A value whose type the compiler cannot tell is named and still emits "". `join` prints an absent element as "" on both targets (Kotlin printed `null`). `console.log` of an optional prints `undefined` / `null` as the web does (Swift printed `nil` or `Optional(…)`).
 
