@@ -5,7 +5,7 @@
 import { _isRefused, _location, _onPopstate, _writeHistory } from '@pyreon/reactivity/internal'
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRouter, RouterProvider, RouterView } from '../index'
 
 const start = location.href
@@ -47,7 +47,8 @@ it('every listener reads the address of the entry Back went to, also one added b
 
 // A browser runs promises between two listeners of one event, so a router that
 // listened first would build the page of the entry while the refused address counts.
-it('Back to an entry with the same address shows its page', async () => {
+// In hash mode no hash changes then, so the browser sends no `hashchange`.
+it.each(['history', 'hash'] as const)('%s mode: Back to an entry with the same address shows its page', async (mode) => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const reads: string[] = []
 
@@ -58,7 +59,7 @@ it('Back to an entry with the same address shows its page', async () => {
   }
   history.replaceState(null, '', '/a')
   const router = createRouter({
-    mode: 'history',
+    mode,
     routes: [
       { path: '/a', component: A },
       { path: '/b', component: () => h('p', null, 'B') },
@@ -78,8 +79,71 @@ it('Back to an entry with the same address shows its page', async () => {
   reads.length = 0
   history.back()
   await vi.waitFor(() => expect(el.textContent).toBe('A'))
-  expect(reads).toEqual([''])
+  expect(reads).toEqual([mode === 'hash' ? '#/a' : ''])
   expect(router.currentRoute().path).toBe('/a')
   unmount()
   router.destroy()
+})
+
+describe('Back and Forward in hash mode', () => {
+  const until = (check: () => boolean) => vi.waitFor(() => expect(check()).toBe(true))
+  const index = () => (history.state as { __pyreonIdx?: number } | null)?.__pyreonIdx
+
+  /** At `/b`, one step after `/a`. */
+  const open = async () => {
+    history.replaceState(null, '', '#/a')
+    const router = createRouter({ mode: 'hash', routes: [{ path: '/a', component: () => null }, { path: '/b', component: () => null }] })
+    await router.push('/b')
+
+    return router
+  }
+
+  it('a browser tells of a step twice, and it is one navigation', async () => {
+    const router = await open()
+    const asked: string[] = []
+    const told: string[] = []
+    router.beforeEach((to) => void asked.push(to.path))
+    const events = new AbortController()
+    for (const type of ['popstate', 'hashchange']) addEventListener(type, () => told.push(type), { signal: events.signal })
+    history.back()
+    await until(() => told.length === 2 && router.currentRoute().path === '/a')
+    history.forward()
+    await until(() => told.length === 4 && router.currentRoute().path === '/b')
+    events.abort()
+    expect(told).toEqual(['popstate', 'hashchange', 'popstate', 'hashchange'])
+    expect(asked).toEqual(['/a', '/b'])
+    router.destroy()
+  })
+
+  it.each([
+    ['at once', () => false],
+    ['later', () => new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30))],
+  ])('a guard that refuses the step %s: the app and the browser stay at the entry', async (_when, answer) => {
+    const router = await open()
+    const at = index()!
+    let refused = 0
+    const allow = router.beforeEach(async (to) => {
+      if (to.path !== '/a') return
+      const pass = await answer()
+      refused++
+
+      return pass
+    })
+    const steps: (number | undefined)[] = []
+    const events = new AbortController()
+    addEventListener('popstate', () => steps.push(index()), { signal: events.signal })
+    history.back()
+    await until(() => steps.length === 2)
+    expect(steps).toEqual([at - 1, at])
+    expect(location.hash).toBe('#/b')
+    expect(router.currentRoute().path).toBe('/b')
+    expect(refused).toBe(1)
+    // And the next step is not taken for the one the router made itself.
+    allow()
+    history.back()
+    await until(() => router.currentRoute().path === '/a')
+    events.abort()
+    expect(location.hash).toBe('#/a')
+    router.destroy()
+  })
 })

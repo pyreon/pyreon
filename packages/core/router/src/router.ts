@@ -1364,7 +1364,11 @@ export function createRouter<TNames extends string = string>(
   // primitive — a recognized guard name) so the lint rule can trace these to an
   // SSR-safe shape without needing `if (isClient && handler)` contortions at
   // every use site.
-  const _popstateHandler: (() => void) | null = isClient && !memory && mode === 'history' ? handleBrowserNav : null
+  // Hash mode listens to both: `hashchange` alone says nothing of a step to an
+  // entry with the hash that is on screen (after a write the browser refused),
+  // and a tool that sets `location.hash` without a browser may tell only of
+  // that one. The second event for a step finds the app there, or on its way.
+  const _popstateHandler: (() => void) | null = isClient && !memory ? handleBrowserNav : null
   let _stopPopstate: (() => void) | null = null
   const _hashchangeHandler: (() => void) | null =
     isClient && mode === 'hash' ? handleBrowserNav : null

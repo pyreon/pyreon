@@ -16,7 +16,7 @@ import {
   type Effect,
   type Signal,
 } from '@pyreon/reactivity'
-import { _rdNodeId } from '@pyreon/reactivity/internal'
+import { _rdNodeId, _writeHistory } from '@pyreon/reactivity/internal'
 import { createLiveArgs, detached, type LiveArgs } from './live-args'
 import { previewRouterScope, type WorkbenchRoute } from './route'
 import type { A11yReport } from './a11y'
@@ -1215,7 +1215,7 @@ export function createModel(
         untrack(() => route.go(next.c ?? '', nextQuery))
         return
       }
-      hist.replaceState(hist.state, '', nextQuery ? `?${nextQuery}` : loc.pathname)
+      _writeHistory('replaceState', hist.state, nextQuery ? `?${nextQuery}` : loc.pathname)
     })
   }
 
