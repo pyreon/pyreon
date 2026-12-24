@@ -1837,3 +1837,11 @@ export function reorderChangesEffects(
 
   return a.length > 1 && a.join('\u0000') !== effectful(ordered).join('\u0000')
 }
+
+/** `base`, or the first of `base2`, `base3`, … that is not taken. */
+export function nextFreeName(base: string, isTaken: (name: string) => boolean): string {
+  let name = base
+  for (let n = 2; isTaken(name); n++) name = `${base}${n}`
+
+  return name
+}

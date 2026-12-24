@@ -36,7 +36,7 @@
  */
 
 import type { EmitContext, KotlinEmitContext, SwiftEmitContext } from './emit-context'
-import type { ComponentIR, ExprIR, ExtDecl, JsxElementIR, TypeIR } from './types'
+import type { ComponentIR, ExprIR, ExtDecl, IdentifierExpr, JsxElementIR, TypeIR } from './types'
 
 export type CallExprIR = Extract<ExprIR, { kind: 'call' }>
 export type MemberExprIR = Extract<ExprIR, { kind: 'member' }>
@@ -255,13 +255,16 @@ export function createExprRegistry(plugins: readonly ExprPlugin[]): ExprRegistry
 }
 
 /** The root identifier of a call / member chain (`flow` in `flow.nodeMap().get(id)`), or `undefined`. */
-export function rootReceiverName(expr: ExprIR): string | undefined {
+export function rootReceiver(expr: ExprIR): IdentifierExpr | undefined {
   let current: ExprIR = expr
   for (let hops = 0; hops < 6; hops++) {
-    if (current.kind === 'identifier') return current.name
+    if (current.kind === 'identifier') return current
     if (current.kind === 'call') current = current.callee
     else if (current.kind === 'member') current = current.object
     else return undefined
   }
   return undefined
 }
+
+/** The name of {@link rootReceiver}. */
+export const rootReceiverName = (expr: ExprIR): string | undefined => rootReceiver(expr)?.name

@@ -315,12 +315,6 @@ export function runtimeStructValue(
   return `{ ${binds.join('; ')}; return ${struct.name}(${args.join(', ')}) }()`
 }
 
-/** References (the identifier nodes) where a nested binding hides the service of that name. */
-const hiddenServiceNames = new WeakSet<object>()
-
-/** Whether `ref`, spelled like a service binding, names something else where it is written. */
-export const hidesService = (ref: object): boolean => hiddenServiceNames.has(ref)
-
 /**
  * Every use of a service method that declares its parameters, checked before the component is emitted:
  *
@@ -400,10 +394,8 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
   const scopes = resolveComponentScopes(c, () => false)
   const serviceAt = (ref: Extract<ExprIR, { kind: 'identifier' }>): ServiceDescriptor | undefined => {
     const svc = services.get(ref.name)
-    if (svc === undefined || scopes.resolve(ref.name, ref).own === true) return svc
-    hiddenServiceNames.add(ref)
 
-    return undefined
+    return svc === undefined || scopes.resolve(ref.name, ref).own === true ? svc : undefined
   }
   const visit = (n: unknown): void => {
     if (n === null || typeof n !== 'object') return

@@ -64,7 +64,7 @@ export interface HandlerScope {
   /** How many parameters the function `ref` names takes; undefined when it names no function in scope. */
   readonly arity: (ref: Identifier | string) => number | undefined
   /** A signal or computed in scope. */
-  readonly isState: (name: string) => boolean
+  readonly isState: (ref: Identifier) => boolean
   /** The component's props binding (`props`), when it has one. */
   readonly propsParam: string | undefined
   readonly infer: (e: ExprIR) => TypeIR
@@ -87,7 +87,7 @@ const propOf = (e: ExprIR, scope: HandlerScope): string | undefined =>
 
 /** `draft.set`, the setter of a signal, which takes the value. */
 const isSetter = (e: ExprIR, scope: HandlerScope): boolean =>
-  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object.name)
+  e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object)
 
 /** How many of `available` arguments `fn` takes; all of them when its type is not known. */
 function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): number {
@@ -102,7 +102,7 @@ function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): num
 function stateRead(e: ExprIR, scope: HandlerScope): string | undefined {
   let found: string | undefined
   walkScoped(e, [], (x, isBound) => {
-    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee.name) && !isBound(x.callee.name)) found ??= x.callee.name
+    if (x.kind === 'call' && x.callee.kind === 'identifier' && scope.isState(x.callee) && !isBound(x.callee.name)) found ??= x.callee.name
 
     return found !== undefined || x.kind === 'arrow'
   })

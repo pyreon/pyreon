@@ -23,7 +23,7 @@
  * disagree about it. Each owns its own spelling.
  */
 
-import { exprReferencesIdent, substituteMatching } from './expr-utils'
+import { exprReferencesIdent, nextFreeName, substituteMatching } from './expr-utils'
 import { inferType, isNearerName, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
@@ -632,10 +632,8 @@ function freeName(name: string, subject: ExprIR, ctx: InferenceCtx): string {
   if (kind === 'identifier') return name
   // The first guard on a signal read it by its own name, which the second one must not take in the same block.
   const base = kind === 'call' && ctx.locals.has(`${name}Value`) ? `${name}Value` : name
-  let free = base
-  for (let n = 2; ctx.locals.has(free); n++) free = `${base}${n}`
 
-  return free
+  return nextFreeName(base, (taken) => ctx.locals.has(taken))
 }
 
 export function planGuard(

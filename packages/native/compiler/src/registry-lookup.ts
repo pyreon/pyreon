@@ -23,7 +23,7 @@ import {
   type DeclSwiftInit,
 } from './call-lowering'
 import {
-  rootReceiverName,
+  rootReceiver,
   type EmitPreparation,
   type FunctionLowering,
   type IdentifierLowering,
@@ -271,9 +271,9 @@ export function findReceiverLowering(
 ): { readonly lowering: ReceiverLowering; readonly receiver: ExtDecl } | undefined {
   const receivers = activeRegistries().exprs.receivers
   if (receivers.size === 0) return undefined
-  const root = rootReceiverName(expr)
+  const root = rootReceiver(expr)
   if (root === undefined) return undefined
-  const receiver = scope.declByName(root)
+  const receiver = scope.declByName(root.name, root)
   if (receiver === undefined) return undefined
   const lowering = receivers.get(receiver.plugin)?.get(receiver.type)
 
@@ -366,8 +366,8 @@ export function lowerPluginReceiver(
   ctx: () => SwiftEmitContext | KotlinEmitContext,
   isLocal?: (name: string) => boolean,
 ): string | undefined {
-  const root = rootReceiverName(expr)
-  const item = root === undefined || isLocal?.(root) === true ? undefined : scope.itemByName(root)
+  const root = rootReceiver(expr)
+  const item = root === undefined || isLocal?.(root.name) === true ? undefined : scope.itemByName(root.name, root)
   if (item !== undefined) {
     const receiver = activeRegistries().items.emitter(item.plugin, item.type)?.receivers
     const lowered =
@@ -461,8 +461,8 @@ export function pluginValueBinding(
   scope: PluginScope,
   ctx: () => EmitContext,
 ): string | { readonly value: string; readonly onChange: string } | undefined {
-  const root = rootReceiverName(value)
-  const decl = root === undefined ? undefined : scope.declByName(root)
+  const root = rootReceiver(value)
+  const decl = root && scope.declByName(root.name, root)
   if (decl === undefined) return undefined
   const binding = activeRegistries().calls.emitter(decl.plugin, decl.type)?.valueBinding
 
@@ -477,8 +477,8 @@ export function pluginIterationBinding(
   name: string,
   scope: PluginScope,
 ): { readonly name: string; readonly declaration?: ExtDecl | undefined } {
-  const root = source === undefined ? undefined : rootReceiverName(source)
-  const decl = root === undefined ? undefined : scope.declByName(root)
+  const root = source && rootReceiver(source)
+  const decl = root && scope.declByName(root.name, root)
   if (source === undefined || decl === undefined) return { name }
   const spec = activeRegistries().calls.emitter(decl.plugin, decl.type)?.iteration?.(source, decl)
   if (spec === undefined) return { name }

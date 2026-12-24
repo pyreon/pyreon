@@ -12,13 +12,13 @@
  * cannot read a plugin's {@link PluginScope.state} — that bag is opaque to it.
  */
 
-import type { DeclIR, ExtDecl, ExtModuleItem } from './types'
+import type { DeclIR, ExtDecl, ExtModuleItem, IdentifierExpr } from './types'
 
 export interface PluginScope {
-  /** The ext declaration bound to `name` in the component being emitted. */
-  declByName(name: string): ExtDecl | undefined
-  /** A file-scope item bound to `name`, unless this component declares the same name. */
-  itemByName(name: string): ExtModuleItem | undefined
+  /** The ext declaration bound to `name` in the component being emitted, unless `ref` names a nearer binding there. */
+  declByName(name: string, ref?: IdentifierExpr): ExtDecl | undefined
+  /** A file-scope item bound to `name`, unless this component, or a binding nearer to `ref`, has the same name. */
+  itemByName(name: string, ref?: IdentifierExpr): ExtModuleItem | undefined
   /** Temporarily bind or hide names while emitting a callback; restore every name in finally. */
   withBindings<T>(
     bindings: readonly { readonly name: string; readonly declaration?: ExtDecl | undefined }[],
@@ -79,8 +79,14 @@ interface Deferred {
 /**
  * A scope for one component (`decls` given) or for module-level emit (omitted —
  * there is no component text to substitute into, so `deferred` refuses).
+ * `isNested` says whether an identifier names a parameter or a local of a nested scope: the plugins' declarations are
+ * the component's and the file's, so such a name is none of them, except a row that `withBindings` gave one.
  */
-export function createPluginScope(decls?: readonly DeclIR[], items: readonly ExtModuleItem[] = []): PluginScope {
+export function createPluginScope(
+  decls?: readonly DeclIR[],
+  items: readonly ExtModuleItem[] = [],
+  isNested: (ref: IdentifierExpr) => boolean = () => false,
+): PluginScope {
   const byName = new Map<string, ExtDecl | undefined>()
   const shadowed = new Set((decls ?? []).flatMap((d) => 'name' in d ? [d.name] : []))
   const moduleItems = new Map(items.filter((item) => !shadowed.has(item.name)).map((item) => [item.name, item]))
@@ -93,14 +99,18 @@ export function createPluginScope(decls?: readonly DeclIR[], items: readonly Ext
   const bag = new Map<string, unknown>()
   const pending = new Map<string, Deferred>()
   const inComponent = decls !== undefined
+  /** The names that `withBindings` holds now. */
+  const rebound = new Set<string>()
+  const isNearer = (name: string, ref: IdentifierExpr | undefined): boolean => ref !== undefined && !rebound.has(name) && isNested(ref)
   return {
-    declByName: (name) => byName.get(name),
-    itemByName: (name) => byName.has(name) ? undefined : moduleItems.get(name),
+    declByName: (name, ref) => (isNearer(name, ref) ? undefined : byName.get(name)),
+    itemByName: (name, ref) => (byName.has(name) || isNearer(name, ref) ? undefined : moduleItems.get(name)),
     withBindings(bindings, emit) {
       const saved = bindings.map(({ name }) => ({
         name,
         had: byName.has(name),
         value: byName.get(name),
+        wasRebound: rebound.has(name),
       }))
       try {
         for (const binding of bindings) {
@@ -110,12 +120,14 @@ export function createPluginScope(decls?: readonly DeclIR[], items: readonly Ext
             )
           }
           byName.set(binding.name, binding.declaration)
+          rebound.add(binding.name)
         }
         return emit()
       } finally {
         for (const entry of saved.reverse()) {
           if (entry.had) byName.set(entry.name, entry.value)
           else byName.delete(entry.name)
+          if (!entry.wasRebound) rebound.delete(entry.name)
         }
       }
     },

@@ -41,6 +41,8 @@ export interface ComponentScopes {
   resolve(name: string, ref?: IdentifierExpr): ScopeBinding
   /** How many arguments the call `ref` is the callee of passes; `undefined` when `ref` is not called. */
   arity(ref: IdentifierExpr): number | undefined
+  /** Whether the walked code reads or binds `name` anywhere: a name the compiler makes up must be another one. */
+  uses(name: string): boolean
 }
 
 const MODULE: ScopeBinding = { kind: 'module' }
@@ -94,19 +96,25 @@ export function resolveComponentScopes(c: ComponentIR, isCallableDecl: (d: DeclI
   })
 }
 
-/**
- * Whose name `name` is where `ref` stands: the module's, the component's `own` (a declaration, a destructured prop), or
- * one of a `nested` scope. `isLocal` answers for a node that the walk never saw.
- */
-export function ownerOfName(
+/** What `name` is bound to where `ref` stands. `isLocal` answers for a node that the walk never saw: the emit made it. */
+export function bindingAt(
   scopes: ComponentScopes | undefined,
   name: string,
   ref: IdentifierExpr | undefined,
   isLocal: (name: string) => boolean,
-): 'module' | 'own' | 'nested' {
+): ScopeBinding {
   const written = ref && scopes?.at(name, ref)
-  if (written === undefined && isLocal(name)) return 'nested'
-  const binding = written ?? scopes?.resolve(name) ?? MODULE
+  if (written === undefined && isLocal(name)) return LOCAL_VALUE
+
+  return written ?? scopes?.resolve(name) ?? MODULE
+}
+
+/**
+ * Whose name `name` is where `ref` stands: the module's, the component's `own` (a declaration, a destructured prop), or
+ * one of a `nested` scope.
+ */
+export function ownerOfName(...asked: Parameters<typeof bindingAt>): 'module' | 'own' | 'nested' {
+  const binding = bindingAt(...asked)
   if (binding.kind === 'module') return 'module'
 
   return binding.own === true ? 'own' : 'nested'
@@ -160,8 +168,14 @@ function memberFrame(payload: ExtModuleItem['payload']): Frame {
 function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Frame[]) => void): ComponentScopes {
   const chains = new WeakMap<IdentifierExpr, readonly Frame[]>()
   const arities = new WeakMap<object, number>()
+  const read = new Set<string>()
+  const scopes = new Set<readonly Frame[]>()
   const walker = new ScopeWalker((e, chain) => {
-    if (e.kind === 'identifier') chains.set(e, chain)
+    if (e.kind === 'identifier') {
+      chains.set(e, chain)
+      read.add(e.name)
+      scopes.add(chain)
+    }
     if (e.kind === 'call' && e.callee.kind === 'identifier') arities.set(e.callee, e.args.length)
 
     return false
@@ -179,6 +193,7 @@ function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Fr
     at,
     resolve: (name, ref) => (ref && at(name, ref)) ?? outer.get(name) ?? MODULE,
     arity: (ref) => arities.get(ref),
+    uses: (name) => read.has(name) || outer.has(name) || [...scopes].some((chain) => chain.some((frame) => frame.has(name))),
   }
 }
 

@@ -20,7 +20,7 @@ import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDep
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
-import { type ComponentScopes, ownerOfName, resolveComponentScopes, resolveModuleScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
 import {
@@ -34,6 +34,8 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
+  syncFunctions,
+  type ThrowingFunctions,
   breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
@@ -112,7 +114,6 @@ import {
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
 import {
-  hidesService,
   moduleFunctionTypes,
   outerFunctionType,
   runtimeStructNamed,
@@ -142,6 +143,7 @@ import {
   buildComponentConstMap,
   chainHasOptional,
   buildJsonLiteralParts,
+  nextFreeName,
   type JsonLiteralPart,
   subsetStructName,
   untypeableFieldReason,
@@ -885,7 +887,7 @@ let _returnsFromTypedFunctionKotlin = false
 
 /** Mirror of emit-swift's `outerFunction`. */
 const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undefined =>
-  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _kotlinExprInferCtx)
+  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => bindingAt(_componentScopes, name, ref, isLocalHere), _kotlinExprInferCtx)
 
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
 function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
@@ -1073,8 +1075,8 @@ let _asyncDeclsKotlin: DeclIR[] = []
  * TS call reads the value; on Kotlin the field is a PROPERTY, so the call's
  * parens must be dropped, not turned into `.value()` which invokes the value).
  */
-function isContainerMutableStateField(obj: string, p: string): boolean {
-  return _serviceBindingsKotlin.get(obj)?.kotlinState?.includes(p) === true
+function isContainerMutableStateField(obj: IdentifierExpr, p: string): boolean {
+  return serviceOf(obj)?.kotlinState?.includes(p) === true
 }
 
 /** G2: every function decl name (Parser-A). Mirrors emit-swift's set. */
@@ -1098,10 +1100,10 @@ let _componentScopes: ComponentScopes | undefined
 /** The same for the code outside the components: helpers, constants, stores. */
 let _moduleScopes: ComponentScopes | undefined
 
+const isLocalHere = (name: string): boolean => _kotlinExprInferCtx.locals.has(name)
+
 /** Whose name `name` is where the emit stands (`ownerOfName`). */
-function ownerHere(name: string, ref?: IdentifierExpr): 'module' | 'own' | 'nested' {
-  return ownerOfName(_componentScopes ?? _moduleScopes, name, ref, (n) => _kotlinExprInferCtx.locals.has(n))
-}
+const ownerHere = (name: string, ref?: IdentifierExpr) => ownerOfName(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
 /** Whether `ref` names a parameter or a local of a nested scope (`InferenceCtx.isNested`). */
 function isNestedName(ref: IdentifierExpr): boolean {
@@ -1110,11 +1112,31 @@ function isNestedName(ref: IdentifierExpr): boolean {
   return binding?.kind === 'local' && binding.own !== true
 }
 
-/** The props of the active component that are read where a nearer binding has their name: each gets a `val` at its top. */
-let _hiddenPropsKotlin: Set<string> = new Set()
+/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
+const isStateRef = (ref: IdentifierExpr): boolean => _signalNames.has(ref.name) && !isNestedName(ref)
 
-/** The second name of such a prop. */
-const hiddenPropName = (name: string): string => `__pyreonProp_${name}`
+/** The parameter types of the file's function that `callee` names where it is written. */
+const helperParamTypes = (callee: IdentifierExpr): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypesKotlin.get(callee.name) : undefined)
+
+/** The native service behind `ref`, when that is what the name stands for where it is written. */
+const serviceOf = (ref: IdentifierExpr) => (isNestedName(ref) ? undefined : _serviceBindingsKotlin.get(ref.name))
+
+/**
+ * The props of the active component that are read where a nearer binding has their name, each with its second name: a
+ * `val` at the top of the composable, taken anew at every recomposition like the parameter itself.
+ */
+let _hiddenPropsKotlin: Map<string, string> = new Map()
+
+/** The second name of the prop `name`: one that nothing in the component reads or binds. */
+function hiddenPropName(name: string): string {
+  const known = _hiddenPropsKotlin.get(name)
+  if (known !== undefined) return known
+  const others = new Set(_hiddenPropsKotlin.values())
+  const free = nextFreeName(`__pyreonProp_${name}`, (taken) => others.has(taken) || _componentScopes?.uses(taken) === true)
+  _hiddenPropsKotlin.set(name, free)
+
+  return free
+}
 
 /**
  * The prop that `props.x` reads, or the member that a model's `self.x` does. Where a nearer binding has its name, the
@@ -1125,7 +1147,6 @@ function kotlinOwnedRead(owner: IdentifierExpr, name: string): string {
   const nearest = ownerHere(name, owner)
   if (_activeMemberReceiverKotlin !== undefined) return `${nearest === 'nested' ? `this@${_activeKotlinCtx!.componentName}.` : ''}${kotlinIdent(name)}`
   if (nearest === 'module') return kotlinIdent(name)
-  _hiddenPropsKotlin.add(name)
 
   return hiddenPropName(name)
 }
@@ -1146,7 +1167,7 @@ let _kotlinModuleAliases: Set<string> = new Set()
  */
 function isFunctionInScope(name: string, ref?: IdentifierExpr): boolean {
   if (!_functionNames.has(name)) return isCallableLocal(name)
-  const binding = (_componentScopes ?? _moduleScopes)?.resolve(name, ref) ?? { kind: 'module' }
+  const binding = bindingAt(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
 }
@@ -1180,7 +1201,7 @@ function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identif
  */
 function kotlinModuleCallableRef(ref: IdentifierExpr): string {
   const prop = _activeMemberProps.get(ref.name)
-  if (prop === undefined || _componentScopes?.resolve(ref.name, ref).kind !== 'module' || !propHides(prop, ref)) return kotlinIdent(ref.name)
+  if (prop === undefined || _componentScopes === undefined || ownerHere(ref.name, ref) !== 'module' || !propHides(prop, ref)) return kotlinIdent(ref.name)
   _kotlinModuleAliases.add(ref.name)
 
   return moduleAliasName(ref.name)
@@ -1204,13 +1225,9 @@ function propHides(prop: TypeIR, ref: IdentifierExpr): boolean {
  */
 function isFunDeclRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
   if (x.kind !== 'identifier' || (!_helperFnNames.has(x.name) && !_componentFunNamesK.has(x.name))) return false
-  const scopes = _componentScopes ?? _moduleScopes
-  const written = scopes?.find(x)
-  // A node the emit built itself has no place in the source: the names in scope around it decide.
-  if (written === undefined && _kotlinExprInferCtx.locals.has(x.name)) return false
-  const binding = written ?? scopes?.resolve(x.name)
+  const binding = bindingAt(_componentScopes ?? _moduleScopes, x.name, x, isLocalHere)
 
-  return binding?.kind === 'local' ? binding.declared === true : _helperFnNames.has(x.name)
+  return binding.kind === 'local' ? binding.declared === true : _helperFnNames.has(x.name)
 }
 
 /** A branch of an `if` / `when` expression. Braces there are a block that runs, so a lambda as the value stands in parentheses. */
@@ -1402,7 +1419,17 @@ function namedIn(scope: ShapeScope | undefined, name: () => string): string {
 let _emitWarnings: string[] = []
 
 /** The file's helpers that can let an error escape (see throw-lowering.ts). */
-let _kotlinThrowingFns: ReadonlySet<string> = new Set()
+let _moduleThrowing: ReadonlySet<string> = new Set()
+/** The functions of the active component that can throw. */
+let _componentThrowing: ReadonlySet<string> = new Set()
+/** Whether a function can throw, asked where its name is written. */
+const _kotlinThrowingFns: ThrowingFunctions = {
+  has(name, callee) {
+    const owner = ownerHere(name, callee)
+
+    return owner === 'module' ? _moduleThrowing.has(name) : owner === 'own' && _componentThrowing.has(name)
+  },
+}
 /** Whether the statement being emitted may throw without terminating the app — the Swift twin's `_swiftThrowCtx`. */
 let _kotlinThrowCtx: 'none' | 'throws' | 'do' = 'none'
 /** Callbacks of a rethrowing array method that keep the enclosing throw context, and the calls carrying them. */
@@ -1527,13 +1554,6 @@ export function emitKotlin(
   // that is relying on an accident.
   _serviceBindingsKotlin = new Map()
   _aliasImports = aliasImports
-  // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
-  // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
-  _kotlinThrowingFns = computeThrowingFunctions(
-    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
-      (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
-    ),
-  )
   _kotlinThrowCtx = 'none'
   _needsKotlinThrown = false
   // File-scope pure-logic helper names — seeded into every component's
@@ -1586,7 +1606,7 @@ export function emitKotlin(
   }
   _moduleConstExprsKotlin = new Map()
   // Per module: a declaration from a previous file must not make this file's `x.dispatch(...)` lower.
-  _pluginScope = createPluginScope(undefined, moduleItems)
+  _pluginScope = createPluginScope(undefined, moduleItems, isNestedName)
   _moduleScope = _pluginScope
   for (const md of moduleDecls) {
     if (!md.mutable) _moduleConstExprsKotlin.set(md.name, md.initial)
@@ -1630,6 +1650,9 @@ export function emitKotlin(
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
   _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems })
+  // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
+  // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
+  _moduleThrowing = computeThrowingFunctions(syncFunctions(typedHelpers), (callee) => ownerHere(callee.name, callee) === 'module')
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -2051,12 +2074,13 @@ let _kotlinStructDefs: StructIR[] = []
 function emitKotlinComponent(c: ComponentIR): string {
   // A fresh plugin scope per component; the outer one is restored at the end (and a file start installs a new module scope).
   const outerPluginScope = _pluginScope
-  _pluginScope = createPluginScope(c.decls, _moduleItems)
+  _pluginScope = createPluginScope(c.decls, _moduleItems, isNestedName)
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
   _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
+  _componentThrowing = computeThrowingFunctions(syncFunctions(c.decls), (callee) => ownerHere(callee.name, callee) === 'own', _kotlinThrowingFns)
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
@@ -2070,7 +2094,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     ),
   )
   _activePropsParamName = c.propsParamName
-  _hiddenPropsKotlin = new Set()
+  _hiddenPropsKotlin = new Map()
   _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' ? [d.name] : [])))
   // Build the per-component signal-name → enum-type-name map for use
   // at `.set()` call sites — mirrors Swift emit. Note: the type field
@@ -2375,7 +2399,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   if (_needsAndroidContext) {
     lines.splice(declsNeedAndroidContext ? declStartIndex : asyncScopeInsertIndex, 0, `  val ${PYREON_ANDROID_CONTEXT} = LocalContext.current`)
   }
-  lines.splice(declStartIndex, 0, ...[..._hiddenPropsKotlin].map((name) => `  val ${hiddenPropName(name)} = ${kotlinIdent(name)}`))
+  lines.splice(declStartIndex, 0, ...[..._hiddenPropsKotlin].map(([name, second]) => `  val ${second} = ${kotlinIdent(name)}`))
   lines.push(`}`)
   if (ctx.synthesizedDataClasses.length > synthClassesEmitted) {
     const late: string[] = []
@@ -2384,7 +2408,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   }
   _componentSynthKotlin = undefined
   _activePropsParamName = undefined
-  _hiddenPropsKotlin = new Set()
+  _hiddenPropsKotlin = new Map()
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
@@ -2853,7 +2877,7 @@ function kotlinSmartCasts(n: Narrowing): boolean {
   const x = n.subject
   // A stable identifier smart-casts even under a truthiness test, because
   // `kotlinCondition` spells it `x != null && x.isNotEmpty()`.
-  if (x.kind === 'identifier') return !_signalNames.has(x.name)
+  if (x.kind === 'identifier') return !isStateRef(x)
   if (n.truth !== null) return false
   // `props.maybe` is the composable's own PARAMETER after the props rewrite.
   return (
@@ -3534,7 +3558,7 @@ function kotlinAbsentTest(e: ExprIR, emit: (x: ExprIR) => string): string | unde
 function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   if (test.kind === 'presence') noteTruthTest(test.subject, !test.truthy, true)
   const x = test.subject
-  const stable = x.kind === 'identifier' && !_signalNames.has(x.name)
+  const stable = x.kind === 'identifier' && !isStateRef(x)
   const path = isNarrowablePath(x, _activePropsParamName)
   const zero = kotlinZero(normalizeNumericAlias(unwrapOptionalType(inferType(x, _kotlinExprInferCtx))))
 
@@ -4738,7 +4762,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         }
       }
       if (e.callee.kind === 'identifier') {
-        if (_kotlinThrowingFns.has(e.callee.name) && _kotlinThrowCtx === 'none')
+        if (_kotlinThrowingFns.has(e.callee.name, e.callee) && _kotlinThrowCtx === 'none')
           _pushKotlinEmitWarning(uncaughtThrowWarning(`The call to \`${e.callee.name}()\`, which can throw,`))
         if (e.callee.name === ERROR_MESSAGE_FN || e.callee.name === ERROR_STRING_FN) _needsKotlinThrown = true
       }
@@ -4757,7 +4781,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = _helperParamTypesKotlin.get(e.callee.name)
+        const paramTypes = helperParamTypes(e.callee)
         if (paramTypes !== undefined) {
           e.args.forEach((arg, idx) => {
             const pt = paramTypes[idx]
@@ -4766,9 +4790,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           })
         }
         // A plain `name(args)` call a plugin claims (a library helper function).
-        const helper = lowerPluginFunction(e.callee.name, e.args, 'kotlin', () =>
-          kotlinEmitContext(indent),
-        )
+        const helper = ownerHere(e.callee.name, e.callee) === 'module' ? lowerPluginFunction(e.callee.name, e.args, 'kotlin', () => kotlinEmitContext(indent)) : undefined
         if (helper !== undefined) return helper
       }
       // Chart decimators consume `List<Double>`; TypeScript `number[]` can be
@@ -5166,7 +5188,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.callee.object.kind === 'identifier' &&
         e.args.length === 0
       ) {
-        const svc = _serviceBindingsKotlin.get(e.callee.object.name)
+        const svc = serviceOf(e.callee.object)
         if (svc?.accessorReads?.includes(e.callee.property) === true) {
           const base = `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}`
           return svc.kotlinState?.includes(e.callee.property) === true ? `${base}.value` : base
@@ -5174,7 +5196,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       }
       // Swift twin: a service method's arguments built as its declared parameter types (#5105).
       if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
-        const svc = hidesService(e.callee.object) ? undefined : _serviceBindingsKotlin.get(e.callee.object.name)
+        const svc = serviceOf(e.callee.object)
         const args =
           svc === undefined
             ? undefined
@@ -5244,13 +5266,13 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         e.callee.kind === 'member' &&
         e.callee.object.kind === 'identifier' &&
-        isContainerMutableStateField(e.callee.object.name, e.callee.property)
+        isContainerMutableStateField(e.callee.object, e.callee.property)
       ) {
         return `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}.value`
       }
       // `count.subscribe(fn)`, `theme.remove()`, … — the rest of the signal OBJECT's API, called on the signal itself,
       // has no native counterpart: natively the name is a plain property holding the value (signal-object-methods.ts).
-      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && _signalNames.has(e.callee.object.name)) {
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier' && isStateRef(e.callee.object)) {
         const w = unloweredSignalMethodWarning(e.callee.object.name, e.callee.property, 'kotlin')
         if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
       }
@@ -5258,7 +5280,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // comment): IR-level param substitution into an assignment.
       if (e.callee.kind === 'member' && e.callee.property === 'update' && e.args.length === 1) {
         const target = e.callee.object
-        if (target.kind === 'identifier' && _signalNames.has(target.name)) {
+        if (target.kind === 'identifier' && isStateRef(target)) {
           const value = updatedValue(e.args[0]!, target, inferType(target, _kotlinExprInferCtx))
           if (value !== undefined) return `${emitKotlinExpr(target, indent)} = ${emitKotlinExpr(value, indent)}`
           _emitWarnings.push(updateWarning('kotlin'))
@@ -5277,7 +5299,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // remembered, and a forgotten one emitted `x = v` against a `val`
         // ("val cannot be reassigned"). Member-expression receivers keep the
         // old behaviour — they are not tracked in _signalNames.
-        (e.callee.object.kind !== 'identifier' || _signalNames.has(e.callee.object.name))
+        (e.callee.object.kind !== 'identifier' || isStateRef(e.callee.object))
       ) {
         const target = emitKotlinExpr(e.callee.object, indent)
         // Enum-aware: when the target signal is enum-typed, set the
@@ -5314,7 +5336,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // identifier would fall through to `if (net)` — uncompilable, the
         // container isn't a Bool. `.value` is appended when the property is
         // listed in `kotlinState`.
-        const svc = _serviceBindingsKotlin.get(e.callee.name)
+        const svc = serviceOf(e.callee)
         if (svc?.callRead !== undefined) {
           const read = `${kotlinIdent(e.callee.name)}.${svc.callRead}`
           return svc.kotlinState?.includes(svc.callRead) === true ? `${read}.value` : read
@@ -5971,7 +5993,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       }
       const callee = emitKotlinCallee(e.callee, indent)
       const params =
-        e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined
+        e.callee.kind === 'identifier' ? helperParamTypes(e.callee) : undefined
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
@@ -6100,7 +6122,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       if (e.object.kind === 'identifier') {
         const obj = e.object.name
         const p = e.property
-        const isMutableStateField = isContainerMutableStateField(obj, p)
+        const isMutableStateField = isContainerMutableStateField(e.object, p)
         if (isMutableStateField) {
           return `${kotlinIdent(obj)}.${kotlinIdent(p)}.value`
         }
@@ -7296,7 +7318,7 @@ function emitKotlinTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   if (
     valueAttr &&
     valueAttr.value.kind === 'identifier' &&
-    _signalNames.has(valueAttr.value.name)
+    isStateRef(valueAttr.value)
   ) {
     const sig = kotlinIdent(valueAttr.value.name)
     // Placeholder maps to Compose's `placeholder = { Text(...) }` slot.
@@ -7657,7 +7679,7 @@ const kotlinHandlerScope = (): HandlerScope => ({
 
     return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
   },
-  isState: (name) => _signalNames.has(name),
+  isState: isStateRef,
   propsParam: _activePropsParamName,
   infer: (e) => inferType(e, _kotlinExprInferCtx),
   warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
@@ -7771,7 +7793,7 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
   // mirroring emit-swift.ts:resolveFunctionHandler. Closes the
   // `Button { onRemove }` no-op trap for both handler shapes.
   if (handler.kind === 'identifier' && isFunctionInScope(handler.name, handler)) {
-    if (_kotlinThrowingFns.has(handler.name))
+    if (_kotlinThrowingFns.has(handler.name, handler))
       _pushKotlinEmitWarning(uncaughtThrowWarning(`The handler \`${handler.name}\`, which can throw,`))
 
     return `{ ${kotlinModuleCallableRef(handler)}() }`
@@ -8077,7 +8099,7 @@ function kotlinStaleSink(w: string, closureSubject?: ExprIR): void {
 
 function kotlinClosureSmartCasts(subject: ExprIR): boolean {
   const x = unparenExpr(subject)
-  if (x.kind === 'identifier') return !_signalNames.has(x.name) && !_kotlinVarNames.has(x.name)
+  if (x.kind === 'identifier') return !isStateRef(x) && !_kotlinVarNames.has(x.name)
   // `props.maybe` is the composable's own parameter after the props rewrite.
   return x.kind === 'member' && x.optional !== true && x.object.kind === 'identifier' && x.object.name === _activePropsParamName
 }
@@ -10388,7 +10410,7 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   const { tabs, warnings } = planTabs(e)
   for (const w of warnings) pushKotlinNavWarning(w)
   const isSignal =
-    valueAttr !== undefined && valueAttr.value.kind === 'identifier' && _signalNames.has(valueAttr.value.name)
+    valueAttr !== undefined && valueAttr.value.kind === 'identifier' && isStateRef(valueAttr.value)
   if (valueAttr === undefined || (!isSignal && onChange === undefined)) {
     pushKotlinNavWarning(
       '<Tabs>: needs `value` bound to a signal (`value={tab}`) or `value` + `onChange` — without one the selection cannot change on Android, so nothing is rendered.',
@@ -10976,7 +10998,7 @@ function emitKotlinField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   const isBareSignal =
     valueAttr !== undefined &&
     valueAttr.value.kind === 'identifier' &&
-    _signalNames.has(valueAttr.value.name)
+    isStateRef(valueAttr.value)
   // Controlled shape — `value={expr()} onChangeText={(v) => …}` (parity with
   // Swift's `emitSwiftField` shape 3): the value reads from any expression and
   // writes route through the explicit handler. Without this the idiomatic
@@ -11182,7 +11204,7 @@ function emitKotlinToggle(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     { kind: 'boolean' },
   )
   const isSignalShape =
-    valueAttr.value.kind === 'identifier' && _signalNames.has(valueAttr.value.name)
+    valueAttr.value.kind === 'identifier' && isStateRef(valueAttr.value)
   // Unwrap a zero-arg accessor arrow: `value={() => on()}` is a reactive read →
   // Compose `checked = on` (+ `onCheckedChange = { on = it }`), not the lambda
   // `checked = { on }` (a `() -> Boolean` where a `Boolean` is expected).
@@ -12261,7 +12283,8 @@ function resetKotlinEmitState(): void {
   _hasAsyncHandler = false
   _needsAndroidContext = false
   _emitWarnings = []
-  _kotlinThrowingFns = new Set()
+  _moduleThrowing = new Set()
+  _componentThrowing = new Set()
   _kotlinThrowCtx = 'none'
   _needsKotlinThrown = false
   _constStringMapKotlin = new Map()
@@ -12276,7 +12299,7 @@ function resetKotlinEmitState(): void {
   _componentSynthKotlin = undefined
   _typeSynthesisSuppressedKotlin = false
   _activePropsParamName = undefined
-  _hiddenPropsKotlin = new Set()
+  _hiddenPropsKotlin = new Map()
   _componentValueNamesK = new Set()
   _kotlinStructDefs = []
   _moduleStateNamesKt = new Set()

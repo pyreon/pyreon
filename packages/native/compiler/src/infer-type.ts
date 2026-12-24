@@ -28,7 +28,7 @@ import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierExpr, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
-import { rootReceiverName } from './expr-lowering'
+import { rootReceiver } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
 import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
@@ -2178,8 +2178,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
   if (cast !== undefined) return cast
   if (ctx.moduleItems?.size && (expr.kind === 'call' || expr.kind === 'member')) {
-    const root = rootReceiverName(expr)
-    if (root !== undefined && !ctx.locals.has(root) && !ctx.signals.has(root) &&
+    const receiver = rootReceiver(expr)
+    const root = receiver?.name
+    if (receiver !== undefined && root !== undefined && !isNearerName(receiver, ctx) && !ctx.signals.has(root) &&
       !ctx.computeds.has(root) && !ctx.valueConsts.has(root) && !ctx.extDecls?.has(root) &&
       !ctx.props?.has(root) && root !== ctx.propsParamName) {
       const item = ctx.moduleItems.get(root)
