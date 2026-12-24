@@ -243,6 +243,62 @@ describe('a lockfile and nothing installed', () => {
   })
 })
 
+// After a `git pull`: the range still takes both versions, and the package manager would raise the others to the one in the lockfile.
+describe('the lockfile has another version than the installed one', () => {
+  const NPM_LOCK = { packages: { 'node_modules/@pyreon/core': { version: '0.60.2' }, 'node_modules/@pyreon/core-extra': { version: '0.60.1' } } }
+  const BERRY = '"@pyreon/core@npm:^0.60.0":\n  version: 0.60.2\n  resolution: "@pyreon/core@npm:0.60.2"\n'
+  const lockfiles: [string, string, string, unknown][] = [
+    ['npm', 'package-lock.json', 'npm install', NPM_LOCK],
+    ['Bun', 'bun.lock', 'bun install', '{ "packages": {\n    "@pyreon/core": ["@pyreon/core@0.60.2", "", {}, "sha512-x"],\n} }'],
+    ['pnpm', 'pnpm-lock.yaml', 'pnpm install', "packages:\n\n  '@pyreon/core@0.60.2':\n    resolution: {}\n\nsnapshots:\n\n  '@pyreon/core@0.60.2(typescript@6.0.3)': {}\n"],
+    ['Yarn 1', 'yarn.lock', 'yarn install', '"@pyreon/core@0.60.x", "@pyreon/core@^0.60.0":\n  version "0.60.2"\n  resolved "x"\n'],
+    ['Yarn 4', 'yarn.lock', 'yarn install', BERRY],
+  ]
+
+  it.each(lockfiles)('%s: it asks for the install', (_, file, command, content) => {
+    write(file, content)
+    write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' } })
+    install('@pyreon/core', '0.60.1')
+    const text = refused(['query'])
+    expect(text).toContain('the lockfile has @pyreon/core 0.60.2, and 0.60.1 is installed')
+    expect(text).toContain(`run \`${command}\` first`)
+    expect(refused(['query'], join(app, 'src'))).toContain(command)
+    expect(printed(['query@0.60.1'])).toContain('@pyreon/query@0.60.1')
+  })
+
+  it.each(lockfiles)('%s: goes on when they are the same', (_, file, __, content) => {
+    write(file, content)
+    write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' } })
+    install('@pyreon/core', '0.60.2')
+    expect(printed(['query'])).toContain('@pyreon/query@0.60.2')
+  })
+
+  it.each([
+    ['two versions, for two packages of a workspace', '"@pyreon/core": ["@pyreon/core@0.60.1"], "web/@pyreon/core": ["@pyreon/core@0.60.2"]'],
+    ['a package of the workspace', '"@pyreon/core": ["@pyreon/core@workspace:packages/core"]'],
+    ['nothing about it', '{}'],
+  ])('%s: goes on', (_, content) => {
+    write('bun.lock', content)
+    write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' } })
+    install('@pyreon/core', '0.60.1')
+    expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
+  })
+
+  it('one with conflict marks says nothing', () => {
+    write('package-lock.json', '{ <<<<<<< HEAD')
+    write('package.json', { dependencies: { '@pyreon/core': '^0.60.0' } })
+    install('@pyreon/core', '0.60.1')
+    expect(printed(['query'])).toContain('@pyreon/query@0.60.1')
+  })
+
+  it('a version from the catalog counts too', () => {
+    write('pnpm-lock.yaml', "  '@pyreon/zero@0.60.2':\n")
+    write('package.json', { dependencies: { '@pyreon/zero': 'catalog:' } })
+    install('@pyreon/zero', '0.60.1')
+    expect(refused(['query'])).toContain('the lockfile has @pyreon/zero 0.60.2, and 0.60.1 is installed')
+  })
+})
+
 describe('the command can be pasted', () => {
   it.each(['../x', '@pyreon/../x', 'a b', '', 'Query', '.hidden', 'x;y', 'a/b', 'x'.repeat(210)])('%j is not the name of a package', (name) => {
     expect(refused([name])).toContain('is not the name of a package')
@@ -294,6 +350,34 @@ describe('where the version is read', () => {
   it('from another package, where pnpm does not link the core', () => {
     install('@pyreon/zero', '0.59.0')
     expect(projectVersion(app)).toEqual({ version: '0.59.0', from: '@pyreon/zero', installed: true })
+  })
+
+  // pnpm: the member has its own zero, and the core beside it is the one of the root.
+  it.each(['apps/web', 'apps/web/src'])('from what the package itself declares, before a core further up (%s)', (folder) => {
+    install('@pyreon/core', '0.59.0')
+    install('@pyreon/zero', '0.60.0', 'apps/web')
+    write('apps/web/package.json', { dependencies: { '@pyreon/zero': '^0.60.0' } })
+    expect(projectVersion(join(app, folder))).toEqual({ version: '0.60.0', from: '@pyreon/zero', installed: true })
+  })
+
+  it('the version most of them are on, and the one of the core between two', () => {
+    install('@pyreon/core', '0.60.0')
+    install('@pyreon/zero', '0.60.0')
+    install('@pyreon/lint', '0.58.0', 'apps/web')
+    write('apps/web/package.json', { dependencies: { '@pyreon/lint': '^0.58.0', '@pyreon/zero': '^0.60.0' } })
+    const web = join(app, 'apps/web')
+    expect(projectVersion(web)).toEqual({ version: '0.60.0', from: '@pyreon/core', installed: true })
+    install('@pyreon/cli', '0.58.0', 'apps/web')
+    write('apps/web/package.json', { dependencies: { '@pyreon/cli': '^0.58.0', '@pyreon/lint': '^0.58.0', '@pyreon/zero': '^0.60.0' } })
+    expect(projectVersion(web)?.version).toBe('0.58.0')
+  })
+
+  it('from its own core, whatever the others are on', () => {
+    install('@pyreon/core', '0.60.0')
+    install('@pyreon/zero', '0.59.0')
+    install('@pyreon/lint', '0.59.0')
+    write('package.json', { dependencies: { '@pyreon/lint': '*', '@pyreon/zero': '*', '@pyreon/core': '*' } })
+    expect(projectVersion(app)).toEqual({ version: '0.60.0', from: '@pyreon/core', installed: true })
   })
 
   it('from the range in package.json before the first install', () => {
