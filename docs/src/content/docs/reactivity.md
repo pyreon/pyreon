@@ -938,6 +938,7 @@ The same holds for a nested read (`{state.user.name}`) and for a component prop:
 - **Array support**: `push`, `pop`, `splice`, and direct index assignment all trigger reactive updates; array `length` changes are tracked via a dedicated signal
 - **Proxy-based**: mutate properties directly with standard JavaScript syntax
 - **Proxy caching**: each raw object gets at most one proxy (cached in a WeakMap)
+- **Copies share what you did not replace**: after `const next = createStore({ ...state, count: 1 })`, `next.items === state.items`, as with plain objects in JavaScript, so a `push` into one is seen in both. Copy the list as well (`items: [...state.items]`) if they should part. A value that is a store already is never wrapped again
 
 ### Complex Nested Mutations
 
