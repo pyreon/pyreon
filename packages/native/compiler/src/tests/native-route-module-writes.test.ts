@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { compileApp, TARGETS, withGuard, withPage, type Files } from './route-app'
 
 const STATE: Files = { '/app/state.tsx': "import { signal } from '@pyreon/reactivity'\nexport const locked = signal(false)\nexport function lock() { locked.set(true) }\nexport const isOpen = (): boolean => !locked()" }
+
 describe('a guard whose value a statement of a module writes is refused', () => {
   const ROWS: Record<string, readonly [guard: string, top: string, more?: Files]> = {
     'the guard itself': ['check', 'let check = () => true\ncheck = () => authed()'],

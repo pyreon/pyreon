@@ -17,19 +17,19 @@ describe('a type that reads a constant', () => {
   }
 
   it.each([
-    ['a text', "const A = 'x'", 'typeof A', "'y'", 'String', '"y"'],
-    ['a boolean', 'const A = true', 'typeof A', 'false', 'Bool', 'false'],
-    ['a whole number', 'const A = 3', 'typeof A', '4', 'Int', '4L'],
-    ['a fraction', 'const A = 1.5', 'typeof A', '2.5', 'Double', '2.5'],
-    ['a list', "const A = ['a', 'b']", 'typeof A', "['a']", '[String]', 'listOf("a")'],
-    ['an element of whole numbers', 'const A = [1, 2]', '(typeof A)[number]', '1', 'Int', '1L'],
-    ['an element of whole numbers and fractions', 'const A = [1, 2.5]', '(typeof A)[number]', '1', 'Double', '1.0'],
-    ['the first of fractions', 'const A = [1.5, 2]', '(typeof A)[0]', '1', 'Double', '1.0'],
-    ['an element of booleans', 'const A = [true, false]', '(typeof A)[number]', 'true', 'Bool', 'true'],
-    ['the second of texts', "const A = ['a', 'b']", '(typeof A)[1]', "'a'", 'String', '"a"'],
-    ['a key of an object', 'const A = { a: 1, b: 2 } as const', 'keyof typeof A', "'a'", 'String', '"a"'],
-    ['a key of a frozen object', 'const A = Object.freeze({ a: 1, b: 2 })', 'keyof typeof A', "'a'", 'String', '"a"'],
-  ])('%s', (_name, constant, type, init, swift, kotlin) => {
+    ['a text', "const A = 'x'", 'typeof A', "'y'", ['String', '"y"']],
+    ['a boolean', 'const A = true', 'typeof A', 'false', ['Bool', 'false']],
+    ['a whole number', 'const A = 3', 'typeof A', '4', ['Int', '4L']],
+    ['a fraction', 'const A = 1.5', 'typeof A', '2.5', ['Double', '2.5']],
+    ['a list', "const A = ['a', 'b']", 'typeof A', "['a']", ['[String]', 'listOf("a")']],
+    ['an element of whole numbers', 'const A = [1, 2]', '(typeof A)[number]', '1', ['Int', '1L']],
+    ['an element of whole numbers and fractions', 'const A = [1, 2.5]', '(typeof A)[number]', '1', ['Double', '1.0']],
+    ['the first of fractions', 'const A = [1.5, 2]', '(typeof A)[0]', '1', ['Double', '1.0']],
+    ['an element of booleans', 'const A = [true, false]', '(typeof A)[number]', 'true', ['Bool', 'true']],
+    ['the second of texts', "const A = ['a', 'b']", '(typeof A)[1]', "'a'", ['String', '"a"']],
+    ['a key of an object', 'const A = { a: 1, b: 2 } as const', 'keyof typeof A', "'a'", ['String', '"a"']],
+    ['a key of a frozen object', 'const A = Object.freeze({ a: 1, b: 2 })', 'keyof typeof A', "'a'", ['String', '"a"']],
+  ])('%s', (_name, constant, type, init, [swift, kotlin]) => {
     expect(lowered(constant, type, init, 'swift')).toEqual({ state: expect.stringContaining(`var now: ${swift} = `), warnings: [] })
     expect(lowered(constant, type, init, 'kotlin')).toEqual({ state: `var now by remember { mutableStateOf(${kotlin}) }`, warnings: [] })
   })
