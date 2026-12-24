@@ -74,6 +74,7 @@ import {
   _expected,
   compiledMismatchPath,
   compiledParentPath,
+  emptiedHint,
   warnHydrationMismatch,
 } from './hydration-debug'
 import {
@@ -97,7 +98,7 @@ import { buildRowPlan, findMatchingClose, replayRowPlan, tplAdoptVerify } from '
 import { releaseRef } from './teardown'
 import type { RowPlan } from './hydration-plan'
 import { _abandon, _detachAsUnit, _setPendingForAdoption, detachNode, mountKeyedList, mountReactive, rowEnd } from './nodes'
-import { _hideRegions, _settleRegions } from './regions'
+import { _hideRegions, _settleRegions, keepsContent } from './regions'
 import { _park, _setParkHooks, _takeParked } from './parked-text'
 import {
   _holdTplDeferral,
@@ -493,11 +494,15 @@ function discard(node: ChildNode | null, end: Node | null, path: string): void {
     const next: ChildNode | null = node.nextSibling
     if (!told && (node.nodeType === 1 || (node.nodeType === 3 && !isWhitespaceOnly((node as Text).data)))) {
       told = true
+      const parent = node.parentNode as Node
       warnHydrationMismatch(
         'tag',
         '',
         node.nodeType === 1 ? (node as Element).localName : 3,
         path,
+        process.env.NODE_ENV !== 'production' && end === contentEnd(parent) && firstReal(parent.firstChild) === node
+          ? emptiedHint(parent)
+          : undefined,
       )
     }
     node.remove()
@@ -1900,6 +1905,9 @@ function closeRegion(cleanup: Cleanup, rest: ChildNode | null, parent: Node, end
 
 // ─── Element hydration ────────────────────────────────────────────────────────
 
+/** The props that write an element's content. */
+const CONTENT_PROPS = ['innerHTML', 'dangerouslySetInnerHTML', 'textContent', 'innerText']
+
 function hydrateElement(
   vnode: VNode,
   domNode: ChildNode | null,
@@ -1960,8 +1968,12 @@ function hydrateElement(
       childCleanup = _ownEnd(_of.l.length, hydrateSoleAccessorChild(sole, el, elPath))
     } else {
       const kids = vnode.children ?? []
-      // Without children, what it holds can be a prop's (`innerHTML`).
-      childCleanup = kids.length > 0 ? hydrateRegion(kids, el.firstChild, el, contentEnd(el), elPath) : noop
+      // Without children it is rendered empty, unless what it holds is a prop's or its own.
+      childCleanup =
+        kids.length > 0 ||
+        (el.firstChild !== null && !keepsContent(el) && !CONTENT_PROPS.some((key) => key in vnode.props))
+          ? hydrateRegion(kids, el.firstChild, el, contentEnd(el), elPath)
+          : noop
     }
 
     // The cleanup slots are statically known (props / children / select-value /

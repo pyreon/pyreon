@@ -47,6 +47,17 @@ export type Spec =
   | { k: 'comp'; child: Spec; rsig: number }
   | { k: 'nullchild' }
   | { k: 'formctl'; ctl: 'input' | 'textarea' | 'select'; value: string; checked: boolean; opts: string[]; variant: boolean }
+  // The kinds below are never drawn by `genSpec`: `hydrate-other-content-fuzz.test.tsx` puts them around what it draws.
+  /** The browser renders other content here than the server: `server` stands in the HTML, `client` is what the browser wants. */
+  | { k: 'diff'; server: Spec; client: Spec }
+  /** A list in which only the rows of `other` are what the browser renders otherwise. */
+  | { k: 'rows'; keys: number[]; other: number[]; row: Spec }
+  /** An async component around `child`. */
+  | { k: 'late'; child: Spec }
+  /** A component whose output is `child`, with no element of its own. Compiled, the last ones of an element share a mount hole. */
+  | { k: 'bare'; child: Spec }
+  /** A neighbour: an element no other kind draws, with a control in it. */
+  | { k: 'mark'; tag: 'nav' | 'aside'; id: string }
 
 export interface AttrSpec {
   name: string
@@ -165,8 +176,30 @@ export type SigInst = ((...a: unknown[]) => unknown) & { set(v: unknown): void }
 export const makeSignals = (specs: SigSpec[]): SigInst[] =>
   specs.map((sp) => signal(sp.initial as never) as unknown as SigInst)
 
-export function toVNode(spec: Spec, S: SigInst[]): unknown {
+const Late = (async (props: { children?: unknown }) => {
+  await 0
+  return props.children
+}) as never
+
+const Bare = ((props: { of: () => unknown }) => props.of()) as never
+
+/** `client`: which side of a `diff` is built. */
+export function toVNode(spec: Spec, S: SigInst[], client = false): unknown {
   switch (spec.k) {
+    case 'diff':
+      return toVNode(client ? spec.client : spec.server, S, client)
+    case 'rows':
+      return h(For as never, {
+        each: spec.keys,
+        by: (x: number) => x,
+        children: (x: number) => toVNode(spec.row, S, client && spec.other.includes(x)),
+      } as never)
+    case 'late':
+      return h(Late, null, toVNode(spec.child, S, client) as never)
+    case 'bare':
+      return h(Bare, { of: () => toVNode(spec.child, S, client) } as never)
+    case 'mark':
+      return h(spec.tag, { 'data-m': spec.id }, h('input', { type: 'text' }), spec.id)
     case 'text':
       return spec.s
     case 'num':
@@ -178,7 +211,7 @@ export function toVNode(spec: Spec, S: SigInst[]): unknown {
     case 'el': {
       const props: Record<string, unknown> = {}
       for (const a of spec.attrs) props[a.name] = a.v
-      return h(spec.tag, props, ...(spec.children.map((c) => toVNode(c, S)) as never[]))
+      return h(spec.tag, props, ...(spec.children.map((c) => toVNode(c, S, client)) as never[]))
     }
     case 'void': {
       const props: Record<string, unknown> = {}
@@ -186,18 +219,18 @@ export function toVNode(spec: Spec, S: SigInst[]): unknown {
       return h(spec.tag, props)
     }
     case 'rattr-el':
-      return h(spec.tag, { class: () => String(S[spec.sig]!()) }, ...(spec.children.map((c) => toVNode(c, S)) as never[]))
+      return h(spec.tag, { class: () => String(S[spec.sig]!()) }, ...(spec.children.map((c) => toVNode(c, S, client)) as never[]))
     case 'show':
       return Show({
         when: () => Boolean(S[spec.sig]!()),
-        children: toVNode(spec.child, S) as never,
-        ...(spec.fallback ? { fallback: toVNode(spec.fallback, S) as never } : {}),
+        children: toVNode(spec.child, S, client) as never,
+        ...(spec.fallback ? { fallback: toVNode(spec.fallback, S, client) as never } : {}),
       })
     case 'ternary':
       // `sig % 4 === 2` is the `&&` form (see `child`), in both renderings.
       return spec.sig % 4 === 2
-        ? () => S[spec.sig]!() && toVNode(spec.a, S)
-        : () => (S[spec.sig]!() ? toVNode(spec.a, S) : toVNode(spec.b, S))
+        ? () => S[spec.sig]!() && toVNode(spec.a, S, client)
+        : () => (S[spec.sig]!() ? toVNode(spec.a, S, client) : toVNode(spec.b, S, client))
     case 'for':
       return For({
         each: () => S[spec.sig]!() as number[],
@@ -205,11 +238,11 @@ export function toVNode(spec: Spec, S: SigInst[]): unknown {
         children: (x: number) => h(spec.itemTag, { 'data-id': String(x) }, `item${x}`),
       })
     case 'frag':
-      return h(Fragment, null, ...(spec.children.map((c) => toVNode(c, S)) as never[]))
+      return h(Fragment, null, ...(spec.children.map((c) => toVNode(c, S, client)) as never[]))
     case 'comp': {
       const Comp = (props: { label: () => string; children?: unknown }) =>
         h('div', { class: 'comp' }, () => props.label(), props.children as never)
-      return h(Comp, { label: () => String(S[spec.rsig]!()) }, toVNode(spec.child, S) as never)
+      return h(Comp, { label: () => String(S[spec.rsig]!()) }, toVNode(spec.child, S, client) as never)
     }
     case 'formctl': {
       // `variant` = the ARMED shape: a control carrying NO value prop, so it is
@@ -338,6 +371,8 @@ function expr(spec: Spec): string {
     case 'text': return JSON.stringify(spec.s)
     case 'num': return String(spec.n)
     case 'nullchild': return 'null'
+    // `C` (is this the browser?) is supplied by the harness, as `S` is.
+    case 'diff': return `(C ? ${expr(spec.client)} : ${expr(spec.server)})`
     case 'rtext': return `(() => S[${spec.sig}]())`
     case 'ternary':
       return spec.sig % 4 === 2
@@ -352,6 +387,7 @@ function child(spec: Spec): string {
     case 'text': return `{${JSON.stringify(spec.s)}}`
     case 'num': return `{${spec.n}}`
     case 'nullchild': return '{null}'
+    case 'diff': return `{${expr(spec)}}`
     case 'rtext': return `{() => S[${spec.sig}]()}`
     // An even signal index writes the BARE conditional child, which the
     // compiler lowers to `_cond` when both arms are pure to evaluate (elements,
@@ -380,6 +416,11 @@ function element(spec: Spec): string {
     case 'for':
       return `<For each={() => S[${spec.sig}]()} by={(x) => x}>{(x) => <${spec.itemTag} data-id={String(x)}>{'item' + x}</${spec.itemTag}>}</For>`
     case 'frag': return `<>${spec.children.map(child).join('')}</>`
+    case 'rows':
+      return `<For each={${JSON.stringify(spec.keys)}} by={(x) => x}>{(x) => ((C) => ${expr(spec.row)})(C && ${JSON.stringify(spec.other)}.includes(x))}</For>`
+    case 'late': return `<Late>${child(spec.child)}</Late>`
+    case 'bare': return `<Bare of={() => ${expr(spec.child)}} />`
+    case 'mark': return `<${spec.tag} data-m="${spec.id}"><input type="text" />${spec.id}</${spec.tag}>`
     case 'comp': return `<Comp label={() => String(S[${spec.rsig}]())}>${child(spec.child)}</Comp>`
     case 'formctl': {
       if (spec.variant) {
@@ -406,6 +447,8 @@ function element(spec: Spec): string {
 export function toSource(spec: Spec): string {
   return [
     `const Comp = (props) => <div class="comp">{() => props.label()}{props.children}</div>`,
+    `const Late = async (props) => { await 0; return props.children }`,
+    `const Bare = (props) => props.of()`,
     `const App = () => ${element(spec)}`,
   ].join('\n')
 }
