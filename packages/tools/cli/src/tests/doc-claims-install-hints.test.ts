@@ -38,6 +38,9 @@ describe('install hints in published source', () => {
     ['only Bun', "throw new Error('sharp is missing. Install it: bun add sharp')", ['bun-only']],
     ['the flag of Bun', "const m = 'needs Vite. npm works too:\\n\\n    bun add -d vite\\n'", ['dev-flag']],
     ['the flag of Bun behind the package', "const m = 'npm works too: `bun add vite -d`'", ['dev-flag']],
+    ['the long flag of Bun', "const m = 'npm works too: `bun add --dev vite`'", ['dev-flag']],
+    ['the flag at another package manager', "const m = 'needs Vite: npm install -d vite'", ['dev-flag']],
+    ['the flag in the second command of a line', "const m = 'bun add -D vite, or npm i vite --dev'", ['dev-flag']],
     ['a remark behind a pasted command', "const m = 'needs Vite:\\n  bun add -D vite (or npm/pnpm/yarn)'", ['not-pasteable']],
     ['the same with the command on its own source line', "const m = 'needs Vite:\\n' +\n  '  bun add -D vite (or npm)\\n'", ['not-pasteable']],
     ['a template', 'const m = `Install it: bun add ${name}`', ['bun-only']],
@@ -51,6 +54,7 @@ describe('install hints in published source', () => {
     ['a remark on the next line of the same string', "const m = 'npm works too:\\n\\n    bun add -D playwright-core\\n\\n  (`playwright` works too.)'"],
     ['a comment', '// bun add -d vite\nexport const a = 1'],
     ['a package whose name has a -d in it', "const m = 'Install it: bun add x-d y (or npm/pnpm/yarn)'"],
+    ['the flag of another command', "const m = 'run npm install, then docker run -d x && npm install y; tar -d'"],
   ])('accepts %s', (_name, body) => {
     expect(found(body)).toEqual([])
   })
@@ -62,6 +66,19 @@ describe('install hints in published source', () => {
     const findings = findBunOnlyInstallHints(root)
     expect(findings).toHaveLength(1)
     expect(findings[0]!.message).toContain('packages/tools/x/src/b.ts:3:')
+  })
+
+  it('reads the README of a package for the flag, and lets it name only Bun', () => {
+    put('packages/tools/x/README.md', '```bash\nbun add x\nbun add -d vite\nbun add -D vite\n```\n')
+    put('README.md', 'bun add -d x\n')
+    const findings = findBunOnlyInstallHints(root)
+    expect(findings.map((f) => f.code)).toEqual(['doc-claims/install-hint-dev-flag'])
+    expect(findings[0]!.message).toContain('packages/tools/x/README.md:3:')
+  })
+
+  it('reads an editor extension next to the source', () => {
+    put('packages/tools/x/vscode/extension.js', "show('Run `bun add x`.')")
+    expect(findBunOnlyInstallHints(root).map((f) => f.code)).toEqual(['doc-claims/install-hint-bun-only'])
   })
 
   it('is part of the gate result', async () => {

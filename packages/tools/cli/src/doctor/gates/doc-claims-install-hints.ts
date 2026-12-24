@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import type { Finding } from '../types'
-import { commandSourceFiles, stringLiteralText } from './doc-claims-runner-commands'
+import { commandDocFiles, commandSourceFiles, stringLiteralText } from './doc-claims-runner-commands'
 
 /** How many lines around the command may name the other package managers. */
 const NEAR = 4
@@ -27,18 +27,30 @@ interface HintFault {
   fix: string
 }
 
-/** What is wrong with the `bun add` on line `at` of the texts of a file, or null. */
+/** The start of a command that adds a package. */
+const ADDS = /\b(?:bun|npm|pnpm|yarn) (?:add|install|i)\b/
+
+/** The commands of a line, each up to the next one. */
+const commandsOf = (line: string): string[] => line.split(new RegExp(`(?=${ADDS.source})`)).filter((part) => ADDS.test(part))
+
+/** What is wrong with the flag of a command on this line, or null. */
+function flagFaultOf(line: string): HintFault | null {
+  if (!commandsOf(line).some((command) => /^[^`'"&,;#\\]*\s(?:-d|--dev|--development)(?![\w-])/.test(command))) return null
+
+  return {
+    code: 'doc-claims/install-hint-dev-flag',
+    says: '`-d`, `--dev` and `--development` mean "development dependency" in Bun, but not in every package manager: npm installs a normal dependency',
+    fix: 'Write `-D`, which all of them know.',
+  }
+}
+
+/** What is wrong with the hint on line `at` of the texts of a file, or null. */
 function faultOf(lines: readonly string[], at: number): HintFault | null {
   const line = lines[at] as string
+  const flagFault = flagFaultOf(line)
+  if (flagFault || !line.includes('bun add')) return flagFault
   // Up to the end of the line it prints: `\\n` in the text of a string.
   const command = line.slice(line.indexOf('bun add')).split('\\n')[0] as string
-  if (/^bun add[^`'"&]*\s-d\b/.test(command)) {
-    return {
-      code: 'doc-claims/install-hint-dev-flag',
-      says: '`-d` means "development dependency" only in Bun; npm and yarn install a normal dependency',
-      fix: 'Write `-D`, which all of them know.',
-    }
-  }
   // The command is alone on its line: nothing but spaces or a line break before it.
   if (/(?:^|\\n)['"`\s]*bun add/.test(line.trimStart()) && /^bun add[^`'"]*\(/.test(command)) {
     return {
@@ -58,16 +70,22 @@ function faultOf(lines: readonly string[], at: number): HintFault | null {
   return null
 }
 
-/** Every `bun add` in the text of published source that is wrong for another package manager. */
+/**
+ * Every hint in the text of published source that is wrong for another package
+ * manager, and every such flag in the README of a package. A README may name
+ * only Bun: its reader changes the first word, and `-d` stays behind.
+ */
 export function findBunOnlyInstallHints(repoRoot: string): Finding[] {
   const findings: Finding[] = []
-  for (const filePath of commandSourceFiles(repoRoot)) {
+  const readmes = commandDocFiles(repoRoot).filter((file) => relative(repoRoot, file).startsWith('packages'))
+  for (const filePath of [...commandSourceFiles(repoRoot), ...readmes]) {
     const raw = readFileSync(filePath, 'utf8')
     const relPath = relative(repoRoot, filePath).split('\\').join('/')
-    if (!raw.includes('bun add') || INSTALL_HINT_ALLOWANCES.has(relPath)) continue
-    const lines = stringLiteralText(raw, filePath).split('\n')
+    if (!ADDS.test(raw) || INSTALL_HINT_ALLOWANCES.has(relPath)) continue
+    const isReadme = filePath.endsWith('.md')
+    const lines = (isReadme ? raw : stringLiteralText(raw, filePath)).split('\n')
     for (const [at, line] of lines.entries()) {
-      const fault = line.includes('bun add') ? faultOf(lines, at) : null
+      const fault = isReadme ? flagFaultOf(line) : faultOf(lines, at)
       if (!fault) continue
       findings.push({
         category: 'documentation',
