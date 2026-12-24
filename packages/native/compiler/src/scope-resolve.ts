@@ -9,10 +9,10 @@
  * binding at all (only destructuring does).
  *
  * `resolveComponentScopes` walks a component's IR once, keeping a chain of scopes (the component body; each function,
- * arrow and handler; each block; loop variables; `catch` parameters), and records the binding of every reference to a
- * module callable's name, keyed by the identifier node. The emitters copy IR around (value-const inlining,
- * substitutions) but never a leaf identifier, so the node is found again wherever its expression is re-emitted. A
- * reference the walk never saw (a node built during emit) resolves in the component's own scope.
+ * arrow and handler; each block; loop variables; `catch` parameters), and records the binding of every reference, keyed
+ * by the identifier node. The emitters copy IR around (value-const inlining, substitutions) but never a leaf
+ * identifier, so the node is found again wherever its expression is re-emitted. A reference the walk never saw (a node
+ * built during emit) resolves in the component's own scope.
  *
  * Names an inlined hook introduces are ordinary component declarations by the time the IR exists (hook inlining is a
  * source pass), and destructured props are either a destructured parameter (the props are then bindings of the
@@ -20,9 +20,9 @@
  */
 import { typeIsFunctionOrOptionalFunction } from './infer-type'
 import { unparenExpr } from './render-slots'
-import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, StatementIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, IdentifierExpr, StatementIR } from './types'
 
-/** What a name resolves to: the module-level callable, or a binding that shadows it (and whether that one is callable). */
+/** What a name resolves to: what the module declares, or a binding that shadows it (and whether that one is callable). */
 export type ScopeBinding =
   | { readonly kind: 'module'; readonly own?: undefined }
   /**
@@ -34,11 +34,13 @@ export type ScopeBinding =
 /** Resolved references: a component's, or the module's own bodies'. */
 export interface ComponentScopes {
   /** The binding of `ref`, when the walk reached it. */
-  find(ref: object): ScopeBinding | undefined
+  find(ref: IdentifierExpr): ScopeBinding | undefined
+  /** What `name` is bound to where `ref` stands, when the walk reached it (`props.id`: what `id` is there). */
+  at(name: string, ref: IdentifierExpr): ScopeBinding | undefined
   /** The binding `name` resolves to at `ref` (the identifier node), or in the component's own scope when `ref` was not walked. */
-  resolve(name: string, ref?: object): ScopeBinding
+  resolve(name: string, ref?: IdentifierExpr): ScopeBinding
   /** How many arguments the call `ref` is the callee of passes; `undefined` when `ref` is not called. */
-  arity(ref: object): number | undefined
+  arity(ref: IdentifierExpr): number | undefined
 }
 
 const MODULE: ScopeBinding = { kind: 'module' }
@@ -84,22 +86,45 @@ const STATEMENT_KINDS: ReadonlySet<string> = new Set([
 const ownCallableIf = (callable: boolean): ScopeBinding => (callable ? OWN_CALLABLE : OWN_VALUE)
 const callableIf = (callable: boolean): ScopeBinding => (callable ? LOCAL_CALLABLE : LOCAL_VALUE)
 
-/**
- * Resolve every reference to a module callable in `c`. `moduleCallables` is the set the module scope offers;
- * `isCallableDecl` says whether a plugin declaration binds something callable (`useNavigate()`).
- */
-export function resolveComponentScopes(
-  c: ComponentIR,
-  moduleCallables: ReadonlySet<string>,
-  isCallableDecl: (d: DeclIR) => boolean,
-): ComponentScopes {
-  const component = componentFrame(c, isCallableDecl)
-  const own = c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : []))
-
-  return resolvedIn(component, new Set([...moduleCallables, ...own]), (walker, chain) => {
+/** Resolve every reference in `c`; `isCallableDecl` says whether a plugin declaration binds something callable (`useNavigate()`). */
+export function resolveComponentScopes(c: ComponentIR, isCallableDecl: (d: DeclIR) => boolean): ComponentScopes {
+  return resolvedIn(componentFrame(c, isCallableDecl), (walker, chain) => {
     for (const d of c.decls) walker.decl(d, chain)
     walker.expr(c.returnExpr, chain)
   })
+}
+
+/**
+ * Whose name `name` is where `ref` stands: the module's, the component's `own` (a declaration, a destructured prop), or
+ * one of a `nested` scope. `isLocal` answers for a node that the walk never saw.
+ */
+export function ownerOfName(
+  scopes: ComponentScopes | undefined,
+  name: string,
+  ref: IdentifierExpr | undefined,
+  isLocal: (name: string) => boolean,
+): 'module' | 'own' | 'nested' {
+  const written = ref && scopes?.at(name, ref)
+  if (written === undefined && isLocal(name)) return 'nested'
+  const binding = written ?? scopes?.resolve(name) ?? MODULE
+  if (binding.kind === 'module') return 'module'
+
+  return binding.own === true ? 'own' : 'nested'
+}
+
+/** The component's own names that its functions and computeds write (`size = 1`, `size++`). */
+export function writtenOwnNames(decls: readonly DeclIR[], scopes: ComponentScopes): Set<string> {
+  const written = new Set<string>()
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    const { kind, argument, target } = node as { kind?: unknown; argument?: unknown; target?: unknown }
+    const to = (kind === 'update' ? argument : kind === 'assign' ? target : undefined) as ExprIR | undefined
+    if (to?.kind === 'identifier' && scopes.resolve(to.name, to).own === true) written.add(to.name)
+    for (const value of Object.values(node)) visit(value)
+  }
+  for (const d of decls) if (d.kind === 'function' || d.kind === 'computed') visit(d)
+
+  return written
 }
 
 /** The code a module holds outside its components. */
@@ -112,12 +137,11 @@ export interface ModuleCode {
   readonly items: readonly ExtModuleItem[]
 }
 
-/** Resolve every reference to a module callable outside the components (`resolveComponentScopes` does theirs). */
-export function resolveModuleScopes(module: ModuleCode, moduleCallables: ReadonlySet<string>): ComponentScopes {
+/** Resolve every reference outside the components (`resolveComponentScopes` does theirs). */
+export function resolveModuleScopes(module: ModuleCode): ComponentScopes {
   const items = module.items.map(({ payload }) => ({ payload, members: memberFrame(payload) }))
-  const own = items.flatMap(({ members }) => [...members].flatMap(([name, binding]) => (binding === OWN_CALLABLE ? [name] : [])))
 
-  return resolvedIn(new Map(), new Set([...moduleCallables, ...own]), (walker, chain) => {
+  return resolvedIn(new Map(), (walker, chain) => {
     for (const d of module.decls) walker.decl(d, chain)
     for (const v of module.values) walker.expr(v, chain)
     for (const { payload, members } of items) walker.any(payload, [...chain, members])
@@ -132,23 +156,28 @@ function memberFrame(payload: ExtModuleItem['payload']): Frame {
   return new Map(named.map((m) => [m.name, ownCallableIf(m.kind === 'function')]))
 }
 
-/** Walk code in the scope `outer`, and keep what each reference to one of `names` is bound to. */
-function resolvedIn(outer: Frame, names: ReadonlySet<string>, walk: (walker: ScopeWalker, chain: readonly Frame[]) => void): ComponentScopes {
-  const refs = new WeakMap<object, ScopeBinding>()
+/** Walk code in the scope `outer`, and keep what each reference is bound to. */
+function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Frame[]) => void): ComponentScopes {
+  const chains = new WeakMap<IdentifierExpr, readonly Frame[]>()
   const arities = new WeakMap<object, number>()
-  if (names.size > 0) {
-    const walker = new ScopeWalker((e, chain) => {
-      if (e.kind === 'identifier' && names.has(e.name)) refs.set(e, lookup(e.name, chain))
-      if (e.kind === 'call' && e.callee.kind === 'identifier') arities.set(e.callee, e.args.length)
+  const walker = new ScopeWalker((e, chain) => {
+    if (e.kind === 'identifier') chains.set(e, chain)
+    if (e.kind === 'call' && e.callee.kind === 'identifier') arities.set(e.callee, e.args.length)
 
-      return false
-    })
-    walk(walker, [outer])
+    return false
+  })
+  walk(walker, [outer])
+
+  const at: ComponentScopes['at'] = (name, ref) => {
+    const chain = chains.get(ref)
+
+    return chain && lookup(name, chain)
   }
 
   return {
-    find: (ref) => refs.get(ref),
-    resolve: (name, ref) => (ref === undefined ? undefined : refs.get(ref)) ?? outer.get(name) ?? MODULE,
+    find: (ref) => at(ref.name, ref),
+    at,
+    resolve: (name, ref) => (ref && at(name, ref)) ?? outer.get(name) ?? MODULE,
     arity: (ref) => arities.get(ref),
   }
 }
@@ -318,7 +347,7 @@ function isNode(v: unknown): v is { kind: string } {
   return typeof v === 'object' && v !== null && typeof (v as { kind?: unknown }).kind === 'string'
 }
 
-/** The innermost binding of `name` along `chain`, else the module callable. */
+/** The innermost binding of `name` along `chain`, else what the module declares. */
 function lookup(name: string, chain: readonly Frame[]): ScopeBinding {
   for (let i = chain.length - 1; i >= 0; i--) {
     const hit = chain[i]!.get(name)

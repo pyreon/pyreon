@@ -19,7 +19,7 @@ import { mayHaveEffect, reorderChangesEffects } from './expr-utils'
 import { inferType, type InferenceCtx } from './infer-type'
 import { resolveComponentScopes, type ScopeBinding } from './scope-resolve'
 import type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
-import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, IdentifierExpr, StatementIR, TypeIR } from './types'
 
 /** What the emitter lends: its typed emit of a value, its spelling of a closure's head, and its inference. */
 export interface ServiceArgumentEmit {
@@ -76,7 +76,7 @@ export function moduleFunctionTypes(
 export function outerFunctionType(
   v: ExprIR,
   moduleFunctions: ReadonlyMap<string, FunctionType>,
-  resolve: (name: string, ref: object) => ScopeBinding | undefined,
+  resolve: (name: string, ref: IdentifierExpr) => ScopeBinding | undefined,
   ctx: InferenceCtx,
 ): FunctionType | undefined {
   if (v.kind === 'identifier') {
@@ -397,7 +397,7 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
     svc?.methodParams?.[method]
   // A name in a nested scope may hide the service (`rows.forEach((pay) => pay.connect)`): only a reference to the
   // component's own binding is the service.
-  const scopes = resolveComponentScopes(c, new Set(services.keys()), () => false)
+  const scopes = resolveComponentScopes(c, () => false)
   const serviceAt = (ref: Extract<ExprIR, { kind: 'identifier' }>): ServiceDescriptor | undefined => {
     const svc = services.get(ref.name)
     if (svc === undefined || scopes.resolve(ref.name, ref).own === true) return svc

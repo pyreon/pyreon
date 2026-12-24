@@ -19,8 +19,8 @@ import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
-import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
+import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { type ComponentScopes, ownerOfName, resolveComponentScopes, resolveModuleScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
 import {
@@ -364,6 +364,7 @@ import type {
   DeclIR,
   EnumIR,
   ExprIR,
+  IdentifierExpr,
   ModuleDeclIR,
   CrossFileFacts,
   RouteGuardIR,
@@ -384,9 +385,9 @@ let _enumCasesKotlin: Map<string, ReadonlySet<string>> = new Map()
 let _enumTypingKotlin: EnumTyping | undefined
 
 /** Mirror of emit-swift's `constEnumCase`: a module const holding a case of the active enum, read as that case. */
-function constEnumCaseKotlin(name: string): string | undefined {
-  if (_activeEnumType === undefined || _kotlinExprInferCtx.locals.has(name) || _signalNames.has(name)) return undefined
-  const value = _constStringMapKotlin.get(name)
+function constEnumCaseKotlin(ref: IdentifierExpr): string | undefined {
+  if (_activeEnumType === undefined || ownerHere(ref.name, ref) !== 'module') return undefined
+  const value = _constStringMapKotlin.get(ref.name)
   return typeof value === 'string' && _enumCasesKotlin.get(_activeEnumType)?.has(value) === true ? value : undefined
 }
 
@@ -1042,12 +1043,12 @@ function computedRemember(body: unknown): string {
       for (const c of n) visit(c)
       return
     }
-    const e = n as { kind?: string; object?: { kind?: string; name?: string }; property?: string; name?: string }
-    if (e.kind === 'member' && e.object?.kind === 'identifier' && e.object.name === _activePropsParamName && e.property !== undefined) {
+    const e = n as ExprIR
+    if (e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === _activePropsParamName) {
       keys.add(kotlinIdent(e.property))
       return
     }
-    if (e.kind === 'identifier' && e.name !== undefined && _componentValueNamesK.has(e.name)) keys.add(kotlinIdent(e.name))
+    if (e.kind === 'identifier' && _componentValueNamesK.has(e.name) && ownerHere(e.name, e) === 'own') keys.add(kotlinIdent(e.name))
     for (const v of Object.values(n)) visit(v)
   }
   visit(body)
@@ -1096,14 +1097,45 @@ let _scopeModuleFunctions: ReadonlySet<string> = new Set()
 let _componentScopes: ComponentScopes | undefined
 /** The same for the code outside the components: helpers, constants, stores. */
 let _moduleScopes: ComponentScopes | undefined
+
+/** Whose name `name` is where the emit stands (`ownerOfName`). */
+function ownerHere(name: string, ref?: IdentifierExpr): 'module' | 'own' | 'nested' {
+  return ownerOfName(_componentScopes ?? _moduleScopes, name, ref, (n) => _kotlinExprInferCtx.locals.has(n))
+}
+
+/** Whether `ref` names a parameter or a local of a nested scope (`InferenceCtx.isNested`). */
+function isNestedName(ref: IdentifierExpr): boolean {
+  const binding = (_componentScopes ?? _moduleScopes)?.find(ref)
+
+  return binding?.kind === 'local' && binding.own !== true
+}
+
+/** The props of the active component that are read where a nearer binding has their name: each gets a `val` at its top. */
+let _hiddenPropsKotlin: Set<string> = new Set()
+
+/** The second name of such a prop. */
+const hiddenPropName = (name: string): string => `__pyreonProp_${name}`
+
 /**
- * The active component's FUNCTION-typed props (name → parameter count) when it reads them as `props.x`. Natively each
- * is a parameter of the composable, and Kotlin resolves `fmt()` to an applicable invocable local before a top-level
- * function, so a module function of the same name is reached through its file-scope alias there
- * (`kotlinModuleCallableRef`). A prop that is not invocable with those arguments does not capture the call: Kotlin
- * goes on to the top-level function.
+ * The prop that `props.x` reads, or the member that a model's `self.x` does. Where a nearer binding has its name, the
+ * prop is read through its second name and the member through `this`. A model's own members hide nothing: they are read
+ * through `self` too.
  */
-let _activeFunctionProps: ReadonlyMap<string, number> = new Map()
+function kotlinOwnedRead(owner: IdentifierExpr, name: string): string {
+  const nearest = ownerHere(name, owner)
+  if (_activeMemberReceiverKotlin !== undefined) return `${nearest === 'nested' ? `this@${_activeKotlinCtx!.componentName}.` : ''}${kotlinIdent(name)}`
+  if (nearest === 'module') return kotlinIdent(name)
+  _hiddenPropsKotlin.add(name)
+
+  return hiddenPropName(name)
+}
+
+/**
+ * The active component's props (name → type) when it reads them as `props.x`. Natively each is a parameter of the
+ * composable, so what the module declares by the same name is reached through its file-scope alias there
+ * (`kotlinModuleCallableRef`).
+ */
+let _activeMemberProps: ReadonlyMap<string, TypeIR> = new Map()
 /** Module callables referenced through their alias in this file: each gets one `private val` at file scope. */
 let _kotlinModuleAliases: Set<string> = new Set()
 
@@ -1112,10 +1144,9 @@ let _kotlinModuleAliases: Set<string> = new Set()
  * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
  * parameter or a loop variable that is not itself callable.
  */
-function isFunctionInScope(name: string, ref?: object): boolean {
+function isFunctionInScope(name: string, ref?: IdentifierExpr): boolean {
   if (!_functionNames.has(name)) return isCallableLocal(name)
-  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
-  const binding = _componentScopes.resolve(name, ref)
+  const binding = (_componentScopes ?? _moduleScopes)?.resolve(name, ref) ?? { kind: 'module' }
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
 }
@@ -1144,25 +1175,26 @@ function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identif
 }
 
 /**
- * How a reference to a module callable is spelled at `ref`: its own name, or its file-scope alias when a
- * function-typed prop of the component taking as many arguments has the same name (`props.fmt() + fmt()` would
- * otherwise call the prop twice).
+ * How a reference to a module function or constant is spelled at `ref`: its own name, or its file-scope alias when a prop
+ * of the component has the same name (`props.fmt() + fmt()` would otherwise read the prop twice).
  */
-function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
-  const propArity = _activeFunctionProps.get(ref.name)
+function kotlinModuleCallableRef(ref: IdentifierExpr): string {
+  const prop = _activeMemberProps.get(ref.name)
+  if (prop === undefined || _componentScopes?.resolve(ref.name, ref).kind !== 'module' || !propHides(prop, ref)) return kotlinIdent(ref.name)
+  _kotlinModuleAliases.add(ref.name)
+
+  return moduleAliasName(ref.name)
+}
+
+/**
+ * Whether Kotlin reads the parameter `prop` where `ref` names what the module declares. A function is looked up among
+ * what can be called: a parameter hides it only if it takes as many arguments. A constant is hidden by any parameter.
+ */
+function propHides(prop: TypeIR, ref: IdentifierExpr): boolean {
   const arity = _componentScopes?.arity(ref)
-  if (
-    propArity !== undefined &&
-    (arity === undefined || arity === propArity) &&
-    _scopeModuleFunctions.has(ref.name) &&
-    _componentScopes?.resolve(ref.name, ref).kind === 'module'
-  ) {
-    _kotlinModuleAliases.add(ref.name)
+  if (_moduleConsts.has(ref.name) && !(arity !== undefined && _scopeModuleFunctions.has(ref.name))) return true
 
-    return moduleAliasName(ref.name)
-  }
-
-  return kotlinIdent(ref.name)
+  return _scopeModuleFunctions.has(ref.name) && prop.kind === 'function' && (arity === undefined || arity === prop.params.length)
 }
 
 /**
@@ -1216,8 +1248,8 @@ function refersToFunDecl(e: ExprIR): boolean {
 }
 
 /**
- * The file-scope alias declaration: a function by reference, a closure const by value, and a composable view helper
- * (which has no function reference) through a forwarding composable.
+ * The file-scope alias declaration: a function by reference, a constant by value, a `let` by its accessors, and a
+ * composable view helper (which has no function reference) through a forwarding composable.
  */
 function kotlinModuleAlias(name: string): string {
   const vh = _moduleViewHelpersKotlin.get(name)
@@ -1227,9 +1259,10 @@ function kotlinModuleAlias(name: string): string {
 
     return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
   }
-  const target = _moduleClosureNames.has(name) ? kotlinIdent(name) : `::${kotlinIdent(name)}`
+  const md = _moduleConsts.get(name)
+  if (md?.mutable === true) return `private var ${moduleAliasName(name)}\n    get() = ${kotlinIdent(name)}\n    set(value) { ${kotlinIdent(name)} = value }`
 
-  return `private val ${moduleAliasName(name)} = ${target}`
+  return `private val ${moduleAliasName(name)} = ${md === undefined ? '::' : ''}${kotlinIdent(name)}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -1240,6 +1273,8 @@ let _helperReturns: Map<string, TypeIR> = new Map()
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
+/** The file-scope `const`s and `let`s by name, those a sibling exports included; rebuilt per file. */
+let _moduleConsts: ReadonlyMap<string, ModuleDeclIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
 const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 /**
@@ -1400,6 +1435,18 @@ let _moduleConstExprsKotlin: Map<string, ExprIR> = new Map()
  * `_componentConstMap`. Set per `emitKotlinComponent`; consulted by
  * `readStaticAttrKotlin` after the module-level map. */
 let _componentConstMapKotlin: Map<string, string | number | boolean> = new Map()
+/** Mirror of emit-swift's `constLiteral`: the literal of the `const` that `ref` names. */
+function constLiteralKotlin(ref: IdentifierExpr): string | number | boolean | undefined {
+  switch (ownerHere(ref.name, ref)) {
+    case 'module':
+      return _constStringMapKotlin.get(ref.name)
+    case 'own':
+      return _componentConstMapKotlin.get(ref.name)
+    case 'nested':
+      return undefined
+  }
+}
+
 /** Mirror of the Swift emitter's `_componentObjectConsts`. */
 let _componentObjectConstsKotlin: Map<string, Set<string>> = new Map()
 /** Immutable component value declarations available for nominal Flow literal lowering. */
@@ -1514,6 +1561,7 @@ export function emitKotlin(
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConsts = moduleConstsByName([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _kotlinExprInferCtx = buildInferenceCtx(
     moduleState,
@@ -1525,6 +1573,7 @@ export function emitKotlin(
     moduleItems,
     undefined,
     _enumTypingKotlin,
+    isNestedName,
   )
   for (const md of moduleDecls) if (md.mutable) _kotlinVarNames.add(md.name)
   for (const md of moduleDecls) {
@@ -1580,10 +1629,7 @@ export function emitKotlin(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
-  _moduleScopes = resolveModuleScopes(
-    { decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems },
-    _functionNames,
-  )
+  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems })
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -2010,32 +2056,12 @@ function emitKotlinComponent(c: ComponentIR): string {
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
   for (const n of collectJsxFnNames([], c.decls)) _jsxFnNames.add(n)
-  const mutatedValueNames = new Set<string>()
-  const visitMutation = (node: unknown): void => {
-    if (node === null || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      for (const value of node) visitMutation(value)
-      return
-    }
-    const value = node as { kind?: string; argument?: unknown; target?: unknown }
-    const candidate =
-      value.kind === 'update' ? value.argument : value.kind === 'assign' ? value.target : undefined
-    if (
-      candidate &&
-      typeof candidate === 'object' &&
-      (candidate as { kind?: string }).kind === 'identifier'
-    )
-      mutatedValueNames.add((candidate as { name: string }).name)
-    for (const child of Object.values(value as Record<string, unknown>)) visitMutation(child)
-  }
-  for (const decl of c.decls) {
-    if (decl.kind === 'function') visitMutation(decl.body)
-    else if (decl.kind === 'computed') visitMutation(decl)
-  }
+  const mutatedValueNames = writtenOwnNames(c.decls, _componentScopes)
   _componentValueConstExprsKotlin = new Map(
     c.decls.flatMap((decl) =>
       decl.kind === 'value' && !mutatedValueNames.has(decl.name)
@@ -2044,6 +2070,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     ),
   )
   _activePropsParamName = c.propsParamName
+  _hiddenPropsKotlin = new Set()
   _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' ? [d.name] : [])))
   // Build the per-component signal-name → enum-type-name map for use
   // at `.set()` call sites — mirrors Swift emit. Note: the type field
@@ -2051,19 +2078,15 @@ function emitKotlinComponent(c: ComponentIR): string {
   // enum context.
   _signalEnumTypes = new Map()
   // Module state the component does not shadow reads like a signal (module-state.ts).
-  _signalNames = new Set([..._moduleStateNamesKt].filter((n) => !shadowingNames(c.decls, c.props).has(n)))
+  _moduleStateShadowKt = shadowingNames(c)
+  _signalNames = new Set([..._moduleStateNamesKt].filter((n) => !_moduleStateShadowKt.has(n)))
   // Seed with file-scope helper names so a `dbl(21)` call in this component
   // resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
-  _activeFunctionProps = new Map(
-    c.propsParamName === undefined
-      ? []
-      : c.props.flatMap((p) => (p.type.kind === 'function' ? [[p.name, p.type.params.length] as const] : [])),
-  )
+  _activeMemberProps = new Map(c.propsParamName === undefined ? [] : c.props.map((p) => [p.name, p.type]))
   _componentFunNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
@@ -2131,7 +2154,6 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Write-site float widening — mirror of the Swift emitter's call; see
   // infer-type.ts:widenFloatSignals. Idempotent (safe if Swift ran first).
   widenFloatSignals(c, _kotlinStructDefs, _moduleConstTypes, _moduleItems)
-  _moduleStateShadowKt = shadowingNames(c.decls, c.props)
   // Before inference: a binding passed to a service argument takes the argument's type (#5105).
   typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
@@ -2144,6 +2166,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     _moduleItems,
     undefined,
     _enumTypingKotlin,
+    isNestedName,
   )
   const ctx: KotlinCtx = {
     synthesizedDataClasses: [...(_componentPropClassesKotlin.get(c.name) ?? [])],
@@ -2352,6 +2375,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   if (_needsAndroidContext) {
     lines.splice(declsNeedAndroidContext ? declStartIndex : asyncScopeInsertIndex, 0, `  val ${PYREON_ANDROID_CONTEXT} = LocalContext.current`)
   }
+  lines.splice(declStartIndex, 0, ...[..._hiddenPropsKotlin].map((name) => `  val ${hiddenPropName(name)} = ${kotlinIdent(name)}`))
   lines.push(`}`)
   if (ctx.synthesizedDataClasses.length > synthClassesEmitted) {
     const late: string[] = []
@@ -2360,11 +2384,12 @@ function emitKotlinComponent(c: ComponentIR): string {
   }
   _componentSynthKotlin = undefined
   _activePropsParamName = undefined
+  _hiddenPropsKotlin = new Set()
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
   _componentScopes = undefined
-  _activeFunctionProps = new Map()
+  _activeMemberProps = new Map()
   _serviceBindingsKotlin = new Map()
   _asyncDeclsKotlin = []
   _routerRoutes = new Map()
@@ -2467,10 +2492,9 @@ let _moduleStateNamesKt: Set<string> = new Set()
 let _moduleStateShadowKt: Set<string> = new Set()
 let _moduleStateAllKt: DeclIR[] = []
 
-/** Whether `name` here reads the module state (declared there, bound by no component or local of its own). */
-function isModuleStateReadKt(name: string): boolean {
-  if (!_moduleStateNamesKt.has(name) || _moduleStateShadowKt.has(name)) return false
-  return !_kotlinExprInferCtx.locals.has(name)
+/** Whether `ref` reads the module state (declared there, bound by no component or local of its own). */
+function isModuleStateReadKt(ref: IdentifierExpr): boolean {
+  return _moduleStateNamesKt.has(ref.name) && !_moduleStateShadowKt.has(ref.name) && ownerHere(ref.name, ref) === 'module'
 }
 
 /** The singleton holding the file's module-scope signals and computeds — the shape a store's state takes. */
@@ -4658,11 +4682,11 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
     case 'identifier': {
       const constant = lowerPluginIdentifier(e.name, 'kotlin', () => kotlinEmitContext(0))
       if (constant !== undefined) return constant
-      const asCase = constEnumCaseKotlin(e.name)
+      const asCase = constEnumCaseKotlin(e)
       if (asCase !== undefined) return `${_activeEnumType}.${kotlinEntryName(_activeEnumType, asCase)}`
       const numberGlobal = _kotlinExprInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'kotlin')
       if (numberGlobal !== undefined) return numberGlobal
-      if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
+      if (isModuleStateReadKt(e)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
       const own = memberFunctionKotlin(e)
       if (own !== undefined) return `this@${_memberFunctionsKotlin!.owner}::${own}`
       const name = kotlinModuleCallableRef(e)
@@ -5129,7 +5153,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return kotlinIdent(e.callee.property)
+        return kotlinOwnedRead(e.callee.object, e.callee.property)
       }
       // Service accessor reads (services.ts `accessorReads`) — the web spells
       // them as accessors (`bt.scanning()`), the native container stores them as
@@ -5295,7 +5319,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           const read = `${kotlinIdent(e.callee.name)}.${svc.callRead}`
           return svc.kotlinState?.includes(svc.callRead) === true ? `${read}.value` : read
         }
-        if (isModuleStateReadKt(e.callee.name)) return `${moduleStateClassName()}.${kotlinIdent(e.callee.name)}`
+        if (isModuleStateReadKt(e.callee)) return `${moduleStateClassName()}.${kotlinIdent(e.callee.name)}`
 
         return kotlinIdent(e.callee.name)
       }
@@ -6066,7 +6090,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.object.kind === 'identifier' &&
         e.object.name === _activePropsParamName
       ) {
-        return kotlinIdent(e.property)
+        return kotlinOwnedRead(e.object, e.property)
       }
       // Phase 5: native data/services hooks. Each container's reactive fields
       // are Compose `MutableState` (read `.value`); Bool getters
@@ -6846,6 +6870,7 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     [...(savedInfer.moduleItems?.values() ?? [])],
     scope.receiver,
     _enumTypingKotlin,
+    isNestedName,
   )
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
@@ -6939,7 +6964,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       stringAttr: readStringAttrExprKotlin,
       layoutModifiers: (el) => emitKotlinLayoutModifier(el),
       action: emitKotlinAction,
-      constExpr: (name) => _moduleConstExprsKotlin.get(name),
+      constExpr: (name) => (ownerHere(name) === 'module' ? _moduleConstExprsKotlin.get(name) : undefined),
       argument: (value, type, at) => kotlinTypedArgument(value, type, at),
       asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
@@ -7758,7 +7783,7 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
     handler.object.name === _activePropsParamName &&
     isFunctionInScope(handler.property)
   ) {
-    return `{ ${kotlinIdent(handler.property)}() }`
+    return `{ ${kotlinOwnedRead(handler.object, handler.property)}() }`
   }
 
   return `{ ${emitKotlinCallee(handler, indent)}() }`
@@ -8653,15 +8678,12 @@ function readStaticAttrKotlin(
         return a.value.op === '-' ? -a.value.argument.value : a.value.argument.value
       }
       // Const-ref: `src={API_URL}` → resolve a module-level `const`
-      // string/number/boolean binding to its literal. Unknown /
-      // component-scope / non-const identifiers aren't in the map →
-      // return undefined → existing "needs static" emit path.
+      // string/number/boolean binding to its literal, or one of the
+      // component's own. Any other name (a parameter, a local, a prop)
+      // → undefined → existing "needs static" emit path.
       if (a.value.kind === 'identifier') {
-        const resolved = _constStringMapKotlin.get(a.value.name)
+        const resolved = constLiteralKotlin(a.value)
         if (resolved !== undefined) return resolved
-        // Component-scope const (set per emitKotlinComponent).
-        const compResolved = _componentConstMapKotlin.get(a.value.name)
-        if (compResolved !== undefined) return compResolved
       }
     }
   }
@@ -11937,7 +11959,7 @@ function unwrapAccessorArrow(e: ExprIR): ExprIR {
 
 /** Mirror of emit-swift's `callBareAccessorFn` — see its doc comment. */
 function callBareAccessorFn(e: ExprIR): ExprIR {
-  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name)) return e
+  if (e.kind !== 'identifier' || !_zeroArgFnNames.has(e.name) || !isFunctionInScope(e.name, e)) return e
   return { kind: 'call', callee: e, args: [] }
 }
 
@@ -12219,10 +12241,11 @@ function resetKotlinEmitState(): void {
   _scopeModuleFunctions = new Set()
   _componentScopes = undefined
   _moduleScopes = undefined
-  _activeFunctionProps = new Map()
+  _activeMemberProps = new Map()
   _kotlinModuleAliases = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
+  _moduleConsts = new Map()
   _moduleConstTypes = new Map()
   _helperParamTypesKotlin = new Map()
   _zeroArgFnNames = new Set()
@@ -12253,6 +12276,7 @@ function resetKotlinEmitState(): void {
   _componentSynthKotlin = undefined
   _typeSynthesisSuppressedKotlin = false
   _activePropsParamName = undefined
+  _hiddenPropsKotlin = new Set()
   _componentValueNamesK = new Set()
   _kotlinStructDefs = []
   _moduleStateNamesKt = new Set()

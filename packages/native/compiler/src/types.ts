@@ -908,6 +908,8 @@ export type ExprIR =
 
 /** A JSX element expression — the unit an element lowering claims and rewrites. */
 export type JsxElementIR = Extract<ExprIR, { kind: 'jsx-element' }>
+/** A name read as a value. */
+export type IdentifierExpr = Extract<ExprIR, { kind: 'identifier' }>
 export type JsxFragmentIR = Extract<ExprIR, { kind: 'jsx-fragment' }>
 
 export type AttrIR =

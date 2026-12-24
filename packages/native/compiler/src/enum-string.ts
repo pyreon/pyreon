@@ -13,7 +13,7 @@
  * String reaches an enum-TYPED position (a parameter, prop, struct field, `.set`, a return) and becomes the case there:
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
-import { inferType, unwrapOptionalType } from './infer-type'
+import { inferType, isNearerName, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR } from './types'
 
@@ -58,7 +58,7 @@ export function knownNonMemberString(value: ExprIR, enumName: string, ctx: Infer
   const known =
     e.kind === 'literal' && typeof e.value === 'string'
       ? e.value
-      : e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)
+      : e.kind === 'identifier' && !isNearerName(e, ctx) && !ctx.signals.has(e.name)
         ? ctx.enums?.constStrings.get(e.name)
         : undefined
 

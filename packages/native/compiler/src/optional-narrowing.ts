@@ -24,11 +24,11 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
-import { inferType, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, isNearerName, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { forEachNestedStatement } from './statement-lists'
-import type { ExprIR, StatementIR, TypeIR } from './types'
+import type { ExprIR, IdentifierExpr, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
 export type TruthExtra = 'string' | 'number' | 'boolean' | null
@@ -70,7 +70,7 @@ export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, 
   if (x.kind === 'call') {
     if (x.args.length !== 0 || x.callee.kind !== 'identifier') return false
 
-    return ctx === undefined || isReactiveRead(x.callee.name, ctx)
+    return ctx === undefined || isReactiveRead(x.callee, ctx)
   }
   if (x.kind === 'member') {
     if (x.object.kind === 'identifier' && x.object.name === propsParamName) return true
@@ -80,9 +80,10 @@ export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, 
   return false
 }
 
-/** Whether `name()` reads a signal, a computed or a service (not shadowed by a local): reading it again is the same value. */
-function isReactiveRead(name: string, ctx: InferenceCtx): boolean {
-  if (ctx.locals.has(name)) return false
+/** Whether a call of `ref` reads a signal, a computed or a service: reading it again is the same value. */
+function isReactiveRead(ref: IdentifierExpr, ctx: InferenceCtx): boolean {
+  if (isNearerName(ref, ctx)) return false
+  const { name } = ref
 
   return ctx.signals.has(name) || ctx.computeds.has(name) || ctx.services.has(name)
 }
@@ -994,7 +995,7 @@ function writerName(n: ExprIR, ctx: InferenceCtx): string | undefined {
   if (n.kind === 'arrow' && n.stmts !== undefined && n.stmts.length > 0) return 'a closure with statements'
   if (n.kind !== 'call' || n.callee.kind !== 'identifier') return undefined
   const name = n.callee.name
-  if (n.args.length === 0 && !ctx.locals.has(name) && (ctx.signals.has(name) || ctx.computeds.has(name) || ctx.services.has(name))) return undefined
+  if (n.args.length === 0 && isReactiveRead(n.callee, ctx)) return undefined
 
   return PURE_GLOBAL_CALLS.has(name) ? undefined : `${name}()`
 }
@@ -1010,7 +1011,7 @@ function functionReference(n: ExprIR, ctx: InferenceCtx): string | undefined {
     const x = unparen(a)
     if (x.kind !== 'identifier') continue
     const t = ctx.locals.get(x.name)
-    const moduleFunction = t === undefined && !isReactiveRead(x.name, ctx) && !ctx.valueConsts.has(x.name)
+    const moduleFunction = t === undefined && !isReactiveRead(x, ctx) && !ctx.valueConsts.has(x.name)
     if (typeIsFunctionOrOptionalFunction(t) || t?.kind === 'unknown' || moduleFunction) return x.name
   }
 
@@ -1047,10 +1048,10 @@ function opaqueCallWriter(n: ExprIR, ctx: InferenceCtx): string | undefined {
 
 function pureMethod(receiver: ExprIR, method: string, ctx: InferenceCtx): boolean {
   const r = unparen(receiver)
-  if (r.kind === 'identifier' && PURE_NAMESPACES.has(r.name) && !ctx.locals.has(r.name)) return true
+  if (r.kind === 'identifier' && PURE_NAMESPACES.has(r.name) && !isNearerName(r, ctx)) return true
   // A bare signal, computed or service name is the reactive object (`log.set(…)`), which the inference types as its
   // value: never a pure receiver.
-  if (r.kind === 'identifier' && isReactiveRead(r.name, ctx)) return false
+  if (r.kind === 'identifier' && isReactiveRead(r, ctx)) return false
   const t = unwrapOptionalType(inferType(r, ctx))
   if (t.kind === 'string' || t.kind === 'number' || t.kind === 'boolean') return true
   if (t.kind === 'array') return NON_MUTATING_ARRAY_METHODS.has(method)

@@ -12,11 +12,16 @@
  * never declare the same type.
  */
 import { synthStructSuffix } from './expr-utils'
-import type { DeclIR, ModuleDeclIR } from './types'
+import type { ComponentIR, DeclIR, ModuleDeclIR } from './types'
 
 /** Whether a module declaration is reactive module state rather than a plain binding. */
 export function isModuleState(md: ModuleDeclIR): boolean {
   return md.reactive !== undefined
+}
+
+/** The plain bindings of the module by name. */
+export function moduleConstsByName(mds: readonly ModuleDeclIR[]): ReadonlyMap<string, ModuleDeclIR> {
+  return new Map(mds.filter((md) => !isModuleState(md)).map((md) => [md.name, md]))
 }
 
 /** The module state as the component-shaped declarations inference already understands. */
@@ -43,20 +48,24 @@ export function callableNames(decls: readonly DeclIR[], leftOut: readonly string
 
 /** The names a store declares, with the ones that have no native form: none of them is the file's. */
 export function namesDeclared(decls: readonly DeclIR[], leftOut: readonly string[] | undefined): Set<string> {
-  return new Set([...shadowingNames(decls, []), ...(leftOut ?? [])])
+  return new Set([...declaredNames(decls), ...(leftOut ?? [])])
 }
 
 export function functionNames(decls: readonly DeclIR[]): string[] {
   return decls.flatMap((d) => (d.kind === 'function' ? [d.name] : []))
 }
 
-/** The names a component (or helper) binds itself, which shadow module state of the same name. */
-export function shadowingNames(decls: readonly DeclIR[], props: readonly { name: string }[]): Set<string> {
-  const out = new Set<string>()
-  for (const d of decls) {
+/** The names a component binds itself, which shadow module state of the same name. A prop it reads as `props.x` binds none. */
+export function shadowingNames(c: ComponentIR): Set<string> {
+  const props = c.propsParamName === undefined ? c.props.map((p) => p.name) : []
+
+  return new Set([...declaredNames(c.decls), ...props])
+}
+
+function declaredNames(decls: readonly DeclIR[]): string[] {
+  return decls.flatMap((d) => {
     const name = (d as { name?: unknown }).name
-    if (typeof name === 'string') out.add(name)
-  }
-  for (const p of props) out.add(p.name)
-  return out
+
+    return typeof name === 'string' ? [name] : []
+  })
 }
