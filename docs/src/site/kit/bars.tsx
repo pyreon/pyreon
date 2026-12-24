@@ -8,13 +8,15 @@ import { Note } from './note'
 
 const ListBox = el
   .config({ name: 'BarList' })
-  .attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 16 })
+  .attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 18 })
   .theme(() => ({ minWidth: 0 }))
 
 const Title = txt
   .config({ name: 'BarListTitle' })
   .attrs({ tag: 'p' })
   .theme((_t, m) => ({ display: 'block', margin: 0, color: tone(m, 'strong'), fontSize: text.small.size, fontWeight: weight.medium }))
+
+const GroupBox = el.config({ name: 'BarListGroup' }).attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 10 }).theme(() => ({ minWidth: 0 }))
 
 const GroupHead = el
   .config({ name: 'BarListHead' })
@@ -51,7 +53,7 @@ function Group(props: { group: BarChartGroup }) {
   const { title, verdict, rows } = props.group
 
   return (
-    <div>
+    <GroupBox>
       <Show when={title !== undefined || verdict !== undefined}>
         <GroupHead>
           <Title>{title ?? ''}</Title>
@@ -69,7 +71,7 @@ function Group(props: { group: BarChartGroup }) {
           )}
         </For>
       </Rows>
-    </div>
+    </GroupBox>
   )
 }
 
