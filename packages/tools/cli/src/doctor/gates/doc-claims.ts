@@ -96,7 +96,7 @@ const countDocPages = (repoRoot: string): number => {
       if (
         name === 'node_modules' ||
         name === 'cache' ||
-        name === 'dist' ||
+        /^dist(-|$)/.test(name) || // what a build writes, also `dist-scheduled`
         name.startsWith('.')
       ) {
         continue
