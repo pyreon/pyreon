@@ -40,6 +40,17 @@ describe('useForm — registerField (P4)', () => {
     expect(await form.validate()).toBe(false) // validator now active
   })
 
+  it('warns in development when the field is a part of one that is there, and takes it all the same', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const form = useForm<Record<string, unknown>>({ initialValues: { address: { city: 'Brno' } }, onSubmit: () => {} })
+    warn.mockClear()
+    form.registerField('address.city', 'Praha')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]![0])).toMatch(/registerField\("address\.city"\).*"address" AND a dot-path leaf field "address\.city"/)
+    expect(form.getValues('address.city')).toBe('Praha')
+    warn.mockRestore()
+  })
+
   it('register() DOM binding works on a dynamically-registered field', () => {
     const form = useForm<Record<string, unknown>>({ initialValues: {}, onSubmit: () => {} })
     form.registerField('city', '')

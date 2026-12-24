@@ -48,6 +48,14 @@ describe('array params keep their element type and survive commas', () => {
     expect(useUrlState('n', [0], { arrayFormat: 'repeat' })()).toEqual([1, 2])
   })
 
+  it('repeat format: boolean[] is written per element and read back as booleans', async () => {
+    const flags = useUrlState('f', [true], { arrayFormat: 'repeat' })
+    flags.set([false, true])
+    await tick()
+    expect(window.location.search).toBe('?f=false&f=true')
+    expect(useUrlState('f', [true], { arrayFormat: 'repeat' })()).toEqual([false, true])
+  })
+
   it('the inferred comma serializer is exported typed too', () => {
     const { serialize, deserialize } = inferSerializer([1, 2])
     expect(deserialize(serialize([3, 4]))).toEqual([3, 4])
@@ -68,6 +76,17 @@ describe('a custom serialize OR deserialize alone is honoured', () => {
     n.set(5)
     await tick()
     expect(new URLSearchParams(location.search).get('n')).toBe('n5')
+  })
+
+  it('a default that the own serialize cannot write still takes values', async () => {
+    const day = { serialize: (v: Date | null) => v!.toISOString().slice(0, 10), deserialize: (raw: string) => new Date(raw) }
+    const from = useUrlState<Date | null>('from', null, day)
+    from.set(new Date('2026-01-31'))
+    await tick()
+    expect(window.location.search).toBe('?from=2026-01-31')
+    from.remove()
+    await tick()
+    expect([from(), window.location.search]).toEqual([null, ''])
   })
 
   it('repeat format applies a custom deserialize per element', () => {
