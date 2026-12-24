@@ -145,8 +145,8 @@ export async function createCollapseResolver(projectRoot: string): Promise<Colla
   const { createServer } = (await import('vite')) as typeof import('vite')
   const inline: InlineConfig = {
     // No `configFile` override — Vite auto-loads the project's own
-    // vite.config from `root`, so module resolution (workspace `bun`
-    // condition, app aliases) matches the real build exactly.
+    // vite.config from `root`, so module resolution (source of linked
+    // packages, app aliases) matches the real build exactly.
     root: projectRoot,
     server: { middlewareMode: true },
     appType: 'custom',
@@ -154,8 +154,8 @@ export async function createCollapseResolver(projectRoot: string): Promise<Colla
     optimizeDeps: { noDiscovery: true, include: [] },
   }
   // `createServer` evaluates the consumer's vite.config + plugin chain,
-  // which may itself load `@pyreon/*` packages via the `node` condition
-  // (different path than the outer process's `bun`-conditioned `src/`).
+  // which loads the built files of `@pyreon/*` packages. The server reads
+  // linked ones from their source, so that is a second copy of them.
   // That's a legitimate dual-load — scope the opt-out across the entire
   // server lifecycle since every `load(spec)` below also touches the
   // dual graph.

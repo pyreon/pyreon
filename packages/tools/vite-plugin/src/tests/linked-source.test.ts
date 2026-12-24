@@ -68,6 +68,10 @@ beforeAll(() => {
     'node_modules/no-browser/package.json': manifest('no-browser', { exports: { bun: './bun.js', import: './import.js' } }),
     'node_modules/no-browser/bun.js': says('no-browser: bun'),
     'node_modules/no-browser/import.js': says('no-browser: import'),
+    'node_modules/two-runtimes/package.json': manifest('two-runtimes', { exports: { bun: './bun.js', node: './node.js', import: './import.js' } }),
+    'node_modules/two-runtimes/bun.js': says('two-runtimes: bun'),
+    'node_modules/two-runtimes/node.js': says('two-runtimes: node'),
+    'node_modules/two-runtimes/import.js': says('two-runtimes: import'),
     'node_modules/only-bun/package.json': manifest('only-bun', { exports: { bun: './bun.js' } }),
     'node_modules/only-bun/bun.js': says('only-bun: bun'),
     'node_modules/uses-linked/package.json': manifest('uses-linked', { exports: './index.js' }),
@@ -93,7 +97,7 @@ beforeAll(() => {
     'only-bun.js': `import { text } from 'only-bun'\nconsole.log(text)\n`,
     'answered.js': `import { text as a } from '@acme/built'\nimport { text as b } from 'with-browser/not-there'\nconsole.log(a, b)\n`,
     'linked.js': `import { text as a } from '@acme/built'\nimport { text as b } from '@acme/unbuilt'\nimport { text as c } from '@acme/no-source'\nconsole.log(a, b, c)\n`,
-    'installed.js': `import { text as a } from 'with-browser'\nimport { text as b } from 'no-browser'\nconsole.log(a, b)\n`,
+    'installed.js': `import { text as a } from 'with-browser'\nimport { text as b } from 'no-browser'\nimport { text as c } from 'two-runtimes'\nconsole.log(a, b, c)\n`,
     'worker.js': `import { text as a } from '@acme/built'\nimport { text as b } from 'with-browser'\npostMessage([a, b, new URL('@acme/built/text', import.meta.url).href])\n`,
     'page.js': `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })\n`,
   })
@@ -223,7 +227,7 @@ describe('a linked package', () => {
     expect(await built('linked.js', { resolve })).toEqual(SOURCE)
     expect(await built('linked.js', { ...SERVER, resolve })).toEqual(SOURCE)
     expect(await built('query.js', { resolve })).toEqual(['text: src'])
-    expect(await built('installed.js', { resolve })).toEqual(['no-browser: import', 'with-browser: browser'])
+    expect(await built('installed.js', { resolve })).toEqual(['no-browser: import', 'two-runtimes: import', 'with-browser: browser'])
   })
 
   it('gives a source file that is written while the dev server runs', async () => {
@@ -381,9 +385,16 @@ describe('a linked package', () => {
 })
 
 describe('an installed package', () => {
-  it('gives the browser its browser file, and the server the one for `import`', async () => {
-    expect(await built('installed.js')).toEqual(['no-browser: import', 'with-browser: browser'])
-    expect(await built('installed.js', SERVER)).toEqual(['no-browser: import', 'with-browser: import'])
+  it('gives the browser its browser file, and the server the one for its runtime, or the one under `import`', async () => {
+    expect(await built('installed.js')).toEqual(['no-browser: import', 'two-runtimes: import', 'with-browser: browser'])
+    expect(await built('installed.js', SERVER)).toEqual(['no-browser: import', 'two-runtimes: node', 'with-browser: import'])
+  })
+
+  it('so does the dev server on the server side', async () => {
+    await dev(app, { ssr: { noExternal: true } }, async ({ environments: { ssr } }) => {
+      const files = await Promise.all(['two-runtimes', 'with-browser'].map((id) => ssr.pluginContainer.resolveId(id, join(app, 'installed.js'))))
+      expect(files.map((file) => file?.id)).toEqual(['two-runtimes/node.js', 'with-browser/import.js'].map((file) => join(app, 'node_modules', file)))
+    })
   })
 
   it('leaves nothing in the pre-bundle to ask again', async () => {
