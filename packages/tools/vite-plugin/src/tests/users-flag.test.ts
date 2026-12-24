@@ -5,7 +5,7 @@
  * would leave the data of a user behind, so every doubt has to answer "yes".
  * Which builds are asked at all is in `users-flag-build.test.ts`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
@@ -122,6 +122,17 @@ describe('mayHaveUsers', () => {
     expect(mayHaveUsers(withDeps({ 'our-auth': signsOut }))).toBe(true)
     expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': signsOut }, ['kit']))).toBe(true)
     expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': { ...signsOut, pkg: { peerDependencies: { '@pyreon/reactivity': '*' } } } }, ['kit']))).toBe(true)
+  })
+
+  it('a package of the workspace that has Pyreon only in its devDependencies: yes when it signs out, no when it does not', () => {
+    const shared = project()
+    writeFileSync(join(shared, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/reactivity': '*' } }))
+    const root = withDeps({}, ['shared'])
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(shared, join(root, 'node_modules/shared'))
+    expect(mayHaveUsers(root)).toBe(false)
+    writeFileSync(join(shared, 'src/sign-out.ts'), "export { resetScope as signOut } from '@pyreon/reactivity'\n")
+    expect(mayHaveUsers(root)).toBe(true)
   })
 
   it('@pyreon/auth in a package.json: only a sign-in that is imported counts, in the app and in a dependency', () => {
