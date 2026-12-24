@@ -199,6 +199,36 @@ describe('ssg — a page that fails to prerender', () => {
     expect(printed.join('\n')).toContain('1 page FAILED to prerender')
   }, 180_000)
 
+  it('is reported in watch mode, and the next change is built', async () => {
+    const out = join(scratch, `dist-${count++}`)
+    const trigger = join(scratch, 'fixed.txt')
+    writeFileSync(trigger, '')
+    const watchTrigger: Plugin = {
+      name: 'test-watch-trigger',
+      buildStart() {
+        this.addWatchFile(trigger)
+      },
+    }
+    const config = viteConfig({ mode: 'ssg' }, FIXTURE, out, watchTrigger)
+    // Polling: a Mac tells late of files that were written before the watcher started.
+    const watch = { chokidar: { usePolling: true, interval: 50 } }
+    const watched: InlineConfig = { ...config, build: { ...config.build, watch } }
+    const watcher = await build(watched)
+    if (!('close' in watcher)) throw new Error('Vite returned no watcher')
+    try {
+      const report = /1 page failed to prerender: \/broken\..*\n {2}\/broken \(src\/routes\/broken\.ts\): BROKEN_LOADER_FAILED$/
+      await vi.waitFor(() => expect(printed).toContainEqual(expect.stringMatching(report)), { timeout: 60_000, interval: 100 })
+      expect(existsSync(join(out, 'broken/index.html'))).toBe(false)
+
+      vi.stubEnv('PYREON_TEST_BROKEN_PAGE', '0')
+      writeFileSync(trigger, 'fixed')
+      const page = () => readFileSync(join(out, 'broken/index.html'), 'utf8')
+      await vi.waitFor(() => expect(page()).toContain('BROKEN_PAGE'), { timeout: 60_000, interval: 100 })
+    } finally {
+      await watcher.close()
+    }
+  }, 180_000)
+
   it('counts the pages of this build only: none, although an earlier build had some (#5427)', async () => {
     const { failure } = await buildFixture({ mode: 'ssr' })
     expect(failure).toBe('')

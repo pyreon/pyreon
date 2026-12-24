@@ -11,7 +11,7 @@ import { matchesProxyContext } from './proxy-context'
 import { resolveSecurity } from './security-headers'
 import type { ZeroConfig } from './types'
 import { addConfigHeaders } from './vite-answer-headers'
-import { writtenOutput } from './written-output'
+import { lastStep, writtenOutput } from './written-output'
 
 export function hostHeadersPlugin(config: ZeroConfig): Plugin {
   let build: { root: string; outDir: string; assetsDir: string } | undefined
@@ -40,7 +40,7 @@ export function hostHeadersPlugin(config: ZeroConfig): Plugin {
     closeBundle: {
       order: 'post',
       sequential: true,
-      async handler() {
+      handler: lastStep(async () => {
         if (!output.take() || build === undefined) return
         const { root, outDir, assetsDir } = build
         const adapter = resolveAdapter(config).name
@@ -57,7 +57,7 @@ export function hostHeadersPlugin(config: ZeroConfig): Plugin {
           projectRoot: root,
           singlePage: true,
         })
-      },
+      }),
     },
   }
 

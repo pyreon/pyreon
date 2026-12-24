@@ -24,7 +24,7 @@
 import { term } from '@pyreon/ansi'
 import { existsSync } from 'node:fs'
 import { hasServer } from './has-server'
-import { listOf, missingOutput, missingOutputMessage, renderErrorArtifact, type SsgError, writeErrorReport } from './ssg-errors'
+import { causesOf, listOf, missingOutput, missingOutputMessage, renderErrorArtifact, type SsgError, writeErrorReport } from './ssg-errors'
 import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -44,7 +44,7 @@ import {
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
 import { setPrerenderedList } from './prerendered-list'
-import { writtenOutput } from './written-output'
+import { lastStep, writtenOutput } from './written-output'
 import { resolveConfig } from './config'
 import { joinBase } from './join-base'
 import { collectFileRouteModes, isPageRoute, parseFileRoutes, scanRouteFiles, type FileRouteModeEntry } from './fs-router'
@@ -1469,7 +1469,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     writeBundle: output.written,
 
-    async closeBundle() {
+    closeBundle: lastStep(async function () {
       if (!output.take()) return
       // SERVER-target build (`build.ssr` set) — not the client build;
       // there is no client index.html template to prerender against.
@@ -2477,7 +2477,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // and every error is printed. With a server the build goes on: it
       // renders the page on request.
       const failure = missingOutputMessage(missing, reportPath)
-      if (!served && failure !== undefined) throw new Error(failure)
+      if (!served && failure !== undefined) {
+        const causes = this.meta?.watchMode ? await causesOf(errors, root, config) : ''
+        throw new Error(failure + causes)
+      }
 
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
       // at a glance, on every build. Informational — never fails the build.
@@ -2511,7 +2514,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         // pattern (lines 1037 / 1067).
         _resetMkdirCache()
       }
-    },
+    }),
   } satisfies Plugin
 }
 
