@@ -38,7 +38,7 @@ import { pathToFileURL } from 'node:url'
 import type { ComponentIntelligence, ComponentRef } from '../core'
 import { defineAtlasPlugin } from '../plugins'
 import type { AtlasPlugin, DecorateContext } from '../plugins'
-import { hostCollectGarbage, type MountRuntime, sizeOfGraph } from '../verify/harness'
+import { hostCollectGarbage, type MountRuntime, sizeOfGraph, wireAnswerBoundary } from '../verify/harness'
 import { closedRequestOf } from '../verify/request-guard'
 import {
   type PackageMap,
@@ -316,7 +316,7 @@ export async function loadRuntime(
 ): Promise<MountRuntime | undefined> {
   if (loader.kind !== 'vite') return undefined
   try {
-    const [core, dom, reactivity, server] = await Promise.all([
+    const [core, dom, reactivity, server, internal] = await Promise.all([
       loader.load('@pyreon/core'),
       loader.load('@pyreon/runtime-dom'),
       loader.load('@pyreon/reactivity'),
@@ -324,6 +324,8 @@ export async function loadRuntime(
       // project. Absent -> the parity check skips with that reason, so a
       // missing renderer never reads as a failing component.
       loader.load('@pyreon/runtime-server').catch(() => undefined),
+      // Optional: a core without this entry reports a `notFound()` as an error itself.
+      loader.load('@pyreon/core/internal').catch(() => undefined),
     ])
     const h = core.h
     const mount = dom.mount
@@ -350,6 +352,7 @@ export async function loadRuntime(
           }
         : {}),
       ...(gc ? { collectGarbage: gc } : {}),
+      ...wireAnswerBoundary(internal),
       ...ssrHalf(dom, server),
     }
   } catch (err) {

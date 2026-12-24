@@ -14,6 +14,9 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createModuleLoader, loadRuntime, missingRuntimeMessage } from '../load'
 import { buildPackageMap, workspaceResolvePlugin } from '../workspace-packages'
+import { ensureDom } from '../../verify/dom'
+import { mountScenario } from '../../verify/harness'
+import type { ComponentRef } from '../../core'
 
 const roots: string[] = []
 const closers: (() => Promise<void>)[] = []
@@ -113,6 +116,28 @@ describe('a Vite-backed loader', () => {
     // finds it on its own depends on the install layout; what must hold is that
     // the loader does not answer for it.
     await loader.load(component).catch(() => undefined)
+  })
+})
+
+describe('mounting with the runtime of a loader', () => {
+  it('names a notFound() that nothing takes: the boundary and the page share one core', async () => {
+    const root = tempDir()
+    const file = write(root, 'src/Page.ts', "import { notFound } from '@pyreon/router'\nexport const Page = () => notFound()\n")
+    const core = join(import.meta.dirname, '../../../../../core')
+    const packages = buildPackageMap(['core', 'reactivity', 'router', 'runtime-dom'].map((name) => join(core, name)))
+    // Before the framework loads: it looks once whether there is a document.
+    const dom = await ensureDom()
+    if (!dom.ok) throw new Error(dom.reason)
+    try {
+      const loader = await loaderFor(root, packages)
+      const { Page } = await loader.load(file)
+      const runtime = await loadRuntime(loader)
+      const mounted = mountScenario(dom.env, runtime!, Page as ComponentRef, {})
+      mounted.dispose()
+      expect(mounted.errors).toEqual(['Not Found'])
+    } finally {
+      dom.env.teardown()
+    }
   })
 })
 

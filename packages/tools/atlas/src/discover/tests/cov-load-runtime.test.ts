@@ -76,6 +76,39 @@ describe('loadRuntime — what the loader must be', () => {
   })
 })
 
+describe('the boundary for `notFound()` and `redirect()` — from the core of the project', () => {
+  const load = (internal?: Record<string, unknown>) =>
+    loadRuntime(
+      viteLoader({
+        '@pyreon/core': core,
+        '@pyreon/runtime-dom': dom,
+        '@pyreon/reactivity': {},
+        ...(internal ? { '@pyreon/core/internal': internal } : {}),
+      }),
+    )
+
+  it('is built from the copy the components were compiled against', async () => {
+    const Boundary = () => null
+    const asked: unknown[] = []
+    const _isFlowControl = () => true
+    const createErrorBoundary = (rules: unknown) => {
+      asked.push(rules)
+
+      return Boundary
+    }
+    expect((await load({ createErrorBoundary, _isFlowControl }))?.answerBoundary).toBe(Boundary)
+    expect(asked).toEqual([{ accepts: _isFlowControl }])
+  })
+
+  it('is omitted for a core that cannot build it, and the rest still mounts', async () => {
+    for (const internal of [undefined, {}, { createErrorBoundary: () => () => null }]) {
+      const runtime = await load(internal)
+      expect(runtime?.mount).toBeTypeOf('function')
+      expect(Object.hasOwn(runtime!, 'answerBoundary')).toBe(false)
+    }
+  })
+})
+
 describe('the reactive-graph reader — present only with a registry', () => {
   it('is omitted when the project s reactivity has no graph reader (a production build)', async () => {
     const runtime = await loadRuntime(
