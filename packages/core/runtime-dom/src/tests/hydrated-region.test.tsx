@@ -79,7 +79,7 @@ it('the pinned HTML that Chromium hydrates is what the server writes', async () 
   const source = readFileSync(join(import.meta.dirname, 'fixtures/hydrated-region.fixture.tsx'), 'utf8').replace(/^export /gm, '')
   for (const [, compile] of writings) {
     const html: Record<string, string> = {}
-    for (const page of ['Between', 'Tail', 'Rows']) {
+    for (const page of ['Between', 'Tail', 'Rows', 'Arrives']) {
       html[page] = await renderToString(h(evalApp(compile(`${source}; const App = () => <${page} client={false} />`, 'server'), {}) as never, null))
     }
     await expect(`${JSON.stringify(html, null, 2)}\n`).toMatchFileSnapshot('./fixtures/hydrated-region.json')

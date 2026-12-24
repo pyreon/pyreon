@@ -16,6 +16,11 @@ type Page = (props: compiled.Side) => unknown
 
 const field = (id: string) => h('input', { id })
 const Notice = (props: compiled.Side) => (props.client ? null : h('p', null, 'of the server'))
+const Later = async (props: compiled.Side) => {
+  await props.ready
+
+  return h(Fragment, null, h('button', null, 'new'), field('same'))
+}
 const written: Record<keyof typeof html, Page> = {
   Between: (props) =>
     h(
@@ -36,6 +41,7 @@ const written: Record<keyof typeof html, Page> = {
         children: (n) => h('li', null, n === 2 && props.client ? h('button', null, 'new') : field(`row-${n}`)),
       }),
     ),
+  Arrives: (props) => h('main', null, field('first'), h('section', null, () => (props.client ? h(Later as never, props as never) : field('same'))), field('last')),
 }
 
 const open: (() => void)[] = []
@@ -47,7 +53,7 @@ afterEach(() => {
 const at = (id: string): HTMLInputElement => document.querySelector(`#${id}`) as HTMLInputElement
 
 /** Type into each control, leave the focus in `focused` with a part of its text selected, hydrate. */
-async function visit(name: keyof typeof html, App: Page, focused: string) {
+async function visit(name: keyof typeof html, App: Page, focused: string, ready?: Promise<void> | undefined) {
   const host = document.createElement('div')
   document.body.append(host)
   open.push(() => host.remove())
@@ -58,7 +64,7 @@ async function visit(name: keyof typeof html, App: Page, focused: string) {
   at(focused).setSelectionRange(1, 4)
   const sent = new Map([...host.querySelectorAll('[id]')].map((el) => [el.id, el]))
   const reports: string[] = []
-  open.push(onHydrationMismatch((m) => reports.push(m.type)), hydrateRoot(host, h(App as never, { client: true })))
+  open.push(onHydrationMismatch((m) => reports.push(m.type)), hydrateRoot(host, h(App as never, { client: true, ready })))
 
   return {
     host,
@@ -91,6 +97,27 @@ describe.each([
     expect(r.kept()).toEqual(['first', 'last'])
     expect(r.selected()).toEqual([focused, 1, 4])
     expect(r.host.querySelector('p')).toBeNull()
+    expect(r.reports.length).toBeGreaterThan(0)
+  })
+
+  it.each(['first', 'same', 'last'])('an async component is there later than the page, focus in %s', async (focused) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const r = await visit('Arrives', pages.Arrives, focused, promise)
+    expect(r.host.querySelector('button')).toBeNull()
+    expect(r.kept()).toEqual(['first', 'same', 'last'])
+    expect(r.selected()).toEqual([focused, 1, 4])
+    // The visitor goes on typing while it is loading.
+    at('last').focus()
+    at('last').setSelectionRange(99, 99)
+    await userEvent.keyboard(', more')
+    at(focused).focus()
+    at(focused).setSelectionRange(1, 4)
+    resolve()
+    await expect.poll(() => r.host.querySelector('button')).not.toBeNull()
+    expect([...(r.host.querySelector('section')?.children ?? [])]).toEqual([r.host.querySelector('button'), at('same')])
+    expect(at('last').value).toBe('in last, more')
+    expect(r.kept()).toEqual(['first', 'same'])
+    expect(r.selected()).toEqual([focused, 1, 4])
     expect(r.reports.length).toBeGreaterThan(0)
   })
 

@@ -198,6 +198,22 @@ function findMatchingAsyncEnd(start: Comment): Comment | null {
 }
 
 /**
+ * A range for an async component where the server rendered something else, or nothing: around what stands at the cursor, in front
+ * of the first node that a later child wants. That content stays until the component has something to show, and is then compared
+ * with it, as in a range of the server.
+ */
+function newAsyncRange(domNode: ChildNode | null, parent: Node, anchor: Node | null): [Comment, Comment] {
+  let end = domNode
+  // Behind a range that was nobody's, the content was in that range.
+  if (domNode !== null && !behindUnowned.has(domNode)) {
+    while (end !== null && end !== anchor && rivals(end, '') !== Infinity) end = lastOf(end)?.nextSibling ?? null
+  }
+  const stop = end ?? anchor ?? contentEnd(parent)
+
+  return [insertMarker(parent, domNode ?? stop, ASYNC_START_MARKER), insertMarker(parent, stop, ASYNC_END_MARKER)]
+}
+
+/**
  * Skip whitespace-only text nodes and formatting comments — but STOP at
  * structural comment markers (`$pas` async-start, `$pae` async-end, and
  * the For-list `k:`-prefixed key markers from runtime-server). Those are
@@ -1816,9 +1832,13 @@ function hydrateNative(
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
-  // Not taken before this: the range hydrates the same item.
-  const inRange = domNode?.nodeType === 1 ? null : hydrateInUnownedRange(child, domNode, parent, path)
-  if (inRange !== null) return inRange
+  if (domNode !== null && domNode.nodeType !== 1) {
+    // Its own element can stand behind a range that is nobody's. Not taken before this: the range hydrates the same item.
+    const known = nameOf(child as object)
+    if (known !== undefined) domNode = seekElement(domNode, anchor, path, known)
+    const inRange = hydrateInUnownedRange(child, domNode, parent, path)
+    if (inRange !== null) return inRange
+  }
   // The parent decides the namespace of a tag HTML shares with SVG (#5285), as it did for the server's node.
   const taken = _take(child, parent)
   if (!_isNativeItem(taken)) return hydrateVNode(taken, domNode, parent, anchor, path)
@@ -2428,52 +2448,29 @@ function hydrateComponent(
       // against that range — wiring events, lifecycle and subscriptions on every
       // node in the subtree.
       //
-      // Without markers (older runtime-server) we leave the SSR DOM standing
-      // unhydrated and warn in dev.
+      // Without a range the server rendered something else here, or nothing (`newAsyncRange`).
       let resolvedCleanup: Cleanup = noop
       // The walk needs the range: unmounted by what it builds, the end waits for it.
       let walking = false
       const expected = _expected.on
 
-      const startMarker = start
-      const endMarker = startMarker && findMatchingAsyncEnd(startMarker)
-      const rangeStart = startMarker && startMarker.nextSibling
+      const [startMarker, endMarker] =
+        start === null ? newAsyncRange(domNode, parent, anchor) : [start, findMatchingAsyncEnd(start) as Comment]
+      // Advance the parent's DOM cursor PAST the end marker, so its walk goes on with the siblings.
+      nextDom = endMarker.nextSibling
 
       // The body's code after an `await` builds its templates once the walk
       // has ended; keep `_tpl` deferring until the `.then` below has hydrated
       // them against the range (#4353). Released on every settle path and on
       // unmount.
-      let releaseDeferral: () => void = noop
-      if (startMarker && endMarker) {
-        // Advance the parent's DOM cursor PAST the end marker — synchronous,
-        // so the parent's hydration loop continues normally for siblings.
-        nextDom = endMarker.nextSibling
-        releaseDeferral = _holdTplDeferral()
-      } else {
-        // Markers missing — fall back to "do not touch SSR DOM" behaviour. Nothing
-        // tells where its content ends, so what stands behind this component is
-        // mounted new: compared with the content, it would take the place of it.
-        // Behind a range that was nobody's, the content was in that range.
-        if (domNode !== null && !behindUnowned.has(domNode)) {
-          keep(domNode, anchor)
-          nextDom = null
-        }
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn(
-            `[Pyreon] Hydration: async component <${componentName}> SSR markers ` +
-              'not found. Reactivity for this subtree will NOT be attached. ' +
-              'Ensure `@pyreon/runtime-server` is on the version that emits ' +
-              '<!--$pas-->/<!--$pae--> around awaited component output.',
-          )
-        }
-      }
+      const releaseDeferral = _holdTplDeferral()
 
       output
         .then((resolved) => {
           const owners = underOwners
           if (owners === null) return
           // Where the range is now: an enclosing `<Suspense>` may have parked it.
-          const live = endMarker?.parentNode
+          const live = endMarker.parentNode
           if (!live) {
             releaseDeferral()
             return
@@ -2498,7 +2495,7 @@ function hydrateComponent(
             walking = true
             try {
               resolvedCleanup = owners(() =>
-                _call(_rootAt(live), () => hydrateRegion(resolved as VNodeChild, rangeStart, live, endMarker, `${path}:async`)),
+                _call(_rootAt(live), () => hydrateRegion(resolved as VNodeChild, startMarker.nextSibling, live, endMarker, `${path}:async`)),
               )
             } finally {
               setHydrating(prev, outside)
@@ -2507,7 +2504,7 @@ function hydrateComponent(
               // Unmounted while it was built: nobody else will end it.
               if (underOwners === null) {
                 resolvedCleanup()
-                removeRange(startMarker as Comment, endMarker, (n) => n.remove())
+                removeRange(startMarker, endMarker, (n) => n.remove())
               }
             }
           } catch (err) {
@@ -2533,7 +2530,7 @@ function hydrateComponent(
         })
 
       if (process.env.NODE_ENV !== 'production') {
-        _devRegisterScope(scope, prevOwner, componentName, _devFirstElementIn(rangeStart, endMarker))
+        _devRegisterScope(scope, prevOwner, componentName, _devFirstElementIn(startMarker.nextSibling, endMarker))
       }
 
       subtreeCleanup = () => {
@@ -2541,7 +2538,7 @@ function hydrateComponent(
         releaseDeferral()
         if (walking) return
         resolvedCleanup()
-        if (startMarker && endMarker) removeRange(startMarker, endMarker)
+        removeRange(startMarker, endMarker)
       }
     } else if (start !== null && ownsAsyncRange(start, vnode.type as ComponentFn)) {
       // SYNC output over an ASYNC server range. The component was async on the

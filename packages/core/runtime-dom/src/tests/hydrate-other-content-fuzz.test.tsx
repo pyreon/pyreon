@@ -4,8 +4,9 @@
  * The parity fuzzers hydrate a tree over its own HTML. Here a piece of the tree
  * is drawn twice, once for each side, and put at a random depth into random
  * surroundings: an element, a fragment, a component, a `<Show>`, an accessor,
- * rows of a list, an async component. In front of it and behind it stands a
- * neighbour at every depth.
+ * rows of a list, an async component. On one of the sides it can be an async
+ * component itself. In front of it and behind it stands a neighbour at every
+ * depth.
  *
  *   equal      : the page is what a fresh mount of the browser's tree is.
  *   neighbours : each neighbour keeps its element, its control and its text
@@ -21,7 +22,7 @@ import { renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it } from 'vitest'
 import { disableHydrationWarnings, hydrateRoot, mount, onHydrationMismatch } from '../index'
 import { backends, evalApp } from './_compiled-app'
-import { flip, genSpec, makeSignals, mulberry32, pick, toSource, toVNode, type SigInst, type SigSpec, type Spec } from './_hydration-fuzz-grammar'
+import { flip, genSpec, makeSignals, mulberry32, pick, stripComments, toSource, toVNode, type SigInst, type SigSpec, type Spec } from './_hydration-fuzz-grammar'
 
 type Build = (S: SigInst[], client: boolean) => unknown
 
@@ -50,7 +51,8 @@ function surround(r: () => number, value: Spec, other: Spec, sigs: SigSpec[]): S
     else if (kind === 'show') spec = { k: 'show', sig: on(), child: { k: 'frag', children: beside(spec) }, fallback: null }
     else if (kind === 'ternary') spec = { k: 'ternary', sig: on(), a: { k: 'frag', children: beside(spec) }, b: { k: 'text', s: 'off' } }
     else if (kind === 'bare') spec = { k: 'bare', child: spec }
-    else if (kind === 'last') {
+    // Not around an async component that only the server has: its number (`<!--$pas1-->`) is that of the component behind it here.
+    else if (kind === 'last' && !(spec.k === 'diff' && spec.server.k === 'late')) {
       const [before, , behind] = beside(spec) as [Spec, Spec, Spec]
       spec = { k: 'el', tag: 'section', attrs: [], children: [before, { k: 'bare', child: spec }, { k: 'bare', child: r() < 0.5 ? behind : { k: 'nullchild' } }] }
     }
@@ -107,7 +109,7 @@ const settle = async () => {
 
 const marksOf = (host: Element): Node[] => [...host.querySelectorAll('[data-m]')].flatMap((m) => [m, m.firstChild as Node, m.lastChild as Node])
 
-async function check(build: Build, sigs: SigSpec[], isSame: boolean): Promise<string | null> {
+async function check(build: Build, sigs: SigSpec[], isSame: boolean, isSilent: boolean): Promise<string | null> {
   const page = async (html: string | null, S: SigInst[]) => {
     const host = document.createElement('div')
     document.body.append(host)
@@ -138,7 +140,7 @@ async function check(build: Build, sigs: SigSpec[], isSame: boolean): Promise<st
     done.push(() => host.remove(), () => fresh.host.remove())
     const wrong = difference(host, fresh.host)
     if (wrong !== null) return `not equal: ${wrong}`
-    if (differed !== null && reports.length === 0) return `not reported: ${differed}`
+    if (differed !== null && reports.length === 0 && !isSilent) return `not reported: ${differed}`
     if (isSame && reports.length > 0) return `reported: ${reports[0]}`
     const now = new Set(marksOf(host))
     const lost = marks.filter((m) => !now.has(m))
@@ -173,8 +175,14 @@ describe.each(['h()', 'compiled'] as const)('the browser renders other content t
       const server = genSpec(r, 2, sigs)
       const other = r()
       const client: Spec = other < 0.1 ? { k: 'nullchild' } : other < 0.2 ? server : genSpec(r, 2, sigs)
-      const spec = surround(r, server, client, sigs)
-      const result = await check(written[writing](spec), sigs, client === server).catch((e: unknown) => `threw ${String(e)}`)
+      // In every third page one side has an async component around it. Of numbers of its own, so that a seed keeps its page.
+      const side = mulberry32(-seed)()
+      const late = (child: Spec, is: boolean): Spec => (is ? { k: 'late', child } : child)
+      const spec = surround(r, late(server, side < 0.16), late(client, side > 0.84), sigs)
+      const isLate = side < 0.16 || side > 0.84
+      // In a place that is empty on the server, an async component is no difference yet when the accessor compares it.
+      const isSilent = side > 0.84 && stripComments(await renderToString(written['h()'](server)(makeSignals(sigs), false) as never)).trim() === ''
+      const result = await check(written[writing](spec), sigs, client === server && !isLate, isSilent).catch((e: unknown) => `threw ${String(e)}`)
       if (result !== null) wrong.push(`seed ${seed}: ${result}\n    ${toSource(spec).split('App = () => ')[1]}`)
     }
     expect(wrong.join('\n')).toBe('')

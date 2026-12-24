@@ -8,6 +8,8 @@ import { For } from '@pyreon/core'
 
 export interface Side {
   client: boolean
+  /** Until then the async component is loading. */
+  ready?: Promise<void> | undefined
 }
 
 /** One control becomes a button and the same control, between two others. */
@@ -63,4 +65,24 @@ export const Rows = (props: Side) => (
       }
     </For>
   </ul>
+)
+
+const Later = async (props: Pick<Side, 'ready'>) => {
+  await props.ready
+
+  return (
+    <>
+      <button>new</button>
+      <input id="same" />
+    </>
+  )
+}
+
+/** An async component where the server has a control, between two others. */
+export const Arrives = (props: Side) => (
+  <main>
+    <input id="first" />
+    <section>{props.client ? <Later ready={props.ready} /> : <input id="same" />}</section>
+    <input id="last" />
+  </main>
 )
