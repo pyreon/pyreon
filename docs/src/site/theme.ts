@@ -341,6 +341,8 @@ export const layout = {
   anchorOffset: 88,
   /** The longest a note line runs under a full-width block (a code diff's caption). */
   noteMeasure: 760,
+  /** The widest a prose table gets on a phone, where it scrolls: two screens, so that its rows stay short. */
+  tableMax: 780,
   /** The narrowest a prose table cell gets; below it the table scrolls in its own box. */
   tableCellMin: '10ch',
 } as const

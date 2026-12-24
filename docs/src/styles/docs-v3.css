@@ -1216,14 +1216,13 @@
 }
 .dx-prose :where(a code) { color: inherit; }
 /* Markdown tables scroll in their own box, never the page. */
-.dx-prose :where(table) {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-  margin: 0 0 22px;
+.dx-prose :where(.table-scroll) {
+  margin: 0 0 var(--s-space-275);
   border: 1px solid var(--dx-line);
   border-radius: var(--dx-r-pane);
+}
+.dx-prose :where(table) {
+  margin: 0;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 14px;
@@ -1251,6 +1250,7 @@
 
 /* ── code blocks (zero-content <CodeBlock>) ───────────────────────────── */
 .dx .code-block {
+  --edge-bg: var(--dx-code-bg);
   position: relative;
   margin: 0 0 22px;
   border: 1px solid var(--dx-line);
@@ -1296,8 +1296,10 @@
 .dx .code-block__body { position: static; display: flex; }
 .dx .code-block__gutter { padding: 18px 0 18px 14px; font-family: var(--dx-mono); font-size: 13px; line-height: 1.75; color: var(--dx-fog); text-align: right; user-select: none; }
 .dx .code-block__gutter--empty { display: none; }
-.dx .code-block__pre { flex: 1; min-width: 0; overflow-x: auto; }
+.dx .code-block__pre { flex: 1; min-width: 0; }
 .dx .code-block pre, .dx .code-block__pre > pre {
+  width: max-content;
+  min-width: 100%;
   margin: 0;
   padding: 18px 20px;
   border: 0;
@@ -1460,11 +1462,11 @@
 .dx .api-badge--property { color: var(--dx-mist); }
 .dx .api-badge--context { color: var(--dx-err); }
 .dx .api-name { padding: 0; border: 0; background: none; font-family: var(--dx-mono); font-size: 14.5px; font-weight: 500; color: var(--dx-strong); }
-.dx .api-signature { margin-top: 8px; font-size: 13px; color: var(--dx-mist); overflow-x: auto; }
+.dx .api-signature { margin-top: 8px; font-size: 13px; color: var(--dx-mist); }
 .dx .api-signature code { padding: 0; border: 0; background: none; color: var(--dx-s-fn); white-space: pre; }
 .dx .api-desc { margin-top: 8px; font-size: 14.5px; line-height: 1.6; color: var(--dx-mist); }
-.dx .prop-table, .dx .compat-matrix { margin: 0 0 22px; overflow-x: auto; border: 1px solid var(--dx-line); border-radius: var(--dx-r-pane); }
-.dx .prop-table table, .dx .compat-matrix table { display: table; margin: 0; border: 0; border-radius: 0; }
+.dx .prop-table, .dx .compat-matrix { margin: 0 0 22px; border: 1px solid var(--dx-line); border-radius: var(--dx-r-pane); }
+.dx .prop-table table, .dx .compat-matrix table { margin: 0; border: 0; border-radius: 0; }
 .dx .prop-table-title { padding: 10px 14px; border-bottom: 1px solid var(--dx-line); font-family: var(--dx-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dx-fog); }
 .dx .prop-table .required { color: var(--dx-accent-text); margin-left: 2px; }
 .dx .prop-table .type { color: var(--dx-s-type); }
@@ -1614,10 +1616,9 @@
 .dx-why__compiled .dx-code { margin-top: 8px; }
 .dx-live { display: flex; align-items: center; gap: 6px; margin: 0; font-family: var(--dx-mono); font-size: 11px; color: var(--dx-fog); }
 .dx-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--dx-ok); }
-.dx-code { margin: 0; min-width: 0; border: 1px solid var(--dx-line); border-radius: var(--dx-r-code); background: var(--dx-code-bg); overflow: hidden; }
+.dx-code { --edge-bg: var(--dx-code-bg); margin: 0; min-width: 0; border: 1px solid var(--dx-line); border-radius: var(--dx-r-code); background: var(--dx-code-bg); overflow: hidden; }
 .dx-code__head { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--dx-line); font-family: var(--dx-mono); font-size: 11.5px; color: var(--dx-fog); }
 .dx-code__sp { flex: 1; }
-.dx-code__body { overflow-x: auto; }
 .dx-code__body pre { margin: 0; padding: 18px 20px; border: 0; background: transparent !important; font-family: var(--dx-mono); font-size: 13px; line-height: 1.75; color: var(--dx-s-fg); font-variant-ligatures: none; }
 .dx-code__body code { padding: 0; border: 0; background: none; font-size: inherit; }
 /* The docs home's samples are short and sit in a narrow card: wrap long lines instead of hiding them behind a sideways scroll. */
