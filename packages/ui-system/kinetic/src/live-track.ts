@@ -1,7 +1,9 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx, normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { cx } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
+import { assignStyle } from './css-style'
 import type { DecorationKey } from './live-decoration'
+import type { CSSProperties } from './types'
 import type { Layers } from './utils'
 
 /**
@@ -9,16 +11,11 @@ import type { Layers } from './utils'
  * detached element of the same document does the parsing.
  */
 export const parsed = (el: HTMLElement, value: unknown): CSSStyleDeclaration => {
-  const { style } = el.ownerDocument.createElement('i')
-  if (typeof value === 'string') style.cssText = value
-  else if (value && typeof value === 'object') {
-    // An object goes through the renderer's own key and value rules.
-    for (const [k, v] of Object.entries(value)) {
-      if (v != null && v !== '') style.setProperty(k.startsWith('--') ? k : toKebabCase(k), normalizeStyleValue(k, v))
-    }
-  }
+  const reader = el.ownerDocument.createElement('i')
+  if (typeof value === 'string') reader.style.cssText = value
+  else assignStyle(reader, value as CSSProperties | undefined)
 
-  return style
+  return reader.style
 }
 
 /**
