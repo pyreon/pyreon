@@ -116,8 +116,8 @@ The `.catch(() => null)` matters: without it, a malformed body throws inside `re
 
 ```tsx
 // src/components/SignupForm.tsx
-import { Show } from '@pyreon/core'
 import { useForm } from '@pyreon/form'
+import { formMessage } from '@pyreon/form/issues'
 import { type Signup, signupSchema } from '../lib/signup-schema'
 
 export function SignupForm() {
@@ -138,7 +138,7 @@ export function SignupForm() {
       form.setErrors(body.errors)
       return
     }
-    if (!res.ok) throw new Error('Sign-up failed. Please try again.')
+    if (!res.ok) throw new Error(`Sign-up answered ${res.status}`)
   }
 
   return (
@@ -155,12 +155,10 @@ export function SignupForm() {
       <input type="number" {...form.register('age', { type: 'number' })} />
       <span {...form.errorProps('age')}>{form.fields.age.error()}</span>
 
-      <button type="submit" disabled={form.isSubmitting()}>
+      <button type="submit" disabled={form.pending()}>
         Create account
       </button>
-      <Show when={() => form.submitError()}>
-        <p role="alert">{String(form.submitError())}</p>
-      </Show>
+      <p role="alert">{() => formMessage(form, 'Sign-up failed. Please try again.')}</p>
     </form>
   )
 }
@@ -171,7 +169,9 @@ What this wires up for you:
 - `register()` binds the value, `onInput` and `onBlur`, and gives the input an `id`, `aria-invalid` while it has an error, and `aria-describedby` pointing at the error element. `errorProps()` gives that element the matching id and `role="alert"`; `labelProps()` gives the label its `for`.
 - `handleSubmit` calls `preventDefault`, validates, and calls `onSubmit` only when the schema passes. A double click shares one in-flight submit.
 - After a failed submit, focus moves to the first field with an error (`focusOnError`, on by default).
-- An error thrown in `onSubmit` goes to `submitError()`; the promise resolves, so there is no unhandled rejection.
+- An error thrown in `onSubmit` goes to `form.error()`; the promise resolves, so there is no unhandled rejection. `formMessage(form, text)` shows your text for it, or the message of a rule on the whole object ("Passwords must match").
+
+*Updated for Pyreon 0.60. Up to 0.59, `pending` and `error` are called `isSubmitting` and `submitError`. `pyreon upgrade` renames them.*
 
 Validation runs on blur by default: `validateOn: 'change'` or `'submit'` changes that, and `debounceMs` spaces out a check that calls the network.
 
@@ -193,7 +193,7 @@ The reason blur wins as a default: a message after the first keystroke tells peo
 
 **The error shows on `address` instead of `address.city`.** In `@pyreon/form`, when `address` is declared as one object-valued field, a nested schema's issue lands on that field. Declare `'address.city'` as its own field in `initialValues` to get the error on the input.
 
-**Submit does nothing and no field shows an error.** The schema reported an issue under a key that matches no field: a typo, a field missing from `initialValues`, or a whole-object rule. `@pyreon/form` marks the form invalid, sets `submitError` and logs a dev warning; render `submitError()` so users see it too.
+**Submit does nothing and no field shows an error.** The schema reported an issue under a key that matches no field: a typo, a field missing from `initialValues`, or a whole-object rule. `@pyreon/form` marks the form invalid, sets `form.error()` and logs a dev warning; render `formMessage()`, as above, so users see it too.
 
 **The server's message never reaches the input.** The endpoint answered `400` with `{ message: '…' }`. Field errors need the field name as the key, the same shape the schema produces.
 
