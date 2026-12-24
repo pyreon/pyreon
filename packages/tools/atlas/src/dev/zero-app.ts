@@ -69,7 +69,7 @@ export function appDir(): string {
 export function missingStackMessage(command: 'dev' | 'build', what: string): string {
   return (
     `[Pyreon] atlas ${command} needs ${what}, which is not installed in this project.\n` +
-    '  Install the workbench stack as dev dependencies:\n\n' +
+    '  Install the workbench stack as dev dependencies (with Bun here; npm, pnpm and yarn work too):\n\n' +
     '    bun add -d vite @pyreon/vite-plugin @pyreon/zero\n\n' +
     '  `atlas scan` needs none of them and keeps working without them.'
   )

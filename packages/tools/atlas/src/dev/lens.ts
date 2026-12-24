@@ -166,7 +166,7 @@ export function lensMethod(ctx: LensContext): RpcMethod {
       // static here" and be exactly backwards.
       throw new Error(
         '[Pyreon] atlas dev: the Reactivity Lens needs @pyreon/compiler.\n' +
-          '  bun add -d @pyreon/compiler',
+          '  bun add -d @pyreon/compiler (or npm/pnpm/yarn)',
       )
     }
 

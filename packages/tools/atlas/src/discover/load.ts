@@ -293,7 +293,7 @@ export function missingRuntimeMessage(message: string): string | undefined {
   if (missing.length === 0) return undefined
   return (
     `[Pyreon] atlas: this project does not resolve ${missing.join(', ')}, so no component can be ` +
-    `mounted. Install the framework runtime in the project being scanned:\n\n` +
+    `mounted. Install the framework runtime in the project being scanned (with Bun here; npm, pnpm and yarn work too):\n\n` +
     `    bun add ${REQUIRED_RUNTIME.join(' ')}\n\n` +
     `  (or run with --no-mount for a static scan).`
   )
