@@ -1215,6 +1215,38 @@ fun testSignOutBeforeTheProviderIsAsked() {
     check(queued.status.value == PyreonOidcStatus.SIGNED_IN) { "signOut(), signIn(): ${queued.status.value}" }
 }
 
+/** A sign-out reaches the sign-ins under way in every instance over the store, also in one that is not signed in. */
+fun testSignOutEndsSignInsOfOtherInstances() {
+    val p = FakeProvider()
+    p.revocationStatus = 200
+    val s = MemStore()
+    val b = FakeBrowser(p)
+    val out = make(p, s, FakeBrowser(p))
+    val auth = make(p, s, b)
+    fun ended(a: PyreonOidcAuth) = a.status.value == PyreonOidcStatus.SIGNED_OUT && a.error.value == null && a.accessToken.value == null && s.entries.isEmpty()
+    fun back() = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
+    p.duringDiscovery = { out.signOut() }
+    auth.signIn()
+    check(b.opened.isEmpty() && ended(auth)) { "no browser after the sign-out of another instance: ${auth.status.value}" }
+    val asking = make(p, s, b)
+    val answer = back()
+    p.duringDiscovery = { out.signOut() }
+    asking.handleCallback(answer)
+    check(p.requests.none { it.endsWith("/token") } && ended(asking)) { "no code after the sign-out of another instance: ${asking.status.value}" }
+    p.duringToken = { out.signOut() }
+    auth.handleCallback(back())
+    check(ended(auth) && p.revoked.size == 2) { "a token response after the sign-out of another instance is revoked: ${auth.status.value}, ${p.revoked.size}" }
+    // It asks the provider nothing for an instance that has no session, and one over another store goes on.
+    val sent = p.requests.size
+    out.signOut()
+    check(p.requests.size == sent) { "no request for the others: ${p.requests.size - sent}" }
+    val ep = FakeProvider()
+    val elsewhere = make(ep, MemStore(), FakeBrowser(ep))
+    ep.duringDiscovery = { out.signOut() }
+    elsewhere.signIn()
+    check(elsewhere.status.value == PyreonOidcStatus.SIGNED_IN) { "a sign-in over another store goes on: ${elsewhere.status.value}" }
+}
+
 /** A store that throws while the flow is looked up is a refused callback, not a crash of the caller. */
 fun testCallbackWithThrowingStore() {
     val p = FakeProvider()
@@ -1278,6 +1310,7 @@ fun main() {
     testCallbackOvertakenDuringDiscovery()
     testSignOutEndsSignInsAtTheProvider()
     testSignOutBeforeTheProviderIsAsked()
+    testSignOutEndsSignInsOfOtherInstances()
     testCallbackWithThrowingStore()
     println("[PyreonOidcAuthTest] all smoke tests passed")
 }

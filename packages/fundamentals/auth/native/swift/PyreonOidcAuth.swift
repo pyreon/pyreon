@@ -457,9 +457,8 @@ public final class PyreonOidcAuth {
             take(r["accessToken"] as? String, r["refreshToken"] as? String)
             if hint == nil { hint = r["idToken"] as? String }
         }
-        let others = PyreonOidcInstances.others(of: self).filter {
-            ($0.currentAccessToken != nil || $0.refreshToken != nil) && $0.sharesStore(with: self)
-        }
+        // Also one that is not signed in: its sign-in may be under way, with the flow already out of the store.
+        let others = PyreonOidcInstances.others(of: self).filter { $0.sharesStore(with: self) }
         for o in others {
             take(o.currentAccessToken, o.refreshToken)
             if hint == nil { hint = o.idToken }

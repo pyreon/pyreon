@@ -873,6 +873,33 @@ enum PyreonOidcFlowTests {
         for _ in 0..<500 where iqAuth.status != PyreonOidcStatus.signedIn { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
         expect(iqAuth.status == PyreonOidcStatus.signedIn, "signOut(), signIn() (\(iqAuth.status))")
 
+        // A sign-out reaches the sign-ins under way in every instance over the store, also in one that is not signed in.
+        let otP = FakeProvider(), otS = CountingStore(), otB = FakeBrowser(otP)
+        otP.revocationStatus = 200
+        let otOut = make(otP, otS, FakeBrowser(otP)), otAuth = make(otP, otS, otB)
+        func ended() -> Bool { otAuth.status == PyreonOidcStatus.signedOut && otAuth.error == nil && otAuth.accessToken == nil && otS.entries.isEmpty }
+        otP.duringDiscovery = { otOut.signOut() }
+        await otAuth.signInNow()
+        expect(otB.opened.isEmpty && ended(), "no browser after the sign-out of another instance (\(otAuth.status))")
+        let otAsking = make(otP, otS, otB), otBack = try pending(otP, otS)
+        otP.duringDiscovery = { otOut.signOut() }
+        await otAsking.handleCallbackNow(otBack)
+        expect(!otP.requests.contains { $0.hasSuffix("/token") } && otAsking.status == PyreonOidcStatus.signedOut && otS.entries.isEmpty,
+               "no code after the sign-out of another instance (\(otAsking.status))")
+        otP.duringToken = { _ in otOut.signOut() }
+        await otAuth.handleCallbackNow(try pending(otP, otS))
+        for _ in 0..<500 where otAuth.pendingRevocations > 0 { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
+        expect(ended() && otP.revoked.count == 2, "a token response after the sign-out of another instance is revoked (\(otAuth.status), \(otP.revoked.count))")
+        // It asks the provider nothing for an instance that has no session, and one over another store goes on.
+        let otSent = otP.requests.count
+        otOut.signOut()
+        try await _Concurrency.Task.sleep(nanoseconds: 20_000_000)
+        expect(otP.requests.count == otSent, "no request for the others (\(otP.requests.count - otSent))")
+        let elP = FakeProvider(), elAuth = make(elP, CountingStore(), FakeBrowser(elP))
+        elP.duringDiscovery = { otOut.signOut() }
+        await elAuth.signInNow()
+        expect(elAuth.status == PyreonOidcStatus.signedIn, "a sign-in over another store goes on (\(elAuth.status))")
+
         // A new sign-in stays, and the one it replaced is not pending again.
         let nwP = FakeProvider(), nwS = CountingStore()
         let nwBack = try pending(nwP, nwS)

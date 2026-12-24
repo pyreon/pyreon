@@ -504,7 +504,8 @@ public class PyreonOidcAuth(
             take(stored["accessToken"] as? String, stored["refreshToken"] as? String)
             if (hint == null) hint = stored["idToken"] as? String
         }
-        val others = PyreonOidcInstances.others(sessionKey, this).filter { it.holdsSession && it.sharesStoreWith(this) }
+        // Also one that is not signed in: its sign-in may be under way, with the flow already out of the store.
+        val others = PyreonOidcInstances.others(sessionKey, this).filter { it.sharesStoreWith(this) }
         for (o in others) {
             take(o.rawAccessToken.value, o.refreshToken)
             if (hint == null) hint = o.idToken
