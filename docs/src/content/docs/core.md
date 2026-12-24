@@ -1564,6 +1564,7 @@ registerErrorHandler((context) => {
 ```
 
 - The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- `redirect()` and `notFound()` from `@pyreon/router` are not errors, so the handler does not get them.
 - You can register more than one handler. If a handler fails, the app and the other handlers go on.
 - `registerErrorHandler` returns a function that removes the handler.
 - On a server, a handler that you register while a request is handled gets only the errors of that request, and is removed when the request ends.

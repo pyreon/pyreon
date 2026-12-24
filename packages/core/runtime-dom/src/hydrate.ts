@@ -28,6 +28,7 @@ import {
   type ErrorBoundaryRender,
   propagateError,
   _hostVNode,
+  _isFlowControl,
   _isNativeItem,
   _isVNode,
   _isVNodeLike,
@@ -2414,9 +2415,11 @@ function hydrateComponent(
     _abandon(parent, ownerFrame)
     scope.dispose()
 
-    console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
     reportFailure(componentName, 'setup', err, vnode.props)
-    if (!dispatchToErrorBoundary(err, true)) standing = domNode
+    const handled = dispatchToErrorBoundary(err, true)
+    if (!handled) standing = domNode
+    // An error is printed also when a boundary shows it. A `notFound()` that one shows is the page.
+    if (!handled || !_isFlowControl(err)) console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
 
     return [noop, domNode]
   }
