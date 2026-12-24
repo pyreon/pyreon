@@ -9,6 +9,9 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { renameNames } from '../codemods/one-name/engine'
 import { NAME_CHANGES } from '../codemods/one-name/names'
+import { sharingLibraries } from './shared-libraries'
+
+const { createCompilerHost } = sharingLibraries(ts)
 
 /** Rename a tree of packages: `<package>/<file>` to its source. */
 function renamed(tree: Readonly<Record<string, string>>, assume?: string): Record<string, string> {
@@ -21,7 +24,7 @@ function renamed(tree: Readonly<Record<string, string>>, assume?: string): Recor
       writeFileSync(join(root, path.split('/')[0]!, 'package.json'), JSON.stringify({ name: `@pyreon/${path.split('/')[0]}` }))
     }
     const options: ts.CompilerOptions = { noEmit: true, strict: true, skipLibCheck: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, paths: { '@pyreon/*': [join(root, '*/index.ts')] }, types: [] }
-    const program = ts.createProgram(Object.keys(sources).map((p) => join(root, p)), options)
+    const program = ts.createProgram(Object.keys(sources).map((p) => join(root, p)), options, createCompilerHost(options, true))
     const files = Object.keys(sources).map((p) => program.getSourceFile(join(root, p))!)
     const isExport = (d: ts.Declaration): boolean => !d.getSourceFile().fileName.includes('/tests/')
     const out = renameNames({ ts, program, files, changes: NAME_CHANGES, link: true, mayLink: () => true, isExport, assume: () => assume })
