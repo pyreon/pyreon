@@ -124,16 +124,19 @@ export function computeGlobalSalt(root: string): string {
   return h.digest('hex')
 }
 
+/** The folders in `folder`. A file beside them (`.DS_Store`) is none. */
+const foldersIn = (folder: string): string[] =>
+  readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => join(folder, name))
+
 /**
  * The private packages without a build of their own (`@pyreon/ansi`), by name.
  * No registry has them, so the build writes their code into the lib/ of each
  * package that imports them.
  */
 export function findInlinedPackages(root: string): Map<string, string> {
-  const packagesRoot = join(root, 'packages')
-  const folders = readdirSync(packagesRoot).flatMap((category) =>
-    readdirSync(join(packagesRoot, category), { withFileTypes: true }).map(({ name }) => join(packagesRoot, category, name)),
-  )
+  const folders = foldersIn(join(root, 'packages')).flatMap(foldersIn)
   const found = new Map<string, string>()
   for (const folder of folders) {
     const manifest = join(folder, 'package.json')

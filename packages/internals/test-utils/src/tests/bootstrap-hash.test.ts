@@ -168,6 +168,13 @@ describe('a private package that the build writes into lib/', () => {
     for (const [rel, content] of Object.entries(files)) write(rel, content)
   })
 
+  it('a file beside the folders, and a folder without a package.json, are none', () => {
+    write('packages/.DS_Store', '')
+    write('packages/internals/.DS_Store', '')
+    write('packages/internals/left-over/lib/index.js', '')
+    expect([...findInlinedPackages(pkg).keys()].sort()).toEqual(['@fake/order', '@fake/sign'])
+  })
+
   it('is one without a build of its own', () => {
     expect([...findInlinedPackages(pkg).keys()].sort()).toEqual(['@fake/order', '@fake/sign'])
   })
