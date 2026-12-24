@@ -625,6 +625,8 @@ function signOutOrder(client: string) {
   let out = 0
   let last = 0
   const read = (): void => {
+    // Some servers have a `sessionStorage` too, one for all their users.
+    if (!isClient) return
     try {
       const noted = (sessionStorage.getItem(name) ?? '').split(' ').map(Number)
       // Anything else is damaged and counts as lost, or it would stay the last one for as long as the tab is open.
@@ -632,7 +634,7 @@ function signOutOrder(client: string) {
       out = Math.max(out, notedOut)
       last = Math.max(last, notedLast)
     } catch {
-      // Blocked, or a server: what this instance knows is all there is.
+      // Blocked: what this instance knows is all there is.
     }
   }
   const next = (isSignOut: boolean): number => {
@@ -640,7 +642,6 @@ function signOutOrder(client: string) {
     last = Math.max(Date.now(), last + STEP_MS)
     if (isSignOut) out = last
     try {
-      // Some servers have a `sessionStorage` too, one for all their users.
       if (isClient) sessionStorage.setItem(name, `${out} ${last}`)
     } catch {
       // Blocked or full.
