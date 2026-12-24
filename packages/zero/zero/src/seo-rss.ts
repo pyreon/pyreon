@@ -7,6 +7,7 @@
 // a client-runnable file.
 
 import { isFullUrl } from './join-base'
+import { escapeXml, xmlCharacters } from './xml'
 
 export interface RssItem {
   /** Item title. */
@@ -61,7 +62,7 @@ export interface RssConfig {
 /** Wrap HTML in CDATA. A literal `]]>` cannot appear inside one, so it is
  *  split across two sections. */
 function cdata(html: string): string {
-  return `<![CDATA[${html.split(']]>').join(']]]]><![CDATA[>')}]]>`
+  return `<![CDATA[${xmlCharacters(html).split(']]>').join(']]]]><![CDATA[>')}]]>`
 }
 
 /**
@@ -76,15 +77,6 @@ export function toRfc822(isoDate: string): string {
   const date = new Date(isoDate)
   if (Number.isNaN(date.getTime())) return isoDate
   return date.toUTCString()
-}
-
-function escapeXmlRss(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
 }
 
 function joinRssUrl(origin: string, path: string): string {
@@ -125,18 +117,18 @@ export function generateRssFeed(config: RssConfig): string {
     (config.feedUrl ? ' xmlns:atom="http://www.w3.org/2005/Atom"' : '')
   lines.push(`<rss version="2.0"${ns}>`)
   lines.push('  <channel>')
-  lines.push(`    <title>${escapeXmlRss(config.title)}</title>`)
-  lines.push(`    <link>${escapeXmlRss(config.origin)}</link>`)
+  lines.push(`    <title>${escapeXml(config.title)}</title>`)
+  lines.push(`    <link>${escapeXml(config.origin)}</link>`)
   if (config.description) {
-    lines.push(`    <description>${escapeXmlRss(config.description)}</description>`)
+    lines.push(`    <description>${escapeXml(config.description)}</description>`)
   }
   if (config.language) {
-    lines.push(`    <language>${escapeXmlRss(config.language)}</language>`)
+    lines.push(`    <language>${escapeXml(config.language)}</language>`)
   }
   if (config.feedUrl) {
     const self = joinRssUrl(config.origin, config.feedUrl)
     lines.push(
-      `    <atom:link href="${escapeXmlRss(self)}" rel="self" type="application/rss+xml" />`,
+      `    <atom:link href="${escapeXml(self)}" rel="self" type="application/rss+xml" />`,
     )
   }
   const lastBuild =
@@ -146,29 +138,29 @@ export function generateRssFeed(config: RssConfig): string {
     // `toRfc822` returns its INPUT VERBATIM when `new Date()` yields NaN, so
     // the fallback branch is exactly the one that must still be escaped —
     // every other RSS field already is.
-    lines.push(`    <lastBuildDate>${escapeXmlRss(toRfc822(lastBuild))}</lastBuildDate>`)
+    lines.push(`    <lastBuildDate>${escapeXml(toRfc822(lastBuild))}</lastBuildDate>`)
   }
   for (const item of config.items) {
     const link = joinRssUrl(config.origin, item.link)
     lines.push('    <item>')
-    lines.push(`      <title>${escapeXmlRss(item.title)}</title>`)
-    lines.push(`      <link>${escapeXmlRss(link)}</link>`)
+    lines.push(`      <title>${escapeXml(item.title)}</title>`)
+    lines.push(`      <link>${escapeXml(link)}</link>`)
     const guid = item.guid ?? link
     lines.push(
-      `      <guid isPermaLink="${item.guid ? 'false' : 'true'}">${escapeXmlRss(guid)}</guid>`,
+      `      <guid isPermaLink="${item.guid ? 'false' : 'true'}">${escapeXml(guid)}</guid>`,
     )
     if (item.pubDate) {
       // See `lastBuildDate` above: the unparseable-date fallback is raw input.
-      lines.push(`      <pubDate>${escapeXmlRss(toRfc822(item.pubDate))}</pubDate>`)
+      lines.push(`      <pubDate>${escapeXml(toRfc822(item.pubDate))}</pubDate>`)
     }
-    if (item.author) lines.push(`      <author>${escapeXmlRss(item.author)}</author>`)
+    if (item.author) lines.push(`      <author>${escapeXml(item.author)}</author>`)
     if (item.categories) {
       for (const cat of item.categories) {
-        lines.push(`      <category>${escapeXmlRss(cat)}</category>`)
+        lines.push(`      <category>${escapeXml(cat)}</category>`)
       }
     }
     if (item.description) {
-      lines.push(`      <description>${escapeXmlRss(item.description)}</description>`)
+      lines.push(`      <description>${escapeXml(item.description)}</description>`)
     }
     if (item.content !== undefined) {
       lines.push(`      <content:encoded>${cdata(item.content)}</content:encoded>`)
