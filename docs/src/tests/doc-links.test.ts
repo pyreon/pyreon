@@ -107,8 +107,9 @@ describe('links into the docs', () => {
   }, 60_000)
 
   it('are found in every place', () => {
-    for (const place of ['docs/src/content/docs/', 'docs/src/content/blog/', 'docs/src/site/', 'README.md', 'packages/'])
+    for (const place of ['docs/src/content/docs/', 'docs/src/content/blog/', 'docs/src/site/', 'README.md', 'packages/']) {
       expect(links.some(({ from }) => from.startsWith(place)), place).toBe(true)
+    }
     expect(links.length).toBeGreaterThan(3000)
   })
 
