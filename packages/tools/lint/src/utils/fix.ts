@@ -118,28 +118,49 @@ function canBeFunction(expression: any): boolean {
   return false
 }
 
-/**
- * Is the function `name` Pyreon's, as far as the file tells? A function of the
- * file itself or of another package can have the same name: in `alien-signals`,
- * `count(5)` writes. A name without a binding is a global or an auto-import.
- */
-export function isPyreonFunction(root: any, name: string): boolean {
-  const imported = root.body.find((node: any) =>
-    node.type === 'ImportDeclaration' && node.specifiers.some((specifier: any) => specifier.local.name === name),
+const importOf = (root: any, name: string): any =>
+  root.body.find(
+    (node: any) =>
+      node.type === 'ImportDeclaration' && node.specifiers.some((specifier: any) => specifier.local.name === name),
   )
 
-  return imported ? /^@pyreon\/(?!.*-compat)/.test(imported.source.value) : countBindings(root, name) === 0
+/** Pyreon's packages, without the compat layers: the names of those are the names of their framework. */
+const PYREON_PACKAGE = /^@pyreon\/(?!.*-compat)/
+
+/**
+ * Does `name` mean Pyreon's export `name` wherever it stands in the file? That takes the import and no other binding: the
+ * rules do not follow scopes. Without it a rule may report, but not change the code.
+ */
+export function isImportedFromPyreon(root: any, name: string): boolean {
+  const statement = importOf(root, name)
+  const imported = statement?.specifiers.find((specifier: any) => specifier.local.name === name).imported
+
+  return imported?.name === name && PYREON_PACKAGE.test(statement.source.value) && countBindings(root, name) === 1
 }
 
 /**
- * Turn `sig(value)` into `sig.set(value)`. No fix when
+ * Is `name` Pyreon's, as far as the file tells? A function of the file itself or
+ * of another package can have the same name: in `alien-signals`, `count(5)`
+ * writes. A name without a binding is a global or an auto-import: enough for a
+ * report, not for a fix.
+ */
+export function isPyreonFunction(root: any, name: string): boolean {
+  const statement = importOf(root, name)
+
+  return statement ? PYREON_PACKAGE.test(statement.source.value) : countBindings(root, name) === 0
+}
+
+/**
+ * Turn `sig(value)` into `sig.set(value)`, where `sig` is what `factory` returned. No fix when
  *
+ * - the file does not import `factory` from Pyreon: a name alone is not enough to change code;
  * - the argument is not one plain value: `sig((n) => n + 1)` means `update`;
  * - the result is used: the call returns the current value, `set` returns nothing;
  * - the file binds the name again: the rules do not follow scopes, so the call
  *   can be to the other binding.
  */
-export function signalWriteFix(root: any, call: any): { fix?: Fix } {
+export function signalWriteFix(root: any, call: any, factory: string): { fix?: Fix } {
+  if (!isImportedFromPyreon(root, factory)) return {}
   const [argument, ...others] = call.arguments
   if (argument.type === 'SpreadElement' || canBeFunction(argument) || others.length > 0) return {}
   if (!isResultUnused(ancestorsOf(root, call), call)) return {}

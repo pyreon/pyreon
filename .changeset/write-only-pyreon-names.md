@@ -1,0 +1,12 @@
+---
+"@pyreon/compiler": patch
+"@pyreon/cli": patch
+"@pyreon/lint": patch
+"@pyreon/mcp": patch
+---
+
+`pyreon check --fix` and `pyreon-lint --fix` change your code only by names that the file imports from a `@pyreon/*` package. A `<For key>` of Chakra UI, a call of your own `signal` or a `useQuery` of TanStack Query stays as it is, in every project. Where the file does not say where a name is from, for example for a `<For>` out of `./ui` or from an auto-import, the finding stays and the code too.
+
+`pyreon check --fix` leaves four more shapes alone that it changed into something else: a computed that is called with a value (it has no `.set`), another variable with the name of a signal, `count((n) => n + 1)` and other calls whose result is used or that mean `update`, and the `key` of a `<For>` that is itself in a list (`key={group.id}`). It also respects a `// pyreon-lint-ignore` comment above the line.
+
+`migratePyreonCode()`, `detectPyreonPatterns()` and `analyzeReactivity()` take `{ isExcerpt: true }` for code that can come without its imports, as the MCP server gets it. Without it, code that does not import `signal`, `For` or `VNodeChild` is reported and not changed.
