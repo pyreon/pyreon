@@ -1436,7 +1436,6 @@ function mountAccessorChild(
     if (text !== null) {
       // Classified textish on the first run: write text until a non-text value
       // arrives, then hand every later value to the swap core.
-      if (process.env.NODE_ENV !== 'production') _noteReads()
       const v = _call(foreign, child as () => VNodeChild)
       if (core === null) {
         if (isPolyTextish(v)) {

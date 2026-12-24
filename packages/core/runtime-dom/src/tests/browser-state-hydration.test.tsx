@@ -1,0 +1,297 @@
+/**
+ * State only the browser has (`_browserSignal`: a stored value, the window size)
+ * on a page the server rendered without it, through the real compiler and the
+ * real server renderer.
+ *
+ * The page is that of a fresh mount at once, and so is what its components did:
+ * a branch that only the server showed is never set up. The difference is
+ * nobody's mistake, so it is not reported; any other one on the page is.
+ */
+import { transformJSX } from '@pyreon/compiler'
+import * as core from '@pyreon/core'
+import { Dynamic, ErrorBoundary, For, Fragment, h, Match, onMount, Show, Switch } from '@pyreon/core'
+import { _bind, computed, effect, renderEffect, signal } from '@pyreon/reactivity'
+import { _browserSignal } from '@pyreon/reactivity/internal'
+import { renderToString } from '@pyreon/runtime-server'
+import { query } from '@pyreon/test-utils'
+import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
+import { transformSync } from 'esbuild'
+import { afterEach, describe, expect, it } from 'vitest'
+import * as dom from '../index'
+import { hydrateRoot, mount, onHydrationMismatch } from '../index'
+import { bindPolymorphicText } from '../mount'
+
+const internals = (from: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(from).filter(([name]) => name.startsWith('_')))
+
+const SCOPE: Record<string, unknown> = {
+  ...internals(dom),
+  ...internals(core),
+  bindPolymorphicText,
+  _bind,
+  renderEffect,
+  signal,
+  computed,
+  effect,
+  onMount,
+  h,
+  hydrateRoot,
+  Dynamic,
+  ErrorBoundary,
+  Fragment,
+  For,
+  Show,
+  Switch,
+  Match,
+}
+
+function compile(source: string, scope: Record<string, unknown>, ssr: boolean): () => unknown {
+  const { code } = transformJSX(source, 'case.tsx', {
+    ...(ssr ? { ssr: true } : {}),
+    knownSignals: ['theme', 'list', 'isOn', 'count', 'other'],
+  })
+  const plain = transformSync(code.replace(/^import[^\n]*\n/gm, ''), {
+    loader: 'jsx',
+    jsx: 'transform',
+    jsxFactory: 'h',
+    jsxFragment: 'Fragment',
+  }).code
+  const all = { ...SCOPE, ...scope }
+
+  return new Function(...Object.keys(all), `${plain}\nreturn App`)(...Object.values(all)) as () => unknown
+}
+
+const hosts: HTMLElement[] = []
+
+afterEach(() => {
+  for (const host of hosts.splice(0)) host.remove()
+})
+
+function newHost(html = ''): HTMLElement {
+  const host = document.createElement('div')
+  host.innerHTML = html
+  document.body.append(host)
+  hosts.push(host)
+
+  return host
+}
+
+const shown = (host: HTMLElement): string => host.innerHTML.replace(/<!--[^>]*-->/g, '')
+
+/** A component that says what it does. */
+const PART = `const Part = (props) => {
+  log.push('setup ' + props.n)
+  effect(() => { log.push('effect ' + props.n) })
+  onMount(() => { log.push('mount ' + props.n); return () => { log.push('gone ' + props.n) } })
+  return <b ref={(el) => { if (el) log.push('ref ' + props.n) }}>{props.n}</b>
+}
+`
+
+interface Outcome {
+  /** The page when `hydrateRoot` returned, and the same page mounted in this browser. */
+  page: string
+  fresh: string
+  /** What the components of each did. */
+  did: string[]
+  doneFresh: string[]
+  reports: string[]
+  host: HTMLElement
+}
+
+/** `before` runs on the page of the server, before it is hydrated. */
+async function hydrate(source: string, before?: (host: HTMLElement) => void): Promise<Outcome> {
+  const all = PART + source
+  const server = compile(
+    all,
+    {
+      log: [],
+      isClient: false,
+      theme: signal('light'),
+      isOn: signal(false),
+      list: signal(['b', 'c']),
+      count: signal(0),
+      other: signal('of the server'),
+    },
+    true,
+  )
+  const log: string[] = []
+  const client = compile(
+    all,
+    {
+      log,
+      isClient: true,
+      theme: _browserSignal(signal('dark'), 'light'),
+      isOn: _browserSignal(signal(true), false),
+      list: _browserSignal(signal(['a', 'b']), ['b', 'c']),
+      count: _browserSignal(signal(5), 0),
+      other: signal('of the browser'),
+    },
+    false,
+  )
+  const host = newHost(await renderToString(h(server as never, null) as never))
+  before?.(host)
+  const reports: string[] = []
+  const off = onHydrationMismatch(({ expected, actual }) => reports.push(`${String(actual)} -> ${String(expected)}`))
+  hydrateRoot(host, h(client as never, null))
+  const page = shown(host)
+  await Promise.resolve()
+  off()
+  // Nothing changes afterwards.
+  expect(shown(host)).toBe(page)
+  const did = log.splice(0)
+  const fresh = newHost()
+  mount(h(client as never, null), fresh)
+
+  return { page, fresh: shown(fresh), did, doneFresh: log.splice(0), reports, host }
+}
+
+const KID = 'const Kid = (props) => <em>{props.v}{props.children}</em>\n'
+
+/** Everything a page can do with such a value. */
+const CONTENT: Record<string, string> = {
+  'a text': 'const App = () => <p>{theme()}</p>',
+  'the signal itself': 'const App = () => <p>{theme}</p>',
+  'an expression': "const App = () => <p>{theme() + ' x'}</p>",
+  'a text between others': 'const App = () => <div><p>a {theme()} b</p><i>{theme()}</i></div>',
+  'a text after an element': 'const App = () => <p><b>x</b>{theme()}</p>',
+  'a fragment': 'const App = () => <><p>{theme()}</p>{theme()}</>',
+  'a class': 'const App = () => <p class={theme()}>x</p>',
+  'an attribute': "const App = () => <p title={theme() + '!'}>x</p>",
+  'a spread': 'const App = () => <p {...{ title: theme() }}>x</p>',
+  'a condition with two sides': "const App = () => <p>{theme() === 'dark' ? <b>d</b> : <i>l</i>}</p>",
+  'a condition on the signal itself': 'const App = () => <p>{isOn() ? <b>on</b> : <i>off</i>}</p>',
+  'a condition that turns something on': "const App = () => <p>{theme() === 'dark' && <b>d</b>}</p>",
+  'a condition that turns something off': "const App = () => <p>{theme() !== 'dark' && <b>d</b>}</p>",
+  'a value read inside a branch': "const App = () => <p>{theme() !== 'x' ? <b title={theme()}>{theme()}</b> : null}</p>",
+  'nested templates':
+    "const App = () => <main><section><p>{theme()}</p></section>{theme() === 'dark' ? <p>{theme()}</p> : null}</main>",
+  Show: "const App = () => <p><Show when={() => theme() === 'dark'} fallback={<i>l</i>}><b>d</b></Show></p>",
+  Switch:
+    "const App = () => <p><Switch fallback={<i>l</i>}><Match when={() => theme() === 'dark'}><b>d</b></Match></Switch></p>",
+  'a prop': `${KID}const App = () => <p><Kid v={theme()} /></p>`,
+  'the children of a component': `${KID}const App = () => <p><Kid>{theme()}</Kid></p>`,
+  'a function of the component': "const App = () => { const text = () => theme() + '!'; return <p>{text()}</p> }",
+  'an accessor without the compiler': "const App = () => h('p', null, () => theme())",
+  'a mapped list': 'const App = () => <ul>{list().map((row) => <li key={row}>{row}</li>)}</ul>',
+  'the length of a list': 'const App = () => <p>{list().length} left</p>',
+  'the value of a field': 'const App = () => <input value={theme()} />',
+  'a checked box': 'const App = () => <input type="checkbox" checked={isOn()} />',
+  'a function in what it picks': "const App = () => <div>{() => (isOn() ? h('p', null, () => 'on') : h('p', null, () => 'off'))}</div>",
+}
+
+
+const IN = '<Part n="in" />'
+const OUT = '<Part n="out" />'
+
+/** The server shows one part, this browser another. */
+const BRANCHES: Record<string, string> = {
+  'a condition': `const App = () => <div>{isOn() ? ${IN} : ${OUT}}</div>`,
+  'a condition between others': `const App = () => <div><i>x</i>{isOn() ? ${IN} : ${OUT}}<u>y</u></div>`,
+  'a condition that turns something off': `const App = () => <div>{!isOn() && ${OUT}}<u>y</u></div>`,
+  'a condition that turns something on': `const App = () => <div>{isOn() && ${IN}}</div>`,
+  'a condition in a condition': `const App = () => <div>{count() < 9 ? <section>{isOn() ? ${IN} : ${OUT}}</section> : null}</div>`,
+  'a condition in what is new': `const Inner = () => <p>{() => (isOn() ? ${IN} : ${OUT})}</p>\nconst App = () => <div>{isOn() ? <Inner /> : <i>x</i>}</div>`,
+  Show: `const App = () => <div><Show when={() => isOn()} fallback={${OUT}}>${IN}</Show></div>`,
+  'Show with the signal itself': `const App = () => <div><Show when={isOn} fallback={${OUT}}>${IN}</Show><u>y</u></div>`,
+  Switch: `const App = () => <div><Switch fallback={${OUT}}><Match when={() => isOn()}>${IN}</Match></Switch></div>`,
+  'a function': `const App = () => <div>{() => (isOn() ? ${IN} : ${OUT})}</div>`,
+  'a function without the compiler':
+    "const App = () => h('div', null, () => (isOn() ? h(Part, { n: 'in' }) : h(Part, { n: 'out' })))",
+  'a component that is a function': `const App = () => () => (isOn() ? ${IN} : ${OUT})`,
+  'a fragment': `const App = () => <><i>x</i>{isOn() ? ${IN} : ${OUT}}</>`,
+  Dynamic: `const In = () => ${IN}\nconst Out = () => ${OUT}\nconst App = () => <div><Dynamic component={isOn() ? In : Out} /></div>`,
+  'rows with keys': 'const App = () => <ul>{list().map((row) => <Part key={row} n={row} />)}</ul>',
+  'rows without keys': 'const App = () => <ul>{list().map((row) => <Part n={row} />)}</ul>',
+  For: 'const App = () => <ul><For each={() => list()} by={(x) => x}>{(x) => <Part n={x} />}</For></ul>',
+}
+
+/** The value differs, the part it picks does not. */
+const SAME: Record<string, string> = {
+  'a condition': 'const App = () => <div>{count() < 9 ? <p><Part n="same" /><input /></p> : <i>x</i>}</div>',
+  Show: 'const App = () => <div><Show when={() => count() < 9}><p><Part n="same" /><input /></p></Show></div>',
+  Switch:
+    'const App = () => <div><Switch><Match when={() => count() < 9}><p><Part n="same" /><input /></p></Match></Switch></div>',
+  'a function': 'const App = () => <div>{() => (count() < 9 ? <p><Part n="same" /><input /></p> : null)}</div>',
+}
+
+/** `other` differs too, and that is a mistake. */
+const MISTAKES: Record<string, string> = {
+  'before it': 'const App = () => <div><p>{other()}</p><p>{theme()}</p></div>',
+  'after it': 'const App = () => <div><p>{theme()}</p><p>{other()}</p></div>',
+  'after a function': 'const App = () => <div>{() => theme()}<p>{other()}</p></div>',
+  'after a condition': 'const App = () => <div>{isOn() ? <b>1</b> : <i>2</i>}<p>{other()}</p></div>',
+  'without the compiler': "const App = () => h('div', null, h('p', null, () => theme()), h('p', null, () => other()))",
+  'in an element that shows it elsewhere': 'const App = () => <p class={theme()} title={theme()}>{other()}</p>',
+  'in a prop next to it': 'const Kid = (props) => <p title={props.t}>{props.v}</p>\nconst App = () => <div><Kid t={theme()} v={other()} /></div>',
+  'in an expression of such an element': "const App = () => <p class={theme()}>{'' + other()}</p>",
+  'in a function of such an element': 'const App = () => { const text = () => other(); return <p class={theme()}>{text()}</p> }',
+  'in a prop of such an element': "const Kid = (props) => <p class={theme()}>{props.v}</p>\nconst App = () => <Kid v={'' + other()} />",
+  'in a fixed prop of such an element':
+    "const Kid = (props) => <p class={theme()}>{props.v}</p>\nconst App = () => <Kid v={isClient ? 'of the browser' : 'of the server'} />",
+  'after a part that throws':
+    "const Bad = () => { if (isClient) throw new Error('x'); return <i>2</i> }\nconst App = () => <div><ErrorBoundary fallback={() => <i>2</i>}>{() => (isOn() ? <Bad /> : <i>2</i>)}</ErrorBoundary>{() => h('p', null, () => other())}</div>",
+  'when an effect or a setup reads it':
+    'const App = () => { const own = theme(); effect(() => { log.push(theme() + own) }); return <p>{other()}</p> }',
+}
+
+describe('browser state on a page of the server', () => {
+  it.each(Object.entries(CONTENT))('%s: is the page of a fresh mount at once, and nothing is reported', async (_name, source) => {
+    const { page, fresh, reports } = await hydrate(source)
+    expect(page).toBe(fresh)
+    expect(reports).toEqual([])
+  })
+
+  it.each(Object.entries(BRANCHES))('%s: never sets up what only the server showed', async (_name, source) => {
+    const { page, fresh, did, doneFresh, reports } = await hydrate(source)
+    expect(did).toEqual(doneFresh)
+    expect(page).toBe(fresh)
+    expect(reports).toEqual([])
+  })
+
+  it.each(Object.entries(SAME))('%s: keeps the part, its elements and what was typed', async (_name, source) => {
+    let sent: HTMLInputElement | undefined
+    const { did, host, reports } = await hydrate(source, (page) => {
+      sent = query<HTMLInputElement>(page, 'input')
+      sent.value = 'typed'
+    })
+    expect(query(host, 'input')).toBe(sent)
+    expect(sent?.value).toBe('typed')
+    expect(did).toEqual(['setup same', 'effect same', 'ref same', 'mount same'])
+    expect(reports).toEqual([])
+  })
+
+  it('a mistake in a condition on something else is reported', async () => {
+    const source = "const App = () => <div>{other() === 'of the browser' ? <b>new</b> : <i>old</i>}</div>"
+    expect((await hydrate(source)).reports).toEqual(['i -> b'])
+  })
+
+  it('a mistake in content whose stored value is the default is reported', async () => {
+    const theme = _browserSignal(signal('light'), 'light')
+    const host = newHost('<p>light of the server</p>')
+    const reports: unknown[] = []
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    hydrateRoot(host, h('p', null, () => `${theme()} of the browser`))
+    off()
+    expect(reports).toEqual(['light of the browser'])
+  })
+
+  it('an error in what it picks leaves nothing switched off for the next page', () => {
+    const isOn = _browserSignal(signal(true), false)
+    const broken = h('p', null, () => (isOn() ? h('b', null, () => { throw new Error('in what it picks') }) : null))
+    const reports: unknown[] = []
+    const off = onHydrationMismatch(({ expected }) => reports.push(expected))
+    const errors = spyOnErrors()
+    hydrateRoot(newHost('<p><b></b></p>'), broken)
+    expect(errors).toHaveBeenCalled()
+    errors.mockRestore()
+    hydrateRoot(newHost('<p>of the server</p>'), h('p', null, () => 'of the browser'))
+    off()
+    expect(reports).toEqual(['of the browser'])
+  })
+
+  it.each(Object.entries(MISTAKES))('a mistake %s is reported', async (_name, source) => {
+    const { page, fresh, reports } = await hydrate(source)
+    expect(reports).toEqual(['of the server -> of the browser'])
+    expect(page).toBe(fresh)
+  })
+})

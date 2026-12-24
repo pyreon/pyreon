@@ -445,11 +445,10 @@ function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T,
 
   const outside = _expected.on
   if (_b.u !== before) _expected.on = true
-  try {
-    return adopt(acc, initial)
-  } finally {
-    _expected.on = outside
-  }
+  const adopted = adopt(acc, initial)
+  _expected.on = outside
+
+  return adopted
 }
 
 /**
