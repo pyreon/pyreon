@@ -28,7 +28,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-const INSTALLED = { core: 'core/core', reactivity: 'core/reactivity', 'runtime-dom': 'core/runtime-dom', 'react-compat': 'tools/react-compat' }
+const INSTALLED = { core: 'core/core', reactivity: 'core/reactivity', 'runtime-dom': 'core/runtime-dom', 'react-compat': 'tools/react-compat', auth: 'fundamentals/auth' }
 
 const FILES = {
   'package.json': '{ "dependencies": { "@pyreon/core": "*", "@pyreon/runtime-dom": "*" } }',
@@ -364,6 +364,27 @@ describe('the build of an app without zero', () => {
     const code = await app({ vite })
     expect(code).toMatch(/from ?"@pyreon\/core"/)
     expect(code).toContain(NAME)
+  }, 60_000)
+})
+
+describe('of the exports of @pyreon/auth', () => {
+  const SIGN_INS = ['createAuth', 'useOidc']
+  const using = (names: string[]): Record<string, string> => ({
+    'package.json': '{ "dependencies": { "@pyreon/runtime-dom": "*", "@pyreon/auth": "*" } }',
+    'src/main.tsx': `import { ${names.join(', ')} } from '@pyreon/auth'\n${FILES['src/main.tsx']}addEventListener('use', () => console.log(${names.join(', ')}))\n`,
+  })
+
+  it('none but the sign-ins brings a reset with it', async () => {
+    const all = Object.keys((await import(join(WORKSPACE, 'fundamentals/auth/src/index.ts'))) as object)
+    expect(all).toEqual(expect.arrayContaining(SIGN_INS))
+    const code = await app({ files: using(all.filter((name) => !SIGN_INS.includes(name))) })
+    expect(code).toContain('addEventListener')
+    expect(code).not.toContain(REGISTRY)
+  }, 60_000)
+
+  it.each(SIGN_INS)('%s does', async (name) => {
+    expect(await app({ files: using([name]) })).toContain(REGISTRY)
+    await expect(app({ files: using([name]), vite: { define: { [NAME]: 'false' } } })).rejects.toThrow(/uses resetScope\(\).*a sign-in of `@pyreon\/auth`/s)
   }, 60_000)
 })
 
