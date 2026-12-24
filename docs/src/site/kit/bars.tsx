@@ -1,5 +1,5 @@
 import { For, Show } from '@pyreon/core'
-import { font, gradient, radius, text, weight } from '../theme'
+import { font, gradient, radius, space, text, weight } from '../theme'
 import { Badge } from './badge'
 import type { BarChart, BarChartGroup } from './bar-chart'
 import { el, pair, tone, txt } from './bases'
@@ -8,7 +8,7 @@ import { Note } from './note'
 
 const ListBox = el
   .config({ name: 'BarList' })
-  .attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 18 })
+  .attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: space[225] })
   .theme(() => ({ minWidth: 0 }))
 
 const Title = txt
@@ -16,13 +16,13 @@ const Title = txt
   .attrs({ tag: 'p' })
   .theme((_t, m) => ({ display: 'block', margin: 0, color: tone(m, 'strong'), fontSize: text.small.size, fontWeight: weight.medium }))
 
-const GroupBox = el.config({ name: 'BarListGroup' }).attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 10 }).theme(() => ({ minWidth: 0 }))
+const GroupBox = el.config({ name: 'BarListGroup' }).attrs({ block: true, contentDirection: 'rows', contentAlignX: 'block', gap: space[125] }).theme(() => ({ minWidth: 0 }))
 
 const GroupHead = el
   .config({ name: 'BarListHead' })
-  .attrs({ block: true, contentDirection: 'inline', contentAlignX: 'spaceBetween', contentAlignY: 'center', gap: 12 })
+  .attrs({ block: true, contentDirection: 'inline', contentAlignX: 'spaceBetween', contentAlignY: 'center', gap: space[150] })
 
-const Rows = el.config({ name: 'BarListRows' }).attrs({ tag: 'ul', block: true, contentDirection: 'rows', contentAlignX: 'block', gap: 10 }).theme(() => ({ margin: 0, padding: 0, listStyle: 'none' }))
+const Rows = el.config({ name: 'BarListRows' }).attrs({ tag: 'ul', block: true, contentDirection: 'rows', contentAlignX: 'block', gap: space[125] }).theme(() => ({ margin: 0, padding: 0, listStyle: 'none' }))
 
 /** The name and its value on one line, the bar under both: no name is too long, and no bar leaves the screen. */
 const Row = el
@@ -31,8 +31,8 @@ const Row = el
   .theme((_t, m) => ({
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1fr) auto',
-    columnGap: 12,
-    rowGap: 4,
+    columnGap: space[150],
+    rowGap: space[50],
     fontFamily: font.mono,
     fontSize: text.mono.size,
     color: tone(m, 'mist'),
