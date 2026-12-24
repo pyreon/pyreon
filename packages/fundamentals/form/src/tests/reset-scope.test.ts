@@ -221,10 +221,10 @@ describe('what the page shows after a sign-out', () => {
       const form = useForm({ initialValues: { name: '', news: false, city: 'Brno', age: null as number | null }, onSubmit: () => {} })
 
       return [
-        h('input', { id: 'name', ...form.register('name') } as never),
+        h('input', form.register('name') as never),
         h('input', { type: 'checkbox', ...form.register('news', { type: 'checkbox' }) } as never),
-        h('input', { id: 'city', ...form.register('city') } as never),
-        h('input', { id: 'age', ...form.register('age', { type: 'number' }) } as never),
+        h('input', form.register('city') as never),
+        h('input', form.register('age', { type: 'number' }) as never),
       ]
     }
     const host = document.body.appendChild(document.createElement('div'))
