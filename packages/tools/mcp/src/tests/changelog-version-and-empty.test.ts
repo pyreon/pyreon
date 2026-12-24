@@ -43,6 +43,28 @@ describe('version ordering decides which notes the assistant reads', () => {
     expect(filterSince(notes, since).map((e) => e.version)).toEqual(newer)
   })
 
+  it.each([
+    ['1.0.0-rc.9', 2],
+    ['v1.0.0-rc.9', 2],
+    [' 1.0.0-rc.9 ', 2],
+    ['V0.60.0', 3],
+    ['0.60', 3],
+    ['v0.60', 3],
+    ['0', 4],
+    ['1', 0],
+  ])('since %j names a version: %i newer', (since, count) => {
+    const text = formatChangelog(pkg(['1.0.0', '1.0.0-rc.10', '1.0.0-rc.9', '0.60.0'].map((v) => entry(v))), { since })
+    expect(text.match(/^## /gm)?.length ?? 0).toBe(count)
+    expect(text).not.toContain('vv')
+  })
+
+  it.each(['^1.0.0', 'latest', 'rc.9', '1.x', '>=0.60.0', '1.0.0.0', ' ', 'v'])('since %j names none: it says what is expected', (since) => {
+    const text = formatChangelog(pkg([entry('1.0.0'), entry('0.60.0')]), { since })
+    expect(text).toContain('has to be one version, like "0.60.0"')
+    expect(text).toContain(JSON.stringify(since))
+    expect(text).not.toContain('## ')
+  })
+
   it('filterSince is STRICTLY newer — the floor itself is excluded', () => {
     // Including the floor makes "what changed since I upgraded" report
     // the release the caller already has.

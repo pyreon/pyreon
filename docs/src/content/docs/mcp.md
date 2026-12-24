@@ -908,7 +908,7 @@ Recent release notes for any `@pyreon/*` package, parsed from `packages/**/CHANG
 
 :::warning{title="Common mistakes"}
 - **Ceremonial bumps are filtered by default.** If you need dep-only releases (e.g. tracking when a transitive Pyreon dep flipped), pass `includeDependencyUpdates: true`.
-- **Be explicit with `since`** — the parser treats `"0.27"` as `"0.27.0"`. Pass the full `"0.27.0"` to avoid a silent off-by-one.
+- **Be explicit with `since`** — the parser treats `"0.27"` as `"0.27.0"`, and takes `"v0.27.0"`. A range or a tag (`"^0.27.0"`, `"latest"`) is answered with what it expects. Pass the full `"0.27.0"` to avoid a silent off-by-one.
 - **It's per-package** — for a cross-package survey, call once per package.
 - **Changelog entries describe *what* changed, not always *how* to migrate** — pair with `get_pattern` / `get_api` for shape changes.
 :::

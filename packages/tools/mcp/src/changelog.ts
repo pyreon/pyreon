@@ -29,7 +29,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { compareVersions } from '@pyreon/version-order'
+import { compareVersions, isVersion } from '@pyreon/version-order'
 import { resolveBundledContentPath } from './content-bundle'
 
 export interface ChangelogEntry {
@@ -335,6 +335,14 @@ export function suggestChangelogs(registry: ChangelogRegistry, needle: string): 
 // Version comparison
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/** The version a `since` names: `0.27` is `0.27.0`, and `v0.27.0` too. `null` for a range, a tag or any other text. */
+function versionOf(since: string): string | null {
+  const text = since.trim().replace(/^v/i, '')
+  const version = /^\d+(?:\.\d+)?$/.test(text) ? `${text}${text.includes('.') ? '.0' : '.0.0'}` : text
+
+  return isVersion(version) ? version : null
+}
+
 /**
  * Filter entries to those strictly NEWER than `sinceVersion`. Ceremonial
  * bumps are preserved — the caller decides whether to also filter them
@@ -358,8 +366,8 @@ export interface FormatOptions {
   /** Show `Updated dependencies` bullets. Default false — AI consumers rarely care. */
   includeDependencyUpdates?: boolean | undefined
   /**
-   * Only include versions strictly newer than this one. Accepts any
-   * semver-ish string changesets emits (`0.13.0`, `1.0.0-alpha.3`).
+   * Only include versions strictly newer than this one: `0.13.0`,
+   * `1.0.0-alpha.3`, `v0.13.0` or `0.13`. Other text gets a message back.
    * Omit to show the most recent versions without a floor.
    */
   since?: string | undefined
@@ -397,10 +405,16 @@ function demoteBodyHeadings(text: string): string {
  * Format a package's changelog for the MCP response. Filters empty
  * versions and slices to the `limit` most recent.
  */
-export function formatChangelog(
-  changelog: PackageChangelog,
-  { limit = 5, includeDependencyUpdates = false, since }: FormatOptions = {},
-): string {
+export function formatChangelog(changelog: PackageChangelog, options: FormatOptions = {}): string {
+  if (!options.since) return formatEntries(changelog, options)
+  const since = versionOf(options.since)
+
+  return since === null
+    ? `\`since\` has to be one version, like "0.60.0", "1.0.0-rc.9" or "0.60". ${JSON.stringify(options.since)} is none.`
+    : formatEntries(changelog, { ...options, since })
+}
+
+function formatEntries(changelog: PackageChangelog, { limit = 5, includeDependencyUpdates = false, since }: FormatOptions): string {
   const nonEmpty = changelog.entries.filter((e) => !e.empty)
   const afterSince = since ? filterSince(nonEmpty, since) : nonEmpty
   const sliced = afterSince.slice(0, limit)
