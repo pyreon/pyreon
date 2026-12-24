@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { faviconPlugin } from '../favicon'
+import { type FaviconPluginConfig, faviconPlugin } from '../favicon'
 import { generatePlaceholder } from '../image-processing'
 import { renderOgImage } from '../og-image-render'
 
@@ -144,6 +144,41 @@ describe('a file that sharp cannot draw', () => {
   it.each(['blur', 'color'] as const)('a placeholder of the kind %s', async (strategy) => {
     expect(await generatePlaceholder(join(dir, 'damaged.png'), strategy, 8)).toContain('data:image/svg+xml')
     saysWhy(`the placeholder of ${join(dir, 'damaged.png')}`)
+  })
+})
+
+describe('the dev server', () => {
+  /** What a request for `url` gets: the bytes, or `null` when the plugin leaves it to the next one. */
+  async function get(url: string, config: Partial<FaviconPluginConfig> = {}): Promise<Uint8Array | null> {
+    const favicon = faviconPlugin({ source: 'icon.svg', ...config }) as any
+    const vite = { root: dir, base: '/', command: 'serve' }
+    favicon.configResolved(vite)
+    let handler: ((req: unknown, res: unknown, next: () => void) => Promise<void>) | undefined
+    const use = (fn: typeof handler): void => void (handler = fn)
+    favicon.configureServer({ config: vite, middlewares: { use }, watcher: { add() {}, on() {} } })
+
+    return await new Promise((resolve, reject) => {
+      const res = { setHeader() {}, end: (body: Uint8Array) => resolve(body) }
+      handler!({ url }, res, () => resolve(null)).catch(reject)
+    })
+  }
+
+  const PNG = [0x89, 0x50, 0x4e, 0x47]
+
+  it('draws an icon, with and without the badge for development', async () => {
+    const plain = await get('/favicon-32x32.png')
+    const badge = await get('/favicon-32x32.png', { devSource: true })
+    expect([...plain!.subarray(0, 4)]).toEqual(PNG)
+    expect([...badge!.subarray(0, 4)]).toEqual(PNG)
+    expect([...badge!]).not.toEqual([...plain!])
+    expect([...(await get('/favicon.ico'))!.subarray(0, 4)]).toEqual([0, 0, 1, 0])
+    expect(warnings).toEqual([])
+  })
+
+  it.each(['/favicon-32x32.png', '/favicon.ico'])('goes on when the source of %s is damaged, and says why', async (url) => {
+    expect(await get(url, { source: 'damaged.svg' })).toBeNull()
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(`sharp could not draw the favicons of ${join(dir, 'damaged.svg')}`)
   })
 })
 
