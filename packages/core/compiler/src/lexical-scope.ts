@@ -22,6 +22,42 @@ function hoistedNames(scope: ts.Node, out: ts.Identifier[]): void {
   ts.forEachChild(scope, visit)
 }
 
+/** The names of an `import … from`. */
+function importNames({ name, namedBindings }: ts.ImportClause, out: ts.Identifier[]): void {
+  if (name) out.push(name)
+  if (namedBindings && ts.isNamespaceImport(namedBindings)) out.push(namedBindings.name)
+  if (namedBindings && ts.isNamedImports(namedBindings)) for (const el of namedBindings.elements) out.push(el.name)
+}
+
+/** The statements that are directly in `scope`. The clauses of a `switch` are one scope. */
+function statementsOf(scope: ts.Node): readonly ts.Statement[] {
+  if (ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope)) return scope.statements
+
+  return ts.isCaseBlock(scope) ? scope.clauses.flatMap((clause) => [...clause.statements]) : []
+}
+
+/** The names that one statement declares. */
+function statementNames(s: ts.Statement, out: ts.Identifier[]): void {
+  if (ts.isVariableStatement(s)) {
+    for (const d of s.declarationList.declarations) bindingNames(d.name, out)
+  } else if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) {
+    out.push(s.name)
+  } else if (ts.isImportEqualsDeclaration(s) || (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name))) {
+    out.push(s.name as ts.Identifier)
+  } else if (ts.isImportDeclaration(s) && s.importClause) {
+    importNames(s.importClause, out)
+  }
+}
+
+/** The names in the head of a loop or of a `catch`. */
+function headNames(scope: ts.Node, out: ts.Identifier[]): void {
+  const loop = ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)
+  if (loop && scope.initializer && ts.isVariableDeclarationList(scope.initializer)) {
+    for (const d of scope.initializer.declarations) bindingNames(d.name, out)
+  }
+  if (ts.isCatchClause(scope) && scope.variableDeclaration) bindingNames(scope.variableDeclaration.name, out)
+}
+
 /** The names that `scope` declares as a type. A class, an enum and an import are a value as well. */
 function typeNames(scope: ts.Node): ts.Identifier[] {
   const parameters = ts.isFunctionLike(scope) || ts.isClassLike(scope) || ts.isInterfaceDeclaration(scope) || ts.isTypeAliasDeclaration(scope) ? scope.typeParameters : undefined
@@ -49,45 +85,11 @@ export class LexicalScopes {
       for (const p of scope.parameters) bindingNames(p.name, out)
     }
     if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) out.push(scope.name)
-    // The clauses of a `switch` are one scope.
-    const statements =
-      ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope)
-        ? scope.statements
-        : ts.isCaseBlock(scope)
-          ? scope.clauses.flatMap((clause) => [...clause.statements])
-          : undefined
-    if (statements) {
-      for (const s of statements) {
-        if (ts.isVariableStatement(s)) {
-          for (const d of s.declarationList.declarations) bindingNames(d.name, out)
-        } else if (
-          (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) &&
-          s.name
-        ) {
-          out.push(s.name)
-        } else if (ts.isImportEqualsDeclaration(s) || (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name))) {
-          out.push(s.name as ts.Identifier)
-        } else if (ts.isImportDeclaration(s) && s.importClause) {
-          const clause = s.importClause
-          if (clause.name) out.push(clause.name)
-          const nb = clause.namedBindings
-          if (nb && ts.isNamespaceImport(nb)) out.push(nb.name)
-          if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) out.push(el.name)
-        }
-      }
-    }
-    if (
-      (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) &&
-      scope.initializer &&
-      ts.isVariableDeclarationList(scope.initializer)
-    ) {
-      for (const d of scope.initializer.declarations) bindingNames(d.name, out)
-    }
-    if (ts.isCatchClause(scope) && scope.variableDeclaration) {
-      bindingNames(scope.variableDeclaration.name, out)
-    }
+    for (const s of statementsOf(scope)) statementNames(s, out)
+    headNames(scope, out)
     if (ts.isFunctionLike(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope)) hoistedNames(scope, out)
     this.cache.set(scope, out)
+
     return out
   }
 
@@ -98,6 +100,7 @@ export class LexicalScopes {
       for (const d of this.declarationsOf(node)) if (d.text === id.text) return d
       node = node.parent
     }
+
     return undefined
   }
 
@@ -107,6 +110,7 @@ export class LexicalScopes {
       const found = [...typeNames(scope), ...this.declarationsOf(scope).filter(isTypeToo)].find((name) => name.text === id.text)
       if (found) return found
     }
+
     return undefined
   }
 }
