@@ -78,7 +78,7 @@ description: How to install and run.
 Your markdown body here.
 ```
 
-That's it. Add `<root>/.pyreon/**` to your `tsconfig.json` `include` so the auto-emitted content types are picked up.
+That's it. Add `.pyreon/**/*` to the `include` of your `tsconfig.json`, so TypeScript reads the content types that the first `dev` or `build` writes there. `.pyreon` alone does not work: TypeScript skips a folder whose name begins with a dot.
 
 :::warning{title="The package does NOT re-export zod"}
 `@pyreon/zero-content` ships no validator runtime. `import { z } from '@pyreon/zero-content'` does not work — bring your own validator. Any [Standard Schema](https://standardschema.dev)-compatible library duck-types in: zod, valibot, arktype, and typia all work without an adapter. See `@pyreon/validation` for the curated adapters if you want a uniform surface.
@@ -269,7 +269,7 @@ A claim with a footnote.[^1]
 [^1]: The footnote definition.
 ```
 
-Tables emit `<table>` with per-column `text-align` from the alignment row. Task-list items emit disabled `<input type="checkbox">`. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
+Tables emit `<table>` with per-column `text-align` from the alignment row. A task-list item is `<li class="task-list-item">` in a list with the class `contains-task-list`, the names GitHub uses, and its text is the `<label>` of a disabled checkbox. Browsers draw a bullet beside the box; `.task-list-item { list-style: none }` takes it away. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
 
 ### Internal links
 

@@ -805,8 +805,6 @@ Cloudflare runs in **workerd, not Node**, so two requirements apply:
 
 - **The SSR template is inlined automatically.** workerd has no filesystem, so the adapter inlines the built `template.html` (with its hashed client `<script>`) into a global in `_worker.js` at build time and reads it from there at runtime — there's nothing to configure. Without this, SSR pages would render but never hydrate (they'd reference the dev client entry). This is transparent; it's documented here only so the larger `_worker.js` is expected.
 
-  Cloudflare Pages Functions have a ~1 MB module size limit. For large apps, set `ssr: { noExternal: true }` in `vite.config.ts` so server deps bundle into the worker.
-
 ### Netlify
 
 `adapter: 'netlify'` stages the client to `dist/publish/`, the SSR bundle to `dist/netlify/functions/_server/`, and emits the function entry `netlify/functions/ssr.mjs` (Functions v2 — Web-standard `Request`/`Response`), which routes itself with `config = { path: "/*", preferStatic: true }` so static files still win. The emitted `netlify.toml` sets the publish and functions directories and the asset cache headers; it carries no redirect to the function, because Netlify makes a function with a custom `path` unreachable at `/.netlify/functions/<name>`. Deploy with `netlify deploy`.

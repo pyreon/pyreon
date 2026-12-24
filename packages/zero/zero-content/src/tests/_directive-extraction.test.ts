@@ -16,7 +16,7 @@
  * the node's offsets is what preserves it, and the fence-stripping has
  * to handle both `\n:::` and a bare trailing `:::`.
  *
- * `extractDirectiveLabel` reads a marker that moved between
+ * `takeDirectiveLabel` reads a marker that moved between
  * remark-directive versions — it sits on the paragraph in one and on its
  * first inline child in another. Handling only one means `:::details[Why?]`
  * silently loses its summary and every collapsed block on the site reads
@@ -25,7 +25,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   extractDirectiveBody,
-  extractDirectiveLabel,
+  takeDirectiveLabel,
   extractDirectiveSource,
 } from '../pipeline/remark-plugins/math-mermaid-details'
 
@@ -70,9 +70,9 @@ describe('extractDirectiveBody gathers every text value, at any depth', () => {
   })
 })
 
-describe('extractDirectiveLabel reads the marker wherever the parser put it', () => {
+describe('takeDirectiveLabel reads the marker wherever the parser put it', () => {
   it('reads it from the PARAGRAPH', () => {
-    expect(extractDirectiveLabel({
+    expect(takeDirectiveLabel({
       children: [{ ...para(text('Why?')), data: { directiveLabel: true } }],
     } as never)).toBe('Why?')
   })
@@ -80,13 +80,13 @@ describe('extractDirectiveLabel reads the marker wherever the parser put it', ()
   it('reads it from the first INLINE CHILD', () => {
     // The other remark-directive version. Handling only the paragraph
     // form makes every `:::details[…]` on the site lose its summary.
-    expect(extractDirectiveLabel({
+    expect(takeDirectiveLabel({
       children: [para({ type: 'text', value: 'Why?', data: { directiveLabel: true } })],
     } as never)).toBe('Why?')
   })
 
   it('concatenates several text children', () => {
-    expect(extractDirectiveLabel({
+    expect(takeDirectiveLabel({
       children: [{
         ...para(text('Why '), { type: 'emphasis', children: [] }, text('not?')),
         data: { directiveLabel: true },
@@ -97,7 +97,7 @@ describe('extractDirectiveLabel reads the marker wherever the parser put it', ()
   it('returns undefined when the marker is ABSENT', () => {
     // A directive with no label. Treating the first paragraph as one
     // would eat the directive's opening line of content.
-    expect(extractDirectiveLabel({ children: [para(text('body text'))] } as never)).toBeUndefined()
+    expect(takeDirectiveLabel({ children: [para(text('body text'))] } as never)).toBeUndefined()
   })
 
   for (const [label, node] of [
@@ -113,9 +113,29 @@ describe('extractDirectiveLabel reads the marker wherever the parser put it', ()
     it(`returns undefined when ${label}`, () => {
       // An empty-string label renders a blank `<summary>`, which is a
       // collapsed block nobody can see the handle for.
-      expect(extractDirectiveLabel(node as never), label).toBeUndefined()
+      expect(takeDirectiveLabel(node as never), label).toBeUndefined()
     })
   }
+
+  it('the label leaves the body, an empty one too', () => {
+    const labelled = (...inline: unknown[]) => ({ children: [{ ...para(...inline), data: { directiveLabel: true } }, para(text('body'))] })
+    for (const node of [labelled(text('Why?')), labelled(text('   ')), labelled()]) {
+      takeDirectiveLabel(node as never)
+      expect(node.children).toEqual([para(text('body'))])
+    }
+  })
+
+  it('a label of other content than text stays in the body', () => {
+    const node = { children: [{ ...para({ type: 'image', url: 'x.png' }), data: { directiveLabel: true } }] }
+    expect(takeDirectiveLabel(node as never)).toBeUndefined()
+    expect(node.children).toHaveLength(1)
+  })
+
+  it('an expression in it stays as its source', () => {
+    expect(takeDirectiveLabel({
+      children: [{ ...para(text('The '), { type: 'mdxTextExpression', value: '"children"' }, text(' slot')), data: { directiveLabel: true } }],
+    } as never)).toBe('The "children" slot')
+  })
 })
 
 describe('extractDirectiveSource slices the ORIGINAL text, preserving layout', () => {
