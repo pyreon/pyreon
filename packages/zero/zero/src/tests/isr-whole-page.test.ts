@@ -30,7 +30,7 @@ const Late = () => {
     h((async () => {
       await (hangs ? new Promise(() => {}) : sleep(partTakes))
 
-      return h('p', null, '[whole]')
+      return h('p', null, '«whole»')
     }) as never, null),
   )
 }
@@ -60,7 +60,7 @@ async function visit(server: Handler, path: string, leaves?: number | AbortContr
   const res = await server(new Request(`http://x${path}`, { signal: leaving.signal, headers }))
   const text = (await res.text()).replace(/<!--.*?-->/g, '')
 
-  return { shown: /\[(.*?)\]/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') }
+  return { shown: /«(.*?)»/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') }
 }
 
 const times = <T>(count: number, ask: (i: number) => Promise<T>): Promise<T[]> => Promise.all(Array.from({ length: count }, (_, i) => ask(i)))
@@ -156,7 +156,7 @@ describe('a visitor leaves', () => {
         await sleep(partTakes)
         req.signal.throwIfAborted()
 
-        return new Response('[whole]', { headers: { 'content-type': 'text/html' } })
+        return new Response('«whole»', { headers: { 'content-type': 'text/html' } })
       },
     ],
   ]
@@ -204,7 +204,7 @@ describe('a visitor leaves', () => {
   it('leaves no listener on the signal of a request that ended', async () => {
     const { signal } = new AbortController()
     const [add, remove] = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')]
-    const server = createISRHandler(async () => new Response('[whole]', { headers: { 'content-type': 'text/html' } }), { revalidate: 60 })
+    const server = createISRHandler(async () => new Response('«whole»', { headers: { 'content-type': 'text/html' } }), { revalidate: 60 })
     const req = new Request('http://x/late')
     Object.defineProperty(req, 'signal', { value: signal })
     await server(req)

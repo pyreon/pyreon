@@ -21,6 +21,7 @@ import { _hasRequestOwnerReader, _t } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { createContext, provide, useContext } from './context'
 import { _peekCurrentHooks } from './lifecycle'
+import { _showsChildren } from './shows-children'
 import type { VNodeChild } from './types'
 
 export type ColorMode = 'light' | 'dark'
@@ -179,4 +180,4 @@ function ColorModeProviderImpl(props: ColorModeProviderProps): VNodeChild {
  *   <Chart data={rows} x="month"><Line y="revenue" /></Chart>
  * </ColorModeProvider>
  */
-export const ColorModeProvider = /* @__PURE__ */ nativeCompat(ColorModeProviderImpl)
+export const ColorModeProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(ColorModeProviderImpl))

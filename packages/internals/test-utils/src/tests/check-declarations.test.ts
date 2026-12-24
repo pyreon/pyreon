@@ -16,6 +16,9 @@ import {
   ambientProblems,
   declarationImports,
   entriesWithoutModules,
+  jsxConsumer,
+  jsxProblems,
+  jsxRuntimes,
   missingEntries,
   packageOf,
   strictCompile,
@@ -233,14 +236,14 @@ describe('strictFix', () => {
     )
     expect(ok).toBe(false)
     expect(strictFix(output)).toContain('`HTMLAttributes` points at itself')
-    expect(strictFix(output)).toContain('export type * as JSX from')
+    expect(strictFix(output)).toContain('`export type { HTMLAttributes }`')
   }, 60_000)
 
-  it('accepts a module exported as the namespace', () => {
+  it('accepts a namespace that exports the name from outside again', () => {
     const { ok, output } = compile(
       'interface HTMLAttributes<T> { title?: T }\n' +
-        'declare namespace names { export { HTMLAttributes } }\n' +
-        'export { type HTMLAttributes, names as JSX }\n',
+        'declare namespace JSX { export type Element = object; export type { HTMLAttributes } }\n' +
+        'export { type HTMLAttributes, JSX }\n',
     )
     expect(output).toBe('')
     expect(ok).toBe(true)
@@ -310,4 +313,54 @@ describe('ambientProblems', () => {
     expect(problems).toHaveLength(2)
     expect(problems[1]).toContain('y/entry')
   }, 120_000)
+})
+
+describe('jsxProblems', () => {
+  const root = resolve(import.meta.dirname, '../../../../..')
+
+  /** A package with a JSX runtime whose namespace has `members`, checked the way the gate does it. */
+  function check(members: string): string[] {
+    const dir = mkdtempSync(join(tmpdir(), 'jsx-fixture-'))
+    const pkg = { name: 'layer', exports: { './jsx-runtime': { types: './jsx-runtime.d.ts' } } }
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg))
+      writeFileSync(
+        join(dir, 'jsx-runtime.d.ts'),
+        [
+          'type Tags = string | ((props: any) => unknown)',
+          'interface Elements { b: { children?: unknown }; div: { id?: string; children?: unknown } }',
+          `declare namespace names { ${members} }`,
+          'export { type names as JSX }',
+          'export declare function jsx(type: unknown, props: unknown): unknown',
+          'export declare const jsxs: typeof jsx',
+        ].join('\n'),
+      )
+
+      return jsxProblems(root, [{ dir, pkg }], jsxRuntimes([{ pkg }]))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('accepts a namespace that declares the type of the tags', () => {
+    expect(check('export type ElementType = Tags; export interface IntrinsicElements extends Elements {}')).toEqual([])
+  }, 60_000)
+
+  // What the build makes of `export type * as JSX from './names'`.
+  it('reports a namespace that only exports it, with which TypeScript crashes', () => {
+    const [problem] = check('export { Tags as ElementType, Elements as IntrinsicElements }')
+    expect(problem).toContain('layer')
+    expect(problem).toContain('TypeScript crashes: TypeError')
+  }, 60_000)
+
+  it('reports elements without types', () => {
+    const [problem] = check('export type ElementType = Tags; export interface IntrinsicElements { [tag: string]: any }')
+    expect(problem).toContain("Unused '@ts-expect-error' directive")
+  }, 60_000)
+
+  it('asks for the defaults of a class where a layer has classes', () => {
+    expect(jsxConsumer('@pyreon/react-compat')).toContain('static defaultProps')
+    expect(jsxConsumer('@pyreon/preact-compat')).toContain('static defaultProps')
+    expect(jsxConsumer('@pyreon/solid-compat')).not.toContain('defaultProps')
+  })
 })

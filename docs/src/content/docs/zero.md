@@ -256,7 +256,7 @@ Parameter names may contain letters, digits, `_` and `-`: `[post-id].tsx` reads 
 | -------------- | ---------------------------------------------------------------------- |
 | `_layout.tsx`  | Wraps all routes in the same directory and subdirectories              |
 | `_error.tsx`   | Error boundary for the route segment                                   |
-| `_loading.tsx` | Loading/suspense fallback for the route segment                        |
+| `_loading.tsx` | Shown while the code of a page of the segment loads. While a `loader` runs, [the page before stays](/docs/router#pending-components) |
 | `_404.tsx`     | Not-found page (also `_not-found.tsx`) — drives runtime + SSG 404s      |
 
 :::warning{title="Don't double-mount the layout"}

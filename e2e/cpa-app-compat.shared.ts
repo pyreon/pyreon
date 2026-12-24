@@ -150,28 +150,46 @@ export function defineCpaCompatRuntimeSuite(compat: 'react' | 'vue' | 'solid' | 
       expect(consoleErrors).toEqual([])
     })
 
-    test('the loading page of a route has its state while the page loads', async ({ page }) => {
+    test('the loading page of a route has its state while the code of the page loads', async ({ page }) => {
+      // The link asks for the code as soon as the pointer is on it, so only a held answer leaves something to wait for.
+      let arrive = (): void => {}
+      const held = new Promise<void>((resolve) => (arrive = resolve))
+      await page.route('**/hooks/slow.tsx*', async (route) => {
+        await held
+        await route.continue()
+      })
       await page.goto('/hooks')
       await expect(page.locator('html')).toHaveAttribute('data-mounted', 'yes')
       await page.getByRole('link', { name: 'slow' }).click()
       await expect(page.locator('#loading')).toHaveText('loading 0')
+      await page.locator('#loading').click()
+      await expect(page.locator('#loading')).toHaveText('loading 1')
+      arrive()
       await expect(page.locator('#slow')).toHaveText('slow is here')
       await expect(page.locator('#loading')).toHaveCount(0)
     })
 
-    for (const [what, path, id, status] of [
-      ['error', '/hooks/broken', 'error', 500],
-      ['404', '/hooks/nothing-here', 'missing', 404],
-    ] as const) {
-      test(`the ${what} page of a route has its state and its status`, async ({ page }) => {
-        const answer = await page.goto(path)
-        expect(answer?.status()).toBe(status)
-        await expect(page.locator(`#${id}`)).toHaveText(`${id} 0`)
-        await expect(async () => {
-          await page.locator(`#${id}`).click()
-          await expect(page.locator(`#${id}`)).not.toHaveText(`${id} 0`, { timeout: 300 })
-        }).toPass()
-      })
-    }
+    test('a loader that fails: the server answers 500, and the error page of the route has its state', async ({ page, request }) => {
+      // The dev server answers a document with its error overlay, so the page of the route is reached by a link.
+      const answer = await request.get('/hooks/broken', { headers: { accept: 'text/html' } })
+      expect(answer.status()).toBe(500)
+      await page.goto('/hooks')
+      await expect(page.locator('html')).toHaveAttribute('data-mounted', 'yes')
+      await page.getByRole('link', { name: 'broken' }).click()
+      await expect(page.locator('#error')).toHaveText('error 0')
+      await page.locator('#error').click()
+      await expect(page.locator('#error')).toHaveText('error 1')
+    })
+
+    test('the 404 page of a route has its state and its status', async ({ page }) => {
+      const answer = await page.goto('/hooks/nothing-here')
+      expect(answer?.status()).toBe(404)
+      await expect(page.locator('#missing')).toHaveText('missing 0')
+      // The server's button is there before the page works.
+      await expect(async () => {
+        await page.locator('#missing').click()
+        await expect(page.locator('#missing')).not.toHaveText('missing 0', { timeout: 300 })
+      }).toPass()
+    })
   })
 }

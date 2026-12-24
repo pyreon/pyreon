@@ -1,5 +1,6 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import type { I18nInstance } from './types'
 
 export const I18nContext = createContext<I18nInstance | null>(null)
@@ -36,7 +37,7 @@ function I18nProvider(props: I18nProviderProps): VNode {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _I18nProvider = /* @__PURE__ */ nativeCompat(I18nProvider)
+const _I18nProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(I18nProvider))
 export { _I18nProvider as I18nProvider }
 /**
  * Access the i18n instance from the nearest I18nProvider.

@@ -8,7 +8,7 @@ import { assignedTo, callsOf, callsOfUnknown, givenTo, givenToGlobal, givenToUnk
 import { appOf, declaredAt, exportHome, givenLater, holdsDataOnly, isGlob, isSame, list, plainParameter, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Given, type Held, type Known, type Origin, type Reached, type RouteSource } from './route-source'
 import { attributeValue, isComponent, propsGiven } from './route-props'
 import { isCaught } from './route-errors'
-import { bindingIn, DATA, isDefiner, packageOf, unreadModule, valueOf } from './route-value'
+import { bindingIn, DATA, isDefiner, packageOf, readsModule, unreadModule, valueOf } from './route-value'
 
 /** What the search cannot tell, and where. */
 export interface Unknown extends Reached {
@@ -446,12 +446,23 @@ export class Follower {
     const name = node.name as string
     const own = declaredAt(name, node, file)
     if (own?.parameter === true) {
+      const values = valueOf(node, file)
+      if (values !== undefined) {
+        for (const it of values) if (it.made === undefined) this.follow(it.node, it.file, use)
+
+        return rest(use) === use ? undefined : this.handed(node, file, use)
+      }
       // What a `catch` names is an error.
       if (isFunctionNode(own.node)) this.parameter(own.node, name, file, use)
 
       return
     }
-    if (own !== undefined) return this.declared(own.node, name, file, use)
+    if (own !== undefined) {
+      // What a pattern takes is known by its value: `const { list } = kit`, and `kit.list.push(f)` elsewhere.
+      if (rest(use) !== use && (own.node.id as AnyNode | undefined)?.type === 'ObjectPattern') this.handed(node, file, use)
+
+      return this.declared(own.node, name, file, use)
+    }
     const from = file.imported.get(name)
     if (from === undefined) return name === 'arguments' && !isCreated(use) ? this.cannotTell() : givenToGlobal(name, file).forEach((one) => this.heldUnder(one, use))
     const { home, unread } = exportHome(from, file)
@@ -569,7 +580,7 @@ export class Follower {
     this.follow(callee, file, answer(use))
     // `rows.filter(…)`, `handlers.get(key)`: something the object holds.
     if (object === undefined || (name !== undefined && !PLATFORM_METHODS.has(name) && appOf(file).held.has(name))) return
-    this.follow(object, file, held(use))
+    if (!readsModule(call, file)) this.follow(object, file, held(use))
     this.givenBack(call, file, use)
   }
 

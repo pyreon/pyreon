@@ -14,7 +14,6 @@ import { describe, expect, it } from 'vitest'
 import pyreonPlugin from '../index'
 import {
   _computeLineStarts,
-  _maskStringsAndComments,
   _offsetToLineCol,
 } from '../internal'
 
@@ -362,95 +361,6 @@ export function App() {
     // Bound forms carry `name:` — count: s, d, e = 3.
     const names = result!.code.match(/name: "[sde]"/g) ?? []
     expect(names).toHaveLength(3)
-  })
-})
-
-describe('_maskStringsAndComments', () => {
-  it('preserves length so positions line up with original', () => {
-    const code = 'const x = "hello"; const y = 1'
-    expect(_maskStringsAndComments(code)).toHaveLength(code.length)
-  })
-
-  it('masks `"..."` string content', () => {
-    const code = 'const x = "effect(()=>1)"'
-    const masked = _maskStringsAndComments(code)
-    // Outside of string: unchanged
-    expect(masked.slice(0, 11)).toBe('const x =  ')
-    // Inside string (positions 11..24): all spaces
-    expect(masked.slice(11, 25)).toMatch(/^ +$/)
-  })
-
-  it("masks `'...'` string content", () => {
-    const code = "const x = 'signal(0)'"
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('signal(0)')).toBe(false)
-  })
-
-  it('masks template-literal text content', () => {
-    const code = 'const x = `effect(() => 1)`'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('effect(')).toBe(false)
-  })
-
-  it('KEEPS template-literal `${...}` interpolations as code', () => {
-    // The CRITICAL contract — interpolation bodies can contain real
-    // reactive primitive calls that DO deserve injection.
-    const code = 'const x = `value: ${signal(0)}`'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('signal(0)')).toBe(true)
-  })
-
-  it('handles nested braces inside `${...}` correctly', () => {
-    const code = 'const x = `${{ a: signal(0) }}`'
-    const masked = _maskStringsAndComments(code)
-    // The `signal(0)` inside the object literal inside the interpolation
-    // must survive masking.
-    expect(masked.includes('signal(0)')).toBe(true)
-  })
-
-  it('masks `// ...` line comments to end of line', () => {
-    const code = 'const x = 1 // effect(() => 2)\nconst y = 3'
-    const masked = _maskStringsAndComments(code)
-    // The `effect(` mention in the comment is gone.
-    expect(masked.includes('effect(')).toBe(false)
-    // `const y = 3` after the newline survives.
-    expect(masked.includes('const y = 3')).toBe(true)
-  })
-
-  it('masks `/* ... */` block comments across newlines', () => {
-    const code = 'const x = 1 /* effect(\n  () => 2\n) */\nconst y = signal(0)'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('effect(')).toBe(false)
-    // Newlines INSIDE the block comment are preserved so line numbers
-    // don't shift.
-    expect(masked.split('\n')).toHaveLength(code.split('\n').length)
-    // Code AFTER the block comment survives.
-    expect(masked.includes('signal(0)')).toBe(true)
-  })
-
-  it('handles escape sequences in strings (`\\"` doesn\'t end the string)', () => {
-    const code = 'const x = "with \\"effect(\\" inside"'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('effect(')).toBe(false)
-  })
-
-  it("handles escape sequences in template literals (`\\`` doesn't end)", () => {
-    const code = 'const x = `with \\`effect(\\` inside`'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.includes('effect(')).toBe(false)
-  })
-
-  it('does not touch code outside strings/comments', () => {
-    const code = 'const x = signal(0); const y = computed(() => 1); effect(() => 2)'
-    const masked = _maskStringsAndComments(code)
-    // Verbatim — no string/comment regions to mask.
-    expect(masked).toBe(code)
-  })
-
-  it('preserves newlines so injected line numbers stay correct', () => {
-    const code = 'line1\n"line2"\nline3'
-    const masked = _maskStringsAndComments(code)
-    expect(masked.split('\n')).toHaveLength(3)
   })
 })
 

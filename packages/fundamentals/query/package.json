@@ -73,7 +73,7 @@
     "bench:rivals": "bun ../../../scripts/bench/folded.ts bench/query-rivals.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
     "@pyreon/reactivity": "workspace:*"
   },

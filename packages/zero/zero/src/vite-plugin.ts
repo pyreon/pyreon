@@ -14,7 +14,8 @@ import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/inter
 import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
-import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
+import { fileURLToPath } from 'node:url'
+import type { ConfigEnv, Plugin, Rollup, ViteDevServer } from 'vite'
 import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
@@ -41,13 +42,6 @@ function moduleFolders(root: string): string[] {
   return [join(dir, 'node_modules'), ...(parent === dir ? [] : moduleFolders(parent))]
 }
 
-/** The first of `paths` that is installed, seen from `root`. */
-function findInstalled(root: string, ...paths: string[]): string | undefined {
-  return moduleFolders(root)
-    .flatMap((folder) => paths.map((path) => join(folder, path)))
-    .find((path) => existsSync(path))
-}
-
 /**
  * The names of all installed `@pyreon/*` packages, to exclude them from Vite's
  * dep optimizer. An app in a monorepo can have some of its own and find the
@@ -66,15 +60,20 @@ function scanPyreonPackages(root: string): string[] {
 }
 
 /**
- * Resolve a package that isn't at the app's top-level `node_modules` but is
- * nested under another `@pyreon/*` package. Used to alias `@pyreon/runtime-server`
- * to the copy under `node_modules/@pyreon/zero/node_modules/@pyreon/runtime-server`
- * so `ssrLoadModule` works without requiring the app to declare it as a
- * direct dep.
+ * `@pyreon/runtime-server` and `@pyreon/server`, with their subpaths. The server
+ * entry and dev import them, and an app rarely lists them, so they are looked up
+ * from the app and then from zero. Every import goes the same way, through the
+ * `exports` of the package: an entry and a subpath of it that come from different
+ * files (`lib` and `src`) are two copies in one server, with a state of their own.
  */
-function resolveNestedPackage(root: string, name: string): string | undefined {
-  return findInstalled(root, name, join('@pyreon', 'zero', 'node_modules', name))
+const SERVER_PACKAGE = /^@pyreon\/(?:runtime-server|server)(?:\/|$)/
+
+async function resolveServerPackage(ctx: Pick<Rollup.PluginContext, 'resolve'>, id: string, root: string) {
+  const fromApp = await ctx.resolve(id, join(root, 'index.html'), { skipSelf: true })
+
+  return fromApp ?? ctx.resolve(id, fileURLToPath(import.meta.url), { skipSelf: true })
 }
+
 import {
 	DEV_OVERLAY_RESOLVED_ID,
 	DEV_OVERLAY_SCRIPT_SRC,
@@ -557,11 +556,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			},
 		},
 
+		// An external package is loaded by Node, from `lib`, next to the copy that
+		// Vite serves. `ssr.external` is in these options by now.
+		configEnvironment(_name, options) {
+			const external = options.resolve?.external;
+			if (Array.isArray(external)) options.resolve!.external = external.filter((id) => !SERVER_PACKAGE.test(id));
+		},
+
 		resolveId(id) {
 			if (id === DEV_OVERLAY_VIRTUAL_ID) return DEV_OVERLAY_RESOLVED_ID;
 			if (id === VIRTUAL_ROUTES_ID) return RESOLVED_VIRTUAL_ROUTES_ID;
 			if (id === VIRTUAL_MIDDLEWARE_ID) return RESOLVED_VIRTUAL_MIDDLEWARE_ID;
 			if (id === VIRTUAL_API_ROUTES_ID) return RESOLVED_VIRTUAL_API_ROUTES_ID;
+			if (SERVER_PACKAGE.test(id)) return resolveServerPackage(this, id, root);
 		},
 
 		async load(id, loadOptions) {
@@ -1024,49 +1031,17 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// browser as `undefined`.
 			assertPublicEnv(config.env, publicEnvVars, configEnv?.command)
 
-			// `@pyreon/runtime-server` and `@pyreon/server` are only imported by
-			// zero's dev SSR middleware and the production server entry — apps
-			// rarely list them as direct deps. Resolve each to the copy nested
-			// under zero so `ssrLoadModule("@pyreon/runtime-server")` and
-			// `ssrLoadModule("@pyreon/server")` (the shared `renderPage`
-			// pipeline) work uniformly.
-			const runtimeServerAlias = resolveNestedPackage(
-				cwd,
-				"@pyreon/runtime-server",
-			)
-			const serverPkgAlias = resolveNestedPackage(cwd, "@pyreon/server")
-			// ARRAY form with an EXACT-match RegExp for `@pyreon/server`: a plain
-			// string alias does PREFIX matching (rollup-alias semantics), which
-			// rewrote `@pyreon/server/client` — imported by zero's own client-safe
-			// index — to `<nested-dir>/client`, bypassing the package's exports
-			// map and failing import-analysis with "Does the file exist?" (caught
-			// by the zero-hmr e2e; the main-entry alias must never swallow
-			// subpath imports). `@pyreon/runtime-server` is anchored the same way:
-			// it now has a `./internal` subpath, which a prefix alias would
-			// rewrite to `<nested-dir>/internal`.
-			const pyreonServerAliases = [
-				...(runtimeServerAlias
-					? [{ find: /^@pyreon\/runtime-server$/, replacement: runtimeServerAlias }]
-					: []),
-				...(serverPkgAlias
-					? [{ find: /^@pyreon\/server$/, replacement: serverPkgAlias }]
-					: []),
-			]
-			const hasServerAliases = pyreonServerAliases.length > 0
-
 			return {
 				resolve: {
 					conditions: ['bun'],
-					...(hasServerAliases ? { alias: pyreonServerAliases } : {}),
 				},
 				// Vite's SSR module graph has its own resolver that defaults to the
 				// "node" condition — which would pick the built `lib/index.js` for
 				// every `@pyreon/*` package and bypass workspace source edits. Mirror
-				// the client-side "bun" condition + alias so dev SSR uses `src/`.
+				// the client-side "bun" condition so dev SSR uses `src/`.
 				ssr: {
 					resolve: {
 						conditions: ['bun'],
-						...(hasServerAliases ? { alias: pyreonServerAliases } : {}),
 					},
 				},
 				optimizeDeps: {

@@ -1,5 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { computed, runUntracked } from '@pyreon/reactivity'
 import { ThemeContext } from '@pyreon/styler'
 import { Provider as CoreProvider, context, isEmpty, resolveCssVariables } from '@pyreon/ui-core'
@@ -154,4 +155,4 @@ export { context }
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-export default /* @__PURE__ */ nativeCompat(Provider)
+export default /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(Provider))

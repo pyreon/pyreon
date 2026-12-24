@@ -1,5 +1,6 @@
 import { rawTransferSupported } from 'oxc-parser'
 import { _parseOxcWith, _rawTransferActive, parseOxc } from '../oxc-parse'
+import { ModuleSyntax } from '../module-syntax'
 import { readReactiveCalls } from '../reactive-calls'
 
 // Shapes the plugin's two parse consumers care about: reactive calls
@@ -38,9 +39,9 @@ describe('parseOxc', () => {
 
   it('the reactive-call reader sees exactly the real calls', () => {
     const [id, code] = SOURCES[1]!
-    const starts = readReactiveCalls(code, id).calls.map((c) => c.start)
+    const starts = readReactiveCalls(new ModuleSyntax(code, id)).calls.map((c) => c.start)
     // Only the `signal(1)` inside the template interpolation is a real call.
     expect(starts).toEqual([code.indexOf('signal(1)')])
-    expect(readReactiveCalls('const a = signal(0)\nconst broken = (', 'x.ts').calls).toEqual([])
+    expect(readReactiveCalls(new ModuleSyntax('const a = signal(0)\nconst broken = (', 'x.ts')).calls).toEqual([])
   })
 })

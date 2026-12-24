@@ -65,6 +65,7 @@ import { type AwaitedRender, type HandlerScope, _privateResponse, _setRequestSco
 import { type ChunkWriter, chunkWriter } from './stream-chunk'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 import { templateContent } from './late-content'
+import { oneText } from './one-text'
 import { CLOSED_ELEMENTS, NS_HTML, NS_MATH, NS_SVG, NS_TEXT, nsCode, stepNs } from './namespace'
 import { MOVE_STYLES, takeStreamStyles } from './stream-styles'
 import { styleText } from './style-text'
@@ -5169,14 +5170,6 @@ function currentNs(): number {
 function inNs<T>(ns: number, fn: () => T): T {
   return ns === currentNs() ? fn() : _nsAls.run(ns, fn)
 }
-
-/**
- * Rendered children as the one text a `<title>` or a `<textarea>` holds (`NS_TEXT`).
- * The browser shows a comment in there as text, and nothing needs the renderer's: the
- * range of an accessor, the marks of an async component. No `<` is left, so what a
- * comment stood in stays text too.
- */
-const oneText = (html: string): string => html.replace(/<!--[^]*?-->/g, '').replace(/</g, '&lt;')
 
 /** The namespace after a compiled hole's baked path (`"s"`, `"sf"`, …). */
 function nsAfterPath(path: string): number {

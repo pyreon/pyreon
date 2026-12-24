@@ -20,9 +20,10 @@
 // A helper that carries a refusal and is not reached is left out of this target's emit with a warning: emitted, it
 // would hold the unlowered call.
 
+import { componentScope } from './component-reads'
 import { compileError, freeReadsOf } from './parse'
 import type { ImportBinding } from './module-index'
-import type { ParseResult, Refusal } from './types'
+import type { ComponentIR, ParseResult, Refusal } from './types'
 
 /** The escape-hatch tags each target's emitter renders as nothing. Any other target renders only `<Web>` as nothing. */
 const ESCAPE_HATCHES_NOT_EMITTED: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -77,9 +78,19 @@ function isReached(refusal: Refusal, module: ParseResult, reached: ReadonlySet<s
  */
 function reachedNames(module: ParseResult, declarations: ReadonlyMap<string, Declaration>, refused: ReadonlySet<string>, skip: ReadonlySet<string>): Set<string> {
   const candidates = new Set([...declarations.keys(), ...refused])
+  const read = module.components.flatMap((c) => [...freeReadsOf(c, without(candidates, ownNames(c, module)), skip)])
 
-  return readsThrough(freeReadsOf([module.components, module.moduleItems], candidates, skip), declarations, candidates, skip)
+  return readsThrough([...read, ...freeReadsOf(module.moduleItems, candidates, skip)], declarations, candidates, skip)
 }
+
+/** The names `component` declares itself, a declined declaration among them: a read of one is not a read of the file's. */
+function ownNames(component: ComponentIR, module: ParseResult): ReadonlySet<string> {
+  const owners = [...componentScope(component, () => false).owners].filter(([, owner]) => owner !== 'hidden').map(([name]) => name)
+
+  return new Set([...owners, ...(module.refusals ?? []).filter((r) => r.component === component.name).flatMap((r) => r.names)])
+}
+
+const without = (names: ReadonlySet<string>, own: ReadonlySet<string>): ReadonlySet<string> => new Set([...names].filter((name) => !own.has(name)))
 
 /** `from`, and every name in `candidates` read through the declarations it names, transitively. */
 function readsThrough(from: Iterable<string>, declarations: ReadonlyMap<string, Declaration>, candidates: ReadonlySet<string>, skip: ReadonlySet<string>): Set<string> {

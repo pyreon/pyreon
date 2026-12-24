@@ -25,8 +25,10 @@ import {
 import {
   _childText,
   _createVNode,
+  _isShowingChildren,
   _isVNode,
   _isVNodeLike,
+  _peekCurrentHooks,
   dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
@@ -43,6 +45,7 @@ import {
   _disposeAll,
   _errorHandler,
   _requestOwner,
+  _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
 import { endRun, run, startHooks } from './compat-run'
@@ -406,7 +409,7 @@ class Slot extends Live {
   w: Props | null = null
   /** Tells accessors that a function (or a Pyreon component's prop) changed. */
   r: Signal<number> | null = null
-  h: Record<string, Hole> | null = null
+  h: Holes | null = null
 
   constructor(
     readonly up: Slot | null,
@@ -502,6 +505,17 @@ class Hole extends Live {
 
     return changed && !this.live.size
   }
+}
+
+/** The live positions in the props of a Pyreon component, and how it reads its children. */
+class Holes {
+  at: Record<string, Hole> = {}
+  /** The children, once a provider has returned them. */
+  own: Hole | null = null
+  /** Whether an effect reads them, and not only a setup. Undefined: nobody did. */
+  follows: boolean | undefined
+  /** Whether it returned them, and is no provider. */
+  once = false
 }
 
 // ─── Where a position is ─────────────────────────────────────────────────────
@@ -742,6 +756,12 @@ const isValue = (v: object): boolean => _isVNode(v) && !Object.hasOwn(v, 'type')
 
 /** Children (and elements in props) of a Pyreon component stay live positions. */
 function convert(s: Slot, path: string, v: unknown): unknown {
+  const holes = s.h!
+  if (path === 'children' && holes.own) {
+    holes.own.set(v as VNodeChild)
+
+    return holes.own
+  }
   const shown = path.startsWith('children')
   if (Array.isArray(v)) {
     if (!shown) return v
@@ -751,8 +771,8 @@ function convert(s: Slot, path: string, v: unknown): unknown {
     const { props } = v
     return { ...v, props: { ...props, children: convert(s, `children.${path}`, props.children) } }
   }
-  const hole = s.h![path]
-  if (!hole) return (s.h![path] = new Hole(v as VNodeChild))
+  const hole = holes.at[path]
+  if (!hole) return (holes.at[path] = new Hole(v as VNodeChild))
   if (hole.set(v as VNodeChild)) s.r!.set(s.r!.peek() + 1)
 
   return hole
@@ -763,12 +783,9 @@ function look(s: Slot, type: VNode['type'], props: Props): Props {
   const all = Object.getOwnPropertyDescriptors(props)
   // What brings its own mount, a Portal, reads its props once, there: a getter is its value of now.
   // `Portal()` makes new getters each time, and only another value is another target.
-  if ('_mount' in props) {
-    for (const key in all) if (all[key]!.get) all[key] = { value: props[key], enumerable: true }
-    // Its content is read once too. In a list it is a live position whatever it is now, also `null` or a text.
-    const content = props.children as VNode
-    all.children!.value = { ...content, props: { children: [content.props.children] } }
-  }
+  if ('_mount' in props) for (const key in all) if (all[key]!.get) all[key] = { value: props[key], enumerable: true }
+  // A provider that is given children only later is no other one.
+  if (typeof type === 'function' && _isShowingChildren(type)) all.children ??= { value: undefined, enumerable: true }
   // A lazy component of ours mounts a compat one: it must see its children as written.
   if (!('__load' in Object(type))) {
     for (const key in all) {
@@ -780,10 +797,30 @@ function look(s: Slot, type: VNode['type'], props: Props): Props {
   return (s.w = Object.defineProperties({}, all))
 }
 
+/**
+ * The component as the renderer calls it. What a provider of ours returns, its children, is a live position from then
+ * on, so it is set up once (see `_showsChildren`). Any other that returned them has to look at the next ones again.
+ */
+function returning(s: Slot, type: ComponentFn): ComponentFn {
+  // A proxy, because the renderer also asks for the name and the marks of a component.
+  return new Proxy(type, {
+    apply(target, self, args) {
+      const holes = s.h!
+      const out: unknown = Reflect.apply(target, self, args)
+      const { value, get } = Object.getOwnPropertyDescriptor(s.w!, 'children')!
+      if (get || Array.isArray(out) || !(out === value || (out == null && value == null))) return out
+      if (_isShowingChildren(type)) return (holes.own = holes.at.children ??= new Hole(value as VNodeChild))
+      if (holes.follows !== undefined) holes.once = true
+
+      return out
+    },
+  })
+}
+
 /** The vnode of a Pyreon component, with props that follow the renders. */
 function foreign(s: Slot, vnode: VNode): VNode {
   const live = {}
-  s.h = {}
+  const holes = (s.h = new Holes())
   s.r = signal(0)
   const props = look(s, vnode.type, componentProps(vnode))
   for (const key in props) {
@@ -795,6 +832,8 @@ function foreign(s: Slot, vnode: VNode): VNode {
         ? { value: wire(s, key, v) }
         : {
             get: () => {
+              // Not in a callback: what that reads, it reads again the next time.
+              if (key === 'children' && (_t.e || _peekCurrentHooks())) holes.follows ||= _t.e !== null
               s.r!()
               return s.w?.[key]
             },
@@ -802,8 +841,14 @@ function foreign(s: Slot, vnode: VNode): VNode {
     })
   }
 
-  return _createVNode(vnode.type, live, [], vnode.key)
+  const { type } = vnode
+
+  return _createVNode(typeof type === 'function' && 'children' in props ? returning(s, type) : type, live, [], vnode.key)
 }
+
+/** Whether the page shows what a setup read, so that other children need another setup. */
+const readsOnce = (holes: Holes, was: unknown, now: unknown): boolean =>
+  (holes.once || holes.follows === false) && was !== now && !(was instanceof Hole && (Array.isArray(now) || _isVNodeLike(now)))
 
 /** Give a mounted Pyreon component its new props. False: it has to be mounted again. */
 function patchForeign(s: Slot, vnode: VNode): boolean {
@@ -811,9 +856,11 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   const was = s.w
   if (!was) return false
   const props = componentProps(vnode)
-  for (const key in props) {
-    if (!(key in was)) return false
-    if (key === 'children' && typeof props[key] === 'function' && props[key] !== was[key]) return false
+  for (const key in props) if (!(key in was)) return false
+  if (!s.h!.own) {
+    const { children } = props
+    if (typeof children === 'function' && children !== was.children) return false
+    if (readsOnce(s.h!, raw(was, 'children'), raw(props, 'children'))) return false
   }
   s.v = vnode
   const now = look(s, type, props)

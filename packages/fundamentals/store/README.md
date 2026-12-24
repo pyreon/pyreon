@@ -59,7 +59,7 @@ const FooCtx = createContext<FooState | null>(null)
 function FooProvider(props: { children: VNodeChild }) {
   const count = signal(0)                       // fresh on each mount
   provide(FooCtx, { count })
-  return props.children
+  return () => props.children
 }
 
 function FooConsumer() {

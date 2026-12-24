@@ -8,7 +8,7 @@ import {
   useContext,
   useProvidedColorMode,
 } from '@pyreon/core'
-import { PortalWrapperContext } from '@pyreon/core/internal'
+import { _showsChildren, PortalWrapperContext } from '@pyreon/core/internal'
 import { computed, effect, isClient, signal } from '@pyreon/reactivity'
 import { sheet, ThemeContext } from '@pyreon/styler'
 import { setStyleExtraction } from '@pyreon/styler/internal'
@@ -456,5 +456,5 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _PyreonUI = /* @__PURE__ */ nativeCompat(PyreonUI)
+const _PyreonUI = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(PyreonUI))
 export { _PyreonUI as PyreonUI }

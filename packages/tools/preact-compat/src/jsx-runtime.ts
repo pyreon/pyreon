@@ -23,7 +23,7 @@ import {
 import { readerOf } from './signal-brand'
 
 export { Fragment }
-export type * as JSX from './preact-jsx'
+export type { JSX } from './preact-jsx'
 
 const wrap = (type: Function): ComponentFn => wrapComponent(type)
 

@@ -322,9 +322,7 @@ export function instanceCases(layer: CompatLayer): void {
         'element of useMemo': 1,
         'own state': 2,
       })
-      expect(page.el.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
-        '<div><i>7</i><i>7</i><i>3</i><i>0</i><b>1</b><i>1</i></div>',
-      )
+      expect(html()).toBe('<div><i>7</i><i>7</i><i>3</i><i>0</i><b>1</b><i>1</i></div>')
 
       await act(() => set(2))
       expect(runs['own state']).toBe(3)

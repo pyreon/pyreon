@@ -82,7 +82,7 @@
     "react-hook-form": "^7.92.0"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
     "@pyreon/reactivity": "workspace:^"
   },

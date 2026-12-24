@@ -955,7 +955,7 @@ function CartProvider(props: { children: VNodeChild }) {
     add: (item) => items.update((list) => [...list, item]),
   })
 
-  return props.children
+  return () => props.children
 }
 
 function useCart() {

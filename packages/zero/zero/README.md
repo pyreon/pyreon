@@ -109,7 +109,7 @@ export function layout() {
 | `src/routes/_layout.tsx`   | Wraps the whole subtree                                           |
 | `src/routes/_404.tsx`      | Not-found page (auto-emitted as `dist/404.html` in SSG)           |
 | `src/routes/_error.tsx`    | Route-level error boundary                                        |
-| `src/routes/_loading.tsx`  | Loader-in-flight component                                        |
+| `src/routes/_loading.tsx`  | Shown while the code of a page loads; during a `loader` the page before stays |
 | `src/routes/(group)/x.tsx` | `/x` — group prefix is stripped from the URL                      |
 | `src/routes/api/*.ts`      | API routes — `export function GET / POST / PUT / DELETE / …`      |
 

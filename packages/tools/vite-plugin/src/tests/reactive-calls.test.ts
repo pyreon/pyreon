@@ -13,6 +13,7 @@
 import { parseSync } from 'oxc-parser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import pyreonPlugin from '../index'
+import { ModuleSyntax } from '../module-syntax'
 import { readReactiveCalls } from '../reactive-calls'
 
 const parses = vi.hoisted(() => ({ count: 0 }))
@@ -142,6 +143,14 @@ describe('the options argument goes to the call it describes', () => {
       'a comma between type arguments',
       `function f() {
   const a = signal(new Map<string, number>(), «a»)
+}`,
+    ],
+    [
+      'type arguments of the call',
+      `function f() {
+  const a = signal<User | null>(null, «a»)
+  const b = computed<string>(() => label(a()), «b»)
+  const c = signal<Map<string, (n: number) => void>>(new Map(), «c»)
 }`,
     ],
     [
@@ -287,10 +296,10 @@ describe('the parse', () => {
 
   it.each(['a.tsx', 'a.pyreon', 'a.ts', 'a.mts', 'a.tsx?v=1'])('reads the types of %s', (id) => {
     const code = 'const a: Signal<number> = signal<number>(0)'
-    expect(readReactiveCalls(code, id).calls).toHaveLength(1)
+    expect(readReactiveCalls(new ModuleSyntax(code, id)).calls).toHaveLength(1)
   })
 
   it.each(['a.jsx', 'a.js', 'a.mjs'])('reads %s', (id) => {
-    expect(readReactiveCalls('const a = signal(0)', id).calls).toHaveLength(1)
+    expect(readReactiveCalls(new ModuleSyntax('const a = signal(0)', id)).calls).toHaveLength(1)
   })
 })

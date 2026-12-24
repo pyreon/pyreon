@@ -56,7 +56,7 @@ function Root(props: { children?: unknown }) {
   provideLocale(() => i18n.locale())
   provideTimeZone('Europe/Prague')
 
-  return props.children
+  return () => props.children
 }
 ```
 

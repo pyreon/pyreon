@@ -557,3 +557,41 @@ describe('a component without a hook shows a changed prop', () => {
     end()
   })
 })
+
+/** What `<RouterProvider>` shows can come and go. The router ends with it, so it must stay: Back would be dead. */
+it('a router goes on when the app below it comes and goes', async () => {
+  window.history.replaceState(null, '', '/')
+  const page = (name: string) => (() => jsx('p', { children: name })) as unknown as ComponentFn
+  const router = createRouter({
+    mode: 'history',
+    routes: [
+      { path: '/', component: page('home') },
+      { path: '/two', component: page('two') },
+      { path: '*', component: page('none') },
+    ],
+  })
+  let show!: (user: boolean) => void
+  const App = (): VNodeChild => {
+    const [user, setUser] = useState(false)
+    show = setUser
+
+    return jsx(RouterProvider, { router, children: user ? jsx(RouterView, {}) : null })
+  }
+  const end = mount(jsx(App, {}) as never, box)
+  const seen = [box.textContent]
+  for (const user of [true, false, true]) {
+    show(user)
+    await wait()
+    seen.push(box.textContent)
+  }
+  expect(seen).toEqual(['', 'home', '', 'home'])
+  await router.push('/two')
+  await wait()
+  expect(box.textContent).toBe('two')
+  // What the Back button does.
+  window.history.replaceState(null, '', '/')
+  window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
+  await wait()
+  expect(box.textContent).toBe('home')
+  end()
+})

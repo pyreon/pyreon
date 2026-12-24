@@ -3,7 +3,7 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
 import type { CompatLayer } from './layer'
-import { stage } from './stage'
+import { shownIn, stage } from './stage'
 
 export function hookCases(layer: CompatLayer): void {
   const { act, cloneElement, createContext, forwardRef, h, useContext, useEffect, useEffectEvent, useImperativeHandle, useSyncExternalStore } = layer
@@ -112,7 +112,7 @@ export function hookCases(layer: CompatLayer): void {
         () => cloneElement(one, { title: 't' }, 'new', h('b', null, '!')),
       ], (i) => {
         const p = page.el.querySelector('p')!
-        expect([p.id, p.className, p.title, p.innerHTML.replace(/<!--.*?-->/gs, '')]).toEqual(
+        expect([p.id, p.className, p.title, shownIn(p)]).toEqual(
           [['i', 'two', '', 'old'], ['i', 'one', 't', 'new<b>!</b>']][i],
         )
       })

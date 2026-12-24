@@ -1,8 +1,9 @@
 /* oxlint-disable max-lines-per-function -- one list of cases: a layer runs them all with one call */
 /** Components of a layer below components of Pyreon, on a server's page, and with signals. */
 import type { ComponentFn, ErrorBoundary, VNode, VNodeChild } from '@pyreon/core'
-import { For, Match, nativeCompat, onUnmount, Portal, Show, Switch } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { createContext, For, Match, nativeCompat, onMount, onUnmount, Portal, provide, Show, Switch } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
+import { computed, effect, signal } from '@pyreon/reactivity'
 import { KeepAlive, Transition } from '@pyreon/runtime-dom'
 import type { FunctionComponent } from '@pyreon/runtime-dom/compat'
 import { renderToString } from '@pyreon/runtime-server'
@@ -25,6 +26,19 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
   describe('a component keeps its instance below a component of Pyreon', () => {
     const Tab: ComponentFn = nativeCompat(((props: { open: () => boolean; children?: VNodeChild }) =>
       () => (props.open() ? props.children : null)) as unknown as ComponentFn)
+    const Context = createContext(0)
+    let setups = 0
+    const Provider: ComponentFn = _showsChildren(nativeCompat(((props: { children?: VNodeChild }) => {
+      setups++
+      provide(Context, 1)
+
+      return props.children ?? null
+    }) as unknown as ComponentFn))
+    const Peeks: ComponentFn = nativeCompat(((props: { children?: VNodeChild }) => {
+      const first = props.children
+
+      return h('b', { title: typeof first }, (() => props.children) as unknown as VNodeChild)
+    }) as unknown as ComponentFn)
     const target = document.createElement('section')
 
     it.each<[string, (n: number) => VNodeChild]>([
@@ -50,6 +64,9 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
     describe.each<[string, (content: VNodeChild) => VNodeChild]>([
       ['createPortal', (content) => createPortal(content, target)],
       ['<Portal>', (children) => h(Portal as unknown as ComponentFn, { target, children })],
+      ['a provider', (children) => h(Provider, { children })],
+      ['a provider in a <Show>', (children) => h(Show, { when: () => true }, h(Provider, { children }))],
+      ['a component that also looks at it once', (children) => h(Peeks, { children })],
     ])('%s shows what its content is now', (_how, portal) => {
       it.each<[string, (() => VNodeChild)[], string[]]>([
         ['nothing, then an element', [() => null, () => a('k'), () => false, () => a('k')], ['', 'k2', '', 'k3']],
@@ -66,13 +83,149 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
         target.textContent = ''
         const seen: string[] = []
         const tree = await show(contents.map((content) => () => div(a('s'), portal(content()))), () => {
-          expect(page.el.textContent).toBe('s1')
-          seen.push(target.textContent!)
+          expect(page.el.textContent!.startsWith('s1')).toBe(true)
+          seen.push(page.el.textContent!.slice(2) + target.textContent)
         })
         expect(seen).toEqual(texts)
         await act(() => tree.unmount())
         expect(target.textContent).toBe('')
       })
+    })
+
+    // What a component of an app or of ours makes of its children when it reads them once.
+    const once = (view: (props: { children?: VNodeChild; open?: boolean }) => VNodeChild): ComponentFn =>
+      nativeCompat(view as unknown as ComponentFn)
+
+    it.each<[string, ComponentFn, VNodeChild[], string[]]>([
+      ['shows a text in an element', once((p) => h('b', null, p.children)), ['one', 'two', null], ['one', 'two', '']],
+      ['asks what they are', once((p) => (typeof p.children === 'string' ? `text ${p.children}` : p.children)),
+        ['one', 'two', a('k')], ['text one', 'text two', 'k1']],
+      ['decides itself to show nothing', once((p) => (p.open ? p.children : null)), [null, 'one', a('k')], ['', '', '']],
+      ['returns them, or another thing', once((p) => p.children ?? 'none'), [a('k'), null, 'one'], ['k1', 'none', 'one']],
+      ['wraps them when there are some', once((p) => (p.children ? h('b', null, '<', p.children, '>') : null)),
+        [null, 'one', null, a('k')], ['', '<one>', '', '<k1>']],
+      ['returns them, and has an effect that reads them', once((p) => {
+        effect(() => void p.children)
+
+        return p.children
+      }), ['one', 'two', a('k')], ['one', 'two', 'k1']],
+      ['returns them out of a computed', once((p) => computed(() => p.children)()), ['one', 'two', null], ['one', 'two', '']],
+      ['provides, and returns them or another thing', once((p) => {
+        provide(Context, 1)
+
+        return p.children ?? 'none'
+      }), ['one', null, 'two'], ['one', 'none', 'two']],
+      ['provides, and decides to show nothing', once((p) => {
+        const { children } = p
+        provide(Context, 1)
+
+        return p.open ? children : null
+      }), [null, 'one', a('k')], ['', '', '']],
+      ['decides it after a look at them', once((p) => {
+        const { children } = p
+
+        return p.open ? children : null
+      }), [null, 'one', null], ['', '', '']],
+    ])('a component that %s', async (_what, Once, contents, texts) => {
+      const seen: (string | null)[] = []
+      await show(contents.map((children) => () => div(h(Once, { children }))), () => seen.push(page.el.textContent))
+      expect(seen).toEqual(texts)
+    })
+
+    it('a callback that reads its children does not start it again', async () => {
+      const read: unknown[] = []
+      const Reads = once((p) => {
+        onMount(() => void read.push(p.children))
+
+        return h('b', null, 'x')
+      })
+      await show(['one', 'two'].map((children) => () => div(h(Reads, { children }))))
+      expect(read).toEqual(['one'])
+    })
+
+    it('a provider is set up once, whatever it is given', async () => {
+      setups = 0
+      const contents = [null, 'one', a('k'), undefined, [a('k', 'k')], 2, false, a('k')]
+      const seen: (string | null)[] = []
+      await show(contents.map((children) => () => div(h(Provider, { children }))), () => seen.push(page.el.textContent))
+      expect(seen).toEqual(['', 'one', 'k1', '', 'k2', '2', '', 'k3'])
+      expect(setups).toBe(1)
+    })
+
+    it('a provider is the same one with and without the prop children', async () => {
+      setups = 0
+      const seen: (string | null)[] = []
+      await show([{}, { children: a('k') }, {}, { children: () => 'one' }, { children: () => 'two' }, {}]
+        .map((props) => () => div(h(Provider, props))), () => seen.push(page.el.textContent))
+      expect(seen).toEqual(['', 'k1', '', 'one', 'two', ''])
+      expect(setups).toBe(1)
+    })
+
+    it('a component that is no provider follows a prop children that goes away', async () => {
+      const Plain = once((p) => p.children ?? null)
+      const seen: (string | null)[] = []
+      await show([{ children: a('k') }, {}, { children: 'one' }].map((props) => () => div(h(Plain, props))), () =>
+        seen.push(page.el.textContent))
+      expect(seen).toEqual(['k1', '', 'one'])
+    })
+
+    it.each<[string, () => VNodeChild, () => VNodeChild, string[]]>([
+      ['a text, then another', () => 'one', () => 'two', ['one', 'two']],
+      ['nothing, then an element', () => null, () => a('k'), ['', 'k1']],
+    ])('a provider on a page of the server goes on: %s', async (_what, before, after, texts) => {
+      let set!: Setter<boolean>
+      const App = () => {
+        const [changed, setChanged] = useState(false)
+        set = setChanged
+
+        return div(h(Provider, { children: changed ? after() : before() }), 'z')
+      }
+      const seen: (string | null)[] = []
+      page.el.innerHTML = await renderToString(h(App))
+      const node = page.el.querySelector('div')
+      setups = 0
+      await act(() => void hydrate(page.el, h(App)))
+      seen.push(page.el.textContent)
+      await act(() => set(true))
+      seen.push(page.el.textContent)
+      expect(seen).toEqual(texts.map((text) => `${text}z`))
+      expect(page.el.querySelector('div')).toBe(node)
+      expect(setups).toBe(1)
+    })
+
+    it.each<[string, (...children: VNodeChild[]) => VNodeChild]>([
+      ['a provider', (...children) => h(Provider, {}, ...children)],
+      ['a provider in a provider', (...children) => h(Provider, {}, h(Provider, {}, ...children))],
+      ['a provider in a portal', (...children) => createPortal(h(Provider, {}, ...children), target)],
+    ])('what stays below %s keeps its state', async (_what, below) => {
+      target.textContent = ''
+      const text = () => page.el.textContent! + target.textContent
+      let seen: string[] = []
+      const run = async (views: (() => VNodeChild)[]) => {
+        page.log = []
+        page.ids = 0
+        seen = []
+        const tree = await show(views.map((view) => () => div(view())), () => seen.push(text()))
+        const log = page.log.join(' ')
+        await act(() => tree.unmount())
+
+        return log
+      }
+      expect(await run([1, 2, 3].map((n) => () => below(a(`n${n}`))))).toBe('+n11 | |')
+      expect(seen).toEqual(['n11', 'n21', 'n31'])
+      expect(await run([false, true, false].map((open) => () => below(a('c'), open && a('m'))))).toBe('+c1 | +m2 | -m2')
+      expect(seen).toEqual(['c1', 'c1m2', 'c1'])
+      const list = (keys: string) => () => below([...keys].map((key) => a(key, key)))
+      expect(await run([list('xyz'), list('zxy'), list('y')])).toBe('+x1 +y2 +z3 | | -z3 -x1')
+      expect(seen).toEqual(['x1y2z3', 'z3x1y2', 'y2'])
+    })
+
+    it('stays when it follows its children, also when it looked at them once', async () => {
+      const nodes: (Element | null)[] = []
+      await show(['one', 'two', null].map((text) => () => div(h(Peeks, { children: text }))), () => {
+        nodes.push(page.el.querySelector('b'))
+      })
+      expect(areSame(nodes as Element[], [nodes[0]!, nodes[0]!, nodes[0]!])).toBe(true)
     })
 
     it('new props reach it', async () => {

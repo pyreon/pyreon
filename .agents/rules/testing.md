@@ -118,6 +118,10 @@ Mandatory for every regression test:
 
 If step 3 passes, the test is not load-bearing (for example, a minifier can fold dead code regardless of the gate under test). Record the result in the PR description: "Bisect-verified: reverted to broken, test failed with `<error>`, restored, test passed."
 
+### A changed plugin and Vitest's module cache
+
+Vitest keeps compiled files in `node_modules/.vitest-cache`. The key holds the file, the resolve options, the text of the config file and the NAMES of the plugins. It does not hold a plugin's code, its options or environment variables. `defineNodeConfig` therefore turns the cache off (`test.fsModuleCache: false`) for a config with `overrides.plugins`; browser tests do not use it. A red proof that switches a plugin by an environment variable needs the cache off as well: in a config that does not come from `defineNodeConfig`, or that turns the cache on, pass `--no-fsModuleCache`. Otherwise the second run can serve the output of the first.
+
 ### Route sweeps need independent budgets
 
 Parameterize direct-route boot checks as one test per navigation destination. A loop over every cold route shares one test timeout; longer per-navigation timeouts and retry backoffs cannot extend it. Use the real navigation list, fresh pages, the hydration barrier and visible route content before checking captured page errors. Keep client-side navigation contracts in their own interaction tests. Reference: `e2e/fundamentals/playground.spec.ts`.

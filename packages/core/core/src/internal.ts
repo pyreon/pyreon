@@ -53,6 +53,7 @@ export { type PortalHost, PortalSymbol, type PortalVNodeProps, type PortalWrappe
 export { _copyProp, _liveAttr, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
 export { _createVNode } from './h'
 export { _entered, _notCounted, _placeCount } from './place-count'
+export { _isShowingChildren, _showsChildren } from './shows-children'
 export { _setSuspenseHydrating, _suspenseHydrating } from './suspense'
 export {
   isElementReplacingProp,

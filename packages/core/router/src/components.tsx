@@ -12,7 +12,7 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
-import { _appComponent, _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
+import { _appComponent, _readServerFallback, _showsChildren, createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
@@ -1079,7 +1079,7 @@ function isSegmentPrefix(current: string, target: string): boolean {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _RouterProvider = /* @__PURE__ */ nativeCompat(RouterProvider)
+const _RouterProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(RouterProvider))
 export { _RouterProvider as RouterProvider }
 // ASSIGNMENT + /* @__PURE__ */ form (not a bare statement): inside a built
 // lib's shared chunk a bare `nativeCompat(X)` call is an unremovable side

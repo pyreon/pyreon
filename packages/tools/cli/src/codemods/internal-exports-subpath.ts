@@ -143,7 +143,6 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
     from: '@pyreon/vite-plugin',
     to: '@pyreon/vite-plugin/internal',
     names: [
-      '_collectImportedNames',
       '_compatAliasTable',
       '_computeLineStarts',
       '_getCompatTarget',
@@ -151,9 +150,6 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
       '_isPyreonWorkspaceFile',
       '_isTruthyEnv',
       '_isUnaliasedFrameworkImport',
-      '_maskComments',
-      '_maskCommentsAndStrings',
-      '_maskStringsAndComments',
       '_offsetToLineCol',
       '_requestUrlFromTarget',
       '_unaliasedImportWarning',

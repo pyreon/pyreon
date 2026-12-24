@@ -18,7 +18,7 @@ type Handler = (req: Request) => Promise<Response>
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const visitor = () => currentRequest()?.headers.get('x-visitor') ?? 'nobody'
-const show = (text: () => string) => () => h('p', null, `[${text()}]`)
+const show = (text: () => string) => () => h('p', null, `«${text()}»`)
 
 const later = (text: () => string) => () =>
   h(
@@ -27,7 +27,7 @@ const later = (text: () => string) => () =>
     h((async () => {
       await sleep(1)
 
-      return h('p', null, `[${text()}]`)
+      return h('p', null, `«${text()}»`)
     }) as never, null),
   )
 
@@ -125,7 +125,7 @@ async function visit(server: Handler, path: string, name: string, headers: Recor
   const res = await server(new Request(`http://x${path}`, { headers: { 'x-visitor': name, ...headers } }))
   const text = (await res.text()).replace(/<!--.*?-->/g, '')
 
-  return { shown: /\[(.*?)\]/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') ?? '' }
+  return { shown: /«(.*?)»/.exec(text)?.[1], cache: res.headers.get('x-isr-cache'), policy: res.headers.get('cache-control') ?? '' }
 }
 
 let warn: ReturnType<typeof vi.spyOn>
@@ -177,7 +177,7 @@ describe('what a cache makes of an answer it cannot place', () => {
 
   it('stores what a function without a handler answers, as it says', async () => {
     const { held, store } = memory()
-    const feed = createISRHandler(async () => new Response('[feed]', { headers: { 'content-type': 'text/html' } }), { revalidate: 60, store })
+    const feed = createISRHandler(async () => new Response('«feed»', { headers: { 'content-type': 'text/html' } }), { revalidate: 60, store })
 
     expect((await visit(feed, '/feed', 'ann')).cache).toBe('MISS')
     expect((await visit(feed, '/feed', 'ben')).cache).toBe('HIT')
@@ -386,7 +386,7 @@ describe('a compressed page', () => {
     for (let i = 0; i < 2; i++) {
       const res = await server(new Request('http://x/all/early/1', { headers: { 'accept-encoding': 'gzip' } }))
       expect([res.headers.get('x-isr-cache'), res.headers.get('content-encoding')]).toEqual(['BYPASS', 'gzip'])
-      expect((await gunzip(await res.arrayBuffer())).replace(/<!--.*?-->/g, '')).toContain('[same]')
+      expect((await gunzip(await res.arrayBuffer())).replace(/<!--.*?-->/g, '')).toContain('«same»')
     }
     expect(held.size).toBe(0)
     expect(warn.mock.calls.filter(([text]) => String(text).includes('returns compressed pages'))).toHaveLength(1)

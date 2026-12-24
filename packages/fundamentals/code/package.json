@@ -13,7 +13,10 @@
     "directory": "packages/fundamentals/code"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/languages-all.ts",
+    "./lib/languages-all.js"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",

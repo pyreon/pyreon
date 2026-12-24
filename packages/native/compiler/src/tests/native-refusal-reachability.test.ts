@@ -311,3 +311,22 @@ describe('a function the router calls by name', () => {
     }
   })
 })
+
+// A component's own name hides the file's, so reading it does not reach a helper of that name that cannot lower.
+describe('a name of the component that the file has too', () => {
+  const file = (body: string, more = ''): Record<string, string> => ({ 'src/App.tsx': `${HTTP}import { computed } from '@pyreon/reactivity'\n${REFUSED_HOOK}\n${more}\n${body}\n` })
+  const OWN: Record<string, string> = {
+    'a signal': "export function App() { const track = signal('a'); return <Stack><Text>{track()}</Text></Stack> }",
+    'a computed': "export function App() { const word = signal('a'); const track = computed(() => word() + '!'); return <Stack><Text>{track()}</Text></Stack> }",
+    'a prop': 'export function App({ track }: { track: string }) { return <Stack><Text>{track}</Text></Stack> }',
+  }
+
+  it.each(Object.entries(OWN))('%s: the app builds, and the helper is left out', (_, body) => {
+    for (const target of TARGETS) expect(expectBuilds(file(body), target).warnings.join('\n'), target).toContain('`track` is left out of the')
+  })
+
+  it.each(Object.entries(OWN))('%s: another component that calls the helper is refused', (_, body) => {
+    const reader = 'function Reader() { return <Text>{String(track())}</Text> }'
+    for (const target of TARGETS) expectRefused(file(body, reader), target, /`useQuery\(…\)` is called in `track`, a plain function/)
+  })
+})

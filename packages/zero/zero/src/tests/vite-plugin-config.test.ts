@@ -60,9 +60,7 @@ describe('zero vite-plugin config', () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const project = mkdtempSync(join(tmpdir(), 'pyreon-zero-root-'))
     const installed = join(project, 'node_modules/@pyreon')
-    const server = join(installed, 'zero/node_modules/@pyreon/server')
-    mkdirSync(server, { recursive: true })
-    mkdirSync(join(installed, 'runtime-server'))
+    mkdirSync(join(installed, 'runtime-server'), { recursive: true })
     const root = join(project, 'apps/site')
     // The app has packages of its own, one of them also further up.
     for (const name of ['charts', 'zero']) {
@@ -74,10 +72,6 @@ describe('zero vite-plugin config', () => {
       '@pyreon/charts',
       '@pyreon/runtime-server',
       '@pyreon/zero',
-    ])
-    expect(config.resolve.alias.map((alias: { replacement: string }) => alias.replacement)).toEqual([
-      join(installed, 'runtime-server'),
-      server,
     ])
   })
 

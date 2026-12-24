@@ -1,5 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { nativeCompat, onMount, provide } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import type { PersistQueryClientOptions } from '@tanstack/query-persist-client-core'
@@ -115,5 +116,5 @@ function PersistQueryClientProvider(props: PersistQueryClientProviderProps): VNo
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _PersistQueryClientProvider = /* @__PURE__ */ nativeCompat(PersistQueryClientProvider)
+const _PersistQueryClientProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(PersistQueryClientProvider))
 export { _PersistQueryClientProvider as PersistQueryClientProvider }

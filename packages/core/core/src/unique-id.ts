@@ -4,6 +4,7 @@
 // `check-import-budgets`).
 import { nativeCompat } from './compat-marker'
 import { createContext, provide, useContext } from './context'
+import { _showsChildren } from './shows-children'
 import type { VNodeChild } from './types'
 
 // ─── Unique ID ───────────────────────────────────────────────────────────────
@@ -98,7 +99,7 @@ export function _inStillIsland(): boolean {
 }
 
 /** Gives a Portal's content an id namespace of its own (the server renders no Portal content to agree with). */
-export const _PortalIds = /* @__PURE__ */ nativeCompat(function PortalIds(props: { children?: VNodeChild }): VNodeChild {
+export const _PortalIds = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(function PortalIds(props: { children?: VNodeChild }): VNodeChild {
   provide(IdScopeContext, { prefix: `pyreon-p${++_portals}-`, n: 0, islands: 0 })
   return props.children ?? null
-})
+}))

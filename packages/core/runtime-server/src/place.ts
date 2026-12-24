@@ -57,7 +57,6 @@ function blanksOf(html: string): number {
 }
 
 const START = '<!--$pas'
-const END = '-->'
 
 /**
  * The number of a place that nobody kept, which stays lost whatever is added.
@@ -79,7 +78,7 @@ export function asyncStart(entered: number): string {
     )
   }
 
-  return `${START}${entered === 0 ? '' : entered}${END}`
+  return `${START}${entered === 0 ? '' : entered}-->`
 }
 
 /** `html` that was rendered on its own, behind `entered` components at the same place. */
@@ -88,7 +87,7 @@ export function behind(html: string, entered: number): string {
   const at = blanksOf(html)
   if (!html.startsWith(START, at)) return html
   const from = at + START.length
-  const to = html.indexOf(END, from)
+  const to = html.indexOf('-->', from)
 
-  return html.slice(0, at) + asyncStart(Number(html.slice(from, to)) + entered) + html.slice(to + END.length)
+  return html.slice(0, at) + asyncStart(Number(html.slice(from, to)) + entered) + html.slice(to + 3)
 }

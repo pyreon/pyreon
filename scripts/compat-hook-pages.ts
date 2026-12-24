@@ -66,14 +66,14 @@ export function hookPages(compat: HookCompat): Record<string, string> {
     'hooks/index.tsx': part('page')
       .replace(/^import .*\n/, `${from}\nimport { Link } from '@pyreon/zero/link'\n`)
       .replace(`  ${state}\n`, `  ${state}\n  ${mounted}\n`)
-      .replace(`    ${button('page')}\n`, `    <div>\n      ${button('page').replace(/\n/g, '\n  ')}\n      <Link href="/hooks/slow">slow</Link>\n    </div>\n`),
+      .replace(`    ${button('page')}\n`, `    <div>\n      ${button('page').replace(/\n/g, '\n  ')}\n      <Link href="/hooks/slow">slow</Link>\n      <Link href="/hooks/broken">broken</Link>\n    </div>\n`),
     'hooks/_error.tsx': part('error'),
     'hooks/_loading.tsx': part('loading'),
     'hooks/_404.tsx': part('missing'),
     'hooks/broken.tsx':
       "export const loader = async () => {\n  throw new Error('no data')\n}\n\nexport default function Broken() {\n  return <p>never</p>\n}\n",
-    'hooks/slow.tsx':
-      "export const loader = async () => {\n  await new Promise((resolve) => setTimeout(resolve, 600))\n\n  return 'data'\n}\n\nexport default function Slow() {\n  return <p id=\"slow\">slow is here</p>\n}\n",
+    // No loader: while one runs, the page before stays. The loading page is for the code, which the test holds back.
+    'hooks/slow.tsx': 'export default function Slow() {\n  return <p id="slow">slow is here</p>\n}\n',
   }
 }
 

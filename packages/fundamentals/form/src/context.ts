@@ -1,5 +1,6 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import type { FormState } from './types'
 
 const FormContext = createContext<FormState<Record<string, unknown>> | null>(null)
@@ -38,7 +39,7 @@ function FormProvider<TValues extends Record<string, unknown>>(
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _FormProvider = /* @__PURE__ */ nativeCompat(FormProvider)
+const _FormProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(FormProvider))
 export { _FormProvider as FormProvider }
 /**
  * Access the form instance from the nearest `FormProvider`.

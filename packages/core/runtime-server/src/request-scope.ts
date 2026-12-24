@@ -98,11 +98,11 @@ export interface RequestScopeImpl {
 
 /**
  * Where the renderer installs the implementation: REGISTRY-keyed on
- * `globalThis`, not a module variable. A server bundle can load this module
- * twice (zero's build aliases `@pyreon/runtime-server` to a path, so the
- * renderer's `./request-scope` and the `./internal` subpath other packages
- * import resolve to two module ids): with a module variable, the copy that
- * server entries call would never see the implementation.
+ * `globalThis`, not a module variable. A server can load this module twice, the
+ * renderer from one copy of the package and the `./internal` subpath that other
+ * packages import from another (`lib` and `src`, or two installed versions): with
+ * a module variable, the copy that server entries call would never see the
+ * implementation.
  */
 const IMPL: unique symbol = Symbol.for('pyreon.request.scopeImpl') as never
 

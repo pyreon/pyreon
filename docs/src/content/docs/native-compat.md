@@ -30,7 +30,7 @@ export const Likes = nativeCompat((props: { label: string }) => (
 
 Three things are different from a component in a normal Pyreon app:
 
-1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle. In Vue, Solid and Svelte mode it still starts over when a component of that framework around it renders again, so keep state that has to last outside of it, like `likes` here.
+1. **`nativeCompat` around the component.** It tells the layer to run the component the Pyreon way: once, with its own lifecycle. In React and Preact mode it starts over when it reads `props.children` once and they change from or to a text, a number or nothing. Read them in a function to keep its state: `{() => props.children}`. In Vue, Solid and Svelte mode it still starts over when a component of that framework around it renders again, so keep state that has to last outside of it, like `likes` here.
 2. **Each read in the JSX is a function**, `{() => likes()}`. In a normal app the Pyreon compiler adds the function for you. In a compat app the layer handles the JSX, and a plain `{likes()}` is read only once.
 3. **The first line** tells TypeScript that the JSX in this file is Pyreon's.
 
@@ -49,7 +49,7 @@ export const ThemeProvider = nativeCompat(
   (props: { mode: 'light' | 'dark'; children?: VNodeChild }) => {
     provide(ThemeContext, props.mode)
 
-    return props.children
+    return () => props.children
   },
 )
 

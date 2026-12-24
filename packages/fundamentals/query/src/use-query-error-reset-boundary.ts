@@ -1,5 +1,6 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { _useHookClient } from './query-client'
 
 // ─── Context ────────────────────────────────────────────────────────────────
@@ -58,7 +59,7 @@ function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNode {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _QueryErrorResetBoundary = /* @__PURE__ */ nativeCompat(QueryErrorResetBoundary)
+const _QueryErrorResetBoundary = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(QueryErrorResetBoundary))
 export { _QueryErrorResetBoundary as QueryErrorResetBoundary }
 // ─── useQueryErrorResetBoundary ──────────────────────────────────────────────
 

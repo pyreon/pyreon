@@ -26,13 +26,22 @@ export interface RenderSlot {
   live(): boolean
 }
 
-let reader: () => RenderSlot | undefined = () => undefined
+type Reader = () => RenderSlot | undefined
+
+/**
+ * Also on `globalThis`, like the state in `request-scope.ts`: a server can hold
+ * this module twice, and the copy that `./internal` gives has no renderer.
+ */
+const READER: unique symbol = Symbol.for('pyreon.request.renderPosition') as never
+const shared = globalThis as { [READER]?: Reader }
+let reader: Reader | undefined
 
 export function _renderPosition(): RenderSlot | undefined {
-  return reader()
+  return (reader ?? shared[READER])?.()
 }
 
 /** @internal Installed once by the renderer, which owns the request context. */
-export function _setRenderPositionReader(read: () => RenderSlot | undefined): void {
+export function _setRenderPositionReader(read: Reader): void {
   reader = read
+  shared[READER] = read
 }

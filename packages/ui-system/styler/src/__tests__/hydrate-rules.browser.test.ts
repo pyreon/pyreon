@@ -2,7 +2,7 @@
 // writes only what is new, whatever block a rule is in: `@layer`, `@media`, both.
 // A streamed page has them in several tags, in front of the one of the styler.
 // In Chromium, because happy-dom has no `@layer`.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSheet, type StyleSheet, type StyleSheetOptions } from '../sheet'
 
 const ORDER = '@layer elements, rocketstyle, instance;'
@@ -239,9 +239,11 @@ describe.each(['in one tag', 'of a stream'] as const)('the rules of a server pag
     expect(rules()).toEqual([ORDER, ...before])
   })
 
-  it('an @import of the server page stays, once', () => {
+  it('an @import of the server page stays, once', async () => {
     const css = '@import url("data:text/css,.far{top: 1px;}"); .near{top: 2px;}'
     serve((server) => server.insertGlobal(css, true))
+    // Firefox gives a tag its `sheet` when the import is there. A script of the page waits for that too.
+    await vi.waitFor(() => expect([...tags()].filter((tag) => !tag.sheet)).toEqual([]))
     const before = rules()
     expect(before).toEqual([expect.stringMatching(/^@import/), '.near { top: 2px; }'])
     own = createSheet()

@@ -12,10 +12,9 @@
  * wrong one.
  */
 import { type CallExpression, type Program, Visitor } from 'oxc-parser'
-import { langOf } from './ast-rewrite'
-import { parseOxc } from './oxc-parse'
+import { _computeLineStarts, _offsetToLineCol } from './line-col'
+import type { ModuleSyntax } from './module-syntax'
 import type { TextEdit } from './source-map-chain'
-import { _computeLineStarts, _maskComments, _offsetToLineCol } from './source-scan'
 
 /** The `const` / `let` declarator whose initializer starts with a call. */
 interface Binding {
@@ -36,7 +35,6 @@ export interface ReactiveCall {
   readonly argsStart: number
   /** At the closing paren. */
   readonly argsEnd: number
-  readonly hasTypeArguments: boolean
   /** Exactly one argument, and not a spread: an options argument may follow it. */
   readonly takesOptions: boolean
   readonly trailingComma: boolean
@@ -62,16 +60,12 @@ const NONE: ReactiveCalls = { calls: [], importsSignal: false }
  */
 const CALL_TEXT_RE = /(?<![\w$.])(?:signal|computed|effect)\s*[(</]/
 
-/** Read the reactive calls of `code`, in source order. */
-export function readReactiveCalls(code: string, moduleId: string): ReactiveCalls {
+/** Read the reactive calls of a module, in source order. */
+export function readReactiveCalls(module: ModuleSyntax): ReactiveCalls {
+  const { code } = module
   if (!CALL_TEXT_RE.test(code)) return NONE
-  const file = moduleId.split('?')[0]!
-  // A `.pyreon` module is TSX to the compiler, and its types are still there.
-  const lang = file.endsWith('.pyreon') ? 'tsx' : langOf(file)
-  // oxc reports a syntax error in `errors` rather than throwing.
-  const parsed = parseOxc(file, code, { sourceType: 'module', lang })
-  if (parsed.errors.length > 0) return NONE
-  const { program } = parsed
+  const { program } = module
+  if (!program) return NONE
 
   const moduleScope = moduleScopeDeclarations(program)
   /** By the start of the initializer, which is the start of a call it begins with. */
@@ -115,9 +109,8 @@ function describeCall(
 ): ReactiveCall {
   const args = node.arguments
   const argsEnd = node.end - 1
-  // Outside the arguments a call holds only punctuation and comments.
   const beforeArgs = (node.typeArguments ?? node.callee).end
-  const paren = _maskComments(code.slice(beforeArgs, args[0]?.start ?? node.end)).indexOf('(')
+  const paren = punctuation(code.slice(beforeArgs, args[0]?.start ?? node.end)).indexOf('(')
   const last = args.at(-1)
 
   return {
@@ -125,11 +118,15 @@ function describeCall(
     start: node.start,
     argsStart: beforeArgs + paren + 1,
     argsEnd,
-    hasTypeArguments: !!node.typeArguments,
     takesOptions: args.length === 1 && args[0]!.type !== 'SpreadElement',
-    trailingComma: last !== undefined && _maskComments(code.slice(last.end, argsEnd)).includes(','),
+    trailingComma: last !== undefined && punctuation(code.slice(last.end, argsEnd)).includes(','),
     binding,
   }
+}
+
+/** The text between two parts of a call, which is punctuation and comments, with the comments blanked. */
+function punctuation(gap: string): string {
+  return gap.replace(/\/\*[^]*?(?:\*\/|$)|\/\/.*/g, (comment) => ' '.repeat(comment.length))
 }
 
 /** The starts of the declarations that are statements of the module itself. */
@@ -223,7 +220,7 @@ export function signalNameEdits(
   let lineStarts: number[] | undefined
   const edits: TextEdit[] = []
   for (const call of calls) {
-    if (!call.takesOptions || call.hasTypeArguments) continue
+    if (!call.takesOptions) continue
     const binding = call.binding?.plain ? call.binding : undefined
     if (!binding && call.callee !== 'effect') continue
     lineStarts ??= _computeLineStarts(code)

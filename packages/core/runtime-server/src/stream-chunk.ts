@@ -9,7 +9,8 @@
  */
 import type { renderToStream, RenderToStreamOptions } from './index'
 
-const TEXT = Symbol('pyreon.stream.text')
+/** From the registry, like the state in `request-scope.ts`: a server can hold this module twice. */
+const TEXT: unique symbol = Symbol.for('pyreon.stream.text') as never
 
 interface ChunkOptions extends RenderToStreamOptions {
   [TEXT]?: true

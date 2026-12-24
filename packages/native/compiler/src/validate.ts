@@ -23,7 +23,7 @@ import { compileKotlinViaDaemon } from './kotlin-daemon'
 import { KOTLIN_COMPOSE_STUBS } from './kotlin-stubs'
 import { SWIFT_UI_STUBS } from './swift-stubs'
 import { execSwiftToolSync, spawnSwiftToolSync } from './swift-tool'
-import { kotlinAugmentation, swiftAugmentation, type ValidateOptions } from './stub-augmentation'
+import { kotlinAugmentation, observationImport, swiftAugmentation, usesObservable, type ValidateOptions } from './stub-augmentation'
 import {
   readToolProbe,
   withVerdictCache,
@@ -850,6 +850,23 @@ function readIfPresent(p: string): string | undefined {
   }
 }
 
+/** The answer when one of `texts` uses `@Observable` and this toolchain does not have it. */
+function _missingObservation(texts: readonly string[]): ValidationResult | undefined {
+  if (!texts.some(usesObservable) || isObservationAvailable()) return undefined
+  if (_observationProbeFailure?.transient === true) return _observationProbeFailure
+  if (process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1')
+    return {
+      ok: false,
+      error: `[Pyreon] Observation is required for this source. Install a Swift 5.9+ toolchain with Observation and retry native validation. ${_observationProbeFailure?.error ?? ''}`,
+    }
+
+  return {
+    ok: true,
+    skipped: true,
+    skipReason: 'Observation module unavailable on this toolchain',
+  }
+}
+
 export function validateSwiftWithStubs(
   source: string,
   options?: ValidateOptions,
@@ -895,23 +912,11 @@ export function validateSwiftWithStubs(
   // `@Observable` WITHOUT the import (implicit), so this guarantee is load-bearing
   // only on a toolchain that strips the implicit Observation (the Linux CI gate) —
   // the local bisect target is the PyreonStoreProtocol/PyreonModelProtocol stubs.
-  const usesObservable = /@Observable\b/.test(stripped)
-  if (usesObservable && !isObservationAvailable()) {
-    if (_observationProbeFailure?.transient === true) return _observationProbeFailure
-    if (process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1')
-      return {
-        ok: false,
-        error: `[Pyreon] Observation is required for this source. Install a Swift 5.9+ toolchain with Observation and retry native validation. ${_observationProbeFailure?.error ?? ''}`,
-      }
-
-    return {
-      ok: true,
-      skipped: true,
-      skipReason: 'Observation module unavailable on this toolchain',
-    }
-  }
-  const observation =
-    usesObservable && !/^import Observation\s*$/m.test(stripped) ? 'import Observation\n' : ''
+  // The stub text of a plugin can use the macro too, in a file of its own (`swiftAugmentation`).
+  const augmentation = swiftAugmentation(options, stripped)
+  const observationMissing = _missingObservation([stripped, augmentation])
+  if (observationMissing !== undefined) return observationMissing
+  const observation = observationImport(stripped)
 
   // A component the emit declares with the SAME name as a stubbed SwiftUI type
   // (e.g. a user component `Toggle`) SHADOWS that symbol in a real multi-module
@@ -921,8 +926,7 @@ export function validateSwiftWithStubs(
   const runtimeMissing = _missingSwiftRuntime(stripped, _swiftRuntimeSourcesDir())
   if (runtimeMissing !== undefined) return runtimeMissing
   const stub =
-    shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), stripped) +
-    swiftAugmentation(options, stripped)
+    shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), stripped) + augmentation
 
   // Everything above transformed the source; `stub` and `inputText` ARE the
   // bytes swiftc will see. Keying on them means every transform — import
@@ -998,32 +1002,15 @@ export function validateSwiftFilesWithStubs(
     return { ok: true, skipped: true, skipReason: 'swiftc not on PATH' }
   }
   const stripped = sources.map((src) => src.replace(SWIFT_STUBBED_IMPORTS, ''))
-  const usesObservable = stripped.some((s) => /@Observable\b/.test(s))
-  if (usesObservable && !isObservationAvailable()) {
-    if (_observationProbeFailure?.transient === true) return _observationProbeFailure
-    if (process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1')
-      return {
-        ok: false,
-        error: `[Pyreon] Observation is required for this source. Install a Swift 5.9+ toolchain with Observation and retry native validation. ${_observationProbeFailure?.error ?? ''}`,
-      }
-
-    return {
-      ok: true,
-      skipped: true,
-      skipReason: 'Observation module unavailable on this toolchain',
-    }
-  }
   const all = stripped.join('\n')
+  const augmentation = swiftAugmentation(options, all)
+  const observationMissing = _missingObservation([...stripped, augmentation])
+  if (observationMissing !== undefined) return observationMissing
   const runtimeMissing = _missingSwiftRuntime(all, _swiftRuntimeSourcesDir())
   if (runtimeMissing !== undefined) return runtimeMissing
   const stub =
-    shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), all) + swiftAugmentation(options, all)
-  const inputs = stripped.map((s) => {
-    const observation =
-      /@Observable\b/.test(s) && !/^import Observation\s*$/m.test(s) ? 'import Observation\n' : ''
-
-    return _swiftInputPrelude(s, observation) + s
-  })
+    shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), all) + augmentation
+  const inputs = stripped.map((s) => _swiftInputPrelude(s, observationImport(s)) + s)
 
   return withVerdictCache(
     'swift-stubs-module' satisfies ValidateKind,

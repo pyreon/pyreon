@@ -2,7 +2,7 @@
 /**
  * Published declarations must be consumable, strictly, out of the box.
  *
- * Three checks over every published package's built `lib/`:
+ * Four checks over every published package's built `lib/`:
  *
  * 1. DECLARED IMPORTS — every package a `.d.ts` imports must be one the package
  *    declares (dependency or peer).
@@ -11,6 +11,8 @@
  * 3. DECLARED MODULES — an entry that only declares modules for the app, such as
  *    `@pyreon/zero/image-types`, does so. A small app references each one by its
  *    package name and imports what it declares; the import must have a type.
+ * 4. JSX — for every package with a `./jsx-runtime`, a small app writes elements
+ *    and components: the right ones compile, the wrong ones are errors.
  *
  * Both failures are invisible to a normal consumer, which is the point. The
  * `@pyreon/typescript` preset (like most) sets `skipLibCheck: true`, and under it
@@ -43,6 +45,14 @@
  * declaration that it writes with `export {}`, so 0.59.0 shipped `image-types`
  * and `font-types` without effect, and check 2 is content with such a file. The
  * fix is a hand-written `.d.ts` that `exports` names directly as a string.
+ *
+ * Check 4 in detail: TypeScript looks at `ElementType` and `LibraryManagedAttributes`
+ * in the namespace `JSX` without following an export. The build turns a module that is
+ * exported as the namespace into `declare namespace x { export { ElementType, … } }`.
+ * With that TypeScript 6 crashes on the first element of an app ("Cannot read
+ * properties of undefined"), and every version ignores the defaults of a class. The
+ * declaration itself is valid, so check 2 is content with it, and so are the tests
+ * of the package, which read the source.
  *
  * Reads built `lib/` — run after `bun scripts/bootstrap.ts`.
  */
@@ -173,7 +183,7 @@ function endOfBlock(code: string, from: number): number {
 /** An app that references `entry` and imports every module it declares. */
 export function ambientConsumer(entry: string, modules: readonly string[]): string {
   const uses = modules.map((name, i) => {
-    const specifier = name.replace('*', './file')
+    const specifier = name.replaceAll('*', './file')
     // The key is what the error of `tsc` prints.
     const untyped = `{ ${JSON.stringify(`the module ${name} has the type any`)}: true }`
 
@@ -391,7 +401,24 @@ function main(): void {
     process.exit(1)
   }
   console.log(`[check-declarations] ✓ ${ambient.length} entry(s) that declare modules give an app their types.`)
+
+  const runtimes = jsxRuntimes(packages)
+  const jsx = jsxProblems(root, packages, runtimes)
+  if (jsx.length > 0) {
+    console.error('[check-declarations] ✗ JSX does not have its types in an app:\n')
+    for (const p of jsx) console.error(p)
+    console.error(
+      'Fix: declare `ElementType` and `LibraryManagedAttributes` in the namespace itself. As names that the\n' +
+        `namespace only exports, TypeScript crashes on the first and ignores the second. ${NAMESPACE_FIX}`,
+    )
+    process.exit(1)
+  }
+  console.log(`[check-declarations] ✓ ${runtimes.length} JSX runtime(s) give an app the types of its elements.`)
 }
+
+/** How to write a namespace whose names the package exports as well. */
+const NAMESPACE_FIX =
+  'Write a `declare namespace`,\nwhich can hold both: `type ElementType = …`, and `export type { HTMLAttributes }` for a name from outside.'
 
 /** Compile one small app for each entry, with the packages installed by name. */
 export function ambientProblems(
@@ -399,7 +426,79 @@ export function ambientProblems(
   packages: readonly { dir: string; pkg: Manifest }[],
   ambient: readonly AmbientEntry[],
 ): string[] {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-check-ambient-')))
+  // One program for each entry: in a shared one, an entry without effect would
+  // hide behind another that declares the same modules.
+  const apps = ambient.map(({ name, modules }) => ({ name, file: 'app.ts', source: ambientConsumer(name, modules) }))
+
+  return appProblems(root, packages, apps, (lines) => {
+    // A module that is not found is `any` as well: its first error says it all.
+    const notFound = lines.filter((line) => line.includes('error TS2307'))
+
+    return notFound.length > 0 ? notFound : lines
+  })
+}
+
+/** The packages that JSX can be compiled for. */
+export function jsxRuntimes(packages: readonly { pkg: Manifest }[]): string[] {
+  return packages.flatMap(({ pkg }) =>
+    typeof pkg.exports === 'object' && declarationsIn(pkg.exports['./jsx-runtime']).length > 0 ? [pkg.name] : [],
+  )
+}
+
+/** The layers with class components, whose `defaultProps` make a prop optional in JSX. */
+const WITH_CLASSES = new Set(['@pyreon/react-compat', '@pyreon/preact-compat'])
+
+/** An app that writes elements and components in the JSX of `runtime`. `@ts-expect-error` marks what must not compile. */
+export function jsxConsumer(runtime: string, classes = WITH_CLASSES.has(runtime)): string {
+  const lines = [
+    `/** @jsxImportSource ${runtime} */`,
+    ...(classes ? [`import { Component } from '${runtime}'`] : []),
+    'const Card = (props: { title: string }) => <b>{props.title}</b>',
+    'export const right = <div id="a"><Card title="b" /></div>',
+    '// @ts-expect-error -- a prop is missing',
+    'export const missing = <Card />',
+    '// @ts-expect-error -- an element without such an attribute',
+    'export const unknown = <div titel="a" />',
+  ]
+  if (classes) {
+    lines.push(
+      'class Box extends Component<{ title: string; size: number }> {',
+      '  static defaultProps = { size: 1 }',
+      '  render() { return <b>{this.props.title}</b> }',
+      '}',
+      'export const withDefault = <Box title="a" />',
+      '// @ts-expect-error -- a prop without a default is missing',
+      'export const withoutDefault = <Box size={2} />',
+    )
+  }
+
+  return `${lines.join('\n')}\n`
+}
+
+/** Compile a small app in the JSX of each runtime, with the packages installed by name. */
+export function jsxProblems(
+  root: string,
+  packages: readonly { dir: string; pkg: Manifest }[],
+  runtimes: readonly string[],
+): string[] {
+  const apps = runtimes.map((name) => ({ name, file: 'app.tsx', source: jsxConsumer(name) }))
+
+  return appProblems(root, packages, apps, (lines) => {
+    // When TypeScript itself crashes, it prints its own source and a stack.
+    const crash = lines.find((line) => /^\w*Error: /.test(line))
+
+    return crash === undefined ? lines : [`TypeScript crashes: ${crash}`]
+  })
+}
+
+/** Compile one app for each entry of `apps`, with the packages installed by name. `explain` picks the lines to show. */
+function appProblems(
+  root: string,
+  packages: readonly { dir: string; pkg: Manifest }[],
+  apps: readonly { name: string; file: string; source: string }[],
+  explain: (lines: string[]) => string[],
+): string[] {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-check-app-')))
   try {
     for (const { dir: target, pkg } of packages) {
       const link = join(dir, 'node_modules', pkg.name)
@@ -407,20 +506,14 @@ export function ambientProblems(
       symlinkSync(target, link)
     }
 
-    // One program for each entry: in a shared one, an entry without effect would
-    // hide behind another that declares the same modules.
-    return ambient.flatMap(({ name, modules }, i) => {
+    return apps.flatMap(({ name, file, source }, i) => {
       const app = join(dir, `app${i}`)
       mkdirSync(app)
-      writeFileSync(join(app, 'app.ts'), ambientConsumer(name, modules))
-      const { ok, output } = compile(root, app, { files: ['app.ts'], skipLibCheck: true, cwd: app })
+      writeFileSync(join(app, file), source)
+      const { ok, output } = compile(root, app, { files: [file], skipLibCheck: true, cwd: app })
       if (ok) return []
 
-      // A module that is not found is `any` as well: its first error says it all.
-      const lines = output.trimEnd().split('\n')
-      const notFound = lines.filter((line) => line.includes('error TS2307'))
-
-      return [[`  ${name}`, ...(notFound.length > 0 ? notFound : lines).map((line) => `    ${line}`), ''].join('\n')]
+      return [[`  ${name}`, ...explain(output.trimEnd().split('\n')).map((line) => `    ${line}`), ''].join('\n')]
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -436,8 +529,7 @@ export function strictFix(output: string): string {
 
   return (
     `${fix}\n\`${name}\` points at itself, probably only in the built file: the build merges files, and inside a\n` +
-    `\`namespace\` the name hides the type of the same name outside. Export a module as the namespace instead:\n` +
-    "`export type * as JSX from './preact-jsx'`."
+    `\`namespace\` the name hides the type of the same name outside. ${NAMESPACE_FIX}`
   )
 }
 

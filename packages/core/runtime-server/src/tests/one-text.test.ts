@@ -8,6 +8,7 @@ import { For, Fragment, h, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5'
 import { _esc, _escSole, _ssr, _ssrDeferred, _ssrNode, renderToStream, renderToString } from '../index'
+import { oneText } from '../one-text'
 
 async function streamed(page: VNodeChild): Promise<string> {
   let html = ''
@@ -104,5 +105,38 @@ describe.each(Object.keys(RENDER))('%s', (mode) => {
     const text = '<<!--x-->/script><i>'
     const html = await render(h('svg', null, h('title', null, () => 'c', h('script', null, text))))
     expect(html).toBe('<svg><title><!--$-->c<!--/$--><script>&lt;&lt;!--x--&gt;/script&gt;&lt;i&gt;</script></title></svg>')
+  })
+})
+
+describe('the text itself', () => {
+  it.each([
+    ['', ''],
+    ['a', 'a'],
+    ['a<!--$-->b<!--/$-->c', 'abc'],
+    ['a<!---->b', 'ab'],
+    // `<!-->` opens a comment here, it does not close it.
+    ['a<!-->b-->c', 'ac'],
+    ['a<!--->b-->c', 'ac'],
+    ['a<!--x--!>b-->c', 'ac'],
+    ['a<!--b<!--c-->d-->e', 'ad-->e'],
+    ['a<!--\n-->b', 'ab'],
+    // What is left of a tag around a comment stays text.
+    ['<<!--x-->/title>', '&lt;/title>'],
+    ['<<!--x-->!--b-->c', '&lt;!--b-->c'],
+    ['<!<!--x-->--b-->c', '&lt;!--b-->c'],
+    ['a-->b', 'a-->b'],
+    ['a<!--b', 'a&lt;!--b'],
+    ['<!--a-->b<!--c<d', 'b&lt;!--c&lt;d'],
+  ])('%j is %j', (html, text) => {
+    expect(oneText(html)).toBe(text)
+  })
+
+  it('looks for the end of a comment that has none only once', () => {
+    const search = vi.spyOn(String.prototype, 'indexOf')
+    const text = oneText('<!--'.repeat(5000))
+    const searches = search.mock.calls.length
+    search.mockRestore()
+    expect(text).toBe('&lt;!--'.repeat(5000))
+    expect(searches).toBe(2)
   })
 })

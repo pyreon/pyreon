@@ -1,86 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildLpihClientScript, resolveLpihCachePath } from '../lpih-bridge'
 import {
-  _collectImportedNames,
   _getCompatTarget,
   _handleSsrRequest,
   _isPyreonWorkspaceFile,
   _isTruthyEnv,
-  _maskCommentsAndStrings,
-  _maskStringsAndComments,
 } from '../internal'
-
-describe('_collectImportedNames', () => {
-  it('collects named imports', () => {
-    const names = _collectImportedNames(`import { A, B } from 'mod'\n`)
-    expect(names.has('A')).toBe(true)
-    expect(names.has('B')).toBe(true)
-  })
-
-  it('uses the LOCAL name when import has rename (A as B)', () => {
-    const names = _collectImportedNames(`import { A as Local } from 'mod'\n`)
-    expect(names.has('Local')).toBe(true)
-    // The original name is not collected — only the local binding.
-    expect(names.has('A')).toBe(false)
-  })
-
-  it('collects default imports (`import X from "mod"`) — L2064-2066', () => {
-    const names = _collectImportedNames(`import Default from 'mod'\n`)
-    expect(names.has('Default')).toBe(true)
-  })
-
-  it('collects namespace imports (`import * as N from "mod"`) — L2068-2070', () => {
-    const names = _collectImportedNames(`import * as NS from 'mod'\n`)
-    expect(names.has('NS')).toBe(true)
-  })
-
-  it('handles `import type { X }` (TS type-only imports)', () => {
-    const names = _collectImportedNames(`import type { TypeA } from 'mod'\n`)
-    expect(names.has('TypeA')).toBe(true)
-  })
-
-  it('ignores commas / whitespace correctly', () => {
-    const names = _collectImportedNames(
-      `import { A, B as C, D } from 'm'\nimport E from 'n'\nimport * as F from 'o'\n`,
-    )
-    expect([...names].sort()).toEqual(['A', 'C', 'D', 'E', 'F'])
-  })
-
-  it('returns empty Set for code without imports', () => {
-    expect(_collectImportedNames(`const x = 1\nexport function foo() {}\n`).size).toBe(0)
-  })
-
-  it('skips empty specifiers (L2055-2056) — trailing comma in named imports', () => {
-    const names = _collectImportedNames(`import { A, , B } from 'x'\n`)
-    expect(names.has('A')).toBe(true)
-    expect(names.has('B')).toBe(true)
-    expect(names.size).toBe(2)
-  })
-})
-
-describe('_maskCommentsAndStrings — block comment branch (L2025-2029)', () => {
-  it('replaces block comment content with spaces (preserves newlines)', () => {
-    const out = _maskCommentsAndStrings(`const x = /* block\ncomment */ 1`)
-    // The comment positions are space-or-newline-only
-    expect(out).toContain('const x =')
-    expect(out).toContain(' 1')
-    expect(out).not.toContain('block')
-    expect(out).not.toContain('comment')
-  })
-
-  it('replaces line comment content with spaces (L2031-2039)', () => {
-    const out = _maskCommentsAndStrings(`const x = 1 // trailing\nconst y = 2`)
-    expect(out).not.toContain('trailing')
-    expect(out).toContain('const x = 1')
-    expect(out).toContain('const y = 2')
-  })
-
-  it('handles unterminated block comment (stop = n branch)', () => {
-    const out = _maskCommentsAndStrings(`const x = 1 /* never ends`)
-    expect(out).toContain('const x = 1')
-    expect(out).not.toContain('never')
-  })
-})
 
 describe('_isPyreonWorkspaceFile (L347-384)', () => {
   it('returns false for empty path / virtual modules (L351)', () => {
@@ -246,19 +171,6 @@ describe('buildLpihClientScript / resolveLpihCachePath', () => {
     const p = resolveLpihCachePath('/abs/proj')
     expect(p).toContain('.pyreon-lpih.json')
     expect(p).toContain('/abs/proj')
-  })
-})
-
-describe('_maskStringsAndComments (the OTHER mask function, L1607)', () => {
-  it('masks block + line comments + strings', () => {
-    const out = _maskStringsAndComments(
-      `const x = /* block */ 1 // line\nconst y = "str"`,
-    )
-    expect(out).toContain('const x =')
-    expect(out).toContain('const y =')
-    expect(out).not.toContain('block')
-    expect(out).not.toContain('line')
-    expect(out).not.toContain('str')
   })
 })
 

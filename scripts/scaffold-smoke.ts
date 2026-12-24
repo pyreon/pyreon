@@ -42,6 +42,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { writeHookPages } from './compat-hook-pages'
 import { packPublished } from './emulate-published-install'
+import { watchPage } from './page-log'
 import { removeOnExit } from './remove-on-exit'
 import { type SmokeBackend, startDashboardBackend } from './scaffold-smoke-dashboard'
 
@@ -550,11 +551,12 @@ async function assertCounterHydrates(url: string): Promise<void> {
   }
   try {
     const page = await browser.newPage()
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(String(e)))
-    await page.goto(url)
+    const log = watchPage(page)
+    const answer = await page.goto(url)
     // `startClient` marks the container once handlers are attached.
-    await page.waitForSelector('[data-pyreon-hydrated]', { timeout: 15_000 })
+    await page.waitForSelector('[data-pyreon-hydrated]', { timeout: 15_000 }).catch(async (cause: unknown) => {
+      throw new Error(`${url} did not hydrate: ${cause}\n${await log.describe(answer)}`, { cause })
+    })
     const display = page.locator('.counter-display')
     const before = (await display.textContent())?.trim()
     await page.getByRole('button', { name: '+', exact: true }).click()
@@ -567,7 +569,7 @@ async function assertCounterHydrates(url: string): Promise<void> {
     if (before !== '0' || after !== '1') {
       throw new Error(`counter did not increment after hydration: "${before}" → "${after}"`)
     }
-    if (errors.length > 0) throw new Error(`page errors during hydration:\n${errors.join('\n')}`)
+    if (log.errors.length > 0) throw new Error(`page errors during hydration:\n${log.errors.join('\n')}`)
   } finally {
     await browser.close()
   }
@@ -1053,7 +1055,6 @@ async function runCell(cell: Cell, opts: { keep: boolean; typescriptLatest: bool
   try {
     console.log(`\n──── ${cell.name} ─────────────────────────────────────────`)
     runScaffolder(cell, parentDir)
-    if (cell.compatRuntime && cell.compat) writeHookPages(projectDir, cell.compat)
     if (cell.npmTypeScript) {
       // The number, not the tag: beside a peer range that excludes it, npm quietly installs an older version for `latest`.
       const version = opts.typescriptLatest
@@ -1064,6 +1065,11 @@ async function runCell(cell: Cell, opts: { keep: boolean; typescriptLatest: bool
     } else {
       if (isolated) linkWorkspacePackages(projectDir, join(parentDir, 'packs'))
       runBunInstall(projectDir, isolated)
+      if (cell.compatRuntime && cell.compat) {
+        // `doctor:ci` speaks about the scaffold: it runs before the pages of the e2e are in it.
+        await runDoctorCiIsolated(projectDir)
+        writeHookPages(projectDir, cell.compat)
+      }
       runBuild(projectDir)
     }
     cell.smoke(projectDir)
@@ -1076,7 +1082,7 @@ async function runCell(cell: Cell, opts: { keep: boolean; typescriptLatest: bool
     // typechecked already.
     if (!isolated) {
       runProjectScript(projectDir, 'typecheck')
-      await runDoctorCiIsolated(projectDir)
+      if (!cell.compatRuntime) await runDoctorCiIsolated(projectDir)
     }
     await runServerSmokes(projectDir, cell)
     if (cell.compatRuntime) runCompatRuntimeE2e(cell)

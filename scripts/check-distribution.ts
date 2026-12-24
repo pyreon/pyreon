@@ -32,7 +32,11 @@
  * so `pyreon doctor` can call it too. Don't add logic here — add it
  * to the gate.
  *
- * ONE exception, checked here and not in the gate: the PUBLISH-STRIP
+ * TWO exceptions, checked here and not in the gate. The first is
+ * `droppableImports`: an import without a name that our sources, docs or
+ * messages contain (`import '@pyreon/runtime-dom/sanitizer'`) must point to
+ * a file its package lists under `sideEffects`, or a production build drops
+ * it. It reads this repo's own texts. The second is the PUBLISH-STRIP
  * invariant (`orphanedByPublishStrip`). `scripts/publish.ts` rewrites
  * each manifest before `npm publish` — stripping the `bun` export
  * condition and, for a `lib/`-building package, `src` from `files` — so
@@ -48,9 +52,11 @@
  *   bun run check-distribution --json  # machine-readable output
  */
 
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { runDistributionGate } from '../packages/tools/cli/src/doctor/gates/distribution'
+import { type PackageManifest, droppableImports } from './side-effect-imports'
 import { orphanedByPublishStrip } from './strip-bun-condition'
 
 const REPO_ROOT = resolve(import.meta.dir, '..')
@@ -61,6 +67,7 @@ const result = await runDistributionGate({ cwd: REPO_ROOT })
 // Publish-strip invariant — see the docblock. Walks the same
 // `packages/<category>/<pkg>` layout the gate does.
 const packagesRoot = join(REPO_ROOT, 'packages')
+const manifests = new Map<string, PackageManifest>()
 for (const cat of readdirSync(packagesRoot)) {
   let pkgs: string[]
   try {
@@ -77,6 +84,7 @@ for (const cat of readdirSync(packagesRoot)) {
       continue
     }
     if (pj.private || typeof pj.name !== 'string') continue
+    manifests.set(pj.name, pj)
     for (const orphan of orphanedByPublishStrip(pj)) {
       result.findings.push({
         category: 'architecture',
@@ -93,6 +101,29 @@ for (const cat of readdirSync(packagesRoot)) {
         fix: `Make scripts/publish.ts preserve \`${orphan}\` for ${pj.name}`,
       })
     }
+  }
+}
+
+// Imports that are only there for their effect — see the docblock.
+const texts = execFileSync(
+  'git',
+  ['ls-files', 'packages/**/src/**', 'packages/**/README.md', 'docs/src/content/**', ':!**/tests/**', ':!**/__tests__/**', ':!**/*.test.*'],
+  { cwd: REPO_ROOT, encoding: 'utf8' },
+)
+for (const relPath of texts.split('\n').filter((f) => /\.(?:tsx?|mdx?)$/.test(f))) {
+  const path = join(REPO_ROOT, relPath)
+  for (const { source, file } of droppableImports(readFileSync(path, 'utf8'), manifests)) {
+    result.findings.push({
+      category: 'architecture',
+      severity: 'error',
+      code: 'distribution/droppable-side-effect-import',
+      gate: 'distribution',
+      message:
+        `${source} is imported without a name in ${relPath}, but its package does not list ` +
+        `\`${file}\` under \`sideEffects\`: a production build drops the import.`,
+      location: { path, relPath },
+      fix: `Add "${file}" to \`sideEffects\` in the package.json of ${source}`,
+    })
   }
 }
 
@@ -113,7 +144,7 @@ if (json) {
   console.log(
     `✓ Distribution gate clean. ${result.meta.scanned} published package(s) checked.`,
   )
-  console.log(`  • All have \`sideEffects\` declared`)
+  console.log(`  • All have \`sideEffects\` declared, with every file that is imported only for its effect`)
   console.log(`  • None exclude \`lib/**/*.map\` from the published tarball`)
   console.log(`  • All \`repository.url\` fields are in npm's canonical \`git+…\` form`)
   console.log(`  • npm pack --dry-run probe: .map files present in tarball`)

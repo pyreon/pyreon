@@ -1,5 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { createReactiveContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { effect } from '@pyreon/reactivity'
 
 /**
@@ -49,7 +50,7 @@ function IsRestoringProvider(props: IsRestoringProviderProps): VNodeChild {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _IsRestoringProvider = /* @__PURE__ */ nativeCompat(IsRestoringProvider)
+const _IsRestoringProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(IsRestoringProvider))
 export { _IsRestoringProvider as IsRestoringProvider }
 /**
  * Subscribe `observer` via `listener`, DEFERRING the subscription until

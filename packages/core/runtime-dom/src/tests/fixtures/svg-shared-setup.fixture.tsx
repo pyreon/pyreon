@@ -163,6 +163,15 @@ export function Arms() {
   )
 }
 
+function Tip(props: { id: string }) {
+  return <title data-testid={props.id}>x</title>
+}
+
+/** A condition between two components. In a tag that is known to be SVG the compiler emits another call. */
+export function TipLink(props: { on: () => boolean }) {
+  return <a href="#l">{props.on() ? <Tip id="yes" /> : <Tip id="no" />}</a>
+}
+
 function Pair(props: { id: string }) {
   return (
     <>

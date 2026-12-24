@@ -1,5 +1,6 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, onMount, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { _hookClient, _requestClient } from './client'
 
@@ -42,7 +43,7 @@ function QueryClientProvider(props: QueryClientProviderProps): VNode {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _QueryClientProvider = /* @__PURE__ */ nativeCompat(QueryClientProvider)
+const _QueryClientProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(QueryClientProvider))
 export { _QueryClientProvider as QueryClientProvider }
 
 /**

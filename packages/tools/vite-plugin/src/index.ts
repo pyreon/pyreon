@@ -45,12 +45,6 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
-import {
-  _collectImportedNames,
-  _maskComments,
-  _maskCommentsAndStrings,
-  _maskStringsAndComments,
-} from './source-scan'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction, islandCallOffsets } from './ast-rewrite'
 import {
@@ -82,13 +76,16 @@ import {
   recordedOutputDirs,
   recordOutputDir,
 } from './build-output-dirs'
+import { mayPassInnerHtml } from './inner-html'
 import { injectIslandNames, islandNameEdits } from './island-auto-name'
+import { createPrimitiveImports } from './jsx-imports'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
-import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
+import { ModuleSyntax } from './module-syntax'
+import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
-import { SourceMapChain, type TextEdit } from './source-map-chain'
+import { SourceMapChain } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
 import { createFilter, defaultClientConditions } from 'vite'
 import type { FilterPattern, Plugin, ViteDevServer } from 'vite'
@@ -637,7 +634,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // auto-injected here instead of imported in source.
     { source: '@pyreon/runtime-dom', names: ['TransitionGroup'] },
   ]
-  const jsxAutoImportMappings = jsxAutoImportUserCfg.mappings ?? defaultMappings
+  const primitiveImports = createPrimitiveImports(jsxAutoImportUserCfg.mappings ?? defaultMappings)
   const collapseComponentFilter = collapseUserCfg.components
     ? (n: string) => collapseUserCfg.components!.includes(n)
     : null
@@ -720,7 +717,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // Tracks which modules export signal() declarations so imported signals
   // can be auto-called in JSX across file boundaries.
   // Key: normalized module ID, Value: set of exported signal names
-  const signalExportRegistry = new Map<string, Set<string>>()
+  const signalExportRegistry = new Map<string, ReadonlySet<string>>()
   // Cache resolved import specifiers to avoid redundant resolution calls
   const resolveCache = new Map<string, string | null>()
   // Cache `isPyreonWorkspaceFile` lookups by directory — package.json reads
@@ -969,7 +966,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // size in practice, but a real leak over hours of editing.
     //
     // `'create' | 'update'` events are handled implicitly by the
-    // existing transform-time `scanSignalExports` /
+    // existing transform-time `recordSignalExports` /
     // `scanIslandDeclarations` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
     // stale entry. So watchChange only needs to handle `'delete'`.
@@ -1231,9 +1228,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // the JSX compile, and the boot-time prescan is a walk that can miss a
       // file (created later, outside the walked root) — so a `.ts` module's
       // exported signals are registered every time it is transformed, the
-      // same way a `.tsx` one's are. Cheap: two regexes per module.
+      // same way a `.tsx` one's are. Parsed only when the text may export one.
       const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
-      if (isScript) scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
+      let syntax = new ModuleSyntax(code, id)
+      if (isScript) recordSignalExports(syntax, signalExportRegistry)
       if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs) {
         // ── Dev: keep a script module's top-level signals across hot reload ──
         // A store in `src/stores/app.ts` is the state a developer most
@@ -1253,7 +1251,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           code.includes('@pyreon/') &&
           isAppScript(id)
         ) {
-          const signals = storeSignals(readReactiveCalls(code, id))
+          const signals = storeSignals(readReactiveCalls(syntax))
           if (signals.length > 0) {
             const chain = new SourceMapChain(code, id, hookInput)
             chain.edit(hotSignalEdits(signals, id))
@@ -1292,7 +1290,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // This runs on every .tsx/.jsx file so the registry is built
       // incrementally. buildStart pre-scans all files, but this handles
       // files created/modified after buildStart (dev mode HMR).
-      scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
+      recordSignalExports(syntax, signalExportRegistry)
 
       // ── Same incremental update for island() declarations ──────────────
       // HMR: when a user adds/renames/removes an island() call, the
@@ -1326,6 +1324,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // source, so registry and marker can never disagree).
         chain.edit(islandNameEdits(code, id, projectRoot))
         code = chain.code
+        syntax = syntax.withCode(code)
         const changed = scanIslandDeclarations(code, id, islandRegistry)
         if (changed && _devServer) {
           const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
@@ -1341,7 +1340,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // compiler resolves bare tags via its own table — imports are
       // no-ops there). Conservative: skips if the name is already
       // imported OR shadowed by a local declaration.
-      if (jsxAutoImportEnabled) chain.edit(autoImportCanonicalPrimitives(code, jsxAutoImportMappings))
+      if (jsxAutoImportEnabled) chain.edit(primitiveImports(syntax))
       const codeAfterAutoImport = chain.code
 
       // ── Inline-Defer pre-pass ──────────────────────────────────────────
@@ -1363,12 +1362,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // ── Resolve imported signals from the registry ─────────────────────
       // Check each import in this file: if the imported module has signal
       // exports in the registry, pass them as knownSignals to the compiler.
-      const knownSignals = await resolveImportedSignals(
-        sourceForJsx,
-        id,
-        signalExportRegistry,
-        this,
-        resolveCache,
+      // The passes above add imports and move some, but bind no signal.
+      const knownSignals = await importedSignals(syntax, signalExportRegistry, (source) =>
+        resolveModuleId(source, id, this, resolveCache),
       )
 
       // Vite passes `ssr: true` when transforming for the SSR module graph
@@ -1523,25 +1519,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // ── Sanitizer auto-registration ────────────────────────────────────
       // The default innerHTML sanitizer lives behind a tree-shakeable
       // registration seam (@pyreon/runtime-dom/sanitizer). Inject the
-      // side-effect import into any module whose SOURCE uses the sanitized
+      // side-effect import into any module whose SOURCE may pass the sanitized
       // `innerHTML` prop, so Vite apps keep zero-config semantics while apps
       // that never use it drop the ~100-tag allowlists + walker entirely.
-      // (`dangerouslySetInnerHTML` is raw by design and needs no sanitizer —
-      // the check deliberately excludes it via the negative lookbehind on
-      // the attribute/key spellings that end in `innerHTML`.)
-      // Tested against the MASKED source (strings + comments blanked) and
-      // only in PROP position — a
-      // JSX attribute `innerHTML={…}` or an object key `innerHTML:` — never a
-      // raw DOM assignment `el.innerHTML = ''` (the `.` lookbehind), which
-      // needs no sanitizer. Each false positive pinned a ~1.9 kB gz
-      // side-effect import into a module that never used the prop.
-      // (`dangerouslySetInnerHTML` cannot match: its `I` is uppercase.)
-      // `includes` first: masking only blanks characters, so a module without
-      // the substring cannot match, and the mask is a full-source pass.
-      if (
-        code.includes('innerHTML') &&
-        /(?<![.\w$])innerHTML\s*(?:=(?!=)|:)/.test(_maskStringsAndComments(code))
-      ) {
+      // (`dangerouslySetInnerHTML` is raw by design and needs no sanitizer,
+      // and neither does a raw DOM assignment `el.innerHTML = ''`.)
+      if (mayPassInnerHtml(syntax)) {
         // APPENDED, not prepended: an ESM import is hoisted wherever it
         // sits, and a prepend shifted every line the compiler's source map
         // describes by one — a frame then resolved to the WRONG statement.
@@ -1561,7 +1544,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // is Vite's resolved module path, the same path the runtime would
         // have parsed from new Error(). Both sets of edits come from one
         // parse of the compiled code, so they are applied together.
-        const compiled = readReactiveCalls(chain.code, id)
+        const compiled = readReactiveCalls(new ModuleSyntax(chain.code, id))
         const hot = componentModuleSignals(compiled)
         const named = signalNameEdits(
           chain.code,
@@ -1789,193 +1772,6 @@ function hmrFooter(moduleId: string, hasSignals: boolean): string {
 }
 
 // ── Compat attribute transforms ──────────────────────────────────────────────
-
-/**
- * Auto-inject `import { ... } from '<source>'` for bare JSX references
- * to canonical primitives. Closes the Phase D2 "literally same .tsx
- * file across web + native" gap — the native PMTC compiler resolves
- * bare tags via its canonical-primitives table (no import needed); the
- * web build needs the imports for symbol resolution.
- *
- * Pass shape:
- *   1. Regex-scan `<Name` JSX opening tags + `<Name/>` self-closing
- *      shapes against the configured names set.
- *   2. Parse existing imports from the source to find what's already
- *      imported as a value (we don't auto-add a name that's already in
- *      scope, regardless of source — a user-defined `<Button>` from a
- *      local file takes precedence).
- *   3. Inject the auto-import ONLY for names that are used but not
- *      already imported. Skips entirely if the diff is empty.
- *
- * Conservative by construction: regex matches only at JSX opening-tag
- * positions (`<Name` followed by `[\s/>]`). String/comment scans aren't
- * needed because the regex requires the `<` boundary. Names in regular
- * code positions (function calls, type references) don't trigger the
- * import.
- *
- * Same module's own export shape is detected — if the source exports
- * a `Stack` symbol via `export function Stack(...)` or `export const
- * Stack = ...`, the auto-import is suppressed for that name (it's
- * already a top-level identifier in scope, and importing from the
- * primitives package would shadow it).
- */
-function autoImportCanonicalPrimitives(
-  code: string,
-  mappings: Array<{ source: string; names: string[] }>,
-): TextEdit[] {
-  if (mappings.length === 0) return []
-  // Build a unified name → source map. First mapping wins on overlap.
-  const nameToSource = new Map<string, string>()
-  for (const { source, names } of mappings) {
-    for (const n of names) {
-      if (!nameToSource.has(n)) nameToSource.set(n, source)
-    }
-  }
-  if (nameToSource.size === 0) return []
-
-  // Mask out comments + string/template literals BEFORE scanning so
-  // documentation containing literal `<Stack>` text inside JSDoc
-  // doesn't false-positive as a JSX usage. Same trick used by other
-  // syntactic scanners in this plugin (cf. `prescanIslandDeclarations`).
-  // The mask preserves positions (replaces with spaces) so existing-
-  // import detection later in this function still aligns with the
-  // original source for the splice.
-  // TWO masks, deliberately, because the two consumers want opposite things.
-  //
-  // USAGE scanning must not see a primitive name written inside a string — a
-  // diagnostic message containing `<Field name="…">` is not JSX usage, and
-  // treating it as such injects an import for a package the file's own package
-  // may not depend on, which breaks the build.
-  //
-  // IMPORT detection and the splice must still see module SPECIFIERS, which
-  // are strings. Masking them blinds `_collectImportedNames` and the
-  // extend-existing-import path, so the pass re-injects names the file already
-  // imports and emits a duplicate import line.
-  //
-  // Masking only BLANKS characters, so a tag the raw source does not contain
-  // cannot appear in the masked source either: test the raw text first and
-  // skip both masks for the (common) file that uses none of the names.
-  // Build alternation matching all configured names — single regex pass.
-  const allNames = Array.from(nameToSource.keys())
-  const nameAlt = allNames.join('|')
-  const jsxTagRe = new RegExp(`<(${nameAlt})(?=[\\s/>])`, 'g')
-  if (!jsxTagRe.test(code)) return []
-  jsxTagRe.lastIndex = 0
-  const maskedForUsage = _maskCommentsAndStrings(code)
-  const used = new Set<string>()
-  let m: RegExpExecArray | null
-  while ((m = jsxTagRe.exec(maskedForUsage)) !== null) {
-    used.add(m[1]!)
-  }
-  if (used.size === 0) return []
-  const masked = _maskComments(code)
-
-  // Find names already imported (any source). The auto-import respects
-  // existing imports — we don't shadow a user's local symbol or
-  // duplicate an already-explicit import from any source.
-  // Use the MASKED source so JSDoc example imports
-  // (`// import { Stack, ... } from '...'`) don't false-positive as
-  // real imports.
-  const alreadyInScope = _collectImportedNames(masked)
-
-  // Detect same-module top-level declarations that shadow the
-  // canonical names — `export function Stack(...)`, `function Stack`,
-  // `const Stack = ...`. These are local symbols; auto-importing the
-  // upstream package would shadow them.
-  // Only names this file USES can be injected, so only those need the
-  // shadowing check; the loop builds two regexes per name it visits.
-  for (const name of used) {
-    const declRe = new RegExp(
-      `(?:^|\\n)\\s*(?:export\\s+)?(?:function\\s+${name}\\b|const\\s+${name}\\b|let\\s+${name}\\b|var\\s+${name}\\b|class\\s+${name}\\b)`,
-    )
-    if (declRe.test(code)) alreadyInScope.add(name)
-    // DESTRUCTURED bindings — `const { Form, Text } = createForm(schema)`.
-    //
-    // The pattern above requires the name immediately after the keyword, so a
-    // destructured binding was invisible to it and the auto-import injected a
-    // colliding `import { Text }`, failing the build outright with
-    // `Identifier 'Text' has already been declared`. Found on a real app: a
-    // form factory returning named components is an entirely ordinary shape,
-    // and it made the file unbuildable with nothing pointing at the cause —
-    // the error names a line the author never wrote.
-    //
-    // Deliberately over-eager: `const { Text: Renamed } = x` binds `Renamed`,
-    // not `Text`, and is matched anyway. Skipping an auto-import costs an
-    // explicit import the author can add; injecting a colliding one costs them
-    // a build, so the two errors are not worth trading evenly.
-    const destructureRe = new RegExp(
-      `(?:^|\\n)\\s*(?:export\\s+)?(?:const|let|var)\\s*(?:\\{[^}]*\\b${name}\\b[^}]*\\}|\\[[^\\]]*\\b${name}\\b[^\\]]*\\])`,
-    )
-    if (destructureRe.test(code)) alreadyInScope.add(name)
-  }
-
-  // The set to inject, grouped by source.
-  const bySource = new Map<string, string[]>()
-  for (const name of used) {
-    if (alreadyInScope.has(name)) continue
-    const src = nameToSource.get(name)!
-    if (!bySource.has(src)) bySource.set(src, [])
-    bySource.get(src)!.push(name)
-  }
-  if (bySource.size === 0) return []
-
-  // Per source: extend its existing import, or add a new import line at the
-  // top. Positions are the ORIGINAL source's (the edits are applied together
-  // through `SourceMapChain`, which maps them), so the comment-masked source
-  // locates existing imports directly. JSDoc examples such as
-  // `// import { X } from '@pyreon/primitives'` must not match.
-  // Sources are processed in mapping order so the output is deterministic.
-  const edits: TextEdit[] = []
-  const newLines: string[] = []
-  const orderedSources = mappings.map((mp) => mp.source).filter((s, i, a) => a.indexOf(s) === i)
-  for (const source of orderedSources) {
-    const toInject = bySource.get(source)
-    if (!toInject || toInject.length === 0) continue
-    toInject.sort()
-    const existingImportRe = new RegExp(
-      `import\\s*\\{([^}]*)\\}\\s*from\\s*['"]${escapeRegex(source)}['"]`,
-    )
-    const existing = existingImportRe.exec(masked)
-    if (existing) {
-      // Reuse the matched specifier list from the original (not masked)
-      // source so aliases like `Stack as Container` survive.
-      const realMatch = code.slice(existing.index, existing.index + existing[0].length)
-      const insideBraces = /\{([^}]*)\}/.exec(realMatch)?.[1] ?? ''
-      const existingSpecifiers = insideBraces
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      // Set-dedupe by LOCAL name (last-`as`-segment or whole spec).
-      const existingLocalNames = new Set(
-        existingSpecifiers.map((s) => {
-          const asIdx = s.indexOf(' as ')
-          return asIdx >= 0 ? s.slice(asIdx + 4).trim() : s
-        }),
-      )
-      const merged = [...existingSpecifiers]
-      for (const n of toInject) {
-        if (!existingLocalNames.has(n)) merged.push(n)
-      }
-      merged.sort()
-      edits.push({
-        start: existing.index,
-        end: existing.index + existing[0].length,
-        text: `import { ${merged.join(', ')} } from '${source}'`,
-      })
-    } else {
-      // Each new line goes ABOVE the ones added before it.
-      newLines.unshift(`import { ${toInject.join(', ')} } from '${source}'\n`)
-    }
-  }
-  if (newLines.length > 0) edits.push({ start: 0, end: 0, text: newLines.join('') })
-
-  return edits
-}
-
-/** Escape a string for safe use inside a RegExp. */
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -2267,7 +2063,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
  */
 async function prescanSignalExports(
   root: string,
-  registry: Map<string, Set<string>>,
+  registry: Map<string, ReadonlySet<string>>,
   skipDirs?: ReadonlySet<string>,
 ): Promise<void> {
   const files = collectSourceFiles(root, skipDirs)
@@ -2275,136 +2071,28 @@ async function prescanSignalExports(
   for (const file of files) {
     try {
       const code = readFileSync(file, 'utf-8')
-      scanSignalExports(code, file, registry)
+      recordSignalExports(new ModuleSyntax(code, file), registry)
     } catch {
       /* read error */
     }
   }
 }
 
-/**
- * Scan a module's source for exported signal declarations and register them.
- *
- * Detects patterns:
- *   1. `export const x = signal(...)` or `export const x = computed(...)` — inline export
- *   2. `const x = signal(...); export { x }` — separate declaration + named export
- *   3. `export default signal(...)` — default export (tracked as 'default')
- *
- * Re-exports (`export { x } from './signals'`) are NOT detected — the source
- * module must be scanned directly. This is a known limitation.
- *
- * Uses simple regex — no AST parse needed.
- */
-function scanSignalExports(
-  code: string,
-  moduleId: string,
-  registry: Map<string, Set<string>>,
+/** Keep the registry entry of a module in step with what it exports now. */
+function recordSignalExports(
+  syntax: ModuleSyntax,
+  registry: Map<string, ReadonlySet<string>>,
 ): void {
-  const normalizedId = normalizeModuleId(moduleId)
-  // Every classic pattern below needs the literal `signal` or `computed`, and
-  // the Plain Mode ones only run for a plain module — so a module with none of
-  // them exports no signals. Same outcome as falling through: drop any stale
-  // registry entry (the module may have just been edited).
-  if (!code.includes('signal') && !code.includes('computed') && !detectPlain(code)) {
-    registry.delete(normalizedId)
-    return
-  }
-  let match: RegExpExecArray | null
-  const signals = new Set<string>()
-
-  // Pattern 1: export const x = signal(...) or export const x = computed(...)
-  const EXPORT_CONST_RE = /export\s+const\s+(\w+)\s*=\s*(?:signal|computed)\s*[<(]/g
-  while ((match = EXPORT_CONST_RE.exec(code)) !== null) {
-    signals.add(match[1]!)
-  }
-
-  // Plain Mode: `export let x = state(...)` / `export const d = derived(...)`
-  // compile to exported signals, so importers need them in the registry for
-  // cross-module auto-call. GATED on the module actually being plain — a
-  // classic module with its own `state()` helper must not be misregistered
-  // (a false registry entry would auto-call a non-signal in every importer).
-  // The plain markers are recognised by their IMPORT SOURCE, so an alias
-  // (`import { state as s } from '@pyreon/core/plain'`) compiles — the
-  // registry scan matched the literal names only, so an aliased store's
-  // export was never registered and its importer rendered the signal's
-  // SOURCE. Match whatever local names the module bound from the marker
-  // package (falling back to the canonical names when there is no import).
-  const plainNames = detectPlain(code) ? plainMarkerLocalNames(code) : null
-  if (plainNames) {
-    const PLAIN_EXPORT_RE = new RegExp(
-      `export\\s+(?:let|const|var)\\s+(\\w+)\\s*=\\s*(?:${plainNames.state}(?:\\s*\\.\\s*raw)?|${plainNames.derived})\\s*[<(]`,
-      'g',
-    )
-    while ((match = PLAIN_EXPORT_RE.exec(code)) !== null) {
-      signals.add(match[1]!)
-    }
-  }
-
-  // Pattern 2: const x = signal(...) followed by export { x }
-  // First, find all local `const x = signal(` or `const x = computed(` declarations
-  const localSignals = new Set<string>()
-  const LOCAL_SIGNAL_RE = /(?:^|[\s;])const\s+(\w+)\s*=\s*(?:signal|computed)\s*[<(]/gm
-  while ((match = LOCAL_SIGNAL_RE.exec(code)) !== null) {
-    localSignals.add(match[1]!)
-  }
-  if (plainNames) {
-    const PLAIN_LOCAL_RE = new RegExp(
-      `(?:^|[\\s;])(?:let|const|var)\\s+(\\w+)\\s*=\\s*(?:${plainNames.state}(?:\\s*\\.\\s*raw)?|${plainNames.derived})\\s*[<(]`,
-      'gm',
-    )
-    while ((match = PLAIN_LOCAL_RE.exec(code)) !== null) {
-      localSignals.add(match[1]!)
-    }
-  }
-
-  // Then check named exports: export { x, y as z }
-  if (localSignals.size > 0) {
-    // Bounded `[^}]{1,500}` — real export blocks fit easily.
-    const NAMED_EXPORT_RE = /export\s*\{([^}]{1,500})\}/g
-    while ((match = NAMED_EXPORT_RE.exec(code)) !== null) {
-      // Skip re-exports (export { x } from '...')
-      const afterBrace = code.slice(match.index + match[0].length).trimStart()
-      if (afterBrace.startsWith('from')) continue
-
-      for (const spec of match[1]!.split(',')) {
-        const trimmed = spec.trim()
-        if (!trimmed) continue
-        const parts = trimmed.split(AS_SPLIT_RE)
-        const localName = parts[0]!.trim()
-        const exportedName = (parts[1] ?? parts[0])!.trim()
-        if (localSignals.has(localName)) {
-          signals.add(exportedName)
-        }
-      }
-    }
-  }
-
-  // Pattern 3: export default signal(...) or export default computed(...) — tracked as 'default'
-  if (/export\s+default\s+(?:signal|computed)\s*[<(]/.test(code)) {
-    signals.add('default')
-  }
-
-  if (signals.size > 0) {
-    registry.set(normalizedId, signals)
-  } else {
-    // Clean up if module no longer exports signals (e.g. after edit)
-    registry.delete(normalizedId)
-  }
+  const id = normalizeModuleId(syntax.id)
+  const names = exportedSignals(syntax)
+  if (names.size > 0) registry.set(id, names)
+  else registry.delete(id)
 }
 
-/**
- * Resolve imported signal names from the signal export registry.
- *
- * For each import in the source, resolves the module and checks if it has
- * signal exports in the registry. Returns the local names of imported signals.
- *
- * Handles named imports (`import { x } from ...`) and default imports
- * (`import x from ...` — matched against 'default' in the registry).
- */
-async function resolveImportedSignals(
-  code: string,
-  _moduleId: string,
-  registry: Map<string, Set<string>>,
+/** The module id an import source resolves to, as the registry spells it. */
+async function resolveModuleId(
+  source: string,
+  importer: string,
   pluginCtx: {
     resolve: (
       id: string,
@@ -2413,77 +2101,19 @@ async function resolveImportedSignals(
     ) => Promise<{ id: string } | null>
   },
   resolveCache: Map<string, string | null>,
-): Promise<string[]> {
-  if (registry.size === 0) return []
-
-  const knownSignals: string[] = []
-  let match: RegExpExecArray | null
-
-  /** Resolve a source specifier to a normalized module ID, using the cache. */
-  async function resolveSource(source: string): Promise<string | null> {
-    const cacheKey = `${_moduleId}::${source}`
-    if (resolveCache.has(cacheKey)) return resolveCache.get(cacheKey) ?? null
-    let resolvedId: string | null = null
-    try {
-      const resolved = await pluginCtx.resolve(source, _moduleId, { skipSelf: true })
-      resolvedId = resolved?.id ? normalizeModuleId(resolved.id) : null
-    } catch {
-      /* resolve error */
-    }
-    resolveCache.set(cacheKey, resolvedId)
-
-    return resolvedId
+): Promise<string | null> {
+  const cacheKey = `${importer}::${source}`
+  if (resolveCache.has(cacheKey)) return resolveCache.get(cacheKey) ?? null
+  let resolvedId: string | null = null
+  try {
+    const resolved = await pluginCtx.resolve(source, importer, { skipSelf: true })
+    resolvedId = resolved?.id ? normalizeModuleId(resolved.id) : null
+  } catch {
+    /* resolve error */
   }
+  resolveCache.set(cacheKey, resolvedId)
 
-  // Named imports: import { name1, name2 as alias } from 'source'
-  // Excludes `import type { ... }` — type-only imports have no runtime value
-  const IMPORT_RE = /import\s+(?!type\s)\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g
-  while ((match = IMPORT_RE.exec(code)) !== null) {
-    const specifiers = match[1]!
-    const source = match[2]!
-
-    const resolvedId = await resolveSource(source)
-    if (!resolvedId) continue
-    const exportedSignals = registry.get(resolvedId)
-    if (!exportedSignals) continue
-
-    // Parse import specifiers: "count, theme as t, other"
-    for (const spec of specifiers.split(',')) {
-      const trimmed = spec.trim()
-      if (!trimmed) continue
-
-      const parts = trimmed.split(AS_SPLIT_RE)
-      const importedName = parts[0]!.trim()
-      const localName = (parts[1] ?? parts[0])!.trim()
-
-      if (exportedSignals.has(importedName)) {
-        knownSignals.push(localName)
-      }
-    }
-  }
-
-  // Default imports: import count from './store'
-  // Excludes: `import { ... }`, `import type X`, `import * as X`
-  const DEFAULT_IMPORT_RE = /import\s+(?!type\s)(\w+)\s+from\s*['"]([^'"]+)['"]/g
-  while ((match = DEFAULT_IMPORT_RE.exec(code)) !== null) {
-    // Skip if this is actually a `import type X from` pattern
-    const fullMatch = match[0]
-    if (/import\s+type\s+/.test(fullMatch)) continue
-
-    const localName = match[1]!
-    const source = match[2]!
-
-    const resolvedId = await resolveSource(source)
-    if (!resolvedId) continue
-    const exportedSignals = registry.get(resolvedId)
-    if (!exportedSignals) continue
-
-    if (exportedSignals.has('default')) {
-      knownSignals.push(localName)
-    }
-  }
-
-  return knownSignals
+  return resolvedId
 }
 
 const HMR_RUNTIME_SOURCE = `

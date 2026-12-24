@@ -1,5 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { createPermissions } from './permissions'
 import type { PermissionMap, Permissions } from './types'
 
@@ -35,7 +36,7 @@ function PermissionsProvider(props: {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _PermissionsProvider = /* @__PURE__ */ nativeCompat(PermissionsProvider)
+const _PermissionsProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(PermissionsProvider))
 export { _PermissionsProvider as PermissionsProvider }
 /**
  * Access a permissions instance.

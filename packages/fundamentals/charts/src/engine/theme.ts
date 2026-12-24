@@ -8,6 +8,7 @@
 
 import { createContext, nativeCompat, provide, useColorMode, useContext } from '@pyreon/core'
 import type { ColorMode, VNodeChild } from '@pyreon/core'
+import { _showsChildren } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import { DARK_PALETTE } from './palette'
 import { defaultTheme } from './render'
@@ -148,4 +149,4 @@ function ChartThemeProviderImpl(props: ChartThemeProviderProps): VNodeChild {
   return props.children
 }
 
-export const ChartThemeProvider = nativeCompat(ChartThemeProviderImpl)
+export const ChartThemeProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(ChartThemeProviderImpl))

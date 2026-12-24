@@ -21,6 +21,17 @@ export function areSame(now: Iterable<Element>, before: readonly Element[]): boo
   return list.length === before.length && list.every((el, i) => el === before[i])
 }
 
+/** What is in `el`, without the renderer's comments. */
+export function shownIn(el: Element): string {
+  const copy = el.cloneNode(true) as Element
+  const walker = document.createTreeWalker(copy, NodeFilter.SHOW_COMMENT)
+  const comments: Comment[] = []
+  while (walker.nextNode()) comments.push(walker.currentNode as Comment)
+  for (const comment of comments) comment.remove()
+
+  return copy.innerHTML
+}
+
 /** The page of a case, what its components logged, and components that log. */
 export function stage(layer: Pick<CompatLayer, 'act' | 'h' | 'root' | 'useEffect' | 'useState'>) {
   const { act, h, root, useEffect, useState } = layer
@@ -63,7 +74,7 @@ export function stage(layer: Pick<CompatLayer, 'act' | 'h' | 'root' | 'useEffect
     div: (...children: VNodeChild[]): VNode => h('div', null, ...children),
 
     /** What is on the page, without the renderer's comments. */
-    html: (): string => page.el.innerHTML.replace(/<!--.*?-->/gs, ''),
+    html: (): string => shownIn(page.el),
 
     /** Shows one view after the other, all from the same component. */
     async show(views: (() => VNodeChild)[], after?: (index: number) => void): Promise<Root> {

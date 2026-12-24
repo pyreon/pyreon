@@ -13,7 +13,10 @@
     "directory": "packages/core/runtime-dom"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/sanitizer.ts",
+    "./lib/sanitizer.js"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
