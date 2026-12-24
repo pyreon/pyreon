@@ -409,7 +409,7 @@ export function metaFailures(metaSource: string, fields: Map<string, StabilityFi
  * other `_` export is internal and lives on an internal subpath.
  */
 export const COMPILER_ABI: Record<string, readonly string[]> = {
-  '@pyreon/core': ['_fuse', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
+  '@pyreon/core': ['_fuse', '_pk', '_pp', '_rp', '_rpd', '_slot', '_tag', '_wrapSpread'],
   '@pyreon/reactivity': ['_bind'],
   '@pyreon/runtime-dom': [
     '_afterContent',

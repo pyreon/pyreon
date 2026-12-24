@@ -65,6 +65,7 @@ Classic `signal()` code keeps working unchanged in a plain project — the pre-p
 | `function C({ name, size = 'm' })` | `(props)` with live `props.name` / `(props.size ?? 'm')` reads |
 | `function C({ user: { name } })` | live `props.user.name` |
 | `function C({ label, ...rest })` | `const rest = splitProps(props, ['label'])[1]` — `{...rest}` stays reactive |
+| `<Tag>`, `<ui.Row>`, where `Tag` or `ui` is a prop or state | a live tag: another component or element name renders in its place |
 | `[a, b] = [b, a]` | each target written through its signal, with exact JS destructuring semantics |
 | `if (loading) return <Spinner/>` in a component | the statement tail becomes a returned accessor — the branch re-evaluates |
 

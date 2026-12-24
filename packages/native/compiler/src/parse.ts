@@ -1447,11 +1447,12 @@ function warnUnloweredControlFlow(body: AnyNode[], ctx: ParseCtx): void {
       if (spec.type !== 'ImportSpecifier') continue
       const imported = spec.imported?.name ?? spec.imported?.value
       if (typeof imported !== 'string') continue
-      const advice = UNLOWERED_CONTROL_FLOW.get(imported)
+      // `_tag` is what the Plain Mode pass makes of a tag that is a prop or state: `Dynamic` in all but name.
+      const advice = UNLOWERED_CONTROL_FLOW.get(imported === '_tag' ? 'Dynamic' : imported)
       if (advice === undefined || seen.has(imported)) continue
       seen.add(imported)
       ctx.warnings.push(
-        `<${imported}> has NO native lowering — the tag is reproduced verbatim in the emitted Swift/Kotlin, where no such view exists, so the native build fails with "cannot find '${imported}' in scope". Instead: ${advice}. Lowering natively: <Show>, <For>, <Suspense>, <ErrorBoundary>.`,
+        `${imported === '_tag' ? 'A JSX tag that is a prop or state' : `<${imported}>`} has NO native lowering — the tag is reproduced verbatim in the emitted Swift/Kotlin, where no such view exists, so the native build fails with "cannot find '${imported}' in scope". Instead: ${advice}. Lowering natively: <Show>, <For>, <Suspense>, <ErrorBoundary>.`,
       )
     }
   }

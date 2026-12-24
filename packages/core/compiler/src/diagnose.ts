@@ -2740,6 +2740,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // `<Tag />` in Plain Mode where `Tag` is a prop or state (`_tag` in core).
+    pattern: /A JSX tag that is a prop or state has no value/,
+    diagnose: () => ({
+      cause:
+        'In Plain Mode a JSX tag can be a prop or state (`function Box({ as: Tag }) { return <Tag /> }`). When this one was rendered, it held `undefined`, `null` or an empty string: the parent did not pass the prop, or the state is filled later. The tag renders nothing until it gets a value.',
+      fix: "Give the prop a default (`{ as: Tag = 'div' }`), or the state a first value. If the tag is meant to be missing at times, say so: `{Row ? <Row /> : null}`.",
+      fixCode: "function Box({ as: Tag = 'div', ...rest }) { return <Tag {...rest} /> }",
+    }),
+  },
+  {
     // A Plain Mode signal-bridge marker the pre-pass could not lower. The
     // compiler leaves the call in place (so it throws at runtime) and warns —
     // this entry teaches the warning. `signalOf` needs a binding the pre-pass

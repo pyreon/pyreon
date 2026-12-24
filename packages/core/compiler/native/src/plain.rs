@@ -27,7 +27,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::CompilerWarning;
+use crate::{is_component_tag, CompilerWarning};
 
 const PLAIN_SOURCE: &str = "@pyreon/core/plain";
 
@@ -356,6 +356,8 @@ struct P<'a> {
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
+    tag_used: bool,
+    tag_name: String,
     /// Props patterns kept as written, with the reason (mirror of JS `kept`).
     kept: FxHashMap<u32, String>,
     /// Props patterns found unsafe during this pass (mirror of JS `found`).
@@ -583,6 +585,23 @@ impl<'a> P<'a> {
     /// Mirror of JS `warnPropsKept`.
     fn warn_props_kept(&mut self, at: u32, message: &str) {
         self.warn(at, message);
+    }
+
+    /// Mirror of JS `readText`.
+    fn read_text(&mut self, name: &str) -> Option<String> {
+        self.note_default_read(name);
+        match self.lookup(name)?.clone() {
+            Bind::Shadow => None,
+            ref prop @ Bind::Prop { .. } => {
+                let read = self.prop_text(name, prop);
+                self.record_read(name, &[]);
+                Some(read)
+            }
+            _ => {
+                self.record_read(name, &[]);
+                Some(format!("{name}()"))
+            }
+        }
     }
 
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
@@ -2424,22 +2443,8 @@ impl<'a> P<'a> {
                                 // `{ count }` — appending `()` in place would be
                                 // invalid: expand.
                                 if let Expression::Identifier(id) = &prop.value {
-                                    self.note_default_read(id.name.as_str());
-                                    let b = self.lookup(id.name.as_str()).cloned();
-                                    match b {
-                                        Some(Bind::State)
-                                        | Some(Bind::Store)
-                                        | Some(Bind::Derived)
-                                        | Some(Bind::ImportedState) => {
-                                            self.ms.append_left(id.span.end, format!(": {}()", id.name));
-                                            self.record_read(id.name.as_str(), &[]);
-                                        }
-                                        Some(ref prop @ Bind::Prop { .. }) => {
-                                            let text = format!(": {}", self.prop_text(id.name.as_str(), prop));
-                                            self.ms.append_left(id.span.end, text);
-                                            self.record_read(id.name.as_str(), &[]);
-                                        }
-                                        _ => {}
+                                    if let Some(read) = self.read_text(id.name.as_str()) {
+                                        self.ms.append_left(id.span.end, format!(": {read}"));
                                     }
                                     continue;
                                 }
@@ -2511,14 +2516,7 @@ impl<'a> P<'a> {
             }
             // ESTree: a BinaryExpression whose left is the private name.
             Expression::PrivateInExpression(p) => self.walk_expr(&p.right, true),
-            Expression::JSXElement(el) => {
-                self.jsx_depth += 1;
-                self.walk_jsx_opening(&el.opening_element);
-                for c in &el.children {
-                    self.walk_jsx_child(c);
-                }
-                self.jsx_depth -= 1;
-            }
+            Expression::JSXElement(el) => self.walk_jsx_element(el),
             Expression::JSXFragment(f) => {
                 self.jsx_depth += 1;
                 for c in &f.children {
@@ -2630,6 +2628,47 @@ impl<'a> P<'a> {
         }
     }
 
+    fn walk_jsx_element(&mut self, el: &JSXElement<'a>) {
+        self.jsx_depth += 1;
+        self.walk_jsx_tag(el);
+        self.walk_jsx_opening(&el.opening_element);
+        for c in &el.children {
+            self.walk_jsx_child(c);
+        }
+        self.jsx_depth -= 1;
+    }
+
+    /// Mirror of JS `walkJsxTag`.
+    fn walk_jsx_tag(&mut self, el: &JSXElement<'a>) {
+        let opening = &el.opening_element;
+        let (root, root_end) = match &opening.name {
+            JSXElementName::Identifier(id) if is_component_tag(id.name.as_str()) => (id.name.as_str(), id.span.end),
+            JSXElementName::IdentifierReference(id) if is_component_tag(id.name.as_str()) => (id.name.as_str(), id.span.end),
+            JSXElementName::MemberExpression(m) => {
+                let mut object = &m.object;
+                while let JSXMemberExpressionObject::MemberExpression(inner) = object {
+                    object = &inner.object;
+                }
+                match object {
+                    JSXMemberExpressionObject::IdentifierReference(id) => (id.name.as_str(), id.span.end),
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let Some(read) = self.read_text(root) else { return };
+        let name = opening.name.span();
+        self.tag_used = true;
+        self.ms.overwrite(name.start, name.end, self.tag_name.clone());
+        if let Some(closing) = &el.closing_element {
+            let sp = closing.name.span();
+            self.ms.overwrite(sp.start, sp.end, self.tag_name.clone());
+        }
+        let at = opening.type_arguments.as_ref().map_or(name.end, |t| t.span.end);
+        let member = self.slice(root_end, name.end);
+        self.ms.append_left(at, format!(" _tag={{{read}{member}}}"));
+    }
+
     fn walk_jsx_opening(&mut self, opening: &JSXOpeningElement<'a>) {
         for attr in &opening.attributes {
             match attr {
@@ -2642,12 +2681,7 @@ impl<'a> P<'a> {
                                     self.walk_expr(e, true);
                                 }
                             }
-                            JSXAttributeValue::Element(el) => {
-                                self.walk_jsx_opening(&el.opening_element);
-                                for c in &el.children {
-                                    self.walk_jsx_child(c);
-                                }
-                            }
+                            JSXAttributeValue::Element(el) => self.walk_jsx_element(el),
                             JSXAttributeValue::Fragment(f) => {
                                 for c in &f.children {
                                     self.walk_jsx_child(c);
@@ -2668,12 +2702,7 @@ impl<'a> P<'a> {
                     self.walk_expr(e, true);
                 }
             }
-            JSXChild::Element(el) => {
-                self.walk_jsx_opening(&el.opening_element);
-                for c in &el.children {
-                    self.walk_jsx_child(c);
-                }
-            }
+            JSXChild::Element(el) => self.walk_jsx_element(el),
             JSXChild::Fragment(f) => {
                 for c in &f.children {
                     self.walk_jsx_child(c);
@@ -3413,6 +3442,12 @@ fn plain_pass(
         } else {
             "__plainSplitProps".to_string()
         },
+        tag_used: false,
+        tag_name: if module_scope_names.contains("__plainTag") {
+            "__plainTag$".to_string()
+        } else {
+            "__plainTag".to_string()
+        },
         kept: kept.clone(),
         found: FxHashMap::default(),
         default_sink: None,
@@ -3465,8 +3500,15 @@ fn plain_pass(
             format!("createStore as {}", p.emit.store)
         });
     }
+    let mut from_core: Vec<String> = Vec::new();
     if p.split_props_used {
-        let core_import = format!("import {{ splitProps as {} }} from '@pyreon/core'; ", p.split_props_name);
+        from_core.push(format!("splitProps as {}", p.split_props_name));
+    }
+    if p.tag_used {
+        from_core.push(format!("_tag as {}", p.tag_name));
+    }
+    if !from_core.is_empty() {
+        let core_import = format!("import {{ {} }} from '@pyreon/core'; ", from_core.join(", "));
         let at = match strip_ranges.first() {
             Some((start, _)) => *start,
             None => program.body.first().map(|s| s.span().start).unwrap_or(0),
