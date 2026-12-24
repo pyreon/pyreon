@@ -18,7 +18,7 @@
 import { isFunctionNode, namesBoundBy, walkFree } from './request-scope'
 import { Follower, type PackageCall, type Reaching, type Unknown } from './route-follow'
 import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, holdsDataOnly, importedModule, isGlob, keyName, list, plainValue, readName, resultsOf, returnedBy, textOf, type AnyNode, type Held, type Known, type Reached, type RouteSource } from './route-source'
-import { isDefiner, isForLater, keepsOptions, unreadModule, valueOf } from './route-value'
+import { isDefiner, isForLater, keepsOptions, readsModule, unreadModule, valueOf } from './route-value'
 
 /** Whether this node is what the search is for. */
 export type Finds = (node: AnyNode, file: RouteSource) => boolean
@@ -675,7 +675,7 @@ class Search implements Reaching {
 
       return
     }
-    this.open(callee.type === 'MemberExpression' ? (callee.object as AnyNode) : callee, file)
+    if (!readsModule(call, file)) this.open(callee.type === 'MemberExpression' ? (callee.object as AnyNode) : callee, file)
   }
 
   /** What is opened is a module that cannot be read. */
@@ -692,6 +692,8 @@ class Search implements Reaching {
     }
     const declared = declaredAt(name, node, file)
     if (declared?.parameter === true) {
+      const values = valueOf(node, file)
+      if (values !== undefined) return values.forEach((it) => this.openKnown(it))
       if (isFunctionNode(declared.node)) this.openParameter(declared.node, list(declared.node.params).findIndex((p) => namesBoundBy(p).has(name)), file, node)
 
       return

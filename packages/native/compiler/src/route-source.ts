@@ -319,6 +319,8 @@ interface SourceFacts {
   readonly held: readonly Held[]
   readonly calls: readonly AnyNode[]
   readonly elements: readonly AnyNode[]
+  /** For the function `f` of `promise.then(f)`: the promise. */
+  readonly settled: ReadonlyMap<AnyNode, AnyNode>
   /** The modules it names, and those of them it takes whole. */
   readonly modules: ReadonlySet<string>
   readonly whole: ReadonlySet<string>
@@ -404,12 +406,16 @@ export function factsOf(file: RouteSource): SourceFacts {
   const held: Held[] = []
   const calls: AnyNode[] = []
   const elements: AnyNode[] = []
+  const settled = new Map<AnyNode, AnyNode>()
   const modules = new Set<string>()
   const whole = new Set<string>()
   for (const st of list(file.program.body)) {
     walkFree(st, () => {}, (node) => {
       held.push(...heldBy(node))
       if (node.type === 'CallExpression' || node.type === 'NewExpression') calls.push(node)
+      const callee = node.type === 'CallExpression' ? plainValue(node.callee as AnyNode) : undefined
+      const done = callee?.type === 'MemberExpression' && readName(callee) === 'then' ? plainValue(list(node.arguments)[0]) : undefined
+      if (done !== undefined) settled.set(done, callee!.object as AnyNode)
       if (node.type === 'JSXElement') elements.push(node)
       const named = moduleNamed(node)
       if (named !== undefined) modules.add(named.module)
@@ -419,7 +425,7 @@ export function factsOf(file: RouteSource): SourceFacts {
     })
   }
 
-  return (file.facts = { held, calls, elements, modules, whole })
+  return (file.facts = { held, calls, elements, settled, modules, whole })
 }
 
 /** What an app gives its objects, over all its files. */

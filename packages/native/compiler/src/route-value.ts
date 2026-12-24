@@ -6,7 +6,7 @@
 
 import { activeRegistries } from './active-registries'
 import type { ExportRole } from './export-roles'
-import { isFunctionNode } from './request-scope'
+import { isFunctionNode, namesBoundBy } from './request-scope'
 import { appOf, declaredAt, exportHome, exportOf, factsOf, givenLater, HOLDS_DATA, identityOf, importedModule, isGlob, keyName, list, plainParameter, plainValue, readName, returnedBy, type AnyNode, type ImportedName, type Known, type Origin, type RouteSource } from './route-source'
 
 /** The name of an export only known at run time (`Router[key]`): it can be any of them. */
@@ -16,10 +16,11 @@ const isAnyOf = (role: ExportRole | undefined, roles: readonly ExportRole[]): bo
 
 /** The name of the export `from` is when it has one of `roles`. */
 function roleName(from: ImportedName | undefined, roles: readonly ExportRole[]): string | undefined {
-  const declared = from === undefined ? undefined : activeRegistries().exportRoles.get(from.module)
-  if (from?.name === ANY_EXPORT) return [...(declared ?? [])].find(([, role]) => isAnyOf(role, roles))?.[0]
+  if (from === undefined) return undefined
+  const declared = activeRegistries().exportRoles.get(from.module)
+  if (from.name === ANY_EXPORT) return [...(declared ?? [])].find(([, role]) => isAnyOf(role, roles))?.[0]
 
-  return isAnyOf(declared?.get(from?.name ?? ''), roles) ? from!.name : undefined
+  return isAnyOf(declared?.get(from.name), roles) ? from.name : undefined
 }
 
 /**
@@ -104,6 +105,7 @@ function inTurn(node: AnyNode, file: RouteSource): readonly Known[] | undefined 
       remembered(last.node, last.file)
       waiting.pop()
     } catch (e) {
+      // Only the depth ends a search half-way; an error of the compiler itself stays one.
       if (!(e instanceof Awaited)) throw e
       last.file.values.set(last.node, undefined)
       waiting.push(e)
@@ -176,6 +178,9 @@ function computeValue(node: AnyNode, file: RouteSource): readonly Known[] | unde
   }
 }
 
+/** What a promise has. `import('./a')` stands for its module, so on one these are the promise's, unless the file exports the name. */
+const OF_A_PROMISE = /^(?:then|catch|finally)$/
+
 /** Why the module that `node` is, or that it reads a member of, cannot be read; undefined when it can be, or is none. */
 export function unreadModule(node: AnyNode, file: RouteSource): string | undefined {
   if (node.type === 'ImportExpression') {
@@ -184,7 +189,7 @@ export function unreadModule(node: AnyNode, file: RouteSource): string | undefin
     return from === undefined ? `it names a module that is only known at run time` : exportHome(from, file).unread
   }
   const name = node.type === 'MemberExpression' ? readName(node) : undefined
-  const modules = name === undefined ? [] : (valueOf(node.object as AnyNode, file) ?? []).filter((it) => it.node.type === 'Program')
+  const modules = name === undefined || OF_A_PROMISE.test(name) ? [] : (valueOf(node.object as AnyNode, file) ?? []).filter((it) => it.node.type === 'Program')
 
   return modules.map((it) => exportOf(it, name!).unread).find((why) => why !== undefined)
 }
@@ -253,7 +258,7 @@ function variableValue(node: AnyNode, file: RouteSource): readonly Known[] | und
   if (name === 'undefined' || name === 'NaN' || name === 'Infinity') return []
   if (name === 'arguments') return undefined
   const own = declaredAt(name, node, file)
-  if (own?.parameter === true) return undefined
+  if (own?.parameter === true) return settledValue(own.node, name, file)
   if (own !== undefined) return declarationValue(own.node, name, file)
   const from = file.imported.get(name)
   if (from === undefined) return [{ node, file, made: 'package' }]
@@ -263,16 +268,51 @@ function variableValue(node: AnyNode, file: RouteSource): readonly Known[] | und
   return fromPackages(packages, node, file)
 }
 
+/** What the function in `import('./a').then((a) => …)` is given: the module. Any other parameter depends on who calls. */
+function settledValue(fn: AnyNode, name: string, file: RouteSource): readonly Known[] | undefined {
+  const modules = settledModules(fn, file)
+  const param = list(fn.params)[0]!
+  if (modules === undefined || givenLater(name, file).length > 0) return undefined
+  if (param.type === 'Identifier') return param.name === name ? modules : undefined
+
+  return under(modules, param.type === 'ObjectPattern' ? pathTo(param, name) : undefined)
+}
+
+function settledModules(fn: AnyNode, file: RouteSource): readonly Known[] | undefined {
+  const promise = factsOf(file).settled.get(fn)
+  const modules = promise === undefined ? undefined : valueOf(promise, file)
+
+  return modules !== undefined && modules.length > 0 && modules.every(givesItself) ? modules : undefined
+}
+
+/** Whether `call` is `import('./a').then((a) => …)`, and what its function reads of the module is known: nothing else of the module is used. */
+export function readsModule(call: AnyNode, file: RouteSource): boolean {
+  const fn = plainValue(list(call.arguments)[0])
+  if (fn?.type !== 'ArrowFunctionExpression' || settledModules(fn, file) === undefined) return false
+
+  return [...namesBoundBy(list(fn.params)[0])].every((name) => settledValue(fn, name, file) !== undefined)
+}
+
+/** Whether a promise of the module `it` gives the module: one with an export `then` gives what that says. */
+function givesItself(it: Known): boolean {
+  if (it.node.type !== 'Program') return false
+  const { home, packages } = exportOf(it, 'then')
+
+  return home === undefined && packages.length === 0
+}
+
+/** What `values` have under the keys of `path`. */
+const under = (values: readonly Known[] | undefined, path: readonly string[] | undefined): readonly Known[] | undefined =>
+  path?.reduce<readonly Known[] | undefined>((objects, key) => objects && all(objects.map((it) => memberOf(it, key))), values)
+
 function declarationValue(node: AnyNode, name: string, file: RouteSource): readonly Known[] | undefined {
   if (node.type !== 'VariableDeclarator') return valueOf(node, file)
   const id = node.id as AnyNode
   if (node.init == null || givenLater(name, file).length > 0) return undefined
   if (id.type === 'Identifier') return valueOf(node.init as AnyNode, file)
   const path = id.type === 'ObjectPattern' ? pathTo(id, name) : undefined
-  let at = path === undefined ? undefined : valueOf(node.init as AnyNode, file)
-  for (const key of path ?? []) at = at === undefined ? undefined : all(at.map((it) => memberOf(it, key)))
 
-  return at
+  return path && under(valueOf(node.init as AnyNode, file), path)
 }
 
 /** The keys a pattern reads to give `name` its value, and what it falls back to; the rest of an object is read as all of it. */
@@ -347,7 +387,7 @@ const memberOf = (it: Known, name: string): readonly Known[] | undefined => outO
 function heldIn(it: Known, name: string): readonly Known[] | undefined {
   if (it.made === 'package') return [partOf(it, name)]
   if (it.made === 'store') {
-    const setup = plainValue(list(it.node.arguments).find((arg) => isFunctionNode(plainValue(arg) ?? arg)))
+    const setup = plainValue(list(it.node.arguments).find((arg) => isFunctionNode(plainValue(arg)!)))
 
     return name === 'store' && setup !== undefined ? all(returnedBy(setup).map((r) => valueOf(r, it.file))) : [{ ...it, made: 'package' }]
   }
@@ -360,10 +400,8 @@ function heldIn(it: Known, name: string): readonly Known[] | undefined {
   const member = held.findLast((p) => p.type !== 'SpreadElement' && keyName(p) === name)
   // Without the member, or with one a spread, a run-time key or another place can replace, the source does not say.
   if (member === undefined || held.some((p) => p.type === 'SpreadElement' || keyName(p) === undefined) || isAssigned(it, name)) return undefined
-  const value = valueOf(member.value as AnyNode, it.file)
-  if (member.kind !== 'get') return value
 
-  return value === undefined ? undefined : all(value.flatMap((get) => returnedBy(get.node).map((r) => valueOf(r, get.file))))
+  return member.kind === 'get' ? all(returnedBy(member.value as AnyNode).map((r) => valueOf(r, it.file))) : valueOf(member.value as AnyNode, it.file)
 }
 
 /** The members `new C()` has of its own class, or the class itself has. */

@@ -34,6 +34,42 @@ describe('a value is followed to what the source says it is', () => {
   }, IMPORT + OTHERS)
 })
 
+describe('what `import()` gives a function through `then` is the module', () => {
+  // `other` leaves the page in every row, and only counts where the module is used as a whole.
+  const RULES: Files = { '/app/rules.ts': "import { need } from './api'\nconst calm = () => 1\nexport const go = () => OWN()\nexport const other = () => { need() }" }
+  bothWays({
+    'a member of it': ["() => import('./rules').then((m) => m.go())", '', RULES],
+    'a member that a pattern takes': ["() => import('./rules').then(({ go }) => go())", '', RULES],
+    'a member that a pattern renames': ["() => import('./rules').then(({ go: start }) => start())", '', RULES],
+    'before another step': ["() => import('./rules').then((m) => m.go()).then((n) => n)", '', RULES],
+    'a promise in a variable': ["async () => { const rules = import('./rules'); return rules.then((m) => m.go()) }", '', RULES],
+    'a member that is given on': ["async () => { const go = await import('./rules').then((m) => m.go); return go() }", '', RULES],
+    'a member that a package gets': ["() => run(() => import('./rules').then((m) => m.go))", "import { run } from 'runner'", RULES],
+    'a member of a file that gives those of another': ["() => import('./all').then((m) => m.go())", '', { ...RULES, '/app/all.ts': "export * from './rules'" }],
+    'of a file that exports `then`': ["() => import('./later').then((m: any) => m.go())", '', { '/app/later.ts': "import { need } from './api'\nconst calm = () => 1\nexport const then = (done: any) => done({ go: () => OWN() })" }],
+  })
+
+  it.each([
+    ['is handed on', "() => import('./rules').then((m) => start(m))", 'const start = (m: any) => m.other()'],
+    ['goes to a package', "() => import('./rules').then((m) => run(m))", "import { run } from 'runner'"],
+    ['is given back', "async () => (await import('./rules').then((m) => m)).other()", ''],
+    ['goes to a named function', "() => import('./rules').then(start)", 'const start = (m: any) => m.other()'],
+    ['is the rest of a pattern', "() => import('./rules').then(({ go, ...more }) => more.other(go))", ''],
+    ['is one of all arguments', "() => import('./rules').then(function () { return arguments[0].other() })", ''],
+    ['is read under a key only known at run time', "() => import('./rules').then((m: any) => m[key]())", ''],
+    ['comes after `finally`', "async () => (await import('./rules').finally(() => 1)).other()", ''],
+    ['is in a parameter that is set', "() => import('./rules').then((m: any) => { m = second; return m.go() })", 'const second = { go: () => need() }'],
+  ])('the whole module counts when it %s', (_, loader, top) => {
+    for (const target of TARGETS) expect(() => compileApp(withLoader(loader, IMPORT + top), target, filesOf(RULES, 'calm')), target).toThrow(LEAVES)
+  })
+
+  it.each(TARGETS)('a module or an export that is not there is named (%s)', (target) => {
+    const compile = (loader: string): string => compileApp(withLoader(loader, IMPORT), target, { '/app/rules.ts': 'export const go = () => 1' })
+    expect(() => compile("() => import('./rules').then((m: any) => m.gone())")).toThrow(/`m\.gone` cannot be read: '\/app\/rules\.ts' exports nothing named `gone`/)
+    expect(() => compile("() => import('./gone').then((m: any) => m.go())")).toThrow(/`import\('\.\/gone'\)` cannot be read/)
+  })
+})
+
 describe('a value that a pattern or a function sets is followed', () => {
   bothWays({
     'what an instance of a function has': ['() => new (Kit as any)().go()', 'function Kit(this: any) { this.go = OWN }'],

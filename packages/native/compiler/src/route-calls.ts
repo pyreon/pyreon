@@ -211,7 +211,7 @@ function usesOf(file: RouteSource): Uses {
   return own
 }
 
-const nameOfSpecifier = (at: unknown): string => (at as { name?: string; value?: string }).name ?? (at as { value?: string }).value ?? 'default'
+const nameOfSpecifier = (at: unknown): string => (at as { name?: string }).name ?? (at as { value: string }).value
 
 /** The names a pattern gives the members it takes. */
 const renamedBy = (pattern: AnyNode): [string, string][] => list(pattern.properties).flatMap((p) => [...namesBoundBy((p.value ?? p.argument) as AnyNode)].map((local): [string, string] => [p.type === 'RestElement' ? local : (keyName(p) ?? local), local]))
