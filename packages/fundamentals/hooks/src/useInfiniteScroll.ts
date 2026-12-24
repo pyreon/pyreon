@@ -1,5 +1,5 @@
 import { type Effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
-import { _effectOwned, _lasting } from '@pyreon/reactivity/internal'
+import { _effectOwned, _errorHandler, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 export interface UseInfiniteScrollOptions {
@@ -24,19 +24,20 @@ export interface UseInfiniteScrollResult {
  * Signal-driven infinite scroll using IntersectionObserver.
  * Calls `onLoadMore` when the user scrolls near the end of the container.
  *
+ * When it throws or its promise rejects, the error goes where the error of an
+ * effect goes (`registerErrorHandler`), once, and the next scroll near the end
+ * tries again.
+ *
  * @example
  * ```tsx
  * const items = signal<Item[]>([])
- * const loading = signal(false)
  * const hasMore = signal(true)
  *
  * const { ref } = useInfiniteScroll(async () => {
- *   loading.set(true)
  *   const next = await fetchMore()
  *   items.update(prev => [...prev, ...next])
  *   hasMore.set(next.length > 0)
- *   loading.set(false)
- * }, { loading, hasMore })
+ * }, { hasMore })
  *
  * <div ref={ref} style={{ overflowY: "auto", height: "400px" }}>
  *   <For each={items()} by={i => i.id}>
@@ -77,6 +78,14 @@ function makeInfiniteScroll(
     }
   }
 
+  // A failed load must not retry in a tight loop, and the sentinel can stay in
+  // view, so the observer has nothing to report. The user scrolls to try again.
+  const failed = (error: unknown) => {
+    inFlight = false
+    containerEl?.addEventListener('scroll', recheck, { once: true, passive: true })
+    _errorHandler(error)
+  }
+
   const handleIntersect = (entries: IntersectionObserverEntry[]) => {
     const entry = entries[0]
     if (!entry) return
@@ -88,20 +97,17 @@ function makeInfiniteScroll(
       const { onLoadMore, options } = now()
       if (options?.pending?.()) return
       if (options?.hasMore && !options.hasMore()) return
-      const result = onLoadMore()
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        inFlight = true
-        void (result as Promise<void>).then(
-          () => {
+      try {
+        const result = onLoadMore()
+        if (result && typeof (result as Promise<void>).then === 'function') {
+          inFlight = true
+          void (result as Promise<void>).then(() => {
             inFlight = false
             recheck()
-          },
-          () => {
-            // A failed load must not retry in a tight loop; the next real
-            // intersection change starts the next attempt.
-            inFlight = false
-          },
-        )
+          }, failed)
+        }
+      } catch (error) {
+        failed(error)
       }
     }
   }
@@ -150,16 +156,16 @@ function makeInfiniteScroll(
   }
 
   const cleanup = () => {
+    containerEl?.removeEventListener('scroll', recheck)
     loadingWatch?.dispose()
     loadingWatch = null
     if (observer) {
       observer.disconnect()
       observer = null
     }
-    if (sentinel && containerEl) {
-      sentinel.remove()
-      sentinel = null
-    }
+    sentinel?.remove()
+    sentinel = null
+    containerEl = null
   }
 
   const ref = (el: HTMLElement | null) => {

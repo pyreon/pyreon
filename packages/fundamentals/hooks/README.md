@@ -76,13 +76,13 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useHover()` | `{ hovered, props: { onMouseEnter, onMouseLeave } }` |
 | `useFocusTrap(ref, options?)` | Focus trap inside `ref()`: Tab/Shift-Tab edge wrap + focusin containment (a programmatic `.focus()` / mouse escape is recaptured). Inert while `ref()` is null. Concurrent traps form a scope STACK — only the most recently activated trap handles events; arm with `{ enabled: () => isOpen() }` so stacking follows open order. `initialFocus: true` focuses `[data-autofocus]`, else the first tabbable ; With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. Spec-grade focusable query (contenteditable / media / hidden-filtering / tabindex order). Pair with `useFocusReturn` for return-on-close. |
 | `useFocusReturn(isOpen, opts?)` | Restore focus to the trigger when `isOpen()` flips false |
-| `useInertOthers(ref, options?)` | Native `inert` on everything OUTSIDE `ref()` (each ancestor level's sibling subtrees up to `<body>`). Makes `aria-modal` TRUE, not just declared. Refcounted for stacked overlays, exact-restore on release (already-inert elements stay inert), skips live regions. Follows a signal-backed `ref()` through mount/unmount. |
-| `useElementSize(ref)` | `Signal<{ width, height }>` via `ResizeObserver` |
+| `useInertOthers(ref, options?)` | Native `inert` on everything OUTSIDE `ref()` (each ancestor level's sibling subtrees up to `<body>`). Makes `aria-modal` TRUE, not just declared. Also what is added while the panel is open. Live regions, the panel's own portals and what the `keep` selector names (the popup of a date picker in `<body>`) stay active. Of several panels the last one opened is usable. Exact restore on release (already-inert elements stay inert). Follows a signal-backed `ref()` through mount/unmount. |
+| `useElementSize(ref, options?)` | `() => { width, height }` via `ResizeObserver`: the content box, or the whole element with `{ box: 'border-box' }` |
 | `useWindowResize({ debounceMs? })` | `() => { width, height }` debounced viewport size |
 | `useWindowScroll()` | `{ position: () => { x, y }; scrollTo }` — reactive scroll offset |
 | `useScrollLock()` | `{ lock, unlock }` — refcounted `<body>` scroll lock |
 | `useIntersection(ref, opts?)` | `IntersectionObserver` wrapper — exposes `{ entry }` |
-| `useInfiniteScroll(onLoadMore, opts?)` | Loads more when the end of the scroll container comes near, with `pending` and `hasMore` gates |
+| `useInfiniteScroll(onLoadMore, opts?)` | Loads more when the end of the scroll container comes near, with `pending` and `hasMore` gates. A failed load is reported once, and the next scroll tries again |
 
 ### Responsive
 

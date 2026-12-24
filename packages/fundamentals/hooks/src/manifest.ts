@@ -202,11 +202,16 @@ useEventListener('click', onDocClick, { target: () => document })`,
     {
       name: 'useElementSize',
       kind: 'hook',
-      signature: '(ref: () => HTMLElement | null) => Signal<{ width: number; height: number }>',
+      signature:
+        "(getEl: () => HTMLElement | null, options?: { box?: 'content-box' | 'border-box' }) => () => { width: number; height: number }",
       summary:
-        'Reactive element size via `ResizeObserver`. Returns `Signal<{ width, height }>` that updates whenever the observed element resizes. SSR-safe (returns `{ width: 0, height: 0 }` until mount).',
+        'Reactive element size via `ResizeObserver`. Returns an accessor that updates whenever the observed element resizes. It gives the CONTENT box, the room for the children without padding and border, from the first value on; `box: "border-box"` gives the whole element. `{ width: 0, height: 0 }` on the server and until the observer reports for the first time, which is before the browser paints the element.',
       example: `const size = useElementSize(() => boxRef())
 effect(() => console.log('Box is', size().width, 'x', size().height))`,
+      mistakes: [
+        'Reading the size in `onMount` and expecting a number — the observer has not reported yet, so it is 0 × 0. Read it in JSX or in an effect, which run again when the size is there',
+        'Using the default for something that contains the whole element (a clip, a placeholder of the same size) — padding and border are missing from the content box; pass `{ box: "border-box" }`',
+      ],
       seeAlso: ['useWindowResize'],
     },
     {
@@ -241,9 +246,9 @@ useFocusTrap(() => modalRef())`,
       name: 'useInertOthers',
       kind: 'hook',
       signature:
-        '(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean)) => void',
+        '(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean); keep?: string } | boolean | (() => boolean)) => void',
       summary:
-        'Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level\'s sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert), and stacked overlays share a per-element refcount so an inner overlay\'s cleanup never un-inerts what the outer still needs. Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `enabled` additionally arms/disarms without unmounting. `script`/`style`/`template`/`link`/`meta` and live regions (`[aria-live]`, `[data-live-announcer]`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning.',
+        'Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level\'s sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. It FOLLOWS THE PAGE: an element that is added while the panel is open is disabled too. Three things stay active wherever they are: LIVE REGIONS (`aria-live` other than `off`, `role="alert"` / `"status"` / `"log"`, `<output>`, `[data-live-announcer]`), so a toast is announced and can be closed, PORTALS OF THE PANEL, those opened by a component below the one that calls the hook (the menu of a select in the dialog), and what the CSS selector `keep` names (the popup of a date picker that adds itself to `body`). Of several open panels the one opened last is usable, and the one before it when that closes. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert). Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `enabled` additionally arms/disarms without unmounting. SSR-safe, self-cleaning.',
       example: `const dialogRef = signal<HTMLElement | null>(null)
 
 // The dialog renders only while open, so the ref IS the lifecycle:
@@ -254,7 +259,8 @@ useFocusReturn(() => isOpen())`,
         'Passing a plain `let` ref captured once instead of a signal-backed getter for a conditionally-rendered element — the hook watches the getter reactively; a non-reactive getter is only sampled at mount / `enabled` flips, so the application never follows the element. Store the ref in a signal (`ref={el => dialogRef.set(el)}`)',
         'Restoring focus to the trigger SYNCHRONOUSLY in the same flush that closes the overlay — the trigger may still be inert at that point and `.focus()` silently no-ops; defer the restore a microtask (or use useFocusReturn, and let the element unmount first)',
         'Expecting it to also trap Tab — `inert` makes the background unfocusable but the trap semantics (edge wrapping, recapture) are useFocusTrap; use both for a modal',
-        "Manually removing `inert` from a background element while an overlay is open — the hook's refcount still holds it and the cleanup bookkeeping will disagree; drive visibility through the hook's lifecycle instead",
+        'Opening the popup of a library that does not use `<Portal>` (a date picker that appends to `body`) from inside the panel — nothing says that it belongs to the panel, so it is disabled, and a warning in development names it. Name it with a CSS selector: `useInertOthers(() => panel(), { keep: ".flatpickr-calendar" })`',
+        'Calling the hook in the root component of the app — every portal of the app is then below it and stays active. Call it in the component that renders the panel',
       ],
       seeAlso: ['useFocusTrap', 'useFocusReturn', 'useScrollLock', 'useDialog'],
     },
@@ -369,7 +375,7 @@ const quotes = useFetch<Quote[]>('/api/quotes.json')
       signature:
         '(onLoadMore: () => void | Promise<void>, opts?: { threshold?: number; pending?: () => boolean; hasMore?: () => boolean; direction?: "up" | "down" }) => { ref: (el: HTMLElement | null) => void; triggered: () => boolean }',
       summary:
-        '`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`).',
+        '`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`). A load that throws or rejects is reported once, where the error of an effect goes (`registerErrorHandler`), and the next scroll near the end tries again.',
       example: `const { ref, triggered } = useInfiniteScroll(loadNextPage, { threshold: 200, pending: () => loading(), hasMore: () => hasMore() })
 <div ref={ref} style={{ overflowY: 'auto', height: '400px' }}>
   <For each={items()} by={(i) => i.id}>{(item) => <Row data={item} />}</For>

@@ -42,76 +42,39 @@ describe('useElementSize', () => {
     expect(size().height).toBe(0)
   })
 
-  it('measures initial element size on mount', () => {
+  it('is 0x0 after mount until the observer reports, whatever the border box is', () => {
     const el = document.createElement('div')
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-      width: 200,
-      height: 100,
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      bottom: 100,
-      right: 200,
-      toJSON: () => {
-        /* no-op */
-      },
-    })
+    const read = vi.spyOn(el, 'getBoundingClientRect')
 
     const size = useElementSize(() => el)
     mountCallbacks.forEach((cb) => {
       cb()
     })
+    expect(size()).toEqual({ width: 0, height: 0 })
+    expect(read).not.toHaveBeenCalled()
 
-    expect(size().width).toBe(200)
-    expect(size().height).toBe(100)
+    resizeCallback?.([{ contentRect: { width: 200, height: 100 } } as unknown as ResizeObserverEntry])
+    expect(size()).toEqual({ width: 200, height: 100 })
   })
 
   it('observes the element with ResizeObserver', () => {
     const el = document.createElement('div')
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-      width: 0,
-      height: 0,
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      bottom: 0,
-      right: 0,
-      toJSON: () => {
-        /* no-op */
-      },
-    })
 
     useElementSize(() => el)
     mountCallbacks.forEach((cb) => {
       cb()
     })
 
-    expect(observeSpy).toHaveBeenCalledWith(el)
+    expect(observeSpy).toHaveBeenCalledWith(el, { box: 'content-box' })
   })
 
   it('updates size when ResizeObserver fires', () => {
     const el = document.createElement('div')
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-      width: 100,
-      height: 50,
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      bottom: 50,
-      right: 100,
-      toJSON: () => {
-        /* no-op */
-      },
-    })
 
     const size = useElementSize(() => el)
     mountCallbacks.forEach((cb) => {
       cb()
     })
-    expect(size().width).toBe(100)
 
     // Simulate resize
     resizeCallback?.([
@@ -135,19 +98,6 @@ describe('useElementSize', () => {
 
   it('disconnects ResizeObserver on unmount', () => {
     const el = document.createElement('div')
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-      width: 0,
-      height: 0,
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      bottom: 0,
-      right: 0,
-      toJSON: () => {
-        /* no-op */
-      },
-    })
 
     useElementSize(() => el)
     mountCallbacks.forEach((cb) => {
@@ -162,28 +112,16 @@ describe('useElementSize', () => {
 
   it('handles ResizeObserver callback with no entry', () => {
     const el = document.createElement('div')
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-      width: 50,
-      height: 25,
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      bottom: 25,
-      right: 50,
-      toJSON: () => {
-        /* no-op */
-      },
-    })
 
     const size = useElementSize(() => el)
     mountCallbacks.forEach((cb) => {
       cb()
     })
 
+    resizeCallback?.([{ contentRect: { width: 50, height: 25 } } as unknown as ResizeObserverEntry])
     // Empty entries array
     resizeCallback?.([])
-    // Should keep initial measurement
+    // Should keep the last measurement
     expect(size().width).toBe(50)
     expect(size().height).toBe(25)
   })

@@ -4324,6 +4324,7 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 | Change | Packages | Handled by |
 | --- | --- | --- |
 | [What a hook started ends with the component](#what-a-hook-started-ends-with-the-component) | hooks | by hand |
+| [`useElementSize`, `useInertOthers` and `useInfiniteScroll`](#useelementsize-useinertothers-and-useinfinitescroll) | hooks | by hand |
 
 ### `@pyreon/hooks` in 0.61
 
@@ -4333,3 +4334,23 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **A start after the component is removed does nothing.** This goes for `start()` of `usePush`, `useCrashReporter`, `useGeolocation`, `useDeviceMotion` and `useAudioRecorder`, `speak()` of `useSpeech`, `request()` of `useWakeLock`, `connect()` of `useWebSocket`, `scan()` of `useBluetooth`, and `schedule()` and `schedulePeriodic()` of `useBackgroundTasks`. Those that return a boolean return `false`.
 
 If something should go on when a page or a dialog closes, call the hook in your top component and pass the result down with props or [context](/docs/core#context).
+
+#### `useElementSize`, `useInertOthers` and `useInfiniteScroll`
+
+- **`useElementSize`** gives the room for the children, without padding and border, from the first value on. Before, the first value was the size of the whole element, and later ones were not. If you need the whole element, pass the option:
+
+  ```ts
+  // before
+  const size = useElementSize(panel)
+
+  // after
+  const size = useElementSize(panel, { box: 'border-box' })
+  ```
+
+  The size is `0` in `onMount`, because the browser has not measured the element yet. Read it in JSX or in an effect.
+- **`useInertOthers`** also disables what is added to the page while the panel is open. Messages for a screen reader, such as a toast, and the portals of the panel stay active. The popup of another library that adds itself to `<body>`, for example a date picker in a dialog, is disabled now. Name it with a CSS selector and it works as before. In development a warning names the element:
+
+  ```ts
+  useInertOthers(() => dialog(), { keep: '.flatpickr-calendar' })
+  ```
+- **`useInfiniteScroll`** reports a load that fails to `registerErrorHandler` and to the console, once. Before, the error was lost. If you catch it in `onLoadMore`, nothing changes.
