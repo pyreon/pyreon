@@ -22,6 +22,20 @@ function hoistedNames(scope: ts.Node, out: ts.Identifier[]): void {
   ts.forEachChild(scope, visit)
 }
 
+/** The names that `scope` declares as a type. A class, an enum and an import are a value as well. */
+function typeNames(scope: ts.Node): ts.Identifier[] {
+  const parameters = ts.isFunctionLike(scope) || ts.isClassLike(scope) || ts.isInterfaceDeclaration(scope) || ts.isTypeAliasDeclaration(scope) ? scope.typeParameters : undefined
+  const names = parameters?.map((parameter) => parameter.name) ?? []
+  ts.forEachChild(scope, (node) => {
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) names.push(node.name)
+  })
+
+  return names
+}
+
+const isTypeToo = ({ parent }: ts.Identifier): boolean =>
+  ts.isClassLike(parent) || ts.isEnumDeclaration(parent) || ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isImportEqualsDeclaration(parent)
+
 /** Which declaration a name means, by the scopes around it. For one file. */
 export class LexicalScopes {
   private readonly cache = new Map<ts.Node, ts.Identifier[]>()
@@ -35,11 +49,12 @@ export class LexicalScopes {
       for (const p of scope.parameters) bindingNames(p.name, out)
     }
     if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) out.push(scope.name)
+    // The clauses of a `switch` are one scope.
     const statements =
       ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope)
         ? scope.statements
-        : ts.isCaseClause(scope) || ts.isDefaultClause(scope)
-          ? scope.statements
+        : ts.isCaseBlock(scope)
+          ? scope.clauses.flatMap((clause) => [...clause.statements])
           : undefined
     if (statements) {
       for (const s of statements) {
@@ -82,6 +97,15 @@ export class LexicalScopes {
     while (node) {
       for (const d of this.declarationsOf(node)) if (d.text === id.text) return d
       node = node.parent
+    }
+    return undefined
+  }
+
+  /** The same for a name in the place of a type, which a variable or a parameter does not hide. */
+  resolveType(id: ts.Identifier): ts.Identifier | undefined {
+    for (let scope: ts.Node | undefined = id.parent; scope; scope = scope.parent) {
+      const found = [...typeNames(scope), ...this.declarationsOf(scope).filter(isTypeToo)].find((name) => name.text === id.text)
+      if (found) return found
     }
     return undefined
   }

@@ -1,7 +1,7 @@
 import { visitorKeys } from 'oxc-parser'
 import type { Fix } from '../types'
-import { getSpan, hasJSXAttribute, isFunction } from './ast'
-import { countBindings } from './signal-bindings'
+import { getSpan, hasJSXAttribute, isFunction, walkSubtree } from './ast'
+import { bindingsOf, countBindings } from './signal-bindings'
 
 /**
  * Helpers for autofixes. A fix keeps what the code does, apart from the one
@@ -102,17 +102,54 @@ export function isWriteTarget(root: any, node: any): boolean {
   return false
 }
 
-/** Can the value of `expression` be a function written in it, like `((n) => n + 1) as Update`? */
-function canBeFunction(expression: any): boolean {
+/** Global names of a value that is no function. */
+const VALUES = new Set(['undefined', 'NaN', 'Infinity'])
+
+/** A type that is a function, or that has a name: that one can be a function as well. */
+const canTypeFunction = new Set(['TSFunctionType', 'TSTypeQuery', 'TSTypeReference'])
+
+/**
+ * Can what `name` stands for be a function, by any of its bindings in the file? Yes for a name of another file and for a
+ * variable that can get another value. No for a parameter whose type and default say nothing of a function.
+ */
+function canStandForFunction(root: any, name: string, seen: ReadonlySet<any>): boolean {
+  const bindings = bindingsOf(root, name)
+  if (bindings.length === 0) return !VALUES.has(name)
+
+  return bindings.some(({ node, pattern, canChange }) => {
+    if (seen.has(node)) return false
+    const isVariable = node.type === 'VariableDeclarator'
+    if (node.type.startsWith('Import') || (!isVariable && node.id === pattern)) return true
+    const target = pattern.left ?? pattern
+    const values = isVariable && target.type === 'Identifier' && node.init ? [node.init] : []
+    let isFunctionByType = false
+    walkSubtree(pattern, (part) => {
+      if (part.type === 'AssignmentPattern' && part.left.name === name) values.push(part.right)
+      if (canTypeFunction.has(part.type)) isFunctionByType = true
+    })
+    if (target.type === 'Identifier' && target.typeAnnotation) return isFunctionByType
+
+    return canChange || values.some((value) => canBeFunction(root, value, new Set([...seen, node])))
+  })
+}
+
+/**
+ * Can the value of `expression` be a function, as far as the file tells? One that is written in it, like
+ * `((n) => n + 1) as Update`, or that a name in it stands for.
+ */
+function canBeFunction(root: any, expression: any, seen: ReadonlySet<any> = new Set()): boolean {
+  const can = (part: any): boolean => canBeFunction(root, part, seen)
   if (isFunction(expression)) return true
-  if (WRAPPERS.has(expression.type)) return canBeFunction(expression.expression)
+  if (WRAPPERS.has(expression.type)) return can(expression.expression)
   switch (expression.type) {
+    case 'Identifier':
+      return canStandForFunction(root, expression.name, seen)
     case 'ConditionalExpression':
-      return canBeFunction(expression.consequent) || canBeFunction(expression.alternate)
+      return can(expression.consequent) || can(expression.alternate)
     case 'LogicalExpression':
-      return canBeFunction(expression.left) || canBeFunction(expression.right)
+      return can(expression.left) || can(expression.right)
     case 'SequenceExpression':
-      return canBeFunction(expression.expressions.at(-1))
+      return can(expression.expressions.at(-1))
   }
 
   return false
@@ -162,7 +199,7 @@ export function isPyreonFunction(root: any, name: string): boolean {
 export function signalWriteFix(root: any, call: any, factory: string): { fix?: Fix } {
   if (!isImportedFromPyreon(root, factory)) return {}
   const [argument, ...others] = call.arguments
-  if (argument.type === 'SpreadElement' || canBeFunction(argument) || others.length > 0) return {}
+  if (argument.type === 'SpreadElement' || canBeFunction(root, argument) || others.length > 0) return {}
   if (!isResultUnused(ancestorsOf(root, call), call)) return {}
   if (countBindings(root, call.callee.name) > 1) return {}
 
@@ -176,6 +213,8 @@ function isResultUnused(ancestors: any[], node: any): boolean {
     switch (parent.type) {
       case 'ExpressionStatement':
         return true
+      case 'UnaryExpression':
+        return parent.operator === 'void'
       case 'ArrowFunctionExpression':
         return parent.body === value && /^on[A-Z]/.test(ancestors[i + 2]?.name?.name ?? '')
       case 'LogicalExpression':

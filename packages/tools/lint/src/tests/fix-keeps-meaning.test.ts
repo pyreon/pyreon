@@ -111,7 +111,7 @@ describe('a fixed expression has the same value in every position', () => {
     for (const position of POSITIONS) {
       // `count.toString` is a member of the signal itself, `typeof count` its type.
       if (/^typeof|^count[.[]/.test(position('count'))) continue
-      const source = `const count = signal(1)\nconst a = <p title={${position('count')}}>{${position('count')}}</p>\n`
+      const source = `import { signal } from '@pyreon/reactivity'\nconst count = signal(1)\nconst a = <p title={${position('count')}}>{${position('count')}}</p>\n`
       const fixed = fix('consistent-signal-read', source)
       expect(fixed).not.toBe(source)
       expect(transformJSX(fixed, 'a.tsx').code).toBe(transformJSX(source, 'a.tsx').code)
@@ -224,9 +224,49 @@ describe('a call that should write', () => {
       'count(((n) => n + 1) as any)',
       'count(up ? (n) => n + 1 : 5)',
       'count(next ?? ((n) => n + 1))',
+      'const inc = (n) => n + 1\ncount(inc)',
+      'const inc = (n) => n + 1\nconst alias = inc\ncount(alias as any)',
+      'count(dec)\nfunction dec(n) { return n - 1 }',
+      'class Step {}\ncount(Step)',
+      "import { inc } from './inc'\ncount(inc)",
+      "import inc from './inc'\ncount(up ? inc : 5)",
+      'count(global)',
+      'const set = (next: number | ((n: number) => number)) => { count(next) }',
+      'const set = (next: Update) => { count(next) }',
+      'const set = (next: typeof global) => { count(next) }',
+      'const set = () => { const next: Update<number> = given; count(next) }',
+      'const set = (next = (n) => n) => { count(next) }',
+      'const set = ({ next = (n) => n }) => { count(next) }',
+      'const set = () => { const [next = (n) => n] = given; count(next) }',
+      'const set = () => { let next = 5; next = given; count(next) }',
+      'const set = () => { var next; count(next) }',
+      'const set = () => { let { next } = given; count(next) }',
     ]) {
       const source = `${head}const count = ${init}\n${use}\n`
-      expect(fix(rule, source)).toBe(source)
+      expect(fix(rule, source), use).toBe(source)
+    }
+  })
+
+  it.each(RULES)('%s: writes a value that nothing in the file calls a function', (rule, init, head) => {
+    for (const use of [
+      'void count(5)',
+      'const set = (next) => { count(next) }',
+      'const set = (next: number) => { count(next) }',
+      'const set = (next = 5) => { count(next) }',
+      'const set = ({ next }) => { count(next) }',
+      'const set = ({ next = 5 }: Props) => { count(next) }',
+      'const set = ({ next, by = (n) => n }) => { count(next) }',
+      'const set = () => { const next = 5; count(next) }',
+      "const set = () => { let next: number | string = 5; next = '6'; count(next) }",
+      'const set = () => { const { next } = given; count(next) }',
+      'const set = () => { for (const next of given) count(next) }',
+      'const set = () => { try { given() } catch (error) { count(error) } }',
+      'const a = b, b = a\nconst set = () => { count(a) }',
+      'count(undefined)',
+      'const set = (e) => { count(e.target.value) }',
+    ]) {
+      const source = `${head}const count = ${init}\n${use}\n`
+      expect(fix(rule, source), use).toBe(`${head}const count = ${init}\n${use.replace('count(', 'count.set(')}\n`)
     }
   })
 
@@ -241,11 +281,13 @@ describe('a function with the same name as Pyreon’s', () => {
     lintFile(join(dir, 'src/a.tsx'), source, allRules, { rules: { [`pyreon/${rule}`]: 'error' } }).diagnostics
 
   it.each([
-    ['no-signal-call-write', 'signal', 'signal(0)'],
-    ['no-signal-call-write', 'computed', 'computed(() => 0)'],
-    ['no-storage-write-as-call', 'useStorage', "useStorage('count', 0)"],
-  ])('%s: %s', (rule, name, init) => {
-    const use = `const count = ${init}\ncount(5)\n`
+    ['no-signal-call-write', 'signal', 'signal(0)', 'count(5)'],
+    ['no-signal-call-write', 'computed', 'computed(() => 0)', 'count(5)'],
+    ['no-storage-write-as-call', 'useStorage', "useStorage('count', 0)", 'count(5)'],
+    ['consistent-signal-read', 'signal', 'signal(0)', 'export const a = <p>{count}</p>'],
+    ['consistent-signal-read', 'computed', 'computed(() => 0)', 'export const a = <p>{count}</p>'],
+  ])('%s: %s', (rule, name, init, then) => {
+    const use = `const count = ${init}\n${then}\n`
     // In alien-signals, `count(5)` writes.
     for (const own of [
       `import { ${name} } from 'alien-signals'\n`,
@@ -267,6 +309,8 @@ describe('a function with the same name as Pyreon’s', () => {
     ['no-signal-call-write', 'signal', 'const count = signal(0)\ncount(5)\n'],
     ['no-storage-write-as-call', 'useStorage', "const count = useStorage('count', 0)\ncount(5)\n"],
     ['no-storage-write-as-call', 'useCookie', "const count = useCookie('count', 0)\ncount(5)\n"],
+    ['consistent-signal-read', 'signal', 'const count = signal(0)\nexport const a = <p>{count}</p>\n'],
+    ['consistent-signal-read', 'computed', 'const count = computed(() => 0)\nexport const a = <p>{count}</p>\n'],
   ])('%s: changes the code only for the %s that the file imports from Pyreon', (rule, name, use) => {
     for (const other of [
       '',

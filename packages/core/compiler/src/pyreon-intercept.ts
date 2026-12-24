@@ -1100,7 +1100,7 @@ function detectSignalWriteAsCall(ctx: DetectContext, node: ts.CallExpression): v
     text,
     after,
     ctx.names.isPyreons(factory, 'signal') &&
-      isOneValueWrite(node) && {
+      isOneValueWrite(node, ctx.names) && {
         start: callee.getEnd(),
         end: callee.getEnd(),
         text: '.set',

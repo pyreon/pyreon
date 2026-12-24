@@ -27,7 +27,7 @@ pyreon check --json          # machine-readable findings for tooling
 pyreon check --gha           # GitHub Actions annotations (inline on the PR diff)
 ```
 
-Exits non-zero on any finding, and when a path you pass does not exist. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes, and only for names that the file imports from `@pyreon/*`; anything else stays reported so it still gates).
+Exits non-zero on any finding, and when a path you pass does not exist. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes, and a name such as `signal` or `For` only where the file imports it from `@pyreon/*`; anything else stays reported so it still gates).
 
 ## `pyreon plain`
 

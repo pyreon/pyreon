@@ -8,9 +8,10 @@ import { walkSubtree } from './ast'
  * `accessor-uncalled-in-template` and `signal-write-as-call`), over oxc's AST so
  * a lint rule does not load the TypeScript compiler. Keep the two in step.
  *
- * - `signals`: `const x = signal(…)` / `const x = computed(…)`. The same
- *   declaration shape the JSX compiler tracks for signal auto-call (`const`
- *   only, identifier binding, a direct `signal`/`computed` call).
+ * - `signals`: `const x = signal(…)` / `const x = computed(…)`, with the names of
+ *   the functions that made it. The same declaration shape the JSX compiler
+ *   tracks for signal auto-call (`const` only, identifier binding, a direct
+ *   `signal`/`computed` call). Whose function it is, `utils/fix.ts` knows.
  * - `otherBound`: every name ALSO bound by something else in the file (another
  *   variable, a destructured name, a parameter, a function or class name, a
  *   catch or loop variable, an import). The collection is scope-blind, so such a
@@ -18,7 +19,7 @@ import { walkSubtree } from './ast'
  *   acceptable, a wrong flag (or a wrong autofix) is not.
  */
 export interface SignalBindings {
-  signals: Set<string>
+  signals: Map<string, Set<'signal' | 'computed'>>
   otherBound: Set<string>
 }
 
@@ -46,14 +47,18 @@ function isSignalFactoryCall(init: any): boolean {
   )
 }
 
-/** Names a non-variable node binds: function and class names, params, catch, imports. */
-function otherBindingsOf(node: any): any[] {
+/** What a node other than a variable binds: names of functions and classes, parameters, imports, a caught value, an enum. */
+function patternsOf(node: any): any[] {
   switch (node.type) {
     case 'FunctionDeclaration':
     case 'FunctionExpression':
     case 'ArrowFunctionExpression':
-      return [node.type === 'FunctionDeclaration' ? node.id : null, ...(node.params ?? [])]
+      return [node.id, ...(node.params ?? [])]
     case 'ClassDeclaration':
+    case 'ClassExpression':
+    case 'TSEnumDeclaration':
+    case 'TSModuleDeclaration':
+    case 'TSImportEqualsDeclaration':
       return [node.id]
     case 'CatchClause':
       return [node.param]
@@ -67,52 +72,46 @@ function otherBindingsOf(node: any): any[] {
 }
 
 export function collectSignalBindings(program: any): SignalBindings {
-  const signals = new Set<string>()
+  const signals: SignalBindings['signals'] = new Map()
   const otherBound = new Set<string>()
 
   walkSubtree(program, (node) => {
-    if (node.type !== 'VariableDeclaration') {
-      for (const pattern of otherBindingsOf(node)) addPatternNames(pattern, otherBound)
-      return
-    }
-    for (const decl of node.declarations ?? []) {
-      const tracked =
-        node.kind === 'const' && decl.id?.type === 'Identifier' && isSignalFactoryCall(decl.init)
-      if (tracked) signals.add(decl.id.name)
-      else addPatternNames(decl.id, otherBound)
+    for (const pattern of patternsOf(node)) addPatternNames(pattern, otherBound)
+    if (node.type !== 'VariableDeclaration') return
+    for (const { id, init } of node.declarations) {
+      if (node.kind === 'const' && id.type === 'Identifier' && isSignalFactoryCall(init)) {
+        signals.set(id.name, (signals.get(id.name) ?? new Set()).add(init.callee.name))
+      } else addPatternNames(id, otherBound)
     }
   })
 
   return { signals, otherBound }
 }
 
-/** Every name a node binds, also those that cannot be a signal: an enum, or a function expression inside itself. */
-function allBindingsOf(node: any): any[] {
-  switch (node.type) {
-    case 'VariableDeclaration':
-      return node.declarations.map((decl: any) => decl.id)
-    case 'FunctionExpression':
-    case 'ClassExpression':
-      return [node.id, ...otherBindingsOf(node)]
-    case 'TSEnumDeclaration':
-    case 'TSModuleDeclaration':
-    case 'TSImportEqualsDeclaration':
-      return [node.id]
-  }
+/** A place that binds a name: a variable (its declarator), a parameter of `node`, or what else `node` declares. */
+interface Binding {
+  node: any
+  pattern: any
+  /** A `let` or a `var`, which another value can go into. */
+  canChange: boolean
+}
 
-  return otherBindingsOf(node)
+/** Where the file binds `name`, in any scope. */
+export function bindingsOf(program: any, name: string): Binding[] {
+  const found: Binding[] = []
+  const add = (node: any, pattern: any, canChange = false): void => {
+    const names = new Set<string>()
+    addPatternNames(pattern, names)
+    if (names.has(name)) found.push({ node, pattern, canChange })
+  }
+  walkSubtree(program, (node) => {
+    for (const pattern of patternsOf(node)) add(node, pattern)
+    if (node.type !== 'VariableDeclaration') return
+    for (const declarator of node.declarations) add(declarator, declarator.id, node.kind !== 'const')
+  })
+
+  return found
 }
 
 /** How many times the file binds `name`, in any scope. */
-export function countBindings(program: any, name: string): number {
-  let count = 0
-  walkSubtree(program, (node) => {
-    for (const pattern of allBindingsOf(node)) {
-      const names = new Set<string>()
-      addPatternNames(pattern, names)
-      if (names.has(name)) count++
-    }
-  })
-
-  return count
-}
+export const countBindings = (program: any, name: string): number => bindingsOf(program, name).length

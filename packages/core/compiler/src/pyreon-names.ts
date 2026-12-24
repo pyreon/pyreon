@@ -36,7 +36,7 @@ export class PyreonNames {
 
   /** What the file itself says that `id` is. */
   declarationOf(id: ts.Identifier): ts.Identifier | undefined {
-    return this.scopes.resolve(id)
+    return ts.isTypeReferenceNode(id.parent) ? this.scopes.resolveType(id) : this.scopes.resolve(id)
   }
 
   /** Is `id` what Pyreon exports as `name`, by its import? */
@@ -102,19 +102,45 @@ export function canBeKeyFunction(value: ts.Expression, names: PyreonNames): bool
   return declared.initializer !== undefined && isFunction(unwrap(declared.initializer))
 }
 
-/** Can the value of `expression` be a function written in it, like `((n) => n + 1) as Update`? */
-function canBeFunction(expression: ts.Expression): boolean {
+/** Does the type have a function in it, or a name? What has a name can be a function as well. */
+const canTypeFunction = (node: ts.Node): boolean =>
+  ts.isFunctionTypeNode(node) ||
+  ts.isTypeReferenceNode(node) ||
+  ts.isTypeQueryNode(node) ||
+  ts.forEachChild(node, (child) => canTypeFunction(child) || undefined) === true
+
+/** Global names of a value that is no function. */
+const VALUES = new Set(['undefined', 'NaN', 'Infinity'])
+
+/**
+ * Can the value of `expression` be a function, as far as the file tells? One that is written in it, like
+ * `((n) => n + 1) as Update`, or that a name in it stands for. Yes for a name of another file and for a variable that can
+ * get another value. No for a parameter whose type and default say nothing of a function.
+ */
+function canBeFunction(expression: ts.Expression, names: PyreonNames, seen: ReadonlySet<ts.Node> = new Set()): boolean {
   const node = unwrap(expression)
+  const can = (part: ts.Expression): boolean => canBeFunction(part, names, seen)
   if (isFunction(node)) return true
-  if (ts.isConditionalExpression(node)) return canBeFunction(node.whenTrue) || canBeFunction(node.whenFalse)
+  if (ts.isIdentifier(node)) {
+    const declared = names.declarationOf(node)?.parent
+    if (!declared) return !names.isLeftOut(node) && !VALUES.has(node.text)
+    if (!(ts.isVariableDeclaration(declared) || ts.isParameter(declared) || ts.isBindingElement(declared))) return true
+    if (seen.has(declared)) return false
+    if (!ts.isBindingElement(declared) && declared.type) return canTypeFunction(declared.type)
+    const list = (ts.isBindingElement(declared) ? ts.walkUpBindingElementsAndPatterns(declared) : declared).parent
+    if (ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) === 0) return true
+
+    return declared.initializer !== undefined && canBeFunction(declared.initializer, names, new Set([...seen, declared]))
+  }
+  if (ts.isConditionalExpression(node)) return can(node.whenTrue) || can(node.whenFalse)
   if (!ts.isBinaryExpression(node)) return false
   switch (node.operatorToken.kind) {
     case ts.SyntaxKind.CommaToken:
-      return canBeFunction(node.right)
+      return can(node.right)
     case ts.SyntaxKind.AmpersandAmpersandToken:
     case ts.SyntaxKind.BarBarToken:
     case ts.SyntaxKind.QuestionQuestionToken:
-      return canBeFunction(node.left) || canBeFunction(node.right)
+      return can(node.left) || can(node.right)
   }
 
   return false
@@ -124,7 +150,7 @@ function canBeFunction(expression: ts.Expression): boolean {
 function isResultUnused(call: ts.CallExpression): boolean {
   let value: ts.Node = call
   for (let parent: ts.Node = call.parent; ; value = parent, parent = parent.parent) {
-    if (ts.isExpressionStatement(parent)) return true
+    if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return true
     if (ts.isArrowFunction(parent)) {
       const attribute = parent.parent.parent
       return ts.isJsxExpression(parent.parent) && ts.isJsxAttribute(attribute) && /^on[A-Z]/.test(attribute.name.getText())
@@ -146,9 +172,9 @@ const isLogical = (kind: ts.SyntaxKind): boolean =>
  * Does `sig(value)` say no more than `sig.set(value)`? A function means `update`, a second argument or a spread is no
  * value to write, and the call returns the current value where `set` returns nothing.
  */
-export function isOneValueWrite(call: ts.CallExpression): boolean {
+export function isOneValueWrite(call: ts.CallExpression, names: PyreonNames): boolean {
   const [value, ...others] = call.arguments
-  if (!value || others.length > 0 || ts.isSpreadElement(value) || canBeFunction(value)) return false
+  if (!value || others.length > 0 || ts.isSpreadElement(value) || canBeFunction(value, names)) return false
 
   return !call.questionDotToken && isResultUnused(call)
 }

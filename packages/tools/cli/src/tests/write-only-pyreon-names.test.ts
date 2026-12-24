@@ -7,13 +7,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lint } from '@pyreon/lint'
+import { AUTO_FIXABLE_PYREON_CODES } from '@pyreon/compiler/analyze'
+import { allRules, lint } from '@pyreon/lint'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { check } from '../check'
 import { stdoutToConsoleLog } from './stdout-to-console'
 
-const RULES = ['use-by-not-key', 'no-signal-call-write', 'no-storage-write-as-call', 'query-options-as-function']
-const PACKAGES = ['core', 'reactivity', 'query', 'storage']
+const PACKAGES = ['core', 'reactivity', 'query', 'storage', 'hooks']
 const dirs: string[] = []
 
 afterEach(() => {
@@ -26,7 +26,7 @@ function project(source: string): { cwd: string; read: () => string } {
   mkdirSync(join(cwd, 'src'))
   const dependencies = Object.fromEntries(PACKAGES.map((name) => [`@pyreon/${name}`, '*']))
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'my-app', private: true, dependencies }))
-  writeFileSync(join(cwd, '.pyreonlintrc.json'), JSON.stringify({ rules: Object.fromEntries(RULES.map((id) => [`pyreon/${id}`, 'error'])) }))
+  writeFileSync(join(cwd, '.pyreonlintrc.json'), JSON.stringify({ rules: Object.fromEntries(WRITES.flatMap(({ rule }) => (rule ? [[`pyreon/${rule}`, 'error']] : []))) }))
   const file = join(cwd, 'src/view.tsx')
   writeFileSync(file, source)
 
@@ -53,7 +53,9 @@ interface Write {
   from: string
   before: string
   after: string
-  by: readonly ('check' | 'lint')[]
+  /** The code of `pyreon check`, and the rule of `pyreon-lint`, that make the change. */
+  code?: string
+  rule?: string
 }
 
 const WRITES: Write[] = [
@@ -62,37 +64,78 @@ const WRITES: Write[] = [
     from: 'core',
     before: 'export const View = (props) => <For each={props.items} key={(item) => item.id}>{(item) => <li>{item.name}</li>}</For>\n',
     after: 'export const View = (props) => <For each={props.items} by={(item) => item.id}>{(item) => <li>{item.name}</li>}</For>\n',
-    by: ['check', 'lint'],
+    code: 'for-with-key',
+    rule: 'use-by-not-key',
   },
   {
     name: 'signal',
     from: 'reactivity',
     before: "const tone = signal('red')\nexport const View = () => <button onClick={() => tone('blue')}>{tone()}</button>\n",
     after: "const tone = signal('red')\nexport const View = () => <button onClick={() => tone.set('blue')}>{tone()}</button>\n",
-    by: ['check', 'lint'],
+    code: 'signal-write-as-call',
+    rule: 'no-signal-call-write',
   },
   {
     name: 'VNodeChild',
     from: 'core',
     before: 'export const child = (value: unknown) => value as unknown as VNodeChild\n',
     after: 'export const child = (value: unknown) => value\n',
-    by: ['check'],
+    code: 'as-unknown-as-vnodechild',
   },
   {
     name: 'useStorage',
     from: 'storage',
     before: "const tone = useStorage('tone', 'red')\nexport const paint = () => { tone('blue') }\n",
     after: "const tone = useStorage('tone', 'red')\nexport const paint = () => { tone.set('blue') }\n",
-    by: ['lint'],
+    rule: 'no-storage-write-as-call',
   },
   {
     name: 'useQuery',
     from: 'query',
     before: "export const useTodos = () => useQuery({ queryKey: ['todos'] })\n",
     after: "export const useTodos = () => useQuery(() => ({ queryKey: ['todos'] }))\n",
-    by: ['lint'],
+    rule: 'query-options-as-function',
+  },
+  {
+    name: 'signal',
+    from: 'reactivity',
+    before: "const tone = signal('red')\nexport const View = () => <p title={tone}>{tone}</p>\n",
+    after: "const tone = signal('red')\nexport const View = () => <p title={tone()}>{tone()}</p>\n",
+    rule: 'consistent-signal-read',
+  },
+  {
+    name: 'computed',
+    from: 'reactivity',
+    before: "const tone = computed(() => 'red')\nexport const View = () => <p>{tone}</p>\n",
+    after: "const tone = computed(() => 'red')\nexport const View = () => <p>{tone()}</p>\n",
+    rule: 'consistent-signal-read',
+  },
+  {
+    name: 'useAuth',
+    from: 'hooks',
+    before: 'const { user } = useAuth()\nexport const View = () => (!user ? <a href="/login">Log in</a> : null)\n',
+    after: 'const { user } = useAuth()\nexport const View = () => (!user() ? <a href="/login">Log in</a> : null)\n',
+    rule: 'no-uncalled-hook-accessor',
   },
 ]
+
+/** The other rules with a fix, and what they go by in place of a name that a package exports. */
+const BY_SOMETHING_ELSE: Record<string, string> = {
+  'no-classname': 'an attribute of an HTML element',
+  'no-htmlfor': 'an attribute of an HTML element',
+  'no-onchange': 'an attribute of an HTML element',
+  'no-target-blank-without-rel': 'an attribute of an HTML element',
+  'no-positive-tabindex': 'an attribute of an HTML element',
+  'no-autofocus': 'an attribute of an HTML element',
+  'no-redundant-role': 'an attribute of an HTML element',
+  'prefer-isserver': '`typeof window`; it adds the import of what it writes',
+  'no-process-dev-gate': '`typeof process` and `import.meta.env`',
+  'no-error-without-prefix': 'the text of an `Error`, in the packages of Pyreon only',
+  'padding-between-declarations': 'lines: it adds blank ones',
+  'padding-before-return': 'lines: it adds blank ones',
+  'padding-between-component-sections': 'lines: it adds blank ones',
+  'padding-around-multiline-blocks': 'lines: it adds blank ones',
+}
 
 /** The same spelling, from somewhere else or from nowhere that the file names. */
 const ELSEWHERE: [what: string, head: (name: string) => string][] = [
@@ -105,12 +148,19 @@ const ELSEWHERE: [what: string, head: (name: string) => string][] = [
   ['nowhere', () => ''],
 ]
 
-describe.each(WRITES)('a change that goes by $name', ({ name, from, before, after, by }) => {
+// A new one belongs into one of the lists, so that somebody decides whether it goes by a name.
+it('every rule with a fix, and every code that `pyreon check --fix` repairs, is in one of the lists', () => {
+  const listed = [...WRITES.flatMap(({ rule }) => rule ?? []), ...Object.keys(BY_SOMETHING_ELSE)]
+  expect(allRules.filter(({ meta }) => meta.fixable).map(({ meta }) => meta.id.replace('pyreon/', '')).sort()).toEqual([...new Set(listed)].sort())
+  expect([...AUTO_FIXABLE_PYREON_CODES].sort()).toEqual(WRITES.flatMap(({ code }) => code ?? []).sort())
+})
+
+describe.each(WRITES)('a change that goes by $name ($code, $rule)', ({ name, from, before, after, code, rule }) => {
   it('is made for the name that the file imports from Pyreon', async () => {
     const head = `import { ${name} } from '@pyreon/${from}'\n`
     const files = await fixed(head + before)
-    expect(files.check).toBe(head + (by.includes('check') ? after : before))
-    expect(files.lint).toBe(head + (by.includes('lint') ? after : before))
+    expect(files.check).toBe(head + (code ? after : before))
+    expect(files.lint).toBe(head + (rule ? after : before))
   })
 
   it.each(ELSEWHERE)('is not made for the same name from %s', async (_what, head) => {
@@ -127,11 +177,27 @@ describe('a file with names of Pyreon stays as it is', () => {
     ['where another binding has the name of a signal', 'export const each = (list) => list.map((count) => { count(5) })\n'],
     ['where the value is a function, which means `update`', 'export const add = () => { count((n) => n + 1) }\n'],
     ['where the result is used', 'export const read = () => count(5)\n'],
+    ['where the value is a function by its name', 'const next = (n) => n + 1\nexport const add = () => { count(next) }\n'],
+    ['where another file has the value', "import { next } from './next'\nexport const add = () => { count(next) }\n"],
+    ['where the type of the value has a function', 'export const set = (next: number | ((n: number) => number)) => { count(next) }\n'],
+    ['where the type of the value has a name', 'export const set = (next: Update) => { count(next) }\n'],
+    ['where the default of the value is a function', 'export const set = ({ next = (n) => n }) => { count(next) }\n'],
+    ['where the value is a variable that can change', 'export const set = () => { let next = 5; next = given; count(next) }\n'],
     ['where the call has two values', 'export const run = () => { count(1, 2) }\n'],
     ['where the key belongs to the `<For>` itself', 'export const View = (props) => <>{props.groups.map((group) => <For key={group.id} each={group.items}>{(item) => <li>{item.name}</li>}</For>)}</>\n'],
     ['where the `<For>` has a key and a `by`', 'export const View = (props) => <>{props.groups.map((group) => <For key={group.id} each={group.items} by={(item) => item.id}>{(item) => <li>{item.name}</li>}</For>)}</>\n'],
   ])('%s', async (_where, body) => {
     const source = HEAD + body
     expect(await fixed(source)).toEqual({ check: source, lint: source })
+  })
+
+  it.each([
+    ['a parameter', 'export const set = (next) => { count(next) }\n'],
+    ['a parameter with a type of no name', 'export const set = (next: number) => { count(next) }\n'],
+    ['a constant', 'export const set = () => { const next = 5; count(next) }\n'],
+    ['what is caught', 'export const set = () => { try { count() } catch (error) { count(error) } }\n'],
+  ])('but not where the value is %s', async (_what, body) => {
+    const code = HEAD + body.replace(/count\((?=next|error)/, 'count.set(')
+    expect(await fixed(HEAD + body)).toEqual({ check: code, lint: code })
   })
 })

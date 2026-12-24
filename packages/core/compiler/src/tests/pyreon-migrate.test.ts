@@ -156,6 +156,8 @@ describe('migratePyreonCode — whose name it is', () => {
     ['a function', "function paint() { function tone() {} tone('blue') }"],
     ['a caught value', "try { load() } catch (tone) { tone('blue') }"],
     ['an enum', "function paint() { enum tone { a } tone('blue') }"],
+    ['a constant of another clause of a `switch`', "function paint(p) { switch (p.a) { case 1: const tone = p.b; break; default: tone('blue') } }"],
+    ['a function of a later clause of a `switch`', "function paint(p) { switch (p.a) { case 1: tone('blue'); break; default: function tone() {} } }"],
     ['a function expression', "const paint = function tone(next) { if (next) tone('blue') }"],
     ['a class expression', "const Paint = class tone { static again() { tone('blue') } }"],
     ['an import of a namespace', "namespace Paint { import tone = Colours.tone; tone('blue') }"],
@@ -180,6 +182,39 @@ export const Two = (props) => { const paint = (tone) => tone('blue'); return <bu
   ])('is not misled by %s beside the call', (_, use) => {
     const source = `import { signal } from '@pyreon/reactivity'\nexport const tone = signal('red')\n${use}\n`
     expect(migratePyreonCode(source, 'src/tone.ts').code).toBe(source.replace("tone('blue')", "tone.set('blue')"))
+  })
+
+  it.each([
+    ['a type alias', 'type VNodeChild = string\n'],
+    ['an interface below', '', '\ninterface VNodeChild { a: string }'],
+    ['a class', 'class VNodeChild {}\n'],
+    ['an enum', 'enum VNodeChild { a }\n'],
+    ['an import', "import type { VNodeChild } from 'vue'\n"],
+    ['a default import', "import VNodeChild from 'vue'\n"],
+    ['an alias of an import', 'import VNodeChild = Vue.VNodeChild\n'],
+    ['a type of a namespace', 'namespace Own { type VNodeChild = string; ', ' }'],
+  ])('in an excerpt, a VNodeChild is not Pyreon’s when it is %s', (_, before, after = '') => {
+    const source = `${before}${CAST}${after}`
+    expect(migrate(source).code).toBe(source)
+  })
+
+  it.each([
+    'export function child<VNodeChild>(x: unknown) { return x as unknown as VNodeChild }',
+    'export class Child<VNodeChild> { of(x: unknown) { return x as unknown as VNodeChild } }',
+    'export const child = <VNodeChild,>(x: unknown) => x as unknown as VNodeChild',
+    'export function child(x: unknown) { type VNodeChild = string; return x as unknown as VNodeChild }',
+  ])('leaves a cast to a type that hides the import: %s', (use) => {
+    const source = `import type { VNodeChild } from '@pyreon/core'\n${use}`
+    expect(file(source).code).toBe(source)
+  })
+
+  it.each([
+    'export const child = (VNodeChild: unknown) => VNodeChild as unknown as VNodeChild',
+    'export function child(x: unknown) { const VNodeChild = x; return VNodeChild as unknown as VNodeChild }',
+    'export const child = (x: unknown) => { { type VNodeChild = string } return x as unknown as VNodeChild }',
+  ])('a value, or a type of another block, hides no type: %s', (use) => {
+    const source = `import type { VNodeChild } from '@pyreon/core'\n${use}`
+    expect(file(source).code).toBe(source.replace(' as unknown as VNodeChild', ''))
   })
 
   it('knows a `var` in a block of the file', () => {
@@ -210,6 +245,27 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
       'a function behind an operator',
       'count(up && ((n) => n + 1))\ncount(given || ((n) => n + 1))\ncount(given ?? ((n) => n + 1))\ncount((up && ((n) => n + 1)) || 0)\ncount((log(), (n) => n))',
     ],
+    [
+      'a function by its name',
+      'const inc = (n) => n + 1\nfunction dec(n) { return n - 1 }\nclass Step {}\nconst alias = inc\ncount(inc)\ncount(dec)\ncount(Step)\ncount(inc as Update)\ncount(ready ? inc : 0)\ncount(alias)',
+    ],
+    ['a name of another file, which can be a function', "import { inc } from './inc'\nimport own from './own'\ncount(inc)\ncount(own)\ncount(global)"],
+    [
+      'a value with a function in its type',
+      'const one = (next: number | ((n: number) => number)) => { count(next) }\nconst two = (next: () => number) => { count(next) }\nconst three = (next: typeof log) => { count(next) }',
+    ],
+    [
+      'a value whose type has a name, which can be a function',
+      'const one = (next: Update) => { count(next) }\nconst two = () => { const next: Update<number> = given; count(next) }',
+    ],
+    [
+      'a value with a function as its default',
+      'const one = (next = (n) => n) => { count(next) }\nconst two = ({ next = (n) => n }) => { count(next) }\nconst three = () => { const [next = (n) => n] = given; count(next) }',
+    ],
+    [
+      'a variable that can get another value',
+      'const one = () => { let next = 5; next = given; count(next) }\nconst two = () => { var next; count(next) }\nconst three = () => { let { next } = given; count(next) }',
+    ],
     ['a second argument', 'count(1, 2)'],
     ['a spread', 'count(...values)'],
     ['a result that is used', 'const now = count(5)\nif (count(6)) log()\nlog(count(7))\nexport const read = () => count(8)\ncount(9) || log()\ntotal = count(10)\ncount(11) ? log() : stop()'],
@@ -219,7 +275,7 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
     const source = signals(use)
     const { code, remaining } = migratePyreonCode(source, 'src/count.ts')
     expect(code).toBe(source)
-    expect(remaining).toHaveLength(use.split('\n').length)
+    expect(remaining).toHaveLength(use.match(/\b(?:count|double)(?:\?\.)?\(/g)!.length)
     expect(new Set(remaining.map((one) => one.code))).toEqual(new Set(['signal-write-as-call']))
   })
 
@@ -230,7 +286,7 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
   })
 
   it.each(['src/count.ts', 'src/count.mts', 'src/count.cts'])('reads %s as TypeScript without JSX', (file) => {
-    const source = signals('const first = <T>(list: T[]) => list[0]\ncount(<number>given)')
+    const source = signals('const first = <T>(list: T[]) => list[0]\ncount(<number>5)')
     expect(migratePyreonCode(source, file).code).toBe(source.replace('count(<', 'count.set(<'))
   })
 
@@ -251,6 +307,32 @@ describe('migratePyreonCode — only a change that keeps the rest', () => {
     ['late(1)', 'a `let`, which can hold something else later'],
   ])('leaves `%s`: %s', (use) => {
     expect(migratePyreonCode(signals(use), 'src/count.ts').code).toBe(signals(use))
+  })
+
+  it.each([
+    'const change = (next) => { count(next) }',
+    'const change = (next: number) => { count(next) }',
+    'const change = ({ next }) => { count(next) }',
+    'const change = () => { const next = 5; count(next) }',
+    "const change = () => { let next: number | string = 5; next = '6'; count(next) }",
+    'const change = (next = 5) => { count(next) }',
+    'const change = ({ next = 5 }: Props) => { count(next) }',
+    'const change = ({ next, by = (n) => n }) => { count(next) }',
+    'const change = () => { const { next } = given; count(next) }',
+    'const change = () => { try { log() } catch (error) { count(error) } }',
+    'const change = () => { for (const next of values) count(next) }',
+    'const a = b, b = a\nconst change = () => { count(a) }',
+    'count(undefined)',
+    'count(NaN)',
+    'const change = (e) => { count(e.target.value) }',
+    'effect(() => void count(1))',
+  ])('repairs `%s`, where nothing says that the value is a function', (use) => {
+    expect(migratePyreonCode(signals(use), 'src/count.ts').code).toBe(signals(use.replace('count(', 'count.set(')))
+  })
+
+  it('takes a name that an excerpt leaves out for a value', () => {
+    expect(migrate(signals('count(next)')).code).toBe(signals('count.set(next)'))
+    expect(migrate(signals("import { next } from './next'\ncount(next)")).changes).toEqual([])
   })
 
   it.each(['count(1)', ';(count(1))', 'ready && count(1)', 'ready || count(1)', 'ready ?? count(1)', 'ready ? count(1) : count(2)', 'count(1 as number)', 'count(ready ? 1 : 2)'])(
