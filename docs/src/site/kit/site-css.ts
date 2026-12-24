@@ -35,19 +35,21 @@ const reset = 'margin:0;padding:0;border:0;background:none;font:inherit;color:in
  * Whatever scrolls sideways shows that it does: a slim bar under it, and its content fades out at an edge with more
  * behind it. The fade follows the scroll position without JavaScript and is absent when everything fits. A browser
  * without scroll timelines shades that edge from behind instead (`--edge-bg` is the scroller's own background).
+ * Both animations end behind the last scroll position on purpose: a browser holds the value of an animation that has
+ * finished, so a box that was scrolled and then got room for everything (a phone turned around) would stay faded.
  * Kit components join with `data-scroll-x`, drawings with `data-art`; the class names are those of zero-content and
  * of the docs.
  */
 const scroller = ':is([data-scroll-x],[data-art],.code-block__pre,.dx-code__body,.table-scroll,.prop-table,.compat-matrix,.api-signature)'
 const SCROLLER_CSS = `@property --edge-start{syntax:'<length>';inherits:false;initial-value:0px}
 @property --edge-end{syntax:'<length>';inherits:false;initial-value:0px}
-@keyframes s-edge-start{from{--edge-start:0px}to{--edge-start:var(--s-space-400)}}
-@keyframes s-edge-end{from{--edge-end:var(--s-space-400)}to{--edge-end:0px}}
+@keyframes s-edge-start{from{--edge-start:0px}5%,to{--edge-start:var(--s-space-400)}}
+@keyframes s-edge-end{from{--edge-end:var(--s-space-400)}50%,to{--edge-end:0px}}
 ${scroller}{overflow-x:auto;overscroll-behavior-x:contain}
 ${scroller}::-webkit-scrollbar{height:10px}
 ${scroller}::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:${radius.pill}px;background:${v('lineHover')} padding-box}
 @supports not selector(::-webkit-scrollbar){${scroller}{scrollbar-width:thin;scrollbar-color:${v('lineHover')} transparent}}
-@supports (animation-timeline:scroll()){${scroller}{mask-image:linear-gradient(to right,transparent,#000 var(--edge-start),#000 calc(100% - var(--edge-end)),transparent);animation:s-edge-start linear both,s-edge-end linear both;animation-timeline:scroll(self inline),scroll(self inline);animation-range:0 var(--s-space-400),calc(100% - var(--s-space-400)) 100%}}
+@supports (animation-timeline:scroll()){${scroller}{mask-image:linear-gradient(to right,transparent,#000 var(--edge-start),#000 calc(100% - var(--edge-end)),transparent);animation:s-edge-start linear both,s-edge-end linear both;animation-timeline:scroll(self inline),scroll(self inline);animation-range:0 calc(100% + var(--s-space-400)),calc(100% - var(--s-space-400)) calc(100% + var(--s-space-400))}}
 /* A mask also cuts the focus ring, which stands outside the box. */
 ${scroller}:is(:focus-visible,:has(:focus-visible)){mask-image:none}
 @supports not (animation-timeline:scroll()){${scroller}{background:linear-gradient(to right,var(--edge-bg,${v('bg')}) 40%,transparent) 0 0/48px 100% no-repeat local,linear-gradient(to left,var(--edge-bg,${v('bg')}) 40%,transparent) 100% 0/48px 100% no-repeat local,linear-gradient(to right,${v('line2')},transparent) 0 0/18px 100% no-repeat scroll,linear-gradient(to left,${v('line2')},transparent) 100% 0/18px 100% no-repeat scroll}}
