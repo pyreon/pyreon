@@ -151,6 +151,15 @@ const key = (n: number) => n
     renamedIn("import { h } from 'preact'\nexport const a = h(TransitionGroup, { keyFn: key })")
   })
 
+  it('a function that another file of the project passes on, or writes itself', () => {
+    const source = "import { List } from '@pyreon/elements'\nimport { h } from './jsx'\nexport const a = h(List, { data: ['a'], itemKey: (name: string) => name })\n"
+    const passedOn = migrateProject({ 'src/jsx.ts': "export { h } from '@pyreon/core'\n", 'src/App.tsx': source })
+    expect(passedOn.files['src/App.tsx']).toBe(source.replace('itemKey', 'by'))
+    const own = migrateProject({ 'src/jsx.ts': 'export const h = (type: unknown, options: object) => [type, options]\n', 'src/App.tsx': source })
+    expect(own.files['src/App.tsx']).toBe(source)
+    expect(own.byHand).toEqual(['src/App.tsx:3: `itemKey` is `by` now, if this object holds the props of `List`'])
+  })
+
   it('leaves a prop that another overload, or the other component, has for itself', () => {
     const imports = `import { type ComponentFn, h } from '@pyreon/core'
 import { TransitionGroup } from '@pyreon/vue-compat'
@@ -319,6 +328,29 @@ export const c = () => (colorMode() === 'dark' ? setColorMode('light') : flip())
     expect(migrated(`import { getRequest, runWithRequest } from '@pyreon/http/server'\nexport const a = () => runWithRequest({ url: '' }, () => getRequest()?.url)\n`)).toBe(
       `import { getAmbientRequest } from '@pyreon/http'\nimport { runWithRequest } from '@pyreon/http/server'\nexport const a = () => runWithRequest({ url: '' }, () => getAmbientRequest()?.url)\n`,
     )
+  })
+
+  it('names of a module that is read as a whole: a new name is written, one that moved is listed', () => {
+    const { code, byHand } = migrateOne(`import * as http from '@pyreon/http/server'
+import * as ui from '@pyreon/ui-core'
+import * as zero from '@pyreon/zero'
+export const url = () => http.getRequest()?.url
+export type Mode = ui.ThemeMode
+export type Toggle = typeof zero.toggleTheme
+export const later = async () => {
+  const { toggleTheme, setTheme: set } = await import('@pyreon/zero')
+  const { getRequest } = await import('@pyreon/http/server')
+  return [toggleTheme, set, getRequest]
+}
+`)
+    expect(code).toContain('typeof zero.toggleColorMode')
+    expect(code).toContain('const { toggleColorMode: toggleTheme, setColorMode: set } = await')
+    expect(code).toContain('const { getRequest } = await')
+    expect(byHand).toEqual([
+      'src/App.tsx:4: `getRequest` is `getAmbientRequest` of `@pyreon/http` now: import it from there',
+      'src/App.tsx:5: `ThemeMode` is `ColorMode` of `@pyreon/core` now: import it from there',
+      'src/App.tsx:9: `getRequest` is `getAmbientRequest` of `@pyreon/http` now: import it from there',
+    ])
   })
 
   it('a subpath, a namespace import and a re-export the app keeps', () => {
@@ -561,6 +593,66 @@ export const b = createHttp({ baseUrl: '/', ...options })
 `)
     expect(code).toContain('const options = { timeout: 5000 }')
     expect(byHand).toEqual([3, 4].map((line) => `src/App.tsx:${line}: \`options\` has \`timeout\`, which is \`timeoutMs\` where it goes: rename it where the object is built`))
+  })
+
+  it('`null` next to a value without a type names the packages it can come from', () => {
+    const { code, byHand } = migrateOne(`import { useQuery } from '@pyreon/query'
+import { useForm } from '@pyreon/form'
+export const failed = (q: any) => q.error() !== null
+export const sent = (f: any) => f.isSubmitting() !== null
+export const make = [useQuery, useForm]
+`)
+    expect(code).toContain('q.error() !== null')
+    expect(byHand).toEqual([
+      'src/App.tsx:3: `error` of a value without a type: if it comes from @pyreon/query, it gives `undefined` now, not `null`: compare with `== null`, or with `undefined`',
+      'src/App.tsx:4: `isSubmitting` of a value without a type: if it comes from @pyreon/form, it is `pending` now',
+    ])
+  })
+
+  it('options without a type, and a key that is only known when the code runs', () => {
+    const { byHand } = migrateOne(`import { useForm } from '@pyreon/form'
+import { createHttp } from '@pyreon/http'
+declare const options: any
+declare const key: 'values' | 'isSubmitting'
+declare const list: { timeout: number }[]
+const form = useForm({ initialValues: {}, onSubmit: () => {} })
+export const http = createHttp(options)
+export const value = form[key]
+export const first = list[0]
+`)
+    expect(byHand).toEqual([
+      'src/App.tsx:7: `options` has no type here: if it was built with an old name, rename it there: `timeout` is `timeoutMs` now',
+      'src/App.tsx:8: the name in `key` can be an old one: `isSubmitting` is `pending` now, `submitError` is `error` now',
+    ])
+  })
+
+  it('a result that a test writes by hand', () => {
+    const { byHand } = migrateOne(`import type { UseAuthResult } from '@pyreon/hooks'
+import type { UseQueryResult } from '@pyreon/query'
+export const auth: Partial<UseAuthResult<string>> = {
+  user: 'Ada',
+  status: 'in',
+}
+export const query = { error: () => null } as unknown as UseQueryResult<number>
+export const fine = { error: () => undefined } as unknown as UseQueryResult<number>
+`)
+    expect(byHand).toEqual([
+      'src/App.tsx:4: `user` is `user()` now: give a function that returns the value',
+      'src/App.tsx:5: `status` is `status()` now: give a function that returns the value',
+      'src/App.tsx:7: `error` gives `undefined` now, not `null`, when there is nothing',
+    ])
+  })
+
+  it('the names a matcher expects on a renamed value', () => {
+    const { byHand } = migrateOne(`import { useForm } from '@pyreon/form'
+declare const expect: (v: unknown) => { toHaveProperty(name: string): void; toMatchObject(v: object): void }
+const form = useForm({ initialValues: {}, onSubmit: () => {} })
+expect(form).toHaveProperty('isSubmitting')
+expect(form).toHaveProperty('values')
+expect(form).toMatchObject({ values: 1, 'submitError': 2 })
+expect({ isSubmitting: 1 }).toHaveProperty('isSubmitting')
+`)
+    expect(byHand).toEqual(['src/App.tsx:4: `isSubmitting` is `pending` now', 'src/App.tsx:6: `submitError` is `error` now'])
   })
 
   it('does not load TypeScript for a project without any of the names', () => {

@@ -215,6 +215,32 @@ describe("resetScope('user') and a form that stays on the page", () => {
   })
 })
 
+describe('what the page shows after a sign-out', () => {
+  it('is what the fields hold, also where no field was told of the text', async () => {
+    const View = () => {
+      const form = useForm({ initialValues: { name: '', news: false, city: 'Brno', age: null as number | null }, onSubmit: () => {} })
+
+      return [
+        h('input', form.register('name') as never),
+        h('input', { type: 'checkbox', ...form.register('news', { type: 'checkbox' }) } as never),
+        h('input', form.register('city') as never),
+        h('input', form.register('age', { type: 'number' }) as never),
+      ]
+    }
+    const host = document.body.appendChild(document.createElement('div'))
+    const unmount = mount(h(View, null), host)
+    const [name, news, city, age] = host.querySelectorAll('input')
+    // As when the browser brings a page back: no event.
+    name!.value = 'Ada'
+    news!.checked = true
+    age!.value = '36'
+    await signOut()
+    expect([name!.value, news!.checked, city!.value, age!.value]).toEqual(['', false, 'Brno', ''])
+    unmount()
+    host.remove()
+  })
+})
+
 describe('a file input follows its field', () => {
   const file = { length: 1, 0: new File(['x'], 'passport.pdf') } as unknown as FileList
 
