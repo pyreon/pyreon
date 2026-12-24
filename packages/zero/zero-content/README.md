@@ -224,7 +224,7 @@ Every path/filename the plugin treats specially, in one place. **`<root>`** is t
 | `<collection>/index.md`                                     | Maps to slug `''` so the route is `/docs/` (bare-prefix) instead of `/docs/index/`.              |
 | `<root>/src/mdx/**/*.{ts,tsx,js,jsx}`                       | Convention scan for MDX components. PascalCase named/default exports are auto-available by name. |
 | `<root>/src/mdx/_*.tsx`                                     | Underscore-prefixed files are **excluded** from the scan — escape-hatch for component bundles.   |
-| `<root>/.pyreon/content-types.d.ts`                         | Auto-emitted per-collection schemas. Add `.pyreon/**` to your tsconfig `include`.                |
+| `<root>/.pyreon/content-types.d.ts`                         | Auto-emitted per-collection schemas. Add `.pyreon/**/*` to your tsconfig `include`.              |
 | `<root>/.pyreon/schemas/<collection>.json`                  | Frontmatter JSON Schema per collection (consumed by the YAML extension via `.vscode-settings`).  |
 | `<root>/dist/search-index.json` + `dist/search-index-<name>.json` | Built-time search index emitted at `closeBundle` (chunked per collection).                  |
 | **Built-in components**: `<Callout>`, `<CodeGroup>`, `<CodeBlock>` | Always available in any `.md`/`.mdx` — no import needed. Source of truth: `src/_shared/built-ins.ts`. |
