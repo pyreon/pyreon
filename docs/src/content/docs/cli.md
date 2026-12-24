@@ -601,15 +601,15 @@ pyreon info --json   # machine-readable report
 It prints the CLI version, runtime (node / bun / platform), the project name (and whether it's a `@pyreon/zero` app), and the `@pyreon/*` packages in `node_modules` with their versions. Pyreon ships its packages on **one synced version trajectory**, so a healthy project has them all on the same version:
 
 ```text
-  ✓ All @pyreon packages on 0.37.0
+  ✓ All @pyreon packages on 0.60.0
 ```
 
 When the installed set spans more than one version, `info` flags it — this is the condition that can trip the `registerSingleton` duplicate-instance guard (`[Pyreon] Duplicate @pyreon/X detected`) and split context/reactivity across instances at runtime:
 
 ```text
   ! Version skew — 2 versions installed:
-      0.37.0: @pyreon/core, @pyreon/router
-      0.30.0: @pyreon/query
+      0.60.0: @pyreon/core, @pyreon/router
+      0.59.1: @pyreon/query
 ```
 
 `info` is **self-contained** — it reads only your `package.json` and `node_modules/@pyreon/*`, so it works in any project (or none) without requiring the framework packages to be installed.
