@@ -10,7 +10,7 @@ import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
-import { build, preview } from 'vite'
+import { build, type InlineConfig, preview } from 'vite'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
@@ -117,7 +117,7 @@ describe('security headers of a real static build', () => {
     writeFileSync(own, "/*\n  Content-Security-Policy: default-src 'self'\n")
     writeFileSync(trigger, '')
     const config = vite({ mode: 'spa', buildSummary: false, routeRules: { '/embed/**': { frame: ['https://partner.example'] } } })
-    const watcher = await build({
+    const watched: InlineConfig = {
       ...config,
       plugins: [
         ...config.plugins,
@@ -130,7 +130,8 @@ describe('security headers of a real static build', () => {
       ],
       // Polling: a Mac tells late of files that were written before the watcher started.
       build: { ...config.build, watch: { chokidar: { usePolling: true, interval: 50 } } },
-    })
+    }
+    const watcher = await build(watched)
     if (!('close' in watcher)) throw new Error('Vite returned no watcher')
     try {
       const reason = expect.stringContaining('frame-ancestors https://partner.example')
